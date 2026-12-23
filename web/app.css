@@ -1691,30 +1691,22 @@
   :root { --st-1: #338ced; --st-2: #e76624; --st-3: #00a888; --st-4: #9887ef; }
   :root[data-theme='light'] { --st-1: #257de0; --st-2: #f47230; --st-3: #00b894; --st-4: #6a4ce2; }
   .page.st-page { max-width: none; } .st { display: grid; gap: 12px; container-type: inline-size; } /* the whole width of the page (owner) */
-  .st-now { display: flex; gap: 6px; align-items: baseline; min-width: 0; } .st-now > :first-child { color: var(--text); font-weight: 600; } .st-now > :nth-child(3):not(:empty)::before { content: '· '; }
-  .st-crumb > .grow { margin-left: auto; }
+  .st-now { display: flex; gap: 6px; align-items: baseline; min-width: 0; } .st-now > :first-child { color: var(--text); font-weight: 600; } 
+  /* The names of the recording servers to press: no bar. A search in the head of a card stands at its right. */
+  .st-names button { grid-template-columns: minmax(0, 1fr) max-content; } .st-card > .st-find { width: min(280px, 100%); margin: 0 0 8px auto; }
+  /* The cameras that stand out: name, a bar and the figure. */
+  .st-three { grid-template-columns: repeat(3, minmax(0, 1fr)); } @container (max-width: 1100px) { .st-three { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .st-rank { display: grid; gap: 2px; } .st-rank button { display: grid; grid-template-columns: minmax(0, 5fr) minmax(40px, 4fr) max-content; gap: 10px; align-items: center; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; } .st-rank button:hover, .st-rank button:focus-visible { background: var(--group-hover); outline: 0; }
+  .st-rank span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .st-rank i { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--text) 10%, transparent); } .st-rank b { display: block; height: 100%; border-radius: 3px; background: var(--st-1); } .st-rank small { color: var(--sec); font-size: 12px; }
   /* All that is kept, small; the time shown is the bright frame on it. */
   .st-strip { padding: 8px 12px 6px; border-radius: 12px; background: var(--group); }
-  .st-over { height: 44px; border-radius: 6px; outline: 0; cursor: grab; touch-action: none; user-select: none; } .st-over:active { cursor: grabbing; } .st-over:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .st-over svg { display: block; } .st-bad { fill: var(--red); } .st-dim { fill: var(--group); opacity: 0.7; } .st-frame { fill: none; stroke: var(--accent); stroke-width: 2; }
+  .st-over { height: 60px; border-radius: 6px; outline: 0; cursor: grab; touch-action: none; user-select: none; } .st-over:active { cursor: grabbing; } .st-over:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .st-over svg { display: block; } .st-bar { fill: var(--st-1); opacity: 0.45; } .st-bar.st-bad { fill: var(--red); opacity: 0.85; } .st-frame { fill: color-mix(in srgb, var(--accent) 14%, transparent); stroke: var(--accent); stroke-width: 1.5; } .st-handle { fill: var(--accent); } .st-grip { stroke: var(--on-fg, #000); stroke-width: 1.5; stroke-linecap: round; opacity: 0.7; } .st-over text { fill: var(--sec); font-size: 11px; }
   .st-ends { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
-  .st-cols { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 12px; align-items: start; }
-  .st-list { position: sticky; top: 60px; display: flex; flex-direction: column; gap: 8px; max-height: calc(100dvh - 140px); overflow-y: auto; padding: 8px; border-radius: 12px; background: var(--group); }
-  .st-list > ak-field { width: auto; flex: none; } .st-entries { display: flex; flex-direction: column; gap: 1px; }
-  .st-group { margin: 10px 8px 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
-  .st-entry { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-  .st-entry > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .st-entry > small { flex: none; } .st-warn { color: var(--orange); }
-  .st-entry:hover { background: var(--group-hover); } .st-entry:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .st-entry[aria-current] { background: var(--group-hover); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
   .st-main { display: grid; gap: 12px; align-content: start; min-width: 0; container-type: inline-size; }
   .st-sect { display: flex; align-items: center; gap: 10px; padding: 6px 2px 0; } .st-sect > .cap { margin: 0; padding: 0; font-size: 15px; } .st-sect > .grow { flex: 1; }
   .st-crumb { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
   .st-tab { display: grid; gap: 12px; }
-  .st-figs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-radius: 12px; background: var(--group); overflow: hidden; }
-  .st-fig { display: grid; gap: 6px; align-content: start; min-width: 0; padding: 14px 18px 16px; } .st-fig + .st-fig { box-shadow: -1px 0 0 var(--sep); }
-  .st-fig > .sec { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .st-num { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; } .st-num b { font-size: 24px; line-height: 1.1; font-weight: 650; font-variant-numeric: tabular-nums; } .st-num small { color: var(--sec); }
-  .st-state { min-height: 18px; font-size: 12px; color: var(--sec); }
   .st-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
   /* The curves of one camera, in a dialog as wide as they need. */
   .st-grid.st-one { grid-template-columns: minmax(0, 1fr); }
@@ -1740,8 +1732,7 @@
   .st-table tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .st-more:empty { display: none; } .st-spark { display: block; } .st-wide { overflow-x: auto; }
   .st-set .st-key { width: 120px; flex: none; color: var(--sec); } .st-used { display: grid; gap: 6px; } .st-used .share-bar { max-width: 320px; }
-  @container (max-width: 900px) { .st-cols { grid-template-columns: minmax(0, 1fr); } .st-list { position: static; max-height: 280px; } }
-  @container (max-width: 700px) { .st-grid { grid-template-columns: minmax(0, 1fr); } .st-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @container (max-width: 700px) { .st-grid { grid-template-columns: minmax(0, 1fr); } }
 
   /* Dashboards: widgets on a grid of 24 × 24 in one of four shapes, as large as their place allows (dashboard.js). */
   .dash-host { position: absolute; inset: 0; } .dash-host > .vw-empty { position: absolute; inset: 1px; } .dash-host > .vw-empty svg { width: 22px; height: 22px; }

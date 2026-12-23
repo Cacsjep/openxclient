@@ -21,8 +21,9 @@ You choose the time by zooming; at first the page shows everything that is kept,
 
 - Drag across a chart to zoom into that stretch; double-click a chart to see everything again.
 - Hold Ctrl and turn the wheel over a chart to zoom around the pointer. The wheel alone scrolls the page.
-- On the strip, drag the frame to move it, press outside it to centre it there, or turn the wheel to zoom. With
-  the strip focused, the left and right arrow keys move the time, **+** and **-** zoom and **Home** shows everything.
+- On the strip, drag the field to move it or one of its two handles to change where it begins or ends, press
+  outside it to centre it there, or turn the wheel to zoom. A bar stands where figures were kept; it is red and
+  higher where more cameras were offline than at the best time. With the strip focused, the left and right arrow keys move the time, **+** and **-** zoom and **Home** shows everything.
 - Under the strip the time shown is written, and how much is kept and since when.
 
 The shortest time shown is 10 minutes, the longest a year. A time that ends now goes on with the clock and is read
@@ -30,10 +31,9 @@ again every 30 seconds. The page remembers how long a time you chose.
 
 ## What you see
 
-On the left is a list: **Overview**, **Milestone**, **This service**, the recording servers and the cameras (with how
-often each was lost), and a search that narrows the recording servers and cameras. The list shows 200 cameras at
-most. **Overview** has everything on one page; **Details ›** beside a heading, an entry of the list or a press on a
-camera of the table shows one thing alone, and **Overview** above it leads back.
+The page has everything, one part under the other. **Details ›** beside a heading, a press on a recording server
+or a press on a camera of the table shows one thing alone, and **Overview** above it leads back. The recording
+servers and the cameras each have a search of their own.
 
 - **Milestone**: the answer time of the management server (median, 95 % within, slowest), requests a minute and
   how many failed, and the longest wait for one of the six request slots.
@@ -46,6 +46,9 @@ camera of the table shows one thing alone, and **Overview** above it leads back.
   disabled camera, and while its recording server does not say), and its bit rate as a small curve. The table sorts
   by a press on a column head (at first the cameras lost most often come first). It shows 200 cameras at most,
   chosen in the order it is sorted by: "N more. Narrow the search to see them."
+- **Details of Cameras**: before the chart and the table, the five cameras that stand out in each of these:
+  most outages, least online, furthest below the frame rate asked for, highest bit rate, most space used. A
+  press on one shows that camera.
 - **One camera**: first its **outages**, as a line over the time shown that drops, in red, while the camera was
   offline; point at a drop to read when it was and how long (a camera that fails every night at the same hour
   shows there), then its frames a second and the bit rate of each of its streams.
@@ -53,8 +56,7 @@ camera of the table shows one thing alone, and **Overview** above it leads back.
   browsers, its memory and processor, how fast it answered its pages, and the warnings and errors of its log.
 
 Move the pointer over a chart, or focus it and use the arrow keys, to read the values of a moment; the other charts
-mark the same moment. **CSV** downloads every series of a part in the time shown: beside its heading in the
-overview, and under the strip in a detail.
+mark the same moment.
 
 ## Settings
 

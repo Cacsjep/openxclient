@@ -8,7 +8,7 @@
 // under the pointer, the arrow keys move it too. Colours `--st-1` to `--st-4` (app.css), the same order everywhere.
 import { h, fill, icon, when, keep, kept, debounce, bitrate, bytes, plural, toast, byName, matches } from './util.js';
 import { get, put, del } from './api.js';
-import { downloadButton, confirmDialog, said, shareBar, run, keepFocus, sortable, sortChoice } from './ui.js';
+import { confirmDialog, said, shareBar, run, keepFocus, sortable, sortChoice } from './ui.js';
 import { card as settingsCard } from './sheet.js';
 
 const MIN = 60_000;
@@ -236,8 +236,6 @@ function chart(t, lines, { fmt = num, height = 170, step = false, most = null, l
 
 /** A card with a heading and a quiet line beside it. */
 const card = (title, sub, ...kids) => h('section', { class: 'st-card' }, h('header', {}, h('h2', { class: 'cap' }, title), sub ? h('span', { class: 'sec' }, sub) : null), ...kids);
-const figure = (label, value, unit, state) => h('div', { class: 'st-fig' }, h('div', { class: 'sec' }, label), h('div', { class: 'st-num' }, h('b', {}, value), unit ? h('small', {}, unit) : null), h('div', { class: 'st-state' }, state));
-
 /** How long something lasted, in the two largest units: "45 s", "12 min", "3 h 5 min", "2 d 4 h". */
 const lasted = (ms) => {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -280,14 +278,7 @@ function part(d, made) {
 }
 
 function milestonePart(d, t, draw) {
-  const f = d.figures || {};
-  const perMinute = f.requests && t.length > 1 ? f.requests / ((t[t.length - 1] - t[0] + d.step * 1000) / MIN) : null;
   return h('div', { class: 'st-tab' },
-    h('div', { class: 'st-figs' },
-      figure('Answer time, median', ms(f.median), null, said('clock', `95 % within ${ms(f.p95)}`, 'idle')),
-      figure('Requests', num(f.requests), null, h('span', { class: 'sec' }, perMinute === null ? '' : `about ${per(perMinute)} a minute`)),
-      figure('Failed', num(f.failed), null, f.failed ? said('warn', f.worstAt ? `most at ${when(f.worstAt.t, 'near')}` : 'see below', 'warn') : said('check', 'None', 'ok')),
-      figure('Held back', num(f.heldBack), null, f.heldBack ? said('warn', 'Milestone did not answer for a while', 'warn') : said('check', 'Milestone always answered', 'ok'))),
     h('div', { class: 'st-grid' },
       card('Answer time of the management server', 'every request', draw(t, [{ name: 'Median', values: d.answer.median }, { name: '95 % within', values: d.answer.p95 }, { name: 'Slowest', values: d.answer.max }], { fmt: ms, height: 200 })),
       card('Requests a minute', null, draw(t, [{ name: 'Requests', values: d.requests.all }, { name: 'Failed', values: d.requests.failed }], { fmt: per })),
@@ -316,7 +307,7 @@ function recorderPart(d, t, draw) {
 }
 
 /** All cameras: how many were offline, and the table. `search()` narrows it; `refill` of the result fills it anew. */
-function camerasPart(d, t, draw, search, pick) {
+function camerasPart(d, t, draw, search, pick, find) {
   const off = d.offline || {};
   const names = (i) => [off.badNames?.[i] ? `Offline: ${off.badNames[i]}` : '', off.middleNames?.[i] ? `Not licensed: ${off.middleNames[i]}` : ''].filter(Boolean).join(' · ');
   const rows = inOrder(d.cameras || []);
@@ -350,12 +341,29 @@ function camerasPart(d, t, draw, search, pick) {
   tbody.addEventListener('keydown', (e) => { const row = e.target.closest('tr[data-id]'); if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(row.dataset.id); } });
   const el = h('div', { class: 'st-grid' },
     card('Cameras offline', 'how many at a time', draw(t, [{ name: 'Offline', values: off.bad || [], c: 2 }, { name: 'Not licensed', values: off.middle || [], c: 4 }], { step: true, names })),
-    card('Cameras', 'press a camera for its curves',
+    card('Cameras', 'press a camera for its curves', find,
       rows.length ? h('div', { class: 'st-wide' }, camTable = h('table', { class: 'st-table' },
         h('thead', {}, h('tr', {}, ['Camera', 'Online', 'Times lost', 'Bit rate, average', 'Frames a second', 'Asked for', 'Used space', 'Bit rate over the range'].map((x, i) => h('th', { class: i && i < 7 ? 'num' : null, 'data-nosort': i === 7 ? '' : null }, x)))), tbody))
         : h('ak-empty', { heading: 'No cameras in this range' }), more));
   if (camTable) sortable(camTable, 'stats.cameras', () => { if (rows.length > ROWS) refill(); });
   return { el, refill };
+}
+
+/** The cameras that stand out, five of each: a press on one shows its curves. */
+function camerasRanked(d, pick) {
+  const rows = d.cameras || [];
+  const ranked = (title, sub, value, words) => {
+    const top = rows.filter((r) => value(r) > 0).sort((a, b) => value(b) - value(a) || byName(a.name, b.name)).slice(0, 5);
+    const most = Math.max(1, ...top.map(value));
+    return card(title, sub, top.length ? h('div', { class: 'st-rank' }, top.map((r) => h('button', { type: 'button', dataset: { focus: `rank:${title}:${r.id}` }, onclick: () => pick(r.id) },
+      h('span', {}, r.name), h('i', { 'aria-hidden': 'true' }, h('b', { style: `width:${Math.max(2, (value(r) / most) * 100)}%` })), h('small', {}, words(r))))) : h('p', { class: 'sec st-none' }, 'None in this range.'));
+  };
+  return h('div', { class: 'st-grid st-three' },
+    ranked('Most outages', 'times lost', (r) => r.lost || 0, (r) => num(r.lost)),
+    ranked('Least online', 'of the time shown', (r) => (r.online === null || r.online === undefined ? 0 : 100 - r.online), (r) => `${num(r.online, 1)} %`),
+    ranked('Below the frame rate asked for', 'frames a second missing', (r) => (r.asked && r.fps !== null && r.fps !== undefined ? Math.max(0, r.asked - r.fps) : 0), (r) => `${fps(r.fps)} of ${fps(r.asked)}`),
+    ranked('Highest bit rate', 'on average', (r) => r.bps || 0, (r) => rate(r.bps)),
+    ranked('Most space used', 'recordings', (r) => r.used || 0, (r) => bytes(r.used)));
 }
 
 /** The curves of one camera. */
@@ -370,13 +378,7 @@ function cameraPart(got, t, draw) {
 }
 
 function servicePart(d, t, draw) {
-  const f = d.figures || {};
   return h('div', { class: 'st-tab' },
-    h('div', { class: 'st-figs' },
-      figure('People signed in, at most', num(f.people), null, h('span', { class: 'sec' }, f.peopleAt ? `at ${when(f.peopleAt, 'near')}` : '')),
-      figure('Live streams, at most', num(f.live), null, h('span', { class: 'sec' }, f.liveAt ? `at ${when(f.liveAt, 'near')}` : '')),
-      figure('Answer time of this service', ms(f.median), 'median', said('clock', `95 % within ${ms(f.p95)}`, 'idle')),
-      figure('Errors and warnings', `${num(f.errors)} / ${num(f.warnings)}`, null, f.errors ? said('error', 'in its log', 'bad') : f.warnings ? said('warn', 'in its log', 'warn') : said('check', 'None in its log', 'ok'))),
     h('div', { class: 'st-grid' },
       card('Viewing', 'at the same time, at most', draw(t, [{ name: 'Live streams', values: d.viewing.live }, { name: 'Archive sessions', values: d.viewing.archive }, { name: 'Exports writing', values: d.viewing.exports }], { step: true })),
       card('Sent to browsers', 'pictures of live and archive', draw(t, [{ name: 'Sent', values: d.sent }], { fmt: rate })),
@@ -395,7 +397,7 @@ export function statisticsPage(main, { chrome }) {
   let to = null;
   let since = Date.now() - DAY; // the oldest that is kept, once the service has said
   // What is shown: 'overview', 'milestone', 'service', 'recorder:<id>' or 'camera:<id>'.
-  let at = /^(milestone|service|(recorder|camera):[0-9a-f-]+)$/i.test(kept('oxc.stats.at')) ? kept('oxc.stats.at') : 'overview';
+  let at = /^(milestone|service|cameras|(recorder|camera):[0-9a-f-]+)$/i.test(kept('oxc.stats.at')) ? kept('oxc.stats.at') : 'overview';
   let unchecked = at.includes(':'); // a thing kept from before may be gone
   let data = {}; // the answers of the last reading, by what was asked
   let lists = { recorders: [], cameras: [] };
@@ -409,26 +411,25 @@ export function statisticsPage(main, { chrome }) {
   let points = []; // the strip: [time, width, cameras offline]
   let dragging = null; // the strip held: where in the window, and whether it moved
 
-  // One search field for the page: kept across readings with what is typed, its focus and its caret.
-  const find = h('ak-field', { type: 'search', placeholder: 'Search servers and cameras', class: 'st-find', 'aria-label': 'Search servers and cameras' });
-  const entries = h('div', { class: 'st-entries' });
+  // No list beside the page (owner, 2026-12-23): the overview leads to everything; the cameras and the recording
+  // servers have a search of their own, kept across readings with what is typed, its focus and its caret.
+  const find = h('ak-field', { type: 'search', placeholder: 'Search cameras', class: 'st-find', 'aria-label': 'Search cameras' });
+  const findServer = h('ak-field', { type: 'search', placeholder: 'Search recording servers', class: 'st-find', 'aria-label': 'Search recording servers' });
+  let serverRows = null; // fills the recording servers shown again
+  find.addEventListener('input', debounce(() => { search = find.value.trim(); refill?.(); }, 150));
+  findServer.addEventListener('input', debounce(() => serverRows?.(), 150));
   const content = h('div', { class: 'st-main' });
   const stripPlot = h('div', { class: 'st-over', tabindex: '0', role: 'group' });
-  const stripFrom = h('span', {});
   const stripAll = h('span', {}); // why the strip could not be read
   const words = h('b', {});
   const long = h('span', { class: 'sec' });
   const usage = h('span', { class: 'sec' });
-  const barCsv = h('span', {});
 
   const query = () => {
     const [a, b] = range();
     return `from=${Math.round(a)}&to=${Math.round(b)}`;
   };
   // One button for each part, made once: it keeps its state while the page is read again.
-  const csv = Object.fromEntries(Object.keys(PARTS).map((p) => [p, downloadButton('CSV', 'statistics as CSV', () => `statistics/${p}/csv?${query()}${p === 'recorders' && at.startsWith('recorder:') ? `&recorder=${encodeURIComponent(at.slice(9))}` : ''}`)]));
-  for (const [p, b] of Object.entries(csv)) { b.classList.add('small'); b.dataset.focus = `csv:${p}`; }
-  const partOf = () => (at.startsWith('recorder:') ? 'recorders' : at.startsWith('camera:') ? 'cameras' : at);
 
   // ----- the window of time
 
@@ -476,32 +477,57 @@ export function statisticsPage(main, { chrome }) {
 
   // ----- the strip of all that is kept
 
+  // The strip: bars over everything that is kept (a bar where something was written, higher and red where cameras
+  // were offline), the days under them, and the time shown as a field with a handle at each end (owner, 2026-12-23).
+  const [BARS, DAYS] = [44, 16];
   function drawStrip() {
     const [first, now] = [begins(), Date.now()];
-    const [W, H] = [Math.max(100, stripPlot.clientWidth || 600), 44];
+    const [W, H] = [Math.max(100, stripPlot.clientWidth || 600), BARS + DAYS];
     const x = (v) => ((clamp(v, first, now) - first) / (now - first)) * W;
-    const most = Math.max(1, ...points.map((p) => p[2] ?? 0));
-    let d = '';
-    let pen = false;
-    const marks = [];
-    for (const [t, width, v] of points) {
-      if (v === null || v === undefined) { pen = false; continue; }
-      d += `${pen ? 'L' : 'M'}${x(t).toFixed(1)},${(H - 7 - (v / most) * (H - 12)).toFixed(1)}`;
-      pen = true;
-      if (v > 0) marks.push(s('rect', { class: 'st-bad', x: x(t).toFixed(1), y: H - 4, width: Math.max(2, x(t + width) - x(t)).toFixed(1), height: 4 }));
+    const values = points.map((p) => p[2]).filter((v) => v !== null && v !== undefined);
+    const most = Math.max(1, ...values);
+    // Red is more offline than at the best time kept: cameras that are never online do not paint everything red.
+    const usual = values.length ? Math.min(...values) : 0;
+    // One bar every 6 px: the most cameras offline of what falls into it; none where nothing was written.
+    const bars = new Map();
+    for (const [t, , v] of points) {
+      if (v === null || v === undefined) continue;
+      const k = Math.floor(x(t) / 6);
+      bars.set(k, Math.max(bars.get(k) ?? 0, v));
+    }
+    const drawn = [...bars].map(([k, v]) => { const high = (0.25 + 0.75 * (v / most)) * (BARS - 4); return s('rect', { class: v > usual ? 'st-bar st-bad' : 'st-bar', x: k * 6 + 1, y: (BARS - high).toFixed(1), width: 4, height: high.toFixed(1), rx: 1 }); });
+    const days = [];
+    // The days where they begin; under two days the hours.
+    const every = now - first > 2 * DAY ? DAY : now - first > 6 * HOUR ? 3 * HOUR : HOUR;
+    const start = new Date(first);
+    start.setMinutes(0, 0, 0);
+    if (every === DAY) start.setHours(0);
+    let last = -100;
+    for (let t = start.getTime(); t < now; t += every) {
+      if (t < first || x(t) - last < 70 || x(t) > W - 30) continue;
+      last = x(t);
+      days.push(s('line', { class: 'st-grid', x1: last.toFixed(1), x2: last.toFixed(1), y1: BARS, y2: BARS + 4 }), s('text', { x: (last + 4).toFixed(1), y: H - 3 }, when(t, every === DAY ? 'day' : 'minute')));
     }
     const [a, b] = range();
     const left = x(a);
-    const wide = Math.max(4, x(b) - left);
+    const wide = Math.max(6, x(b) - left);
+    const handle = (at) => [s('rect', { class: 'st-handle', x: (at - 4).toFixed(1), y: BARS / 2 - 11, width: 8, height: 22, rx: 3 }), s('line', { class: 'st-grip', x1: at.toFixed(1), x2: at.toFixed(1), y1: BARS / 2 - 5, y2: BARS / 2 + 5 })];
     fill(stripPlot, s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true' },
-      s('path', { class: 'st-line c1', d }), marks,
-      s('rect', { class: 'st-dim', x: 0, y: 0, width: left, height: H }),
-      s('rect', { class: 'st-dim', x: left + wide, y: 0, width: Math.max(0, W - left - wide), height: H }),
-      s('rect', { class: 'st-frame', x: left + 1, y: 1, width: Math.max(2, wide - 2), height: H - 2, rx: 4 })));
-    stripFrom.textContent = when(first, 'date');
+      s('line', { class: 'st-grid', x1: 0, x2: W, y1: BARS + 0.5, y2: BARS + 0.5 }), drawn, days,
+      s('rect', { class: 'st-frame', x: left.toFixed(1), y: 1, width: wide.toFixed(1), height: BARS - 2, rx: 5 }),
+      handle(Math.max(4, left)), handle(Math.min(W - 4, left + wide))));
     stripPlot.setAttribute('aria-label', `Time shown: ${words.textContent}, ${lasted(b - a)}. Left and right move it, plus and minus zoom, Home shows everything.`);
   }
 
+  /** Which end of the field is under the pointer, within 8 px: 'from', 'to' or none. */
+  const endAt = (e) => {
+    const r = stripPlot.getBoundingClientRect();
+    const [first, now] = [begins(), Date.now()];
+    const px = (v) => ((v - first) / (now - first)) * r.width;
+    const [a, b] = range();
+    const at = e.clientX - r.left;
+    return Math.abs(at - px(b)) <= 8 ? 'to' : Math.abs(at - px(a)) <= 8 ? 'from' : null;
+  };
   const timeOnStrip = (e) => {
     const r = stripPlot.getBoundingClientRect();
     return begins() + ((e.clientX - r.left) / r.width) * (Date.now() - begins());
@@ -510,16 +536,19 @@ export function statisticsPage(main, { chrome }) {
     if (e.button !== 0) return;
     const t = timeOnStrip(e);
     const [a, b] = range();
+    const end = endAt(e);
     const inside = t >= a && t <= b;
-    dragging = { hold: inside ? t - a : (b - a) / 2, changed: false };
+    dragging = { end, hold: inside ? t - a : (b - a) / 2, changed: false };
     stripPlot.setPointerCapture(e.pointerId);
-    if (!inside) dragging.changed = zoomTo(t - dragging.hold, t - dragging.hold + (b - a), true);
+    if (!end && !inside) dragging.changed = zoomTo(t - dragging.hold, t - dragging.hold + (b - a), true);
   });
   stripPlot.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
+    if (!dragging) { stripPlot.style.cursor = endAt(e) ? 'ew-resize' : ''; return; }
     const [a, b] = range();
-    const from = timeOnStrip(e) - dragging.hold;
-    if (zoomTo(from, from + (b - a), true)) dragging.changed = true;
+    const t = timeOnStrip(e);
+    // A handle moves its end, the other stays; the field itself moves as a whole.
+    const moved = dragging.end === 'from' ? zoomTo(Math.min(t, b - LEAST), b, true) : dragging.end === 'to' ? zoomTo(a, Math.max(t, a + LEAST), true) : zoomTo(t - dragging.hold, t - dragging.hold + (b - a), true);
+    if (moved) dragging.changed = true;
   });
   const letGo = () => {
     if (!dragging) return;
@@ -578,35 +607,14 @@ export function statisticsPage(main, { chrome }) {
     readStrip();
   }
 
-  // ----- the list
-
-  function paintList() {
-    const held = entries.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
-    const entry = (key, name, note, warn) => h('button', { type: 'button', class: 'st-entry', 'aria-current': at === key ? 'true' : null, dataset: { focus: key }, onclick: () => choose(key) },
-      h('span', {}, name), note ? h('small', { class: warn ? 'st-warn' : 'sec' }, note) : null);
-    const group = (text, list) => (list.length ? [h('div', { class: 'st-group sec' }, text), list] : null);
-    const recorders = [...lists.recorders].sort((a, b) => byName(a.name, b.name)).filter((r) => matches(r.name, search));
-    const cameras = inOrder(lists.cameras).filter((r) => matches(r.name, search));
-    fill(entries,
-      entry('overview', 'Overview'),
-      group('System', [entry('milestone', 'Milestone'), entry('service', 'This service')]),
-      group('Recording servers', recorders.map((r) => entry(`recorder:${r.id}`, r.name))),
-      group('Cameras', cameras.slice(0, ROWS).map((r) => entry(`camera:${r.id}`, r.name, r.lost ? plural(r.lost, 'outage') : '', true))),
-      cameras.length > ROWS ? h('p', { class: 'sec st-more' }, `${num(cameras.length - ROWS)} more. Narrow the search to see them.`) : null);
-    if (held) entries.querySelector(`[data-focus="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
-  }
-  const narrow = debounce(() => { search = find.value.trim(); paintList(); refill?.(); }, 150);
-  find.addEventListener('input', narrow);
-
   function choose(key) {
     at = key;
     unchecked = false;
     keep('oxc.stats.at', at);
     const fromContent = content.contains(document.activeElement);
     data = {};
-    paintList();
     paint();
-    if (fromContent) entries.querySelector('[aria-current]')?.focus({ preventScroll: true });
+    if (fromContent) content.querySelector('[data-focus="back"]')?.focus({ preventScroll: true });
     main.scrollTop = 0;
     read();
   }
@@ -625,24 +633,36 @@ export function statisticsPage(main, { chrome }) {
     return c.el;
   };
   const nameOf = () => {
-    if (at === 'milestone' || at === 'service') return PARTS[at];
+    if (PARTS[at]) return PARTS[at];
     const [kind, id] = at.split(':');
     const found = lists[`${kind}s`].find((x) => x.id === id);
     return found?.name || data.one?.chosen?.name || data.recorders?.chosen?.name || (kind === 'camera' ? 'Camera' : 'Recording server');
   };
-  const sect = (p, target) => h('div', { class: 'st-sect' }, h('h2', { class: 'cap' }, PARTS[p]), csv[p], h('span', { class: 'grow' }),
+  const sect = (p, target) => h('div', { class: 'st-sect' }, h('h2', { class: 'cap' }, PARTS[p]), h('span', { class: 'grow' }),
     target ? h('button', { type: 'button', class: 'pill small', 'aria-label': `Details of ${PARTS[p]}`, dataset: { focus: `details:${p}` }, onclick: () => choose(target) }, 'Details ›') : null);
 
+  /** The recording servers by name, with a search: a press on one shows its curves. */
+  function serversCard() {
+    const rows = h('div', { class: 'st-rank st-names' });
+    serverRows = () => {
+      const list = [...lists.recorders].sort((a, b) => byName(a.name, b.name)).filter((r) => matches(r.name, findServer.value.trim()));
+      fill(rows, list.slice(0, ROWS).map((r) => h('button', { type: 'button', dataset: { focus: `recorder:${r.id}` }, onclick: () => choose(`recorder:${r.id}`) }, h('span', {}, r.name), h('small', { 'aria-hidden': 'true' }, '›'))),
+        list.length ? null : h('p', { class: 'sec st-none' }, 'No recording server of that name.'),
+        list.length > ROWS ? h('p', { class: 'sec st-more' }, `${num(list.length - ROWS)} more. Narrow the search to see them.`) : null);
+    };
+    serverRows();
+    return card('Recording servers', 'press one for its curves', findServer, rows);
+  }
+
   function overview() {
-    const first = [...lists.recorders].sort((a, b) => byName(a.name, b.name))[0];
     const all = [data.milestone, data.recorders, data.cameras, data.service];
     if (all.every((d) => !d)) return reading();
     if (all.every((d) => d?.empty)) return h('ak-empty', { heading: 'No statistics yet' });
     return [
       sect('milestone', 'milestone'), part(data.milestone, (d, t) => milestonePart(d, t, draw)),
-      sect('recorders', first ? `recorder:${first.id}` : null), part(data.recorders, (d, t) => h('div', { class: 'st-grid' }, stateCard(d, t, draw))),
-      sect('cameras'), part(data.cameras, (d, t) => {
-        const made = camerasPart(d, t, draw, () => search, (id) => choose(`camera:${id}`));
+      sect('recorders'), part(data.recorders, (d, t) => h('div', { class: 'st-grid' }, stateCard(d, t, draw), serversCard())),
+      sect('cameras', 'cameras'), part(data.cameras, (d, t) => {
+        const made = camerasPart(d, t, draw, () => search, (id) => choose(`camera:${id}`), find);
         refill = made.refill;
         return made.el;
       }),
@@ -653,10 +673,15 @@ export function statisticsPage(main, { chrome }) {
   function detail() {
     const shown = at === 'milestone' ? part(data.milestone, (d, t) => milestonePart(d, t, draw))
       : at === 'service' ? part(data.service, (d, t) => servicePart(d, t, draw))
+        : at === 'cameras' ? part(data.cameras, (d, t) => {
+          const made = camerasPart(d, t, draw, () => search, (id) => choose(`camera:${id}`), find);
+          refill = made.refill;
+          return [camerasRanked(d, (id) => choose(`camera:${id}`)), made.el];
+        })
         : at.startsWith('recorder:') ? part(data.recorders, (d, t) => recorderPart(d, t, draw))
           : part(data.one, (d, t) => cameraPart(d, t, draw));
     return [
-      h('div', { class: 'st-crumb' }, h('button', { type: 'button', class: 'pill small', dataset: { focus: 'back' }, onclick: () => choose('overview') }, 'Overview'), h('span', { class: 'sec', 'aria-hidden': 'true' }, '›'), h('span', {}, nameOf()), h('span', { class: 'grow' }), barCsv),
+      h('div', { class: 'st-crumb' }, h('button', { type: 'button', class: 'pill small', dataset: { focus: 'back' }, onclick: () => choose('overview') }, 'Overview'), h('span', { class: 'sec', 'aria-hidden': 'true' }, '›'), h('span', {}, nameOf())),
       shown,
     ];
   }
@@ -665,9 +690,7 @@ export function statisticsPage(main, { chrome }) {
     const held = content.contains(document.activeElement) ? document.activeElement.closest('[data-focus]')?.dataset.focus : null;
     charts = [];
     refill = null;
-    // Put there only when it is another: a button moved loses the focus.
-    const button = at === 'overview' ? null : csv[partOf()];
-    if (barCsv.firstChild !== button) fill(barCsv, button);
+    serverRows = null;
     fill(content, at === 'overview' ? overview() : detail());
     charts.forEach((c) => c.draw());
     // The chart focused is found again by the heading of its card.
@@ -678,7 +701,7 @@ export function statisticsPage(main, { chrome }) {
   // ----- reading
 
   /** Something is in the hand: the page is not drawn anew under it. */
-  const busy = () => dragging || content.querySelector('[data-drag]') || find.contains(document.activeElement);
+  const busy = () => dragging || content.querySelector('[data-drag]') || find.contains(document.activeElement) || findServer.contains(document.activeElement);
   const again = () => { clearTimeout(timer); timer = setTimeout(() => read(true), AGAIN); };
 
   /** `auto`: a reading of its own every 30 s. */
@@ -713,7 +736,6 @@ export function statisticsPage(main, { chrome }) {
       }
     }
     paintWindow(); // "from" goes on with now
-    paintList();
     paint();
     // A time that is over does not change: it is read again only after a failure.
     if (to === null || Object.values(got).some((d) => d.error)) again();
@@ -728,9 +750,8 @@ export function statisticsPage(main, { chrome }) {
   main.classList.add('st-page');
   fill(main, h('div', { class: 'st' },
     // No row of buttons under the strip (owner, 2026-12-23): the time shown and what is kept are its caption.
-    h('div', { class: 'st-strip' }, stripPlot, h('div', { class: 'st-ends sec' }, stripFrom, h('span', { class: 'st-now' }, words, long, usage, stripAll), h('span', {}, 'now'))),
-    h('div', { class: 'st-cols' }, h('nav', { class: 'st-list', 'aria-label': 'What the statistics are of' }, find, entries), content)));
-  paintList();
+    h('div', { class: 'st-strip' }, stripPlot, h('div', { class: 'st-ends sec' }, h('span', { class: 'st-now' }, words, long), h('span', {}, usage, stripAll))),
+    content));
   paint();
   // How far back it goes is known first: the window is cut to it.
   readUsage().then(() => {
