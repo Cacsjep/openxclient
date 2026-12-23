@@ -3,7 +3,7 @@
 import { h, fill, icon, disc, arrow, isoDay, short, wall, when as whenText, dated, plural, byName, matches, debounce, toast, findToggle } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, now, user, group, groupsOf, membershipsOf, warningsOf, schedulesOf, groupUseText, isAdminUser, isOffShift, isDisabled, onShift, reloadAll, reloadLocal, refreshStatus } from './state.js';
-import { run, chip, menuAt, formDialog, confirmDialog, keepFocus, working, pager, tableComfort, filterMenu, faces, said, tag, tags, rowKeys, downloadButton } from './ui.js';
+import { run, chip, menuAt, formDialog, confirmDialog, keepFocus, working, pager, tableComfort, filterMenu, momentField, faces, said, tag, tags, rowKeys, downloadButton } from './ui.js';
 import { go } from './nav.js';
 import { poll } from './status.js';
 import { dismissWarnings } from './tree.js';
@@ -159,6 +159,29 @@ export function logPage(main, { chrome, options }) {
 // to filter by are only asked for again when the range, the search or a filter changes.
 
 const LOG_RANGES = [['15', 'Last 15 minutes'], ['60', 'Last hour'], ['360', 'Last 6 hours'], ['1440', 'Last 24 hours'], ['10080', 'Last 7 days'], ['43200', 'Last 30 days']];
+/**
+ * The time range of a log of Milestone: one of the spans back from now, or two moments typed ("From … to …", a certain
+ * day for one). `span()` is the range to ask for, `again` is called when it changed; a moment half typed, or an end
+ * that is not after the start, is no range yet.
+ */
+function logRange(again) {
+  let minutes = 1440;
+  let own = null; // {from, to} in milliseconds while the two moments are typed
+  const span = () => { const to = Date.now(); return own ? [new Date(own.from), new Date(own.to)] : [new Date(to - minutes * 60000), new Date(to)]; };
+  const choice = h('ak-select', { label: 'Time range', value: String(minutes), class: 'log-filter' }, [...LOG_RANGES, ['own', 'From … to …']].map(([v, t]) => h('option', { value: v }, t)));
+  const begin = momentField({ label: 'From', value: Date.now() - 86400000 });
+  const end = momentField({ label: 'To', value: Date.now() });
+  const typed = h('span', { class: 'as-own', hidden: true }, begin, '–', end);
+  choice.addEventListener('change', (e) => {
+    if (e.target !== choice) return;
+    if (e.detail === 'own') { const [from, to] = span(); own = { from: from.getTime(), to: to.getTime() }; begin.set(own.from); end.set(own.to); } else { own = null; minutes = Number(e.detail); }
+    typed.hidden = !own;
+    again();
+  });
+  const take = debounce(() => { if (!own || !typed.isConnected || !(Number.isFinite(begin.value) && Number.isFinite(end.value) && end.value > begin.value)) return; own = { from: begin.value, to: end.value }; again(); }, 400);
+  for (const f of [begin, end]) f.addEventListener('change', take);
+  return { choice, typed, span };
+}
 const LOG_LABELS = { _time: 'Time', severity: 'Level', 'service.name': 'Component', 'Service name': 'Component' };
 const logTone = (row) => (/^(err|fatal)/i.test(row.severity || '') || row['Access granted'] === 'Denied' ? 'bad' : /^warn/i.test(row.severity || '') ? 'warned' : '');
 const logTime = (v, whole) => {
@@ -181,7 +204,6 @@ function logRecord(title, row, columns) {
 export function milestoneLogPage(main, { chrome, param }) {
   const kind = param === 'audit' ? 'audit' : 'system';
   const title = kind === 'audit' ? 'Audit log' : 'System log';
-  let minutes = 1440;
   let term = '';
   let order = 'new';
   let page = 0;
@@ -232,8 +254,7 @@ export function milestoneLogPage(main, { chrome, param }) {
     const mine = ++asked;
     if (fresh) {
       page = 0;
-      to = new Date();
-      from = new Date(to.getTime() - minutes * 60000);
+      [from, to] = range.span();
       pages.el.hidden = true;
       fill(body, h('ak-empty', { kind: 'loading', heading: `Reading the ${title.toLowerCase()} of Milestone` }));
       const values = ++askedValues;
@@ -261,8 +282,7 @@ export function milestoneLogPage(main, { chrome, param }) {
     }
   }
 
-  const ranges = h('ak-select', { label: 'Time range', value: String(minutes), class: 'log-filter' }, LOG_RANGES.map(([v, t]) => h('option', { value: v }, t)));
-  ranges.addEventListener('change', (e) => { if (e.target === ranges) { minutes = Number(e.detail); load(true); } });
+  const range = logRange(() => load(true));
   const orders = h('ak-seg', { value: order, label: 'Order' }, [['new', 'Newest first'], ['old', 'Oldest first']].map(([v, t]) => h('option', { value: v }, t)));
   orders.addEventListener('change', (e) => { if (e.target === orders) { order = e.detail; page = 0; load(false); } });
   // Searching is a request that Milestone records: on Enter, or when the typing has stopped.
@@ -281,7 +301,7 @@ export function milestoneLogPage(main, { chrome, param }) {
   // What is typed and not looked for yet is looked for first: the file is what the page shows.
   chrome({ title, icon: kind === 'audit' ? 'history' : 'info', actions: [csvButton(title.toLowerCase(), () => { find(); return `milestone/logs/${kind}/csv?${query()}&order=${order}`; })] });
   fill(main,
-    h('div', { class: 'bar' }, ranges, search, filters.button, filters.el, orders, comfort.button, pages.el),
+    h('div', { class: 'bar' }, range.choice, range.typed, search, filters.button, filters.el, orders, comfort.button, pages.el),
     body);
   load(true);
   return { update: () => true }; // it reads its own data: when opened and when a filter changes
@@ -294,7 +314,6 @@ export function milestoneLogPage(main, { chrome, param }) {
  */
 export function eventLogPage(main, { chrome }) {
   const title = 'Event log';
-  let minutes = 1440;
   let term = '';
   let order = 'new';
   let page = 0;
@@ -339,8 +358,7 @@ export function eventLogPage(main, { chrome }) {
     const mine = ++asked;
     if (fresh) {
       page = 0;
-      to = new Date();
-      from = new Date(to.getTime() - minutes * 60000);
+      [from, to] = range.span();
       pages.el.hidden = true;
       fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading the event log of Milestone' }));
       if (again) {
@@ -364,8 +382,7 @@ export function eventLogPage(main, { chrome }) {
     }
   }
 
-  const ranges = h('ak-select', { label: 'Time range', value: String(minutes), class: 'log-filter' }, LOG_RANGES.map(([v, t]) => h('option', { value: v }, t)));
-  ranges.addEventListener('change', (e) => { if (e.target === ranges) { minutes = Number(e.detail); load(true); } });
+  const range = logRange(() => load(true));
   const orders = h('ak-seg', { value: order, label: 'Order' }, [['new', 'Newest first'], ['old', 'Oldest first']].map(([v, t]) => h('option', { value: v }, t)));
   orders.addEventListener('change', (e) => { if (e.target === orders) { order = e.detail; page = 0; load(false); } });
   let wait = null;
@@ -381,7 +398,7 @@ export function eventLogPage(main, { chrome }) {
   search.addEventListener('keydown', (e) => { if (e.key === 'Enter') find(); });
 
   chrome({ title, icon: 'pulse', actions: [csvButton('event log', () => { find(); return `milestone/events/csv?${query()}&order=${order}`; })] });
-  fill(main, h('div', { class: 'bar' }, ranges, search, filters.button, filters.el, orders, comfort.button, pages.el), body);
+  fill(main, h('div', { class: 'bar' }, range.choice, range.typed, search, filters.button, filters.el, orders, comfort.button, pages.el), body);
   load(true);
   return { update: () => true, stop: () => clearTimeout(wait) };
 }

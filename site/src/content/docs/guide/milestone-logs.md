@@ -17,7 +17,9 @@ This needs XProtect 2026 R1 or newer with the API Gateway.
 
 ![The system log of Milestone](../../../assets/screens/milestone-log.png)
 
-- **Time range**: the last 15 minutes, hour, 6 hours, 24 hours (at first), 7 days or 30 days.
+- **Time range**: the last 15 minutes, hour, 6 hours, 24 hours (at first), 7 days or 30 days, or **From … to …**: two
+  moments you type, for a certain day or hour (31 days at most). A whole moment can be pasted, such as
+  `2026-12-21 00:00:00`.
 - **Search… (Enter)**: type and press Enter, or stop typing.
 - **Filter**: opens the list of the fields you can filter by, such as the user name or the event type. The
   field you choose is added to the bar with its values, each with how often it occurs. The small button

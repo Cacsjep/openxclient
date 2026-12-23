@@ -364,7 +364,9 @@ Rules and alarm definitions in detail:
   tree search, a picker inside a dialog, "Search settings…" of a property sheet, and the four logs.
 - **The four logs** (Activity, Log, Milestone's audit and system log; `pages.js`) share two helpers, and so does
   Milestone's event log (`eventLogPage`: its filters are Event and Device, its search the message; Milestone gives no total, so
-  its pages say only where they are, `pager` without `total`).
+  its pages say only where they are, `pager` without `total`). The three logs of Milestone take their range from
+  `logRange`: the spans back from now, or "From … to …" with two `momentField`s (a half typed moment or an end
+  not after the start asks nothing; the service's limit of 31 days is said by the service).
   **`filterMenu`**: one button "Filter" opens a menu of the filterable fields; a chosen field is added
   to the bar (list open or cursor in it) with a small button to remove it ("Remove the filter
   <field>"); a field in the bar is not offered again and a list has no "All". Which fields were added,
