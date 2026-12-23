@@ -1353,8 +1353,12 @@ Config REST `alarms` (needs the Alarm Manager), with the signed-in user's own lo
 - **The definition of an alarm in the list**: `data.rules[0].id` ([M], 2026 R2, in the list; [U] that the reading of the
   changes carries `data` too). The service hands it to the page as `definition`, with no read per alarm.
 - **Accept and give back** (`act`, 2.5): one `PATCH` with state and assignee together, the alarm read alone before and
-  after it. [U] whether Milestone takes both of one body; [U] whether a `state` can go back to New (level 1); [U] that the
-  alarm read alone shows state and assignee as they are right after the PATCH; [U] how the Management Client or Smart
+  after it. [M] 2026 R2 (26.2), 2026-12-23, on a test alarm through the product: Milestone takes both of one body (one
+  history entry "State: In progress, Assigned to: …"); a `state` goes back to New (level 1) with the assignee emptied (the
+  history says "State: New" and nothing of the assignee); **the alarm read alone lags behind the PATCH**: read at once it
+  was still as before, as changed after about 40 ms for an accept and after up to about a second for a give back, so the
+  service reads again every 150 ms, twelve times at most, before it says that something did not take. An action sent
+  within that time after another one can meet the old state. [U] how the Management Client or Smart
   Client writes `assignedTo` (`mine` compares it with Milestone's form of the user, case ignored). What did not take is sent
   once more, only when the alarm shows nobody changed that part meanwhile.
 - **Who an alarm may be assigned to** (`api\assignees.rs`). [D] The list "Assigned to" of the Smart Client holds the users of

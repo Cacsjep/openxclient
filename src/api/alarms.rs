@@ -741,8 +741,27 @@ async fn read_back(me: &Me, id: &str) -> Result<Value, ApiError> {
     Ok(if read["data"].is_object() { read["data"].clone() } else { read })
 }
 
+/// How often, and how far apart, an alarm is read again until it shows a change that Milestone took.
+/// [M] 2026 R2, 2026-12-23: read at once after the change the alarm was still as before, as changed 40 ms after an
+/// accept and up to about a second after a give back (6.16).
+const READ_BACK_TRIES: usize = 12;
+const READ_BACK_WAIT: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// The alarm after a change, read until `so` holds or the tries are used up: the last reading either way.
+async fn read_back_until(me: &Me, id: &str, so: impl Fn(&Value) -> bool) -> Result<Value, ApiError> {
+    let mut now = read_back(me, id).await?;
+    for _ in 0..READ_BACK_TRIES {
+        if so(&now) {
+            break;
+        }
+        tokio::time::sleep(READ_BACK_WAIT).await;
+        now = read_back(me, id).await?;
+    }
+    Ok(now)
+}
+
 /// Accepting and giving back. Both change the state and who has the alarm, in one change as every
-/// other; whether Milestone takes both at once is not measured, so the alarm is read back, what did
+/// other ([M] 2026 R2: Milestone takes both at once); the alarm is read back all the same, what did
 /// not take is sent once more on its own (when nobody changed it meanwhile), and it is read again.
 /// `a` is the alarm as it was read just before. False: it was so already and nothing was sent.
 async fn ticket(me: &Me, book: &Book, asked: &Asked, id: &str, a: &Value) -> Result<bool, ApiError> {
@@ -771,7 +790,7 @@ async fn ticket(me: &Me, book: &Book, asked: &Asked, id: &str, a: &Value) -> Res
     let patch = body(asked, book, me.client.milestone_name(), a).map_err(|said| fail(StatusCode::BAD_GATEWAY, said))?;
     let lost = super::devadmin::lost("This alarm");
     me.client.change_once(Method::PATCH, &path, patch.clone()).await.map_err(&lost)?;
-    let now = read_back(me, id).await?;
+    let now = read_back_until(me, id, |now| taken(&stand(now), accept, &user) == (true, true)).await?;
     let after = stand(&now);
     let took = taken(&after, accept, &user);
     if took == (true, true) {
@@ -794,7 +813,7 @@ async fn ticket(me: &Me, book: &Book, asked: &Asked, id: &str, a: &Value) -> Res
         let e = lost(e);
         return Err(ApiError(e.0, json!({ "error": format!("{} {}", partly(accept, took, &after.who), e.why()) })));
     }
-    let after = stand(&read_back(me, id).await?);
+    let after = stand(&read_back_until(me, id, |now| taken(&stand(now), accept, &user) == (true, true)).await?);
     match taken(&after, accept, &user) {
         (true, true) => Ok(true),
         took => Err(fail(StatusCode::BAD_GATEWAY, partly(accept, took, &after.who))),
