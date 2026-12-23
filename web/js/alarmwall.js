@@ -266,9 +266,10 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     } catch (e) {
       if (e.status === 429) got = null;
       else {
-        // Asked once more in a while: the recorder had not written it yet, or did not answer.
-        const again = !want.had.again && (e.status === 502 || (e.status === 404 && Date.now() - Number(time) < YOUNG));
-        got = { words: e.status === 404 ? 'No picture of this moment' : `No picture: ${e.message}`, again: again ? Date.now() + 15000 : 0 };
+        // Final are only "you may not" and "nothing recorded" (the latter asked once more for a young alarm: the
+        // recorder had not written it yet). Anything else passes (no answer, the network): asked again every minute.
+        const final = e.status === 403 || (e.status === 404 && (want.had.again || Date.now() - Number(time) >= YOUNG));
+        got = { words: e.status === 404 ? 'No picture of this moment' : `No picture: ${e.message}`, again: final ? 0 : Date.now() + (e.status === 404 ? 15000 : 60000) };
       }
     }
     fetching = false;
@@ -304,7 +305,8 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
       let p = players.get(camId);
       const fresh = !p;
       if (fresh) players.set(camId, p = { view: liveView({ cameraId: camId, name: cam.name, size: 'tile', open: false }), owner: null, mirrors: new Map() });
-      const owner = ids.includes(p.owner) ? p.owner : ids[0];
+      // The selected tile has the player itself: a mirror of one that is scrolled out of sight stands still.
+      const owner = ids.includes(selected) ? selected : ids.includes(p.owner) ? p.owner : ids[0];
       p.owner = owner;
       for (const [alarmId, m] of [...p.mirrors]) if (!ids.includes(alarmId) || alarmId === owner) { m.destroy(); m.el.remove(); p.mirrors.delete(alarmId); }
       for (const alarmId of ids) {
@@ -518,6 +520,9 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     if (document.querySelector('dialog[open], body > [role="menu"]')) return;
     const at = e.target;
     if (at !== document.body && !el.contains(at)) return;
+    // A key on a button of another tile is meant for that tile.
+    const on = at.closest?.('.aw-tile')?.dataset.id;
+    if (on && on !== selected && tiles.has(on) && !tiles.get(on).closed && (KEYS[String(e.key).toLowerCase()] || isMenuKey(e))) choose(on);
     if (at.closest?.('input, textarea, select, [contenteditable]')) return;
     const arrow = { ArrowLeft: [-1, false], ArrowRight: [1, false], ArrowUp: [-1, true], ArrowDown: [1, true] }[e.key];
     const act = KEYS[String(e.key).toLowerCase()];
@@ -545,10 +550,13 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
         if (dead) return;
         const found = (r.items || []).find((v) => String(v.id).toLowerCase() === id);
         if (!found) { onGone(); return; }
+        const was = view;
         view = { ...found, definitions: (found.definitions || []).map((d) => String(d).toLowerCase()) };
         viewError = '';
         onName(found.name);
-        update();
+        // New settings apply at once, on a wall that is being worked on too.
+        const sign = (v) => JSON.stringify([v.order, v.placing, v.grid, v.allDefinitions, v.definitions]);
+        update({ now: !!was && sign(was) !== sign(view) });
       } catch (e) {
         if (dead) return;
         viewError = e.message;

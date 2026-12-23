@@ -35,6 +35,8 @@ const ACTS_A_MINUTE: u32 = 30;
 /// The most alarms one request changes, and the longest comment and reason.
 pub(crate) const ACT_AT_MOST: usize = 100;
 pub(crate) const COMMENT_AT_MOST: usize = 1000;
+/// How many alarms one request accepts or gives back.
+const TICKETS_AT_MOST: usize = 10;
 const REASON_AT_MOST: usize = 200;
 /// The changes are read from a little before the last change seen: two changes in the same
 /// moment, one of them written a little later, are both read. The page takes an alarm twice as once.
@@ -597,6 +599,10 @@ pub(crate) fn check(asked: &ActAsked) -> Result<Asked, ApiError> {
     if asked.to.as_ref().is_some_and(|to| to.chars().count() > 600 || to.chars().any(char::is_control)) {
         return Err(bad("This alarm cannot be assigned to this person"));
     }
+    // Each of them is read back, for up to two seconds: so few that one request stays short.
+    if matches!(act, Act::Accept | Act::GiveBack) && ids.len() > TICKETS_AT_MOST {
+        return Err(bad(format!("Accept or give back at most {TICKETS_AT_MOST} alarms at a time")));
+    }
     if asked.take_over && act != Act::Accept {
         return Err(bad("Taking over is said only when an alarm is accepted"));
     }
@@ -822,17 +828,12 @@ async fn ticket(me: &Me, book: &Book, asked: &Asked, id: &str, a: &Value) -> Res
 
 /// One alarm: read, checked, changed, and written into Activity. On failure: its name (when it was read) and why.
 async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Result<(), Box<(Value, ApiError)>> {
-    // Held from the reading to the reading back: two users never both accept one alarm.
-    let _in_work = match asked.act {
-        Act::Accept | Act::GiveBack => match InWork::take(me.client.base(), id) {
-            Some(held) => Some(held),
-            None => {
-                let e = conflict(IN_WORK_SAID);
-                super::note_refused(app, &me.user, asked.act.audit(), &format!("alarm {id}"), &e);
-                return Err(Box::new((Value::Null, e)));
-            }
-        },
-        _ => None,
+    // Held from the reading to the reading back, by every action: two users never both accept one alarm, and no
+    // other change (each sends the state it read) lands in the middle of an accept or a give back.
+    let Some(_in_work) = InWork::take(me.client.base(), id) else {
+        let e = conflict(IN_WORK_SAID);
+        super::note_refused(app, &me.user, asked.act.audit(), &format!("alarm {id}"), &e);
+        return Err(Box::new((Value::Null, e)));
     };
     let read = me.client.call(Method::GET, &format!("alarms/{id}?include=data"), None).await;
     let alarm = match read {
@@ -857,7 +858,7 @@ async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Re
         let name = |id: &str| book.priorities.iter().find(|(_, known, _)| known.eq_ignore_ascii_case(id)).map_or("?", |(.., name)| name);
         detail.push_str(&format!(": {} -> {}", a["priority"]["name"].as_str().unwrap_or_else(|| name(now)), name(id)));
     }
-    if asked.act == Act::Accept {
+    if matches!(asked.act, Act::Accept | Act::GiveBack) {
         let has = stand(a).who;
         if !has.is_empty() && !same(&has, &assignee(me.client.milestone_name())) {
             detail.push_str(&format!(" from {}", cut(&has, 200)));
@@ -946,6 +947,10 @@ mod tests {
         assert_eq!(refused(ActAsked { to: Some("anna".into()), ..asked(&[A], "hold", None, None) }), "A person is named only when an alarm is assigned");
         assert_eq!(refused(ActAsked { to: Some("an\nna".into()), ..asked(&[A], "assign", None, None) }), "This alarm cannot be assigned to this person");
         assert_eq!(refused(ActAsked { take_over: true, ..asked(&[A], "giveback", None, None) }), "Taking over is said only when an alarm is accepted");
+        let many: Vec<String> = (0..11).map(|n| format!("11111111-1111-1111-1111-1111111111{n:02}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(refused(asked(&many, "accept", None, None)), "Accept or give back at most 10 alarms at a time");
+        assert!(check(&asked(&many, "hold", None, None)).is_ok());
         assert!(check(&ActAsked { take_over: true, ..asked(&[A], "accept", Some("mine now"), None) }).unwrap().take_over);
         let priority = "A priority is named when the priority of an alarm is changed, and only then";
         assert_eq!(refused(asked(&[A], "priority", None, None)), priority);

@@ -1003,7 +1003,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   and 5 s after, nothing changes place and the grid keeps its size: a new alarm takes a free square or waits behind a bar with
   "Show", a closed one says Closed where it stood. All of it is `arrange` (pure).
 - **Tile**: the picture fills it; priority as a word in its colour, name and, at the right, the time of the alarm with its age ("22:07:45 · 8 min") lie over its top on a dark fade (owner's
-  wish: no coloured edge, no line of its own); the picture (a still of the moment, or why
+  wish: no coloured edge, no line of its own); the picture (a still of the moment, kept; of a failure only "you may not" and "nothing recorded" are kept, anything else is asked again every minute; or why
   there is none; live, "LIVE", for the selected tile and every alarm the user has, In progress or On hold, without a limit of
   our own); "Camera 1 of N", a button that shows the alarm's next camera in the tile (`turned`, forgotten with the tile); at the foot who has it in words and round icon buttons (tooltip and `aria-label`), the next step in the
   accent. Somebody else's is dimmed and offers Take over (asks first) and More. At 5×5 the buttons are on the selected tile only.
