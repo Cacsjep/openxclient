@@ -174,25 +174,24 @@ const lasted = (ms) => {
 };
 
 /**
- * When a camera was offline: how many outages began in each hour of the day (in the time of this browser), so that one
- * that fails at the same hour shows; no strip of the range above it (owner, 2026-12-23). `one` is the camera as the
- * service answers it.
+ * When a camera was offline: a stepped line, online or offline, over the times `t` of the other charts of the dialog
+ * (owner, 2026-12-23). `one` is the camera as the service answers it; `add` keeps the chart for the redraw.
  */
-function outageCard(one) {
+function outageCard(one, t, add = (x) => x) {
   const spans = one.outages || [];
   const [from, to] = one.range || [0, 0];
   const share = one.online === null || one.online === undefined ? '' : `online ${num(one.online, 1)} % of the time`;
   if (!spans.length || !(to > from)) return card('Outages', share, h('p', { class: 'sec st-none' }, 'No outage in this range.'));
   const total = spans.reduce((sum, [a, b]) => sum + (b - a), 0);
   const longest = spans.reduce((m, x) => (x[1] - x[0] > m[1] - m[0] ? x : m));
-  const hours = Array(24).fill(0);
-  for (const [a] of spans) if (a > from) hours[new Date(a).getHours()] += 1; // one that began before the range has no hour here
-  const most = Math.max(1, ...hours);
-  const bars = h('div', { class: 'st-hours', role: 'img', 'aria-label': 'Outages by the hour of the day they began' },
-    hours.map((n, hr) => h('div', { class: 'st-hour', 'data-tip': `${String(hr).padStart(2, '0')}:00 to ${String(hr).padStart(2, '0')}:59 · ${plural(n, 'outage')}` },
-      h('i', { style: `height:${n ? Math.max(6, (n / most) * 100) : 0}%` }, n ? h('b', {}, String(n)) : null), h('small', {}, hr % 3 === 0 ? String(hr).padStart(2, '0') : ''))));
+  // Online or offline over the range, on the times of the other charts and with edges, not bars (owner, 2026-12-23):
+  // a point is offline when an outage touches its time, so that one of 30 seconds shows in a range of weeks.
+  const width = t.length > 1 ? t[1] - t[0] : to - from;
+  const values = t.map((at) => (spans.some(([a, b]) => a < at + width && b > at) ? 0 : 1));
+  const names = (i) => { const hit = spans.filter(([a, b]) => a < t[i] + width && b > t[i]); return hit.length ? hit.slice(0, 3).map(([a, b]) => `${when(a)} to ${b >= to ? 'now, still offline' : when(b)} · ${lasted(b - a)}`).join('; ') : ''; };
+  const line = add(chart(t, [{ name: 'Online', values, c: 3 }], { step: true, most: 1, height: 120, names, fmt: (v) => (v >= 1 ? 'Online' : v <= 0 ? 'Offline' : '') }));
   return card('Outages', [share, `${plural(spans.length, 'outage')}${one.outagesCut ? ' (the newest)' : ''}`, `${lasted(total)} offline in all`, `longest ${lasted(longest[1] - longest[0])}, from ${when(longest[0])}`].filter(Boolean).join(' · '),
-    h('h3', { class: 'cap st-sub' }, 'By the hour of the day they began'), bars);
+    line);
 }
 
 // ---------- the page
@@ -287,7 +286,7 @@ export function statisticsPage(main, { chrome }) {
       const coarse = Math.max(0, Math.ceil(300 / (got.step || 300)) - 1); // a single camera is written every 5 minutes
       const add = (c) => { mine.push(c); return c.el; };
       fill(box,
-        outageCard(one),
+        outageCard(one, t, add),
         card('Frames a second', 'what came and what the camera was asked for', add(chart(t, [{ name: 'Received', values: one.fps }, { name: 'Asked for', values: one.asked }], { fmt: fps, join: coarse }))),
         card('Bit rate per stream', null, one.streams.length ? add(chart(t, one.streams.slice(0, 4).map((x) => ({ name: x.name, values: x.bps })), { fmt: rate, join: coarse })) : h('ak-empty', { heading: 'No stream figures in this range' })));
       mine.forEach((c) => c.draw());

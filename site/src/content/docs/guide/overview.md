@@ -36,15 +36,15 @@ A storage is marked as a warning from 90 % full and as critical from 95 %.
 A table with one row per recording server: **Connected**, **Not connected**, **Disabled** or, with a warning,
 **Failover … stands in** (a failover server records for it; the figure above says how many are on failover), how many of its
 cameras are online and offline, **Incoming** (the bit rate it receives from its cameras), **Recorded** (how much of
-that it records), its storage and its version. What it sends to clients Milestone does not tell. The storage shown is every storage
+that it records) and its storage. What it sends to clients Milestone does not tell. The storage shown is every storage
 of the server that is not available or nearly full, else its fullest one, with its name, how long it keeps
 recordings, how full it is and a bar. Under a server that is not connected stands the reason. Press a row to
-open the server. In a narrow window the bit rates and the version are left out.
+open the server. In a narrow window the bit rates are left out.
 
 ## Failover and mobile servers
 
 Shown when Milestone has failover or mobile servers: one row per server with its group or kind and how it is:
-**Answers**, **Does not answer**, **Stands in for …** (a failover server at work, in blue) or **Disabled**; a mobile server also with its version. Press a row to open the server.
+**Answers**, **Does not answer**, **Stands in for …** (a failover server at work, in blue) or **Disabled**. Press a row to open the server.
 
 ## Smart and Management Client users
 

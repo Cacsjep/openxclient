@@ -457,8 +457,7 @@ function recorderRows(r) {
     // What it receives from the cameras, and of that what it records; what goes out to clients Milestone does not tell.
     by(r.ok && r.bytesPerSecond ? r.bytesPerSecond : null, cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.bytesPerSecond) : '–')),
     by(r.ok && r.bytesPerSecond ? r.recordedBytesPerSecond || 0 : null, cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.recordedBytesPerSecond || 0) : '–')),
-    by(Math.max(-1, ...stos.map((x) => x.percent ?? -1)) >= 0 ? Math.max(...stos.map((x) => x.percent ?? -1)) : null, cell('', wrong.length ? h('span', { class: 'ov-stos' }, wrong.map((x) => storageOf(x, 0))) : top ? storageOf(top, stos.length - 1) : h('span', { class: 'sec' }, '–'))),
-    cell('num ov-wide', r.version || '–')),
+    by(Math.max(-1, ...stos.map((x) => x.percent ?? -1)) >= 0 ? Math.max(...stos.map((x) => x.percent ?? -1)) : null, cell('', wrong.length ? h('span', { class: 'ov-stos' }, wrong.map((x) => storageOf(x, 0))) : top ? storageOf(top, stos.length - 1) : h('span', { class: 'sec' }, '–')))),
   why ? h('tr', { class: 'ov-why', role: 'row', 'data-follows': '' }, cell('', h('span', {}, mark('warn', 'bad'), h('span', {}, why)))) : null];
 }
 
@@ -474,7 +473,7 @@ export function otherServersCard() {
   const TONE_ICON = { ok: 'check', bad: 'warn', warn: 'warn', work: 'sync', off: 'pause' };
   return card('Failover and mobile servers', null, h('div', { class: 'ov-rows' }, all.map(([s, what, key]) => {
     const [tone, why] = reachOf(s);
-    return line(`go:${key}`, mark(TONE_ICON[tone] || 'clock', tone || 'idle'), h('span', { class: 'ov-two' }, h('strong', {}, s.name), h('small', {}, why ? `${what} · ${why}` : what)), s.version || null, 'ov-plain');
+    return line(`go:${key}`, mark(TONE_ICON[tone] || 'clock', tone || 'idle'), h('span', { class: 'ov-two' }, h('strong', {}, s.name), h('small', {}, why ? `${what} · ${why}` : what)), null, 'ov-plain');
   })));
 }
 
@@ -490,7 +489,7 @@ export function mobileUsersCard() {
   if (!rows.length) return card('Mobile users', null, plain, h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Nobody uses the mobile app now.'));
   const several = new Set(rows.map(([m]) => m.id)).size > 1;
   return card('Mobile users', null, plain, h('div', { class: 'ov-rows' }, rows.map(([m, u]) => line(`go:mobile:${m.id}`, null,
-    h('span', { class: 'ov-two' }, h('strong', {}, u.name), several ? h('small', {}, m.name) : null), `${bitrate(u.bytesOut)} out · ${bitrate(u.bytesIn)} in`))));
+    h('span', { class: 'ov-two' }, h('strong', {}, u.name), several ? h('small', {}, m.name) : null), `${bitrate(u.bytesOut)} @ ${plural((u.connections || []).length, 'connection')}`)))); // what goes out to the app; the mobile server's own figure
 }
 
 /** Who is connected to the Event Server, for administrators: who uses the Smart Client or the
@@ -585,7 +584,7 @@ export function statusPage(main, { chrome, options }) {
         h('div', { class: 'ov-stack' },
           card('Recording servers', ['go:recorders', 'All servers'],
             recorders.length ? h('table', { class: 'ov-table', role: 'table' },
-              h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, [['', 'Server'], ['num', 'Cameras'], ['num ov-wide', 'Incoming'], ['num ov-wide', 'Recorded'], ['', 'Storage'], ['num ov-wide', 'Version']].map(([cls, text]) => h('th', { class: cls || null, role: 'columnheader' }, text)))),
+              h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, [['', 'Server'], ['num', 'Cameras'], ['num ov-wide', 'Incoming'], ['num ov-wide', 'Recorded'], ['', 'Storage']].map(([cls, text]) => h('th', { class: cls || null, role: 'columnheader' }, text)))),
               h('tbody', { role: 'rowgroup' }, recorders.map(recorderRows))) : h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Milestone lists no recording servers.')),
           otherServersCard(),
           camerasCard(c),

@@ -24,7 +24,7 @@ downloads every series of the open tab in that range.
   how much of the range it was online, how often it was lost, its average bit rate and frames a second, the frames
   a second it was asked for, how much room its recordings take now (whatever the range; a dash for a
   disabled camera, and while its recording server does not say), and its bit rate as a small curve. A press on a camera opens a dialog: first its
-  **outages**, as bars of how many began in each hour of the day, with their number and the time offline in all (a camera that fails every night at the same hour shows there), then its frames a second and
+  **outages**, as a line over the chosen time range that drops while the camera was offline, with their number and the time offline in all (a camera that fails every night at the same hour shows there), then its frames a second and
   the bit rate of each of its streams. The table sorts by a press on a column head (at first the cameras
   lost most often come first), and from nine cameras on a search narrows it. It shows 200 cameras at most, chosen in
   the order it is sorted by: "N more. Narrow the search to see them."

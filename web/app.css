@@ -335,7 +335,7 @@
   .ov-stack { display: grid; gap: 14px; min-width: 0; align-items: start; }
   .ov.solo .ov-cols { grid-template-columns: minmax(0, 1fr); } .ov.solo .ov-stack { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
   /* The table is a grid whose rows share its columns: a row can be pressed as a whole, a line under it reaches across, and a narrow page drops columns. */
-  .ov-table { display: grid; grid-template-columns: minmax(0, 24fr) minmax(0, 12fr) minmax(0, 12fr) minmax(0, 12fr) minmax(0, 27fr) minmax(0, 15fr); margin-top: 8px; }
+  .ov-table { display: grid; grid-template-columns: minmax(0, 26fr) minmax(0, 13fr) minmax(0, 13fr) minmax(0, 13fr) minmax(0, 35fr); margin-top: 8px; }
   .ov-table :is(thead, tbody) { display: contents; }
   .ov-table tr { position: relative; display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; }
   .ov-table tbody tr:not(.ov-why) { border-top: 1px solid var(--sep); } .ov-table tbody tr:hover, .ov-table tbody tr.has-why:hover + .ov-why, .ov-table tbody tr:has(+ .ov-why:hover) { background: var(--group-hover); }
@@ -1703,13 +1703,6 @@
   .st-grid.st-one { grid-template-columns: minmax(0, 1fr); }
   dialog.ak-dialog:has(.st-one) { width: min(960px, calc(100vw - 32px)); max-width: none; }
   .st-card { min-width: 0; padding: 14px 16px; border-radius: 12px; background: var(--group); }
-  /* The outages of a camera: bars of the 24 hours of the day. */
-  .st-sub { margin: 6px 0 22px; padding: 0; font-size: 12px; }
-  .st-hours { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 3px; height: 110px; }
-  .st-hour { display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; height: 100%; }
-  .st-hour i { position: relative; display: block; border-radius: 3px 3px 0 0; background: var(--st-2); }
-  .st-hour i b { position: absolute; left: 0; right: 0; top: -15px; font: inherit; font-size: 11px; font-style: normal; text-align: center; color: var(--sec); }
-  .st-hour small { flex: none; height: 16px; border-top: 1px solid color-mix(in srgb, var(--text) 14%, transparent); font-size: 11px; text-align: center; color: var(--sec); }
   .st-none { margin: 4px 0 0; }
   .st-card > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 6px; } .st-card > header .cap { margin: 0; padding: 0; font-size: 13px; } .st-card > header .sec { font-size: 12px; }
   .st-grid > .st-card:first-child, .st-grid > .st-card:has(.st-table), .st-which { grid-column: 1 / -1; }
