@@ -773,9 +773,12 @@ impl Report {
         if target.secure {
             detail.push("certificate not checked".to_string());
         }
-        let path = target.path.strip_prefix('/').unwrap_or(&target.path);
+        // Without what follows a question mark: an address may carry a key there, and no answer repeats one (2.7).
+        // The page sets the path it was given.
+        let shown = target.path.split('?').next().unwrap_or("");
+        let path = shown.strip_prefix('/').unwrap_or(shown);
         json!({
-            "host": target.host, "port": target.port, "path": target.path, "secure": target.secure,
+            "host": target.host, "port": target.port, "path": shown, "secure": target.secure,
             "summary": { "state": state, "text": text, "detail": detail.join(" · ") },
             "steps": self.steps.all(),
             "video": self.video,
@@ -852,7 +855,9 @@ fn login_failed(steps: &mut Steps, said: &Said) {
         Said::Refused => "The device refuses this user name and password.",
         _ => "The device asks for a kind of login that cannot be checked.",
     };
-    steps.set("login", State::Bad, text);
+    // [M] 2026-12-23, an AXIS camera: a path that does not exist is answered like a wrong login (401), also with the right one.
+    let hint = if matches!(said, Said::Refused) { "Some devices answer a path that does not exist in the same way." } else { "" };
+    steps.hinted("login", State::Bad, text, hint);
 }
 
 fn no_answer(fault: Fault) -> &'static str {

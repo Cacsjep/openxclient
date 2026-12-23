@@ -447,6 +447,19 @@ Administrators; the camera list is filtered to what the caller may read.
   Stream`), `keepAliveType` (`Default`, `OPTIONS`, `OPTIONS_NO_URL`, `GET_PARAMETER`, `RTCP`, `NEVER`),
   `retrievalMode` (`Streaming`, `Snapshot`). Hardware driver settings: `includeOptionsOnRTSPPlay`, `httpSEnabled`,
   `httpSPort`, `httpSValidateCertificate`, `httpSValidateHostname`.
+- [M] 2026 R2 (26.2), 2026-12-23: **a second hardware at the same address and port is taken and never started.**
+  A Universal hardware added at `http://<host>:80/` while another hardware (ONVIF driver) was at that address
+  answered as added, took its stream settings, and the recording server reported no status for its camera for
+  minutes; removed and added at a port no hardware of that host used, its camera had a picture after 3 s with the
+  same settings. The port of a Universal hardware's own address carries nothing for RTSP (the RTSP port is a setting
+  of the stream), so the page takes the first port from 80 on that no hardware at that host uses. Another matter:
+  a device whose MAC address a hardware of the recording server has is refused at once (`VMO60276`, "The hardware is
+  already defined on the recording server."), seen with the ONVIF driver against a hardware of the vendor's driver.
+- [M] the same day, a camera with firmware of 2026: the ONVIF driver made 1 camera, 1 speaker, 1 metadata device,
+  5 inputs and 1 output where the device's own ONVIF answers named 1 input and no audio output; the check's count is
+  a forecast, and what Milestone made beyond it stays switched off. Its camera had a picture within a minute without
+  a stream setting written. A path that does not exist is answered by that camera's RTSP server with 401, like a
+  wrong login, also with the right one.
 - [D] Of the Universal driver: nothing is checked when the hardware is added; the path is entered without the host;
   the codec is not detected; Milestone does not show streams with B-frames.
 - [D] Of the ONVIF driver: it conforms to Profiles S, T, G and M, uses Media 2 when the device offers it (H.265 needs

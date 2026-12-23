@@ -219,6 +219,9 @@ fn scopes_of(xml: &str) -> Scopes {
     out
 }
 
+/// A bit rate limit from this on means none is set. [M] 2026-12-23, an AXIS camera answers the largest 32 bit number.
+const NO_LIMIT_KBIT: u64 = 1_000_000;
+
 #[derive(Default, Debug, PartialEq)]
 struct Profile {
     token: String,
@@ -259,14 +262,14 @@ fn profiles_of(xml: &str) -> Vec<Profile> {
             let output = of("AudioOutput", "AudioOutputConfiguration").or_else(|| child(profile, "Extension").and_then(|e| child(e, "AudioOutputConfiguration")));
             Profile {
                 token: attribute(profile, "token").unwrap_or("").to_string(),
-                name: named(&child(profile, "Name").and_then(|n| n.text()).unwrap_or("")),
+                name: named(child(profile, "Name").and_then(|n| n.text()).unwrap_or("")),
                 codec,
                 video: encoder.is_some(),
                 source: of("VideoSource", "VideoSourceConfiguration").and_then(|s| text(s, "SourceToken")).unwrap_or_default(),
                 width: resolution.and_then(|r| text(r, "Width")).and_then(|v| v.parse().ok()),
                 height: resolution.and_then(|r| text(r, "Height")).and_then(|v| v.parse().ok()),
                 fps: rate.and_then(|r| text(r, "FrameRateLimit").or_else(|| attribute(r, "FrameRateLimit").map(str::to_string))).and_then(|v| v.parse().ok()).filter(|f: &f64| f.is_finite()),
-                bitrate: rate.and_then(|r| text(r, "BitrateLimit")).and_then(|v| v.parse::<u64>().ok()).map(|kbit| kbit.saturating_mul(1000)),
+                bitrate: rate.and_then(|r| text(r, "BitrateLimit")).and_then(|v| v.parse::<u64>().ok()).filter(|kbit| *kbit < NO_LIMIT_KBIT).map(|kbit| kbit.saturating_mul(1000)),
                 ptz: of("PTZ", "PTZConfiguration").is_some(),
                 microphone: of("AudioEncoder", "AudioEncoderConfiguration").is_some() || of("AudioSource", "AudioSourceConfiguration").is_some(),
                 speaker: output.is_some(),
@@ -554,7 +557,7 @@ fn report(target: &Target, steps: &Steps, found: &Found) -> Value {
         "device": { "make": found.info.make, "model": found.info.model, "firmware": found.info.firmware },
         "version": found.version,
         "services": found.services.iter().map(|s| json!({ "name": s.name, "version": s.version })).collect::<Vec<_>>(),
-        "profiles": ["S", "T", "G", "M"].iter().map(|l| json!({ "letter": l, "declared": found.scopes.letters.contains(l) })).collect::<Vec<_>>(),
+        "profiles": (["S", "T", "G", "M"].iter().map(|l| json!({ "letter": l, "declared": found.scopes.letters.contains(l) })).collect::<Vec<_>>()),
         "streams": found.streams.iter().map(|p| json!({ "name": p.name, "codec": p.codec, "width": p.width, "height": p.height, "fps": p.fps, "bitrate": p.bitrate })).collect::<Vec<_>>(),
         "found": { "cameras": found.cameras, "microphones": u8::from(found.microphone), "speakers": u8::from(found.speaker), "metadata": u8::from(found.metadata), "inputs": found.inputs, "outputs": found.outputs },
         "ptz": { "present": found.ptz_present, "complete": complete, "continuous": ptz.continuous, "absolute": ptz.absolute, "relative": ptz.relative, "home": ptz.home, "presets": ptz.presets },

@@ -1,7 +1,7 @@
 // Add hardware with a check first: an RTSP source (Universal driver) or an ONVIF device (ONVIF driver). The address,
 // the service's report of the device, the names and groups, then the writes one after the other, each said in its line.
 // The check runs on the OpenXClient computer, not on the recording server. A failed check warns and never blocks.
-import { h, fill, icon, plural, toast, labelled, byNameOf, keep, kept } from './util.js';
+import { h, fill, icon, plural, toast, labelled, byNameOf, keep, kept, bitrate } from './util.js';
 import { get, post, put } from './api.js';
 import { confirmDialog, askName, keepFocus, said, typedIn } from './ui.js';
 import { pickDialog } from './picker.js';
@@ -56,6 +56,9 @@ export function rtspParts(value) {
     user: login === undefined ? null : decoded(colon < 0 ? login : login.slice(0, colon)), pass: colon < 0 ? null : decoded(login.slice(colon + 1)),
     url: `${scheme.toLowerCase()}://${host}${port === undefined ? '' : `:${number}`}${rest}` };
 }
+
+/** A name at the start of a sentence: "the recording server" stands in where the name is not known. */
+const upper = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
 /** `way`: "rtsp" or "onvif"; `ctx`: { recorderId, recorder, drivers } as the first step of the wizard has them. */
 export function addWithCheck(way, { recorderId, recorder, drivers }) {
@@ -137,7 +140,8 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
   function settings() {
     const set = st.report?.set || {};
     if (!rtsp) return { ptz: !!set.ptz };
-    return st.report ? set : { connectionURI: st.target.path, rTSPPort: st.target.port };
+    // The path is the typed one: the service leaves out what follows a question mark, which may be a key.
+    return st.report ? { ...set, connectionURI: st.target.path } : { connectionURI: st.target.path, rTSPPort: st.target.port };
   }
   /** How many devices of each kind the check predicts. */
   function predicted() {
@@ -164,7 +168,7 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
     return out.filter(([, v]) => v !== '');
   }
 
-  const videoWords = (v) => [v.codec, v.width && v.height ? `${v.width} × ${v.height}` : '', v.fps ? `${v.fps} fps` : '', v.bitrate ? text(v.bitrate) : ''].filter(Boolean).join(', ');
+  const videoWords = (v) => [v.codec, v.width && v.height ? `${v.width} × ${v.height}` : '', v.fps ? `${v.fps} fps` : '', v.bitrate ? bitrate(v.bitrate / 8) : ''].filter(Boolean).join(', ');
   const declared = () => (st.report?.profiles || []).filter((p) => p?.letter);
   const stepRow = (s) => {
     const [mark, tone] = MARKS[s.state] || MARKS.na;
@@ -178,10 +182,9 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
     if (!r) { fill(checkBox, h('ak-banner', { kind: 'bad' }, st.failed), notice()); return; }
     const sum = r.summary || {};
     const device = r.device || {};
-    const services = (r.services || []).map((s) => [s.name, s.version].filter(Boolean).join(' ')).filter(Boolean);
     const table = !rtsp && r.streams?.length ? h('table', { class: 'set-table kv chk-streams' },
       h('thead', {}, h('tr', {}, ['Profile', 'Codec', 'Size', 'fps', 'Bit rate'].map((t) => h('th', {}, t)))),
-      h('tbody', {}, r.streams.map((s) => h('tr', {}, [s.name, s.codec, s.width && s.height ? `${s.width} × ${s.height}` : '', s.fps, s.bitrate].map((v) => h('td', {}, text(v))))))) : null;
+      h('tbody', {}, r.streams.map((s) => h('tr', {}, [s.name, s.codec, s.width && s.height ? `${s.width} × ${s.height}` : '', s.fps, s.bitrate ? bitrate(s.bitrate / 8) : ''].map((v) => h('td', {}, text(v))))))) : null;
     fill(checkBox,
       h('ak-banner', { kind: { ok: 'ok', bad: 'bad' }[sum.state] || 'warn' }, h('b', {}, text(sum.text)), sum.detail ? h('div', {}, text(sum.detail)) : null),
       h('div', { class: 'wiz-two as-form' },
@@ -189,7 +192,7 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
         h('div', { class: 'wiz-part' },
           rtsp ? null : section('ONVIF conformance, as the device declares it',
             fact('Device', [device.make, device.model].filter(Boolean).join(' ')), fact('Firmware', text(device.firmware)),
-            fact('ONVIF version', text(r.version)), fact('Services', services.join(', ')),
+            fact('ONVIF version', text(r.version)),
             declared().map((p) => h('div', { class: 'row' }, h('span', { class: `badge chk-profile${p.declared ? ' on' : ''}` }, text(p.letter)),
               h('span', { class: 'grow' }, h('span', { class: 'title' }, p.declared ? PROFILES[p.letter]?.[0] || 'Declared' : 'Not declared'), PROFILES[p.letter] ? h('span', { class: 'sub' }, PROFILES[p.letter][1]) : null)))),
           table ? [h('div', { class: 'cap' }, 'Streams'), table] : null,
@@ -335,8 +338,22 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
     const t = st.target;
     const driver = checkDriver(drivers, way);
     if (!driver) stop(`${recorder} does not list the ${about.driver}.`);
-    // The RTSP port is a setting of the stream: the hardware itself is the device's web address.
-    const made = await post(`recorders/${encodeURIComponent(recorderId)}/hardware`, { address: `${t.host}:${rtsp ? 80 : t.port}`, https: false, driverId: driver.id, userName: t.userName, password: t.password })
+    // The RTSP port is a setting of the stream, so the port of the hardware's own address carries nothing for a
+    // Universal hardware. It must only differ from every other hardware at this host: a second one at the same
+    // address and port is taken by Milestone and never started by the recording server (6.7).
+    let webPort = 80;
+    if (rtsp) {
+      const used = new Set();
+      try {
+        for (const row of (await get('status/hardware')).rows || []) {
+          let at = null;
+          try { at = new URL(row.address); } catch { continue; }
+          if (at.hostname.toLowerCase() === String(t.host).toLowerCase().replace(/^\[|\]$/g, '')) used.add(Number(at.port) || (at.protocol === 'https:' ? 443 : 80));
+        }
+      } catch { /* not known: the usual port */ }
+      while (used.has(webPort) && webPort < 80 + 64) webPort += 1;
+    }
+    const made = await post(`recorders/${encodeURIComponent(recorderId)}/hardware`, { address: `${t.host}:${rtsp ? webPort : t.port}`, https: false, driverId: driver.id, userName: t.userName, password: t.password })
       .catch((e) => {
         // Without an answer, or with a failure of a server, the task may have gone through.
         st.unsure = !e.status || e.status >= 500 || e.body?.outcome === 'running';
@@ -456,10 +473,10 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
       if (st.closed) break;
       let row = null;
       try { row = await get(`status/devices/${encodeURIComponent(st.camera)}?fresh=1`); } catch { /* not known yet: asked again */ }
-      if (row?.state === 'online') return `${recorder} reaches the device.`;
+      if (row?.state === 'online') return `${upper(recorder)} reaches the device.`;
       if (row?.state === 'unlicensed') return { warn: 'The camera is not licensed, so it gives no picture until a licence is added.' };
     }
-    return { warn: `No picture yet. ${recorder} most likely cannot reach ${st.target.host} on its network, or the login is not the one of the device.` };
+    return { warn: `No picture yet. ${upper(recorder)} most likely cannot reach ${st.target.host} on its network, or the login is not the one of the device.` };
   }
 
   async function addAll() {
