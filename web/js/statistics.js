@@ -281,8 +281,8 @@ export function statisticsPage(main, { chrome }) {
 
   // ----- the header of the time shown: weeks, days or hours, and one window back and on
 
-  const earlier = h('button', { type: 'button', 'aria-label': 'Earlier', onclick: () => shift(-1) }, '‹');
-  const later = h('button', { type: 'button', 'aria-label': 'Later', onclick: () => shift(1) }, '›');
+  const earlier = h('button', { type: 'button', class: 'st-back', 'aria-label': 'Earlier', onclick: () => shift(-1) }, icon('chevron'));
+  const later = h('button', { type: 'button', 'aria-label': 'Later', onclick: () => shift(1) }, icon('chevron'));
   const cells = h('div', {});
   days.append(earlier, cells, later);
   function paintDays() {
