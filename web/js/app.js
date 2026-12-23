@@ -34,6 +34,7 @@ import * as idp from './idp.js';
 import { dashboardsPage, dashboardPage, whenDashboardsChange } from './viewitems.js';
 import { mapListPage, mapPage, whenMapsChange } from './maps.js';
 import { tileServersPage } from './tileservers.js';
+import { assistantsPage } from './assistants.js';
 import { recorderFrame, serverFolderPage, failoverGroupPage, failoverServerPage, mobilePage, whenServersChange, watchServers, stopServers } from './servers.js';
 import { areaOf, mapsFolderPage } from './areas.js';
 
@@ -411,7 +412,7 @@ function route(key) {
   if (key.startsWith('map:')) return S.admin ? [mapPage, key.slice(4)] : [overview, ''];
   if (key.startsWith('mslog:')) return [pages.milestoneLogPage, key.slice(6)];
   // A Map, not an object: a key that came from the address or the browser's storage never reaches a property of Object ("constructor").
-  const plain = new Map([['overview', overview], ['status', overview], ['roles', rolesPage], ['licenses', licensePage], ...(S.admin ? [['groups', pages.groupsPage], ['activity', pages.activityPage], ['reports', pages.reportsPage], ['works', workList], ['log', pages.logPage], ['connection', pages.settingsPage], ['statsettings', statisticsSettings], ['statistics', statisticsPage], ['idp', idp.mount]] : [])]);
+  const plain = new Map([['overview', overview], ['status', overview], ['roles', rolesPage], ['licenses', licensePage], ...(S.admin ? [['groups', pages.groupsPage], ['activity', pages.activityPage], ['reports', pages.reportsPage], ['works', workList], ['log', pages.logPage], ['connection', pages.settingsPage], ['statsettings', statisticsSettings], ['assistants', assistantsPage], ['statistics', statisticsPage], ['idp', idp.mount]] : [])]);
   return [plain.get(key) || overview, ''];
 }
 
@@ -581,7 +582,11 @@ async function shell({ fresh = false } = {}) {
     if (!(await open(key, {}, true, false)) && page) history.pushState({ oxc: page.key }, '', location.pathname + location.search);
   };
   // A page asked for while the Viewing mode shows (the smart bar): the Configuration comes back with that page.
-  onGo((key, options) => { if (viewing) { page = { key, options, view: null, asked: true }; setMode('config'); return; } open(key, options, !(page && page.key === key)); });
+  onGo((key, options) => {
+    if (viewing) { page = { key, options, view: null, asked: true }; setMode('config'); return; }
+    if (page?.key === key && page.view?.dirty?.()) return; // the open page with unsaved changes is not drawn anew
+    open(key, options, !(page && page.key === key));
+  });
   tree.mount(treeBox, (key) => go(key), railBox, () => { search.value = ''; });
   whenRecordersChange(() => tree.paint()); // the recording servers and cameras under Servers
   whenServersChange(() => tree.paint()); // the failover and mobile servers
@@ -695,6 +700,7 @@ async function rights() {
     const session = await get('session');
     if (!S.user || !session.user || S.user !== who || session.user !== who) return; // the answer is for who was signed in when it was asked
     S.reason = !!session.reason;
+    S.assistant = !!session.assistant;
     const mayChanged = JSON.stringify(session.may || {}) !== JSON.stringify(S.may || {});
     if (!!session.admin !== S.admin) {
       // Not under somebody's hands: unsaved changes and an open dialog are finished first (the

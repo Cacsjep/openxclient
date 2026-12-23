@@ -7,10 +7,11 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
-## [1.2.0] - 2026-12-22
+## [1.2.0] - 2026-12-23
 
 ### Added
 
+- **AI assistant**: Ask the smart bar about the system in your own words, with a model of your choice (Claude, an OpenAI-compatible service or a local model), and let it propose changes that you accept; see the docs for the limits.
 - **Zoom by rectangle**: Drag a rectangle over a picture to zoom to it.
 - **Smart Map and hotspot cells**: A view's Smart Map cell shows its cameras on a map, a hotspot cell shows the camera last clicked in the view or on that map, and a right click makes a cell a hotspot.
 - **Maps in views**: A map of OpenXClient can be dragged into a cell of a view, as a dashboard can.

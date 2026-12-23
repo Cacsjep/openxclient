@@ -8,6 +8,7 @@ export const S = {
   admin: false, // in the Administrators role of Milestone: only then are OpenXClient's own things shown and changed
   tour: false, // whether the service has never shown its first-start tour (tour.js)
   docs: false, // whether this build carries the documentation (docs/index.html)
+  assistant: false, // whether this user may ask the assistant (assistant.js, in the smart bar)
   may: {}, // what Milestone lets this user change: cameras, hardware, recorders, management; false is "known not to", anything else is not known
   status: {},
   data: nothing(),
@@ -29,6 +30,7 @@ export function signedIn(answer) {
   S.may = answer.may || {};
   S.reason = !!answer.reason; // a reason is asked before recordings are opened (reasons.js)
   S.tour = !!answer.tour; // the first-start tour is still owed by this installation (tour.js)
+  S.assistant = !!answer.assistant;
   if ('docs' in answer) S.docs = !!answer.docs;
 }
 

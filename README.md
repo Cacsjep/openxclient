@@ -73,6 +73,7 @@ networks Windows holds for public too), `DESKTOPSHORTCUT=0` (no entry on the des
 | XVideo-Wall: cameras or a view in the Viewing mode of chosen users when an event comes | Built |
 | Alarms in the Viewing mode: list, acknowledge, hold, close, assign, change the priority, comment, statistics | Built |
 | Sign-in with Windows (AD) accounts | Built |
+| AI assistant in the smart bar, with a model of your choice: questions, show and open; proposes some changes to devices | Built |
 | Smart Wall, client profiles | Not planned today |
 
 The complete comparison with Management Client, item by item, is the page *Feature completeness* of the docs

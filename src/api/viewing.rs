@@ -115,9 +115,15 @@ pub async fn cameras(State(app): State<App>, Extension(me): Extension<Me>) -> R 
     cameras.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
     let known: HashSet<String> = cameras.iter().filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
     // The groups are an extra: without them there is still the list of all cameras.
+    let groups_unread = groups.is_err();
     let mut tree: Vec<Value> = groups.ok().and_then(|g| g["array"].as_array().map(|a| a.iter().filter_map(|g| group_out(g, &known)).collect())).unwrap_or_default();
     tree.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
-    Ok(Json(json!({ "cameras": cameras, "groups": tree, "limits": { "cells": app.archive.limits.max_cells, "exportMinutes": app.exports.limits.span_ms / 60_000 } })))
+    let mut out = json!({ "cameras": cameras, "groups": tree, "limits": { "cells": app.archive.limits.max_cells, "exportMinutes": app.exports.limits.span_ms / 60_000 } });
+    // For the search by name: no group is found, which is not that there is none.
+    if groups_unread {
+        out["groupsUnread"] = json!(true);
+    }
+    Ok(Json(out))
 }
 
 // ---------- the views of XProtect

@@ -1,7 +1,7 @@
 // The other items of a map (floorplan.js), beside cameras, links and areas: inputs, outputs, events, microphones, speakers, recording
 // servers and the items of plug-ins. Here is what they are called, the icons any item may have, how one is picked out of Milestone's
 // list, and what a press on one does: an output is switched, a user-defined event triggered, with the user's own login. What a
-// plug-in offers on Milestone's own map is in the code of the plug-in and cannot be read (docs\plans\maps.md).
+// plug-in offers on Milestone's own map is in the code of the plug-in and cannot be read.
 import { h, toast } from './util.js';
 import { get, post } from './api.js';
 import { pickDialog } from './picker.js';

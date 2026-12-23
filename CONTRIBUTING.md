@@ -121,6 +121,9 @@ the topic files of [docs/agents/](docs/agents/), which its first table names.
 
 ## Commits and pull requests
 
+- A local assistant is a project of its own and is listed in the docs by a pull request; a tool it needs is
+  proposed by a pull request of its own, and a fault found while building it is fixed by a pull request of its own. All as
+  [docs/assistant-models.md](docs/assistant-models.md#a-local-assistant-is-its-own-project) says.
 - [Conventional commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `chore:`),
   small, focused and in English. One thing per pull request; for anything large, open an issue first.
 - `cargo test --locked`, `cargo clippy --locked --all-targets` (no warning) and `tools\check-agents.ps1` pass, you have seen

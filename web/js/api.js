@@ -46,40 +46,85 @@ export function socketUrl(path) {
   return url;
 }
 
-async function ask(method, path, data, read = (res) => res.json(), cache = 'no-store') {
+/** Sends a request with what every one carries, and takes what every answer carries. */
+async function send(method, path, data, cache, signal) {
   const id = newId();
   const headers = { Accept: 'application/json', 'X-Request-Id': id };
   const bytes = data instanceof Blob; // a file goes as its bytes, never as a form
   if (data !== undefined) headers['Content-Type'] = bytes ? 'application/octet-stream' : 'application/json';
   let res;
   try {
-    res = await fetch(`api/${path}`, { method, cache, credentials: 'same-origin', headers, body: data === undefined ? undefined : bytes ? data : JSON.stringify(data) });
-  } catch {
+    res = await fetch(`api/${path}`, { method, cache, credentials: 'same-origin', headers, body: data === undefined ? undefined : bytes ? data : JSON.stringify(data), signal });
+  } catch (e) {
+    if (signal?.aborted) throw e;
     const err = new Error('The service does not answer. Is it running?');
     err.ref = id;
     throw err;
   }
   const carried = res.headers.get('X-Page-Build');
   if (carried) { if (!build) build = carried; else if (carried !== build) outdated = true; }
+  return { res, id };
+}
+
+/** The error of a refused request, and what the page does about it. */
+function failure(res, body, id, path) {
+  const ref = res.headers.get('X-Request-Id') || id;
+  const held = res.status === 503 && body && body.retryIn > 0;
+  let text = (body && body.error) || `The service answered with an error (${res.status})`;
+  // What the service could not do itself gets the reference; what it refuses says why already.
+  if (res.status >= 500 && !held) text = `${text.replace(/\.$/, '')} (reference ${ref})`;
+  const err = new Error(text);
+  err.status = res.status;
+  err.body = body;
+  err.ref = ref;
+  lastFailed = ref;
+  if (held) onHeld(body.retryIn);
+  if (res.status === 403 && /^Only members of the Administrators role/.test(text)) onNoAdmin();
+  if (res.status === 401 && path !== 'login' && path !== 'setup') onSignedOut(err.message === 'Sign in first' ? '' : err.message);
+  return err;
+}
+
+async function ask(method, path, data, read = (res) => res.json(), cache = 'no-store') {
+  const { res, id } = await send(method, path, data, cache);
   let body = null;
   try { body = await (res.ok ? read(res) : res.json()); } catch { /* an answer without JSON */ }
-  if (!res.ok) {
-    const ref = res.headers.get('X-Request-Id') || id;
-    const held = res.status === 503 && body && body.retryIn > 0;
-    let text = (body && body.error) || `The service answered with an error (${res.status})`;
-    // What the service could not do itself gets the reference; what it refuses says why already.
-    if (res.status >= 500 && !held) text = `${text.replace(/\.$/, '')} (reference ${ref})`;
-    const err = new Error(text);
-    err.status = res.status;
-    err.body = body;
-    err.ref = ref;
-    lastFailed = ref;
-    if (held) onHeld(body.retryIn);
-    if (res.status === 403 && /^Only members of the Administrators role/.test(text)) onNoAdmin();
-    if (res.status === 401 && path !== 'login' && path !== 'setup') onSignedOut(err.message === 'Sign in first' ? '' : err.message);
-    throw err;
-  }
+  if (!res.ok) throw failure(res, body, id, path);
   return body;
+}
+
+const LINE_AT_MOST = 4000000; // characters: far above what the service sends in one line
+
+/** Posts `data` and hands each line of the answer (a JSON value) to `onLine` as it comes. `signal` ends it. */
+export async function stream(path, data, onLine, signal) {
+  const { res, id } = await send('POST', path, data, 'no-store', signal);
+  if (!res.ok) {
+    let body = null;
+    try { body = await res.json(); } catch { /* an answer without JSON */ }
+    throw failure(res, body, id, path);
+  }
+  const reader = res.body.getReader();
+  const text = new TextDecoder();
+  const line = (l) => {
+    let value;
+    try { value = JSON.parse(l); } catch { return; } // an empty line, or one cut off at the end
+    onLine(value);
+  };
+  let rest = '';
+  try {
+    for (;;) {
+      let part;
+      try { part = await reader.read(); } catch (e) {
+        if (signal?.aborted) throw e;
+        throw new Error('The answer stopped before its end.');
+      }
+      if (part.done) break;
+      const lines = (rest + text.decode(part.value, { stream: true })).split('\n');
+      rest = lines.pop();
+      if (rest.length > LINE_AT_MOST) throw new Error('The answer is too long.');
+      lines.forEach(line);
+    }
+    line(rest + text.decode());
+  } finally { reader.cancel().catch(() => {}); }
 }
 
 export const get = (path) => ask('GET', path);

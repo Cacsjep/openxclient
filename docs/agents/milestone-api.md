@@ -454,6 +454,13 @@ Administrators; the camera list is filtered to what the caller may read.
   have it. Defaults and recordings move between streams in one `PATCH`. The recordings offered are "Primary recording",
   "Secondary recording", "No recording". [U] `recordTo` holds a track id for primary or secondary recording;
   whether those ids are the same on every system is not proven.
+- **The configured streams of many cameras** (`GET /api/streams`, `api\streams.rs`) cost two requests a camera,
+  `cameras/<id>/streams?definitions` and `cameras/<id>/settings?definitions`; the settings of a stream are found by its
+  `streamReferenceId`. [U] which setting keys other drivers use for frame rate, codec, resolution and bit rate (the
+  service reads "codec", "fps" / "frameRate", "resolution", "compression", "controlMode", "targetBitrate", "maxBitrate",
+  "bitrate", whatever their letter case; of these "codec", "resolution", "FPS" and the bit rates are names seen in the
+  page, the rest are guesses); [U] whether one request could cover many cameras; [U] whether a disabled camera gives its
+  settings.
 - [C] Storage: `ChangeDeviceRecordingStorage {"itemSelection":"storages/<id>","moveData":bool}` starts a
   task. `moveData` does nothing: [D] documented as ignored, [M] with true the recordings stayed in the old storage (playable
   there) and were gone when that storage was removed (2026-12-19). So the product offers no such switch.
@@ -861,7 +868,6 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   style of trousers is spelt `FornalPants`; clothes, vehicles and hair have each their own list of colours; a licence plate comes in three ways (`LicensePlateInfo`,
   `Property`, the AXIS event `ALPV.AllPlates`); `NavigationalData` is where the camera itself was. [M] 24 hours of one quiet camera were searched in 0.5 s. [U] busy scenes, several cameras with metadata at once, vehicles.
   `saveSearches` of Config REST (with `FindSaveSearches`, `GetSaveSearch`, `UpdateSaveSearch`) only keeps Smart Client's saved searches and runs none.
-  What may follow: `docs\plans\metadata-search.md`.
 - [M] The recorder does not pace: the relay does. Above 4×, in reverse and while the timeline is
   dragged only key frames are sent. A gap in the recordings is a jump in the times, not an error. A
   group is taken up to 128 MiB and 4096 pictures, then the connection is given up. A cell keeps the

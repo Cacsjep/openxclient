@@ -77,7 +77,7 @@ export function activityPage(main, { chrome }) {
   comfort.show([
     { key: 'time', label: 'Time', width: '170px', format: (v) => stamp(v) || v },
     { key: 'user', label: 'By', width: '150px', format: (v) => v || 'service' },
-    { key: 'action', label: 'What', width: '210px' },
+    { key: 'action', label: 'What', width: '210px', render: (row) => h('span', null, row.action, row.via ? [' ', h('span', { class: 'badge', 'data-tip': 'Done through the AI assistant' }, 'Assistant')] : null) },
     // The reference of the request that did it: pressing it shows the lines of the log that belong to it. What the service did by itself has none.
     { key: 'rid', label: 'Reference', width: '120px', render: (row) => (row.rid && row.rid !== '-' ? h('button', { class: 'link mono', type: 'button', 'aria-label': `Show reference ${row.rid} in the log`, onclick: () => go('log', { ref: row.rid }) }, row.rid) : h('span', {}, '')) },
     { key: 'detail', label: 'Detail', render: (row) => { const text = dated(row.detail); return h('span', { class: row.success ? '' : 'bad', 'data-tip': text.length > 90 ? text : null }, row.success ? text : `Failed: ${text}`); } },

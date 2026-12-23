@@ -1205,7 +1205,8 @@ pub async fn one(State(app): State<App>, Extension(me): Extension<Me>, Path(id):
         Err(e) if e.status == Some(404) => return Err(not_found("This rule")),
         Err(e) => return Err(e.into()),
     };
-    let item = data(&read);
+    let mut item = data(&read);
+    super::events::without_hidden(&mut item);
     let links = links_of(&item);
     let (mut names, mut why) = names_and_why(&me, &links).await;
     // Measured on 2026 R2: a rule made in the Management Client can be stored with an empty event
@@ -1853,6 +1854,20 @@ pub async fn remove_unreadable(State(app): State<App>, Extension(me): Extension<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn one_rule_comes_without_what_is_named_like_a_secret() {
+        const RULE: &str = "cccccccc-0000-4000-8000-000000000001";
+        let base = crate::recorders::tests::stand_in(|head, _| match head {
+            h if h.contains("/IDP/connect/token") => (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into()),
+            h if h.contains(&format!("/rules/{RULE}")) => (200, json!({ "data": { "id": RULE, "name": "Night", "apiKey": "PLANTED-a", "action": { "password": "PLANTED-b" } } }).to_string()),
+            _ => (404, "{}".into()),
+        });
+        let (app, at) = crate::api::tests::served("rule-hidden", None, true).await;
+        crate::api::tests::sign_in(&app, "boss", "boss", true, &base);
+        let (status, said) = crate::api::tests::ask(at, "GET", &format!("/api/rules/{RULE}"), &[("Cookie", "oxc_session=boss")], "").await;
+        assert!(status == 200 && said.contains("Night") && !said.contains("PLANTED"), "{status} {said}");
+    }
 
     /// What was read before a change of the configuration is not kept after it.
     #[tokio::test]

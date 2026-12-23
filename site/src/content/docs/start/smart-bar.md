@@ -67,6 +67,12 @@ folders of a group or view).
 
 Nothing in the smart bar deletes or changes anything at Milestone by itself.
 
+## Asking the assistant
+
+Where an administrator has set up the [AI assistant](../assistant/) and chosen you, the bar also takes a
+question in your own words: the row **Ask**, or the chip **Assistant**. It answers, shows what it names and
+opens things for you. It changes nothing by itself: changes it [proposes](../assistant/#changes) are made only when you press them.
+
 ## How the rows are ordered
 
 Every word you type must be found. A name that starts with it comes first, then a word inside the name that

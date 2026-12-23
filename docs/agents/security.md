@@ -74,6 +74,7 @@
 | Reads and writes a signed-in user asks for (devices, hardware, roles and the overall security of all roles, servers, licences, rules and events, alarms, Milestone logs) | the user's own (`Me.client`): Milestone decides what is allowed |
 | Map tiles and the parts of a vector style (`viewing/maptiles`, `viewing/mapassets`; every signed-in user, of the active entry only) | no login of Milestone: the service calls the tile provider of the settings with the key of the entry (5.9) |
 | Tree, status and live view data shared by everyone | service account, then filtered to what the user may see (`Me::sees`) |
+| The assistant's tools (5.10), `/api/find` and `/api/streams` | the user's own login, as the page: `find` reads each kind as its page does (recording servers, cameras and hardware filtered by `Me::sees`, dashboards and maps by the user's roles), `streams` reads only cameras `Me::sees` holds |
 | Background worker, reports, task clean-up, device licence figures, alarm states / priorities / definitions / close reasons (6.16), event types and their names, the event groups of alarm definitions and the events of a group (6.17; `rules::shared`) | service account (the user's own login while the service is not connected; what is kept is kept under the login that read it) |
 | XVideo-Wall: the events socket of the management server (6.18) | service account; what the pages then show is read with each user's own login |
 | Configuration changes on the events socket (`changes.rs`, 6.18) | service account |
@@ -118,7 +119,9 @@ in 6.17). `/api/data` and `/api/data/local` answer a non-administrator the same 
 and work schedules, and without the users only a user group names; `/api/status` answers `null` for the worker's fields and `stored`. Open to every
 signed-in user: the own session, `clientlog`, the approval of a lift of a privacy mask (`privacy/approve`), the mark of the first-start tour (`tour/shown`, a flag
 that hands out nothing; the first user may be an operator), the views and their folders (Milestone decides), the dashboards and maps shared with the user (`viewing/dashboards`, `viewing/maps`: the service filters them by the user's roles, the cameras of a map by the user's own rights), the pictures of a map (`viewing/maptiles`, `viewing/mapassets`, 5.9), own exports, live, archive, PTZ,
-alarms, and the pages of Milestone's things, "Rules and events" included (Milestone decides there).
+alarms, and the pages of Milestone's things, "Rules and events" included (Milestone decides there), and `find`,
+`streams`, `assistant/entries` and `assistant/chat` (both only for who an entry names, 5.10; `settings/assistant` is
+under `settings`).
 "Ask for a reason" is part of a user group, so it is under `groups`; who is asked learns it from
 `reason` of `/api/session` and of the sign-in answer, never the groups. **A new route with own data
 must be added to `admin_only`**, because Milestone cannot guard it. Licence codes: the software licence
@@ -257,9 +260,9 @@ certificate (it sends nothing and follows no redirect).
 
 ### 5.9 Outbound calls to tile providers
 
-- **The only outbound calls that are not to Milestone** are those of `tiles.rs`, the geocoder among them, and the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
+- **The only outbound calls that are not to Milestone** are those of `tiles.rs`, the geocoder among them, the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit), and the calls to the address of an assistant (5.10). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
 - **Every address is checked twice**, when it is saved and again before each call (`tileservers::may_be_called`): http or https, no user name or password, never the service itself (`Own`: the name the page was opened with, and `localhost` or any loopback address, on the port it was opened with or the port the service listens on), never an address that is link-local (169.254/16, fe80::/10: where clouds answer with their secrets), multicast, reserved or names no single computer, also inside an IPv6 form that carries an IPv4 address (mapped, IPv4-compatible, NAT64, 6to4) and in any spelling of an IPv4 address. **A server of the customer's own network or of this computer, `localhost` with another port, may be named** (owner's decision, 2026-12-19: an administrator sets it). A **name** is resolved by the service's own resolver (`tiles::Reachable`), which leaves out the addresses that may not be called (loopback too, unless the name is `localhost`: its port was checked), and the call goes to what it answered. What keeps a provider's name that begins to answer with an address of the own network harmless: nothing but a tile, a glyph, a sprite or parsed JSON is passed on, and over https the certificate must be valid for that name. Over http, or with "Allow untrusted certificate", only the first holds, and over http the key of the entry crosses the network readable: the administrator's choice.
-- **The test of an entry** (`viewitems/tileservers/test`, administrators only, 30 a minute) is the one route that calls an address of the request: it passes the same checks as a save (`shaped`, `may_be_called`, `Reachable`) and the same client, keeps nothing, and answers a sentence of ours for each part and, for a raster tile, the picture as a `data:` address (PNG, JPEG, WebP or AVIF by its declared type, at most 2 MiB), never the key, a text of the provider or a part of a style. The page shows it in an `img` only. A save does not trust it and tests again.
+- **The test of an entry** (`viewitems/tileservers/test`, administrators only, 30 a minute) calls an address of the request, as `settings/assistant/test` does (5.10): it passes the same checks as a save (`shaped`, `may_be_called`, `Reachable`) and the same client, keeps nothing, and answers a sentence of ours for each part and, for a raster tile, the picture as a `data:` address (PNG, JPEG, WebP or AVIF by its declared type, at most 2 MiB), never the key, a text of the provider or a part of a style. The page shows it in an `img` only. A save does not trust it and tests again.
 - **Two shared clients** (`CLIENTS`), no redirect followed (a 3xx is an error), one that checks the certificate and one that takes any: the second only for an entry with "Allow untrusted certificate" (`allow_untrusted`, off by default, in Activity; the setting "Accept untrusted certificates" belongs to Milestone alone), 10 s for a call and 5 s to connect, an answer of at most 2 MiB (refused while it is read, not after; a gzip answer is unpacked here and counts unpacked too, another `Content-Encoding` is refused), no system proxy (`no_proxy`, which would resolve the name itself and go past `Reachable`), a generic client name (`OpenXClient`) and nothing of the user in the call but an `If-None-Match` the browser sent.
 - **Nothing is stored or fetched ahead** (owner's decision, 2026-12-18): each request is one call; the provider's `Cache-Control` (of its directives only `private`, `no-cache`, `no-store`, `max-age` and `s-maxage` are passed on, `public` made `private`, `max-age` and `s-maxage` at most one hour and 0 where they are no number of seconds, all others (`immutable`, `stale-while-revalidate`, `stale-if-error`) dropped, because the page address is keyed only by the entry and an entry may change; `no-store` where it sent none) and `ETag` are passed on so the browser may keep a tile as the provider allows. The answer is passed on only as what was asked for (a raster tile as PNG, JPEG, WebP or AVIF, a vector tile as protobuf, a style or sprite index as JSON that was parsed and written again, a style without the addresses of its sources, glyphs and sprite (`without_addresses`: the page puts its own there), sprites as PNG; a provider's 204 is an empty vector or raster tile and goes on as an empty 204) and with `Content-Security-Policy: default-src 'none'; sandbox`: a provider cannot put a page on the origin of the service. Provider cookies and other headers are dropped.
 - **The geocoder** (`viewing/mapsearch`) is a call of the same client to the `{q}` address of the first base map that has one: the text is percent-encoded into the address and never anywhere else, at most 200 characters on one line, 30 searches a minute for a user, at most 8 places passed on, each with a one-line name and coordinates in range (anything else is dropped), nothing of the user in the call, no redirect, the same address checks and caps. The log line of the request shows `q=(given)`, not the text. The page asks only when Enter is pressed.
@@ -270,5 +273,93 @@ certificate (it sends nothing and follows no redirect).
 - **Pictures of floor plans** (`api\maps.rs`): upload only by administrators (`PUT viewitems/maps/{id}/picture`, body of raw bytes, `Content-Type: application/octet-stream`, else 415); the type is decided by the content (PNG signature or a JPEG with a frame header), never by the name or the header; SVG, GIF, WebP and everything else is refused, because a picture that can carry script is never served from our own origin. What is no picture is read as a DXF drawing (`dxf.rs`: limits on layers, points, texts and elements, so that a small file of nested blocks cannot stand for billions of lines; one is read at a time); the file is not kept or passed on, only our own list of lines and texts, sent as JSON with the same headers and drawn on a canvas. Size limits are in 2.2 (413 above 6 MiB, a drawing above 32 MiB). Served to a signed-in user only for a map shared with one of their roles (`viewing/maps/{id}/picture`, 403 otherwise, one rate "map pictures" of 120 a minute for uploads, removals and views), with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-cache` and an ETag that is the random token of the picture. Set and removed pictures are audited, refusals too (a refusal by the rate limit is not).
 - **What the log says**: once per entry and until it works again (`log::trouble`), the name of the entry and a word of why (not reached, no answer in time, status n, not a tile); never the address, which may hold the key, and never the provider's text. The test of an entry that is not kept is not in it, and what is remembered of an entry goes when it is removed.
 - Whether a provider's terms allow passing its tiles through a server is the customer's own responsibility (said in the docs).
+
+### 5.10 The assistant
+
+A language model behind an address an administrator enters, asked from the smart bar (4.5.8). **A model changes nothing**: a change is
+made by the service after a press on a card (below).
+
+- **Who may use it** is chosen per entry (Configuration, System, AI Assistant; `settings/assistant`, administrators
+  only): each entry is switched on or off by itself and names the Administrators, user groups of OpenXClient and single
+  users by SID (at most 200 and 500; a newly chosen one must be there). A new entry is switched on (also
+  when the request says nothing of it) and the Add dialog ticks the Administrators; the service stores what it is sent,
+  so without `usedBy` it is for nobody. "Answer questions and open things" is on while nothing was stored. A person may use the
+  entries that are on and name them (`assistants::entries_for`; a group member by SID, as for a reason), and none while
+  "Answer questions and open things" is off. `assistant/chat` decides at every turn: the entry asked for (`entry`), or
+  the first of theirs without one. **An entry they may not use is refused (403), never replaced by another**: the person
+  chose where their words go. `GET assistant/entries` gives only the person's own, with id, name and whether it is
+  another computer, and `assistant` of `/api/session` only tells the page whether to offer it.
+- **Proposals** (`assistant\proposals.rs`; the switch "Propose changes", off while nothing was stored). A write tool
+  (`Class::Write`, offered only while it is on, refused when it is off) names a route of the page. Calling it changes
+  nothing: the service checks the arguments, reads the things again through the router with the asker's session and makes
+  one **item** per thing: what changes (before, after), or why it cannot (not found or not seen, so already, a value the
+  route or the camera's driver does not take). The items of a turn are one proposal, sent to the page as a **card whose
+  every word the service makes** from what it read and from the table, never from the model's text. The model is told
+  only that a card is shown, how many changes and why some cannot; not to say it was done. Kept in memory only, keyed by
+  the asker's SID: 200 items, 20 a user and 200 in all (the oldest goes), ten minutes, forgotten at sign-out, when
+  pressed and when dismissed (the expired are dropped at the next look into them).
+- **One item per thing and setting**: a later proposal of the same turn for the same thing and setting replaces the earlier one, and the model is told; an item that cannot be done never replaces a change.
+- **Apply** (`POST assistant/proposals/{id}/apply`, empty body; behind the guard, 10 a minute, 403 while the switch is
+  off or the person may no longer use the entry that made the card, which dies with that): only the asker's own (else 404, as for a used or expired one), once. For each item "before" is read again just before its write (a
+  thing that changed is refused: "Changed meanwhile: read it again.") and the kept request is sent through the router with
+  the session of who pressed, so `admin_only`, Milestone's rights of that user, the checks, the limits and Activity are
+  those of the page; nothing is retried, and a stream setting is read back. It answers lines as it goes (`{"item": …}`,
+  then `{"end": …}`) and runs to its end when the page leaves. A failed item always has its Activity entry, and the
+  sentences of errors are scrubbed. Activity marks its entries "assistant" (4.4): the mark is
+  an extension of the requests the service makes itself (`assistant::Through`), which no browser can send. The log has
+  "proposal made / applied / expired" with counts and tool names, never names, values or the talk.
+- **The talk** is kept in the open page only, while the smart bar is open: closing the bar forgets it and ends a running
+  answer, as do Clear, sign-out and another user (4.5.8); not in browser storage. The service keeps nothing of it.
+- **Disabled devices** (the switch "Include disabled devices", off while nothing was stored): while off, the service adds
+  `disabled: "no"` to `things_find` and `cameras_config_list` (and the state `enabled` to `cameras_find`) where the model
+  said nothing, and the system message says so. It keeps answers small and to the point and is **no permission**: the
+  model may ask for them, and other tools still list them, marked as not enabled.
+- **A tool is a route**, sent through the guarded router in-process with the cookie of who asks, never a call of a handler:
+  the session, `admin_only`, Milestone's rights, the limits, the panic layer and Activity are those of the page. The router
+  the tools go through carries no `Inside`, so no tool reaches the assistant again. A read may leave what the page's read
+  leaves: a read of Milestone's logs and the question to the recording servers are written into Activity, and the search of
+  places on a map (`map_places_find`) sends its words to the geocoder of the settings (5.9).
+- **What the model sent is outside text**: the name must be a tool, every argument one it takes, of its kind and size
+  (a text 500 characters, an id letters, digits and `-`, a list 64), and a place of an address holds no `/`, `\`, `%`
+  or `..`.
+- **Taken out before a model sees an answer**: every key that `milestone::secret_name` matches, is named `key` or `slc`, or ends in password, pwd, passphrase,
+  secret, token, apikey, api_key, credential(s), licensecode, licencecode or privatekey, at any depth; the keys of the
+  tool's `hide`; every text goes through `log::scrub`. A file is not read at all. A route's answer over 256 KiB is
+  refused, and the model is given at most 64 KiB of one.
+- **What is sent to the address**: the system message (ours, with the service's time and weekday, never the user's name),
+  the talk (questions, answers, tool calls and their results) and the descriptions of the tools. The results hold what the
+  tools read: names, descriptions, settings and states, user and role names, Activity and log lines (which name users and
+  may hold addresses). No pictures, video or sound; no tool reads metadata finds. `hide` of a tool that reads something
+  new names what a model must not see.
+- **Text of others**: names, descriptions and log lines in an answer of a tool are data. The system message says so, which
+  is no barrier: what holds is that no tool writes without a press on a card the service made, the page tools only show things or change this browser, each argument
+  is checked again by the page, and the answer is shown as text, never HTML, a link or a picture.
+- **The reader of a model's words** (`saytext.js`, 4.5.8) reads hostile text: its blocks hold only text, bold, italics,
+  code, lists and tables, built with `h()`; it has no link, picture or HTML to make, its nesting, columns and rows are
+  capped, and it is linear in the length (`tools\saytext-check.mjs`). A chip comes only from a row the page itself looked up.
+- **The entry**: http or https, no login, query or fragment in the address, checked at the save and before each call by the
+  rules of a tile server's (5.9: never link-local; at the save and the test not the service itself), a name resolved as
+  the tiles resolve one (`tiles::resolve`). No redirect is followed and **no proxy is used** (`no_proxy`). The
+  certificate is checked unless "Allow untrusted certificate" is on for the entry; over http the key and the talk cross the
+  network readable. The key is sealed, never read back and never in an answer, the log or Activity (5.5), and a kept key is
+  not sent to another server (the origin of the address changed: type it again). **An address that is not this computer**
+  is saved only with `sends` (the box "Names and settings are sent to <host>"; a change that does not send the address,
+  such as the switch of its row, stands on the word given before); who said so and when stays with the entry.
+  What the model's server says is never passed on or logged: it may repeat the key.
+- **The list of models** (`settings/assistant/models`, Connect in the dialog) is one more outbound `GET` to the entry's
+  address (`<address>/models`), with the checks, client and key rule of the test: 20 s, an answer of 1 MiB, 500 names of 200
+  characters, shown as text. To `api.anthropic.com` it also carries `limit=500` [D]. Nothing is kept and no Activity entry
+  is written.
+- **Claude** (the host of the address is exactly `api.anthropic.com`) is asked through its Messages API
+  (`<address>/messages`, `assistant\claude.rs`), with the same tools, limits, client and log rules, and every request there
+  carries `anthropic-version: 2026-10-21` and the key as `Authorization: Bearer` [D] (Anthropic's `x-api-key` is the older
+  way; send one of the two). No `temperature`, `top_p`, `thinking` or beta header; `max_tokens` 16 000. [D] Thinking is
+  bound to the system text, the tools and every earlier message: within a turn the answers go back as they came, the time
+  stays the one of the turn's start, and when `tools_open` changes the tools all thinking of the turn is left out. Thinking
+  never reaches the page, so earlier turns go without it. A refusal, or a stop reason that is not expected, ends the turn
+  with a sentence of ours. [D] `cache_control` on the system text caches the tools and that text for five minutes at
+  Anthropic.
+- **Limits** (2.5): a turn five minutes, 16 rounds, 40 tool calls; 5 s to connect, 120 s of silence; a stream of 8 MiB, a
+  line of 1 MiB, an answer of 256 KiB of text, 64 KiB of arguments of a call, a whole answer of 2 MiB.
 
 End of the guide.

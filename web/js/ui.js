@@ -63,6 +63,20 @@ export const keepFocus = (button, panel = null) => setTimeout(() => {
 }, 0);
 
 /**
+ * A field for a key that goes to another server: the browser must not put a saved password into it. The kit sets
+ * autocomplete="off" on its input whatever the element says, which browsers do not heed for a password; the input is
+ * there once the element is in the page.
+ */
+export function unfilled(field) {
+  const set = () => { const input = field.querySelector('input'); input?.setAttribute('autocomplete', 'new-password'); return !!input; };
+  if (!set()) {
+    const made = new MutationObserver(() => { if (set()) made.disconnect(); });
+    made.observe(field, { childList: true });
+  }
+  return field;
+}
+
+/**
  * A dialog with a form. `primary.run({ say })` saves: when it throws, the sentence is shown and the
  * dialog stays; `remove.run()` is a red button on the left that must be pressed twice.
  * Resolves to "saved", "removed" or "" when it was closed. `ready({ save })` is given the saving

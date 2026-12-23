@@ -8,6 +8,7 @@ Look here first, and extend what is there before writing a second one:
 | --- | --- |
 | elements, icons, small drawings | `h`, `fill`, `icon`, `ic`, `svg` (`util.js`) |
 | dates, numbers, sorting | `when`, `dated`, `bytes`, `bitrate`, `byName`, `byNameOf`, `clock`, `minutes` (`util.js`), `momentField`, `momentPopup` (`ui.js`), `numberError` (`sheet.js`) |
+| a field for a key that goes to another server (no saved password filled in) | `unfilled` (`ui.js`) |
 | messages, questions, forms, waiting | `toast` (`util.js`); `confirmDialog`, `formDialog`, `askName` (asks one name), `progressDialog`, `working`, `unsavedDialog`, `loading` (`ui.js`) |
 | menus, tables, filters, pages of a list | `menuAt`, `tableComfort`, `sortable`, `sortChoice`, `filterMenu`, `pager`, `downloadButton` (`ui.js`), `findToggle`, `choiceChips` (`util.js`) |
 | a figure, a row or a card of the Overview and the area pages | `figure`, `line`, `card`, `mark` (`status.js`) |
@@ -28,6 +29,8 @@ Look here first, and extend what is there before writing a second one:
 | text inside XML or a CSV cell, a moment in a sentence, a text cut to a length | `recorders::xml_escape`, `report::csv_cell`, `models::moment`, `models::cut` |
 | the check of a name, the Activity entry of a write | `name_of` (`NAME_AT_MOST`), `note`, `note_refused` (`api.rs`) |
 | a page socket with a time limit, its end at the stop | `live::Browser`, `live::Sockets` |
+| a language model's words in the page | `parse`, `build`, `splitter`, `chips` (`saytext.js`): never a second reader, never markup |
+| what a language model may see or ask for | `assistant::run` and its `hide` (5.10): never a handler called for it. A new route gets a row in a table of `src\assistant\tools\`, or in its `NOT_TOOLS` with why |
 
 ## 4. Conventions
 
@@ -104,6 +107,7 @@ some failed; the page must show them.
 | Site | "Site changed" (`<name>: name: "old" -> "new"`). |
 | Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted".. "Storage moved" / "Archive moved" (`<server>: <storage>: <old path> -> <new path>`), "Storage encrypted" (`…: Light`), "Storage encryption changed" / "password changed" / "removed": when the task has ended and was read back, never with a password |
 | XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
+| AI Assistant | "Assistant added" (`<name>: <host>, "<model>", apiKey: (changed), untrusted certificate allowed`, the last two as they apply), "Assistant changed" (`<name before>: name: "old" -> "new"; address: "host" -> "host"` or `address changed`; `model`; `untrusted certificate: allowed / not allowed`; `apiKey: (changed)` or `(removed)`; `on -> off` or `off -> on`; last `used by: nobody -> Administrators, groups “A”, “B”, users “x”`, by names; "Assistant added" ends with `used by: …` and `on` as they apply), "Assistant removed" (`<name>: <host>`), "Assistant settings changed" (`answer and open things: off -> on; propose changes: …`). Of an address only the host. A save that changes nothing and a test write none; a turn writes none of its own (what a tool's route writes, it writes: a read of Milestone's logs, the question to the recording servers). A card of the assistant that is pressed writes the entries of the routes it sends to, each marked `via` "assistant" (a tag "Assistant" in the list, the column "Through" of the CSV), never words in the text; a failed item always has its entry: one that no route wrote gets a failed "Camera changed" / "Device changed" |
 | Viewing | "Live sound started", "Recorded sound opened" (the camera; once per ten minutes per user and camera), "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Metadata searched" (cameras and span), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "Privacy mask lift approved" (`<camera>; approved by <approver>`, under who asked; refused: `<camera> (why)`, `ok=false`, without the name typed), "Privacy mask lifted" (`<camera>, live, for 30 minutes` or `, archive, …`, and `; approved by <approver>` for a lift another user approved; one per lift pressed for, a lift a new connection of the same view carries on within ten minutes is a log line only; refused: `ok=false` with why, once a minute per user and camera (each refusal is a log line); the mask coming back is a log line "privacy mask back" with `why`), "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells, cameras and dashboards put in and what was kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "XProtect view moved" (`<folder> / <name> -> <folder>`; when the old one could not be deleted `; made there, but the old view could not be deleted, both are there`, `ok=false`; a name the folder has, the folder it is in, a group at the top: `ok=false` with the sentence, nothing sent; a save that made the view anew and a move end with `; XVideo-Wall entry “<name>” follows it` (`entries “x”, “y” follow it`) when entries showed it), "View group created" (`<folder> / <name>`), "View group renamed" (`<folder> / <name>: name: "old" -> "new"`), "View group deleted" (`<folder> / <name>`; one that is not empty is refused, `ok=false`, with what it holds; the private group is "Private"), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`), "PTZ presets taken over from the camera" (`<camera>: <n> taken over, <n> replaced; named by “<rule>”`; refused or failed before the replacing only `<camera>`, `ok=false`), "Patrolling profile created" (`<camera>: <name>; presets: “x” for 5 s, then speed 1, 3 s, …; at the end: …`; `; it was deleted again` when it could not be made whole), "Patrolling profile changed" (the parts that differ, `presets: … -> …`; nothing changed, no entry), "Patrolling profile deleted" (`; named by “<rule>”`), "PTZ patrolling started" / "PTZ patrolling stopped" (`<camera>: <name>`). "Bookmark added" (`<camera>: “<header>”, <from> to <to>`), "Bookmark changed" (`<camera>: “<header>”; header: "a" -> "b", description: …, time: <from> to <to> -> <from> to <to>`; nothing changed, nothing sent and no entry), "Bookmark deleted". "Evidence lock set" (`<cameras>: “<header>”, <from> to <to>; kept until it is lifted` or `; kept until <moment>`), "Evidence lock lifted" (`<cameras>: “<header>”, <from> to <to>`). "Task stopped" (`<name of the task> (<what it is about>)` or `(task <n>)`; `; it had not ended yet` after 8 s), "Recordings retrieved from the camera" (`<camera>: <from> to <to>`), written when the task ended (or at once when Milestone answered without one), `ok=false` with why when it was refused (no right, edge storage off, disabled), not known or failed; a task still running after 30 minutes is told later as "Task ended". |
 | Export | One entry per outcome. "Export created" ("<cameras>: <format>, recordings from <span>, <size>"; format "MP4", "Matroska", both with " with sound" behind when a file has some, or "still images (JPEG), one every 10 s"; `<cameras>` those exported, the others after the size as "; not exported: <camera> (<why>), …"; then of video "; SHA-256: <sum>, …", one per file in the order of `export.txt`, without the names of the files: the server report does not know a camera's name in the form a file gets; then the reason), "Export failed" (the same with the reason, also of each camera that could not be read), "Export cancelled", "Export deleted" (by its owner, without a download), "Export downloaded" (written when the download ends, with its request id; `<name>` is the export's name): "<name>: <size>; the export is deleted 10 minutes after its first download" (one entry for every download that took all of it), "<name>: <size>; the export was deleted by its owner meanwhile", not ok "<name>: the download stopped after <n> of <size>; the export is kept", or "… the export was deleted by its owner meanwhile". An export that goes by itself, ten minutes after its download or after its 24 hours, is no entry. |
 | Alarms | "Alarm statistics downloaded" (`<from> to <to>; 280 alarms as PDF`), "Alarm acknowledged", "Alarm put on hold", "Alarm closed" (with `: reason “…”`), "Alarm assigned" (`to <who>`, `to nobody`), "Alarm priority changed" (`: High -> Medium`; the priority it has already: nothing is sent and no entry, unless a comment goes along), "Alarm commented"; one per alarm and outcome, `; comment “…”` when one went along. Object "<number> <name>" as Milestone said them; an alarm that is gone gets no entry. |
@@ -148,7 +152,7 @@ Rules and alarm definitions in detail:
 
 - **Tabs first**: a page with several aspects uses `ak-seg` tabs on the page, not extra tree nodes.
 - **Edit in place**: fields are editable where shown; a change marks the page dirty and shows the save
-  bar (`.cam-save`). Leaving a dirty page asks (`unsavedDialog`: save, discard, stay).
+  bar (`.cam-save`). Leaving a dirty page asks (`unsavedDialog`: save, discard, stay); the open page asked for again (`nav.go`) is not drawn anew while dirty.
 - **What was typed into a dialog is not lost by accident** (`typedIn` of `ui.js`: an `input` or `change` inside it; what it
   started with and a step only looked at is none): a form dialog then no longer closes by a press beside it, and a wizard
   (`wizard`) asks before Cancel or Escape closes it ("Close without finishing?", "What you entered here is lost.", Cancel has
@@ -662,26 +666,71 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 **The smart bar** (`smartbar.js`, owner's wish after the Smart Client plugin "SmartBar"):
 
 - Its key or corner entry opens, **in both modes**, a native modal `dialog.sb` in the upper middle (12vh,
-  640 px wide): a field and rows grouped under `.cap` headings (Recent, Commands, Cameras, Camera groups,
+  940 px wide and 82vh at most, the same with finds, a talk and its two sides so that it does not jump: owner's wish): a field and rows grouped under `.cap` headings (Recent, Commands, Cameras, Camera groups,
   Views, Alarms, Pages, Recording servers, Hardware, Device groups, Servers, Users,
   Roles, User groups, Work schedules); a row is icon, name and, in grey, where it is (recording server
   and hardware, the address where names repeat; folders of a group or view). **A camera says how it
   is** as in the trees. Not opened over another dialog; nothing of the page takes its keys meanwhile.
 - Cameras, groups, views and alarms go through `nav.view` (keeping Live or Archive),
   pages through `nav.go`. A camera with a page has the cog at the row's end and **Shift / Ctrl+Enter**
-  for it; a camera the Viewing mode does not list (switched off) opens its page. **Tab** (or Ctrl +
+  for it (Enter held down or confirming an input method's words does nothing); a camera the Viewing mode does not list (switched off) opens its page. **Tab** (or Ctrl +
   press) chooses cameras; Enter shows the chosen in one grid (`cam/<ids>`). **Chips** (Cameras, Groups,
   Views, Alarms, Configuration, Users and roles, Commands; only kinds with something; Alt+1… and Alt+0)
   show one kind (with nothing typed: all of it, recent first, switched-off cameras last). **A row of keys
   at its foot** (Move, Open, Settings, Choose, Only, Close; owner's wish, an exception to "no extra
   text"). Escape forgets the chosen, then the chip, then closes; its key again or a press beside closes.
+- **The assistant** (`assistant.js`; only where `S.assistant`, 5.10, else the bar has no trace of it): a row "Ask" with the
+  typed words, first when its chip is on, nothing is found or the words read like a sentence (three or more, or a `?`),
+  else last; the chip **Assistant**, the last one, with which every Enter asks. The talk takes the place of the finds,
+  in the same size of the bar:
+  question, a grey line per tool call (running, done, failed with why), the answer's words, the things of it, then the entry's
+  name, with a sign when it is not this computer.
+- **How an answer is shown** (`saytext.js`; owner's decision): a small part of Markdown, set as chat programs set it:
+  paragraphs (their line breaks kept, so a model that writes none looks as written), bold, italics, `code`, headings (`#`
+  to `###`, one quiet look), lists (`-`, `*`, `1.`; one level of nesting), pipe tables with a header row (8 columns and 60
+  rows, then "N more"), fenced code (plain monospace), a `> ` paragraph as the marked caveat; a rule line is left out.
+  **Never a link, a picture or HTML**: a link is its words, a picture its alt text, a bare address and HTML stay characters.
+  What fits none of these is plain text, nothing is dropped. A name that is exactly the name of one row of the same turn
+  is a chip (press or Enter) that opens what the row opens; nothing else is linked. While an answer streams, finished
+  blocks are set and left alone and the rest is plain text that grows, so the selection and the place stay.
+- **The things of an answer**: rows as in the bar, flat or in groups (`page_rows_show`): a group is a line with its count
+  that opens with → or a press and closes with ← (with words in the field the arrows move in the words), with its grey
+  note inside; and figures (`page_figures_show`): a bar (only where no value is negative and the sum is above 0) over tiles.
+- **Two sides**: once a talk has things and the window is at least 900 px wide, the bar shows two sides (`.sb.is-split`):
+  left the talk, right (`.sb-side`) the things of the turn read at, the last by default. ↑ ↓ move in those rows and past
+  their end to the turn before or after that has things; PageUp / PageDown scroll the text and the things follow; a press on
+  a turn shows its things. Otherwise one column, the things under their answer.
+- **While a turn runs** and no words are coming, the talk says so: "Thinking", or the running step's words, with three
+  moving dots; the sign of the field line pulses. Still under `prefers-reduced-motion`.
+- **With more than one entry** (`assistant/entries`, read at each opening) a small chooser (`.sb-who`, the kit's
+  `ak-select`, with the sign for another computer) stands in the field line, left of Clear, also before the first
+  question; **Alt+P** takes the next one (the foot says so where it has room), and keys in the chooser are its own. The pick is kept per user
+  and browser (`oxc.assistant.entry.<user>`), sent as `entry` with each turn, and falls back to the first when it is
+  offered no longer; switching inside a talk takes effect with the next question. With one entry there is no chooser. Typing finds as before and offers to ask on. The foot says Ask (and "Always ask" with its Alt digit), in the
+  talk Back for Esc and Clear for Alt+Delete. **The talk lasts as long as the bar is open** (owner's wish): question after question goes into it; closing the bar
+  forgets it and ends a running answer, as clearing it, signing out or another sign-in do, and a new bar starts with the finds.
+  **Esc** in the talk goes to the finds without forgetting; the chip Assistant (its Alt digit) shows the talk again.
+  **Clear** is the `trash` icon at the right end of the field line, there only while there is a talk (**Alt+Delete**;
+  Tab reaches it when no camera is chosen): it forgets the talk, ends a running answer and shows the finds. Before a
+  question is sent the page cuts the tool answers of earlier turns to their first 4000 characters and drops the oldest
+  whole turns until the request fits (190 messages, 1.5 MB); 100 turns are shown at most. The talk is never stored. **The page tools** (`act`) show things or change the Client Settings and theme of this browser, and read the
+  Viewing tree again; they change nothing at Milestone.
+- **A card of changes** (5.10): first among the things of its turn; every word the service's. The title, each item
+  (name, "what: before → after", a note), "Cannot be changed (m)" closed, and two buttons: **Accept**, whose words are
+  the title ("Rename 16 cameras"), and **Dismiss**, both off while the answer still runs. **Enter in the field never
+  presses Accept**: only a press, or Enter / Space while the button has the focus; Tab reaches it (the keys inside a
+  card are its own, Esc goes to the field). While it applies "Changing… n of m", then ✓ / ✕ with the sentence per item and
+  "Done: 15 changed, 1 failed"; a used or expired card says so. What became of it goes with the next question as a note
+  of the page (no call to the model). Then the status, the tree, the device groups and an open page of one of the things
+  without unsaved edits are read again (`devadmin.devicesChanged`; while the Viewing mode shows no page is opened). With
+  the bar closed or the talk cleared, a toast says how the press ended, refusals too.
 - Commands: the other mode, Live / Archive and "Go to a time…" (of what the hash shows), Alarms
   (`#viewing/alarms`; "Alarms (Alt+A)" in the Viewing mode), "Sync views" (the tree's views, dashboards and maps read again now; Viewing mode only, owner's wish), Client Settings and each of its Viewing settings as the command that turns it the other way ("Show stream statistics", "Fill the pane", …; `viewingSettings`, `setClient`; Viewing mode only, owner's wish), Light / Dark theme, Full screen,
   Documentation (when built in), Sign out, and "<recording server> Add hardware" for each (opens its wizard; who may add hardware; only once something is
   typed or with the chip Commands; owner's wish, 2026-12-19). **Nothing that deletes or changes Milestone by itself.**
 - Sources: only what the page shows the user: the Viewing mode's reads (`viewing/cameras`,
   `viewing/xprotect`, `alarms?state=open`, kept 15 s to 2 min) and `tree.allNodes()`;
-  no route of its own.
+  the finds have no route of their own; the assistant has `assistant/chat`.
 - Ranking (`score`): every typed word must match; name equal, starting, a word starting, initials,
   inside, then the grey text, a subsequence last; whole word +10, recent pick +30 minus 2 per place,
   kinds of the shown mode +3, switched-off camera −5. At most **50 rows**, no count. Empty: Recent (10
@@ -920,6 +969,10 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   with `temp_store(name)`, `stand_in_milestone` in `milestone.rs`, `fake_milestone()` with four logins
   plus `served()`, `ask()`, `log_in()` in `api.rs`, `Fake` in `live.rs` (one port for HTTP and the
   image protocol), `events_stand_in` in `wall.rs` (Milestone's events socket).
+- **Every route is a tool of the assistant or says why not**:
+  `every_route_is_a_tool_of_the_assistant_or_says_why_not` holds the tables of `src\assistant\tools\` against
+  `routes()`; `what_is_never_a_tool_of_the_assistant` keeps sign-in, connection, certificate, the assistant's own
+  settings, licence writes, files and sockets out.
 - A new route gets a test that it is behind the guard and, when it writes, that it is audited and that
   secrets do not come out (2.7). `no_route_answers_who_is_not_signed_in_or_comes_from_another_page`
   reads the routes out of `routes()` itself (one `.route("…", …)` per line: keep that form) and asks

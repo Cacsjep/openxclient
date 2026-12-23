@@ -131,7 +131,7 @@ pub(crate) fn guid(text: &str) -> bool {
 }
 
 /// A SID or the like: letters, digits and "-", as Milestone writes them.
-fn sid_like(text: &str) -> bool {
+pub(crate) fn sid_like(text: &str) -> bool {
     !text.is_empty() && text.len() <= 200 && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 

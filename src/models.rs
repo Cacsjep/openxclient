@@ -172,6 +172,63 @@ impl Default for TileServer {
     }
 }
 
+/// An entry of the AI assistants (`api\assistants.rs`). As a tile server's, its key is kept sealed apart
+/// (`Store::assistant_key`), so that no answer made of this value can carry it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Assistant {
+    pub id: Uuid,
+    pub name: String,
+    /// The base of the chat API, without a slash at the end.
+    pub address: String,
+    pub model: String,
+    /// The certificate of the server is not checked.
+    pub untrusted: bool,
+    pub key_set: bool,
+    /// Who said, and when, that names and settings are sent to this address; empty for one of this computer.
+    pub sent_by: String,
+    pub sent_at: Option<DateTime<Utc>>,
+    pub modified: DateTime<Utc>,
+    /// Switched on; an entry that is off answers nobody.
+    pub on: bool,
+    pub used_by: UsedBy,
+}
+
+/// Who an entry of the assistant is for. Nobody at first.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsedBy {
+    pub admins: bool,
+    /// User groups of OpenXClient.
+    pub groups: Vec<Uuid>,
+    /// Single users, by SID (in capitals).
+    pub users: Vec<String>,
+}
+
+impl Default for Assistant {
+    fn default() -> Self {
+        Assistant { id: Uuid::new_v4(), name: String::new(), address: String::new(), model: String::new(), untrusted: false, key_set: false, sent_by: String::new(), sent_at: None, modified: Utc::now(), on: false, used_by: UsedBy::default() }
+    }
+}
+
+/// What the assistant may do, the same for every entry. While nothing was ever stored it answers and proposes nothing:
+/// who is asked by it is said by each entry.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AssistantUse {
+    pub answers: bool,
+    /// The assistant may propose changes, made only after a press on its card (5.10).
+    pub changes: bool,
+    /// Devices that are switched off are part of what the assistant is given without asking for them.
+    pub include_disabled: bool,
+}
+
+impl Default for AssistantUse {
+    fn default() -> Self {
+        AssistantUse { answers: true, changes: false, include_disabled: false }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MilestoneRole {
@@ -202,6 +259,8 @@ pub struct AuditEntry {
     pub success: bool,
     /// The id of the request of the page that caused it; empty for what the service did by itself.
     pub rid: String,
+    /// "assistant" for what was done through the AI assistant, else empty.
+    pub via: String,
 }
 
 /// How the service reaches the management server. The password never leaves the service.

@@ -88,6 +88,21 @@ settings in the database of the service, and the defaults suit a system of a few
 | A user that OpenXClient deactivated and Milestone no longer lists | Forgotten only after two readings at least 60 seconds apart did not name the user |
 | The service stops | Within 25 seconds of being asked. A running export is ended by the stop and has to be started again. |
 
+## AI assistant
+
+| | |
+| --- | --- |
+| Questions | 10 a minute per person; one answer at a time per person, 4 for everybody together |
+| One answer | 5 minutes, 16 steps of the model, 40 lookups |
+| Silence of the model | 120 seconds; 5 seconds to connect |
+| One talk | 200 messages and about 1.5 MB; the oldest questions are let go |
+| What the model is given of one lookup | 64 KB; an answer over 256 KB is refused |
+| Things shown as rows at a time | 64 |
+| Cameras opened by it | 16 |
+| Changes on one card | 200; a card holds ten minutes and is pressed once; 10 presses a minute per person |
+| Assistants set up | 20 |
+| Name of a model, address, key | 200, 2000 and 1000 characters |
+
 ## Per person and minute
 
 Beyond these the answer is "Too many requests of this kind. Wait a moment":

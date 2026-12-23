@@ -61,7 +61,7 @@ pub(super) fn local(time: &str) -> String {
 }
 
 fn activity_row(a: crate::models::AuditEntry) -> Vec<String> {
-    vec![local(&a.time), if a.user.is_empty() { "service".into() } else { a.user }, a.action, if a.rid == "-" { String::new() } else { a.rid }, if a.success { "Done" } else { "Failed" }.into(), a.detail]
+    vec![local(&a.time), if a.user.is_empty() { "service".into() } else { a.user }, a.action, if a.rid == "-" { String::new() } else { a.rid }, if a.success { "Done" } else { "Failed" }.into(), a.detail, a.via]
 }
 
 /// `GET /api/audit/csv`: the entries that match `q`, newest first.
@@ -93,7 +93,7 @@ pub(super) async fn activity(State(app): State<App>, Extension(Who(who)): Extens
         }
         Some(read.map(|read| read.into_iter().map(activity_row).collect()))
     });
-    Ok(file("activity", &["Time", "By", "What", "Reference", "Result", "Detail"], pieces, left_out(rows, total, "newest", "Narrow the search")))
+    Ok(file("activity", &["Time", "By", "What", "Reference", "Result", "Detail", "Through"], pieces, left_out(rows, total, "newest", "Narrow the search")))
 }
 
 /// `GET /api/log/csv`: the lines that match the level, the part, the user, the request id and the words, newest first.

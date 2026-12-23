@@ -127,6 +127,8 @@ pub fn seen() -> Vec<String> {
 #[derive(Clone, Debug, Default)]
 pub struct Ctx {
     pub rid: String,
+    /// The request is one the service sends for the assistant (`assistant::Through`).
+    pub assistant: bool,
 }
 
 tokio::task_local! {
@@ -149,14 +151,24 @@ pub fn rid() -> String {
     CTX.try_with(|c| c.rid.clone()).unwrap_or_default()
 }
 
+/// Whether this runs for the assistant.
+pub fn through_assistant() -> bool {
+    CTX.try_with(|c| c.assistant).unwrap_or(false)
+}
+
 /// Runs `work` as part of the request `rid`: every line it writes carries the id.
 pub async fn with<F: std::future::Future>(rid: String, work: F) -> F::Output {
-    CTX.scope(Ctx { rid }, work).await
+    with_mark(rid, false, work).await
+}
+
+/// `with`, and whether the request is the assistant's: what Activity writes meanwhile says so.
+pub async fn with_mark<F: std::future::Future>(rid: String, assistant: bool, work: F) -> F::Output {
+    CTX.scope(Ctx { rid, assistant }, work).await
 }
 
 /// Runs `work` as part of the request `rid`, where nothing can be waited for (a `Drop`).
 pub fn with_now<R>(rid: String, work: impl FnOnce() -> R) -> R {
-    CTX.sync_scope(Ctx { rid }, work)
+    CTX.sync_scope(Ctx { rid, assistant: false }, work)
 }
 
 /// `tokio::spawn` that keeps the request id: for work a request starts and does not wait for.

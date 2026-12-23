@@ -55,18 +55,24 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STA
 /// sealed by an earlier version for the whole computer, and is sealed anew when it is read.
 const FOR_ACCOUNT: &str = "u1:";
 
-/// What a write of a tile server does with its key.
+/// What a write of a tile server or an assistant does with its key.
 pub enum KeyChange {
     Keep,
     Set(String),
     Clear,
 }
 
+/// A new key as it is kept: sealed by Windows for the account the service runs as.
+fn sealed_key(key: &KeyChange) -> Result<Option<String>, String> {
+    let KeyChange::Set(plain) = key else { return Ok(None) };
+    Ok(Some(format!("{FOR_ACCOUNT}{}", B64.encode(win::protect(plain.as_bytes()).ok_or("Windows could not encrypt the key for the account the service runs as")?))))
+}
+
 /// What an entry of the activity is read from, in this order.
-const AUDIT_COLUMNS: &str = "id, time, action, detail, success, user, rid";
+const AUDIT_COLUMNS: &str = "id, time, action, detail, success, user, rid, via";
 
 fn audit_entry(r: &rusqlite::Row) -> rusqlite::Result<AuditEntry> {
-    Ok(AuditEntry { id: r.get(0)?, time: r.get(1)?, action: r.get(2)?, detail: r.get(3)?, success: r.get::<_, i32>(4)? == 1, user: r.get(5)?, rid: r.get(6)? })
+    Ok(AuditEntry { id: r.get(0)?, time: r.get(1)?, action: r.get(2)?, detail: r.get(3)?, success: r.get::<_, i32>(4)? == 1, user: r.get(5)?, rid: r.get(6)?, via: r.get(7)? })
 }
 
 /// The condition for a search in the activity, with its parameters: every word in the entry.
@@ -103,11 +109,12 @@ impl Store {
              CREATE TABLE IF NOT EXISTS dashboards(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS maps(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS tile_servers(id TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS assistants(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS map_pictures(id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL);",
         )
         .map_err(|e| format!("Cannot set up the database: {e}"))?;
         // What later versions added to a table that is there already.
-        for (table, column, kind) in [("open_tasks", "server", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "user", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "about", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "told", "INTEGER NOT NULL DEFAULT 0"), ("open_tasks", "subject", "TEXT NOT NULL DEFAULT ''"), ("audit", "rid", "TEXT NOT NULL DEFAULT ''")] {
+        for (table, column, kind) in [("open_tasks", "server", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "user", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "about", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "told", "INTEGER NOT NULL DEFAULT 0"), ("open_tasks", "subject", "TEXT NOT NULL DEFAULT ''"), ("audit", "rid", "TEXT NOT NULL DEFAULT ''"), ("audit", "via", "TEXT NOT NULL DEFAULT ''")] {
             let there: bool = db.query_row(&format!("SELECT count(*) FROM pragma_table_info('{table}') WHERE name = ?1"), params![column], |r| r.get::<_, i64>(0)).map(|n| n > 0).unwrap_or(false);
             if !there {
                 db.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"), []).map_err(|e| format!("Cannot set up the database: {e}"))?;
@@ -247,10 +254,11 @@ impl Store {
     /// the log too, and both carry the id of the request that caused it.
     pub fn audit(&self, user: &str, action: &str, detail: &str, success: bool) {
         let rid = crate::log::rid();
+        let via = if crate::log::through_assistant() { "assistant" } else { "" };
         // An entry the database does not take is an ERROR line, and the line of the entry follows as ever.
         // The page shows the entry: without the numbers of the operating system, which the log line below keeps.
         // Counted under the lock of the write, as the trimming counts under it.
-        let _ = wrote("an entry of the activity", { let db = self.db(); db.execute("INSERT INTO audit(time, action, detail, success, user, rid) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", params![Utc::now().to_rfc3339(), action, crate::log::without_os_error(detail).as_ref(), success as i32, user, rid]).inspect(|_| { self.audit_rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }) });
+        let _ = wrote("an entry of the activity", { let db = self.db(); db.execute("INSERT INTO audit(time, action, detail, success, user, rid, via) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![Utc::now().to_rfc3339(), action, crate::log::without_os_error(detail).as_ref(), success as i32, user, rid, via]).inspect(|_| { self.audit_rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }) });
         crate::log::emit(if success { crate::log::Level::Info } else { crate::log::Level::Warn }, "audit", &format!("{} {} ok={success} {}", crate::log::kv("action", action), crate::log::kv("user", if user.is_empty() { "service" } else { user }), crate::log::kv("detail", detail)));
     }
 
@@ -536,10 +544,7 @@ impl Store {
         let mut rows = Vec::with_capacity(save.len());
         for (t, key) in save.iter_mut() {
             t.modified = Utc::now();
-            let sealed = match key {
-                KeyChange::Set(plain) => Some(format!("{FOR_ACCOUNT}{}", B64.encode(win::protect(plain.as_bytes()).ok_or("Windows could not encrypt the key for the account the service runs as")?))),
-                _ => None,
-            };
+            let sealed = sealed_key(key)?;
             if matches!(key, KeyChange::Set(_)) {
                 t.key_set = true;
             } else if matches!(key, KeyChange::Clear) {
@@ -573,9 +578,88 @@ impl Store {
     /// The key of an entry in plain text, for the one call that sends it to the provider. None when there is none
     /// or the account the service runs as cannot read it.
     pub fn tile_key(&self, id: Uuid) -> Option<String> {
-        let stored = self.setting(&format!("tilekey:{id}"))?;
+        self.unsealed_key(&format!("tilekey:{id}"))
+    }
+
+    /// A key sealed by `sealed_key` and kept in the settings under `name`, in plain text.
+    fn unsealed_key(&self, name: &str) -> Option<String> {
+        let stored = self.setting(name)?;
         let sealed = stored.strip_prefix(FOR_ACCOUNT)?;
         B64.decode(sealed).ok().and_then(|bytes| win::unprotect(&bytes)).and_then(|plain| String::from_utf8(plain).ok()).filter(|k| !k.is_empty())
+    }
+
+    // ---------- AI assistants (`api\assistants.rs`): entries and keys as those of the tile servers, and one row of the settings for what the assistant may do.
+
+    pub fn assistants(&self) -> Vec<crate::models::Assistant> {
+        let mut all: Vec<crate::models::Assistant> = self.read("assistants");
+        all.sort_by_key(|a| a.name.to_lowercase());
+        all
+    }
+
+    pub fn assistant(&self, id: Uuid) -> Option<crate::models::Assistant> {
+        let json: String = self.db().query_row("SELECT json FROM assistants WHERE lower(id) = ?1", params![id.to_string()], |r| r.get(0)).optional().ok().flatten()?;
+        serde_json::from_str(&json).ok()
+    }
+
+    /// Writes the entry and what happens to its key, both or neither.
+    pub fn try_save_assistant(&self, a: &mut crate::models::Assistant, key: KeyChange) -> Result<(), String> {
+        a.modified = Utc::now();
+        let sealed = sealed_key(&key)?;
+        match key {
+            KeyChange::Set(_) => a.key_set = true,
+            KeyChange::Clear => a.key_set = false,
+            KeyChange::Keep => {}
+        }
+        let json = serde_json::to_string(&*a).map_err(|e| format!("The service could not write down the assistant: {e}"))?;
+        let name = format!("assistantkey:{}", a.id);
+        let db = self.db();
+        let done = (|| -> rusqlite::Result<usize> {
+            let tx = db.unchecked_transaction()?;
+            tx.execute("INSERT INTO assistants(id, json) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET json = excluded.json", params![a.id.to_string(), json])?;
+            if let Some(sealed) = &sealed {
+                tx.execute("INSERT INTO settings(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![name, sealed])?;
+            } else if matches!(key, KeyChange::Clear) {
+                tx.execute("DELETE FROM settings WHERE key = ?1", params![name])?;
+            }
+            tx.commit()?;
+            Ok(1)
+        })();
+        drop(db);
+        wrote("the assistant", done)
+    }
+
+    /// Removes the entry and its key.
+    pub fn try_delete_assistant(&self, id: Uuid) -> Result<(), String> {
+        let db = self.db();
+        let done = (|| -> rusqlite::Result<usize> {
+            let tx = db.unchecked_transaction()?;
+            tx.execute("DELETE FROM assistants WHERE lower(id) = ?1", params![id.to_string()])?;
+            tx.execute("DELETE FROM settings WHERE key = ?1", params![format!("assistantkey:{id}")])?;
+            tx.commit()?;
+            Ok(1)
+        })();
+        drop(db);
+        wrote("the removal of the assistant", done)
+    }
+
+    /// The key of an entry in plain text, for the one call that sends it to its server.
+    pub fn assistant_key(&self, id: Uuid) -> Option<String> {
+        self.unsealed_key(&format!("assistantkey:{id}"))
+    }
+
+    pub fn assistant_use(&self) -> crate::models::AssistantUse {
+        self.setting("assistant").and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+    }
+
+    pub fn try_set_assistant_use(&self, value: &crate::models::AssistantUse) -> Result<(), String> {
+        let json = serde_json::to_string(value).map_err(|e| format!("The service could not write down the assistant settings: {e}"))?;
+        self.try_set_setting("assistant", &json)
+    }
+
+    /// Every write of a setting fails from now on.
+    #[cfg(test)]
+    pub(crate) fn refuse_settings(&self) {
+        self.db().execute_batch("CREATE TRIGGER refuse_settings BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, 'refused'); END;").unwrap();
     }
 
     // ---------- plain settings

@@ -20,7 +20,7 @@ Labels used for facts in the guide:
 | 0 Rules, 1 Product, 3 Build, run, test, 7 Safety rules, 10 Release, 11 Keeping the guide current | this file (the table of 0.6 is in `docs\agents\conventions.md`) |
 | 2 Repository map and architecture (2.1 to 2.10), 3.1 CI, 3.2 Documentation in the product | `docs\agents\architecture.md` |
 | 4 Conventions (4.1 code, 4.2 sentences, 4.3 errors, 4.4 Activity, 4.5 the page, 4.6 tests), 0.6 the table | `docs\agents\conventions.md` |
-| 5 Security model (5.1 to 5.8) | `docs\agents\security.md` |
+| 5 Security model (5.1 to 5.10) | `docs\agents\security.md` |
 | 6 Milestone API knowledge base (6.1 to 6.18) | `docs\agents\milestone-api.md` |
 | 8 Feature status | `docs\agents\features.md` (and `site\src\data\features.json`) |
 | 9 Decisions log | `docs\agents\decisions.md` |
@@ -92,7 +92,7 @@ Installing or building a package runs its code with your rights.
 
 | You add | Before it is done |
 | --- | --- |
-| a route | Behind the guard (its test finds it by itself). Own data: in `admin_only` (5.4). Milestone's things: the user's own login, or filtered with `Me::sees` (5.2). Input checked against an allow-list, lists capped (2.5), costly calls under `not_too_often`. No secret in answer, log, Activity; a route that takes one is added to the test of 2.7. |
+| a route | Behind the guard (its test finds it by itself). Own data: in `admin_only` (5.4). Milestone's things: the user's own login, or filtered with `Me::sees` (5.2). Input checked against an allow-list, lists capped (2.5), costly calls under `not_too_often`. A tool of the assistant, or listed in `NOT_TOOLS` with why (checked by a test); what a model must not see of its answer is in the tool's `hide` (5.10). No secret in answer, log, Activity; a route that takes one is added to the test of 2.7. |
 | a socket | `same_origin` before the upgrade, the right asked again while it runs (5.1), a limit per user, an end at sign-out and at the stop of the service (2.6), open and close lines (2.7). |
 | a write to Milestone | Section 7 first. Only listed properties; never retried blindly; read back where Milestone is known to say yes and mean no (6); `app.conn.invalidate()`; one Activity entry per outcome, refusals too (4.4). |
 | a write of our own data | Read, changed and written under `store.editing()`; `modified` compared where two people edit the same thing (2.9). |
@@ -157,6 +157,7 @@ powershell -ExecutionPolicy Bypass -File tools\build-services.ps1
 
 # page: syntax check of every own module (no build step exists)
 Get-ChildItem web\js\*.js | ForEach-Object { node --check $_.FullName }
+node tools\saytext-check.mjs               # the reader of a model's words (saytext.js)
 
 # site (documentation); scripts of dependencies never run
 cd site; npm ci --ignore-scripts; npm audit --audit-level=high; npm run build; npm run build:offline; cd ..
@@ -189,7 +190,7 @@ cargo install cargo-audit --locked; cargo audit
 
 **CI** and **documentation in the product**: 3.1 and 3.2 in `docs\agents\architecture.md`.
 
-**Done means:** `cargo check --locked --all-targets` and `cargo test --locked` pass, `cargo clippy --locked --all-targets` has no warning, `tools\check-agents.ps1` passes, `node --check` passes for every changed module, the change was seen working in the page (dark and light theme where it has UI), an audit entry exists for every new write, `site\src\data\features.json` matches, and the guide (the file of each topic touched) is updated.
+**Done means:** `cargo check --locked --all-targets` and `cargo test --locked` pass, `cargo clippy --locked --all-targets` has no warning, `tools\check-agents.ps1` passes, `node --check` passes for every changed module, `node tools\saytext-check.mjs` passes, the change was seen working in the page (dark and light theme where it has UI), an audit entry exists for every new write, `site\src\data\features.json` matches, and the guide (the file of each topic touched) is updated.
 
 **While working, run what the change touches, not everything**: `cargo check`, and only the tests of that part (`cargo test --locked <words of the test names>`, `cargo test --locked --lib privacy::`); clippy and the whole run **once**, on the final state. Several fixes are made first and then built and tested together, not one build per fix. A fix's test is taken out of the fix once with that filter, not with the whole run. Each worktree has a build folder of its own (`CARGO_TARGET_DIR`, outside the repository): in a shared one two trees ran each other's test programs, so a result said nothing. Do not restart a running service or run cargo while another agent works in the same tree unless you were told to.
 
@@ -274,6 +275,7 @@ A test system is somebody's working video system. These rules are not optional.
 - **Say each thing once**, in the section it belongs to, and point there from elsewhere ("(6.13)"). Section numbers stay as they are: a new part gets the next free number in its section and file. Write the rule as it is, not how it came to be: no "used to", "now", "since the fix".
 - **This file stays a register** of rules, commands and where things are; detail goes into the topic files. **`CLAUDE.md` stays the import** of this file (a comment and one line); never put content there.
 - **New module** in `src\` or `web\js\`: add it to the tables of `docs\agents\architecture.md` (2.2, 2.3).
+- **New page of the tree**: add its row to `PAGES` of `src\api\find.rs`.
 - **Feature status** changes go to `docs\agents\features.md` **and** `site\src\data\features.json`.
 - **Sub-agents** are told in their brief: read `AGENTS.md` and the topic files their change needs, obey section 7, and report what in the guide must change (or change it, if they own the change).
 - **Privacy**: the guide is public. No machine or host names, addresses, user names, e-mail addresses, passwords, licence codes, ids of a real system's objects, or paths outside the repository. Product constants (namespace ids, kind ids) are fine.

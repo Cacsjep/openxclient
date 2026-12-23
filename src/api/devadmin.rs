@@ -1178,7 +1178,7 @@ pub async fn hardware_devices(Extension(me): Extension<Me>, Path(id): Path<Strin
 }
 
 /// The kind as the generic editing knows it: what of it may be changed.
-fn edited(name: &str) -> Result<&'static Kind, ApiError> {
+pub(super) fn edited(name: &str) -> Result<&'static Kind, ApiError> {
     Ok(match name {
         "cameras" => &CAMERA_AS_DEVICE,
         "microphones" => &MICROPHONE,

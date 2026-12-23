@@ -4,6 +4,10 @@
 // and goes there: into the Viewing mode with what was chosen, or to the page in the Configuration.
 // What it offers is what the page may show this user: the Viewing mode's lists come from the service
 // (already filtered), the pages from the tree of the Configuration (which leaves out what is not theirs).
+// Where this user may ask the assistant (S.assistant), the typed words can be asked, and the talk with its
+// answers takes the place of the finds (assistant.js). Where an answer has things to show and the window is wide enough,
+// they stand beside the talk. Closing the bar forgets the talk and ends a running answer; Esc goes to the finds and
+// keeps it, the icon at the end of the field line forgets it. Without the assistant the bar has no trace of it.
 //
 //   smartBar({ mode, setMode, settings, signOut, sync })   the shell says how the modes, the settings, the sign-out and the Viewing tree are reached
 //   openSmartBar()                                   opens it (again a press of its key closes it)
@@ -18,6 +22,7 @@ import { lastStatus, rereadTree } from './status.js';
 import { serversData, rereadServers } from './servers.js';
 import * as dialogs from './dialogs.js';
 import { formDialog, momentField } from './ui.js';
+import { AI, ask, attachTalk, chooseEntry, chosenEntry, forgetTalk, offeredEntries, outsideMark, readEntries, talking, talkNode, talkRows, stepTurn, thingNamed, turnSeen, turnTo, working } from './assistant.js';
 
 const MOST = 50; // rows shown: the best of what matches
 const RECENT = 10; // picks remembered per user
@@ -29,6 +34,7 @@ const KINDS = {
   recent: 'Recent', cmd: 'Commands', cam: 'Cameras', grp: 'Camera groups', xview: 'Views', dash: 'Dashboards', alarm: 'Alarms',
   page: 'Pages', recorder: 'Recording servers', hardware: 'Hardware', devgroup: 'Device groups', server: 'Servers',
   user: 'Users', role: 'Roles', usergroup: 'User groups', work: 'Work schedules',
+  ask: 'Assistant', // its one row, only where this user may ask; never among the finds
 };
 const ORDER = Object.keys(KINDS);
 // How much of the way in the tree a row shows under its name: not the folders its heading names already.
@@ -46,6 +52,10 @@ const CHIPS = [
   { key: 'people', label: 'Users and roles', kinds: ['user', 'role', 'usergroup', 'work'] },
   { key: 'cmd', label: 'Commands', kinds: ['cmd'] },
 ];
+// The last chip, where this user may ask: with it every Enter asks what is typed.
+const ASK = { key: 'ask', label: 'Assistant', kinds: [] };
+// The keys at the foot while the bar finds.
+const FOOT = [[['↑', '↓'], 'Move'], [['↵'], 'Open'], [['Shift', '↵'], 'Settings'], [['Tab'], 'Choose'], [['Alt', '1…'], 'Only'], [['Esc'], 'Close']];
 
 let shell = null; // { mode, setMode, settings, signOut, sync }
 let dialog = null;
@@ -262,7 +272,7 @@ function score(item, words) {
 const recentKey = () => `oxc.smartbar.recent.${lower(S.user)}`;
 function recent() { try { const list = JSON.parse(kept(recentKey()) || '[]'); return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []; } catch { return []; } }
 function remember(id) {
-  if (id.startsWith('alarm:')) return; // an alarm is over soon
+  if (id.startsWith('alarm:') || id.startsWith('map:')) return; // an alarm is over soon; a map is named by the assistant only, the finds have none
   const list = [id, ...recent().filter((x) => x !== id)].slice(0, RECENT);
   keep(recentKey(), JSON.stringify(list));
 }
@@ -303,6 +313,34 @@ function grouped(list) {
   return [...out].map(([kind, items]) => ({ kind, items }));
 }
 
+// ---------- what the assistant names, and whether words are a question
+
+// Where the id of a hardware or recording server ends the id of its item.
+const ENDS = { hardware: '/hw:', recorder: '/recorder:' };
+
+/** The items by what an answer can name them with, made once for each reading of `all`. */
+function indexed(all) {
+  const out = new Map();
+  const add = (key, x) => { if (!out.has(key)) out.set(key, x); };
+  for (const x of all) {
+    const low = lower(x.id);
+    add(low, x);
+    const i = ENDS[x.kind] ? low.lastIndexOf(ENDS[x.kind]) : -1;
+    if (i >= 0) add(x.kind + low.slice(i), x);
+  }
+  return out;
+}
+
+/** The item of a thing an answer names by kind and id, or null where the page does not know it. */
+function thingOf(index, kind, id) {
+  const own = { camera: 'cam:', group: 'grp:', view: 'xview:', dashboard: 'dash:', user: 'user:', role: 'cfg:role:', page: 'cfg:' }[kind]
+    || (ENDS[kind] && kind + ENDS[kind]);
+  return (own && index.get(own + lower(id))) || null;
+}
+
+/** Words that read like a sentence: three or more, or with a question mark. */
+const sentence = (text) => text.includes('?') || text.split(/\s+/).length >= 3;
+
 // ---------- the bar
 
 export function openSmartBar() {
@@ -313,97 +351,339 @@ export function openSmartBar() {
   const chips = h('div', { class: 'sb-chips', role: 'toolbar', 'aria-label': 'Only' });
   // The keys, at the foot as the SmartBar plugin has them (owner's wish): a key and its word, nothing more.
   const key = (keys, word) => h('span', { class: 'sb-key' }, keys.map((k) => h('kbd', null, k)), word);
-  const foot = h('div', { class: 'sb-foot', 'aria-hidden': 'true' }, key(['↑', '↓'], 'Move'), key(['↵'], 'Open'), key(['Shift', '↵'], 'Settings'), key(['Tab'], 'Choose'), key(['Alt', '1…'], 'Only'), key(['Esc'], 'Close'));
-  const d = h('dialog', { class: 'sb', 'aria-label': 'Smart bar' }, h('div', { class: 'sb-head' }, icon('search', 'sb-i'), input), chips, list, foot);
+  const foot = h('div', { class: 'sb-foot', 'aria-hidden': 'true' }, FOOT.map(([keys, word]) => key(keys, word)));
+  // The things of the turn read at, beside the talk, where the window is wide enough.
+  const side = h('div', { class: 'sb-side', role: 'listbox', 'aria-label': 'Of the answer', hidden: true });
+  const main = h('div', { class: 'sb-main' }, list, side);
+  const narrow = matchMedia('(max-width: 899px)');
+  const sign = icon('search', 'sb-i');
+  // There only while there is a talk.
+  const clear = h('button', { class: 'sb-clear', type: 'button', 'aria-label': 'Clear the talk', 'aria-keyshortcuts': 'Alt+Delete', 'data-tip': 'Clear the talk (Alt+Delete)', prop: { innerHTML: ic('trash') }, onclick: () => clearTalk() });
+  // With more than one entry of the assistant to use, in the field line: which one the next question goes to (Alt+P takes the next).
+  const provider = h('ak-select', { label: 'Assistant' });
+  const providerMark = h('span');
+  const who = h('div', { class: 'sb-who', density: 'compact', hidden: true }, providerMark, provider);
+  const d = h('dialog', { class: 'sb', 'aria-label': 'Smart bar' }, h('div', { class: 'sb-head' }, sign, input, who, clear), chips, main, foot);
+  const finds = input.placeholder;
   let only = null; // the chip that is on, or all
   let all = [];
+  let index = new Map(); // of `all`, for what an answer names
   let rows = []; // the items in the order of the rows
   let at = 0;
   let picked = []; // cameras chosen with Tab or Ctrl+click: Enter shows them together
   let byKeys = false; // the keyboard moved the choice: the pointer resting on a row does not take it back
+  let inTalk = false; // the talk with the assistant shows instead of the finds
+  let away = false; // Esc or a chip left the talk for the finds: it is kept
+  let moved = false; // the choice in the talk was moved by the user: an answer coming in leaves it
+  let follow = false; // the list keeps the latest question in sight until the user scrolls
+  let footSays = FOOT;
+
+  let providerSays = '';
+  provider.addEventListener('change', () => { chooseEntry(provider.value); paint(); input.focus(); });
+  /** The chooser as it is now; hidden where there is nothing to choose. */
+  const paintChooser = () => {
+    const list = S.assistant ? offeredEntries() : [];
+    who.hidden = list.length < 2;
+    if (who.hidden) return;
+    const now = chosenEntry();
+    const says = JSON.stringify([list, now.id]);
+    if (says !== providerSays) { // only then: new options close an open list
+      providerSays = says;
+      provider.options = list.map((e) => ({ value: e.id, label: e.name }));
+      provider.value = now.id;
+      providerMark.replaceChildren(...(now.outside ? [outsideMark()] : []));
+    }
+  };
+
+  const isPicked = (x) => !!x.cam && picked.includes(x.cam);
+  const rowOf = (x) => {
+    if (x.kind === 'fold') { // the line of a group of an answer
+      return h('div', { class: 'sb-row sb-fold', role: 'option', 'aria-selected': 'false', 'aria-expanded': String(x.open) },
+        h('span', { class: 'sb-chev', 'aria-hidden': 'true' }, '›'), h('span', { class: 'sb-t' }, x.title), h('span', { class: 'sb-n' }, String(x.count)));
+    }
+    const chosen = isPicked(x);
+    const word = WORD[x.state]; // as in the trees: the icon says it, the word is in the tip and what is read out
+    return h('div', { class: `sb-row${chosen ? ' on' : ''}`, role: 'option', 'aria-selected': 'false', 'aria-label': word ? [x.title, word, x.sub].filter(Boolean).join(', ') : null, 'data-tip': word ? `${x.title}: ${word}` : null },
+      h('span', { class: `sb-ri${x.kind === 'ask' ? ' is-ai' : CAM_TONE[x.state] ? ` is-${CAM_TONE[x.state]}` : ''}`, prop: { innerHTML: chosen ? ic('check') : x.icon } }),
+      h('span', { class: 'sb-t' }, x.title),
+      x.sub ? h('span', { class: 'sb-s' }, x.sub) : null,
+      x.page && x.run !== x.page ? h('button', { class: 'sb-page', type: 'button', tabindex: '-1', 'aria-label': 'Configuration', 'data-tip': 'Configuration', prop: { innerHTML: ic('cog') } }) : null);
+  };
+  const numbered = (row, i) => { row.id = `sb-${i}`; row.dataset.i = i; return row; };
+  const groupOf = (g, from) => h('div', { class: 'sb-group', role: 'group', 'aria-label': KINDS[g.kind] },
+    h('div', { class: 'cap', 'aria-hidden': 'true' }, KINDS[g.kind]),
+    g.items.map((x, i) => numbered(rowOf(x), from + i)));
 
   const paint = (stay = true) => {
     const was = stay ? rows[at]?.id : null;
-    const groups = results(all, input.value, only);
-    rows = groups.flatMap((g) => g.items);
-    at = Math.max(0, was ? rows.findIndex((x) => x.id === was) : 0);
-    let n = 0;
-    list.replaceChildren(...(rows.length ? groups.map((g) => h('div', { class: 'sb-group', role: 'group', 'aria-label': KINDS[g.kind] },
-      h('div', { class: 'cap', 'aria-hidden': 'true' }, KINDS[g.kind]),
-      g.items.map((x) => {
-        const i = n++;
-        const chosen = x.cam && picked.includes(x.cam);
-        const word = WORD[x.state]; // as in the trees: the icon says it, the word is in the tip and what is read out
-        const row = h('div', { class: `sb-row${chosen ? ' on' : ''}`, role: 'option', id: `sb-${i}`, 'aria-selected': String(i === at), 'aria-label': word ? [x.title, word, x.sub].filter(Boolean).join(', ') : null, 'data-tip': word ? `${x.title}: ${word}` : null, dataset: { i } },
-          h('span', { class: `sb-ri${CAM_TONE[x.state] ? ` is-${CAM_TONE[x.state]}` : ''}`, prop: { innerHTML: chosen ? ic('check') : x.icon } }),
-          h('span', { class: 'sb-t' }, x.title),
-          x.sub ? h('span', { class: 'sb-s' }, x.sub) : null,
-          x.page && x.run !== x.page ? h('button', { class: 'sb-page', type: 'button', tabindex: '-1', 'aria-label': 'Configuration', 'data-tip': 'Configuration', prop: { innerHTML: ic('cog') } }) : null);
-        return row;
-      }))) : [h('p', { class: 'sb-none' }, 'Nothing found')]));
+    const text = input.value.trim();
+    const asking = only === ASK;
+    // The row that asks: with its chip, or among everything. First when its chip is on, nothing is found or the words are a sentence.
+    const askRow = S.assistant && text && (!only || asking) ? { id: 'ask', kind: 'ask', title: 'Ask', sub: `“${text}”`, icon: AI } : null;
+    // With nothing typed the talk stays, and the finds need not be worked out for each line of an answer.
+    let groups = asking || (talking() && !text && !away) ? [] : results(all, input.value, only);
+    const first = !!askRow && (asking || !groups.length || sentence(text));
+    inTalk = talking() && !away && (!text || first);
+    input.placeholder = talking() ? 'Ask on, or type to find' : finds;
+    if (sign.classList.contains('is-ai') !== inTalk) { // the sign says which of the two the bar shows, rewritten only when that changes
+      sign.classList.toggle('is-ai');
+      sign.innerHTML = inTalk ? AI : ic('search');
+    }
+    sign.classList.toggle('is-busy', inTalk && working());
+    paintChooser();
+    chips.hidden = inTalk;
+    let split = false;
+    clear.hidden = !talking();
+    if (inTalk) {
+      if (list.firstChild !== talkNode()) list.replaceChildren(talkNode());
+      list.querySelector(':scope > .sb-asks')?.remove();
+      const said = talkRows((kind, id) => thingOf(index, kind, id), rowOf, isPicked, narrow.matches ? null : side);
+      split = said.split;
+      said.rows.forEach(numbered);
+      rows = said.items;
+      if (askRow) {
+        const group = groupOf({ kind: 'ask', items: [askRow] }, rows.length);
+        group.classList.add('sb-asks');
+        list.append(group);
+        rows = [...rows, askRow];
+      }
+      at = moved && stay ? Math.min(at, rows.length - 1) : askRow ? rows.length - 1 : said.first;
+    } else {
+      if (askRow) groups = first ? [{ kind: 'ask', items: [askRow] }, ...groups] : [...groups, { kind: 'ask', items: [askRow] }];
+      rows = groups.flatMap((g) => g.items);
+      at = Math.max(0, was ? rows.findIndex((x) => x.id === was) : 0);
+      let n = 0;
+      list.replaceChildren(...(rows.length ? groups.map((g) => { const el = groupOf(g, n); if (g.kind === 'ask') el.classList.add('sb-asks'); n += g.items.length; return el; })
+        : asking ? [] : [h('p', { class: 'sb-none' }, 'Nothing found')]));
+    }
+    side.hidden = !split;
+    if (!split) side.replaceChildren(); // nothing unseen keeps the number of a row
+    d.classList.toggle('is-split', split);
     mark();
+    keepInSight();
   };
   const mark = () => {
-    for (const r of list.querySelectorAll('.sb-row')) r.setAttribute('aria-selected', String(Number(r.dataset.i) === at));
-    const r = list.querySelector(`.sb-row[data-i="${at}"]`);
-    if (r) { input.setAttribute('aria-activedescendant', r.id); r.scrollIntoView({ block: 'nearest' }); } else input.removeAttribute('aria-activedescendant');
+    for (const r of main.querySelectorAll('.sb-row')) r.setAttribute('aria-selected', String(Number(r.dataset.i) === at));
+    const r = main.querySelector(`.sb-row[data-i="${at}"]`);
+    if (r) { input.setAttribute('aria-activedescendant', r.id); if (!inTalk || byKeys) r.scrollIntoView({ block: 'nearest' }); } else input.removeAttribute('aria-activedescendant');
+    paintFoot();
   };
-  const offered = () => CHIPS.filter((c) => all.some((x) => c.kinds.includes(x.kind)));
+  /** Whether Tab stays in the field and chooses: not with a card to accept in sight, nor, beside a talk or the chooser, on a row that is no camera. */
+  const tabChooses = () => ![...main.querySelectorAll('.sb-accept:not(:disabled)')].some((b) => !b.closest('[hidden]'))
+    && (!!rows[at]?.cam || !(talking() || !who.hidden));
+  // The keys say what Enter does now.
+  const paintFoot = () => {
+    let says = FOOT;
+    const esc = [['Esc'], inTalk ? 'Back' : 'Close'];
+    if (rows[at]?.kind === 'fold') says = [FOOT[0], rows[at].open ? [['←'], 'Close group'] : [['→'], 'Open group'], esc];
+    else if (rows[at]?.id === 'ask') says = [[['↵'], 'Ask'], ...(only === ASK || inTalk ? [] : [[['Alt', String(offered().indexOf(ASK) + 1)], 'Always ask']]), esc];
+    else if (inTalk) says = rows.length ? [FOOT[0], FOOT[1], FOOT[2], FOOT[3], esc] : [esc];
+    if (!who.hidden && says !== FOOT && says.length < 5) says = [...says.slice(0, -1), [['Alt', 'P'], 'Assistant'], esc];
+    if (inTalk) says = [...says.slice(0, -1), [['Alt', 'Del'], 'Clear'], esc];
+    if (!tabChooses()) says = says.filter((s) => s !== FOOT[3]);
+    if (JSON.stringify(says) === JSON.stringify(footSays)) return;
+    footSays = says;
+    foot.replaceChildren(...says.map(([keys, word]) => key(keys, word)));
+  };
+  const keepInSight = () => {
+    const turn = inTalk && follow ? talkNode().lastElementChild : null;
+    if (turn) list.scrollTop += turn.getBoundingClientRect().top - list.getBoundingClientRect().top - 6;
+  };
+  const offered = () => [...CHIPS.filter((c) => all.some((x) => c.kinds.includes(x.kind))), ...(S.assistant ? [ASK] : [])];
   const paintChips = () => {
     const there = offered();
     if (only && !there.includes(only)) only = null;
     chips.replaceChildren(...there.map((c, i) => h('button', { class: 'sb-chip', type: 'button', tabindex: '-1', 'aria-pressed': String(only === c), 'data-tip': `Alt+${i + 1}`, onclick: () => choose(c) }, c.label)));
   };
-  const choose = (c) => { only = only === c ? null : c; paintChips(); paint(false); input.focus(); };
-  const refresh = () => { if (dialog !== d) return; all = everything(); paintChips(); paint(); };
+  // The chip Assistant shows the talk again, another one the finds.
+  const choose = (c) => { only = only === c ? null : c; if (only) away = only !== ASK; paintChips(); paint(false); input.focus(); };
+  const clearTalk = () => {
+    forgetTalk();
+    away = false;
+    moved = false;
+    if (only === ASK) only = null;
+    paintChips();
+    paint(false);
+    input.focus();
+  };
+  const readAll = () => { all = everything(); index = indexed(all); };
+  const refresh = () => { if (dialog !== d) return; readAll(); paintChips(); paint(); };
 
   const pick = (x) => {
     if (!x?.cam) return;
     picked = picked.includes(x.cam) ? picked.filter((id) => id !== x.cam) : [...picked, x.cam];
     paint();
   };
+  // What the assistant needs of the bar (assistant.js).
+  const host = {
+    alive: () => dialog === d && d.open,
+    changed: () => { if (dialog === d) paint(); },
+    grew: () => { if (dialog === d) keepInSight(); },
+    focus: () => { if (dialog === d) input.focus(); },
+    reread: () => { // names may be new: the camera list is not fresh any more, also for the next opening
+      if (cache.cams) cache.cams = { at: 0, body: cache.cams.body };
+      if (dialog !== d) return;
+      refresh();
+      readViewing().then(refresh);
+    },
+    look: (kind, id) => thingOf(index, kind, id),
+    mode: () => shell.mode(),
+    shown,
+    inMode,
+    syncViews,
+  };
+  const askNow = () => {
+    const text = input.value.trim();
+    input.value = '';
+    away = false;
+    moved = false;
+    follow = true;
+    if (!ask(text, host)) input.value = text; // the answer before is still coming
+    paint(false);
+  };
+  /** Opens or closes a group of an answer; its line is then the chosen one. */
+  const fold = (x) => {
+    x.toggle();
+    moved = true;
+    at = rows.indexOf(x);
+    paint();
+  };
+  /** Another turn's things are shown beside the talk: the choice starts anew, at the end when coming from below. */
+  const turned = (way = 1) => {
+    moved = false;
+    follow = false;
+    paint(false);
+    if (way < 0 && rows.length) { at = rows.length - 1; moved = true; mark(); }
+  };
   const run = (x, how = 'run') => {
     if (!x) return;
+    if (x.kind === 'fold') { fold(x); return; }
+    if (x.id === 'ask') { askNow(); return; }
     const job = how === 'page' && x.page ? x.page : x.cam && picked.length && how === 'run' ? () => view(inMode(`cam/${[...new Set([...picked, x.cam])].join(',')}`)) : x.run;
     remember(x.id);
     d.close();
     setTimeout(() => { try { job(); } catch (e) { toast(e.message, { kind: 'bad' }); } }, 0);
   };
 
-  input.addEventListener('input', () => { byKeys = false; paint(false); });
+  input.addEventListener('input', () => { byKeys = false; moved = false; paint(false); });
+  list.addEventListener('wheel', () => { follow = false; }, { passive: true });
+  list.addEventListener('pointerdown', () => { follow = false; });
+  // Esc closes the bar only through the keys below: with the list of the chooser open its Esc ends there (the kit keeps the key),
+  // and the dialog must not take it as its own and close with the talk.
+  d.addEventListener('cancel', (e) => { if (e.target === d) e.preventDefault(); });
   d.addEventListener('keydown', (e) => {
+    if (e.isComposing) return; // the keys of an input method: its Enter confirms words, it sends and opens nothing
+    // The keys of the chooser and of Clear are their own.
+    if ((who.contains(e.target) || e.target === clear) && !e.altKey) {
+      if (e.key === 'Escape') { e.preventDefault(); input.focus(); }
+      e.stopPropagation();
+      return;
+    }
+    // The buttons of a card are their own: Enter and Space press the one that has the focus, never from the field.
+    if (e.target.closest?.('.sb-card') && !e.altKey) {
+      if (e.key === 'Escape') { e.preventDefault(); input.focus(); } else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey) input.focus();
+      e.stopPropagation();
+      return;
+    }
+    // A name in an answer is a button of its own; Tab goes on from it.
+    if (e.target.classList?.contains('sy-chip') && !e.altKey && ['Enter', ' ', 'Tab', 'Escape'].includes(e.key)) {
+      if (e.key !== 'Tab') {
+        e.preventDefault();
+        if (e.key === 'Escape') input.focus();
+        else run(thingNamed(e.target));
+      }
+      e.stopPropagation();
+      return;
+    }
+    // Text of the talk was selected and now something is typed: it goes into the field.
+    if (e.target !== input && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) input.focus();
+    const split = d.classList.contains('is-split');
+    // Beside the talk: ← closes the group of the row, → opens it; in a field with words they move in the words.
+    if (inTalk && !input.value && !e.altKey && !e.ctrlKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const x = rows[at];
+      const head = x?.kind === 'fold' ? x : rows.find((r) => r.kind === 'fold' && r.id === x?.fold);
+      if (head && head.open === (e.key === 'ArrowLeft')) { e.preventDefault(); byKeys = true; fold(head); }
+      e.stopPropagation();
+      return;
+    }
+    if (split && (e.key === 'PageDown' || e.key === 'PageUp')) { // the text scrolls by itself, the things follow it
+      e.preventDefault();
+      const way = e.key === 'PageDown' ? 1 : -1;
+      const was = list.scrollTop;
+      follow = false;
+      list.scrollTop += way * list.clientHeight * 0.8;
+      if (list.scrollTop === was ? stepTurn(way, true) : turnSeen(list)) turned();
+      e.stopPropagation();
+      return;
+    }
     const move = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
-    if (move && rows.length) {
+    const past = split && Math.abs(move || 0) === 1 && (!rows.length || (move > 0 ? at === rows.length - 1 : at === 0));
+    if (past && stepTurn(move)) { // past the first or the last row: the turn before or after
       e.preventDefault();
       byKeys = true;
-      at = Math.abs(move) === 1 ? (at + move + rows.length) % rows.length : Math.min(rows.length - 1, Math.max(0, at + move));
+      turned(move);
+    } else if (move && rows.length) {
+      e.preventDefault();
+      byKeys = true;
+      moved = true;
+      follow = false;
+      if (at < 0) at = move > 0 ? 0 : rows.length - 1; // an answer without rows yet had none chosen
+      else at = Math.abs(move) === 1 ? (at + move + rows.length) % rows.length : Math.min(rows.length - 1, Math.max(0, at + move));
       mark();
+    } else if (move && inTalk) { // an answer of text only: the keys scroll it
+      e.preventDefault();
+      follow = false;
+      list.scrollTop += move * 40;
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      run(rows[at], e.shiftKey || e.ctrlKey || e.metaKey ? 'page' : 'run');
-    } else if (e.key === 'Tab') {
+      if (!e.repeat) run(rows[at], e.shiftKey || e.ctrlKey || e.metaKey ? 'page' : 'run'); // Enter held after Accept runs no row
+    } else if (e.key === 'Tab' && tabChooses()) { // else Tab goes on to the chooser, Clear and the card
       e.preventDefault(); // the field keeps the keys: Tab chooses a camera
       if (rows[at]?.cam) pick(rows[at]);
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'Delete' && talking()) {
+      e.preventDefault();
+      clearTalk();
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyP' && !who.hidden) {
+      e.preventDefault();
+      const there = offeredEntries();
+      chooseEntry(there[(there.indexOf(chosenEntry()) + 1) % there.length].id);
+      paint();
     } else if (e.altKey && !e.ctrlKey && !e.metaKey && /^Digit[0-9]$/.test(e.code || '')) {
       e.preventDefault();
       const n = Number(e.code.slice(5));
       if (!n) { if (only) choose(only); } else if (offered()[n - 1]) choose(offered()[n - 1]);
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      if (picked.length) { picked = []; paint(); } else if (only) choose(only); else d.close();
+      if (picked.length) { picked = []; paint(); } else if (inTalk) {
+        away = true;
+        moved = false;
+        if (only === ASK) only = null;
+        paintChips();
+        paint(false);
+      } else if (only) choose(only); else d.close();
     } else return;
     e.stopPropagation();
   });
-  list.addEventListener('pointermove', (e) => {
+  main.addEventListener('pointermove', (e) => {
     if (byKeys && e.movementX === 0 && e.movementY === 0) return;
     byKeys = false;
     const r = e.target.closest('.sb-row');
-    if (r && Number(r.dataset.i) !== at) { at = Number(r.dataset.i); mark(); }
+    if (r && Number(r.dataset.i) !== at) { at = Number(r.dataset.i); moved = true; mark(); }
   });
-  list.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps the focus
-  list.addEventListener('click', (e) => {
+  // The field keeps the focus, but words of an answer can be selected.
+  main.addEventListener('mousedown', (e) => { if (e.target.closest('.sy-chip') || !e.target.closest('.sy, .sb-q')) e.preventDefault(); });
+  main.addEventListener('mouseup', () => { if (getSelection().isCollapsed) input.focus(); });
+  clear.addEventListener('mousedown', (e) => e.preventDefault());
+  main.addEventListener('click', (e) => {
+    if (e.target.closest('.sb-card')) return;
+    const chip = e.target.closest('.sy-chip');
+    if (chip) { run(thingNamed(chip)); return; }
     const r = e.target.closest('.sb-row');
-    if (!r) return;
+    if (!r) { // a press on a turn shows its things
+      const turn = e.target.closest('.sb-turn');
+      if (turn && d.classList.contains('is-split') && getSelection().isCollapsed && turnTo(turn)) turned();
+      return;
+    }
     const x = rows[Number(r.dataset.i)];
     if (e.target.closest('.sb-page')) run(x, 'page');
     else if ((e.ctrlKey || e.metaKey) && x?.cam) pick(x);
@@ -411,8 +691,12 @@ export function openSmartBar() {
   });
   // A press beside the bar closes it.
   d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
-  d.addEventListener('close', () => {
-    if (dialog === d) dialog = null;
+  const resized = () => paint();
+  narrow.addEventListener('change', resized);
+  d.addEventListener('close', (e) => {
+    if (e.target !== d) return; // the chooser's list says `close` too, and it bubbles
+    if (dialog === d) { dialog = null; forgetTalk(); } // a closed bar ends the talk, a running answer too
+    narrow.removeEventListener('change', resized);
     d.remove();
   });
 
@@ -420,11 +704,14 @@ export function openSmartBar() {
   document.body.append(d);
   d.showModal();
   input.focus();
-  all = everything();
+  readAll();
   paintChips();
+  attachTalk(host);
+  follow = talking(); // opens at the latest question
   paint(false);
   // What is read for it comes in a moment later; the rows follow and the chosen one stays.
   readViewing().then(refresh);
+  readEntries().then(() => { if (dialog === d) { paintChips(); paint(); } });
   if (!lastStatus()) rereadTree().then(refresh);
   if (!serversData()) rereadServers().then(refresh, () => {});
 }

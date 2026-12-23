@@ -5,7 +5,7 @@
 import { h, fill, icon, toast, byNameOf } from './util.js';
 import { get, post, put, del } from './api.js';
 import { onReset } from './state.js';
-import { confirmDialog, formDialog, loading, said, tag, tags } from './ui.js';
+import { confirmDialog, formDialog, loading, said, tag, tags, unfilled } from './ui.js';
 import { wizard } from './fields.js';
 
 let list = null;
@@ -53,7 +53,7 @@ function fieldsOf(t = null) {
     sprite: field('Sprite address (optional)', t?.spriteUrl, { placeholder: 'https://tiles.example/sprites/sprite', hint: 'The symbols of the map, without .json or .png at the end.' }),
     attribution: field('Attribution', t?.attribution, { maxlength: '300', placeholder: '© The map provider' }),
     // The key goes out and never comes back: this field is empty whenever the dialog opens.
-    key: h('ak-field', { label: 'Key', type: 'password', value: '', placeholder: t?.keySet ? 'Key set. Type a new one to replace it.' : '', hint: 'Sent where an address has {key}.' }),
+    key: unfilled(h('ak-field', { label: 'Key', type: 'password', value: '', placeholder: t?.keySet ? 'Key set. Type a new one to replace it.' : '', hint: 'Sent where an address has {key}.' })),
     untrusted: h('ak-switch', { checked: t?.allowUntrusted || null }, 'Allow untrusted certificate'),
     offered: h('ak-switch', { checked: t ? (t.offered || null) : true }, 'Users can choose it as base map'),
     active: h('ak-switch', { checked: t ? (t.active || null) : (!(list || []).some((o) => o.active) || null) }, 'Active: the base map everybody starts with'),

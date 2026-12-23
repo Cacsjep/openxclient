@@ -3,6 +3,7 @@
 
 mod api;
 mod archive;
+mod assistant;
 mod av1;
 mod catalog;
 mod changes;
@@ -435,7 +436,11 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     let app = state.clone();
     log::background("sub service", move || mip::run(app.clone()));
 
-    let app = api::guarded(api::routes().fallback(page), &state).with_state(state);
+    // The router the assistant's tools are sent through: the same guard before the same routes, without the page. It
+    // is handed to the requests of the served one only, so that no tool reaches the assistant again.
+    let inside = api::guarded(api::routes(), &state).with_state(state.clone());
+    let app = api::guarded(api::routes().fallback(page), &state).with_state(state).layer(axum::Extension(assistant::Inside(inside)));
+    crate::debug!("assistant tools={} routes_that_are_none={}", assistant::tools::all().count(), assistant::tools::not_tools().count());
     let (close, closing) = tokio::sync::oneshot::channel::<()>();
     let (sockets_ended, sockets_end) = tokio::sync::oneshot::channel::<std::time::Instant>();
     tokio::spawn(async move {

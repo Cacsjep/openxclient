@@ -817,6 +817,16 @@ async function itemChanged(id, shows = () => true, devKind = '') {
   return undefined;
 }
 
+/** After a card of the assistant changed devices: the status, the tree and the groups are read again, and the page of one of them that is open and has nothing unsaved. */
+export async function devicesChanged(ids) {
+  try { await post('status/refresh'); } catch { /* the reading below says what there is */ }
+  await Promise.all([rereadTree(), reloadGroups()]);
+  // While the Viewing mode shows, no page is opened: that would leave live view. Coming back draws the page anew.
+  if (location.hash.startsWith('#viewing')) return;
+  const key = openKey();
+  if (ids.some((id) => key.endsWith(`:${id}`)) && !document.querySelector('.cam-save:not([hidden])')) go(key);
+}
+
 /** A device as the groups of its kind had it when they were last read, or nothing: one that is in no group is not known here. */
 export const deviceInGroups = (kind, id) => flat(kind).flatMap((x) => x.group.devices).find((d) => d.id === id) || null;
 

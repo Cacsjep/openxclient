@@ -960,6 +960,15 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
             cleaner.name("user", &s.username);
         }
         cleaner.name("user", who);
+        // Activity names the hosts of the addresses this service keeps: an assistant's and a tile server's.
+        for a in app.store.assistants() {
+            cleaner.host_of(&a.address);
+        }
+        for t in app.store.tile_servers() {
+            for address in [&t.url, &t.style_url, &t.glyphs_url, &t.sprite_url] {
+                cleaner.host_of(address);
+            }
+        }
     }
 
     // ---- Milestone, with the login of the service
@@ -1549,6 +1558,18 @@ pub(super) async fn download(Path(id): Path<String>) -> Result<Response, ApiErro
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[tokio::test]
+    async fn the_hosts_of_assistants_and_tile_servers_are_anonymised() {
+        let (app, _) = crate::api::tests::served("support-hosts", None, true).await;
+        let mut a = crate::models::Assistant { name: "A".into(), address: "https://model.vms.example:8443/v1".into(), model: "m".into(), ..Default::default() };
+        app.store.try_save_assistant(&mut a, crate::store::KeyChange::Keep).unwrap();
+        let mut t = crate::models::TileServer { id: uuid::Uuid::new_v4(), name: "T".into(), url: "https://tiles.vms.example/{z}/{x}/{y}".into(), ..Default::default() };
+        app.store.try_change_tile_servers(None, &mut [(&mut t, crate::store::KeyChange::Keep)]).unwrap();
+        let mut cleaner = super::gather(&app, "boss", super::Options { days: 1, anonymise: true }).await.cleaner;
+        let said = cleaner.clean("address model.vms.example:8443, tiles from tiles.vms.example");
+        assert!(!said.contains("vms.example"), "{said}");
+    }
+
     #[test]
     fn a_windows_account_is_anonymised_whole_in_json_and_by_halves() {
         let mut c = super::Cleaner::new(true);

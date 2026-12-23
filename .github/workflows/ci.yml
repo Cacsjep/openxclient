@@ -3,7 +3,7 @@ name: ci
 # Checks every pull request and every push to main, each part only when something that feeds it changed:
 #   standards  the rules a machine can check (tools/check-agents.ps1), for every change whatever it touches
 #   service    cargo check, clippy and test, on Windows (it is a Windows service)
-#   web        the syntax of every script of the UI
+#   web        the syntax of every script of the UI, and the reader of a model's words
 #   site       both builds of the website
 #   installer  the sub services (services/), the release program and the MSI (without the docs), when one of them or the build changes; the
 #              MSI is kept one day for a look. release.yml builds and installs it for every release anyway.
@@ -63,7 +63,7 @@ jobs:
             want() { if grep -qE "$1" <<< "$files"; then echo true; else echo false; fi; }
             # web/ is in the program (rust-embed) and installer/openxclient.ico in its resources (build.rs).
             echo "service=$(want "^(src/|web/|installer/|\.cargo/|build\.rs$|Cargo\.(toml|lock)\$$ci)")" >> "$GITHUB_OUTPUT"
-            echo "web=$(want "^(web/$ci)")" >> "$GITHUB_OUTPUT"
+            echo "web=$(want "^(web/|tools/saytext-check\.mjs\$$ci)")" >> "$GITHUB_OUTPUT"
             # The website builds its Changelog page from CHANGELOG.md.
             echo "site=$(want "^(site/|CHANGELOG\.md\$$ci)")" >> "$GITHUB_OUTPUT"
             echo "installer=$(want "^(installer/|services/|tools/build-services\.ps1$|build\.rs$|Cargo\.(toml|lock)\$$ci)")" >> "$GITHUB_OUTPUT"
@@ -150,6 +150,8 @@ jobs:
             if ! node --check "$copy"; then echo "::error file=$f::syntax error"; fail=1; fi
           done < <(find web -name '*.js' -not -path 'web/docs/*' -print0)
           exit $fail
+      - name: The reader of a model's words
+        run: node tools/saytext-check.mjs
 
   site:
     name: website (both builds)

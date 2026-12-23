@@ -35,11 +35,14 @@ mod alarms;
 mod alarmstats;
 mod assignees;
 mod archives;
+pub mod assistant;
+pub mod assistants;
 mod certificate;
 mod devadmin;
 mod alarmdefs;
 pub(crate) mod external;
 mod events;
+pub mod find;
 mod eventlog;
 mod edge;
 mod bookmarks;
@@ -50,6 +53,7 @@ mod metasearch;
 mod smartmap;
 pub(crate) mod terms;
 mod tileservers;
+pub(crate) use tileservers::encoded;
 mod tiles;
 pub(crate) mod updates;
 mod timeprofiles;
@@ -73,6 +77,7 @@ mod viewing;
 mod walls;
 mod warnings;
 use roles::forget_group_values;
+pub(crate) use streams::meaning as stream_setting;
 
 /// Forgets what is kept of the configuration of the management server at `base` (`changes.rs`).
 pub(crate) fn forget_kept(base: &str) {
@@ -322,6 +327,12 @@ impl Me {
         };
         *kept = Some(Sight { seen: seen.clone(), at: Instant::now(), of: changes, ok });
         Some(seen)
+    }
+
+    /// Whether the last reading of what this user may read failed: `sees` then gives what was read before, or nothing
+    /// at all, and whoever would say "there is none" has to know.
+    pub(crate) async fn sight_failed(&self) -> bool {
+        !self.is_admin() && self.own.sight.lock().await.as_ref().is_some_and(|s| !s.ok)
     }
 
     /// The name of a camera or a hardware out of what the service read, for Activity: only of
@@ -754,6 +765,7 @@ fn end_session(app: &AppState, headers: &HeaderMap, me: &Me) {
     let gone = cookie(headers).and_then(|token| app.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&token)).is_some();
     if gone {
         app.store.audit(&me.user, "Signed out", "Milestone no longer accepts this login", false);
+        crate::assistant::proposals::forget(me.sid());
     }
 }
 
@@ -867,6 +879,21 @@ async fn as_sentence(response: Response, method: &Method) -> Response {
 fn shown_query(path: &str, query: Option<&str>) -> String {
     let Some(query) = query.filter(|q| !q.is_empty()) else { return String::new() };
     // What somebody looks for on a map is theirs: the line says that a text was given, with their name beside it.
+    if path == "/api/find" {
+        // The words may come from a model that was given names by other tools; what was looked for is in nobody's log.
+        // Only the keys the route knows are written, and each key is read as the route reads it ("%71" is "q").
+        let Ok(mut url) = reqwest::Url::parse("http://find.invalid/") else { return String::new() };
+        let shown: Vec<String> = query.split('&').filter_map(|pair| {
+            url.set_query(Some(pair));
+            let (key, value) = url.query_pairs().next()?;
+            match key.as_ref() {
+                "kinds" | "limit" | "disabled" | "after" => Some(pair.to_string()),
+                "q" => Some(if value.is_empty() { "q=".to_string() } else { "q=(given)".to_string() }),
+                _ => None,
+            }
+        }).collect();
+        return if shown.is_empty() { String::new() } else { format!("?{}", crate::models::cut(&shown.join("&"), 300)) };
+    }
     if path == "/api/viewing/mapsearch" {
         return "?q=(given)".to_string();
     }
@@ -907,7 +934,9 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     let agent: String = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").chars().take(160).collect();
     let socket = request.headers().get(header::UPGRADE).is_some();
     let started = Instant::now();
-    let (response, me) = crate::log::with(rid.clone(), admit(&app, request, next, &path, &method)).await;
+    // A request of the service's own for the assistant: what Activity writes for it says so.
+    let through = request.extensions().get::<crate::assistant::Through>().is_some();
+    let (response, me) = crate::log::with_mark(rid.clone(), through, admit(&app, request, next, &path, &method)).await;
     let ms = started.elapsed().as_millis();
     let status = response.status().as_u16();
     if !socket {
@@ -1000,13 +1029,24 @@ pub(crate) fn secure_headers(headers: &mut HeaderMap) {
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
 }
 
+/// On an answer of the guard that stood in for the route's own: the route never ran, so it wrote nothing into
+/// Activity (the assistant's apply does that then).
+#[derive(Clone, Copy)]
+pub(crate) struct NotRun;
+
+fn turned_away(status: StatusCode, why: &str) -> Response {
+    let mut response = fail(status, why.to_string()).into_response();
+    response.extensions_mut().insert(NotRun);
+    response
+}
+
 /// The checks before a route and the route itself: the answer, and who asked when that is known.
 async fn admit(app: &App, mut request: Request, next: Next, path: &str, method: &Method) -> (Response, Option<Me>) {
     // Ids go into addresses at Milestone as they are: nothing that could climb out of its place.
     // No "%" at all: no address of this service needs one, and what is decided by the address
     // (`admin_only`) is decided by the letters as they come, not by what they could be decoded to.
     if path.contains('%') || path.contains("..") || path.contains('\\') {
-        return (fail(StatusCode::BAD_REQUEST, "This address is not valid".to_string()).into_response(), None);
+        return (turned_away(StatusCode::BAD_REQUEST, "This address is not valid"), None);
     }
     let reading = matches!(*method, Method::GET | Method::HEAD);
     // Reading is not harmless everywhere (a look into Milestone's logs is written into Activity,
@@ -1015,7 +1055,7 @@ async fn admit(app: &App, mut request: Request, next: Next, path: &str, method: 
     // hand ("none") and a script (no such header) pass.
     let foreign = reading && matches!(request.headers().get("sec-fetch-site").and_then(|v| v.to_str().ok()), Some("cross-site" | "same-site"));
     if foreign || (!reading && !same_origin(request.headers(), request.uri().authority().map(|a| a.as_str()), app.secure)) {
-        return (fail(StatusCode::FORBIDDEN, "This request did not come from the page of this service").into_response(), None);
+        return (turned_away(StatusCode::FORBIDDEN, "This request did not come from the page of this service"), None);
     }
     let mut me = None;
     // What the page reports about itself is taken from the sign-in page too: with the name of who is signed in, when someone is.
@@ -1031,13 +1071,13 @@ async fn admit(app: &App, mut request: Request, next: Next, path: &str, method: 
                 // what administrators may would never be asked about again otherwise.
                 user.ask_admin_again(app);
                 if admin_only(method, path) && !user.admin {
-                    return (fail(StatusCode::FORBIDDEN, ADMIN_ONLY).into_response(), Some(user));
+                    return (turned_away(StatusCode::FORBIDDEN, ADMIN_ONLY), Some(user));
                 }
                 request.extensions_mut().insert(Who(user.user.clone()));
                 request.extensions_mut().insert(user.clone());
                 me = Some(user);
             }
-            None => return (fail(StatusCode::UNAUTHORIZED, "Sign in first").into_response(), None),
+            None => return (turned_away(StatusCode::UNAUTHORIZED, "Sign in first"), None),
         }
     }
     let headers = request.headers().clone();
@@ -1280,6 +1320,8 @@ async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
         "may": may,
         // Whether a reason is asked before recordings are opened: the user is in a user group that asks for one.
         "reason": me.as_ref().is_some_and(|m| reasons::asked(&app, m)),
+        // Whether the person may ask the assistant.
+        "assistant": me.as_ref().is_some_and(|m| assistants::may_use(&app, m)),
         // Whether the first-start tour is still to be shown: once per installation (`tour_shown`).
         "tour": me.is_some() && tour_owed(&app),
         // Who is not signed in learns whether the service is set up, not where its Milestone is.
@@ -1750,7 +1792,7 @@ async fn begin_session(app: &App, client: Milestone, name: String, sid: String, 
     let may = me.may().await;
     let detail = [if external { "Through an external identity provider" } else { "" }, if admin { "" } else { "Not an administrator: Milestone decides what this login may see and change" }];
     app.store.audit(&name, "Signed in", &detail.into_iter().filter(|d| !d.is_empty()).collect::<Vec<_>>().join(". "), true);
-    Ok(([(header::SET_COOKIE, session_cookie(app, &token, remember))], Json(json!({ "user": name, "admin": admin, "may": may, "reason": reasons::asked(app, &me), "tour": tour_owed(app) }))).into_response())
+    Ok(([(header::SET_COOKIE, session_cookie(app, &token, remember))], Json(json!({ "user": name, "admin": admin, "may": may, "reason": reasons::asked(app, &me), "assistant": assistants::may_use(app, &me), "tour": tour_owed(app) }))).into_response())
 }
 
 /// The setting that says the first-start tour was shown: when and to whom.
@@ -1782,6 +1824,7 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
         let gone = app.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&token);
         if let Some(session) = gone {
             app.store.audit(&session.me.user, "Signed out", "", true);
+            crate::assistant::proposals::forget(session.me.sid());
         }
     }
     ([(header::SET_COOKIE, format!("{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}", cookie_name(app.secure), if app.secure { "; Secure" } else { "" }))], Json(json!({ "ok": true }))).into_response()
@@ -2316,6 +2359,13 @@ fn label(key: &str) -> String {
     out
 }
 
+/// The values the route of a device would take of `asked`, or why it would refuse them: for what the assistant
+/// proposes, so that its card says so before anything is sent. `kind` as `/api/devices/{kind}` names it.
+pub(crate) fn values_taken(kind: &str, asked: &Value) -> Result<serde_json::Map<String, Value>, String> {
+    let kind = if kind == "cameras" { &CAMERA } else { devadmin::edited(kind).map_err(|e| e.why())? };
+    item_changes(kind, asked)
+}
+
 fn item_id(kind: &Kind, id: &str) -> Result<String, ApiError> {
     devadmin::guid(id, kind.this)
 }
@@ -2338,7 +2388,10 @@ async fn change_item(app: &App, me: &Me, kind: &Kind, id: &str, asked: &Value) -
         return done();
     }
     let client = me.client.clone();
-    let before = client.item(kind.resource, &id).await.map_err(gone(kind.this))?;
+    let before = client.item(kind.resource, &id).await.map_err(gone(kind.this)).inspect_err(|e| {
+        let wished: Vec<String> = changes.iter().map(|(k, v)| format!("{k}: -> {}", shown(v))).collect();
+        note_refused(app, who, kind.audit, &format!("{}: {}", kind.named(&id), wished.join(", ")), e);
+    })?;
     let name = before["name"].as_str().unwrap_or(&id).to_string();
     let what: Vec<String> = changes.iter().map(|(k, v)| format!("{k}: {} -> {}", shown(&before[k]), shown(v))).collect();
     let saved_name = changes.get("name").and_then(|n| n.as_str()).map(String::from);
@@ -2451,6 +2504,10 @@ async fn change_part(app: &App, me: &Me, kind: &Kind, id: &str, part: &str, chan
         }
     }
     let result = client.update_part(kind.resource, &id, part, changes).await.map_err(|e| part_refused(kind, e));
+    // Also after a refusal: a part of it may have been taken.
+    if kind.resource == CAMERA.resource {
+        streams::forget_kept(&id);
+    }
     note(app, who, kind.audit, &format!("{}, {part}: {}", kind.named(&name), what.join(", ")), &result);
     result?;
     done()
@@ -3511,6 +3568,17 @@ pub fn routes() -> Router<App> {
         .route("/api/setup", post(setup))
         .route("/api/privacy/approve", post(approve_lift))
         .route("/api/status", get(status))
+        .route("/api/assistant/chat", post(assistant::chat))
+        .route("/api/assistant/entries", get(assistant::entries))
+        .route("/api/assistant/proposals/{id}/apply", post(assistant::apply))
+        .route("/api/assistant/proposals/{id}", delete(assistant::dismiss))
+        .route("/api/settings/assistant", get(assistants::get).put(assistants::put_use))
+        .route("/api/settings/assistant/entries", post(assistants::create))
+        .route("/api/settings/assistant/entries/{id}", put(assistants::change).delete(assistants::remove))
+        .route("/api/settings/assistant/test", post(assistants::test))
+        .route("/api/settings/assistant/models", post(assistants::models))
+        .route("/api/find", get(find::find))
+        .route("/api/streams", get(streams::of_all))
         .route("/api/loginproviders", get(loginproviders::list).post(loginproviders::create))
         .route("/api/loginproviders/address", post(loginproviders::address))
         .route("/api/loginproviders/{id}", put(loginproviders::change).delete(loginproviders::remove))
@@ -3758,6 +3826,9 @@ mod tests {
         assert_eq!(shown_query("/api/x", Some("cameras=a&reason=")), "?cameras=a&reason=");
         assert_eq!(shown_query("/api/x", None), "");
         assert_eq!(shown_query("/api/viewing/mapsearch", Some("q=Vienna%20Hauptbahnhof")), "?q=(given)");
+        assert_eq!(shown_query("/api/find", Some("q=gate&kinds=camera&limit=5")), "?q=(given)&kinds=camera&limit=5");
+        assert_eq!(shown_query("/api/find", Some("%71=anna&Q=anna&other=anna&disabled=no")), "?q=(given)&disabled=no");
+        assert!(shown_query("/api/find", Some(&format!("kinds={}", "a".repeat(1000)))).chars().count() <= 320);
     }
 
     #[test]
@@ -4031,6 +4102,8 @@ mod tests {
         }
         sign_in(&app, "tok", "tester", true, milestone.unwrap_or("http://127.0.0.1:9"));
         let router = if whole { guarded(routes(), &app) } else { routes().layer(axum::middleware::from_fn_with_state(app.clone(), guard)) }.with_state(app.clone());
+        // As `main` serves it: the requests carry the router the assistant's tools are sent through.
+        let router = router.layer(Extension(crate::assistant::Inside(guarded(routes(), &app).with_state(app.clone()))));
         tokio::spawn(crate::port::serve(router, listener, None, moves, std::future::pending()));
         (app, address)
     }
@@ -4143,20 +4216,99 @@ mod tests {
 
     /// Every route of `routes()`, read from its own lines: (method, address with an id for every place).
     fn every_route() -> Vec<(String, String)> {
+        let filled = |path: &str| path.split('/').map(|part| if part.starts_with('{') { "c11c11cc-111c-cccc-1111-11c111111111" } else { part }).collect::<Vec<_>>().join("/");
+        route_templates().into_iter().map(|(method, path)| (method, filled(&path))).collect()
+    }
+
+    /// The same with the places as they are written: (method, template).
+    fn route_templates() -> Vec<(String, String)> {
         let source = include_str!("api.rs").replace("\r\n", "\n"); // a checkout with Windows line endings reads the same
         let from = source.find("pub fn routes() -> Router<App> {").unwrap();
         let body = &source[from..from + source[from..].find("\n}\n").unwrap()];
         let mut all = vec![];
         for line in body.lines().filter_map(|l| l.trim().strip_prefix(".route(\"")) {
             let (path, handlers) = line.split_once("\", ").unwrap();
-            let path: String = path.split('/').map(|part| if part.starts_with('{') { "c11c11cc-111c-cccc-1111-11c111111111" } else { part }).collect::<Vec<_>>().join("/");
             for method in ["get", "post", "put", "delete"] {
                 if handlers.starts_with(&format!("{method}(")) || handlers.contains(&format!(".{method}(")) {
-                    all.push((method.to_uppercase(), path.clone()));
+                    all.push((method.to_uppercase(), path.to_string()));
                 }
             }
         }
         all
+    }
+
+    #[test]
+    fn every_route_is_a_tool_of_the_assistant_or_says_why_not() {
+        use crate::assistant::{tools, Class, Place};
+        let routes = route_templates();
+        for (method, path) in &routes {
+            let as_tool = tools::all().filter(|t| t.method == method && t.path == path).count();
+            let not = tools::not_tools().filter(|(m, p, _)| m == method && p == path).count();
+            // Several write tools may send to one route (a name, a switch); a read is one tool's.
+            let once = if not == 0 { as_tool == 1 || (as_tool > 1 && method == "PUT") } else { not == 1 && as_tool == 0 };
+            assert!(once, "{method} {path}: {as_tool} times a tool, {not} times not one");
+        }
+        let there = |method: &str, path: &str| routes.iter().any(|(m, p)| m == method && p == path);
+        for (method, path, why) in tools::not_tools() {
+            assert!(there(method, path) && !why.is_empty(), "no such route: {method} {path}");
+        }
+        let mut names = std::collections::HashSet::new();
+        for tool in tools::all() {
+            let name = tool.name;
+            assert!(names.insert(name) && name != "tools_open" && (1..=64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'), "the name {name}");
+            assert!(tools::AREAS.iter().any(|(area, _)| *area == tool.area) && !tool.about.is_empty() && !tool.says.is_empty(), "{name}");
+            let mut places: Vec<&str> = tool.path.split('/').filter_map(|part| part.strip_prefix('{')?.strip_suffix('}')).collect();
+            let mut takes: Vec<&str> = tool.takes.iter().filter(|p| p.place == Place::Path).map(|p| p.name).collect();
+            places.sort();
+            takes.sort();
+            // The address of a write is made for each item of its card (`proposals`), not of the arguments.
+            assert!(tool.class == Class::Write || places == takes, "{name}: the places of its address");
+            assert!(tool.takes.iter().all(|p| p.place != Place::Path || p.needed), "{name}: a place is always needed");
+            match tool.class {
+                Class::Read => assert!(tool.method == "GET" && there(tool.method, tool.path), "{name}: a read is a GET of a route"),
+                Class::Write => assert!(tool.method == "PUT" && there(tool.method, tool.path), "{name}: a write is a PUT of a route"),
+                Class::Page => assert!(tool.method.is_empty() && tool.path.is_empty() && name.starts_with("page_"), "{name}: a page tool has no route"),
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_never_a_tool_of_the_assistant() {
+        for tool in crate::assistant::tools::all() {
+            let (method, path) = (tool.method, tool.path);
+            let signs_in = ["/api/login", "/api/logout", "/api/setup", "/api/privacy/approve"].contains(&path) || path.starts_with("/api/signin/");
+            let guarded = path.starts_with("/api/settings/connection") || path.starts_with("/api/settings/certificate") || path.starts_with("/api/settings/assistant") || path.starts_with("/api/assistant/");
+            let licence = path.starts_with("/api/licenses") && method != "GET";
+            let file = path.ends_with("/csv") || path.ends_with("/pdf") || path.ends_with("/file") || path.ends_with("/picture") || path.ends_with("/export")
+                || ["/api/reports/{id}/{kind}", "/api/settings/report/{id}"].contains(&path) || path.starts_with("/api/viewing/maptiles/") || path.starts_with("/api/viewing/mapassets/");
+            let socket = ["/api/live/{camera}", "/api/archive", "/api/sound/{camera}", "/api/ptz/{camera}", "/api/archive/search", "/api/wall"].contains(&path);
+            assert!(!(signs_in || guarded || licence || file || socket), "{}: {method} {path} is never a tool", tool.name);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tool_of_the_assistant_goes_through_the_guard_with_the_session_of_who_asks() {
+        use crate::assistant::{run, tools, Asker, Inside, Outcome};
+        let (app, at) = served("assistant-run", None, true).await;
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
+        let inside = Inside(guarded(routes(), &app).with_state(app.clone()));
+        // Activity: a read of the service's own data, which needs no Milestone, and only an administrator's.
+        let name = tools::all().find(|t| t.path == "/api/audit").expect("Activity is a tool").name;
+        let asker = |cookie: &str| Asker { cookie: cookie.to_string(), rid: "rid0assist01".into(), admin: true, changes: false };
+        let none = Value::Null;
+        app.store.audit("tester", "Group created", "Night", true);
+        match run(&inside, &asker("oxc_session=tok"), name, &none).await {
+            Outcome::Answer(answer) => assert!(answer.to_string().contains("Group created"), "{answer}"),
+            Outcome::Refused(said) => panic!("refused: {said}"),
+            Outcome::Page(_) => panic!("not for the page"),
+            Outcome::Changes(_) => panic!("no write"),
+        }
+        for (cookie, sentence) in [("", "Sign in first"), ("oxc_session=gone", "Sign in first"), ("oxc_session=plain", ADMIN_ONLY)] {
+            assert!(matches!(run(&inside, &asker(cookie), name, &none).await, Outcome::Refused(said) if said == sentence), "{cookie:?}");
+        }
+        // No entry of the assistant names anybody at first.
+        let (status, session, _) = ask_cookie(at, "GET", "/api/session", &[("Cookie", "oxc_session=tok")], "").await;
+        assert_eq!((status, &session["assistant"]), (200, &json!(false)));
     }
 
     #[tokio::test]
@@ -6261,7 +6413,7 @@ mod tests {
         const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
         const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
         const DRIVER: &str = "9b7c3a52-4b1e-4c57-9a35-2f6f3c1f7a11";
-        let secrets = ["Disk-Secret-8824", "Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823"];
+        let secrets = ["Disk-Secret-8824", "Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823", "Assistant-Secret-8825"];
 
         // The first setup, wrong and right.
         let (app, at) = served("secrets", None, true).await;
@@ -6309,6 +6461,10 @@ mod tests {
             ("GET", "/api/loginproviders".into(), String::new()),
             ("POST", "/api/loginproviders".into(), json!({ "name": "Entra ID", "authority": "https://login.example/tenant", "clientId": "oxc", "clientSecret": "Provider-Secret-8820" }).to_string()),
             ("PUT", format!("/api/loginproviders/{UNREADABLE_RULE}"), json!({ "clientSecret": "Provider-Secret-8820", "clientId": "oxc2" }).to_string()),
+            // A model server that says back what it was sent, as Milestone does: its key is nowhere either.
+            ("POST", "/api/settings/assistant/test".into(), json!({ "address": format!("{milestone}/v1"), "model": "test-model", "apiKey": "Assistant-Secret-8825" }).to_string()),
+            ("POST", "/api/settings/assistant/models".into(), json!({ "address": format!("{milestone}/v1"), "apiKey": "Assistant-Secret-8825" }).to_string()),
+            ("POST", "/api/settings/assistant/entries".into(), json!({ "name": "Local model", "address": format!("{milestone}/v1"), "model": "test-model", "apiKey": "Assistant-Secret-8825", "sends": true }).to_string()),
             ("PUT", "/api/settings/connection".into(), json!({ "serverUrl": milestone, "username": "service", "password": "wrong", "acceptInvalidCertificates": false, "reconcileIntervalSeconds": 60 }).to_string()),
             ("PUT", "/api/settings/connection".into(), json!({ "serverUrl": milestone, "username": "service", "password": "Conn-Secret-8804", "acceptInvalidCertificates": false, "reconcileIntervalSeconds": 60 }).to_string()),
         ];
@@ -6339,7 +6495,7 @@ mod tests {
             assert!(started.iter().any(|(name, cleaned)| name == task && *cleaned), "{task} was started and its record cleaned up: {started:?}");
         }
         assert!(started.iter().all(|(_, cleaned)| *cleaned) && app.store.open_tasks().is_empty(), "no record with a password is left: {started:?}");
-        for said in ["Hardware password changed", "Hardware added", "Hardware scanned", "Hardware detected", "Hardware replaced", "Mobile server changed", "Basic user updated", "Notification profile changed", "Unreadable rule removed"] {
+        for said in ["Hardware password changed", "Hardware added", "Hardware scanned", "Hardware detected", "Hardware replaced", "Mobile server changed", "Basic user updated", "Notification profile changed", "Unreadable rule removed", "Assistant added"] {
             assert!(activity.contains(said), "{said} is in Activity: {activity}");
         }
         // A write that was refused says why, with what Milestone repeated of the login taken out.
@@ -8960,8 +9116,8 @@ mod tests {
         assert!(status == 200 && header(&head, "content-type") == Some("text/csv; charset=utf-8") && header(&head, "x-left-out").is_none(), "{head}");
         assert!(header(&head, "content-disposition").is_some_and(|d| d.starts_with("attachment; filename=\"OpenXClient-activity-") && d.ends_with(".csv\"")), "{head}");
         // Every entry that matches, once, newest first; the entry of the download itself is none of them.
-        assert!(text.starts_with('\u{feff}') && lines.len() == 1101 && lines[0] == "Time,By,What,Reference,Result,Detail", "{}", lines.len());
-        assert!(lines[1].ends_with(",anna,Csv test,,Failed,'=number 1099") && lines[1100].ends_with(",Done,'=number 0"), "{} {}", lines[1], lines[1100]);
+        assert!(text.starts_with('\u{feff}') && lines.len() == 1101 && lines[0] == "Time,By,What,Reference,Result,Detail,Through", "{}", lines.len());
+        assert!(lines[1].ends_with(",anna,Csv test,,Failed,'=number 1099,") && lines[1100].ends_with(",Done,'=number 0,"), "{} {}", lines[1], lines[1100]); // the last column, Through, is empty for what a person did
         let time = lines[1].split(',').next().unwrap();
         assert!(chrono::DateTime::parse_from_rfc3339(time).is_ok() && time.ends_with(&Local::now().format("%:z").to_string()), "{time}");
         assert_eq!(app.store.audit_page("Activity downloaded", 0, 5).0[0].detail, "1,100 entries as CSV, search 'csv test'");
