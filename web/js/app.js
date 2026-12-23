@@ -148,7 +148,7 @@ function login(session, said = '') {
     button.textContent = on ? 'Set password and sign in' : 'Sign in';
   };
   for (const field of [name, pass]) field.addEventListener('input', () => { if (!fresh.hidden) { askNew(false); error.hidden = true; } });
-  const remember = h('ak-check', { checked: known ? true : null, 'data-tip': 'Stay signed in on this browser for 30 days. Only your user name is kept here, never your password.' }, 'Remember me');
+  const remember = h('ak-check', { class: 'small', checked: known ? true : null, 'data-tip': 'Stay signed in on this browser for 30 days. Only your user name is kept here, never your password.' }, 'Remember me');
   const note = h('p', { class: 'sec', hidden: !(said || WHY[session.why]) }, said || WHY[session.why] || '');
   const error = h('p', { class: 'form-error', hidden: true, role: 'alert' });
   const button = h('button', { class: 'pill primary', type: 'button' }, 'Sign in');
