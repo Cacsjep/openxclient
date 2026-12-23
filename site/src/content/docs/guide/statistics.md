@@ -53,7 +53,7 @@ The shortest time shown is 4 hours, the longest a year. A time that ends now goe
 again every 30 seconds. The page remembers how long a time you chose.
 
 Move the pointer over a row, or focus it and use the arrow keys, to read every row at that moment. Without a
-pointer a row shows its latest value. Where a row counts cameras or recording servers, it names them under the value.
+pointer a row shows its latest value. Where a row counts cameras or recording servers, the tip of the count names them.
 
 ## Settings
 

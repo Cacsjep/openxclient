@@ -199,7 +199,7 @@ export function statisticsPage(main, { chrome }) {
   let sources = savedSources();
   let data = {}; // the answers of the last reading, by route
   const names = new Map(); // `kind:id` -> the name of one thing, as readings and choosers said it
-  let lanes = []; // the rows shown: { source, el, small, value, who, draw, got }
+  let lanes = []; // the rows shown: { source, el, small, value, draw, got }
   let cross = null; // the time under the crosshair
   let timer = null;
   let stripTimer = null;
@@ -515,10 +515,9 @@ export function statisticsPage(main, { chrome }) {
     lanes = sources.map((source) => {
       const small = h('small', {}, ofWhat(source));
       const value = h('div', { class: 'st-val' });
-      const who = h('div', { class: 'st-who sec' });
       const draw = h('div', { class: 'st-draw', tabindex: '0', role: 'img' });
-      const el = h('div', { class: `st-lane st-${MEASURES[source.what].tone}` }, h('div', { class: 'st-side' }, h('b', {}, nameOf(source)), small, value, who), draw);
-      return { source, el, small, value, who, draw, got: null };
+      const el = h('div', { class: `st-lane st-${MEASURES[source.what].tone}` }, h('div', { class: 'st-side' }, h('b', {}, nameOf(source)), small, value), draw);
+      return { source, el, small, value, draw, got: null };
     });
     fill(rows, lanes.length ? [badge, lanes.map((l) => l.el)] : h('p', { class: 'sec st-empty' }, 'Nothing is added. Press Add data to choose what to see.'));
     paintChips();
@@ -570,11 +569,12 @@ export function statisticsPage(main, { chrome }) {
       const asked = lane.got?.asked?.[i];
       lane.value.textContent = !lane.got ? '' : v === null ? 'nothing written' : `${m.words(v, !!lane.source.of)}${written(asked) ? `, ${num(asked, 1)} asked for` : ''}`;
       lane.value.classList.toggle('st-wrong', m.how === 'state' && !!v);
-      // Which cameras and servers, where the row counts them.
+      // Which cameras and servers, where the row counts them: the tip of the count, not a line under it (the rows keep
+      // their height while the pointer moves; owner, 2026-12-23).
       const d = data[routeOf(lane.source)];
       const list = lane.source.what === 'outages' ? d?.offline?.badNames : lane.source.what === 'conn' ? d?.state?.badNames : null;
-      lane.who.textContent = (!lane.source.of && list?.[i]) || '';
-      if (lane.who.textContent) lane.who.dataset.tip = lane.who.textContent; else delete lane.who.dataset.tip;
+      const who = (!lane.source.of && list?.[i]) || '';
+      if (who) lane.value.dataset.tip = who; else delete lane.value.dataset.tip;
     }
     badge.hidden = cross === null || !at;
     if (!badge.hidden) {
