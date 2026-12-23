@@ -1,25 +1,29 @@
 // Statistics over time (crate::statistics of the service): the page Statistics (key `statistics`, the button in the
 // notch at the bottom of the Overview) and its settings (key `statsettings`, under System › OpenXClient). For administrators.
 //
-//   statisticsPage(main, ctx)   four tabs: Milestone, Recording servers, Cameras, This service
+//   statisticsPage(main, ctx)   one page: a strip of all that is kept, a list, an overview and details; time is chosen by zooming
 //   statisticsSettings(main, ctx)
 //
 // The charts are drawn here as SVG elements (never as markup text): one measure per axis, a crosshair and a tip
 // under the pointer, the arrow keys move it too. Colours `--st-1` to `--st-4` (app.css), the same order everywhere.
 import { h, fill, icon, when, keep, kept, debounce, bitrate, bytes, plural, toast, byName, matches } from './util.js';
 import { get, put, del } from './api.js';
-import { downloadButton, momentField, confirmDialog, said, shareBar, run, keepFocus, sortable, sortChoice } from './ui.js';
+import { downloadButton, confirmDialog, said, shareBar, run, keepFocus, sortable, sortChoice } from './ui.js';
 import { card as settingsCard } from './sheet.js';
 
 const MIN = 60_000;
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
-const RANGES = [['1h', 'Last hour', HOUR], ['24h', 'Last 24 hours', DAY], ['7d', 'Last 7 days', 7 * DAY], ['30d', 'Last 30 days', 30 * DAY], ['365d', 'Last 365 days', 365 * DAY], ['own', 'From … to …']];
-const TABS = [['milestone', 'Milestone'], ['recorders', 'Recording servers'], ['cameras', 'Cameras'], ['service', 'This service']];
-/** The page reads again this often while its range ends now. */
+/** The shortest and the longest time shown; one reading of the service holds a year at most. */
+const LEAST = 10 * MIN;
+const YEAR = 365 * DAY;
+/** The page reads again this often while its time ends now; the strip over everything less often. */
 const AGAIN = 30_000;
-/** Rows of the table of cameras shown at most. */
+const STRIP_AGAIN = 300_000;
+/** Rows of the table of cameras, and cameras of the list, shown at most. */
 const ROWS = 200;
+/** The parts of the page: the routes of the service and what their headings say. */
+const PARTS = { milestone: 'Milestone', recorders: 'Recording servers', cameras: 'Cameras', service: 'This service' };
 
 // ---------- numbers in words
 
@@ -56,12 +60,16 @@ function s(tag, attrs = {}, ...kids) {
  * One chart: `lines` [{name, values}], coloured in their order; `fmt` writes a value; `step` for counts that change
  * at once (and counts whole); `most` the top when it is known (100 %); `least` the lowest top, so that an axis of
  * nothing still has round steps; `names(i)` more words for the tip of point i; `join` empty points a line goes over
- * (a series written every 5 minutes in a range of 30-s points).
+ * (a series written every 5 minutes in a range of 30-s points). `onZoom(from, to)` takes a stretch dragged over
+ * (both null: a double click, everything), `onWheel(time, factor)` Ctrl and the wheel, `onHover(time)` the time
+ * under the crosshair; `at(time)` of the result shows the crosshair there without a tip (the charts of a page go together).
  */
-function chart(t, lines, { fmt = num, height = 170, step = false, most = null, least = null, names = null, join = 0 } = {}) {
+function chart(t, lines, { fmt = num, height = 170, step = false, most = null, least = null, names = null, join = 0, onZoom = null, onWheel = null, onHover = null } = {}) {
   least ??= fmt === ms ? 4 : fmt === rate ? 125_000 : fmt === pct || fmt === mb ? 4 : 0;
   const plot = h('div', { class: 'st-plot', tabindex: '0', role: 'img' });
   const tip = h('div', { class: 'st-tip', hidden: true, role: 'status' });
+  // The height is held while the chart is drawn anew, so that a page read again does not scroll away.
+  plot.style.minHeight = `${height}px`;
   const el = h('div', { class: 'st-chart' },
     lines.length > 1 ? h('div', { class: 'st-legend' }, lines.map((l, k) => h('span', {}, h('i', { class: `c${l.c || k + 1}` }), l.name))) : null,
     plot, tip);
@@ -70,6 +78,8 @@ function chart(t, lines, { fmt = num, height = 170, step = false, most = null, l
   const { high, every: gridEvery } = most ? { high: most, every: most / 4 } : scale(Math.max(least, ...all), step);
   const span = t.length > 1 ? t[t.length - 1] - t[0] : HOUR;
   let at = -1;
+  let told = true; // whether the crosshair has its tip
+  let drag = null; // where a stretch dragged over began
   let geometry = null;
 
   function draw() {
@@ -86,8 +96,14 @@ function chart(t, lines, { fmt = num, height = 170, step = false, most = null, l
     // As many times under the axis as have room, about 90 px each.
     const room = Math.max(2, Math.floor((W - L - R) / 90));
     const every = Math.max(1, Math.ceil(t.length / room));
-    const how = span <= 36 * HOUR ? 'minute' : 'day';
-    for (let i = 0; i < t.length; i += every) g.append(s('text', { x: x(i), y: height - 6, 'text-anchor': i === 0 ? 'start' : 'middle' }, when(t[i], how)));
+    // Up to five days the time of day, and the day where it changes (zoomed in, a row of the same date says nothing).
+    let day = '';
+    for (let i = 0; i < t.length; i += every) {
+      const date = when(t[i], 'day');
+      const text = span > 5 * DAY || date !== day ? date : when(t[i], 'minute');
+      day = date;
+      g.append(s('text', { x: x(i), y: height - 6, 'text-anchor': i === 0 ? 'start' : 'middle' }, text));
+    }
     lines.forEach((l, k) => {
       let d = '';
       const written = l.values.flatMap((v, i) => (v === null || v === undefined ? [] : [i]));
@@ -102,14 +118,16 @@ function chart(t, lines, { fmt = num, height = 170, step = false, most = null, l
       });
       g.append(s('path', { class: `st-line c${l.c || k + 1}`, d }));
     });
+    g.append(s('rect', { class: 'st-sel', y: T, height: height - T - B, visibility: 'hidden' }));
     g.append(s('line', { class: 'st-cross', y1: T, y2: height - B, visibility: 'hidden' }));
     lines.forEach((l, k) => g.append(s('circle', { class: `st-dot hover c${l.c || k + 1}`, r: 4, visibility: 'hidden' })));
     fill(plot, g);
-    if (at >= 0) mark(at);
+    if (at >= 0) mark(at, told);
   }
 
-  function mark(i) {
+  function mark(i, withTip = true) {
     at = i;
+    told = withTip;
     const g = plot.firstChild;
     if (!g || !geometry) return;
     const { x, y } = geometry;
@@ -129,6 +147,7 @@ function chart(t, lines, { fmt = num, height = 170, step = false, most = null, l
       dots[k].setAttribute('visibility', v === null || v === undefined ? 'hidden' : 'visible');
       if (v !== null && v !== undefined) { dots[k].setAttribute('cx', x(i)); dots[k].setAttribute('cy', y(v)); }
     });
+    if (!withTip) { tip.hidden = true; return; }
     const more = names?.(i);
     fill(tip, h('div', { class: 'st-when' }, when(t[i], span <= 36 * HOUR ? 'minute' : 'near')),
       lines.map((l, k) => h('div', {}, h('i', { class: `c${l.c || k + 1}` }), `${l.name} `, h('b', {}, l.values[i] === null || l.values[i] === undefined ? 'nothing written' : fmt(l.values[i])))),
@@ -148,17 +167,71 @@ function chart(t, lines, { fmt = num, height = 170, step = false, most = null, l
     for (let off = 0; off <= Math.max(3, join); off += 1) for (const j of [i - off, i + off]) if (j >= 0 && j < t.length && some(j)) return j;
     return i;
   };
-  plot.addEventListener('pointermove', (e) => { if (t.length) mark(index(e)); });
-  plot.addEventListener('pointerleave', () => mark(-1));
-  plot.addEventListener('blur', () => mark(-1));
+  // The other charts first: this one then puts its own tip over what they were told.
+  const point = (i) => { onHover?.(i < 0 ? null : t[i]); mark(i); };
+
+  /** Where the pointer is in the plot, in its pixels, kept inside the axes. */
+  const across = (e) => Math.max(geometry.L, Math.min(geometry.W - geometry.R, e.clientX - plot.getBoundingClientRect().left));
+  const timeAt = (px) => {
+    const { L, R, W } = geometry;
+    // The last point stands for a step of time: the right edge is its end, so that a stretch can reach now.
+    if (px >= W - R - 3) return t[t.length - 1] + (t[1] - t[0]);
+    return t[0] + ((px - L) / (W - L - R)) * (t[t.length - 1] - t[0]);
+  };
+  const paintStretch = (px) => {
+    const sel = plot.querySelector('.st-sel');
+    if (!sel) return;
+    if (px === null) { sel.setAttribute('visibility', 'hidden'); return; }
+    sel.setAttribute('x', Math.min(drag, px));
+    sel.setAttribute('width', Math.abs(px - drag));
+    sel.setAttribute('visibility', 'visible');
+  };
+  const drop = () => { drag = null; delete plot.dataset.drag; paintStretch(null); };
+
+  plot.addEventListener('pointerdown', (e) => {
+    if (!onZoom || e.button !== 0 || t.length < 2 || !geometry) return;
+    drag = across(e);
+    plot.dataset.drag = ''; // the page does not draw anew under a drag
+    plot.setPointerCapture(e.pointerId);
+  });
+  plot.addEventListener('pointerup', (e) => {
+    if (drag === null) return;
+    const [a, b] = [drag, across(e)].sort((x, y) => x - y);
+    drop();
+    if (b - a > 6) onZoom(timeAt(a), timeAt(b));
+  });
+  plot.addEventListener('pointercancel', drop);
+  plot.addEventListener('lostpointercapture', drop);
+  plot.addEventListener('dblclick', () => onZoom?.(null, null));
+  // Only with Ctrl: the wheel alone scrolls the page.
+  plot.addEventListener('wheel', (e) => {
+    if (!onWheel || !e.ctrlKey || !e.deltaY || t.length < 2 || !geometry) return;
+    e.preventDefault();
+    onWheel(timeAt(across(e)), e.deltaY > 0 ? 1.25 : 0.8);
+  }, { passive: false });
+  plot.addEventListener('pointermove', (e) => {
+    if (!t.length) return;
+    if (drag !== null) paintStretch(across(e));
+    point(index(e));
+  });
+  plot.addEventListener('pointerleave', () => point(-1));
+  plot.addEventListener('blur', () => point(-1));
   plot.addEventListener('keydown', (e) => {
     if (!t.length) return;
     const go = { ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity }[e.key];
-    if (go === undefined) { if (e.key === 'Escape') mark(-1); return; }
+    if (go === undefined) { if (e.key === 'Escape') point(-1); return; }
     e.preventDefault();
-    mark(Math.max(0, Math.min(t.length - 1, at < 0 ? t.length - 1 : at + go)));
+    point(Math.max(0, Math.min(t.length - 1, at < 0 ? t.length - 1 : at + go)));
   });
-  return { el, draw };
+
+  /** The crosshair at a time another chart shows; nothing outside what this one holds. */
+  function show(time) {
+    const last = t.length - 1;
+    const width = last > 0 ? t[1] - t[0] : HOUR;
+    if (time === null || last < 0 || time < t[0] - width || time > t[last] + width) return mark(-1);
+    return mark(last ? Math.max(0, Math.min(last, Math.round(((time - t[0]) / (t[last] - t[0])) * last))) : 0, false);
+  }
+  return { el, draw, at: show };
 }
 
 /** A card with a heading and a quiet line beside it. */
@@ -174,10 +247,10 @@ const lasted = (ms) => {
 };
 
 /**
- * When a camera was offline: a stepped line, online or offline, over the times `t` of the other charts of the dialog
- * (owner, 2026-12-23). `one` is the camera as the service answers it; `add` keeps the chart for the redraw.
+ * When a camera was offline: a stepped line, online or offline, over the times `t` of the other charts of its detail
+ * (owner, 2026-12-23). `one` is the camera as the service answers it; `draw` makes a chart of the page.
  */
-function outageCard(one, t, add = (x) => x) {
+function outageCard(one, t, draw) {
   const spans = one.outages || [];
   const [from, to] = one.range || [0, 0];
   if (!spans.length || !(to > from)) return card('Outages', null, h('p', { class: 'sec st-none' }, 'No outage in this range.'));
@@ -188,242 +261,497 @@ function outageCard(one, t, add = (x) => x) {
   // The way down, the time offline and the way up again are a line of their own, in red.
   const down = off.map((o, i) => (o ? 0 : off[i - 1] || off[i + 1] ? 1 : null));
   const names = (i) => { const hit = spans.filter(([a, b]) => a < t[i] + width && b > t[i]); return hit.length ? hit.slice(0, 3).map(([a, b]) => `${when(a)} to ${b >= to ? 'now, still offline' : when(b)} · ${lasted(b - a)}`).join('; ') : ''; };
-  return card('Outages', null, add(chart(t, [{ name: 'Online', values: off.map((o) => (o ? 0 : 1)), c: 3 }, { name: 'Offline', values: down, c: 'bad' }], { step: true, most: 1, height: 120, names, fmt: (v) => (v >= 1 ? 'Online' : v <= 0 ? 'Offline' : '') })));
+  return card('Outages', null, draw(t, [{ name: 'Online', values: off.map((o) => (o ? 0 : 1)), c: 3 }, { name: 'Offline', values: down, c: 'bad' }], { step: true, most: 1, height: 120, names, fmt: (v) => (v >= 1 ? 'Online' : v <= 0 ? 'Offline' : '') }));
+}
+
+// ---------- the parts of the page
+
+const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
+/** The one order of the cameras until a column is chosen: lost most often first, then least online, then by name. */
+const inOrder = (cameras) => [...cameras].sort((a, b) => (b.lost - a.lost) || ((a.online ?? 101) - (b.online ?? 101)) || byName(a.name, b.name));
+const reading = () => h('ak-empty', { kind: 'loading', heading: 'Reading the statistics' });
+
+/** A part of a reading: its sentence when it failed or holds nothing, else what `made` makes of it. */
+function part(d, made) {
+  if (!d) return reading();
+  if (d.error) return h('ak-banner', { kind: 'bad' }, d.error);
+  if (d.empty) return h('ak-empty', { heading: 'No statistics yet' });
+  return made(d, d.t || []);
+}
+
+function milestonePart(d, t, draw) {
+  const f = d.figures || {};
+  const perMinute = f.requests && t.length > 1 ? f.requests / ((t[t.length - 1] - t[0] + d.step * 1000) / MIN) : null;
+  return h('div', { class: 'st-tab' },
+    h('div', { class: 'st-figs' },
+      figure('Answer time, median', ms(f.median), null, said('clock', `95 % within ${ms(f.p95)}`, 'idle')),
+      figure('Requests', num(f.requests), null, h('span', { class: 'sec' }, perMinute === null ? '' : `about ${per(perMinute)} a minute`)),
+      figure('Failed', num(f.failed), null, f.failed ? said('warn', f.worstAt ? `most at ${when(f.worstAt.t, 'near')}` : 'see below', 'warn') : said('check', 'None', 'ok')),
+      figure('Held back', num(f.heldBack), null, f.heldBack ? said('warn', 'Milestone did not answer for a while', 'warn') : said('check', 'Milestone always answered', 'ok'))),
+    h('div', { class: 'st-grid' },
+      card('Answer time of the management server', 'every request', draw(t, [{ name: 'Median', values: d.answer.median }, { name: '95 % within', values: d.answer.p95 }, { name: 'Slowest', values: d.answer.max }], { fmt: ms, height: 200 })),
+      card('Requests a minute', null, draw(t, [{ name: 'Requests', values: d.requests.all }, { name: 'Failed', values: d.requests.failed }], { fmt: per })),
+      card('Waiting for a slot', 'at most 6 requests at once', draw(t, [{ name: 'Longest wait', values: d.wait }], { fmt: ms }))));
+}
+
+/** How many recording servers were connected, on failover or not connected. */
+function stateCard(d, t, draw) {
+  const st = d.state || {};
+  const names = (i) => [st.middleNames?.[i], st.badNames?.[i] ? `Not connected: ${st.badNames[i]}` : ''].filter(Boolean).join(' · ');
+  return card('State', 'how many recording servers were connected, on failover or not connected',
+    draw(t, [{ name: 'Connected', values: st.good || [], c: 3 }, { name: 'On failover', values: st.middle || [], c: 1 }, { name: 'Not connected', values: st.bad || [], c: 2 }], { step: true, names }));
+}
+
+/** One recording server. */
+function recorderPart(d, t, draw) {
+  const one = d.chosen;
+  const storages = (one?.storages || []).slice(0, 4);
+  return h('div', { class: 'st-grid' },
+    stateCard(d, t, draw),
+    one ? card('Incoming and recorded', one.name, draw(t, [{ name: 'Incoming', values: one.incoming }, { name: 'Recorded', values: one.recorded, c: 3 }], { fmt: rate })) : null,
+    one ? card('Answer time of its status service', one.name, draw(t, [{ name: 'Median', values: one.answer.median }, { name: 'Slowest', values: one.answer.max }], { fmt: ms })) : null,
+    one && storages.length ? card('Storage', 'how full', draw(t, storages.map((x) => ({ name: x.name, values: x.pct })), { fmt: pct, most: 100 })) : null,
+    one ? card('Cameras', one.name, draw(t, [{ name: 'Online', values: one.online, c: 3 }, { name: 'Offline', values: one.offline, c: 2 }], { step: true })) : null,
+    !one ? h('ak-empty', { heading: 'No recording servers in this range' }) : null);
+}
+
+/** All cameras: how many were offline, and the table. `search()` narrows it; `refill` of the result fills it anew. */
+function camerasPart(d, t, draw, search, pick) {
+  const off = d.offline || {};
+  const names = (i) => [off.badNames?.[i] ? `Offline: ${off.badNames[i]}` : '', off.middleNames?.[i] ? `Not licensed: ${off.middleNames[i]}` : ''].filter(Boolean).join(' · ');
+  const rows = inOrder(d.cameras || []);
+  const tbody = h('tbody');
+  const more = h('p', { class: 'sec st-more' });
+  let camTable = null;
+  const refill = () => {
+    // A part of the rows is shown: they are chosen by the order of the column a press chose, not cut first.
+    const list = rows.filter((r) => matches(r.name, search()));
+    const by = sortChoice('stats.cameras');
+    const field = by && ['name', 'online', 'lost', 'bps', 'fps', 'asked', 'used'][by.column];
+    if (field && list.length > ROWS) {
+      const value = (r) => r[field] ?? null;
+      list.sort((a, b) => {
+        const [x, y] = [value(a), value(b)];
+        if (x === null || y === null) return (x === null) - (y === null);
+        const r = typeof x === 'string' ? byName(x, y) : x - y;
+        return by.desc ? -r : r;
+      });
+    }
+    const v = (x) => ({ value: x === null || x === undefined ? '' : x });
+    fill(tbody, list.slice(0, ROWS).map((r) => h('tr', { tabindex: '0', dataset: { id: r.id, focus: `row:${r.id}` } },
+      h('td', {}, r.name), h('td', { class: 'num', dataset: v(r.online) }, r.online === null ? '–' : `${num(r.online, 1)} %`), h('td', { class: 'num', dataset: v(r.lost) }, r.lost ? said('warn', num(r.lost), 'warn') : '0'),
+      h('td', { class: 'num', dataset: v(r.bps) }, rate(r.bps)), h('td', { class: 'num', dataset: v(r.fps) }, fps(r.fps)), h('td', { class: 'num', dataset: v(r.asked) }, fps(r.asked)),
+      h('td', { class: 'num', dataset: v(r.used) }, bytes(r.used) || '–'), h('td', {}, spark(r.spark)))));
+    more.textContent = list.length > ROWS ? `${num(list.length - ROWS)} more. Narrow the search to see them.` : '';
+    if (camTable) sortable(camTable, 'stats.cameras', () => { if (rows.length > ROWS) refill(); });
+  };
+  refill();
+  tbody.addEventListener('click', (e) => { const row = e.target.closest('tr[data-id]'); if (row) pick(row.dataset.id); });
+  tbody.addEventListener('keydown', (e) => { const row = e.target.closest('tr[data-id]'); if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(row.dataset.id); } });
+  const el = h('div', { class: 'st-grid' },
+    card('Cameras offline', 'how many at a time', draw(t, [{ name: 'Offline', values: off.bad || [], c: 2 }, { name: 'Not licensed', values: off.middle || [], c: 4 }], { step: true, names })),
+    card('Cameras', 'press a camera for its curves',
+      rows.length ? h('div', { class: 'st-wide' }, camTable = h('table', { class: 'st-table' },
+        h('thead', {}, h('tr', {}, ['Camera', 'Online', 'Times lost', 'Bit rate, average', 'Frames a second', 'Asked for', 'Used space', 'Bit rate over the range'].map((x, i) => h('th', { class: i && i < 7 ? 'num' : null, 'data-nosort': i === 7 ? '' : null }, x)))), tbody))
+        : h('ak-empty', { heading: 'No cameras in this range' }), more));
+  if (camTable) sortable(camTable, 'stats.cameras', () => { if (rows.length > ROWS) refill(); });
+  return { el, refill };
+}
+
+/** The curves of one camera. */
+function cameraPart(got, t, draw) {
+  const one = got.chosen;
+  if (!one) return h('ak-empty', { heading: 'Nothing was written for this camera in this range' });
+  const coarse = Math.max(0, Math.ceil(300 / (got.step || 300)) - 1); // a single camera is written every 5 minutes
+  return h('div', { class: 'st-grid st-one' },
+    outageCard(one, t, draw),
+    card('Frames a second', 'what came and what the camera was asked for', draw(t, [{ name: 'Received', values: one.fps }, { name: 'Asked for', values: one.asked }], { fmt: fps, join: coarse })),
+    card('Bit rate per stream', null, one.streams.length ? draw(t, one.streams.slice(0, 4).map((x) => ({ name: x.name, values: x.bps })), { fmt: rate, join: coarse }) : h('ak-empty', { heading: 'No stream figures in this range' })));
+}
+
+function servicePart(d, t, draw) {
+  const f = d.figures || {};
+  return h('div', { class: 'st-tab' },
+    h('div', { class: 'st-figs' },
+      figure('People signed in, at most', num(f.people), null, h('span', { class: 'sec' }, f.peopleAt ? `at ${when(f.peopleAt, 'near')}` : '')),
+      figure('Live streams, at most', num(f.live), null, h('span', { class: 'sec' }, f.liveAt ? `at ${when(f.liveAt, 'near')}` : '')),
+      figure('Answer time of this service', ms(f.median), 'median', said('clock', `95 % within ${ms(f.p95)}`, 'idle')),
+      figure('Errors and warnings', `${num(f.errors)} / ${num(f.warnings)}`, null, f.errors ? said('error', 'in its log', 'bad') : f.warnings ? said('warn', 'in its log', 'warn') : said('check', 'None in its log', 'ok'))),
+    h('div', { class: 'st-grid' },
+      card('Viewing', 'at the same time, at most', draw(t, [{ name: 'Live streams', values: d.viewing.live }, { name: 'Archive sessions', values: d.viewing.archive }, { name: 'Exports writing', values: d.viewing.exports }], { step: true })),
+      card('Sent to browsers', 'pictures of live and archive', draw(t, [{ name: 'Sent', values: d.sent }], { fmt: rate })),
+      card('Memory', 'of this service', draw(t, [{ name: 'Memory', values: d.memory }], { fmt: mb })),
+      card('Processor', 'of this service, of all cores', draw(t, [{ name: 'Processor', values: d.cpu }], { fmt: pct, least: 5 })),
+      card('Answer time of its pages', 'requests, without live pictures', draw(t, [{ name: 'Median', values: d.routes.median }, { name: '95 % within', values: d.routes.p95 }], { fmt: ms }))));
 }
 
 // ---------- the page
 
 export function statisticsPage(main, { chrome }) {
   chrome({ title: 'Statistics', icon: 'chart' });
-  // A range chosen in this browser is kept; else the first that holds all there is (4 days kept: the last 7 days).
-  const chosenBefore = RANGES.some(([v]) => v === kept('oxc.stats.range')) ? kept('oxc.stats.range') : null;
-  let range = chosenBefore || '24h';
-  let tab = TABS.some(([v]) => v === kept('oxc.stats.tab')) ? kept('oxc.stats.tab') : 'milestone';
-  let own = null;
-  let chosen = { recorder: kept('oxc.stats.recorder') || null };
-  let shown = null; // the dialog of one camera, while it is open
+  // The time shown: `span` long (Infinity: all there is), ending at `to` (null: now, and it goes on with it).
+  const spanBefore = Number(kept('oxc.stats.span'));
+  let span = spanBefore > 0 ? spanBefore : Infinity;
+  let to = null;
+  let since = Date.now() - DAY; // the oldest that is kept, once the service has said
+  // What is shown: 'overview', 'milestone', 'service', 'recorder:<id>' or 'camera:<id>'.
+  let at = /^(milestone|service|(recorder|camera):[0-9a-f-]+)$/i.test(kept('oxc.stats.at')) ? kept('oxc.stats.at') : 'overview';
+  let unchecked = at.includes(':'); // a thing kept from before may be gone
+  let data = {}; // the answers of the last reading, by what was asked
+  let lists = { recorders: [], cameras: [] };
   let charts = [];
+  let refill = null; // fills the rows of the table of cameras shown again
   let timer = null;
+  let stripTimer = null;
   let asked = 0;
   let over = false;
   let search = '';
-  let refill = null; // fills the rows of the table of cameras shown again
+  let points = []; // the strip: [time, width, cameras offline]
+  let dragging = null; // the strip held: where in the window, and whether it moved
+
   // One search field for the page: kept across readings with what is typed, its focus and its caret.
-  const find = h('ak-field', { type: 'search', placeholder: 'Search cameras', class: 'st-find', 'aria-label': 'Search cameras' });
-  find.addEventListener('input', debounce(() => { search = find.value.trim(); refill?.(); }, 150));
-
-  const choice = h('ak-select', { value: range, 'aria-label': 'Time range', class: 'st-range' }, RANGES.map(([v, text]) => h('option', { value: v }, text)));
-  const begin = momentField({ label: 'From', value: Date.now() - DAY });
-  const end = momentField({ label: 'To', value: Date.now() });
-  const typed = h('span', { class: 'as-own' }, begin, '–', end);
+  const find = h('ak-field', { type: 'search', placeholder: 'Search servers and cameras', class: 'st-find', 'aria-label': 'Search servers and cameras' });
+  const entries = h('div', { class: 'st-entries' });
+  const content = h('div', { class: 'st-main' });
+  const stripPlot = h('div', { class: 'st-over', tabindex: '0', role: 'group' });
+  const stripFrom = h('span', {});
+  const stripAll = h('span', {});
+  const words = h('b', {});
+  const long = h('span', { class: 'sec' });
   const usage = h('span', { class: 'sec' });
-  const seg = h('ak-seg', { value: tab, label: 'Statistics', class: 'st-tabs' }, TABS.map(([v, text]) => h('option', { value: v }, text)));
-  const body = h('div', { class: 'st-body' });
-  const failed = h('ak-banner', { kind: 'bad', hidden: true });
+  const barCsv = h('span', {});
+  const pill = (text, label, act) => h('button', { class: 'pill', type: 'button', 'aria-label': label, onclick: act }, text);
 
-  function span() {
-    if (range === 'own' && own) return [own.from, own.to];
-    const now = Date.now();
-    return [now - (RANGES.find(([v]) => v === range)?.[2] || DAY), now];
-  }
   const query = () => {
-    const [from, to] = span();
-    const q = [`from=${Math.round(from)}`, `to=${Math.round(to)}`];
-    if (tab === 'recorders' && chosen.recorder) q.push(`recorder=${encodeURIComponent(chosen.recorder)}`);
-    return q.join('&');
+    const [a, b] = range();
+    return `from=${Math.round(a)}&to=${Math.round(b)}`;
   };
-  const csv = downloadButton('CSV', 'statistics as CSV', () => `statistics/${tab}/csv?${query()}`);
+  // One button for each part, made once: it keeps its state while the page is read again.
+  const csv = Object.fromEntries(Object.keys(PARTS).map((p) => [p, downloadButton('CSV', 'statistics as CSV', () => `statistics/${p}/csv?${query()}${p === 'recorders' && at.startsWith('recorder:') ? `&recorder=${encodeURIComponent(at.slice(9))}` : ''}`)]));
+  for (const [p, b] of Object.entries(csv)) { b.classList.add('small'); b.dataset.focus = `csv:${p}`; }
+  const partOf = () => (at.startsWith('recorder:') ? 'recorders' : at.startsWith('camera:') ? 'cameras' : at);
+
+  // ----- the window of time
+
+  const longest = () => clamp(Date.now() - since, LEAST, YEAR);
+  const begins = () => Math.min(since, Date.now() - LEAST);
+  function range() {
+    const s = clamp(span, LEAST, longest());
+    const end = to ?? Date.now();
+    return [end - s, end];
+  }
+
+  /** Shows from `a` to `b`, as far as it is kept; `later`: the reading follows when the strip is let go. */
+  function zoomTo(a, b, later = false) {
+    const now = Date.now();
+    const s = clamp(b - a, LEAST, longest());
+    const from = Math.max(Math.min((a + b - s) / 2, now - s), begins());
+    const nextSpan = s >= longest() ? Infinity : s;
+    const nextTo = from + s >= now - Math.max(30_000, s / 100) ? null : from + s;
+    if (nextSpan === span && nextTo === to) return false;
+    [span, to] = [nextSpan, nextTo];
+    keep('oxc.stats.span', Number.isFinite(span) ? Math.round(span) : null);
+    moved(later);
+    return true;
+  }
+  const everything = () => { span = Infinity; to = null; keep('oxc.stats.span', null); moved(); };
+  const lastDay = () => { const now = Date.now(); zoomTo(now - DAY, now); };
+  const zoom = (factor, around) => { const [a, b] = range(); const mid = around ?? (a + b) / 2; zoomTo(mid - (mid - a) * factor, mid + (b - mid) * factor); };
+  const shift = (part) => { const [a, b] = range(); zoomTo(a + part * (b - a), b + part * (b - a)); };
+
+  const soon = debounce(() => read(), 300);
+  /** The window changed: what is under way writes nothing any more, and it is read once it rests. */
+  function moved(later = false) {
+    asked += 1;
+    clearTimeout(timer);
+    paintWindow();
+    if (later) soon.cancel();
+    else soon();
+  }
+
+  function paintWindow() {
+    const [a, b] = range();
+    words.textContent = `${when(a, 'near')} to ${to === null ? 'now' : when(b, 'near')}`;
+    long.textContent = `· ${lasted(b - a)}`;
+    drawStrip();
+  }
+
+  // ----- the strip of all that is kept
+
+  function drawStrip() {
+    const [first, now] = [begins(), Date.now()];
+    const [W, H] = [Math.max(100, stripPlot.clientWidth || 600), 44];
+    const x = (v) => ((clamp(v, first, now) - first) / (now - first)) * W;
+    const most = Math.max(1, ...points.map((p) => p[2] ?? 0));
+    let d = '';
+    let pen = false;
+    const marks = [];
+    for (const [t, width, v] of points) {
+      if (v === null || v === undefined) { pen = false; continue; }
+      d += `${pen ? 'L' : 'M'}${x(t).toFixed(1)},${(H - 7 - (v / most) * (H - 12)).toFixed(1)}`;
+      pen = true;
+      if (v > 0) marks.push(s('rect', { class: 'st-bad', x: x(t).toFixed(1), y: H - 4, width: Math.max(2, x(t + width) - x(t)).toFixed(1), height: 4 }));
+    }
+    const [a, b] = range();
+    const left = x(a);
+    const wide = Math.max(4, x(b) - left);
+    fill(stripPlot, s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true' },
+      s('path', { class: 'st-line c1', d }), marks,
+      s('rect', { class: 'st-dim', x: 0, y: 0, width: left, height: H }),
+      s('rect', { class: 'st-dim', x: left + wide, y: 0, width: Math.max(0, W - left - wide), height: H }),
+      s('rect', { class: 'st-frame', x: left + 1, y: 1, width: Math.max(2, wide - 2), height: H - 2, rx: 4 })));
+    stripFrom.textContent = when(first, 'date');
+    stripPlot.setAttribute('aria-label', `Time shown: ${words.textContent}, ${lasted(b - a)}. Left and right move it, plus and minus zoom, Home shows everything.`);
+  }
+
+  const timeOnStrip = (e) => {
+    const r = stripPlot.getBoundingClientRect();
+    return begins() + ((e.clientX - r.left) / r.width) * (Date.now() - begins());
+  };
+  stripPlot.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const t = timeOnStrip(e);
+    const [a, b] = range();
+    const inside = t >= a && t <= b;
+    dragging = { hold: inside ? t - a : (b - a) / 2, changed: false };
+    stripPlot.setPointerCapture(e.pointerId);
+    if (!inside) dragging.changed = zoomTo(t - dragging.hold, t - dragging.hold + (b - a), true);
+  });
+  stripPlot.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const [a, b] = range();
+    const from = timeOnStrip(e) - dragging.hold;
+    if (zoomTo(from, from + (b - a), true)) dragging.changed = true;
+  });
+  const letGo = () => {
+    if (!dragging) return;
+    const { changed } = dragging;
+    dragging = null;
+    if (changed) soon();
+  };
+  stripPlot.addEventListener('pointerup', letGo);
+  stripPlot.addEventListener('pointercancel', letGo);
+  stripPlot.addEventListener('lostpointercapture', letGo);
+  stripPlot.addEventListener('wheel', (e) => { e.preventDefault(); if (e.deltaY) zoom(e.deltaY > 0 ? 1.25 : 0.8); }, { passive: false });
+  stripPlot.addEventListener('keydown', (e) => {
+    const act = { ArrowLeft: () => shift(-0.1), ArrowRight: () => shift(0.1), '+': () => zoom(0.5), '=': () => zoom(0.5), '-': () => zoom(2), Home: everything }[e.key];
+    if (!act || e.ctrlKey || e.altKey || e.metaKey) return;
+    e.preventDefault();
+    act();
+  });
 
   async function readUsage() {
     try {
       const u = await get('statistics/settings');
-      if (over) return null;
+      if (over) return;
+      since = u.since || Date.now() - DAY;
       usage.textContent = [u.since ? `Kept since ${when(u.since, 'date')}` : null, `${bytes(u.bytes)} of ${bytes(u.maxMb * 1048576)}`, u.keep ? null : 'not kept now'].filter(Boolean).join(' · ');
-      return u;
-    } catch { usage.textContent = ''; return null; }
-  }
-  const holdsAll = (since) => (RANGES.find(([, , ms]) => ms && Date.now() - since <= ms) || RANGES[RANGES.length - 2])[0];
-
-  /** `auto`: a reading of its own every 30 s, left out while the focus is inside the body (a field, a chart). */
-  async function read(auto = false) {
-    clearTimeout(timer);
-    if (auto && find.contains(document.activeElement)) { timer = setTimeout(() => read(true), AGAIN); return; }
-    const mine = ++asked;
-    try {
-      const d = await get(`statistics/${tab}?${query()}`);
-      if (over || mine !== asked) return;
-      failed.hidden = true;
-      paint(d);
-    } catch (e) {
-      if (over || mine !== asked) return;
-      failed.textContent = e.message;
-      failed.hidden = false;
-    }
-    if (!over && range !== 'own') timer = setTimeout(() => { if (!document.hidden) read(true); else timer = setTimeout(() => read(true), AGAIN); }, AGAIN);
-  }
-
-  /** The curves of one camera in a dialog over the page (owner's wish, 2026-12-18), read for the range of the page. */
-  async function cameraDialog(id, name) {
-    shown?.close();
-    const box = h('div', { class: 'st-grid st-one' }, h('ak-empty', { kind: 'loading', heading: 'Reading the statistics' }));
-    const d = h('ak-dialog', { label: name || 'Camera', class: 'wide' }, box, h('button', { slot: 'foot', class: 'pill primary', type: 'button', 'data-close': true }, 'Close'));
-    const mine = [];
-    const redraw = debounce(() => mine.forEach((c) => c.draw()), 150);
-    const sized = 'ResizeObserver' in window ? new ResizeObserver(redraw) : null;
-    d.addEventListener('close', (e) => { if (e.target !== d) return; sized?.disconnect(); if (shown === d) shown = null; setTimeout(() => d.remove(), 400); });
-    shown = d;
-    document.body.append(d);
-    d.open();
-    try {
-      const got = await get(`statistics/cameras?${query()}&camera=${encodeURIComponent(id)}`);
-      const one = got.chosen;
-      if (shown !== d) return;
-      if (!one) { fill(box, h('ak-empty', { heading: 'Nothing was written for this camera in this range' })); return; }
-      const t = got.t || [];
-      const coarse = Math.max(0, Math.ceil(300 / (got.step || 300)) - 1); // a single camera is written every 5 minutes
-      const add = (c) => { mine.push(c); return c.el; };
-      fill(box,
-        outageCard(one, t, add),
-        card('Frames a second', 'what came and what the camera was asked for', add(chart(t, [{ name: 'Received', values: one.fps }, { name: 'Asked for', values: one.asked }], { fmt: fps, join: coarse }))),
-        card('Bit rate per stream', null, one.streams.length ? add(chart(t, one.streams.slice(0, 4).map((x) => ({ name: x.name, values: x.bps })), { fmt: rate, join: coarse })) : h('ak-empty', { heading: 'No stream figures in this range' })));
-      mine.forEach((c) => c.draw());
-      sized?.observe(box);
-    } catch (e) {
-      if (shown === d) fill(box, h('ak-empty', { kind: 'error', heading: 'Could not read the statistics', text: e.message }));
+    } catch {
+      // Not known how far back it goes: as far as one reading reaches. The readings themselves say what is wrong.
+      if (!over) { since = Date.now() - YEAR; usage.textContent = ''; }
     }
   }
 
-  function paint(d) {
+  async function readStrip() {
+    clearTimeout(stripTimer);
+    try {
+      const got = [];
+      const now = Date.now();
+      // One reading holds a year at most: more is read a year at a time.
+      for (let a = begins(); a < now; a += YEAR) {
+        const d = await get(`statistics/cameras?from=${Math.round(a)}&to=${Math.round(Math.min(now, a + YEAR))}`);
+        if (over) return;
+        (d.t || []).forEach((t, i) => got.push([t, d.step * 1000, d.offline?.bad?.[i]]));
+      }
+      points = got;
+      stripAll.textContent = `everything that is kept: ${lasted(now - begins())}`;
+    } catch (e) {
+      if (over) return;
+      stripAll.textContent = e.message;
+    }
+    drawStrip();
+    stripTimer = setTimeout(stripAgain, STRIP_AGAIN);
+  }
+  async function stripAgain() {
+    if (document.hidden) { stripTimer = setTimeout(stripAgain, STRIP_AGAIN); return; }
+    await readUsage();
+    if (over) return;
+    paintWindow();
+    readStrip();
+  }
+
+  // ----- the list
+
+  function paintList() {
+    const held = entries.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+    const entry = (key, name, note, warn) => h('button', { type: 'button', class: 'st-entry', 'aria-current': at === key ? 'true' : null, dataset: { focus: key }, onclick: () => choose(key) },
+      h('span', {}, name), note ? h('small', { class: warn ? 'st-warn' : 'sec' }, note) : null);
+    const group = (text, list) => (list.length ? [h('div', { class: 'st-group sec' }, text), list] : null);
+    const recorders = [...lists.recorders].sort((a, b) => byName(a.name, b.name)).filter((r) => matches(r.name, search));
+    const cameras = inOrder(lists.cameras).filter((r) => matches(r.name, search));
+    fill(entries,
+      entry('overview', 'Overview'),
+      group('System', [entry('milestone', 'Milestone'), entry('service', 'This service')]),
+      group('Recording servers', recorders.map((r) => entry(`recorder:${r.id}`, r.name))),
+      group('Cameras', cameras.slice(0, ROWS).map((r) => entry(`camera:${r.id}`, r.name, r.lost ? plural(r.lost, 'outage') : '', true))),
+      cameras.length > ROWS ? h('p', { class: 'sec st-more' }, `${num(cameras.length - ROWS)} more. Narrow the search to see them.`) : null);
+    if (held) entries.querySelector(`[data-focus="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
+  }
+  const narrow = debounce(() => { search = find.value.trim(); paintList(); refill?.(); }, 150);
+  find.addEventListener('input', narrow);
+
+  function choose(key) {
+    at = key;
+    unchecked = false;
+    keep('oxc.stats.at', at);
+    const fromContent = content.contains(document.activeElement);
+    data = {};
+    paintList();
+    paint();
+    if (fromContent) entries.querySelector('[aria-current]')?.focus({ preventScroll: true });
+    main.scrollTop = 0;
+    read();
+  }
+
+  // ----- the content
+
+  // The charts of the page go together: one crosshair, and a stretch dragged over in any of them is the window of all.
+  const together = {
+    onZoom: (a, b) => (a === null ? everything() : zoomTo(a, b)),
+    onWheel: (time, factor) => zoom(factor, time),
+    onHover: (time) => charts.forEach((c) => c.at(time)),
+  };
+  const draw = (t, lines, options) => {
+    const c = chart(t, lines, { ...options, ...together });
+    charts.push(c);
+    return c.el;
+  };
+  const nameOf = () => {
+    if (at === 'milestone' || at === 'service') return PARTS[at];
+    const [kind, id] = at.split(':');
+    const found = lists[`${kind}s`].find((x) => x.id === id);
+    return found?.name || data.one?.chosen?.name || data.recorders?.chosen?.name || (kind === 'camera' ? 'Camera' : 'Recording server');
+  };
+  const sect = (p, target) => h('div', { class: 'st-sect' }, h('h2', { class: 'cap' }, PARTS[p]), csv[p], h('span', { class: 'grow' }),
+    target ? h('button', { type: 'button', class: 'pill small', 'aria-label': `Details of ${PARTS[p]}`, dataset: { focus: `details:${p}` }, onclick: () => choose(target) }, 'Details ›') : null);
+
+  function overview() {
+    const first = [...lists.recorders].sort((a, b) => byName(a.name, b.name))[0];
+    const all = [data.milestone, data.recorders, data.cameras, data.service];
+    if (all.every((d) => !d)) return reading();
+    if (all.every((d) => d?.empty)) return h('ak-empty', { heading: 'No statistics yet' });
+    return [
+      sect('milestone', 'milestone'), part(data.milestone, (d, t) => milestonePart(d, t, draw)),
+      sect('recorders', first ? `recorder:${first.id}` : null), part(data.recorders, (d, t) => h('div', { class: 'st-grid' }, stateCard(d, t, draw))),
+      sect('cameras'), part(data.cameras, (d, t) => {
+        const made = camerasPart(d, t, draw, () => search, (id) => choose(`camera:${id}`));
+        refill = made.refill;
+        return made.el;
+      }),
+      sect('service', 'service'), part(data.service, (d, t) => servicePart(d, t, draw)),
+    ];
+  }
+
+  function detail() {
+    const shown = at === 'milestone' ? part(data.milestone, (d, t) => milestonePart(d, t, draw))
+      : at === 'service' ? part(data.service, (d, t) => servicePart(d, t, draw))
+        : at.startsWith('recorder:') ? part(data.recorders, (d, t) => recorderPart(d, t, draw))
+          : part(data.one, (d, t) => cameraPart(d, t, draw));
+    return [
+      h('div', { class: 'st-crumb' }, h('button', { type: 'button', class: 'pill small', dataset: { focus: 'back' }, onclick: () => choose('overview') }, 'Overview'), h('span', { class: 'sec', 'aria-hidden': 'true' }, '›'), h('span', {}, nameOf())),
+      shown,
+    ];
+  }
+
+  function paint() {
+    const held = content.contains(document.activeElement) ? document.activeElement.closest('[data-focus]')?.dataset.focus : null;
     charts = [];
     refill = null;
-    if (d.empty) return fill(body, h('ak-empty', { heading: 'No statistics yet' }));
-    const t = d.t || [];
-    const add = (c) => { charts.push(c); return c.el; };
-    const kept = (box) => { fill(body, box); charts.forEach((c) => c.draw()); };
-    if (tab === 'milestone') {
-      const f = d.figures || {};
-      const perMinute = f.requests && t.length > 1 ? f.requests / ((t[t.length - 1] - t[0] + d.step * 1000) / MIN) : null;
-      kept(h('div', { class: 'st-tab' },
-        h('div', { class: 'st-figs' },
-          figure('Answer time, median', ms(f.median), null, said('clock', `95 % within ${ms(f.p95)}`, 'idle')),
-          figure('Requests', num(f.requests), null, h('span', { class: 'sec' }, perMinute === null ? '' : `about ${per(perMinute)} a minute`)),
-          figure('Failed', num(f.failed), null, f.failed ? said('warn', f.worstAt ? `most at ${when(f.worstAt.t, 'near')}` : 'see below', 'warn') : said('check', 'None', 'ok')),
-          figure('Held back', num(f.heldBack), null, f.heldBack ? said('warn', 'Milestone did not answer for a while', 'warn') : said('check', 'Milestone always answered', 'ok'))),
-        h('div', { class: 'st-grid' },
-          card('Answer time of the management server', 'every request', add(chart(t, [{ name: 'Median', values: d.answer.median }, { name: '95 % within', values: d.answer.p95 }, { name: 'Slowest', values: d.answer.max }], { fmt: ms, height: 200 }))),
-          card('Requests a minute', null, add(chart(t, [{ name: 'Requests', values: d.requests.all }, { name: 'Failed', values: d.requests.failed }], { fmt: per }))),
-          card('Waiting for a slot', 'at most 6 requests at once', add(chart(t, [{ name: 'Longest wait', values: d.wait }], { fmt: ms }))))));
-    } else if (tab === 'recorders') {
-      const st = d.state || {};
-      const names = (i) => [st.middleNames?.[i], st.badNames?.[i] ? `Not connected: ${st.badNames[i]}` : ''].filter(Boolean).join(' · ');
-      const one = d.chosen;
-      const list = [...(d.recorders || [])].sort((a, b) => byName(a.name, b.name));
-      const pickRecorder = list.length > 1 ? h('ak-select', { value: one?.id || '', 'aria-label': 'Recording server', class: 'st-pick' }, list.map((r) => h('option', { value: r.id }, r.name))) : null;
-      pickRecorder?.addEventListener('change', () => { chosen.recorder = pickRecorder.value; keep('oxc.stats.recorder', chosen.recorder); read(); });
-      const storages = (one?.storages || []).slice(0, 4);
-      kept(h('div', { class: 'st-tab' }, h('div', { class: 'st-grid' },
-        card('State', 'how many recording servers were connected, on failover or not connected',
-          add(chart(t, [{ name: 'Connected', values: st.good || [], c: 3 }, { name: 'On failover', values: st.middle || [], c: 1 }, { name: 'Not connected', values: st.bad || [], c: 2 }], { step: true, names }))),
-        one ? h('div', { class: 'st-which' }, h('span', { class: 'title' }, one.name || 'Recording server'), pickRecorder) : null,
-        one ? card('Incoming and recorded', one.name, add(chart(t, [{ name: 'Incoming', values: one.incoming }, { name: 'Recorded', values: one.recorded, c: 3 }], { fmt: rate }))) : null,
-        one ? card('Answer time of its status service', one.name, add(chart(t, [{ name: 'Median', values: one.answer.median }, { name: 'Slowest', values: one.answer.max }], { fmt: ms }))) : null,
-        one && storages.length ? card('Storage', 'how full', add(chart(t, storages.map((x) => ({ name: x.name, values: x.pct })), { fmt: pct, most: 100 }))) : null,
-        one ? card('Cameras', one.name, add(chart(t, [{ name: 'Online', values: one.online, c: 3 }, { name: 'Offline', values: one.offline, c: 2 }], { step: true }))) : null,
-        !one ? h('ak-empty', { heading: 'No recording servers in this range' }) : null)));
-    } else if (tab === 'cameras') {
-      const off = d.offline || {};
-      const names = (i) => [off.badNames?.[i] ? `Offline: ${off.badNames[i]}` : '', off.middleNames?.[i] ? `Not licensed: ${off.middleNames[i]}` : ''].filter(Boolean).join(' · ');
-      const rows = [...(d.cameras || [])].sort((a, b) => (b.lost - a.lost) || ((a.online ?? 101) - (b.online ?? 101)) || byName(a.name, b.name));
-      const tbody = h('tbody');
-      const more = h('p', { class: 'sec st-more' });
-      let camTable = null;
-      const fillRows = () => {
-        // A part of the rows is shown: they are chosen by the order of the column a press chose, not cut first.
-        const list = rows.filter((r) => matches(r.name, search));
-        const by = sortChoice('stats.cameras');
-        const field = by && ['name', 'online', 'lost', 'bps', 'fps', 'asked', 'used'][by.column];
-        if (field && list.length > ROWS) {
-          const value = (r) => r[field] ?? null;
-          list.sort((a, b) => {
-            const [x, y] = [value(a), value(b)];
-            if (x === null || y === null) return (x === null) - (y === null);
-            const r = typeof x === 'string' ? byName(x, y) : x - y;
-            return by.desc ? -r : r;
-          });
-        }
-        const v = (x) => ({ value: x === null || x === undefined ? '' : x });
-        fill(tbody, list.slice(0, ROWS).map((r) => h('tr', { tabindex: '0', dataset: { id: r.id, name: r.name } },
-          h('td', {}, r.name), h('td', { class: 'num', dataset: v(r.online) }, r.online === null ? '–' : `${num(r.online, 1)} %`), h('td', { class: 'num', dataset: v(r.lost) }, r.lost ? said('warn', num(r.lost), 'warn') : '0'),
-          h('td', { class: 'num', dataset: v(r.bps) }, rate(r.bps)), h('td', { class: 'num', dataset: v(r.fps) }, fps(r.fps)), h('td', { class: 'num', dataset: v(r.asked) }, fps(r.asked)),
-          h('td', { class: 'num', dataset: v(r.used) }, bytes(r.used) || '–'), h('td', {}, spark(r.spark)))));
-        more.textContent = list.length > ROWS ? `${num(list.length - ROWS)} more. Narrow the search to see them.` : '';
-        if (camTable) sortable(camTable, 'stats.cameras', () => { if (rows.length > ROWS) fillRows(); });
-      };
-      fillRows();
-      refill = fillRows;
-      const pick = (row) => cameraDialog(row.dataset.id, row.dataset.name);
-      tbody.addEventListener('click', (e) => { const row = e.target.closest('tr[data-id]'); if (row) pick(row); });
-      tbody.addEventListener('keydown', (e) => { const row = e.target.closest('tr[data-id]'); if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(row); } });
-      kept(h('div', { class: 'st-tab' }, h('div', { class: 'st-grid' },
-        card('Cameras offline', 'how many at a time', add(chart(t, [{ name: 'Offline', values: off.bad || [], c: 2 }, { name: 'Not licensed', values: off.middle || [], c: 4 }], { step: true, names }))),
-        card('Cameras', 'press a camera for its curves', rows.length > 8 ? find : null,
-          rows.length ? (camTable = h('table', { class: 'st-table' },
-            h('thead', {}, h('tr', {}, ['Camera', 'Online', 'Times lost', 'Bit rate, average', 'Frames a second', 'Asked for', 'Used space', 'Bit rate over the range'].map((x, i) => h('th', { class: i && i < 7 ? 'num' : null, 'data-nosort': i === 7 ? '' : null }, x)))), tbody))
-            : h('ak-empty', { heading: 'No cameras in this range' }), more))));
-      if (camTable) sortable(camTable, 'stats.cameras', () => { if (rows.length > ROWS) fillRows(); });
-    } else {
-      const f = d.figures || {};
-      kept(h('div', { class: 'st-tab' },
-        h('div', { class: 'st-figs' },
-          figure('People signed in, at most', num(f.people), null, h('span', { class: 'sec' }, f.peopleAt ? `at ${when(f.peopleAt, 'near')}` : '')),
-          figure('Live streams, at most', num(f.live), null, h('span', { class: 'sec' }, f.liveAt ? `at ${when(f.liveAt, 'near')}` : '')),
-          figure('Answer time of this service', ms(f.median), 'median', said('clock', `95 % within ${ms(f.p95)}`, 'idle')),
-          figure('Errors and warnings', `${num(f.errors)} / ${num(f.warnings)}`, null, f.errors ? said('error', 'in its log', 'bad') : f.warnings ? said('warn', 'in its log', 'warn') : said('check', 'None in its log', 'ok'))),
-        h('div', { class: 'st-grid' },
-          card('Viewing', 'at the same time, at most', add(chart(t, [{ name: 'Live streams', values: d.viewing.live }, { name: 'Archive sessions', values: d.viewing.archive }, { name: 'Exports writing', values: d.viewing.exports }], { step: true }))),
-          card('Sent to browsers', 'pictures of live and archive', add(chart(t, [{ name: 'Sent', values: d.sent }], { fmt: rate }))),
-          card('Memory', 'of this service', add(chart(t, [{ name: 'Memory', values: d.memory }], { fmt: mb }))),
-          card('Processor', 'of this service, of all cores', add(chart(t, [{ name: 'Processor', values: d.cpu }], { fmt: pct, least: 5 }))),
-          card('Answer time of its pages', 'requests, without live pictures', add(chart(t, [{ name: 'Median', values: d.routes.median }, { name: '95 % within', values: d.routes.p95 }], { fmt: ms }))))));
+    // Put there only when it is another: a button moved loses the focus.
+    const button = at === 'overview' ? null : csv[partOf()];
+    if (barCsv.firstChild !== button) fill(barCsv, button);
+    fill(content, at === 'overview' ? overview() : detail());
+    charts.forEach((c) => c.draw());
+    // The chart focused is found again by the heading of its card.
+    content.querySelectorAll('.st-card').forEach((el) => el.querySelector('.st-plot')?.setAttribute('data-focus', `chart:${el.querySelector('h2').textContent}`));
+    if (held) content.querySelector(`[data-focus="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
+  }
+
+  // ----- reading
+
+  /** Something is in the hand: the page is not drawn anew under it. */
+  const busy = () => dragging || content.querySelector('[data-drag]') || find.contains(document.activeElement);
+  const again = () => { clearTimeout(timer); timer = setTimeout(() => read(true), AGAIN); };
+
+  /** `auto`: a reading of its own every 30 s. */
+  async function read(auto = false) {
+    clearTimeout(timer);
+    if (auto && (document.hidden || busy())) return again();
+    const mine = ++asked;
+    const q = query();
+    const of = at;
+    // The list names the recording servers and cameras, whatever is shown.
+    const paths = {
+      recorders: `statistics/recorders?${q}${of.startsWith('recorder:') ? `&recorder=${encodeURIComponent(of.slice(9))}` : ''}`,
+      cameras: `statistics/cameras?${q}`,
+    };
+    if (of === 'overview' || of === 'milestone') paths.milestone = `statistics/milestone?${q}`;
+    if (of === 'overview' || of === 'service') paths.service = `statistics/service?${q}`;
+    if (of.startsWith('camera:')) paths.one = `statistics/cameras?${q}&camera=${encodeURIComponent(of.slice(7))}`;
+    // One that fails does not hide the others.
+    const got = Object.fromEntries(await Promise.all(Object.entries(paths).map(async ([key, path]) => {
+      try { return [key, await get(path)]; } catch (e) { return [key, { error: e.message }]; }
+    })));
+    if (over || mine !== asked) return undefined;
+    if (auto && busy()) return again();
+    data = got;
+    for (const key of ['recorders', 'cameras']) if (!got[key].error) lists[key] = got[key][key] || [];
+    if (unchecked) {
+      const [kind, id] = at.split(':');
+      const list = got[`${kind}s`];
+      if (list[`${kind}s`]) {
+        unchecked = false;
+        if (!list[`${kind}s`].some((x) => x.id === id)) return choose('overview');
+      }
     }
+    paintWindow(); // "from" goes on with now
+    paintList();
+    paint();
+    // A time that is over does not change: it is read again only after a failure.
+    if (to === null || Object.values(got).some((d) => d.error)) again();
     return undefined;
   }
 
-  const again = () => { fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading the statistics' })); read(); };
-  typed.hidden = range !== 'own';
-  choice.addEventListener('change', () => {
-    const [from, to] = span();
-    range = choice.value;
-    keep('oxc.stats.range', range);
-    if (range === 'own') { own = { from, to }; begin.set(from); end.set(to); }
-    typed.hidden = range !== 'own';
-    again();
-  });
-  // Only a whole range is asked for: a moment half typed is no range yet.
-  const take = debounce(() => { if (over || range !== 'own' || !(Number.isFinite(begin.value) && Number.isFinite(end.value) && end.value > begin.value)) return; own = { from: begin.value, to: end.value }; again(); }, 400);
-  for (const f of [begin, end]) f.addEventListener('change', take);
-  seg.addEventListener('change', (e) => { if (e.target !== seg) return; tab = e.detail; keep('oxc.stats.tab', tab); again(); });
-  const redraw = debounce(() => charts.forEach((c) => c.draw()), 150);
+  const redraw = debounce(() => { charts.forEach((c) => c.draw()); drawStrip(); }, 150);
   const sized = 'ResizeObserver' in window ? new ResizeObserver(redraw) : null;
-  sized?.observe(body);
+  sized?.observe(content);
+  sized?.observe(stripPlot);
 
   main.classList.add('st-page');
   fill(main, h('div', { class: 'st' },
-    h('div', { class: 'st-head' }, seg, choice, typed, h('span', { class: 'grow' }), usage, csv),
-    failed, body));
-  if (chosenBefore) {
-    readUsage();
-    again();
-  } else {
-    fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading the statistics' }));
-    readUsage().then((u) => {
-      if (over || kept('oxc.stats.range')) return; // chosen by hand meanwhile: that reading is under way
-      if (u?.since) { range = holdsAll(u.since); choice.value = range; }
-      again();
-    });
-  }
+    h('div', { class: 'st-strip' }, stripPlot, h('div', { class: 'st-ends sec' }, stripFrom, stripAll, h('span', {}, 'now'))),
+    h('div', { class: 'st-head' }, words, long,
+      pill('−', 'Zoom out', () => zoom(2)), pill('+', 'Zoom in', () => zoom(0.5)), pill('Last day', null, lastDay), pill('Everything', null, everything),
+      h('span', { class: 'grow' }), usage, barCsv),
+    h('div', { class: 'st-cols' }, h('nav', { class: 'st-list', 'aria-label': 'What the statistics are of' }, find, entries), content)));
+  paintList();
+  paint();
+  // How far back it goes is known first: the window is cut to it.
+  readUsage().then(() => {
+    if (over) return;
+    paintWindow();
+    read();
+    readStrip();
+  });
   return {
-    stop() { over = true; shown?.close(); clearTimeout(timer); sized?.disconnect(); main.classList.remove('st-page'); },
+    stop() {
+      over = true;
+      clearTimeout(timer);
+      clearTimeout(stripTimer);
+      for (const d of [soon, narrow, redraw]) d.cancel();
+      sized?.disconnect();
+      main.classList.remove('st-page');
+    },
   };
 }
 

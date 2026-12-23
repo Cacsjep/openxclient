@@ -10,7 +10,11 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Added
 
 - **Globe**: A geographic map can be shown as a globe in the Viewing mode.
-- **Outages of a camera**: The statistics of a camera show when it was offline and at which hours of the day it fails.
+- **Outages of a camera**: The statistics of a camera show when it was offline.
+
+### Changed
+
+- **Statistics on one page**: The statistics are one page with an overview and details, and the time is chosen by zooming.
 
 ### Fixed
 

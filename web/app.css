@@ -1691,7 +1691,23 @@
   :root { --st-1: #338ced; --st-2: #e76624; --st-3: #00a888; --st-4: #9887ef; }
   :root[data-theme='light'] { --st-1: #257de0; --st-2: #f47230; --st-3: #00b894; --st-4: #6a4ce2; }
   .st { display: grid; gap: 12px; max-width: 1280px; margin: 0 auto; container-type: inline-size; }
-  .st-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .st-range { width: 160px; } .st-head > .grow { margin-left: auto; }
+  .st-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .st-head > .grow { margin-left: auto; }
+  /* All that is kept, small; the time shown is the bright frame on it. */
+  .st-strip { padding: 8px 12px 6px; border-radius: 12px; background: var(--group); }
+  .st-over { height: 44px; border-radius: 6px; outline: 0; cursor: grab; touch-action: none; user-select: none; } .st-over:active { cursor: grabbing; } .st-over:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .st-over svg { display: block; } .st-bad { fill: var(--red); } .st-dim { fill: var(--group); opacity: 0.7; } .st-frame { fill: none; stroke: var(--accent); stroke-width: 2; }
+  .st-ends { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
+  .st-cols { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 12px; align-items: start; }
+  .st-list { position: sticky; top: 60px; display: flex; flex-direction: column; gap: 8px; max-height: calc(100dvh - 140px); overflow-y: auto; padding: 8px; border-radius: 12px; background: var(--group); }
+  .st-list > ak-field { width: auto; flex: none; } .st-entries { display: flex; flex-direction: column; gap: 1px; }
+  .st-group { margin: 10px 8px 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
+  .st-entry { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+  .st-entry > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .st-entry > small { flex: none; } .st-warn { color: var(--orange); }
+  .st-entry:hover { background: var(--group-hover); } .st-entry:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .st-entry[aria-current] { background: var(--group-hover); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+  .st-main { display: grid; gap: 12px; align-content: start; min-width: 0; container-type: inline-size; }
+  .st-sect { display: flex; align-items: center; gap: 10px; padding: 6px 2px 0; } .st-sect > .cap { margin: 0; padding: 0; font-size: 15px; } .st-sect > .grow { flex: 1; }
+  .st-crumb { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
   .st-tab { display: grid; gap: 12px; }
   .st-figs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-radius: 12px; background: var(--group); overflow: hidden; }
   .st-fig { display: grid; gap: 6px; align-content: start; min-width: 0; padding: 14px 18px 16px; } .st-fig + .st-fig { box-shadow: -1px 0 0 var(--sep); }
@@ -1701,15 +1717,13 @@
   .st-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
   /* The curves of one camera, in a dialog as wide as they need. */
   .st-grid.st-one { grid-template-columns: minmax(0, 1fr); }
-  dialog.ak-dialog:has(.st-one) { width: min(960px, calc(100vw - 32px)); max-width: none; }
   .st-card { min-width: 0; padding: 14px 16px; border-radius: 12px; background: var(--group); }
   .st-none { margin: 4px 0 0; }
   .st-card > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 6px; } .st-card > header .cap { margin: 0; padding: 0; font-size: 13px; } .st-card > header .sec { font-size: 12px; }
-  .st-grid > .st-card:first-child, .st-grid > .st-card:has(.st-table), .st-which { grid-column: 1 / -1; }
-  .st-which { display: flex; align-items: center; gap: 12px; padding: 4px 2px 0; } .st-which .title { font-weight: 600; } .st-pick { width: 260px; }
-  .st-chart { position: relative; } .st-plot { outline: 0; border-radius: 6px; touch-action: pan-y; } .st-plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .st-grid > .st-card:first-child, .st-grid > .st-card:has(.st-table) { grid-column: 1 / -1; }
+  .st-chart { position: relative; } .st-plot { outline: 0; border-radius: 6px; touch-action: pan-y; user-select: none; } .st-plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .st-plot svg { display: block; overflow: visible; } .st-plot text { fill: var(--sec); font-size: 11px; font-family: inherit; font-variant-numeric: tabular-nums; }
-  .st-grid line.st-grid, .st-plot .st-grid { stroke: var(--sep); stroke-width: 1; } .st-cross { stroke: var(--sec); stroke-width: 1; }
+  .st-grid line.st-grid, .st-plot .st-grid { stroke: var(--sep); stroke-width: 1; } .st-cross { stroke: var(--sec); stroke-width: 1; } .st-sel { fill: var(--accent); opacity: 0.2; }
   .st-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; } .st-dot { stroke: var(--group); stroke-width: 2; } .st-dot.alone { stroke-width: 0; }
   .st-line.cbad { stroke: var(--red); } .st-dot.cbad { fill: var(--red); } :is(.st-legend, .st-tip) i.cbad { background: var(--red); } /* what is wrong, as everywhere: the time a camera was offline */
   .st-line.c1 { stroke: var(--st-1); } .st-line.c2 { stroke: var(--st-2); } .st-line.c3 { stroke: var(--st-3); } .st-line.c4 { stroke: var(--st-4); }
@@ -1723,9 +1737,10 @@
   .st-table th { color: var(--sec); font-size: 12px; font-weight: 500; } .st-table .num { text-align: right; font-variant-numeric: tabular-nums; } .st-table td.mono { white-space: normal; word-break: break-all; }
   .st-table tbody tr[tabindex] { cursor: pointer; } .st-table tbody tr[tabindex]:hover { background: var(--group-hover); } .st-table tbody tr.on { background: var(--group-hover); box-shadow: inset 3px 0 0 var(--accent); }
   .st-table tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .st-more:empty { display: none; } .st-spark { display: block; } .st-find { max-width: 280px; margin-bottom: 6px; }
+  .st-more:empty { display: none; } .st-spark { display: block; } .st-wide { overflow-x: auto; }
   .st-set .st-key { width: 120px; flex: none; color: var(--sec); } .st-used { display: grid; gap: 6px; } .st-used .share-bar { max-width: 320px; }
-  @container (max-width: 900px) { .st-grid { grid-template-columns: minmax(0, 1fr); } .st-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @container (max-width: 900px) { .st-cols { grid-template-columns: minmax(0, 1fr); } .st-list { position: static; max-height: 280px; } }
+  @container (max-width: 700px) { .st-grid { grid-template-columns: minmax(0, 1fr); } .st-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
   /* Dashboards: widgets on a grid of 24 × 24 in one of four shapes, as large as their place allows (dashboard.js). */
   .dash-host { position: absolute; inset: 0; } .dash-host > .vw-empty { position: absolute; inset: 1px; } .dash-host > .vw-empty svg { width: 22px; height: 22px; }

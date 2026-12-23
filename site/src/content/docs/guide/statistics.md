@@ -9,29 +9,53 @@ page and its settings are for members of the Administrators role only.
 
 ## The page
 
-The button **Statistics** at the bottom of the Overview opens it. Its head is one row: the tabs, the time range (the last hour,
-24 hours, 7 or 30 days, 365 days, or **From … to …**; until you choose one, the shortest that holds all that is kept), how much is kept and since when, and **CSV**, which
-downloads every series of the open tab in that range.
+The button **Statistics** at the bottom of the Overview opens it. It is one page. On top is a small strip over
+everything that is kept, with the number of cameras offline and, in red at its foot, the times when any camera was
+offline. The bright frame on it is the time the whole page shows.
 
-![The Statistics page on the tab Milestone](../../../assets/screens/statistics.png)
+![The Statistics page](../../../assets/screens/statistics.png)
+
+## Choosing the time
+
+You choose the time by zooming; at first the page shows everything that is kept, up to now.
+
+- Drag across a chart to zoom into that stretch; double-click a chart to see everything again.
+- Hold Ctrl and turn the wheel over a chart to zoom around the pointer. The wheel alone scrolls the page.
+- On the strip, drag the frame to move it, press outside it to centre it there, or turn the wheel to zoom. With
+  the strip focused, the left and right arrow keys move the time, **+** and **-** zoom and **Home** shows everything.
+- Under the strip the time shown is written, with **−**, **+**, **Last day** and **Everything**, and how much is
+  kept and since when.
+
+The shortest time shown is 10 minutes, the longest a year. A time that ends now goes on with the clock and is read
+again every 30 seconds. The page remembers how long a time you chose.
+
+## What you see
+
+On the left is a list: **Overview**, **Milestone**, **This service**, the recording servers and the cameras (with how
+often each was lost), and a search that narrows the recording servers and cameras. The list shows 200 cameras at
+most. **Overview** has everything on one page; **Details ›** beside a heading, an entry of the list or a press on a
+camera of the table shows one thing alone, and **Overview** above it leads back.
 
 - **Milestone**: the answer time of the management server (median, 95 % within, slowest), requests a minute and
   how many failed, and the longest wait for one of the six request slots.
-- **Recording servers**: how many were connected, on failover or not connected (the tip names them), and of one
-  recording server what it received and recorded, how fast its status service answered, how full each storage
+- **Recording servers**: how many were connected, on failover or not connected (the tip names them). Of one
+  recording server also what it received and recorded, how fast its status service answered, how full each storage
   was, and how many of its cameras were online.
 - **Cameras**: how many were offline or not licensed at a time (the tip names them), and a table of every camera:
-  how much of the range it was online, how often it was lost, its average bit rate and frames a second, the frames
-  a second it was asked for, how much room its recordings take now (whatever the range; a dash for a
-  disabled camera, and while its recording server does not say), and its bit rate as a small curve. A press on a camera opens a dialog: first its
-  **outages**, as a line over the chosen time range that drops, in red, while the camera was offline; point at a drop to read when it was and how long (a camera that fails every night at the same hour shows there), then its frames a second and
-  the bit rate of each of its streams. The table sorts by a press on a column head (at first the cameras
-  lost most often come first), and from nine cameras on a search narrows it. It shows 200 cameras at most, chosen in
-  the order it is sorted by: "N more. Narrow the search to see them."
+  how much of the time it was online, how often it was lost, its average bit rate and frames a second, the frames
+  a second it was asked for, how much room its recordings take now (whatever the time shown; a dash for a
+  disabled camera, and while its recording server does not say), and its bit rate as a small curve. The table sorts
+  by a press on a column head (at first the cameras lost most often come first). It shows 200 cameras at most,
+  chosen in the order it is sorted by: "N more. Narrow the search to see them."
+- **One camera**: first its **outages**, as a line over the time shown that drops, in red, while the camera was
+  offline; point at a drop to read when it was and how long (a camera that fails every night at the same hour
+  shows there), then its frames a second and the bit rate of each of its streams.
 - **This service**: people signed in, live streams, archive sessions and exports writing, what was sent to
   browsers, its memory and processor, how fast it answered its pages, and the warnings and errors of its log.
 
-Move the pointer over a chart, or focus it and use the arrow keys, to read the values of a moment.
+Move the pointer over a chart, or focus it and use the arrow keys, to read the values of a moment; the other charts
+mark the same moment. **CSV** downloads every series of a part in the time shown: beside its heading in the
+overview, and under the strip in a detail.
 
 ## Settings
 
