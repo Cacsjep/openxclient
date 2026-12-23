@@ -1002,9 +1002,10 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 - **Calm** (`placing`): while a tile is selected, the pointer is on the wall, an action is being sent or a dialog or menu is open,
   and 5 s after, nothing changes place and the grid keeps its size: a new alarm takes a free square or waits behind a bar with
   "Show", a closed one says Closed where it stood. All of it is `arrange` (pure).
-- **Tile**: priority as a word and as the colour of the left edge, name, age; the picture (a still of the moment, "At …", or why
+- **Tile**: the picture fills it; priority as a word in its colour, name and age lie over its top on a dark fade (owner's
+  wish: no coloured edge, no line of its own); the picture (a still of the moment, "At …", or why
   there is none; live, "LIVE", for the selected tile and every alarm the user has, In progress or On hold, without a limit of
-  our own); "+N cameras"; at the foot who has it in words and round icon buttons (tooltip and `aria-label`), the next step in the
+  our own); "Camera 1 of N", a button that shows the alarm's next camera in the tile (`turned`, forgotten with the tile); at the foot who has it in words and round icon buttons (tooltip and `aria-label`), the next step in the
   accent. Somebody else's is dimmed and offers Take over (asks first) and More. At 5×5 the buttons are on the selected tile only.
 - **Actions** are the alarm centre's own (`send`, the close with its question, the assign picker). Offered are what the state
   allows; whether the user may, Milestone decides (as in the panel), and Give back of an alarm that is not the user's is offered to

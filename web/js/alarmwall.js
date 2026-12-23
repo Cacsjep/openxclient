@@ -142,6 +142,9 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
   const working = () => selected !== null || over || busy.size > 0 || !!document.querySelector('dialog[open], body > [role="menu"]');
   const known = () => cameras();
   const camerasOf = (a) => { const have = known(); return (a.cameras || []).filter((c) => have.has(c)); };
+  const turned = new Map(); // alarm id → which of its cameras the tile shows, counted from 0; forgotten with the tile
+  /** The camera a tile shows: the first, or the one its camera button was pressed on to. */
+  const cameraOf = (a) => { const cams = camerasOf(a); return cams[(turned.get(a.id) || 0) % (cams.length || 1)]; };
   const matches = (a) => view.allDefinitions || view.definitions.includes(String(a.definition || '').toLowerCase());
 
   // ---------- a tile
@@ -149,12 +152,19 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
   function makeTile(alarmId) {
     const t = {
       prio: h('span', { class: 'aw-prio' }), name: h('span', { class: 'aw-name' }), age: h('span', { class: 'aw-age' }),
-      media: h('div', { class: 'aw-media' }), tag: h('span', { class: 'aw-tag' }), more: h('span', { class: 'aw-more' }),
+      media: h('div', { class: 'aw-media' }), tag: h('span', { class: 'aw-tag' }), more: h('button', { class: 'aw-more', type: 'button' }),
       who: h('span', { class: 'aw-who' }), acts: h('span', { class: 'aw-acts' }), sign: '', shows: '',
     };
     t.el = h('div', { class: 'aw-tile', role: 'group', tabindex: '-1', dataset: { id: alarmId } },
-      h('div', { class: 'aw-head' }, t.prio, t.name, t.age),
-      h('div', { class: 'aw-pic' }, t.media, t.tag, t.more, h('div', { class: 'aw-foot' }, t.who, t.acts)));
+      h('div', { class: 'aw-pic' }, t.media, h('div', { class: 'aw-head' }, t.prio, t.name, t.age), t.tag, t.more, h('div', { class: 'aw-foot' }, t.who, t.acts)));
+    // The next camera of the alarm, in this tile.
+    t.more.addEventListener('click', () => {
+      const a = last.get(alarmId);
+      const n = a ? camerasOf(a).length : 0;
+      if (n < 2 || t.closed) return;
+      turned.set(alarmId, ((turned.get(alarmId) || 0) + 1) % n);
+      update();
+    });
     t.el.addEventListener('click', (e) => { if (!e.target.closest('button')) choose(alarmId); });
     t.el.addEventListener('dblclick', (e) => { if (!e.target.closest('button') && !t.closed) alarms.open(alarmId); });
     t.el.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!t.closed) moreMenu(alarmId, e.clientX, e.clientY); });
@@ -187,7 +197,11 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     t.name.title = [a.name, a.source].filter(Boolean).join(' · ');
     set(t.age, closed ? '' : age);
     set(t.who, who);
-    set(t.more, cams.length > 1 ? `+${plural(cams.length - 1, 'camera')}` : '');
+    const at = (turned.get(alarmId) || 0) % (cams.length || 1);
+    set(t.more, cams.length > 1 ? `Camera ${at + 1} of ${cams.length}` : '');
+    const camName = known().get(cams[at])?.name || '';
+    const tip = cams.length > 1 ? `${camName}. Press for the next camera of this alarm.` : '';
+    if (t.more.title !== tip) { t.more.title = tip; t.more.setAttribute('aria-label', `Camera ${at + 1} of ${cams.length}, ${camName}: next camera`); }
     t.more.hidden = cams.length < 2;
     const label = [a.priority?.name, a.name, a.source, who].filter(Boolean).join(', ');
     if (t.el.getAttribute('aria-label') !== label) t.el.setAttribute('aria-label', label);
@@ -208,15 +222,15 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
   function liveCamera(alarmId) {
     const a = last.get(alarmId);
     if (tiles.get(alarmId)?.closed || !(selected === alarmId || (a.mine && a.state.level !== 1))) return null;
-    const cam = known().get(camerasOf(a)[0]);
+    const cam = known().get(cameraOf(a));
     return cam && cam.live ? cam : null;
   }
 
-  const stillKey = (a) => { const at = Date.parse(a.time); const cam = camerasOf(a)[0]; return cam && Number.isFinite(at) ? `${cam}@${Math.round(at)}` : ''; };
+  const stillKey = (a) => { const at = Date.parse(a.time); const cam = cameraOf(a); return cam && Number.isFinite(at) ? `${cam}@${Math.round(at)}` : ''; };
 
   /** What a tile without a live picture shows: the still, or the words why there is none. */
   function stillOf(a) {
-    const cam = known().get(camerasOf(a)[0]);
+    const cam = known().get(cameraOf(a));
     if (!cam) return { words: 'No camera to show' };
     if (cam.playback === false) return { words: 'No picture: you may not play back this camera' };
     if (S.reason) return { words: 'No picture: a reason is asked before recordings are opened' };
@@ -311,7 +325,7 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
       const on = playing.has(alarmId);
       const a = last.get(alarmId);
       set(t.tag, on ? 'LIVE' : t.closed ? '' : atWords(a.time));
-      t.tag.classList.toggle('live', on);
+      t.tag.classList.toggle('now', on);
       t.tag.hidden = !t.tag.textContent;
       if (!on) paintStill(t, a);
     }
@@ -333,6 +347,7 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     for (const camId of [...players.keys()]) endPlayer(camId);
     for (const t of tiles.values()) t.el.remove();
     tiles.clear();
+    turned.clear();
     places = [];
     selected = null;
   }
@@ -364,7 +379,7 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     places = next.places;
 
     const here = new Set(places.filter(Boolean));
-    for (const [alarmId, t] of tiles) if (!here.has(alarmId)) { t.el.remove(); tiles.delete(alarmId); }
+    for (const [alarmId, t] of tiles) if (!here.has(alarmId)) { t.el.remove(); tiles.delete(alarmId); turned.delete(alarmId); }
     for (const alarmId of last.keys()) if (!here.has(alarmId) && !open.has(alarmId)) last.delete(alarmId);
     for (const alarmId of here) if (!tiles.has(alarmId)) tiles.set(alarmId, makeTile(alarmId));
     // A selection ends with its alarm: closed, or no longer on the wall.
@@ -509,14 +524,15 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     const act = KEYS[String(e.key).toLowerCase()];
     if (arrow) step(...arrow);
     else if (e.key === 'Escape' && selected) { choose(null); el.focus({ preventScroll: true }); }
-    else if (at.closest?.('button')) return; // Enter and Space are the button's
+    else if ((e.key === 'Enter' || e.key === ' ') && at.closest?.('button')) return; // the button's own
     else if (e.key === 'Enter' && selected) alarms.open(selected);
     else if (selected && isMenuKey(e)) { const r = tiles.get(selected).el.getBoundingClientRect(); moreMenu(selected, r.left + 40, r.top + 40); }
     else if (selected && act && !e.shiftKey && !e.repeat && offered(last.get(selected)).acts.includes(act)) run(selected, act);
     else return;
     e.preventDefault();
   }
-  document.addEventListener('keydown', onKey);
+  // Before a menu hears it: the Escape that closes a menu does not also take the selection away.
+  document.addEventListener('keydown', onKey, true);
 
   // ---------- reading
 
@@ -563,7 +579,7 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
       dead = true;
       clearInterval(timer);
       clearTimeout(viewTimer);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
       undress();
       unwatch();
       clearAll();

@@ -193,7 +193,7 @@ export function alarmViewPage(main, { chrome, param: id }) {
   const head = () => chrome({ title: item.name, icon: 'siren', actions: [h('button', { class: 'pill', type: 'button', onclick: () => deleteAlarmView(item) }, 'Delete')] });
 
   const select = (label, key, options, value) => {
-    const el = h('ak-select', { label, value }, options.map(([v, text]) => h('option', { value: v }, text)));
+    const el = h('ak-select', { 'aria-label': label, value }, options.map(([v, text]) => h('option', { value: v }, text)));
     el.addEventListener('change', (e) => { if (e.target === el) edits.set(key, el.value); });
     return el;
   };
@@ -206,9 +206,9 @@ export function alarmViewPage(main, { chrome, param: id }) {
     nameField = name;
     name.addEventListener('input', () => edits.set('name', String(name.value || '').trim(), !!String(name.value || '').trim()));
     const who = whoSees(now.name, now.roles, (ids) => edits.set('roles', ids));
-    const grid = h('ak-seg', { value: String(now.grid), label: 'Largest grid' }, GRIDS.map((n) => h('option', { value: String(n) }, `${n}×${n}`)));
+    const grid = h('ak-seg', { value: String(now.grid), 'aria-label': 'Largest grid' }, GRIDS.map((n) => h('option', { value: String(n) }, `${n}×${n}`)));
     grid.addEventListener('change', (e) => { if (e.target === grid) edits.set('grid', Number(e.detail)); });
-    const some = h('ak-seg', { value: now.allDefinitions ? 'all' : 'some', label: 'Alarm definitions' }, h('option', { value: 'all' }, 'All'), h('option', { value: 'some' }, 'Chosen ones'));
+    const some = h('ak-seg', { value: now.allDefinitions ? 'all' : 'some', 'aria-label': 'Alarm definitions' }, h('option', { value: 'all' }, 'All'), h('option', { value: 'some' }, 'Chosen ones'));
     const chosen = h('div', { class: 'dash-who' });
     some.addEventListener('change', (e) => { if (e.target !== some) return; edits.set('allDefinitions', e.detail === 'all'); drawDefs(); });
     drawDefs = () => {
@@ -230,12 +230,13 @@ export function alarmViewPage(main, { chrome, param: id }) {
       edits.set('definitions', got.map((d) => d.id));
       drawDefs();
     }
-    const card = (title, ...kids) => h('section', { class: 'set-card' }, h('div', { class: 'set-head' }, h('div', { class: 'cap' }, title)), ...kids);
+    const card = (title, ...kids) => h('section', { class: 'set-card' }, h('div', { class: 'set-head' }, h('div', { class: 'cap' }, title)), h('div', { class: 'set-rows' }, ...kids));
+    const row = (text, ctl) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, text), h('span', { class: 'grow cam-ctl avs-ctl' }, ctl));
     fill(body,
       h('div', { class: 'dash-head' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who)),
       h('div', { class: 'set-cards' },
-        card('The wall', select('Order', 'order', ORDERS, now.order), select('New alarms', 'placing', PLACINGS, now.placing), h('label', { class: 'ak-fl' }, 'Largest grid'), grid),
-        card('Alarm definitions', some, chosen)),
+        card('The wall', row('Order', select('Order', 'order', ORDERS, now.order)), row('New alarms', select('New alarms', 'placing', PLACINGS, now.placing)), row('Largest grid', grid)),
+        card('Alarm definitions', row('Shown', some), chosen)),
       edits.bar);
     drawDefs();
     edits.mark();
