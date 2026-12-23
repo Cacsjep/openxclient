@@ -847,10 +847,14 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   a chip with its name (press: the panel's own list again), where everything is done to them as to others; a second press lets go.
   Read again every minute while the range moves with the time; what the panel reads anew is taken in at once. An alarm with several cameras counts for each.
 - Opening (double press, Enter, Open, the toast, `#viewing/alarm/<id>`) shows the dialog (facts,
-  history, comment, the five actions, small buttons beside the priority and the person it is assigned to; busy until Milestone answered and the list shows it), playing the
+  history, comment, the five actions and "Close and next…", small buttons beside the priority and the person it is assigned to; busy until Milestone answered and the list shows it), playing the
   alarm's cameras the user may see **inside the dialog** (four at most, `alarmPictures`: own live views,
-  or an own archive session from the moment of the alarm with pause and "From the alarm"). **The operator's grid is
-  never touched** (owner's decision); a link that opens the Viewing mode shows the open tab (or what was
+  or an own archive session from the moment of the alarm with pause and "From the alarm"). **The dialog never
+  touches the operator's grid** (owner's decision); only "Open in the Archive" leaves the dialog for it (owner's wish):
+  it closes and the alarm's cameras the user may play back (the first ones, as many as are played at once) open in the
+  Archive at the alarm's time, as a link does it (the reason is asked as for a link; no button without such a camera).
+  "Close and next…" is the same close with the same question, then the next New alarm below this one in the list as
+  filtered and searched; with none the dialog closes and a toast says so. A link that opens the Viewing mode shows the open tab (or what was
   shown last) beside it. During an action the dialog cannot be closed by hand, but another alarm,
   `closeDialogs` and the end of the mode take it down with its pictures. In "At the alarm" a short
   timeline lies under the pictures (`momentTimeline`); "From the alarm" brings its span back.

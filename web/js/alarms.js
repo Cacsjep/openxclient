@@ -3,7 +3,7 @@
 // alarm), the dialog of one alarm, and what is done to one or several of them. What a user sees
 // and may change is Milestone's decision: the service asks with the user's own login.
 //
-//   alarmCenter({ cameras, onCount, onPanel, onStats, onGiven, onChanged })
+//   alarmCenter({ cameras, onCount, onPanel, onStats, onGiven, onChanged, onArchive })
 //     .el            the panel (search, state filter, list)
 //     .open(id)      opens the dialog of an alarm: its cameras play inside it, the grid of the Viewing mode stays as it is
 //     .focus()       puts the cursor into the search
@@ -13,6 +13,7 @@
 //     ({ level: 'high' | 'medium' | 'low', name }), each null when there is none
 //     .give(what)    { title, alarms }: the panel lists these (a bar of the statistics, alarmstats.js) until they are let go
 //                    (onGiven), null: its own list again. onChanged(alarms) gets what was read anew; onStats: the chart icon
+//   onArchive(ids, at): "Open in the Archive" of the dialog, with the cameras of the alarm the user may play back
 //     .destroy()
 import { h, fill, toast, when, matches, plural, ic, icon, keep, kept, moreLine } from './util.js';
 import { get, post } from './api.js';
@@ -48,7 +49,7 @@ function personItem(who) {
 /** What an action may be done to: not to what it would leave as it is. */
 const fits = (act, a) => (act === 'acknowledge' ? ![4, 11].includes(a.state.level) : act === 'hold' ? ![9, 11].includes(a.state.level) : act === 'close' ? a.state.level !== 11 : true);
 
-export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onPanel = () => {}, onStats = () => {}, onGiven = () => {}, onChanged = () => {} } = {}) {
+export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onPanel = () => {}, onStats = () => {}, onGiven = () => {}, onChanged = () => {}, onArchive = () => {} } = {}) {
   let dead = false;
   const open = new Map(); // id → alarm: the open ones, as read and then followed
   let given = null; // { title, alarms }: what a bar of the statistics counts, listed instead of the panel's own
@@ -296,11 +297,12 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     dialog.close();
     end?.(); // also when no close event comes (closed already, or taken out of the page)
   }
-  async function openAlarm(id) {
+  /** `from`: the dialog that moves on to this alarm; taken down meanwhile, nothing is opened. Answers true once it is shown. */
+  async function openAlarm(id, from = null) {
     const turnOf = ++asked;
     let a;
     try { a = await get(`alarms/${encodeURIComponent(id)}`); } catch (e) { if (!dead) toast(e.message, { kind: 'bad' }); return; }
-    if (dead || turnOf !== asked) return;
+    if (dead || turnOf !== asked || (from && dialog !== from)) return;
     shutDialog();
     const facts = h('dl', { class: 'al-facts' });
     const history = h('div', { class: 'al-history' });
@@ -310,27 +312,46 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     const button = (label, run, cls = '') => { const b = h('button', { slot: 'foot', class: `pill${cls}`, type: 'button' }, label); b.addEventListener('click', () => doing(b, run)); return b; };
     const ack = button('Acknowledge', () => send([a], 'acknowledge', { comment: typed() }));
     const hold = button('Put on hold', () => send([a], 'hold', { comment: typed() }));
-    const end = button('Close…', async () => { if (await closeAsk([a], { comment: note.value.trim() })) note.value = ''; });
+    const closeHere = async () => { const done = await closeAsk([a], { comment: note.value.trim() }); if (done) note.value = ''; return done; };
+    const end = button('Close…', async () => { await closeHere(); });
+    // The same close, then the next New alarm below this one in the list as it is filtered and searched now.
+    const onward = button('Close and next…', async () => {
+      const turnOf = asked;
+      if (!await closeHere() || dead || dialog !== d || turnOf !== asked) return;
+      const next = rows().find((x) => x.id !== a.id && x.state.level === 1 && String(x.time).localeCompare(String(a.time)) <= 0);
+      if (next) return await openAlarm(next.id, d) ? 'gone' : undefined; // not read: this one stays, as it is now
+      shutDialog();
+      toast('There is no further new alarm.');
+      return 'gone';
+    });
     const mine = button('Assign to me', () => send([a], 'assign', { comment: typed() }));
     const say = button('Comment', () => send([a], 'comment', { comment: typed() }), ' primary');
     const inline = (label, run) => { const b = h('button', { class: 'pill tiny', type: 'button' }, label); b.addEventListener('click', () => run(b)); return b; };
     const other = inline('Assign to…', (b) => doing(b, async () => { if (await assignAsk([a], typed())) note.value = ''; }));
     const level = inline('Change…', (b) => { const r = b.getBoundingClientRect(); menuAt(r.left, r.bottom, priorityItems([a], (p) => doing(b, () => send([a], 'priority', { priority: p.id, comment: typed() }))), 'Priority'); });
     const typed = () => note.value.trim() || null;
-    const pics = alarmPictures(a);
-    const d = h('ak-dialog', { label: a.name || 'Alarm', class: `wide al-dialog${pics ? ' with-cams' : ''}` }, pics?.el, facts, h('div', { class: 'cap' }, 'History'), history, note, far, error, ack, hold, end, mine, say);
+    const playable = () => { const known = cameras(); return (a.cameras || []).filter((c) => known.has(c) && known.get(c).playback !== false); };
+    const toArchive = h('button', { class: 'pill al-go', type: 'button' }, 'Open in the Archive');
+    toArchive.addEventListener('click', () => {
+      const ids = playable();
+      if (working || !ids.length) return;
+      shutDialog(); // its players stop before those of the Archive start
+      onArchive(ids, Date.parse(a.time)); // where "At the alarm" begins
+    });
+    const pics = alarmPictures(a, Number.isFinite(Date.parse(a.time)) && playable().length ? toArchive : null);
+    const d = h('ak-dialog', { label: a.name || 'Alarm', class: `wide al-dialog${pics ? ' with-cams' : ''}` }, pics?.el, facts, h('div', { class: 'cap' }, 'History'), history, note, far, error, ack, hold, end, onward, mine, say);
     let working = false;
     async function doing(b, run) {
       if (working) return;
       working = true;
       error.hidden = true;
-      const all = [ack, hold, end, mine, say, other, level];
+      const all = [ack, hold, end, onward, mine, say, other, level, toArchive];
       for (const x of all) x.disabled = true;
       b.classList.add('busy');
       d.toggleAttribute('fixed', true);
       try {
-        await run();
-        if (b !== end && b !== other) note.value = '';
+        if (await run() === 'gone') return; // the dialog was left
+        if (b !== end && b !== onward && b !== other) note.value = '';
         a = await get(`alarms/${encodeURIComponent(a.id)}`);
         if (!dead) paintOne();
       } catch (e) {
@@ -341,7 +362,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
         b.classList.remove('busy');
         d.toggleAttribute('fixed', false);
         paintButtons();
-        if (!dead) keepFocus(b.disabled ? mine : b);
+        if (!dead && dialog === d) keepFocus(b.disabled ? mine : b);
       }
     }
     const cams = () => { const known = cameras(); return a.cameras.filter((c) => known.has(c)).map((c) => known.get(c).name); };
@@ -349,8 +370,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     function paintButtons() {
       ack.disabled = !fits('acknowledge', a);
       hold.disabled = !fits('hold', a);
-      end.disabled = !fits('close', a);
-      mine.disabled = other.disabled = level.disabled = false;
+      end.disabled = onward.disabled = !fits('close', a);
+      mine.disabled = other.disabled = level.disabled = toArchive.disabled = false;
       say.disabled = !note.value.trim();
     }
     function paintOne() {
@@ -381,13 +402,14 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     picsOf = gone;
     document.body.append(d);
     d.open();
+    return true;
   }
 
   /**
    * The cameras of an alarm inside its dialog (those the user may see, four at most): Live, or the recordings from the
    * moment of the alarm (owner's decision). They are the dialog's own players: the grid of the Viewing mode is not touched.
    */
-  function alarmPictures(a) {
+  function alarmPictures(a, toArchive) {
     const known = cameras();
     const list = (a.cameras || []).filter((id) => known.has(id)).map((id) => known.get(id)).slice(0, 4);
     if (!list.length) return null;
@@ -401,7 +423,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     const tools = h('div', { class: 'al-play', hidden: true }, playBtn, again, clock);
     const grid = h('div', { class: `al-cams n${list.length}` });
     const scrub = h('div', { class: 'al-scrub', hidden: true });
-    const el = h('div', { class: 'al-pics' }, grid, scrub, h('div', { class: 'al-picbar' }, seg, tools));
+    const el = h('div', { class: 'al-pics' }, grid, scrub, h('div', { class: 'al-picbar' }, seg, tools, toArchive));
     let lives = [];
     let session = null;
     let strip = null; // the short timeline round the alarm, while its recordings play

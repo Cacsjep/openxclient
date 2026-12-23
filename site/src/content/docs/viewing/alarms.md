@@ -55,6 +55,9 @@ dialog opens:
   at most. **Live** shows them live; **At the alarm** plays their recordings from the moment of the alarm, with
   pause and **From the alarm** to start again. The grid of the Viewing mode stays as it is. When a
   [user group](../../guide/user-groups/#ask-for-a-reason) of yours asks for one, a reason is asked first.
+- **Open in the Archive** closes the dialog and opens the alarm's cameras in the Archive at the time of the alarm, to
+  export or bookmark there. It takes the cameras you may play back, as many as are played at once; without one there is
+  no button.
 - **A dialog** shows its number, message, source, time, priority, state, who it is assigned to and
   its history (when, who, what changed, the comment), and the buttons **Acknowledge**, **Put on hold**,
   **Close…**, **Assign to me** and **Comment**. **Change…** beside the priority and **Assign to…** beside the
@@ -65,6 +68,9 @@ dialog opens:
 
 **Close…** asks for a comment and, when Milestone keeps reasons for closing, the **Reason for closing**. An alarm
 definition can make the reason or the comment necessary; the dialog says so before anything is sent.
+
+**Close and next…** closes the alarm in the same way and then shows the next new alarm below it in the list, as the
+state and the search are set. With none left the dialog closes and a message says so.
 
 **Assign to…** lists the people whose role in Milestone may see the alarm, and **Nobody**. Administrators are in the list
 when the alarm definition has **Assignable to administrators** switched on. With several alarms chosen it lists who may

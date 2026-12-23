@@ -1239,6 +1239,7 @@
   .al-cell > .live { position: absolute; inset: 0; width: auto; height: auto; aspect-ratio: auto; border-radius: 0; }
   .al-scrub[hidden] { display: none; } .tline.mtl { --mtl-moment: var(--blue); border-radius: 6px; } .tline.mtl .tl-band { left: 0; } .tline.mtl:focus-visible { box-shadow: 0 0 0 2px var(--accent); } /* the short timeline round the alarm; its height is set by archive.js */
   .al-picbar { display: flex; align-items: center; gap: 8px; } .al-play { display: flex; align-items: center; gap: 8px; } .al-play[hidden] { display: none; }
+  .al-picbar > .al-go { margin-left: auto; }
   .al-play svg { width: 18px; height: 18px; } .al-clock { font-size: 12px; color: var(--sec); font-variant-numeric: tabular-nums; } ak-dialog.al-dialog .ak-dialog > footer { flex-wrap: wrap; }
   .al-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0 0 4px; font-size: 13px; }
   .al-facts dt { color: var(--sec); } .al-facts dd { margin: 0; overflow-wrap: anywhere; } .al-facts dd > .pill { margin: -3px 0 -3px 10px; }

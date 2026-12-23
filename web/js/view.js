@@ -337,7 +337,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // The side is the cameras and views. At its foot a strip names the newest New alarm and their number; a press on it (or Alt+A)
   // slides the alarms of Milestone up over the tree as a sheet, and its head (or Escape) lets it down again (owner's choice, 2026-12-18).
   const camBox = h('div', { class: 'vw-cams' }, search, treeBox, pickBar);
-  const alarms = alarmCenter({ cameras: () => cams, onCount: (c) => paintCount(c), onPanel: () => sideTo('alarms'), onStats: () => openTarget('alarmstats'), onGiven: () => stats.unpick(), onChanged: (list) => stats.changed(list) });
+  const alarms = alarmCenter({ cameras: () => cams, onCount: (c) => paintCount(c), onPanel: () => sideTo('alarms'), onStats: () => openTarget('alarmstats'), onGiven: () => stats.unpick(), onChanged: (list) => stats.changed(list),
+    // As a link does it: the reason is asked as there, and no more cameras are taken than are played at once.
+    onArchive: (ids, at) => openTarget(`cam/${ids.slice(0, Math.min(MOST, playMost)).join(',')}/archive/${Math.round(at)}`) });
   const stats = alarmStats({ cameras: () => cams, onPick: (what) => { alarms.give(what); if (what && !dead) sideTo('alarms'); } });
   const stripBell = h('span', { class: 'vw-bell', prop: { innerHTML: ic('bell') } });
   const stripText = h('span', { class: 'vw-strip-text' }, 'Alarms');
