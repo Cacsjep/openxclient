@@ -1711,6 +1711,7 @@
   .st-plot svg { display: block; overflow: visible; } .st-plot text { fill: var(--sec); font-size: 11px; font-family: inherit; font-variant-numeric: tabular-nums; }
   .st-grid line.st-grid, .st-plot .st-grid { stroke: var(--sep); stroke-width: 1; } .st-cross { stroke: var(--sec); stroke-width: 1; }
   .st-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; } .st-dot { stroke: var(--group); stroke-width: 2; } .st-dot.alone { stroke-width: 0; }
+  .st-line.cbad { stroke: var(--red); } .st-dot.cbad { fill: var(--red); } :is(.st-legend, .st-tip) i.cbad { background: var(--red); } /* what is wrong, as everywhere: the time a camera was offline */
   .st-line.c1 { stroke: var(--st-1); } .st-line.c2 { stroke: var(--st-2); } .st-line.c3 { stroke: var(--st-3); } .st-line.c4 { stroke: var(--st-4); }
   .st-dot.c1 { fill: var(--st-1); } .st-dot.c2 { fill: var(--st-2); } .st-dot.c3 { fill: var(--st-3); } .st-dot.c4 { fill: var(--st-4); }
   .st-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 4px; color: var(--sec); font-size: 12px; }

@@ -180,18 +180,15 @@ const lasted = (ms) => {
 function outageCard(one, t, add = (x) => x) {
   const spans = one.outages || [];
   const [from, to] = one.range || [0, 0];
-  const share = one.online === null || one.online === undefined ? '' : `online ${num(one.online, 1)} % of the time`;
-  if (!spans.length || !(to > from)) return card('Outages', share, h('p', { class: 'sec st-none' }, 'No outage in this range.'));
-  const total = spans.reduce((sum, [a, b]) => sum + (b - a), 0);
-  const longest = spans.reduce((m, x) => (x[1] - x[0] > m[1] - m[0] ? x : m));
+  if (!spans.length || !(to > from)) return card('Outages', null, h('p', { class: 'sec st-none' }, 'No outage in this range.'));
   // Online or offline over the range, on the times of the other charts and with edges, not bars (owner, 2026-12-23):
   // a point is offline when an outage touches its time, so that one of 30 seconds shows in a range of weeks.
   const width = t.length > 1 ? t[1] - t[0] : to - from;
-  const values = t.map((at) => (spans.some(([a, b]) => a < at + width && b > at) ? 0 : 1));
+  const off = t.map((at) => spans.some(([a, b]) => a < at + width && b > at));
+  // The way down, the time offline and the way up again are a line of their own, in red.
+  const down = off.map((o, i) => (o ? 0 : off[i - 1] || off[i + 1] ? 1 : null));
   const names = (i) => { const hit = spans.filter(([a, b]) => a < t[i] + width && b > t[i]); return hit.length ? hit.slice(0, 3).map(([a, b]) => `${when(a)} to ${b >= to ? 'now, still offline' : when(b)} · ${lasted(b - a)}`).join('; ') : ''; };
-  const line = add(chart(t, [{ name: 'Online', values, c: 3 }], { step: true, most: 1, height: 120, names, fmt: (v) => (v >= 1 ? 'Online' : v <= 0 ? 'Offline' : '') }));
-  return card('Outages', [share, `${plural(spans.length, 'outage')}${one.outagesCut ? ' (the newest)' : ''}`, `${lasted(total)} offline in all`, `longest ${lasted(longest[1] - longest[0])}, from ${when(longest[0])}`].filter(Boolean).join(' · '),
-    line);
+  return card('Outages', null, add(chart(t, [{ name: 'Online', values: off.map((o) => (o ? 0 : 1)), c: 3 }, { name: 'Offline', values: down, c: 'bad' }], { step: true, most: 1, height: 120, names, fmt: (v) => (v >= 1 ? 'Online' : v <= 0 ? 'Offline' : '') })));
 }
 
 // ---------- the page
