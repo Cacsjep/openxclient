@@ -8,7 +8,8 @@
 //! (a recording server connected, on failover or not connected; a camera online or offline) are written when they
 //! change. The points of 30 s are written with each sample; the 5-minute and hourly point that runs is kept in
 //! memory and written when its five minutes are over, so a hard end of the service loses at most those. The file has an upper end (`maxMb` of the setting `statistics`, 1 GB by default): the oldest go first.
-//! While statistics are kept the system status is read all the time, not only while somebody looks at it.
+//! While statistics are kept the system status is read all the time, not only while somebody looks at it, and every
+//! enabled camera is asked once an hour how far back its recordings reach (`Spans`).
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -812,6 +813,8 @@ fn what_of(key: &str) -> &'static str {
         "pct" => "percent full",
         "online" => "cameras online",
         "offline" => "cameras offline",
+        "used" => "used in the recording storage, bytes",
+        "span" => "recordings reach back, seconds",
         _ => "",
     }
 }
@@ -994,13 +997,20 @@ fn per_minute(frame: &Frame, rows: &[Row], f: impl Fn(&Hist) -> u64) -> Vec<Opti
     frame.line(rows, |r| r.hist.as_ref().map(|h| f(h) as f64 * 60.0 / frame.step as f64))
 }
 
+/// A series that counts within each sample, as a number a minute.
+fn counted_per_minute(frame: &Frame, rows: &[Row]) -> Vec<Option<f64>> {
+    frame.line(rows, |r| Some(r.v * 60.0 / EVERY as f64))
+}
+
 // ---------- the four parts
 
 fn milestone(c: &Open, frame: &Frame) -> rusqlite::Result<Value> {
     let answer = rows_of(c, frame, "ms.answer")?;
     Ok(json!({
         "answer": { "median": frame.line(&answer, |r| r.hist.as_ref()?.quantile(0.5)) },
-        "requests": { "failed": per_minute(frame, &answer, |h| u64::from(h.failed)) },
+        "requests": { "total": per_minute(frame, &answer, Hist::total), "failed": per_minute(frame, &answer, |h| u64::from(h.failed)) },
+        "wait": frame.line(&rows_of(c, frame, "ms.wait")?, |r| Some(r.hi)),
+        "held": counted_per_minute(frame, &rows_of(c, frame, "ms.held")?),
     }))
 }
 
@@ -1099,6 +1109,7 @@ fn recorders(c: &Open, frame: &Frame, now: i64) -> rusqlite::Result<Value> {
     let line = |key: String| -> rusqlite::Result<Vec<Option<f64>>> { Ok(frame.line(&rows_of(c, frame, &key)?, |r| Some(r.v))) };
     let end = frame.to.min(now);
     let (mut recorded, mut received) = (vec![None; frame.count()], vec![None; frame.count()]);
+    let (mut online, mut offline) = (vec![None; frame.count()], vec![None; frame.count()]);
     let (mut list, mut storages) = (vec![], vec![]);
     for (_, key, name) in Statistics::with_states(c, "rs:")? {
         if off(&key) {
@@ -1108,13 +1119,17 @@ fn recorders(c: &Open, frame: &Frame, now: i64) -> rusqlite::Result<Value> {
         let (rec, inc) = (line(format!("{key}.rec"))?, line(format!("{key}.in"))?);
         add_onto(&mut recorded, &rec);
         add_onto(&mut received, &inc);
+        let (on, out) = (line(format!("{key}.online"))?, line(format!("{key}.offline"))?);
+        add_onto(&mut online, &on);
+        add_onto(&mut offline, &out);
         // One that is gone counted while it was there, and is not offered.
         if !offered(last.get(&key)) {
             continue;
         }
         let changes = states.iter().find(|(k, _, _)| *k == key).map_or(&[][..], |e| &e.2);
         let (spans, _) = outages(changes, "down", frame.from, end);
-        list.push(json!({ "id": id, "name": name, "recorded": rec, "received": inc, "outages": spans.iter().map(|(a, b)| [a * 1000, b * 1000]).collect::<Vec<_>>() }));
+        let answer = frame.line(&rows_of(c, frame, &format!("{key}.answer"))?, |r| r.hist.as_ref()?.quantile(0.5));
+        list.push(json!({ "id": id, "name": name, "recorded": rec, "received": inc, "online": on, "offline": out, "answer": answer, "outages": spans.iter().map(|(a, b)| [a * 1000, b * 1000]).collect::<Vec<_>>() }));
         // A storage that was removed is no longer written while its siblings are.
         let mut found = vec![];
         for (sid, skey, label) in Statistics::series(c, &format!("st:{id}:"))? {
@@ -1129,7 +1144,7 @@ fn recorders(c: &Open, frame: &Frame, now: i64) -> rusqlite::Result<Value> {
             storages.push(json!({ "id": of, "name": label, "recorder": name, "pct": frame.line(&rows, |r| Some(r.v)) }));
         }
     }
-    Ok(json!({ "state": state, "recorders": list, "total": { "recorded": recorded, "received": received }, "storages": storages }))
+    Ok(json!({ "state": state, "recorders": list, "total": { "recorded": recorded, "received": received, "online": online, "offline": offline }, "storages": storages }))
 }
 
 /// The outages of a camera's dialog at most; the newest are kept.
@@ -1169,11 +1184,22 @@ fn cameras(c: &Open, frame: &Frame, chosen: Option<&str>, now: i64) -> rusqlite:
         let changes = Statistics::states_of(c, &key, frame.from, frame.to)?.into_iter().find(|(k, _, _)| *k == key).map(|e| e.2).unwrap_or_default();
         let end = frame.to.min(now);
         let (spans, cut) = outages(&changes, "off", frame.from, end);
+        // The bit rate of each stream that has something in this time, four at most (the colours of the page).
+        let mut streams = vec![];
+        for (sid, skey, label) in Statistics::series(c, &format!("{key}.s:"))? {
+            let bps = line(&frame.merge(Statistics::read_rows(c, sid, frame.res_for(&skey), frame.from, frame.to)?));
+            if streams.len() < 4 && bps.iter().any(Option::is_some) {
+                streams.push(json!({ "name": label, "bps": bps }));
+            }
+        }
         return Ok(json!({ "chosen": {
             "id": id, "name": label_of(c, &key)?,
             "bps": line(&rows_of(c, frame, &format!("{key}.bps"))?),
             "fps": line(&rows_of(c, frame, &format!("{key}.fps"))?),
             "asked": line(&rows_of(c, frame, &format!("{key}.asked"))?),
+            "used": line(&rows_of(c, frame, &format!("{key}.used"))?),
+            "span": line(&rows_of(c, frame, &format!("{key}.span"))?),
+            "streams": streams,
             "outages": spans.iter().map(|(a, b)| [a * 1000, b * 1000]).collect::<Vec<_>>(),
             "outagesCut": cut,
         } }));
@@ -1195,21 +1221,44 @@ fn cameras(c: &Open, frame: &Frame, chosen: Option<&str>, now: i64) -> rusqlite:
     // All together: the bit rates added up, the frames a second on average.
     let (mut bps, mut fps) = (vec![None; frame.count()], vec![None; frame.count()]);
     let mut with_fps = vec![0u32; frame.count()];
-    for (key, _, _) in states.iter().take(5000) {
+    // The used space added up; of the recording spans the shortest, with the camera that has it.
+    let mut used = vec![None; frame.count()];
+    let mut span: Vec<Option<f64>> = vec![None; frame.count()];
+    let mut span_of = vec![String::new(); frame.count()];
+    for (key, name, _) in states.iter().take(5000) {
         add_onto(&mut bps, &line(&curve(format!("{key}.bps"))?));
         let one = line(&curve(format!("{key}.fps"))?);
         add_onto(&mut fps, &one);
         with_fps.iter_mut().zip(&one).for_each(|(n, v)| *n += u32::from(v.is_some()));
+        add_onto(&mut used, &line(&curve(format!("{key}.used"))?));
+        for (i, v) in line(&curve(format!("{key}.span"))?).into_iter().enumerate() {
+            if v.is_some_and(|v| span[i].is_none_or(|least| v < least)) {
+                span[i] = v;
+                span_of[i].clone_from(name);
+            }
+        }
     }
     let fps: Vec<Option<f64>> = fps.iter().zip(with_fps).map(|(sum, n)| sum.map(|s| (s / f64::from(n.max(1)) * 100.0).round() / 100.0)).collect();
     let list: Vec<Value> = Statistics::with_states(c, "cam:")?.into_iter().filter(|(_, key, _)| offered(last.get(key))).map(|(_, key, name)| json!({ "id": key.trim_start_matches("cam:"), "name": name })).collect();
-    Ok(json!({ "offline": offline, "cameras": list, "total": { "bps": bps, "fps": fps } }))
+    let online = line(&rows_of(c, frame, "sys.online")?);
+    let unlicensed = line(&rows_of(c, frame, "sys.unlicensed")?);
+    Ok(json!({ "offline": offline, "cameras": list, "total": { "bps": bps, "fps": fps, "used": used, "span": span, "spanOf": span_of, "online": online, "unlicensed": unlicensed } }))
 }
 
 fn service(c: &Open, frame: &Frame) -> rusqlite::Result<Value> {
-    let live = rows_of(c, frame, "svc.live")?;
-    let memory = rows_of(c, frame, "svc.memory")?;
-    Ok(json!({ "viewing": { "live": frame.line(&live, |x| Some(x.hi)) }, "memory": frame.line(&memory, |x| Some(x.v)) }))
+    // Levels show the highest within a point, what flows the average, counts a number a minute.
+    let most = |key: &str| -> rusqlite::Result<Vec<Option<f64>>> { Ok(frame.line(&rows_of(c, frame, key)?, |x| Some(x.hi))) };
+    let average = |key: &str| -> rusqlite::Result<Vec<Option<f64>>> { Ok(frame.line(&rows_of(c, frame, key)?, |x| Some(x.v))) };
+    Ok(json!({
+        "viewing": { "live": most("svc.live")?, "archive": most("svc.archive")?, "exports": most("svc.exports")? },
+        "people": most("svc.people")?,
+        "sent": average("svc.sent")?,
+        "memory": average("svc.memory")?,
+        "cpu": average("svc.cpu")?,
+        "pages": frame.line(&rows_of(c, frame, "svc.route")?, |x| x.hist.as_ref()?.quantile(0.5)),
+        "warnings": counted_per_minute(frame, &rows_of(c, frame, "svc.warnings")?),
+        "errors": counted_per_minute(frame, &rows_of(c, frame, "svc.errors")?),
+    }))
 }
 
 // ---------- taking a sample
@@ -1225,7 +1274,17 @@ struct Taking {
     held: Option<u64>,
 }
 
-fn gather(app: &AppState, w: Window, k: &mut Taking) -> Sample {
+/// The used space and the recording span of one camera: what is not known writes nothing.
+fn camera_storage(s: &mut Sample, key: &str, name: &str, used: Option<u64>, span: Option<f64>) {
+    if let Some(bytes) = used {
+        s.gauge(format!("{key}.used"), name, false, bytes as f64);
+    }
+    if let Some(seconds) = span {
+        s.gauge(format!("{key}.span"), name, false, seconds);
+    }
+}
+
+fn gather(app: &AppState, w: Window, k: &mut Taking, spans: &Spans) -> Sample {
     let mut s = Sample::default();
     s.hist("ms.answer", "Milestone", true, w.milestone);
     s.gauge("ms.wait", "Longest wait for a slot", true, w.wait_most as f64);
@@ -1326,7 +1385,12 @@ fn gather(app: &AppState, w: Window, k: &mut Taking) -> Sample {
             if let Some(f) = row.fps_requested {
                 s.gauge(format!("{key}.asked"), row.name.clone(), false, f);
             }
+            // A span read a while ago counts only while the recording server says how the camera is.
+            let span = (!matches!(row.state, crate::sysstatus::CamState::Unknown | crate::sysstatus::CamState::Disabled)).then(|| spans.held(&row.id.to_lowercase(), Instant::now())).flatten();
+            camera_storage(&mut s, &key, &row.name, row.used_bytes, span);
         }
+        let on: HashSet<String> = status.recorders.iter().filter(|r| r.enabled).map(|r| r.id.to_lowercase()).collect();
+        spans.set_cameras(status.cameras.iter().filter(|(row, _)| row.state != crate::sysstatus::CamState::Disabled && on.contains(&row.recorder_id.to_lowercase()) && uuid::Uuid::parse_str(&row.id).is_ok()).map(|(row, _)| (row.id.to_lowercase(), row.recorder_id.to_lowercase())).collect());
         s.gauge("sys.online", "Cameras online", true, f64::from(online));
         s.gauge("sys.offline", "Cameras offline", true, f64::from(offline));
         s.gauge("sys.unlicensed", "Cameras not licensed", true, f64::from(unlicensed));
@@ -1351,8 +1415,123 @@ impl Drop for AtTheEnd {
     }
 }
 
-/// Takes a sample every 30 s while statistics are kept, for as long as the service runs.
+// ---------- how far back the recordings of each camera reach
+
+/// Each enabled camera is asked once in this time at most, the calls spread evenly over it.
+const SPAN_EVERY: Duration = Duration::from_secs(3600);
+/// Never more often than this, however many cameras there are: a round of more than 7200 takes longer than an hour.
+const SPAN_GAP: Duration = Duration::from_millis(500);
+const SPAN_WITHIN: Duration = Duration::from_secs(10);
+/// A span that was read is written with every sample until it is this old.
+const SPAN_HELD: Duration = Duration::from_secs(2 * 3600);
+const SPAN_CAMERAS_AT_MOST: usize = 5000;
+
+/// Whose turn it is and what was read. One call at a time for the whole service, so never two to a recording server.
+#[derive(Default)]
+struct Spans(Mutex<SpanState>);
+
+#[derive(Default)]
+struct SpanState {
+    /// Camera and its recording server, of the cameras that are on, as the last sample saw them.
+    cameras: Vec<(String, String)>,
+    tried: HashMap<String, Instant>,
+    /// Seconds the recordings of a camera reached back, and when that was read.
+    held: HashMap<String, (f64, Instant)>,
+    last: Option<Instant>,
+    /// Of the round: cameras that had their turn, those that failed, and what one of them said.
+    had: usize,
+    failed: usize,
+    said: String,
+}
+
+impl Spans {
+    fn lock(&self) -> std::sync::MutexGuard<'_, SpanState> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set_cameras(&self, mut cameras: Vec<(String, String)>) {
+        cameras.truncate(SPAN_CAMERAS_AT_MOST);
+        let mut s = self.lock();
+        let ids: HashSet<&str> = cameras.iter().map(|(c, _)| c.as_str()).collect();
+        s.held.retain(|id, _| ids.contains(id.as_str()));
+        // Statistics switched off and on again ask nothing sooner than the hour allows.
+        if !cameras.is_empty() {
+            s.tried.retain(|id, _| ids.contains(id.as_str()));
+        }
+        drop(ids);
+        s.cameras = cameras;
+    }
+
+    /// The camera and recording server whose turn it is now: one never asked first, then the one asked longest ago.
+    fn next(&self, now: Instant) -> Option<(String, String)> {
+        let mut s = self.lock();
+        let gap = (SPAN_EVERY / u32::try_from(s.cameras.len()).ok().filter(|n| *n > 0)?).max(SPAN_GAP);
+        if s.last.is_some_and(|at| now.saturating_duration_since(at) < gap) {
+            return None;
+        }
+        let due = s.cameras.iter().filter(|(c, _)| s.tried.get(c).is_none_or(|at| now.saturating_duration_since(*at) >= SPAN_EVERY)).min_by_key(|(c, _)| s.tried.get(c).copied()).cloned()?;
+        s.tried.insert(due.0.clone(), now);
+        s.last = Some(now);
+        Some(due)
+    }
+
+    /// What the turn of a camera brought: None when it was not asked (its recording server is left alone). One WARN
+    /// line a round at most, whatever failed.
+    fn answered(&self, camera: &str, got: Option<Result<Option<i64>, String>>, now_ms: i64, now: Instant) {
+        let mut s = self.lock();
+        s.had += 1;
+        match got {
+            Some(Ok(Some(begin))) => {
+                s.held.insert(camera.to_string(), (now_ms.saturating_sub(begin).max(0) as f64 / 1000.0, now));
+            }
+            Some(Ok(None)) => {
+                s.held.remove(camera);
+            }
+            Some(Err(said)) => {
+                s.held.remove(camera);
+                s.failed += 1;
+                s.said = said;
+            }
+            None => {}
+        }
+        if s.had >= s.cameras.len() {
+            if s.failed > 0 {
+                crate::log::trouble("statistics", "span", &format!("recording span not read cameras={} of={} {}", s.failed, s.had, crate::log::kv("said", &s.said)));
+            } else {
+                crate::log::recovered("statistics", "span", "recording span read");
+            }
+            (s.had, s.failed) = (0, 0);
+        }
+    }
+
+    fn held(&self, camera: &str, now: Instant) -> Option<f64> {
+        self.lock().held.get(camera).filter(|(_, at)| now.saturating_duration_since(*at) < SPAN_HELD).map(|(seconds, _)| *seconds)
+    }
+}
+
+/// Asks one camera after the other for its oldest recording, with the token of the service.
+async fn read_spans(app: &AppState, spans: &Spans) {
+    loop {
+        tokio::time::sleep(SPAN_GAP).await;
+        let Some((camera, recorder)) = spans.next(Instant::now()) else { continue };
+        let found = app.conn.recorders().await.ok().and_then(|all| all.iter().find(|r| r.enabled && !r.uri.is_empty() && r.id.eq_ignore_ascii_case(&recorder)).cloned());
+        let got = match found.filter(|r| app.recorders.reach(&r.id).wait().is_none()) {
+            Some(r) => Some(app.recorders.oldest_recording(&r, &camera, chrono::Utc::now().timestamp_millis(), SPAN_WITHIN).await),
+            None => None,
+        };
+        spans.answered(&camera, got, chrono::Utc::now().timestamp_millis(), Instant::now());
+    }
+}
+
+/// Takes a sample every 30 s while statistics are kept, and asks for the recording spans beside it, for as long as
+/// the service runs.
 pub async fn run(app: Arc<AppState>) {
+    let spans = Spans::default();
+    // Both in this one task: the stop of the service ends both.
+    tokio::join!(samples(&app, &spans), read_spans(&app, &spans));
+}
+
+async fn samples(app: &Arc<AppState>, spans: &Spans) {
     let mut k = Taking { failover: vec![], failover_read: None, cpu: None, sent: SENT.load(Relaxed), warnings: WARNINGS.load(Relaxed), errors: ERRORS.load(Relaxed), held: None };
     let mut pruned: Option<Instant> = None;
     // Dropped with this task when the service stops (the runtime ends): a stop loses nothing.
@@ -1369,6 +1548,7 @@ pub async fn run(app: Arc<AppState>) {
             }
             // What happened meanwhile is no figure of the first sample once they are kept again.
             (k.held, k.cpu) = (None, None);
+            spans.set_cameras(vec![]);
             (k.sent, k.warnings, k.errors) = (SENT.load(Relaxed), WARNINGS.load(Relaxed), ERRORS.load(Relaxed));
             continue;
         }
@@ -1383,7 +1563,7 @@ pub async fn run(app: Arc<AppState>) {
                 }
             }
         }
-        let sample = gather(&app, w, &mut k);
+        let sample = gather(app, w, &mut k, spans);
         let at = chrono::Utc::now().timestamp();
         let at = at - at.rem_euclid(EVERY);
         let prune = pruned.is_none_or(|p| p.elapsed() >= PRUNE_EVERY);
@@ -1681,6 +1861,83 @@ mod tests {
         assert_eq!((&all["total"]["bps"][0], &all["total"]["fps"][0], &all["offline"]["bad"][0]), (&json!(100.0), &json!(10.0), &json!(0)), "{all}");
         assert_eq!(ask(Some("b"))["chosen"], Value::Null);
         assert_eq!(ask(Some("a"))["chosen"]["bps"][0], json!(100.0));
+    }
+
+    #[test]
+    fn the_used_space_is_added_up_and_of_the_recording_spans_the_shortest_is_named() {
+        let s = temp("used-span");
+        let t0: i64 = 1_800_000_000; // a whole hour
+        let states = Some(vec![("cam:a".to_string(), "Gate".to_string(), "on".to_string()), ("cam:b".to_string(), "Yard".to_string(), "off".to_string()), ("cam:c".to_string(), "Old".to_string(), "dis".to_string())]);
+        let mut sample = Sample { points: vec![point("svc.people", true, 1.0), point("sys.online", true, 1.0), point("sys.unlicensed", true, 0.0), point("cam:a.s:x", false, 9.0)], states };
+        camera_storage(&mut sample, "cam:a", "Gate", Some(100), Some(7200.0));
+        camera_storage(&mut sample, "cam:b", "Yard", Some(50), Some(600.0));
+        camera_storage(&mut sample, "cam:c", "Old", Some(1000), Some(1.0));
+        s.write(t0, sample);
+        let ask = |camera: Option<&str>| s.answer(&Ask { part: Part::Cameras, from: t0, to: t0 + 3600, camera: camera.map(str::to_string) }, t0 + 3600).unwrap();
+        let all = ask(None);
+        assert_eq!((&all["total"]["used"][0], &all["total"]["span"][0], &all["total"]["spanOf"][0]), (&json!(150.0), &json!(600.0), &json!("Yard")), "{all}");
+        assert_eq!((&all["total"]["online"][0], &all["total"]["unlicensed"][0]), (&json!(1.0), &json!(0.0)));
+        let one = ask(Some("a"));
+        assert_eq!((&one["chosen"]["used"][0], &one["chosen"]["span"][0], &one["chosen"]["streams"][0]["bps"][0]), (&json!(100.0), &json!(7200.0), &json!(9.0)), "{one}");
+    }
+
+    #[test]
+    fn a_camera_whose_recording_server_says_nothing_writes_no_used_space_and_no_span() {
+        let mut s = Sample::default();
+        camera_storage(&mut s, "cam:a", "Gate", None, None);
+        assert!(s.points.is_empty());
+        camera_storage(&mut s, "cam:a", "Gate", Some(5), None);
+        assert_eq!(s.points.iter().map(|p| (p.key.as_str(), p.fine)).collect::<Vec<_>>(), [("cam:a.used", false)]);
+    }
+
+    #[test]
+    fn the_other_kept_figures_come_with_their_parts() {
+        let s = temp("figures");
+        let t0: i64 = 1_800_000_000; // a whole hour
+        let keys = [("ms.wait", 12.0), ("ms.held", 2.0), ("svc.people", 3.0), ("svc.archive", 2.0), ("svc.exports", 1.0), ("svc.sent", 500.0), ("svc.cpu", 7.0), ("svc.warnings", 1.0), ("svc.errors", 3.0), ("rs:a.online", 4.0), ("rs:a.offline", 1.0)];
+        let mut points: Vec<Point> = keys.iter().map(|(k, v)| point(k, true, *v)).collect();
+        for key in ["ms.answer", "svc.route", "rs:a.answer"] {
+            points.push(Point { key: key.into(), label: key.into(), fine: true, val: Val::Hist(hist(&[10, 10])) });
+        }
+        s.write(t0, Sample { points, states: Some(vec![("rs:a".to_string(), "One".to_string(), "ok".to_string())]) });
+        let ask = |part| s.answer(&Ask { part, from: t0, to: t0 + 3600, camera: None }, t0 + 3600).unwrap();
+        let m = ask(Part::Milestone);
+        assert_eq!((&m["wait"][0], &m["held"][0], &m["requests"]["total"][0]), (&json!(12.0), &json!(4.0), &json!(4.0)), "{m}");
+        let v = ask(Part::Service);
+        assert_eq!((&v["viewing"]["archive"][0], &v["viewing"]["exports"][0], &v["people"][0], &v["sent"][0]), (&json!(2.0), &json!(1.0), &json!(3.0), &json!(500.0)), "{v}");
+        assert_eq!((&v["cpu"][0], &v["warnings"][0], &v["errors"][0]), (&json!(7.0), &json!(2.0), &json!(6.0)));
+        assert!(v["pages"][0].is_number());
+        let r = ask(Part::Recorders);
+        assert_eq!((&r["recorders"][0]["online"][0], &r["recorders"][0]["offline"][0], &r["total"]["online"][0]), (&json!(4.0), &json!(1.0), &json!(4.0)), "{r}");
+        assert!(r["recorders"][0]["answer"][0].is_number());
+    }
+
+    #[test]
+    fn the_recording_spans_are_asked_one_at_a_time_spread_over_an_hour_and_each_camera_once_in_it() {
+        let spans = Spans::default();
+        let t0 = Instant::now();
+        assert_eq!(spans.next(t0), None, "no cameras yet");
+        let cameras = || vec![("a".to_string(), "r".to_string()), ("b".to_string(), "r".to_string())];
+        spans.set_cameras(cameras());
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert_eq!(spans.next(at(0)).unwrap().0, "a");
+        assert_eq!(spans.next(at(1799)), None, "two cameras: one every half hour");
+        assert_eq!(spans.next(at(1800)).unwrap().0, "b");
+        // Switched off and on again: nothing is asked sooner.
+        spans.set_cameras(vec![]);
+        spans.set_cameras(cameras());
+        assert_eq!(spans.next(at(3599)), None);
+        assert_eq!(spans.next(at(3600)).unwrap().0, "a");
+        spans.answered("a", Some(Ok(Some(1_000))), 61_000, at(3600));
+        assert_eq!(spans.held("a", at(3600)), Some(60.0));
+        assert_eq!(spans.held("a", at(3600) + SPAN_HELD), None);
+        spans.answered("a", Some(Err("no".into())), 61_000, at(3601));
+        assert_eq!(spans.held("a", at(3601)), None, "a camera that failed has none until its next turn");
+        let many: Vec<(String, String)> = (0..SPAN_CAMERAS_AT_MOST + 5).map(|i| (i.to_string(), "r".to_string())).collect();
+        spans.set_cameras(many);
+        assert_eq!(spans.lock().cameras.len(), SPAN_CAMERAS_AT_MOST);
+        assert!(spans.next(at(9000)).is_some());
+        assert_eq!(spans.next(at(9000) + Duration::from_millis(499)), None, "never more than two a second");
     }
 
     #[test]

@@ -215,7 +215,7 @@ More than this is refused, not cut:
 
 | | |
 | --- | --- |
-| Statistics | 1 GB at first (100 MB to 100 GB, System › OpenXClient › Statistics); the oldest days go first. Points of 30 seconds for 7 days, of 5 minutes for 30 days, then hourly; a range of at most 366 days |
+| Statistics | 1 GB at first (100 MB to 100 GB, System › OpenXClient › Statistics); the oldest days go first. Points of 30 seconds for 7 days, of 5 minutes for 30 days, then hourly; a range of at most 366 days; the recording span of at most 5000 cameras, each asked once an hour; four streams of a camera drawn |
 | Log files | 30 days and 500 MB together at first; a new file after 20 MB and with every day (Connection page) |
 | Detailed logging | Switches itself off after an hour |
 | Activity | Until it reaches 100 MB; then the oldest tenth goes |

@@ -894,6 +894,13 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   `SequencesGetAround` (previous and next recording), `PresetMoveTo`, `PTZMoveStart`,
   `PTZMoveStop`, `PTZMoveHome`, `PTZCenter`, `PTZGetAbsolutePosition`. Known but unused: `PresetGetList`, `JPEGGetAt*`,
   `PTZRectangle`, `PTZMoveAbsolute` / `Relative`, `PTZReserveSession`, `StartManualRecording`.
+- [M] 2026 R2, 2026-12-23: **the oldest recording** of a camera is the begin of the first sequence that
+  `SequencesGetAround` answers for a centre far in the past (400 days) with sequences after it: 25 to 50 ms a camera,
+  about 1 s for the first call to a recording server. A camera without recordings answers no sequence; cameras on a
+  full storage reached back only minutes, another 5.5 days. [U] whether recordings in archives are included (the test
+  system has none). [M] read through the product with a user's token. The statistics ask with the service's recorder
+  token [C]: timeline and sequences were read with it until 2026-12-17, and it has no time limits of playback; [U] the
+  same call for the oldest recording with that token.
 - Timeline and sequences need Playback **and** Read sequences (`READ_SEQUENCES`) of the camera for the
   signed-in user ([U] whether Milestone itself asks for it on `TimeLineInformationGet`). Limits per user
   and minute in 2.5.

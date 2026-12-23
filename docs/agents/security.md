@@ -85,6 +85,7 @@
 | Evidence locks: read, set, lift | the same token and service; the three rights of each camera asked first |
 | Recordings retrieved from a camera's own storage | the user's own login; Read and Retrieve remote recordings of the camera asked first (`Visible.retrieve`); the task record cleaned up with the service account |
 | The status of the mobile servers and who uses them (`status/mobile`, 6.10) | service account, signed in to each mobile server as `Basic` or, a Windows account, `ActiveDirectory`; administrators only |
+| The oldest recording of each camera, for the recording span of the statistics (administrators only) | service account and its recorder token |
 | States of inputs and outputs (`status/io`, a dashboard widget) | service account and its recorder token, kept 10 s for everybody; then filtered to the inputs and outputs the user's own login may read (`Me::sees`) |
 | Recorder token for live view | SOAP login of the service, as one connection serves every viewer of a camera; the user's right is checked first and again every 20 s |
 | Archive, playback in a live cell, timeline and sequences, export | the user's own recorder token (`Me::vms_token`, `recorders::OwnToken`), so the recording server refuses what the user may not play; our own check stays |

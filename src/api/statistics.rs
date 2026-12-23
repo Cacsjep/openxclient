@@ -16,9 +16,15 @@ pub(super) async fn read(State(app): State<App>, Extension(Who(who)): Extension<
     not_too_often(&who, "statistics", 120)?;
     let now = now();
     let ask = Ask::parse(&part, &q, now).map_err(bad)?;
+    let camera = ask.camera.clone().filter(|_| ask.part == crate::statistics::Part::Cameras);
     let stats = app.statistics.clone();
     let read = tokio::task::spawn_blocking(move || stats.answer(&ask, now)).await.map_err(|e| unread(&e))?;
-    Ok(Json(read.map_err(|said| fail(StatusCode::INTERNAL_SERVER_ERROR, said))?))
+    let mut out = read.map_err(|said| fail(StatusCode::INTERNAL_SERVER_ERROR, said))?;
+    // How long the camera's recording storage keeps recordings, as the system status knows it now.
+    if let Some(minutes) = camera.and_then(|id| app.sysstatus.retain_minutes(&id)).filter(|_| out["chosen"].is_object()) {
+        out["chosen"]["keptSeconds"] = json!(minutes.saturating_mul(60));
+    }
+    Ok(Json(out))
 }
 
 /// `GET /api/statistics/{part}/csv?from&to`: every series of the tab, a row per point.

@@ -19,23 +19,47 @@ data that is added, and one row for each of them.
 
 Press **+ Add data**, choose what to see, and then of which camera, recording server or storage: all of them
 together, or one, found with the search. The chooser shows 200 names at most, and not what is a row already. Each choice is a row; the **×** on
-its chip removes it. Several can be ticked at once (Shift ticks a stretch): each becomes a row of its own. At most 24 rows can be shown, and the page remembers them until you sign out. A new page shows
+its chip removes it, and **Remove all** beside **+ Add data** removes every row at once. Several can be ticked at once (Shift ticks a stretch): each becomes a row of its own. At most 24 rows can be shown, and the page remembers them until you sign out. A new page shows
 camera outages, the bit rate of all cameras and the usage of all storages.
+
+The menu has these groups: Cameras, Recording servers, Storages, Milestone, This service and Service health.
 
 | Data | All together | One of them |
 | --- | --- | --- |
 | **Outages** (cameras) | how many cameras were offline at a time | the times the camera was offline, in red |
 | **Bit rate** (cameras) | the bit rates added up | of the camera |
+| **Stream bit rates** (cameras) | | a line for each stream of the camera, four at most; their names are the tip of the value |
 | **Frames a second** (cameras) | the average of the cameras | of the camera, with the frame rate asked for as a dashed line |
+| **Used space** (cameras) | the space added up | what the recordings of the camera take in its recording storage |
+| **Recording span** (cameras) | the shortest of any camera that has recordings; the tip of the value names it | how far back the recordings of the camera reach, with what its storage keeps as a thin line |
+| **Cameras online**, **Cameras not licensed** | how many there were | |
 | **Connection** (recording servers) | how many were not connected at a time | the times it was not connected |
 | **Recorded**, **Received** (recording servers) | added up | of the recording server |
+| **Cameras online**, **Cameras offline** (recording servers) | added up | on the recording server |
+| **Status answer time** (recording servers) | the slowest of them | the median of its answers about its state and cameras |
 | **Usage** (storages) | the fullest storage | how full the storage was |
 | **Milestone answer time** | the median of the management server | |
-| **Milestone requests failed** | requests a minute that failed | |
-| **This service: live streams**, **memory** | what OpenXClient itself did | |
+| **Milestone requests**, **requests failed** | requests a minute | |
+| **Milestone request slot wait** | the longest wait of a request for one of the six places | |
+| **Milestone requests held back** | requests a minute not sent because Milestone did not answer | |
+| **People signed in**, **Live streams**, **Archive sessions**, **Exports writing** | what OpenXClient itself did | |
+| **Sent to browsers** | bytes a second over live, recording, PTZ and XVideo-Wall connections | |
+| **Processor**, **Memory**, **Page answer time**, **Log warnings**, **Log errors** | how OpenXClient itself was; warnings and errors a minute | |
 
 Cameras, hardware and recording servers that are switched off in Milestone are neither offered nor counted. A row
 of one of them is taken off the page.
+
+## Used space and recording span
+
+The used space is what the recording server says the recordings of a camera take in its recording storage; a
+camera whose recording server does not answer has none for that time.
+
+For the recording span the service asks each camera that is switched on for its oldest recording once an hour, one
+camera after the other, with the login of the service; with more than 7200 cameras a round takes longer. The first
+5000 cameras are asked. After a start the values of all cameras are there only after an hour, and the shortest span
+of all cameras counts those read so far. A camera without recordings has no span. The thin line of what the storage
+keeps is left out for a recording server that has an archive, as an archive keeps recordings longer. Recordings older
+than 400 days are not looked for.
 
 ## Choosing the time
 
@@ -67,6 +91,8 @@ pointer a row shows its latest value. Where a row counts cameras or recording se
 Every 30 seconds the service writes what it learned. Those points are kept for 7 days (a single camera every
 5 minutes), then as 5-minute averages for 30 days, then as hourly ones, each with its lowest and highest value.
 At most the last five minutes of the averages are lost when the service is ended hard; a stop or an update loses nothing.
+
+While statistics are kept, the service also asks each camera once an hour for its oldest recording (above).
 
 While statistics are kept, the service reads the state of the recording servers and cameras all the time, not only
 while somebody looks at them, and the list of failover servers every five minutes. These are the same reads the

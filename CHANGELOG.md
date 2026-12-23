@@ -14,7 +14,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Changed
 
-- **Statistics on one page**: The statistics are one page with an overview and details, and the time is chosen by zooming.
+- **Statistics on one page**: The statistics are one page where you choose the data, among them the used space and recording span of each camera, and the time is chosen by zooming.
 
 ### Fixed
 

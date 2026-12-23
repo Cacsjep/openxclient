@@ -19,6 +19,8 @@ const MOTION: &str = "f445ce14-0038-4302-994e-39d99e4c0733";
 const RECORDING_SEQUENCE: &str = "f9c62604-d0c5-4050-ae25-72de51639b14";
 /// The error number of everything a recording server refuses about PTZ; the sub number says what.
 const PTZ_ERROR: u32 = 40295;
+/// The oldest recording is the first sequence around a time this far back [M].
+const LONG_AGO_MS: i64 = 400 * 86_400_000;
 
 /// Why a call did not do what it was asked.
 #[derive(Debug, Clone, PartialEq)]
@@ -271,6 +273,28 @@ impl Recorders {
         Ok(read_sequences(&body))
     }
 
+    /// The begin of the oldest recording of a camera (ms), or None when it has none, with the token of the service:
+    /// for the statistics, which have no user. Nothing is logged: the caller says once a round what failed. Each call
+    /// gets `within`; a token that is refused is renewed once.
+    pub async fn oldest_recording(&self, r: &Recorder, camera: &str, now_ms: i64, within: std::time::Duration) -> Result<Option<i64>, String> {
+        let inner = around_xml(camera, now_ms - LONG_AGO_MS, 3, 3);
+        let mut token = self.token.get().await.map_err(|e| e.message)?;
+        let mut renewed = false;
+        loop {
+            let called = match self.post_to(r, PATH, NS, "SequencesGetAround", envelope("SequencesGetAround", &token, &inner), within).await.0 {
+                Ok((status, body)) => answered(&r.name, "SequencesGetAround", status, &body).map(|()| read_sequences(&body).first().map(|s| s.0)),
+                Err(said) => Err(Failed::Other(said)),
+            };
+            match called {
+                Err(Failed::Token(_)) if !renewed => {
+                    renewed = true;
+                    token = self.token.refused(&token).await.map_err(|e| e.message)?;
+                }
+                other => return other.map_err(|e| e.sentence().replace(&token, "<token>")),
+            }
+        }
+    }
+
     pub async fn ptz_start(&self, r: &Recorder, token: &str, camera: &str, m: Move) -> Result<(), Failed> {
         self.command(r, token, "PTZMoveStart", &format!("{}{}", device(camera), move_xml(m))).await.map(|_| ())
     }
@@ -351,6 +375,17 @@ mod tests {
         assert_eq!(all[1].0 - all[0].1, 7033);
         assert_eq!(read_sequences(&real(&format!("<SequencesGetAroundResponse xmlns=\"{NS}\"><SequencesGetAroundResult /></SequencesGetAroundResponse>"))), vec![]);
         assert!(around_xml(CAMERA, all[0].0, 2, 1).ends_with("<centerTime>2026-12-10T12:59:32.163Z</centerTime><maxCountBefore>2</maxCountBefore><maxCountAfter>1</maxCountAfter>"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_oldest_recording_is_asked_far_back_with_the_token_of_the_service() {
+        let b = crate::live::tests::bench(crate::live::Limits::default()).await;
+        let place = b.live.place(crate::live::tests::CAMERA).await.ok().unwrap();
+        let now = 1_796_911_343_000;
+        // The stand-in answers no sequence: a camera without recordings.
+        assert_eq!(b.recorders.oldest_recording(&place.recorder, CAMERA, now, std::time::Duration::from_secs(10)).await, Ok(None));
+        let asked = b.fake.get(|s| s.commands.clone());
+        assert!(asked.len() == 1 && asked[0].starts_with(&format!("SequencesGetAround {} -3 +3 by TOKEN#", iso(now - LONG_AGO_MS))), "{asked:?}");
     }
 
     #[test]

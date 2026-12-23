@@ -90,6 +90,8 @@ pub struct Camera {
     /// Empty when the hardware or its recording server is not in the lists.
     pub recorder_id: String,
     pub recorder_name: String,
+    /// The recording storage it is set to record to, in small letters; empty when the list does not say.
+    pub storage_id: String,
 }
 
 /// The id of what an item belongs to, when that is a `kind` ("hardware", "recordingServers").
@@ -129,6 +131,7 @@ pub fn join(recorders: &[Recorder], hardware: &[Value], cameras: &[Value]) -> Ve
                 hardware_enabled: hw.is_none_or(|h| switched_on(h)),
                 recorder_id: recorder.map(|r| r.id.clone()).unwrap_or_default(),
                 recorder_name: recorder.map(|r| r.name.clone()).unwrap_or_default(),
+                storage_id: c["recordingStorage"]["id"].as_str().unwrap_or("").to_lowercase(),
             }
         })
         .collect();
@@ -665,6 +668,15 @@ impl Inner {
         }
     }
 
+    fn retain_minutes(&self, camera_id: &str) -> Option<u64> {
+        let camera = self.by_id.get(&camera_id.to_lowercase()).and_then(|i| self.cameras.get(*i))?;
+        let live = self.rec.get(&camera.recorder_id.to_lowercase())?;
+        if live.storages_at.is_none() || live.storages.iter().any(|(_, archive)| *archive) {
+            return None;
+        }
+        live.config.get(&camera.storage_id)?.1
+    }
+
     /// The cameras `seen` may read; all of them without it (an administrator).
     fn rows(&self, seen: Option<&Visible>) -> Vec<DeviceRow> {
         self.cameras.iter().filter(|c| seen.is_none_or(|s| s.cameras.contains(&c.id.to_lowercase()))).map(|c| self.row(c)).collect()
@@ -802,6 +814,12 @@ impl SysStatus {
             (row, streams)
         }).collect();
         Some(Sampled { recorders, cameras })
+    }
+
+    /// How long the recording storage of a camera keeps recordings, in minutes. None when it is not known, and on a
+    /// recording server with an archive: that keeps them longer, and which archive belongs to which storage is not read.
+    pub fn retain_minutes(&self, camera_id: &str) -> Option<u64> {
+        self.inner.lock().unwrap().retain_minutes(camera_id)
     }
 
     /// What `GET /api/status/system` answers.
@@ -1272,7 +1290,7 @@ mod tests {
         let all = join(&recorders, hardware_list().as_array().unwrap(), camera_list().as_array().unwrap());
         assert_eq!(all.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Cellar", "Door", "gate", "Hall", "Odd", "Roof", "Yard"]);
         let by = |name: &str| all.iter().find(|c| c.name == name).unwrap().clone();
-        assert_eq!(by("Door"), Camera { id: C1.into(), name: "Door".into(), enabled: true, hardware_id: H1.into(), hardware_name: "Axis north".into(), address: "http://192.0.2.11/".into(), hardware_enabled: true, recorder_id: R1.into(), recorder_name: "Rec one".into() });
+        assert_eq!(by("Door"), Camera { id: C1.into(), name: "Door".into(), enabled: true, hardware_id: H1.into(), hardware_name: "Axis north".into(), address: "http://192.0.2.11/".into(), hardware_enabled: true, recorder_id: R1.into(), recorder_name: "Rec one".into(), storage_id: String::new() });
         assert!(!by("Hall").enabled && by("Hall").hardware_enabled);
         // Hardware that is switched off, found whatever case the id of its recording server is written in.
         let yard = by("Yard");
@@ -1297,6 +1315,18 @@ mod tests {
         let config = storage_config(json!([{ "id": S1.to_uppercase(), "name": "Local default", "diskPath": "C:\\MediaDatabase", "retainMinutes": 4320, "maxSize": 30720, "isDefault": true }, { "id": "x", "maxSize": "many" }, 5]).as_array().unwrap());
         assert_eq!(config.get(S1), Some(&(Some(30720), Some(4320))));
         assert_eq!(config.get("x"), Some(&(None, None)));
+    }
+
+    #[test]
+    fn the_retention_of_a_camera_is_that_of_its_storage_and_unknown_beside_an_archive() {
+        let camera = Camera { id: C1.into(), recorder_id: R1.into(), storage_id: S1.into(), ..Camera::default() };
+        let mut inner = Inner { cameras: vec![camera], by_id: HashMap::from([(C1.to_lowercase(), 0)]), ..Inner::default() };
+        let live = RecLive { storages_at: Some(Utc::now()), config: HashMap::from([(S1.to_string(), (Some(100), Some(4320)))]), ..RecLive::default() };
+        inner.rec.insert(R1.to_lowercase(), live);
+        assert_eq!(inner.retain_minutes(C1), Some(4320));
+        let storage = StorageStatus { id: S1.into(), name: "Archive".into(), path: String::new(), available: true, used: 0, free: 1 };
+        inner.rec.get_mut(&R1.to_lowercase()).unwrap().storages = vec![(storage, true)];
+        assert_eq!(inner.retain_minutes(C1), None);
     }
 
     fn says(change: impl FnOnce(&mut DeviceStatus)) -> DeviceStatus {

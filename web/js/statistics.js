@@ -43,22 +43,50 @@ const KINDS = {
   sto: { all: 'All storages', one: 'storage', many: 'Storages', id: /^[0-9a-f-]{1,64}:[0-9a-f-]{1,64}$/ },
 };
 
+const DAY_S = DAY / 1000;
+const amount = (v, word) => `${num(v, 1)} ${num(v, 1) === '1' ? word : `${word}s`}`;
+/** How far back recordings reach, of seconds. */
+const reach = (s) => (s < 3600 ? amount(Math.round(s / 60), 'minute') : s < 2 * DAY_S ? amount(s / 3600, 'hour') : amount(s / DAY_S, 'day'));
+const aMinute = (v) => `${num(v, v < 10 ? 1 : 0)} a minute`;
+const whole = (word, many) => (v) => plural(Math.round(v), word, many);
+const OURS = 'This service';
+
 /**
- * `group` of the menu, `kind` of thing (none: of the system), `tone` of its colour, `how` it is drawn ('state' counts or
- * stretches, 'line', 'area', 'bars'), `words(v, one)` what a value says.
+ * `group` of the menu, `kind` of thing (none: of the whole system, then `part` is its reading and `of` what its row says),
+ * `tone` of its colour, `how` it is drawn ('state' counts or stretches, 'line', 'area', 'bars'), `words(v, one)` what a
+ * value says (`peak(v)`: what the highest of the scale says, where that differs). `single`: of one thing only.
  */
 const MEASURES = {
   outages: { group: 'Cameras', name: 'Outages', kind: 'cam', tone: 'bad', how: 'state', words: (v, one) => (one ? (v ? 'offline' : 'online') : `${num(v)} offline`) },
   bps: { group: 'Cameras', name: 'Bit rate', kind: 'cam', tone: 'c1', how: 'line', words: bitrate },
+  streams: { group: 'Cameras', name: 'Stream bit rates', kind: 'cam', single: true, tone: 'c1', how: 'line', words: bitrate },
   fps: { group: 'Cameras', name: 'Frames a second', kind: 'cam', tone: 'c3', how: 'line', words: (v) => `${num(v, 1)} frames a second` },
+  used: { group: 'Cameras', name: 'Used space', kind: 'cam', tone: 'c4', how: 'area', words: bytes },
+  span: { group: 'Cameras', name: 'Recording span', kind: 'cam', tone: 'c2', how: 'area', peak: reach, words: (v, one) => (one ? reach(v) : `shortest ${reach(v)}`) },
+  online: { group: 'Cameras', name: 'Cameras online', part: 'cameras', of: 'All cameras', tone: 'c2', how: 'line', words: (v) => `${num(v)} online` },
+  unlicensed: { group: 'Cameras', name: 'Cameras not licensed', part: 'cameras', of: 'All cameras', tone: 'bad', how: 'bars', words: (v) => `${num(v)} not licensed` },
   conn: { group: 'Recording servers', name: 'Connection', kind: 'rec', tone: 'c2', how: 'state', words: (v, one) => (one ? (v ? 'not connected' : 'connected') : `${num(v)} not connected`) },
   recorded: { group: 'Recording servers', name: 'Recorded', kind: 'rec', tone: 'c1', how: 'line', words: bitrate },
   received: { group: 'Recording servers', name: 'Received', kind: 'rec', tone: 'c3', how: 'line', words: bitrate },
+  rsOnline: { group: 'Recording servers', name: 'Cameras online', kind: 'rec', tone: 'c2', how: 'line', words: (v) => `${num(v)} online` },
+  rsOffline: { group: 'Recording servers', name: 'Cameras offline', kind: 'rec', tone: 'bad', how: 'bars', words: (v) => `${num(v)} offline` },
+  rsAnswer: { group: 'Recording servers', name: 'Status answer time', kind: 'rec', tone: 'c4', how: 'line', words: (v, one) => (one ? ms(v) : `slowest ${ms(v)}`), peak: ms },
   usage: { group: 'Storages', name: 'Usage', kind: 'sto', tone: 'c4', how: 'area', most: 100, words: (v) => `${num(v)} %` },
-  answer: { group: 'System', name: 'Milestone answer time', tone: 'c3', how: 'line', words: ms },
-  failed: { group: 'System', name: 'Milestone requests failed', tone: 'bad', how: 'bars', words: (v) => `${num(v, v < 10 ? 1 : 0)} a minute` },
-  live: { group: 'System', name: 'This service: live streams', tone: 'c2', how: 'line', words: (v) => plural(Math.round(v), 'stream') },
-  memory: { group: 'System', name: 'This service: memory', tone: 'c4', how: 'line', words: (v) => `${num(v)} MB` },
+  answer: { group: 'Milestone', name: 'Milestone answer time', part: 'milestone', tone: 'c3', how: 'line', words: ms },
+  requests: { group: 'Milestone', name: 'Milestone requests', part: 'milestone', tone: 'c1', how: 'line', words: aMinute },
+  failed: { group: 'Milestone', name: 'Milestone requests failed', part: 'milestone', tone: 'bad', how: 'bars', words: aMinute },
+  wait: { group: 'Milestone', name: 'Milestone request slot wait', part: 'milestone', tone: 'c4', how: 'line', words: ms },
+  held: { group: 'Milestone', name: 'Milestone requests held back', part: 'milestone', tone: 'bad', how: 'bars', words: aMinute },
+  people: { group: OURS, name: 'People signed in', part: 'service', of: OURS, tone: 'c1', how: 'line', words: whole('person', 'people') },
+  live: { group: OURS, name: 'Live streams', part: 'service', of: OURS, tone: 'c2', how: 'line', words: whole('stream') },
+  archive: { group: OURS, name: 'Archive sessions', part: 'service', of: OURS, tone: 'c3', how: 'line', words: whole('session') },
+  exports: { group: OURS, name: 'Exports writing', part: 'service', of: OURS, tone: 'c4', how: 'line', words: whole('export') },
+  sent: { group: OURS, name: 'Sent to browsers', part: 'service', of: OURS, tone: 'c1', how: 'line', words: bitrate },
+  cpu: { group: 'Service health', name: 'Processor', part: 'service', of: OURS, tone: 'c3', how: 'area', words: (v) => `${num(v, 1)} %` },
+  memory: { group: 'Service health', name: 'Memory', part: 'service', of: OURS, tone: 'c4', how: 'line', words: (v) => `${num(v)} MB` },
+  pages: { group: 'Service health', name: 'Page answer time', part: 'service', of: OURS, tone: 'c2', how: 'line', words: ms },
+  warnings: { group: 'Service health', name: 'Log warnings', part: 'service', of: OURS, tone: 'c4', how: 'bars', words: aMinute },
+  errors: { group: 'Service health', name: 'Log errors', part: 'service', of: OURS, tone: 'bad', how: 'bars', words: aMinute },
 };
 
 const DEFAULTS = [{ what: 'outages', of: null }, { what: 'bps', of: null }, { what: 'usage', of: null }];
@@ -73,7 +101,7 @@ function savedSources() {
     const m = Object.hasOwn(MEASURES, x?.what) ? MEASURES[x.what] : null;
     if (!m) continue;
     const of = x.of ?? null;
-    if (of !== null && !(m.kind && typeof of === 'string' && KINDS[m.kind].id.test(of))) continue;
+    if (of === null ? m.single : !(m.kind && typeof of === 'string' && KINDS[m.kind].id.test(of))) continue;
     if (!out.some((y) => y.what === x.what && y.of === of)) out.push({ what: x.what, of });
   }
   return out.slice(0, SOURCES);
@@ -83,8 +111,7 @@ function savedSources() {
 const routeOf = ({ what, of }) => {
   const m = MEASURES[what];
   if (m.kind === 'cam') return of ? `cameras:${of}` : 'cameras';
-  if (m.kind) return 'recorders';
-  return what === 'live' || what === 'memory' ? 'service' : 'milestone';
+  return m.kind ? 'recorders' : m.part;
 };
 const pathOf = (route, from, to) => {
   const [part, camera] = route.split(':');
@@ -96,7 +123,8 @@ const fullest = (lines, n) => Array.from({ length: n }, (_, i) => lines.reduce((
 
 /**
  * What a reading holds for a source: the times `t` of its points (their beginnings) and their `step`, `values` (null
- * where nothing was written), `asked` (the frame rate asked of one camera) and `spans` (when one thing was not there).
+ * where nothing was written), `asked` (the frame rate asked of one camera), `spans` (when one thing was not there),
+ * `streams` (a line each, `values` then the highest of them) and `kept` (seconds the camera's storage keeps).
  */
 function series({ what, of }, d, since) {
   const t = d.t || [];
@@ -110,6 +138,25 @@ function series({ what, of }, d, since) {
     bps: () => (of ? d.chosen?.bps : d.total?.bps),
     fps: () => (of ? d.chosen?.fps : d.total?.fps),
     conn: () => d.state?.bad,
+    streams: () => fullest((d.chosen?.streams || []).map((x) => x.bps), t.length),
+    used: () => (of ? d.chosen?.used : d.total?.used),
+    span: () => (of ? d.chosen?.span : d.total?.span),
+    online: () => d.total?.online,
+    unlicensed: () => d.total?.unlicensed,
+    rsOnline: () => (of ? rec?.online : d.total?.online),
+    rsOffline: () => (of ? rec?.offline : d.total?.offline),
+    rsAnswer: () => (of ? rec?.answer : fullest((d.recorders || []).map((x) => x.answer), t.length)),
+    requests: () => d.requests?.total,
+    wait: () => d.wait,
+    held: () => d.held,
+    people: () => d.people,
+    archive: () => d.viewing?.archive,
+    exports: () => d.viewing?.exports,
+    sent: () => d.sent,
+    cpu: () => d.cpu,
+    pages: () => d.pages,
+    warnings: () => d.warnings,
+    errors: () => d.errors,
     recorded: () => (of ? rec?.recorded : d.total?.recorded),
     received: () => (of ? rec?.received : d.total?.received),
     usage: () => (of ? d.storages?.find((x) => x.id === of)?.pct : fullest((d.storages || []).map((x) => x.pct), t.length)),
@@ -118,7 +165,7 @@ function series({ what, of }, d, since) {
     live: () => d.viewing?.live,
     memory: () => d.memory,
   }[what]() || [];
-  return { t, step, values, asked: what === 'fps' && of ? d.chosen?.asked : null };
+  return { t, step, values, asked: what === 'fps' && of ? d.chosen?.asked : null, streams: what === 'streams' ? d.chosen?.streams : null, kept: what === 'span' && of ? d.chosen?.keptSeconds : null };
 }
 
 // ---------- the drawing
@@ -141,7 +188,7 @@ function laneSvg(source, got, from, to, W) {
   const m = MEASURES[source.what];
   const x = (v) => ((v - from) / (to - from)) * W;
   const all = got.values.filter(written);
-  const data = Math.max(0, ...all, ...(got.asked || []).filter(written));
+  const data = Math.max(0, ...all, ...(got.asked || []).filter(written), got.kept || 0);
   // A count begins at 1, a percentage is full at 100, a line keeps some room over its highest point.
   const most = m.most || (m.how === 'state' ? Math.max(1, data) : data > 0 ? data * 1.1 : 1);
   const y = (v) => BASE - (Math.min(v, most) / most) * (BASE - TOP);
@@ -179,10 +226,13 @@ function laneSvg(source, got, from, to, W) {
       if (m.how === 'area') g.append(s('path', { class: 'st-area', d: parts.join('') }));
       g.append(s('path', { class: cls, d }));
     };
-    path(got.values, 'st-line');
+    if (got.streams) got.streams.forEach((x, n) => path(x.bps, `st-line st-s${n}`));
+    else path(got.values, 'st-line');
     if (got.asked) path(got.asked, 'st-line st-asked');
+    // How long the camera's storage keeps recordings, as a thin line to compare the span with.
+    if (got.kept) g.append(s('line', { class: 'st-kept', x1: 0, x2: W, y1: y(got.kept).toFixed(1), y2: y(got.kept).toFixed(1) }));
   }
-  if (all.length && !(got.spans && source.of)) g.append(s('text', { x: W - 4, y: 11, 'text-anchor': 'end' }, m.words(m.most || data, false)));
+  if (all.length && !(got.spans && source.of)) g.append(s('text', { x: W - 4, y: 11, 'text-anchor': 'end' }, (m.peak || m.words)(m.most || data, false)));
   g.append(s('rect', { class: 'st-sel', y: 2, height: BASE - 2, visibility: 'hidden' }), s('line', { class: 'st-cross', y1: 0, y2: HIGH, visibility: 'hidden' }));
   return g;
 }
@@ -447,8 +497,8 @@ export function statisticsPage(main, { chrome }) {
 
   const nameOf = (source) => MEASURES[source.what].name;
   const ofWhat = (source) => {
-    const { kind } = MEASURES[source.what];
-    if (!kind) return '';
+    const { kind, of } = MEASURES[source.what];
+    if (!kind) return of || '';
     return source.of ? names.get(`${kind}:${source.of}`) || '…' : KINDS[kind].all;
   };
 
@@ -484,7 +534,7 @@ export function statisticsPage(main, { chrome }) {
       return (list || []).filter((x) => !added(what, x.id)).map((x) => ({ id: x.id, name: x.name }));
     };
     choosing = true;
-    const got = await pickDialog({ title: `${m.name}: of which ${kind.one}`, primary: 'Add', need: 'Choose at least one.', many: true, most: NAMES, items, top: () => (added(what, null) ? [] : [{ id: 'all', name: `${kind.all}, together in one row` }]), placeholder: `Search ${kind.many.toLowerCase()}…`, empty: `No ${kind.one} matches.`, label: kind.many });
+    const got = await pickDialog({ title: `${m.name}: of which ${kind.one}`, primary: 'Add', need: 'Choose at least one.', many: true, most: NAMES, items, top: () => (m.single || added(what, null) ? [] : [{ id: 'all', name: `${kind.all}, together in one row` }]), placeholder: `Search ${kind.many.toLowerCase()}…`, empty: `No ${kind.one} matches.`, label: kind.many });
     choosing = false;
     if (over || !got?.length) return;
     // Several can be ticked: each is a row of its own; "all together" is one row beside them.
@@ -503,15 +553,18 @@ export function statisticsPage(main, { chrome }) {
   }
 
   const adder = h('button', { type: 'button', class: 'st-add', 'aria-haspopup': 'menu', onclick: menu }, '+ Add data');
+  const clear = h('button', { type: 'button', class: 'st-clear', onclick: () => changed([]) }, 'Remove all');
   let chipsNow = ''; // the chips are painted anew only when they say something else, so that no press on one is lost
   function paintChips() {
     const says = JSON.stringify(sources.map((source) => [source.what, source.of, ofWhat(source)]));
     if (says === chipsNow && adder.isConnected) return;
     chipsNow = says;
+    const onClear = document.activeElement === clear;
     const held = chips.contains(document.activeElement) ? [...chips.querySelectorAll('button')].indexOf(document.activeElement) : -1;
     fill(chips, sources.map((source, i) => h('span', { class: `st-chip st-${MEASURES[source.what].tone}` }, h('i', {}), nameOf(source), h('small', {}, ofWhat(source)),
-      h('button', { type: 'button', 'aria-label': `Remove ${nameOf(source)} ${ofWhat(source)}`.trim(), onclick: () => changed(sources.filter((_, k) => k !== i)) }, icon('close')))), adder);
-    if (held >= 0) chips.querySelectorAll('button')[Math.min(held, sources.length)]?.focus({ preventScroll: true });
+      h('button', { type: 'button', 'aria-label': `Remove ${nameOf(source)} ${ofWhat(source)}`.trim(), onclick: () => changed(sources.filter((_, k) => k !== i)) }, icon('close')))), adder, sources.length > 1 ? clear : null);
+    if (onClear) (clear.isConnected ? clear : adder).focus({ preventScroll: true });
+    else if (held >= 0) chips.querySelectorAll('button')[Math.min(held, sources.length)]?.focus({ preventScroll: true });
   }
 
   /** The rows anew, in the order of the chips. */
@@ -520,7 +573,7 @@ export function statisticsPage(main, { chrome }) {
     badge.hidden = true;
     lanes = sources.map((source) => {
       const small = h('small', {}, ofWhat(source));
-      const value = h('div', { class: 'st-val' });
+      const value = h('div', { class: source.what === 'streams' ? 'st-val st-one' : 'st-val' });
       const draw = h('div', { class: 'st-draw', tabindex: '0', role: 'img' });
       const el = h('div', { class: `st-lane st-${MEASURES[source.what].tone}` }, h('div', { class: 'st-side' }, h('b', {}, nameOf(source)), small, value), draw);
       return { source, el, small, value, draw, got: null };
@@ -573,13 +626,17 @@ export function statisticsPage(main, { chrome }) {
       if (lane.got) i = cross === null ? lane.got.values.findLastIndex(written) : pointAt(lane, cross);
       const v = i < 0 ? null : lane.got.values[i];
       const asked = lane.got?.asked?.[i];
-      lane.value.textContent = !lane.got ? '' : v === null ? 'nothing written' : `${m.words(v, !!lane.source.of)}${written(asked) ? `, ${num(asked, 1)} asked for` : ''}`;
+      // Of several streams each value, their names in the tip.
+      const each = (lane.got?.streams || []).filter((x) => written(x.bps[i]));
+      const said = v === null ? 'nothing written' : each.length ? each.map((x) => m.words(x.bps[i])).join(' · ')
+        : `${m.words(v, !!lane.source.of)}${written(asked) ? `, ${num(asked, 1)} asked for` : ''}${lane.got?.kept ? ` of ${reach(lane.got.kept)}` : ''}`;
+      lane.value.textContent = !lane.got ? '' : said;
       lane.value.classList.toggle('st-wrong', m.how === 'state' && !!v);
       // Which cameras and servers, where the row counts them: the tip of the count, not a line under it (the rows keep
       // their height while the pointer moves; owner, 2026-12-23).
       const d = data[routeOf(lane.source)];
-      const list = lane.source.what === 'outages' ? d?.offline?.badNames : lane.source.what === 'conn' ? d?.state?.badNames : null;
-      const who = (!lane.source.of && list?.[i]) || '';
+      const list = lane.source.what === 'outages' ? d?.offline?.badNames : lane.source.what === 'conn' ? d?.state?.badNames : lane.source.what === 'span' ? d?.total?.spanOf : null;
+      const who = each.length ? each.map((x) => `${x.name}: ${m.words(x.bps[i])}`).join(', ') : (!lane.source.of && list?.[i]) || '';
       if (who) lane.value.dataset.tip = who; else delete lane.value.dataset.tip;
     }
     badge.hidden = cross === null || !at;
