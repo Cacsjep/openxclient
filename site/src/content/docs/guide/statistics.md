@@ -18,8 +18,8 @@ data that is added, and one row for each of them.
 ## Choosing what you see
 
 Press **+ Add data**, choose what to see, and then of which camera, recording server or storage: all of them
-together, or one, found with the search. The chooser shows 200 names at most. Each choice is a row; the **×** on
-its chip removes it. At most 12 rows can be shown, and the page remembers them until you sign out. A new page shows
+together, or one, found with the search. The chooser shows 200 names at most, and not what is a row already. Each choice is a row; the **×** on
+its chip removes it. Several can be ticked at once (Shift ticks a stretch): each becomes a row of its own. At most 24 rows can be shown, and the page remembers them until you sign out. A new page shows
 camera outages, the bit rate of all cameras and the usage of all storages.
 
 | Data | All together | One of them |

@@ -27,7 +27,7 @@ const STRIP_AGAIN = 300_000;
 /** Names a chooser shows at most. */
 const NAMES = 200;
 /** Rows at most. */
-const SOURCES = 12;
+const SOURCES = 24;
 const KEPT = 'oxc.stats.sources';
 onReset(() => keep(KEPT, null));
 
@@ -462,10 +462,15 @@ export function statisticsPage(main, { chrome }) {
     read();
   }
 
-  function add(what, of) {
-    if (sources.some((x) => x.what === what && x.of === of)) return;
-    if (sources.length >= SOURCES) { toast(`At most ${SOURCES} rows can be shown. Remove one first.`); return; }
-    changed([...sources, { what, of }]);
+  // What is a row already is not offered again (owner, 2026-12-23): not in the menu, not in the chooser.
+  const added = (what, of) => sources.some((x) => x.what === what && x.of === of);
+
+  /** Adds a row for each of `ofs` (null: all of the kind), as many as there is room for. */
+  function add(what, ofs) {
+    const fresh = ofs.filter((of) => !added(what, of));
+    const room = Math.max(0, SOURCES - sources.length);
+    if (fresh.length > room) toast(room ? `At most ${SOURCES} rows can be shown: ${room} of ${fresh.length} were added.` : `At most ${SOURCES} rows can be shown. Remove one first.`);
+    if (fresh.length && room) changed([...sources, ...fresh.slice(0, room).map((of) => ({ what, of }))]);
   }
 
   /** Of what: all of the kind or one of it, out of what statistics were written for and is not switched off. */
@@ -476,15 +481,15 @@ export function statisticsPage(main, { chrome }) {
     const items = async () => {
       const d = await get(pathOf(m.kind === 'cam' ? 'cameras' : 'recorders', a, b));
       const list = m.kind === 'cam' ? d.cameras : m.kind === 'rec' ? d.recorders : d.storages?.map((x) => ({ id: x.id, name: `${x.recorder} · ${x.name}` }));
-      return (list || []).map((x) => ({ id: x.id, name: x.name }));
+      return (list || []).filter((x) => !added(what, x.id)).map((x) => ({ id: x.id, name: x.name }));
     };
     choosing = true;
-    const got = await pickDialog({ title: `${m.name}: of which ${kind.one}`, primary: 'Add', need: 'Choose one.', many: false, most: NAMES, items, top: () => [{ id: 'all', name: kind.all }], placeholder: `Search ${kind.many.toLowerCase()}…`, empty: `No ${kind.one} matches.`, label: kind.many });
+    const got = await pickDialog({ title: `${m.name}: of which ${kind.one}`, primary: 'Add', need: 'Choose at least one.', many: true, most: NAMES, items, top: () => (added(what, null) ? [] : [{ id: 'all', name: `${kind.all}, together in one row` }]), placeholder: `Search ${kind.many.toLowerCase()}…`, empty: `No ${kind.one} matches.`, label: kind.many });
     choosing = false;
-    const one = got?.[0];
-    if (over || !one) return;
-    if (one.id !== 'all' && one.name) names.set(`${m.kind}:${one.id}`, one.name);
-    add(what, one.id === 'all' ? null : one.id);
+    if (over || !got?.length) return;
+    // Several can be ticked: each is a row of its own; "all together" is one row beside them.
+    for (const one of got) if (one.id !== 'all' && one.name) names.set(`${m.kind}:${one.id}`, one.name);
+    add(what, got.map((one) => (one.id === 'all' ? null : one.id)));
   }
 
   function menu(e) {
@@ -492,8 +497,9 @@ export function statisticsPage(main, { chrome }) {
     const groups = [...new Set(Object.values(MEASURES).map((m) => m.group))];
     menuAt(r.left, r.bottom + 4, groups.map((group) => ({
       label: group,
-      items: Object.entries(MEASURES).filter(([, m]) => m.group === group).map(([what, m]) => ({ label: m.name, run: () => (m.kind ? choose(what) : add(what, null)) })),
-    })), 'Add data');
+      // A measure of the system has one row only; one of cameras, servers or storages still has others to choose.
+      items: Object.entries(MEASURES).filter(([what, m]) => m.group === group && (m.kind || !added(what, null))).map(([what, m]) => ({ label: m.name, run: () => (m.kind ? choose(what) : add(what, [null])) })),
+    })).filter((g) => g.items.length), 'Add data');
   }
 
   const adder = h('button', { type: 'button', class: 'st-add', 'aria-haspopup': 'menu', onclick: menu }, '+ Add data');
@@ -504,7 +510,7 @@ export function statisticsPage(main, { chrome }) {
     chipsNow = says;
     const held = chips.contains(document.activeElement) ? [...chips.querySelectorAll('button')].indexOf(document.activeElement) : -1;
     fill(chips, sources.map((source, i) => h('span', { class: `st-chip st-${MEASURES[source.what].tone}` }, h('i', {}), nameOf(source), h('small', {}, ofWhat(source)),
-      h('button', { type: 'button', 'aria-label': `Remove ${nameOf(source)} ${ofWhat(source)}`.trim(), onclick: () => changed(sources.filter((_, k) => k !== i)) }, '×'))), adder);
+      h('button', { type: 'button', 'aria-label': `Remove ${nameOf(source)} ${ofWhat(source)}`.trim(), onclick: () => changed(sources.filter((_, k) => k !== i)) }, icon('close')))), adder);
     if (held >= 0) chips.querySelectorAll('button')[Math.min(held, sources.length)]?.focus({ preventScroll: true });
   }
 
