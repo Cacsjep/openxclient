@@ -452,7 +452,10 @@ Administrators; the camera list is filtered to what the caller may read.
   answered as added, took its stream settings, and the recording server reported no status for its camera for
   minutes; removed and added at a port no hardware of that host used, its camera had a picture after 3 s with the
   same settings. The port of a Universal hardware's own address carries nothing for RTSP (the RTSP port is a setting
-  of the stream), so the page takes the first port from 80 on that no hardware at that host uses. Another matter:
+  of the stream), so the page takes the first port from 80 on that no hardware at that host uses. An ONVIF device's port is the
+  device's own, so the page stops an ONVIF add when a hardware of that recording server is at the same host and
+  port, and names it; nothing is sent. Hardware the user cannot see, and a host written once as a name and once as
+  an address, are not found by either. Another matter:
   a device whose MAC address a hardware of the recording server has is refused at once (`VMO60276`, "The hardware is
   already defined on the recording server."), seen with the ONVIF driver against a hardware of the vendor's driver.
 - [M] the same day, a camera with firmware of 2026: the ONVIF driver made 1 camera, 1 speaker, 1 metadata device,
