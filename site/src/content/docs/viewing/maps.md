@@ -24,6 +24,9 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
   camera's recordings, **Open as live tab** to its snapshots and PTZ.
 - **Base map.** A geographic map can have several base maps, such as streets and satellite. The folded map on the left
   switches between them; your browser keeps the choice.
+- **Globe.** The button with the globe below it shows a geographic map as a globe, and flat again. Far out you turn
+  the globe by dragging; what lies on its far side is not shown. Zoomed in, the map is flat as before. Your browser
+  keeps the choice.
 - **Numbers** on a geographic map stand for items that lie close together. A press zooms in on them. A name without room shows
   when the pointer rests on its item.
 - **Areas** are coloured shapes. A press lists the cameras inside with their state; **Open as live grid** shows them in a

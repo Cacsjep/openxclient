@@ -7,6 +7,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Added
+
+- **Globe**: A geographic map can be shown as a globe in the Viewing mode.
+
 ## [1.2.1] - 2026-12-23
 
 ### Added

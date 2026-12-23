@@ -57,6 +57,8 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
   const notice = h('div', { class: 'mp-panel mp-notice', role: 'status', hidden: true });
   let map = null;
   let dead = false;
+  let round = false; // drawn as a globe: only where nothing is edited, the editor reckons with a flat map
+  const project = () => { try { map?.setProjection({ type: round ? 'globe' : 'mercator' }); } catch { /* a style that is not there yet: `style.load` sets it */ } };
   let usedId = null; // what the style of the map was made from: the entry, or the theme where there is none (the flat colour follows it)
   let base = null;
   let frame = 0;
@@ -151,6 +153,7 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
     map.touchZoomRotate.disableRotation();
     map.keyboard.disableRotation();
     map.on('move', tell);
+    map.on('style.load', () => { project(); tell(); }); // another style starts flat again
     map.on('dragend', () => { panned = performance.now(); });
     map.on('resize', tell);
     // A tile that is not there is a hole in the map, not a reason to stop; several requests that fail are said once.
@@ -224,7 +227,16 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
     /** Whether a search address is set, for the places of the search box. */
     canSearch: () => !!base?.search,
     /** Pixels of a place, from the top left of the map. */
-    project(x, y) { const p = map.project(lonLat(x, y)); return [p.x, p.y]; },
+    /** The map as a globe or flat. */
+    globe(on) { round = !!on; project(); tell(); },
+    isGlobe: () => round,
+    /** Pixels of a place; on a globe a place on the far side is nowhere in sight. */
+    project(x, y) {
+      const at = lonLat(x, y);
+      if (round && map.transform?.isLocationOccluded?.({ lng: at[0], lat: at[1] })) return [-1e6, -1e6];
+      const p = map.project(at);
+      return [p.x, p.y];
+    },
     /** The place of a pixel: [longitude, latitude]. */
     unproject(px, py) { const p = map.unproject([px, py]); return [wrapLongitude(p.lng), Math.max(-LATITUDE_AT_MOST, Math.min(LATITUDE_AT_MOST, p.lat))]; },
     zoom: () => (map ? map.getZoom() : 0),

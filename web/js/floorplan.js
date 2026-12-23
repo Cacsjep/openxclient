@@ -6,7 +6,7 @@
 // into a bubble with their number). Both as api\maps.rs keeps them. Areas (mapareas.js, the arithmetic in mapmath.js) are drawn translucent under the
 // cameras; in the editor they are drawn by clicking corners or dragging and changed with handles, a click in the Viewing mode on one lists the cameras inside. Names reach the page as text through `h()` only. `stop()` ends the
 // observers, the timers and the pointer listeners.
-import { h, fill, icon, toast, byNameOf } from './util.js';
+import { h, fill, icon, toast, byNameOf, keep, kept } from './util.js';
 import { confirmDialog, formDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
 import { mi, camGlyph, cameraKind, linkIcon, CAMERA_KINDS, LINK_ICONS, STATE_WORDS } from './mapicons.js';
@@ -1422,6 +1422,8 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const { items: all, now } = surface.baseMaps();
     menuAt(b.right + 8, b.top, all.map((t) => ({ label: t.name, icon: t.id === now ? 'check' : '', run: () => surface.chooseBase(t.id) })), 'Base map');
   }, { 'aria-haspopup': 'menu', hidden: true }) : null;
+  // The map as a globe, kept in this browser; never in the editor, which reckons with a flat map.
+  const globeBtn = geo && !editing ? tool('globe', 'Globe', () => { const on = !surface.isGlobe(); surface.globe(on); keep('oxc.map.globe', on ? '1' : null); globeBtn.setAttribute('aria-pressed', String(on)); }, { 'aria-pressed': 'false' }) : null;
   // The layers of a drawing: the administrator sets which show, each user may show others in this browser.
   const shownLayers = () => { const set = new Map(items.layers || []); return plan.layers.map(([name, on], i) => own.get(i) ?? set.get(name) ?? on); };
   function layersChanged() { texts = null; drawing.layers(shownLayers()); layers?.sync(); }
@@ -1497,7 +1499,8 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
         { label: 'Polygon', run: () => setTool('polygon') }, { label: 'Rectangle', run: () => setTool('rect') }, { label: 'Circle', run: () => setTool('circle') }] }], 'Add');
     }, { 'aria-haspopup': 'menu' });
     fill(toolsEl, selectBtn, plusBtn, h('hr'), fit, viewBtn, scaleBtn, layersBtn, baseBtn, spotsBtn, backBtn);
-  } else fill(toolsEl, fit, layersBtn, baseBtn, spotsBtn, backBtn);
+  } else fill(toolsEl, fit, layersBtn, baseBtn, globeBtn, spotsBtn, backBtn);
+  if (globeBtn && kept('oxc.map.globe')) surface.ready.then((ok) => { if (ok) { surface.globe(true); globeBtn.setAttribute('aria-pressed', 'true'); } });
   // The wheel zooms a plan towards the pointer and a drag of the empty ground moves it, as on a map, which does both itself.
   if (!geo) {
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (e.deltaY) setZoom(zoom * Math.exp(-clamp(e.deltaY * (e.deltaMode ? 33 : 1), -100, 100) * 0.0015), e); }, { passive: false });
