@@ -750,7 +750,9 @@
   .wiz-method-icon svg { width: 30px; height: 30px; } .wiz-method[aria-pressed="true"] .wiz-method-icon { color: var(--accent); }
   .wiz-method-title { font-size: 13px; font-weight: 600; } .wiz-method-text { color: var(--sec); line-height: 1.45; }
   :is(.wiz-panel, .wiz-part) > .wiz-narrow { align-self: flex-start; width: auto; } .wiz-looking { align-items: flex-start; gap: 14px; }
-  @media (max-width: 700px) { .wiz-methods { grid-template-columns: 1fr; } .wiz-method { min-height: 0; } }
+  .wiz-methods.two { grid-template-columns: 1fr 1fr; } .wiz-ways .wiz-method { min-height: 140px; padding: 16px 18px; } .wiz-method:disabled { opacity: 0.55; cursor: default; }
+  .wiz-ways .cap { margin-bottom: -6px; }
+  @media (max-width: 700px) { .wiz-methods, .wiz-methods.two { grid-template-columns: 1fr; } .wiz-method, .wiz-ways .wiz-method { min-height: 0; } }
   .wiz-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .wiz-three { display: grid; grid-template-columns: 1fr 1fr 140px; gap: 10px; } .wiz-two > *, .wiz-three > * { width: auto; }
   .wiz-part > ak-field, .wiz-part > ak-select { width: auto; }
   .as-key { display: flex; align-items: flex-end; gap: 10px; } .as-key > ak-field { flex: 1; width: auto; }
@@ -763,6 +765,14 @@
   .wiz-row.head { min-height: 22px; background: none; color: var(--sec); font-size: 12px; }
   .wiz-row.add { grid-template-columns: minmax(120px, 1fr) minmax(0, 1.2fr) minmax(0, 2.4fr); }
   .wiz-addr { font-weight: 600; overflow-wrap: anywhere; } .wiz-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; } .wiz-mac { font-size: 12px; color: var(--sec); }
+  /* Add hardware with a check first: the parts of a stream address, the lines of a report or of a run, the devices with their groups. */
+  .chk-split { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -8px; font-size: 12px; } .chk-split:empty { display: none; }
+  .chk-split > span { padding: 2px 8px; border-radius: 6px; background: var(--group); overflow-wrap: anywhere; } .chk-split i { font-style: normal; color: var(--sec); }
+  .chk-list > .row { flex-shrink: 0; align-items: flex-start; gap: 10px; }
+  .chk-list .chk-name { flex: none; width: 140px; align-items: flex-start; white-space: normal; font-size: 13px; }
+  .chk-mark { flex: none; width: 90px; display: flex; }
+  .chk-profile { flex: none; min-width: 26px; text-align: center; }
+  .chk-streams th { width: auto; }
   .wiz-dev { display: flex; align-items: flex-end; gap: 10px; } .wiz-dev > .grow { flex: 1; min-width: 0; width: auto; }
   /* enable and name: one row per hardware and per device, the tick boxes in one column */
   .wiz-names { display: flex; flex-direction: column; gap: 10px; } .wiz-names > * { margin: 0; }
@@ -775,6 +785,7 @@
   .wiz-tick { display: grid; place-items: center; } .wiz-tick > ak-check { display: grid; place-items: center; }
   .wiz-kind { display: flex; align-items: center; gap: 8px; min-width: 0; } .wiz-kind .sub { display: block; font-size: 12px; font-weight: 400; color: var(--sec); overflow-wrap: anywhere; }
   .wiz-nrow ak-field { display: block; width: 100%; }
+  .wiz-nrow.grp { grid-template-columns: 56px 130px minmax(0, 1.2fr) minmax(0, 1fr); } .chk-group { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* something is at work: the button that started it turns, and a line says how far it is */
   .pill.busy::after, .form-busy::before { content: ''; flex: none; display: inline-block; width: 12px; height: 12px; box-sizing: border-box; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: ak-turn 0.8s linear infinite; }
   .pill.busy::after { margin-left: 8px; vertical-align: -1px; }

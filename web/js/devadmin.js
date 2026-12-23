@@ -13,6 +13,7 @@ import { S, CAM_TONE, can, reloadAll, refreshStatus, onReset } from './state.js'
 import { EVERY, poll, cameraWall, cameraById, camerasIn, hardwareIn, trouble, hardwareById, lastStatus, rereadTree, treeShows, starting, startingHardware, notStarting, camerasLeftOut } from './status.js';
 import { unsavedOn, forgetChanges, changeHardwarePassword, NAME_AT_MOST } from './device.js';
 import { manyKey } from './many.js';
+import { CHECKS, checkDriver, addWithCheck } from './addcheck.js';
 
 const stop = (sentence) => { throw new Error(sentence); };
 /** Milestone's manual advises fewer devices than this in one group. */
@@ -84,7 +85,7 @@ export function findGroup(kind, id) {
 }
 const groupKey = (kind, g) => `dg:${kind}:${g.id}`;
 /** Every group of a kind in one list, each with its way from the top: [{ group, path }]. */
-function flat(kind) {
+export function groupList(kind) {
   const out = [];
   const walk = (list, path) => { for (const g of list) { out.push({ group: g, path: [...path, g.name].join(' › ') }); walk(g.groups, [...path, g.name]); } };
   walk(deviceGroups(kind) || [], []);
@@ -94,14 +95,14 @@ function flat(kind) {
 // ---------- what can be done with a group
 
 /** The longest name of a device group Milestone takes (measured on 2026 R2). */
-const GROUP_NAME_AT_MOST = 200;
+export const GROUP_NAME_AT_MOST = 200;
 /**
  * Milestone lets two groups in one place have the same name. Before one is created or renamed the
  * groups are read again, and for a name that is there already (whatever the case) somebody is
  * asked. `parentId` is the group they are in, nothing for the top; `but` is the group itself when
  * it is renamed. Answers whether to go on.
  */
-async function sameNameOk(kind, parentId, name, but = '', verb = 'Create') {
+export async function sameNameOk(kind, parentId, name, but = '', verb = 'Create') {
   await loadGroups(kind);
   const beside = parentId ? findGroup(kind, parentId)?.group.groups || [] : deviceGroups(kind) || [];
   if (!beside.some((g) => g.id !== but && (g.name || '').trim().toLowerCase() === name.toLowerCase())) return true;
@@ -736,7 +737,7 @@ export function deviceGroupPage(main, { chrome, param }) {
 const openKey = () => document.querySelector('.tn.cur')?.dataset.key || '';
 
 /** Reads the tree until it shows what was changed (`shows()`), and the device groups that were opened. */
-async function hardwareChanged(shows = () => true) {
+export async function hardwareChanged(shows = () => true) {
   await treeShows(shows);
   await reloadGroups();
 }
@@ -828,7 +829,7 @@ export async function devicesChanged(ids) {
 }
 
 /** A device as the groups of its kind had it when they were last read, or nothing: one that is in no group is not known here. */
-export const deviceInGroups = (kind, id) => flat(kind).flatMap((x) => x.group.devices).find((d) => d.id === id) || null;
+export const deviceInGroups = (kind, id) => groupList(kind).flatMap((x) => x.group.devices).find((d) => d.id === id) || null;
 
 /** The name of a hardware or a device as the tree has it now: what a menu was opened on may be an older reading. */
 const nameNow = (item) => (item.devKind ? deviceInGroups(item.devKind, item.id) : cameraById(item.id) || hardwareById(item.id))?.name || item.name || '';
@@ -1004,7 +1005,7 @@ export async function hardwareMenu(id, button) {
 /** A list of the groups of a kind to choose one from. `inIt(group)` says which cannot be chosen. Resolves to the group, or nothing. */
 async function chooseGroup(kind, title, inIt = () => false) {
   await loadGroups(kind);
-  const all = flat(kind);
+  const all = groupList(kind);
   if (!all.length) { toast(`There is no ${kindOf(kind).one} group yet. Create one under Devices, ${kindOf(kind).title}.`, { kind: 'warn' }); return null; }
   const r = await pickDialog({ title, many: false, primary: 'Add to group', need: 'Choose a group.', placeholder: 'Search groups…', empty: 'No group matches.', label: 'Device groups',
     items: all.map((x) => ({ id: x.group.id, name: x.path, icon: 'folder', locked: inIt(x.group), sub: [count(kind, x.group.devices.length), inIt(x.group) ? 'already in it' : null].filter(Boolean).join(' · ') })) });
@@ -1244,12 +1245,14 @@ export const plainAddress = (address) => address.replace(/^http:\/\/([^/]+?)(?::
 
 const searching = new Map(); // recording server -> the Express search that runs there, also after its dialog left it
 let opening = false; // the drivers are being read for the steps: a second press opens no second dialog
-export async function addHardware(recorderId) {
-  if (opening || document.querySelector('ak-dialog.wiz')) return;
+export async function addHardware(recorderId, chosen = 'express') {
+  // A dialog that was left fades out for a moment: it is in nobody's way.
+  const open = () => document.querySelector('ak-dialog.wiz:not([data-left])');
+  if (opening || open()) return;
   opening = true;
   let drivers;
   try { drivers = (await get(`recorders/${encodeURIComponent(recorderId)}/drivers`)).drivers || []; } catch (e) { toast(e.message, { kind: 'bad' }); return; } finally { opening = false; }
-  if (document.querySelector('ak-dialog.wiz')) return;
+  if (open()) return;
   const recorder = lastStatus()?.recorders?.find((r) => r.id === recorderId)?.name || 'the recording server';
   const driverName = (id) => drivers.find((d) => d.id === id)?.name || 'a driver';
   const families = new Map(); // family -> its drivers
@@ -1268,15 +1271,22 @@ export async function addHardware(recorderId) {
     ['range', 'Address range', 'chip', 'Every address of a range is scanned with the drivers you choose.'],
     ['manual', 'Manual', 'edit', 'You type the addresses or host names and choose the drivers to try.'],
   ];
-  let method = 'express';
+  const checked = () => method === 'rtsp' || method === 'onvif'; // the ways in with a check have a dialog of their own
+  let method = CHECKS[chosen] && checkDriver(drivers, chosen) ? chosen : 'express';
   const express = () => method === 'express';
-  const how = h('div', { class: 'wiz-methods', role: 'group', 'aria-label': 'Method' }, METHODS.map(([value, title, sign, text]) => h('button', { class: 'wiz-method', type: 'button', 'aria-pressed': String(value === method), dataset: { value } },
-    icon(sign, 'wiz-method-icon'), h('span', { class: 'wiz-method-title' }, title), h('span', { class: 'wiz-method-text' }, text))));
+  const card = (value, title, sign, text, off = false) => h('button', { class: 'wiz-method', type: 'button', disabled: off, 'aria-pressed': String(value === method), dataset: { value } },
+    icon(sign, 'wiz-method-icon'), h('span', { class: 'wiz-method-title' }, title), h('span', { class: 'wiz-method-text' }, text));
+  const how = h('div', { class: 'wiz-part wiz-ways', role: 'group', 'aria-label': 'Method' },
+    h('div', { class: 'cap' }, 'Search'), h('div', { class: 'wiz-methods' }, METHODS.map((m) => card(...m))),
+    h('div', { class: 'cap' }, 'With a check first'), h('div', { class: 'wiz-methods two' }, Object.entries(CHECKS).map(([value, c]) => {
+      const there = checkDriver(drivers, value);
+      return card(value, c.title, c.sign, there ? c.text : `${recorder} does not list the ${c.driver}.`, !there);
+    })));
   how.addEventListener('click', (e) => {
     const b = e.target.closest('.wiz-method');
     if (!b) return;
     method = b.dataset.value;
-    for (const x of how.children) x.setAttribute('aria-pressed', String(x === b));
+    for (const x of how.querySelectorAll('.wiz-method')) x.setAttribute('aria-pressed', String(x === b));
     manualBox.hidden = method !== 'manual'; rangeBox.hidden = method !== 'range'; st.fresh = true; foot();
   });
   how.addEventListener('dblclick', (e) => { if (e.target.closest('.wiz-method')) next.click(); });
@@ -1571,7 +1581,7 @@ export async function addHardware(recorderId) {
       st.choice.set(k.kind, c);
       const before = c.select?.value || '';
       c.select = h('ak-select', { label: k.title, value: before, class: 'grow' });
-      c.select.options = [{ value: '', label: 'Do not add to a group' }, { value: '+', label: 'New group…' }, ...flat(k.kind).map((x) => ({ value: x.group.id, label: x.path }))];
+      c.select.options = [{ value: '', label: 'Do not add to a group' }, { value: '+', label: 'New group…' }, ...groupList(k.kind).map((x) => ({ value: x.group.id, label: x.path }))];
       if (![...c.select.options].some((o) => o.value === before)) c.select.value = '';
       c.name = c.name || h('ak-field', { label: 'Name of the new group', maxlength: GROUP_NAME_AT_MOST, class: 'grow' });
       const said = h('p', { class: 'hint' });
@@ -1680,6 +1690,7 @@ export async function addHardware(recorderId) {
     // Back as far as nothing was added: after that only between the names and the groups.
     back.hidden = !((s >= S_LOGINS && s <= S_DETECT) || (s === S_ADD && !st.added.length) || s === S_GROUPS);
     back.disabled = atWork;
+    steps.hidden = checked(); // that dialog has its own steps
     next.hidden = s === S_FINISH && !st.done;
     next.textContent = (s === S_LOGINS && express()) ? 'Detect hardware' : s === S_ADDRESSES ? 'Scan' : s === S_DETECT ? (n ? `Add ${n} hardware to Milestone` : 'Add hardware') : s === S_GROUPS ? 'Finish' : s === S_FINISH ? 'Close' : 'Next';
     next.disabled = st.busy || st.stepping || (s === S_LOGINS && !typed().length) || (s === S_DETECT && (st.scanning || !n)) || (s === S_ADD && !st.added.length);
@@ -1701,7 +1712,11 @@ export async function addHardware(recorderId) {
       const s = st.step;
       /** On to the detection: it runs when it never did, or when something before it was changed since. */
       const toDetect = () => { const again = st.fresh || (!st.rows.length && !st.failed); st.step = S_DETECT; foot(); licences.again(); if (again) detect(); };
-      if (s === S_METHOD) show(S_LOGINS);
+      if (s === S_METHOD && checked()) {
+        d.dataset.left = '1';
+        d.close();
+        addWithCheck(method, { recorderId, recorder, drivers });
+      } else if (s === S_METHOD) show(S_LOGINS);
       else if (s === S_LOGINS) {
         if (!attempts().length) stop('Type at least one user name.');
         if (express()) toDetect(); else show(S_DRIVERS);
@@ -1756,6 +1771,7 @@ export async function addHardware(recorderId) {
     if (e.target !== d || d.querySelector('dialog')?.open) return;
     st.stopped = true;
     st.closed = true;
+    d.dataset.left = '1';
     for (const l of logins) l.pass.value = ''; // nothing of the logins outlives the dialog
     if (st.added.length && !st.done) { toast(`${plural(st.added.length, 'hardware', 'hardware')} added to Milestone, disabled as Milestone created ${st.added.length === 1 ? 'it' : 'them'}.`, { kind: 'warn' }); hardwareChanged(() => st.added.every((a) => hardwareById(a.id))); }
     setTimeout(() => d.remove(), 400);

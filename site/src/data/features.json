@@ -67,6 +67,7 @@
       "title": "Hardware and devices",
       "items": [
         { "name": "Add hardware: manual, address range", "client": "mc", "status": "built", "text": "Addresses one per line or an IPv4 range (254 at most), up to three logins, driver detection or one driver, scan, add, name, enable, groups.", "where": "devadmin.rs: /api/recorders/{id}/scan, /api/recorders/{id}/hardware", "docs": "guide/hardware/#add-hardware" },
+        { "name": "Add hardware with a check: RTSP source, ONVIF device", "client": "mc", "status": "differ", "text": "The stream or the ONVIF device is checked from the OpenXClient computer, with a report, before it is added with the Universal or ONVIF driver; then the stream or PTZ is set, and names and groups.", "where": "addcheck.js; /api/recorders/{id}/check/rtsp, /api/recorders/{id}/check/onvif", "docs": "guide/hardware/#add-with-a-check" },
         { "name": "Add hardware: express", "client": "mc", "status": "built", "text": "The recording server looks on its network and says which driver fits; nothing is added before you say so.", "where": "devadmin.rs: /api/recorders/{id}/scan/express", "docs": "guide/hardware/#add-hardware" },
         { "name": "Add hardware over HTTPS", "client": "mc", "status": "built", "text": "Offered in the wizard.", "source": "AGENTS.md 6.7" },
         { "name": "Add hardware: Remote Connect Services (Axis One-click)", "client": "mc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "Not looked into." },

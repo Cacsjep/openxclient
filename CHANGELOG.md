@@ -9,6 +9,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
+- **Add with a check**: An RTSP source or an ONVIF device is checked before it is added, and set up after; see the docs for the limits.
 - **Globe**: A geographic map can be shown as a globe in the Viewing mode.
 - **Outages of a camera**: The statistics of a camera show when it was offline.
 

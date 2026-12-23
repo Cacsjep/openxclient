@@ -36,6 +36,8 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Hardware: add wizard with manual scan and Express scan (the
   factory-default login is not offered by the page), settings, removal with a confirm
   dialog and no typing, password.
+- Add hardware with a check first: an RTSP source or an ONVIF device (4.5.1). [U] The adding through the page has not
+  been tried against a system.
 - Several cameras set at once (4.5), exercised on own test cameras of two models (2026-12-17).
 - Devices: properties from definitions, streams, recording storage, motion regions, privacy mask, client
   settings, events; a page, rename and enable for microphones, speakers, metadata, inputs and outputs (6.8);

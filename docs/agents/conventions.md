@@ -257,6 +257,14 @@ Rules and alarm definitions in detail:
   line of 24 hours or 3 days with a mark at the time (a click or the arrow keys go there), the packets newest first (time,
   classes with their number, "Object" where the device names none, "Event", size) with "Load older", and the XML of the
   chosen one with Copy and Enlarge. "Only with objects" and the search look through the loaded packets only, and the list says so.
+- **Add hardware** is the wizard of `addHardware`, its first step the cards Express, Address range and Manual under
+  "Search", and "RTSP source" and "ONVIF device" under "With a check first" (a card whose driver the recording server
+  does not list is off and says so). These two go on in a dialog of their own (`addcheck.js`): Address, Check, Names
+  and groups, Add. A check that found something wrong, or could not be run, warns and never blocks ("Go on anyway",
+  "Go on without a check"). Nothing is written before "Add to Milestone", a new device group included. The add is sent
+  once ("Try again" is a press), each later step says what came of it and the rest still runs; Close is off until the
+  writes are done, and the wait for the first picture can be left. The end offers "Open the camera" and "Add
+  another", or after a step that fell short "Open the hardware" and "Remove it again" (`removeHardware`).
 - An output that is on has Activate…, Deactivate… and Trigger… in its menu and on its page, each after a question that names
   it, with the focus on Cancel. **Not on a map in the Viewing mode** (owner's decision, 2026-12-21): there Activate, Deactivate and Trigger of an output and Trigger of a user-defined event act at once from the marker's menu (`thingActions`, `mapthings.js`): a map is the operator's tool, and marker plus menu entry are two deliberate presses. Shown by `can('switchOutputs')`, on the page also by the right on this output (`maySwitch`).
 - The Cameras page is a table that folds open, recording server › hardware › camera (address, state bar with words;

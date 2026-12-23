@@ -16,10 +16,11 @@ for who has *Read* and *Manage hardware* on a recording server in Milestone.
 
 ![Add hardware, first step: the three methods](../../../assets/screens/add-hardware.png)
 
-Beside its title the dialog says how many device licences are free ("10 of 25 device licences free"). It has
+Beside its title the dialog says how many device licences are free ("10 of 25 device licences free"). The first
+step offers three ways to search, and two ways [with a check first](#add-with-a-check). After a search it has
 nine steps:
 
-1. **Method**: one of three cards.
+1. **Method**: under **Search**, one of three cards.
    - **Express:** the recording server looks on its own network for hardware and says which driver fits each.
    - **Address range:** **From**, **To** and a **Port**. IPv4 only, at most 254 addresses at a time.
    - **Manual:** addresses, one on a line, with `:port` if needed.
@@ -52,6 +53,53 @@ Milestone adds hardware switched off and with a name made of driver and address.
 step 6 and before the end, the hardware is in Milestone but still disabled and without your names. The dialog
 asks before it closes, and it cannot be closed with Esc while it adds.
 :::
+
+## Add with a check
+
+For one device whose address you know, the first step has two more cards under **With a check first**:
+
+- **RTSP source**: a stream address of any camera or encoder, added with Milestone's Universal 1 channel driver.
+- **ONVIF device**: a camera that speaks ONVIF, added with the ONVIF Conformant Device driver.
+
+A card is off when the recording server does not list its driver.
+
+1. **Address**. For RTSP the **Stream address** (`rtsp://host:port/path`), shown below it in its parts, and the user
+   name and password. A user name and password inside a pasted address move into their fields. For ONVIF the address,
+   the port, the ONVIF user name and the password. Press **Check**.
+2. **Check**: one line says what came of it, and below it what was checked, line by line. **RTSP**: whether the
+   device is reached, the login, the path, the video, whether pictures arrive and in which order, and the audio.
+   **ONVIF**: reached, clock, login, video, PTZ, events, audio, inputs and outputs, with the ONVIF version and
+   profiles the device declares and its streams; **Copy report** copies it as text, without a password. A box says
+   what will be set in Milestone. **Check again** repeats it.
+3. **Names and groups**: the name of the hardware and, per device the check found, whether it is enabled, its name
+   and its [device group](../devices/#device-groups). The names follow the name of the hardware until you change one.
+   The group used last in this browser is suggested, else the first; **change** picks another or a new one. Nothing
+   has been added yet.
+4. **Add**: one line per step. The hardware is added, the devices read, then for RTSP the stream is set (codec,
+   connection URI, RTSP port, streaming mode, keep alive, retrieval mode) and read back, for ONVIF PTZ is enabled
+   when the check found it complete; the devices are named, enabled and put into their groups, and at most a minute
+   is spent waiting for the first picture. Devices Milestone made that the check did not find stay switched off.
+
+:::note
+The check runs on the computer of OpenXClient, **not on the recording server**. A device that passes it may still give
+Milestone no picture when the recording server cannot reach it on its network.
+:::
+
+A check that found a problem, or that could not be run, does not stop you: **Go on anyway** and **Go on without a
+check** add the device all the same.
+
+When something goes wrong:
+
+- **Milestone refuses to add** (the device is there already as another hardware, a wrong login, nothing answers at
+  the address, no licence): the dialog shows Milestone's answer. Nothing was added; **Back** returns to the address.
+  Nothing is sent a second time unless you press **Try again**. When no answer came, the dialog says that it is not
+  known whether the hardware was added: look at the recording server first.
+- **A later step fails**: the steps before it stay done and the others still run. The end says what is missing, with
+  **Open the hardware** and **Remove it again**, which asks as [Remove](#remove) does.
+- **No picture within a minute**: a warning. The recording server most likely cannot reach the device, or the login
+  is not the one of the device.
+
+The dialog cannot be closed while it writes to Milestone; the wait for the first picture can be left.
 
 ## The page of a hardware
 
