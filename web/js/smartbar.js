@@ -1,7 +1,8 @@
 // The smart bar: one field in the middle of the screen, opened by a key (Ctrl+K unless the Client Settings
 // say another) or from the menu of the corner, in both modes. It finds cameras, camera groups, views, open
-// alarms, dashboards, the pages of the Configuration (servers, hardware, users, roles, ...) and a few commands,
-// and goes there: into the Viewing mode with what was chosen, or to the page in the Configuration.
+// alarms, dashboards, maps, rules and the other things of "Rules and events", the pages of the Configuration
+// (servers, hardware, users, roles, ...) and a few commands, and goes there: into the Viewing mode with what was
+// chosen, or to the page in the Configuration.
 // What it offers is what the page may show this user: the Viewing mode's lists come from the service
 // (already filtered), the pages from the tree of the Configuration (which leaves out what is not theirs).
 // Where this user may ask the assistant (S.assistant), the typed words can be asked, and the talk with its
@@ -21,7 +22,8 @@ import { allNodes as treeNodes } from './tree.js';
 import { lastStatus, rereadTree } from './status.js';
 import { serversData, rereadServers } from './servers.js';
 import * as dialogs from './dialogs.js';
-import { canKind, create, kindOf } from './rules.js';
+import { KINDS as RX, kindsShown, needKind, whenRulesChange, canKind, create, kindOf } from './rules.js';
+import { kindIcon } from './maps.js';
 import { formDialog, momentField } from './ui.js';
 import { AI, ask, attachTalk, chooseEntry, chosenEntry, forgetTalk, offeredEntries, outsideMark, readEntries, talking, talkNode, talkRows, stepTurn, thingNamed, turnSeen, turnTo, working } from './assistant.js';
 
@@ -32,24 +34,25 @@ const FULL = svg('M5,5H10V7H7V10H5V5M14,5H19V10H17V7H14V5M17,14H19V19H14V17H17V1
 
 // The kinds, in the order they come when nothing else decides, each with its heading.
 const KINDS = {
-  recent: 'Recent', cmd: 'Commands', cam: 'Cameras', grp: 'Camera groups', xview: 'Views', dash: 'Dashboards', alarm: 'Alarms',
+  recent: 'Recent', cmd: 'Commands', cam: 'Cameras', grp: 'Camera groups', xview: 'Views', dash: 'Dashboards', map: 'Maps', alarm: 'Alarms',
   page: 'Pages', recorder: 'Recording servers', hardware: 'Hardware', devgroup: 'Device groups', server: 'Servers',
+  ...Object.fromEntries(RX.map((k) => [k.key, k.title])), // the things of "Rules and events", a heading per kind as in the tree
   user: 'Users', role: 'Roles', usergroup: 'User groups', work: 'Work schedules',
   ask: 'Assistant', // its one row, only where this user may ask; never among the finds
 };
 const ORDER = Object.keys(KINDS);
 // How much of the way in the tree a row shows under its name: not the folders its heading names already.
-const DEPTH = { page: 0, user: 1, devgroup: 1, hardware: 2, server: 2, recorder: 9, role: 9, work: 9, usergroup: 9 };
+const DEPTH = { page: 0, user: 1, devgroup: 1, hardware: 2, server: 2, recorder: 9, role: 9, work: 9, usergroup: 9, ...Object.fromEntries(RX.map((k) => [k.key, 9])) };
 // How a camera is, as both trees say it: the colour of its icon and, when it is not online, the word.
 const WORD = { offline: 'offline', unlicensed: 'not licensed', disabled: 'disabled', unknown: 'unknown' };
-const VIEWING = new Set(['cam', 'grp', 'xview', 'dash', 'alarm']);
+const VIEWING = new Set(['cam', 'grp', 'xview', 'dash', 'map', 'alarm']);
 // The chips under the field: one kind of thing at a time (Alt+1…, Alt+0 all). A chip is there only when something of its kind is.
 const CHIPS = [
   { key: 'cam', label: 'Cameras', kinds: ['cam'] },
   { key: 'grp', label: 'Groups', kinds: ['grp'] },
-  { key: 'view', label: 'Views', kinds: ['xview', 'dash'] },
+  { key: 'view', label: 'Views', kinds: ['xview', 'dash', 'map'] },
   { key: 'alarm', label: 'Alarms', kinds: ['alarm'] },
-  { key: 'cfg', label: 'Configuration', kinds: ['page', 'recorder', 'hardware', 'devgroup', 'server'] },
+  { key: 'cfg', label: 'Configuration', kinds: ['page', 'recorder', 'hardware', 'devgroup', 'server', ...RX.map((k) => k.key)] },
   { key: 'people', label: 'Users and roles', kinds: ['user', 'role', 'usergroup', 'work'] },
   { key: 'cmd', label: 'Commands', kinds: ['cmd'] },
 ];
@@ -67,9 +70,9 @@ export const closeSmartBar = () => dialog?.close();
 
 // ---------- what the Viewing mode offers, read from the service and kept for a moment
 
-const cache = { cams: null, xview: null, dash: null, alarms: null };
-const AGE = { cams: 120000, xview: 120000, dash: 120000, alarms: 15000 };
-const PATH = { cams: 'viewing/cameras', xview: 'viewing/xprotect', dash: 'viewing/dashboards', alarms: 'alarms?state=open' };
+const cache = { cams: null, xview: null, dash: null, maps: null, alarms: null };
+const AGE = { cams: 120000, xview: 120000, dash: 120000, maps: 120000, alarms: 15000 };
+const PATH = { cams: 'viewing/cameras', xview: 'viewing/xprotect', dash: 'viewing/dashboards', maps: 'viewing/maps', alarms: 'alarms?state=open' };
 let readFor = ''; // whose lists the cache holds
 onReset(() => { for (const k of Object.keys(cache)) cache[k] = null; readFor = ''; });
 /** Reads what is older than its age; answers when all of it is there (or failed: then what was there stays, and the next opening asks again). */
@@ -100,8 +103,8 @@ function configItems() {
       const below = [...path, n.kind === 'hardware' && n.sub ? `${n.title} ${n.sub}` : n.title]; // several of one name: with their address, as the tree has them
       const kind = n.kind === 'camera' ? 'cam' : n.kind === 'hardware' ? 'hardware' : n.kind === 'user' ? 'user' : n.kind === 'role' ? 'role' : n.kind === 'work' ? 'work'
         : n.kind === 'devgroup' ? 'devgroup' : n.kind === 'server' ? 'server' : n.kind === 'group' ? 'usergroup'
-          : n.kind === 'status' ? (n.key === 'overview' ? 'page' : 'recorder')
-            : ['page', 'roles', 'groups', 'works', 'devkind', 'rxkind', 'serverfolder', 'fogroup', 'dashboards', 'dash'].includes(n.kind) || (n.kind === 'category' && n.key.startsWith('users:'))
+          : n.kind === 'status' ? (n.key === 'overview' ? 'page' : 'recorder') : n.kind === 'rxitem' ? n.rxKind
+            : ['page', 'roles', 'groups', 'works', 'devkind', 'rxkind', 'serverfolder', 'fogroup', 'dashboards', 'dash', 'mapsroot', 'maplist', 'tiles'].includes(n.kind) || (n.kind === 'category' && n.key.startsWith('users:'))
               || (n.kind === 'category' && !path.length && (n.key !== 'system' || S.admin)) ? 'page' : null; // an area's own page (areas.js)
       if (kind) {
         const id = kind === 'cam' ? n.camera?.id : kind === 'user' ? n.user?.sid : n.key;
@@ -110,7 +113,7 @@ function configItems() {
         if (kind !== 'cam' && !seen.has(mark)) {
           seen.add(mark);
           const g = n.group;
-          out.push({ id: kind === 'user' ? `user:${lower(id)}` : `cfg:${n.key}`, kind, title: n.title, sub: path.slice(DEPTH[kind] ?? 1).join(' › '), icon: ic(n.icon), search: n.search || n.user?.account || '',
+          out.push({ id: kind === 'user' ? `user:${lower(id)}` : `cfg:${n.key}`, kind, title: n.title, state: n.kind === 'rxitem' && n.tone === 'off' ? 'disabled' : undefined, sub: path.slice(DEPTH[kind] ?? 1).join(' › '), icon: ic(n.icon), search: n.search || n.user?.account || '',
             run: kind === 'usergroup' ? () => goTo('groups', () => dialogs.userGroup({ existing: g })) : () => goTo(n.key) });
         }
       }
@@ -146,6 +149,7 @@ function viewingItems(camPage) {
   const xgroups = (list, path) => { for (const g of list || []) { for (const v of g.views || []) out.push({ id: `xview:${v.id}`, kind: 'xview', title: v.name, sub: [...path, g.name].join(' › '), icon: GRID, run: () => view(inMode(`xview/${v.id}`)) }); xgroups(g.groups, [...path, g.name]); } };
   xgroups(cache.xview?.body?.groups, []);
   for (const d of cache.dash?.body?.items || []) out.push({ id: `dash:${d.id}`, kind: 'dash', title: d.name, sub: '', icon: ic('widgets'), run: () => view(`dashboard/${d.id}`) });
+  for (const m of cache.maps?.body?.items || []) { const id = lower(m.id); out.push({ id: `map:${id}`, kind: 'map', title: m.name, sub: '', icon: ic(kindIcon(m)), run: () => view(inMode(`map/${id}`)) }); }
   for (const a of cache.alarms?.body?.alarms || []) {
     out.push({ id: `alarm:${a.id}`, kind: 'alarm', title: a.name || 'Alarm', sub: [a.localId, a.source, when(a.time, 'stamp')].filter((x) => x !== undefined && x !== null && x !== '').join(' · '), search: `${a.localId ?? ''} ${a.message || ''}`, icon: ic('bell'), run: () => view(`alarm/${a.id}`) });
   }
@@ -178,6 +182,7 @@ async function syncViews() {
     await shell.sync();
     cache.xview = null; // the bar's own copies: read again when it opens
     cache.dash = null;
+    cache.maps = null;
     toast('Views are up to date', { kind: 'ok' });
   } catch (e) { toast(`Not all views, dashboards and maps could be read: ${e.message}`, { kind: 'bad' }); } finally { clearTimeout(late); }
 }
@@ -279,7 +284,7 @@ function score(item, words) {
 const recentKey = () => `oxc.smartbar.recent.${lower(S.user)}`;
 function recent() { try { const list = JSON.parse(kept(recentKey()) || '[]'); return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []; } catch { return []; } }
 function remember(id) {
-  if (id.startsWith('alarm:') || id.startsWith('map:')) return; // an alarm is over soon; a map is named by the assistant only, the finds have none
+  if (id.startsWith('alarm:')) return; // an alarm is over soon
   const list = [id, ...recent().filter((x) => x !== id)].slice(0, RECENT);
   keep(recentKey(), JSON.stringify(list));
 }
@@ -340,7 +345,7 @@ function indexed(all) {
 
 /** The item of a thing an answer names by kind and id, or null where the page does not know it. */
 function thingOf(index, kind, id) {
-  const own = { camera: 'cam:', group: 'grp:', view: 'xview:', dashboard: 'dash:', user: 'user:', role: 'cfg:role:', page: 'cfg:' }[kind]
+  const own = { camera: 'cam:', group: 'grp:', view: 'xview:', dashboard: 'dash:', map: 'map:', user: 'user:', role: 'cfg:role:', page: 'cfg:' }[kind]
     || (ENDS[kind] && kind + ENDS[kind]);
   return (own && index.get(own + lower(id))) || null;
 }
@@ -700,10 +705,12 @@ export function openSmartBar() {
   d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
   const resized = () => paint();
   narrow.addEventListener('change', resized);
+  const unheard = whenRulesChange(refresh); // a kind of "Rules and events" has been read
   d.addEventListener('close', (e) => {
     if (e.target !== d) return; // the chooser's list says `close` too, and it bubbles
     if (dialog === d) { dialog = null; forgetTalk(); } // a closed bar ends the talk, a running answer too
     narrow.removeEventListener('change', resized);
+    unheard();
     d.remove();
   });
 
@@ -721,6 +728,7 @@ export function openSmartBar() {
   readEntries().then(() => { if (dialog === d) { paintChips(); paint(); } });
   if (!lastStatus()) rereadTree().then(refresh);
   if (!serversData()) rereadServers().then(refresh, () => {});
+  for (const k of kindsShown()) needKind(k.key); // as the tree reads them: what this user's tree would show, once until changed
 }
 
 // ---------- its key, everywhere

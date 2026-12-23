@@ -1,10 +1,10 @@
 ---
 title: Smart bar
-description: The smart bar of OpenXClient. One field, opened with Ctrl+K in both modes, that finds cameras, views, alarms, pages and commands and goes there.
+description: The smart bar of OpenXClient. One field, opened with Ctrl+K in both modes, that finds cameras, views, maps, alarms, rules, pages and commands and goes there.
 ---
 
 The smart bar is one field in the middle of the screen. Type a few letters of what you look for and press
-**Enter**: OpenXClient goes there, into the Viewing mode for cameras and views, into the Configuration for its
+**Enter**: OpenXClient goes there, into the Viewing mode for cameras, views and maps, into the Configuration for its
 pages, switching the mode when it has to.
 
 It opens in both modes:
@@ -32,16 +32,18 @@ The keys are at the foot of the bar.
 | --- | --- |
 | Cameras | The camera in the Viewing mode. A camera the Viewing mode does not show (switched off) opens its page in the Configuration. |
 | Camera groups, **All cameras** | The group in the Viewing mode, up to 16 cameras |
-| Views, dashboards | The view, or the [dashboard](../../viewing/dashboards/) in a tab of its own, in the Viewing mode (dashboards under the chip **Views**) |
+| Views, dashboards, maps | The view, or the [dashboard](../../viewing/dashboards/) or map in a tab of its own, in the Viewing mode (dashboards and maps under the chip **Views**) |
 | Alarms | The open alarms you may see; an alarm opens with its cameras ([Alarms](../../viewing/alarms/#an-alarm)) |
-| Pages | Overview, servers, device groups, rules, alarm definitions, roles, users, logs, licences and the other pages of the tree of the Configuration |
+| Pages | Overview, servers, device groups, rules, alarm definitions, maps, tile servers, roles, users, logs, licences and the other pages of the tree of the Configuration |
+| Rules, time profiles, notification profiles, user-defined, analytics and generic events, alarm definitions, XVideo-Wall entries | Found by name, under a heading of their own; the page of that one in the Configuration (under the chip **Configuration**) |
 | Recording servers, hardware, failover and mobile servers | Their page in the Configuration |
 | Users, roles, user groups, work schedules | Their page in the Configuration; a user group opens its dialog |
 | Commands | See below |
 
 You see only what OpenXClient shows you elsewhere: the cameras and views Milestone lets you see, and the pages
 of the tree of the Configuration. Pages of OpenXClient itself (user groups, work schedules, Activity, Log, Reports,
-Connection) are there for administrators only.
+Connection, Maps, Tile Servers, XVideo-Wall) are there for administrators only. A map is found by who it is shared
+with.
 
 A camera says how it is as the trees do: by its icon, with the word (offline, not licensed, disabled or unknown) in
 the tip of its row. The grey text after a name says where it is (recording server and hardware, the

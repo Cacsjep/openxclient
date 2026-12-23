@@ -20,7 +20,7 @@
 //   readEntries()       reads the entries this person may use; offeredEntries(), chosenEntry(), chooseEntry(id)
 //
 // `host` is the bar: { alive(), changed(), grew(), focus(), reread(), look(kind, id), mode(), shown(), inMode(target), syncViews() }.
-import { h, ic, svg, keep, kept, toast } from './util.js';
+import { h, svg, keep, kept, toast } from './util.js';
 import { get, del, stream } from './api.js';
 import { devicesChanged } from './devadmin.js';
 import { S, onReset } from './state.js';
@@ -47,7 +47,7 @@ const MOST_TURNS = 100; // shown; what is sent is measured by the two above
 const KEPT_OF_ANSWER = 4000;
 const CUT = ' … [cut: an earlier answer, ask again for the rest]';
 
-let talk = null; // { user, messages, notes, turns, node, at, stop, maps, host, folds }; `at` is the turn read at, null the last
+let talk = null; // { user, messages, notes, turns, node, at, stop, host, folds }; `at` is the turn read at, null the last
 
 export const outsideMark = () => h('span', { class: 'sb-out', role: 'img', 'aria-label': 'Outside this computer', 'data-tip': 'Outside this computer', prop: { innerHTML: OUTSIDE } });
 
@@ -117,7 +117,7 @@ function fitting(messages) {
 
 export function ask(text, host) {
   talking();
-  talk ??= { user: S.user, messages: [], notes: [], turns: [], node: h('div', { class: 'sb-talk', 'aria-live': 'polite' }), at: null, stop: null, maps: null, host, folds: 0 };
+  talk ??= { user: S.user, messages: [], notes: [], turns: [], node: h('div', { class: 'sb-talk', 'aria-live': 'polite' }), at: null, stop: null, host, folds: 0 };
   talk.host = host;
   if (talk.stop) return false;
   const mine = talk;
@@ -435,10 +435,6 @@ function addRows(mine, turn, args) {
     const group = { refs, ...head, el: h('div', { class: 'sb-group', role: 'group', 'aria-label': head.title || 'Named in the answer' }), sig: null };
     turn.groups.push(group);
     turn.things.append(group.el);
-    if (refs.some((r) => r.kind === 'map') && !mine.maps) {
-      mine.maps = [];
-      get('viewing/maps').then((r) => { if (talk === mine && S.user === mine.user) { mine.maps = r.items || []; mine.host.changed(); } }, () => {});
-    }
   };
   if (Array.isArray(args?.items) && args.items.length) add(args.items, {});
   for (const g of (Array.isArray(args?.groups) ? args.groups : []).slice(0, MOST_GROUPS)) {
@@ -515,7 +511,7 @@ export function talkRows(look, row, chosen, side) {
     for (const group of turn.groups) {
       const found = [];
       for (const r of group.refs) {
-        const x = r.kind === 'map' ? mapItem(r.id) : look(r.kind, r.id);
+        const x = look(r.kind, r.id);
         if (!x) continue;
         const name = String(x.title || '');
         if (name.length > 1) names.set(name, names.has(name) && names.get(name)?.id !== x.id ? null : x);
@@ -548,11 +544,6 @@ export function talkRows(look, row, chosen, side) {
     }
   }
   return { items, rows, first, split };
-}
-
-function mapItem(id) {
-  const m = talk.maps?.find((x) => String(x.id).toLowerCase() === id.toLowerCase());
-  return m ? { id: `map:${m.id}`, kind: 'map', title: m.name, sub: '', icon: ic('map'), run: () => view(`map/${m.id}`) } : null;
 }
 
 // ---------- what the model asks the page to do: checked here again, and only showing things or settings of this browser

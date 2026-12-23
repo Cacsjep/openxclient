@@ -57,7 +57,7 @@ export const mapsError = () => error;
 export const roleName = (id) => names[id] || S.data?.roles?.find((r) => r.id.toLowerCase() === id)?.name || 'Unknown role';
 export const seenBy = (m) => (m.roles.length ? m.roles.map(roleName).join(', ') : 'Administrators only');
 export const kindWord = (m) => (m.kind === 'geo' ? 'Geographic map' : 'Floor plan');
-const kindIcon = (m) => (m.kind === 'geo' ? 'map' : 'floorplan');
+export const kindIcon = (m) => (m.kind === 'geo' ? 'map' : 'floorplan');
 
 // ---------- the tree
 

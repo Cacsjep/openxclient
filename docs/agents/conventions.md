@@ -680,11 +680,12 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 
 - Its key or corner entry opens, **in both modes**, a native modal `dialog.sb` in the upper middle (12vh,
   940 px wide and 82vh at most, the same with finds, a talk and its two sides so that it does not jump: owner's wish): a field and rows grouped under `.cap` headings (Recent, Commands, Cameras, Camera groups,
-  Views, Alarms, Pages, Recording servers, Hardware, Device groups, Servers, Users,
+  Views, Dashboards, Maps, Alarms, Pages, Recording servers, Hardware, Device groups, Servers, one per kind of "Rules and
+  events" (`KINDS` of `rules.js`), Users,
   Roles, User groups, Work schedules); a row is icon, name and, in grey, where it is (recording server
   and hardware, the address where names repeat; folders of a group or view). **A camera says how it
   is** as in the trees. Not opened over another dialog; nothing of the page takes its keys meanwhile.
-- Cameras, groups, views and alarms go through `nav.view` (keeping Live or Archive),
+- Cameras, groups, views, maps and alarms go through `nav.view` (cameras, groups, views and maps keeping Live or Archive),
   pages through `nav.go`. A camera with a page has the cog at the row's end and **Shift / Ctrl+Enter**
   for it (Enter held down or confirming an input method's words does nothing); a camera the Viewing mode does not list (switched off) opens its page. **Tab** (or Ctrl +
   press) chooses cameras; Enter shows the chosen in one grid (`cam/<ids>`). **Chips** (Cameras, Groups,
@@ -742,7 +743,9 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   Documentation (when built in), Sign out, "New basic user", "New role" (`S.admin`) and "New rule" (`canKind` of rules.js), each the dialog or wizard of the tree and the pages, and "<recording server> Add hardware" for each (opens its wizard; who may add hardware; these four only once something is
   typed or with the chip Commands; owner's wish, 2026-12-19). **Nothing that deletes or changes Milestone by itself.**
 - Sources: only what the page shows the user: the Viewing mode's reads (`viewing/cameras`,
-  `viewing/xprotect`, `alarms?state=open`, kept 15 s to 2 min) and `tree.allNodes()`;
+  `viewing/xprotect`, `viewing/dashboards`, `viewing/maps`, `alarms?state=open`, kept 15 s to 2 min) and `tree.allNodes()`.
+  At each opening `needKind` (`rules.js`, the tree's own reading: once, until something changes or F5) for every kind of
+  `kindsShown()`, so the things of "Rules and events" are found without the tree having been opened;
   the finds have no route of their own; the assistant has `assistant/chat`.
 - Ranking (`score`): every typed word must match; name equal, starting, a word starting, initials,
   inside, then the grey text, a subsequence last; whole word +10, recent pick +30 minus 2 per place,
