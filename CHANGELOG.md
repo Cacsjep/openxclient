@@ -10,6 +10,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Added
 
 - **Add with a check**: An RTSP source or an ONVIF device is checked before it is added, and set up after; see the docs for the limits.
+- **Device inventory**: The Reports page writes a list of all hardware with model, driver, firmware and devices as PDF and Excel; see the docs for the limits.
+- **Recordings report**: The Reports page writes, for every enabled camera, its first and last recording, used space and recorded stream as PDF and Excel; see the docs for the limits.
+- **Alarm follow-up**: An alarm can be opened in the Archive at its time, and closed with a step to the next new one.
+- **Smart bar creates**: New basic user, New role and New rule can be started from the smart bar.
 - **Globe**: A geographic map can be shown as a globe in the Viewing mode.
 - **Outages of a camera**: The statistics of a camera show when it was offline.
 

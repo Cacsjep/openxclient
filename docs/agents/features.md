@@ -28,7 +28,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   roles as one matrix with the lenses Members and Areas (the overall security of every role, read in the
   background, 6.5) and the role editor (members, overall security, device permissions with origin, group
   permissions, Clear with preview).
-- Reports: roles and users (daily, on demand), camera permissions.
+- Reports: roles and users (daily, on demand), camera permissions, device inventory and recordings (on demand, PDF and Excel; [M] 2026 R2, 2026-12-23: both written against a system with 19 hardware and 17 enabled cameras).
 - A page for each area of the Configuration, opened by its rail button and by its top row in the tree; the Overview
   without a tree beside it (4.5).
 - Tree with hardware directly under the recorder, device groups, multi-select, context menus, drag and

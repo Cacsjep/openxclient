@@ -425,9 +425,12 @@ Administrators; the camera list is filtered to what the caller may read.
 - **Device inventory** (`report\devices.rs`): the hardware of `hardware?disabled&includeChildren=…` (6.2), `inputEvents` and
   `outputs` (their `relations.parent` is the hardware), the drivers of each recording server, and one
   `hardware/<id>/hardwareDriverSettings` a hardware, whose values `macAddress` and `firmwareVersion` the device page shows.
-  [U] whether that list carries `model`, `hardwareDriverPath` and `passwordLastModified` of each hardware as the single read
-  does; [U] whether the list of drivers carries `driverVersion`; [U] the key of the serial number (`serialNumber` is read,
-  whatever its letter case) and which drivers fill serial, firmware and MAC address; [U] the part read without `?definitions`.
+  [M] 2026 R2 (26.2), 2026-12-23, by the report written against 19 hardware: the list carries `model` and
+  `hardwareDriverPath` of each hardware, and `passwordLastModified` only of hardware whose password was changed in Milestone
+  (the others have an empty cell); the list of drivers carries `driverVersion` (a text such as "DevicePack: …, Build: …"); the
+  part read without `?definitions` gives MAC address, firmware and serial number (`serialNumber`, read whatever its letter
+  case) for every driver met: a vendor driver, the ONVIF driver, the Universal driver (firmware "NA") and two test drivers.
+  [U] other vendors' drivers.
 - [M] Settings: `hardware/<id>/hardwareDriverSettings?definitions`; password keys appear among them.
 - [M] Changing the address to another device changes the MAC and the cameras become "unlicensed";
   changing the user name breaks the connection within 10 to 20 s.
@@ -753,7 +756,9 @@ devices of an own simulated hardware, each read back):
   [M] 2026 R2, 2026-12-22: `UsedSpaceInBytes` of a device is what its recordings take in the recording storage: 183 cameras
   added up to 18.4 GB, `GetRecordingStorageStatus` said 18.34 GB. [U] whether it counts archives too (that system had none).
   The recordings report takes `RecordingStream` of a stream of `GetVideoDeviceStatistics` as "this stream is recorded";
-  [U] whether it reads true while the camera is not recording (motion only, offline), and what FPS and BPS say then.
+  [M] 2026 R2 (26.2), 2026-12-23: it reads true for the stream set to be recorded also while nothing is recorded (cameras
+  with no recordings and 0 bytes used had it, with their live FPS and BPS), and a camera that sends nothing has the
+  stream with the format "Unknown" and no size, FPS or BPS (the report leaves the codec empty then).
 - [M] 2026 R2, 2026-12-18 (one read with the service's recorder token): `GetCurrentDeviceStatus` with the ids of inputs and
   outputs answers `InputDeviceStatusArray` / `OutputDeviceStatusArray`, each `<InputDeviceStatus>` / `<OutputDeviceStatus>` with
   `Time`, `DeviceId`, `IsChange`, `Enabled`, `Started`, `Error`, `ErrorNotLicensed`, `ErrorNoConnection` and **`State`**. Seen:

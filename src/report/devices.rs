@@ -315,7 +315,8 @@ fn recordings_table(head: Head, cameras: &[Camera], storages: &HashMap<String, S
             span,
             found.map_or(Cell::Empty, |f| Cell::Number(round(f.used as f64 / 1_073_741_824.0, 2))),
             per_stream(recorded.iter().map(|s| Cell::text(&s.name)).collect()),
-            per_stream(recorded.iter().map(|s| Cell::text(&s.format)).collect()),
+            // A stream that sends nothing is "Unknown" to the recording server: that is no codec.
+            per_stream(recorded.iter().map(|s| if s.format.eq_ignore_ascii_case("unknown") { Cell::Empty } else { Cell::text(&s.format) }).collect()),
             per_stream(recorded.iter().map(|s| s.size.filter(|(w, h)| *w > 0 && *h > 0).map_or(Cell::Empty, |(w, h)| Cell::Text(format!("{w} x {h}")))).collect()),
             per_stream(recorded.iter().map(|s| positive(s.fps, 1)).collect()),
             per_stream(recorded.iter().map(|s| positive(s.bps as f64 * 8.0 / 1_000_000.0, 2)).collect()),
@@ -784,6 +785,14 @@ mod tests {
     fn a_camera_nothing_is_known_of_has_empty_cells() {
         let t = recordings_table(head(), &[camera("Door", true, true, R)], &HashMap::new(), &HashMap::new(), &HashMap::new(), vec![]);
         assert_eq!(t.groups[0].1[0][2..], vec![Cell::Empty; 10]);
+    }
+
+    #[test]
+    fn a_stream_that_sends_nothing_has_no_codec() {
+        let silent = StreamStatistics { format: "Unknown".into(), size: None, fps: 0.0, bps: 0, ..stream("Recorded", true, 0) };
+        let figures: HashMap<String, DeviceStatistics> = [(CAM.to_string(), DeviceStatistics { id: CAM.into(), used: 0, streams: vec![silent] })].into();
+        let t = recordings_table(head(), &[camera("Door", true, true, R)], &HashMap::new(), &figures, &HashMap::new(), vec![]);
+        assert_eq!(t.groups[0].1[0][8], Cell::Empty);
     }
 
     #[test]
