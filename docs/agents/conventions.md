@@ -264,7 +264,10 @@ Rules and alarm definitions in detail:
   "Go on without a check"). Nothing is written before "Add to Milestone", a new device group included. The add is sent
   once ("Try again" is a press), each later step says what came of it and the rest still runs; Close is off until the
   writes are done, and the wait for the first picture can be left. The end offers "Open the camera" and "Add
-  another", or after a step that fell short "Open the hardware" and "Remove it again" (`removeHardware`).
+  another", or after a step that fell short "Open the hardware" and "Remove it again" (`removeHardware`). An ONVIF
+  address typed with `https://` is checked and added with a secure connection (port 443 unless typed). An ONVIF add at
+  the address and port of a hardware of that recording server is stopped before it is sent (6.7). A second click of a
+  double-click and a held Enter do nothing, and while it writes the dialog is opened again should the browser close it.
 - An output that is on has Activate…, Deactivate… and Trigger… in its menu and on its page, each after a question that names
   it, with the focus on Cancel. **Not on a map in the Viewing mode** (owner's decision, 2026-12-21): there Activate, Deactivate and Trigger of an output and Trigger of a user-defined event act at once from the marker's menu (`thingActions`, `mapthings.js`): a map is the operator's tool, and marker plus menu entry are two deliberate presses. Shown by `can('switchOutputs')`, on the page also by the right on this output (`maySwitch`).
 - The Cameras page is a table that folds open, recording server › hardware › camera (address, state bar with words;

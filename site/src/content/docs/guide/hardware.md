@@ -65,7 +65,9 @@ A card is off when the recording server does not list its driver.
 
 1. **Address**. For RTSP the **Stream address** (`rtsp://host:port/path`), shown below it in its parts, and the user
    name and password. A user name and password inside a pasted address move into their fields. For ONVIF the address,
-   the port, the ONVIF user name and the password. Press **Check**.
+   the port, the ONVIF user name and the password. Press **Check**. For a secure connection to an ONVIF device type
+   `https://` before the address, for example `https://192.0.2.61`: the port is then 443 unless you type another one,
+   the check does not check the certificate of the device, and the hardware is added with a secure connection.
 2. **Check**: one line says what came of it, and below it what was checked, line by line. **RTSP**: whether the
    device is reached, the login, the path, the video, whether pictures arrive and in which order, and the audio.
    **ONVIF**: reached, clock, login, video, PTZ, events, audio, inputs and outputs, with the ONVIF version and
@@ -85,6 +87,12 @@ The check runs on the computer of OpenXClient, **not on the recording server**. 
 Milestone no picture when the recording server cannot reach it on its network.
 :::
 
+Milestone takes a second hardware at the same address and port, but the recording server never starts it. An RTSP
+source therefore gets a port for its hardware that no other hardware at that host has. An ONVIF device has its own
+port: when a hardware of this recording server is at that address and port, nothing is sent and the dialog names it.
+Remove that one first, or use it. Two cases are not noticed: a hardware that you are not allowed to see, and the same
+device written once as a name and once as an address.
+
 A check that found a problem, or that could not be run, does not stop you: **Go on anyway** and **Go on without a
 check** add the device all the same.
 
@@ -94,10 +102,10 @@ When something goes wrong:
   the address, no licence): the dialog shows Milestone's answer. Nothing was added; **Back** returns to the address.
   Nothing is sent a second time unless you press **Try again**. When no answer came, the dialog says that it is not
   known whether the hardware was added: look at the recording server first.
-- **A later step fails**: the steps before it stay done and the others still run. The end says what is missing, with
-  **Open the hardware** and **Remove it again**, which asks as [Remove](#remove) does.
+- **A later step fails**: the steps before it stay done and the others still run where they can. The end says what was
+  not done, with **Open the hardware** and **Remove it again**, which asks as [Remove](#remove) does.
 - **No picture within a minute**: a warning. The recording server most likely cannot reach the device, or the login
-  is not the one of the device.
+  is not the one of the device, or Milestone has another hardware for it at the same address and port.
 
 The dialog cannot be closed while it writes to Milestone; the wait for the first picture can be left.
 

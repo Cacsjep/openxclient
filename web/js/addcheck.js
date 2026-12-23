@@ -24,7 +24,7 @@ export const checkDriver = (drivers, way) => drivers.find((d) => Number(d.number
 
 const STEPS = ['Method', 'Address', 'Check', 'Names and groups', 'Add'];
 const [S_ADDRESS, S_CHECK, S_NAMES, S_ADD] = [1, 2, 3, 4];
-const LABELS = { reached: 'Reached', login: 'Login', path: 'Path', video: 'Video', pictures: 'Pictures arrive', frames: 'Pictures arrive', order: 'Order of pictures', bframes: 'Order of pictures',
+const LABELS = { reached: 'Reached', login: 'Login', path: 'Path', video: 'Video', media: 'Pictures arrive', order: 'Order of pictures',
   audio: 'Audio', clock: 'Clock', ptz: 'PTZ', events: 'Events', io: 'Inputs and outputs' };
 const MARKS = { ok: ['tick', 'on'], warn: ['warn', 'warn'], bad: ['error', 'bad'], na: ['minus', 'off'] };
 const PROFILES = { S: ['Streaming', 'video, PTZ, events, audio the older way'], T: ['Advanced streaming', 'H.265, Media 2, HTTP digest login'],
@@ -41,6 +41,12 @@ const text = (v) => (v === null || v === undefined ? '' : String(v));
 const kindOf = (kind) => DEVICE_KINDS.find((k) => k.kind === kind);
 const word = (kind) => (kind === 'metadata' ? 'metadata' : kindOf(kind).one);
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const lowerFirst = (s) => s.charAt(0).toLowerCase() + s.slice(1);
+/** A host as two addresses are compared: lower case, an IPv6 address in its short form and without brackets. */
+const hostKey = (host) => {
+  const bare = String(host).replace(/^\[|\]$/g, '');
+  try { return new URL(`http://${bare.includes(':') ? `[${bare}]` : bare}`).hostname.replace(/^\[|\]$/g, ''); } catch { return bare.toLowerCase(); }
+};
 
 /** "rtsp://user:password@host:554/path" in its parts; null for anything else. The login is taken apart here so that it never stays in an address. */
 export function rtspParts(value) {
@@ -57,23 +63,24 @@ export function rtspParts(value) {
     url: `${scheme.toLowerCase()}://${host}${port === undefined ? '' : `:${number}`}${rest}` };
 }
 
-/** A name at the start of a sentence: "the recording server" stands in where the name is not known. */
-const upper = (t) => t.charAt(0).toUpperCase() + t.slice(1);
-
 /** `way`: "rtsp" or "onvif"; `ctx`: { recorderId, recorder, drivers } as the first step of the wizard has them. */
 export function addWithCheck(way, { recorderId, recorder, drivers }) {
   const about = CHECKS[way];
   const rtsp = way === 'rtsp';
   // `asked` grows with every check and every leaving of it: an answer to an older one writes nothing.
-  const st = { step: S_ADDRESS, busy: false, closed: false, asked: 0, report: null, failed: '', asking: false, lines: null,
+  const st = { step: S_ADDRESS, busy: false, closed: false, leaving: false, asked: 0, report: null, failed: '', asking: false, lines: null,
     run: null, hardware: null, camera: '', over: false, locked: false, unsure: false, wake: null };
   const error = h('p', { class: 'form-error', hidden: true, role: 'alert' });
   const say = (t) => { error.textContent = t || ''; error.hidden = !t; };
 
   // ----- address: the password is only ever in its field
   const url = h('ak-field', { label: 'Stream address', placeholder: 'rtsp://192.0.2.40:554/path', maxlength: 2000 });
-  const address = h('ak-field', { label: 'Address', placeholder: '192.0.2.61', maxlength: 253 });
+  const address = h('ak-field', { label: 'Address', placeholder: '192.0.2.61', maxlength: 261 });
   const port = h('ak-field', { label: 'Port', value: '80', maxlength: 5 });
+  // Until a port is typed, the field shows the usual one of the address: 443 after "https://", else 80.
+  let portTyped = false;
+  port.addEventListener('input', () => { portTyped = !!(port.value || '').trim(); });
+  address.addEventListener('input', () => { if (!portTyped) port.value = /^\s*https:\/\//i.test(address.value || '') ? '443' : '80'; });
   const user = h('ak-field', { label: rtsp ? 'User name' : 'ONVIF user name', maxlength: NAME_AT_MOST });
   const pass = h('ak-field', { label: 'Password', type: 'password', autocomplete: 'new-password', maxlength: 256 });
   const split = h('div', { class: 'chk-split' });
@@ -101,14 +108,18 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
       if (!p) stop('Type the stream address as rtsp://host:port/path. User name and password go into their own fields.');
       return { ...p, ...login };
     }
-    let host = (address.value || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    const typedAddress = (address.value || '').trim();
+    const secure = /^https:\/\//i.test(typedAddress);
+    let host = typedAddress.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
     const own = /^(\[[^\]]*\]|[^:]*):(\d{1,5})$/.exec(host);
-    if (own) { [, host] = own; port.value = own[2]; address.value = host; }
+    if (own) { [, host] = own; port.value = own[2]; portTyped = true; address.value = secure ? `https://${host}` : host; }
     const n = Number((port.value || '').trim());
     if (!isAddress(host)) stop('Type the address of the device: an IP address or a host name.');
     if (!/^\d{1,5}$/.test((port.value || '').trim()) || n < 1 || n > 65535) stop('The port is a number from 1 to 65535.');
-    return { host, port: n, ...login };
+    return { host, port: n, secure, ...login };
   }
+  /** The address of an ONVIF device with its scheme, as the reports say it. */
+  const deviceAt = () => `${st.target.secure ? 'https' : 'http'}://${st.target.host}:${st.target.port}`;
 
   // ----- check
   const checkBox = h('div', { class: 'wiz-part' });
@@ -125,7 +136,7 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
     let report = null;
     let failed = '';
     try {
-      report = await post(`recorders/${encodeURIComponent(recorderId)}/check/${way}`, rtsp ? { url: t.url, userName: t.userName, password: t.password } : { address: t.host, port: t.port, userName: t.userName, password: t.password });
+      report = await post(`recorders/${encodeURIComponent(recorderId)}/check/${way}`, rtsp ? { url: t.url, userName: t.userName, password: t.password } : { address: t.secure ? `https://${t.host}` : t.host, port: t.port, userName: t.userName, password: t.password });
     } catch (e) { failed = e.message; }
     if (mine !== st.asked || st.closed) return;
     st.asking = false;
@@ -161,7 +172,7 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
       for (const [k, label] of Object.entries(SET_LABELS)) out.push([label, text(set[k])]);
       if (set.microphone) out.push(['Microphone', `${typeof set.microphone === 'string' ? set.microphone : st.report?.audio?.codec || 'Sound'}, enabled`]);
     } else {
-      if (set.ptz) out.push(['PTZ', 'enabled (Milestone leaves it off)']);
+      if (set.ptz) out.push(['PTZ', `enabled${predicted().cameras > 1 ? ' for the first camera only' : ''} (Milestone leaves it off)`]);
       else if (st.report?.ptz?.present) out.push(['PTZ', 'left off (incomplete)']);
       out.push(['Devices enabled', foundWords()]);
     }
@@ -191,7 +202,7 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
         h('div', { class: 'wiz-part' }, h('div', { class: 'cap' }, rtsp ? 'Checked' : 'Report'), h('div', { class: 'group chk-list' }, (r.steps || []).map(stepRow))),
         h('div', { class: 'wiz-part' },
           rtsp ? null : section('ONVIF conformance, as the device declares it',
-            fact('Device', [device.make, device.model].filter(Boolean).join(' ')), fact('Firmware', text(device.firmware)),
+            fact('Address', deviceAt()), fact('Device', [device.make, device.model].filter(Boolean).join(' ')), fact('Firmware', text(device.firmware)),
             fact('ONVIF version', text(r.version)),
             declared().map((p) => h('div', { class: 'row' }, h('span', { class: `badge chk-profile${p.declared ? ' on' : ''}` }, text(p.letter)),
               h('span', { class: 'grow' }, h('span', { class: 'title' }, p.declared ? PROFILES[p.letter]?.[0] || 'Declared' : 'Not declared'), PROFILES[p.letter] ? h('span', { class: 'sub' }, PROFILES[p.letter][1]) : null)))),
@@ -204,12 +215,11 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
   function reportText() {
     const r = st.report;
     const device = r.device || {};
-    return [`ONVIF device ${st.target.host}:${st.target.port}, checked from the OpenXClient computer`,
-      [r.summary?.text, r.summary?.detail].filter(Boolean).join('. '),
+    return [`ONVIF device ${deviceAt()}, checked from the OpenXClient computer`,
+      [r.summary?.text, r.summary?.detail].filter(Boolean).join(' '),
       [device.make, device.model, device.firmware && `firmware ${device.firmware}`, r.version && `ONVIF ${r.version}`].filter(Boolean).join(', '),
-      ...(r.steps || []).map((s) => `${LABELS[s.key] || s.key} (${s.state}): ${[s.text, s.hint].filter(Boolean).join('. ')}`),
+      ...(r.steps || []).map((s) => `${LABELS[s.key] || s.key} (${s.state}): ${[s.text, s.hint].filter(Boolean).join(' ')}`),
       ...declared().map((p) => `Profile ${p.letter}: ${p.declared ? 'declared' : 'not declared'}`),
-      ...(r.services || []).map((s) => `Service ${s.name} ${text(s.version)}`),
       ...(r.streams || []).map((s) => `Stream ${s.name}: ${videoWords(s)}`),
       ...willBeSet().map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('\n');
   }
@@ -325,35 +335,42 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
       const r = await l.work();
       l.state = r?.skip !== undefined ? 'skip' : r?.warn !== undefined ? 'warn' : 'done';
       l.said = r?.skip ?? r?.warn ?? r ?? '';
-    } catch (e) { l.state = 'fail'; l.said = e.message; }
+      l.missed = !!r?.missed; // left undone because something before it failed
+    } catch (e) { l.state = 'fail'; l.said = e.message; l.missed = true; }
     if (l.state !== 'skip') l.took = `${Math.max(1, Math.round((performance.now() - began) / 1000))} s`;
     if (!st.closed) paintRun();
     return l.state !== 'fail';
   }
 
-  const need = (what) => { if (!what) return { skip: 'Left out: the devices of the hardware could not be read.' }; return null; };
+  const need = (what) => { if (!what) return { skip: 'Left out: the devices of the hardware could not be read.', missed: true }; return null; };
   const hardwarePath = () => `hardware/${encodeURIComponent(st.hardware)}`;
 
   async function addHardwareOnce() {
     const t = st.target;
     const driver = checkDriver(drivers, way);
     if (!driver) stop(`${recorder} does not list the ${about.driver}.`);
+    // A second hardware at the same address and port is taken by Milestone and never started by the recording
+    // server (6.7). Asked anew, so that a hardware removed a moment ago is not in the way; a reading that fails
+    // stops nothing.
+    await post('status/refresh').catch(() => {});
+    let rows = [];
+    try { rows = (await get('status/hardware')).rows || []; } catch { /* not known */ }
+    const there = rows.flatMap((row) => {
+      let at = null;
+      try { at = new URL(row.address); } catch { return []; }
+      return hostKey(at.hostname) === hostKey(t.host) ? [{ row, port: Number(at.port) || (at.protocol === 'https:' ? 443 : 80) }] : [];
+    });
     // The RTSP port is a setting of the stream, so the port of the hardware's own address carries nothing for a
-    // Universal hardware. It must only differ from every other hardware at this host: a second one at the same
-    // address and port is taken by Milestone and never started by the recording server (6.7).
-    let webPort = 80;
+    // Universal hardware: it takes one no hardware at this host has. The port of an ONVIF device is the device's.
+    let webPort = rtsp ? 80 : t.port;
     if (rtsp) {
-      const used = new Set();
-      try {
-        for (const row of (await get('status/hardware')).rows || []) {
-          let at = null;
-          try { at = new URL(row.address); } catch { continue; }
-          if (at.hostname.toLowerCase() === String(t.host).toLowerCase().replace(/^\[|\]$/g, '')) used.add(Number(at.port) || (at.protocol === 'https:' ? 443 : 80));
-        }
-      } catch { /* not known: the usual port */ }
+      const used = new Set(there.map((x) => x.port));
       while (used.has(webPort) && webPort < 80 + 64) webPort += 1;
+    } else {
+      const taken = there.find((x) => x.port === t.port && String(x.row.recorderId).toLowerCase() === recorderId.toLowerCase());
+      if (taken) stop(`“${taken.row.name}” is at this address and port in Milestone. Milestone would take a second hardware there, but ${recorder} would never start it. Remove “${taken.row.name}” first, or use it.`);
     }
-    const made = await post(`recorders/${encodeURIComponent(recorderId)}/hardware`, { address: `${t.host}:${rtsp ? webPort : t.port}`, https: false, driverId: driver.id, userName: t.userName, password: t.password })
+    const made = await post(`recorders/${encodeURIComponent(recorderId)}/hardware`, { address: `${t.host}:${webPort}`, https: !rtsp && t.secure, driverId: driver.id, userName: t.userName, password: t.password })
       .catch((e) => {
         // Without an answer, or with a failure of a server, the task may have gone through.
         st.unsure = !e.status || e.status >= 500 || e.body?.outcome === 'running';
@@ -415,7 +432,7 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
     if (!entry) stop('Milestone offers no PTZ setting for this hardware.');
     await put(`${hardwarePath()}/hardwarePtzSettings`, bodiesOf([{ part: 'hardwarePtzSettings', path: entry.path, value: true }]).hardwarePtzSettings);
     const [now] = await read();
-    return String(now?.v) === 'true' ? 'PTZ is enabled.' : { warn: 'Milestone did not keep PTZ enabled.' };
+    return String(now?.v) === 'true' ? `PTZ is enabled${predicted().cameras > 1 ? ' for the first camera' : ''}.` : { warn: 'Milestone did not keep PTZ enabled.' };
   }
 
   const deviceOf = (l) => st.devices?.[l.kind]?.[l.i];
@@ -432,7 +449,7 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
       try { await put(`devices/${l.kind}/${d.id}`, body); l.on = l.check.checked; } catch (e) { failed.push(`${l.label}: ${e.message}`); }
     }
     if (failed.length) stop(failed.join(' '));
-    return st.devices ? '' : { warn: 'Only the hardware was named: its devices could not be read.' };
+    return st.devices ? '' : { warn: 'Only the hardware was named: its devices could not be read.', missed: true };
   }
 
   async function groupAll() {
@@ -466,23 +483,25 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
   /** The state of the camera as the service has it, its recording server asked each time; a minute at most. */
   async function firstPicture() {
     if (need(st.devices)) return need(st.devices);
-    if (!st.lines.some((l) => l.kind === 'cameras' && l.i === 0 && l.on)) return { skip: 'The camera is not enabled.' };
+    const camera = st.lines.find((l) => l.kind === 'cameras' && l.i === 0);
+    if (!camera?.on) return { skip: 'The camera is not enabled.', missed: !!camera?.check.checked }; // ticked and still off: enabling it failed
     const until = Date.now() + PICTURE_FOR;
     while (!st.closed && Date.now() < until) {
       await new Promise((resolve) => { st.wake = resolve; st.timer = setTimeout(resolve, PICTURE_EVERY); });
       if (st.closed) break;
       let row = null;
       try { row = await get(`status/devices/${encodeURIComponent(st.camera)}?fresh=1`); } catch { /* not known yet: asked again */ }
-      if (row?.state === 'online') return `${upper(recorder)} reaches the device.`;
+      if (row?.state === 'online') return `${capital(recorder)} reaches the device.`;
       if (row?.state === 'unlicensed') return { warn: 'The camera is not licensed, so it gives no picture until a licence is added.' };
     }
-    return { warn: `No picture yet. ${upper(recorder)} most likely cannot reach ${st.target.host} on its network, or the login is not the one of the device.` };
+    // The last cause is one the reading before the add cannot rule out: a hardware this user does not see, or one written as a name instead of an address.
+    return { warn: `No picture yet. ${capital(recorder)} most likely cannot reach ${st.target.host} on its network, or the login is not the one of the device. It can also be that Milestone has another hardware for this device at the same address and port: the recording server starts only one of them.` };
   }
 
   async function addAll() {
     const ticked = () => enabled().length;
     const name = (hwName.value || '').trim();
-    const adding = line(`Adding the hardware to ${recorder}`, `${about.driver}, ${st.target.host}`, addHardwareOnce);
+    const adding = line(`Adding the hardware to ${recorder}`, `${about.driver}, ${st.target.secure && !rtsp ? deviceAt() : st.target.host}`, addHardwareOnce);
     const after = [
       line('Reading what Milestone made of it', '', readDevices),
       rtsp ? line('Setting the stream', '', setStream) : null,
@@ -530,10 +549,10 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
   }
   function outcome(name) {
     const short = st.run.filter((l) => l.state === 'fail' || l.state === 'warn');
-    const missing = st.run.filter((l) => l.state === 'fail');
+    const missing = st.run.filter((l) => l.missed);
     st.short = short.length > 0;
     return h('ak-banner', { kind: short.length ? 'warn' : 'ok' }, missing.length
-      ? `“${name}” is in Milestone on ${recorder}. Not done: ${missing.map((l) => l.title.toLowerCase()).join(', ')}. The other steps are done.`
+      ? `“${name}” is in Milestone on ${recorder}. Not done: ${missing.map((l) => lowerFirst(l.title)).join(', ')}.`
       : short.length ? `“${name}” is in Milestone on ${recorder}. Look at the lines with a warning.` : `“${name}” is in Milestone on ${recorder}.`);
   }
 
@@ -547,7 +566,10 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
   ].map((kids) => h('div', { class: 'wiz-panel', hidden: true }, kids));
   const steps = h('ol', { class: 'wiz-steps', 'aria-label': 'Steps' }, STEPS.map((s, i) => h('li', {}, h('b', {}, String(i + 1)), h('span', {}, s))));
   const button = (cls = '', onclick = null) => h('button', { slot: 'foot', class: `pill${cls}`, type: 'button', onclick });
-  const cancel = button(' at-start', () => leave());
+  // The second click of a double-click does nothing: by then the button may be that of the next step.
+  const press = (b, job) => b.addEventListener('click', (e) => { if (e.detail <= 1) job(); });
+  const cancel = button(' at-start');
+  press(cancel, () => leave());
   cancel.textContent = 'Cancel';
   const back = button();
   const copy = button('', () => navigator.clipboard.writeText(reportText()).then(() => toast('Copied', { kind: 'ok' }), (e) => toast(e.message, { kind: 'bad' })));
@@ -572,6 +594,7 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
     // At the end of a run that went well "Add another" stands where "Back" was.
     back.hidden = run && !refused && !(end && !st.short);
     back.disabled = st.busy;
+    again.disabled = st.busy;
     back.textContent = end ? 'Add another' : 'Back';
     copy.hidden = !(s === S_CHECK && !rtsp && st.report && navigator.clipboard);
     // "Check again" on the report, "Try again" after a refusal, "Remove it again" after a step that fell short.
@@ -592,7 +615,7 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
   /** Back to the first step of "Add hardware", with this way still chosen or not. */
   const restart = (chosen) => { d.dataset.left = '1'; d.close(); addHardware(recorderId, chosen); };
 
-  next.addEventListener('click', async () => {
+  press(next, async () => {
     if (st.busy) return;
     say('');
     try {
@@ -611,7 +634,7 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
       } else openItem(st.camera && !st.short ? `cam:${st.camera}` : `hw:${st.hardware}`);
     } catch (e) { st.busy = false; st.locked = false; say(e.message); foot(); }
   });
-  back.addEventListener('click', () => {
+  press(back, () => {
     if (st.busy) return;
     if (st.step === S_ADDRESS) restart(way);
     else if (st.step === S_CHECK) { st.asked += 1; st.asking = false; show(S_ADDRESS); }
@@ -619,26 +642,37 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
     else if (!st.hardware) { st.over = false; d.setAttribute('label', `${about.heading} to ${recorder}`); show(S_ADDRESS); }
     else restart();
   });
-  again.addEventListener('click', async () => {
+  press(again, async () => {
     if (st.busy) return;
     say('');
     try {
       if (st.step === S_CHECK) await check();
       else if (!st.hardware) { licences.again(); await addAll(); }
-      else await removeHardware(st.hardware, { done: () => d.close() });
+      else {
+        // Its question comes after a reading: until it is answered, no second one is asked.
+        st.busy = true;
+        foot();
+        try { await removeHardware(st.hardware, { done: () => d.close() }); } finally { st.busy = false; foot(); }
+        keepFocus(again);
+      }
     } catch (e) { say(e.message); }
   });
   async function leave() {
-    if (st.busy || st.step === S_ADD && st.locked) return;
-    if (st.step !== S_ADD && typed() && !(await confirmDialog('What you entered here is lost.', { title: 'Close without finishing?', ok: 'Close', danger: true }))) return;
-    d.close();
+    if (st.busy || st.leaving || st.step === S_ADD && st.locked) return;
+    st.leaving = true;
+    const stay = st.step !== S_ADD && typed() && !(await confirmDialog('What you entered here is lost.', { title: 'Close without finishing?', ok: 'Close', danger: true }));
+    st.leaving = false;
+    if (!stay) d.close();
   }
   d.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return; } // a held Enter presses one button once
     if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); leave(); }
     if (e.key === 'Enter' && st.step === S_ADDRESS && e.target.closest('input') && !next.disabled) { e.preventDefault(); next.click(); }
   });
   d.addEventListener('close', (e) => {
     if (e.target !== d || d.querySelector('dialog')?.open) return;
+    // The browser closes it all the same on a second Escape: it stays while it writes, so no step is left out.
+    if (st.locked && !d.dataset.gone) { d.open(); return; }
     st.closed = true;
     st.asked += 1;
     d.dataset.left = '1';
