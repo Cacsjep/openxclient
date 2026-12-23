@@ -7,6 +7,12 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-23
+
+### Added
+
+- **Logs of a certain day**: The audit, system and event log of Milestone take a time range from one moment to another.
+
 ## [1.2.0] - 2026-12-23
 
 ### Added

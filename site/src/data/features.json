@@ -1,5 +1,5 @@
 {
-  "basedOn": "1.2.0",
+  "basedOn": "1.2.1",
   "updated": "2026-12-23",
   "statuses": {
     "built": { "label": "Built", "weight": 1, "meaning": "In OpenXClient. If something does not work on your system, open an issue on GitHub." },
