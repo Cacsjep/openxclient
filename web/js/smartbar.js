@@ -21,6 +21,7 @@ import { allNodes as treeNodes } from './tree.js';
 import { lastStatus, rereadTree } from './status.js';
 import { serversData, rereadServers } from './servers.js';
 import * as dialogs from './dialogs.js';
+import { canKind, create, kindOf } from './rules.js';
 import { formDialog, momentField } from './ui.js';
 import { AI, ask, attachTalk, chooseEntry, chosenEntry, forgetTalk, offeredEntries, outsideMark, readEntries, talking, talkNode, talkRows, stepTurn, thingNamed, turnSeen, turnTo, working } from './assistant.js';
 
@@ -217,6 +218,12 @@ function commands() {
     full ? cmd('Leave full screen', FULL, () => document.exitFullscreen?.().catch(() => {}), 'fullscreen') : cmd('Full screen', FULL, () => document.documentElement.requestFullscreen?.().catch(() => toast('The browser did not allow full screen.', { kind: 'bad' })), 'fullscreen'),
     // The wizard of each recording server; only once something is typed or with the chip: there may be many.
     ...(can('addHardware') ? (lastStatus()?.recorders || []).map((r) => ({ ...cmd(`${r.name} Add hardware`, ic('plus'), () => import('./devadmin.js').then((m) => m.addHardware(r.id)), 'recording server camera new'), id: `cmd:addhw:${r.id}`, typed: true })) : []),
+    // As the tree and the pages offer them: users and roles to administrators, a rule to who may change rules. Listed as above.
+    ...[
+      S.admin && cmd('New basic user', ic('plus'), () => dialogs.basicUser({}), 'add create account login'),
+      S.admin && cmd('New role', ic('plus'), () => dialogs.newRole(), 'add create permissions security'),
+      canKind(kindOf('rules')) && cmd('New rule', ic('plus'), () => create('rules'), 'add create event action'),
+    ].filter(Boolean).map((x) => ({ ...x, typed: true })),
     S.docs ? cmd('Documentation', ic('help'), () => window.open('docs/index.html', '_blank', 'noopener'), 'help manual') : null,
     cmd(`Sign out ${S.user || ''}`.trim(), ic('logout'), () => shell.signOut(), 'log out leave'),
   ].filter(Boolean);

@@ -60,6 +60,8 @@ folders of a group or view).
 | **Client Settings** | The [Client Settings](../../viewing/views/#client-settings), in the Viewing mode |
 | **Hide offline cameras in the Live tree**, **Show offline cameras in the Live tree**, **Show stream statistics**, **Hide stream statistics**, **Show bounding boxes**, **Hide bounding boxes**, **Show recording and motion dots**, **Hide recording and motion dots**, **Camera name always**, **Camera name on hover**, **Keep aspect ratio**, **Fill the pane**, **Adaptive streaming on**, **Adaptive streaming off**, **Sound for a new alarm on**, **Sound for a new alarm off** | Each Viewing setting of the Client Settings changed at once, without the dialog; the command offers the other value than the one set. In the Viewing mode |
 | ***Recording server* Add hardware** | The [Add hardware](../../guide/hardware/#add-hardware) wizard of that recording server, for who may add hardware. Shown once you type or press the chip **Commands** |
+| **New basic user**, **New role** | The dialog for a [new basic user](../../guide/users/#new-basic-user) or a [new role](../../guide/roles/#new-role), for administrators. Shown once you type or press the chip **Commands** |
+| **New rule** | The [rule wizard](../../guide/rules-events/#a-new-rule), for who may change rules. Shown once you type or press the chip **Commands** |
 | **Light theme**, **Dark theme** | The other theme |
 | **Full screen**, **Leave full screen** | The whole screen for OpenXClient |
 | **Documentation** | This documentation, when the service carries it |

@@ -739,7 +739,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   the bar closed or the talk cleared, a toast says how the press ended, refusals too.
 - Commands: the other mode, Live / Archive and "Go to a time…" (of what the hash shows), Alarms
   (`#viewing/alarms`; "Alarms (Alt+A)" in the Viewing mode), "Sync views" (the tree's views, dashboards and maps read again now; Viewing mode only, owner's wish), Client Settings and each of its Viewing settings as the command that turns it the other way ("Show stream statistics", "Fill the pane", …; `viewingSettings`, `setClient`; Viewing mode only, owner's wish), Light / Dark theme, Full screen,
-  Documentation (when built in), Sign out, and "<recording server> Add hardware" for each (opens its wizard; who may add hardware; only once something is
+  Documentation (when built in), Sign out, "New basic user", "New role" (`S.admin`) and "New rule" (`canKind` of rules.js), each the dialog or wizard of the tree and the pages, and "<recording server> Add hardware" for each (opens its wizard; who may add hardware; these four only once something is
   typed or with the chip Commands; owner's wish, 2026-12-19). **Nothing that deletes or changes Milestone by itself.**
 - Sources: only what the page shows the user: the Viewing mode's reads (`viewing/cameras`,
   `viewing/xprotect`, `alarms?state=open`, kept 15 s to 2 min) and `tree.allNodes()`;
