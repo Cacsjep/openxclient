@@ -31,7 +31,7 @@ again every 30 seconds. The page remembers how long a time you chose.
 
 ## What you see
 
-The page has everything, one part under the other. **Details ›** beside a heading, a press on a recording server
+The page has everything, one part under the other: the recording servers, the cameras, Milestone and, last, this service. **Details ›** beside a heading, a press on a recording server
 or a press on a camera of the table shows one thing alone, and **Overview** above it leads back. The recording
 servers and the cameras each have a search of their own.
 

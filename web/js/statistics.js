@@ -659,13 +659,14 @@ export function statisticsPage(main, { chrome }) {
     if (all.every((d) => !d)) return reading();
     if (all.every((d) => d?.empty)) return h('ak-empty', { heading: 'No statistics yet' });
     return [
-      sect('milestone', 'milestone'), part(data.milestone, (d, t) => milestonePart(d, t, draw)),
       sect('recorders'), part(data.recorders, (d, t) => h('div', { class: 'st-grid' }, stateCard(d, t, draw), serversCard())),
       sect('cameras', 'cameras'), part(data.cameras, (d, t) => {
         const made = camerasPart(d, t, draw, () => search, (id) => choose(`camera:${id}`), find);
         refill = made.refill;
         return made.el;
       }),
+      // What is watched comes first: the cameras and the recording servers; this service is last (owner, 2026-12-23).
+      sect('milestone', 'milestone'), part(data.milestone, (d, t) => milestonePart(d, t, draw)),
       sect('service', 'service'), part(data.service, (d, t) => servicePart(d, t, draw)),
     ];
   }
