@@ -485,9 +485,11 @@ onReset(() => { mobileNow = null; });
 export function mobileUsersCard() {
   if (!mobileNow?.servers?.length) return null;
   const rows = mobileNow.servers.flatMap((m) => (m.status?.users || []).map((u, i) => [m, { ...u, name: u.name || `User ${i + 1}` }]));
-  if (!rows.length) return card('Mobile users', null, h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Nobody uses the mobile app now.'));
+  // Read over http (the https address did not answer, or Milestone names none): said here too, per mobile server.
+  const plain = mobileNow.servers.filter((m) => m.warning).map((m) => h('ak-banner', { kind: 'warn' }, mobileNow.servers.length > 1 ? `${m.name}: ${m.warning}` : m.warning));
+  if (!rows.length) return card('Mobile users', null, plain, h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Nobody uses the mobile app now.'));
   const several = new Set(rows.map(([m]) => m.id)).size > 1;
-  return card('Mobile users', null, h('div', { class: 'ov-rows' }, rows.map(([m, u]) => line(`go:mobile:${m.id}`, null,
+  return card('Mobile users', null, plain, h('div', { class: 'ov-rows' }, rows.map(([m, u]) => line(`go:mobile:${m.id}`, null,
     h('span', { class: 'ov-two' }, h('strong', {}, u.name), several ? h('small', {}, m.name) : null), `${bitrate(u.bytesOut)} out · ${bitrate(u.bytesIn)} in`))));
 }
 

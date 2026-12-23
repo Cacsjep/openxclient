@@ -688,7 +688,7 @@ function mobileStatus(id) {
     // The mobile server names nobody to this login (6.10): users are numbered in its order.
     const name = (u) => u.name || `User ${st.users.indexOf(u) + 1}`;
     const streams = users.flatMap((u) => u.connections.map((c) => [name(u), c.kind, c.data, c.stream, kbit(c.bytesIn), kbit(c.bytesOut), c.fps === null || c.fps === undefined ? '–' : [`${Math.round(c.fps * 10) / 10}`, c.fps]]));
-    fill(el, cards(section('Mobile server', fact('Version', st.version), fact('Up since', st.upSince ? when(st.upSince) : null), fact('CPU', st.cpu === null || st.cpu === undefined ? null : `${Math.round(st.cpu)} %`), fact('Threads', st.threads), fact('Hardware-accelerated streams', st.hwAccelerated), fact('Read', when(r.at)))),
+    fill(el, r.warning ? h('ak-banner', { kind: 'warn' }, r.warning) : null, cards(section('Mobile server', fact('Version', st.version), fact('Up since', st.upSince ? when(st.upSince) : null), fact('CPU', st.cpu === null || st.cpu === undefined ? null : `${Math.round(st.cpu)} %`), fact('Threads', st.threads), fact('Hardware-accelerated streams', st.hwAccelerated), fact('Read', when(r.at)))),
       h('div', { class: 'cap' }, 'Users'),
       users.length ? mobileTable('Users', 'mobile.users', ['Name', 'State', 'Connections', 'In', 'Out'], users.map((u) => [name(u), stateWords(u.state), [String(u.connections.length), u.connections.length], [bitrate(u.bytesIn), u.bytesIn], [bitrate(u.bytesOut), u.bytesOut]])) : h('ak-empty', { heading: 'Nobody uses the mobile app now' }),
       // Milestone 2026 R2 names no camera of a connection (its id is the zero GUID) [M]: there is no column for it.

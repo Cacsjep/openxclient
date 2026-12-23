@@ -154,6 +154,17 @@ pub(crate) async fn mobile_items(client: &Milestone) -> Result<Vec<(Value, Strin
     }).collect())
 }
 
+/// The addresses Milestone names of the mobile server of an item (`servers`), the https ones first; at most four.
+pub(crate) async fn mobile_addresses(client: &Milestone, items: &[(Value, String)]) -> Vec<Vec<String>> {
+    let services = get(client, "servers").await.unwrap_or(Value::Null);
+    items.iter().map(|(item, _)| {
+        let mut all: Vec<String> = rows(&services).iter().find(|s| same(s["id"].as_str().unwrap_or(""), item["ServerId"].as_str().unwrap_or("-"))).and_then(|s| s["addresses"].as_array()).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+        all.sort_by_key(|a| !a.to_ascii_lowercase().starts_with("https://")); // stable: Milestone's order within each
+        all.truncate(4);
+        all
+    }).collect()
+}
+
 /// `GET /api/servers`: what the tree shows under "Failover servers" and "Mobile servers". A part
 /// that cannot be read (no permission) is empty and says why.
 pub async fn list(State(app): State<App>, Extension(me): Extension<Me>) -> Json<Value> {

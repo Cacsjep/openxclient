@@ -459,12 +459,15 @@ pub struct Reading {
     pub at: Option<String>,
     pub status: Option<ServerStatus>,
     pub error: Option<String>,
+    /// Said when the status is read over http: which https address did not answer, or that Milestone names none.
+    pub warning: Option<String>,
 }
 
 struct Server {
     id: String,
     name: String,
-    url: String,
+    /// Where to ask, the https addresses first.
+    urls: Vec<String>,
 }
 
 #[derive(Default)]
@@ -551,6 +554,29 @@ fn communication_url(address: &str) -> Option<String> {
     Some(format!("{}://{host}{}/XProtectMobile/Communication", url.scheme(), url.port().map(|p| format!(":{p}")).unwrap_or_default()))
 }
 
+/// `https://host:port` of an address of ours, to say it in a sentence.
+fn origin(url: &str) -> String {
+    url.strip_suffix("/XProtectMobile/Communication").unwrap_or(url).to_string()
+}
+
+/// What to say when a session runs over http (owner, 2026-12-23: https first, http when it does not answer, and a
+/// warning that says which).
+fn plain_note(urls: &[String], used: &str) -> Option<String> {
+    if !used.starts_with("http://") {
+        return None;
+    }
+    Some(match urls.iter().find(|u| u.starts_with("https://")) {
+        Some(tls) => format!("{} does not answer, so this is read over {}, without TLS. Check the https port and the certificate of the mobile server, and avoid http.", origin(tls), origin(used)),
+        None => format!("Milestone names only an http address of this mobile server ({}): this is read without TLS. Set up https on the mobile server, and avoid http.", origin(used)),
+    })
+}
+
+/// Whether nothing answered at an address: only then the next one is tried. A refused login is never sent twice
+/// (each try is an entry in the audit log).
+fn no_answer(why: &str) -> bool {
+    why.starts_with("The mobile server did not answer in time") || why.starts_with("The mobile server does not answer")
+}
+
 /// The login of the service account, its password taken out of the settings so that it is overwritten.
 struct Login {
     key: String,
@@ -578,9 +604,21 @@ async fn read_one(http: &reqwest::Client, server: &Server, session: Option<Sessi
             Some(s) => s,
             None => {
                 let started = Instant::now();
-                match sign_in(http, &server.url, &login.user, &login.password, login.windows).await {
+                let mut signed = Err("Milestone names no address of this mobile server.".to_string());
+                for (i, url) in server.urls.iter().enumerate() {
+                    let tried = sign_in(http, url, &login.user, &login.password, login.windows).await;
+                    // The first address says why when none answers: it is the one that should.
+                    let go_on = tried.as_ref().err().is_some_and(|e| no_answer(e));
+                    if i == 0 || tried.is_ok() {
+                        signed = tried;
+                    }
+                    if !go_on {
+                        break;
+                    }
+                }
+                match signed {
                     Ok(s) => {
-                        crate::info!("mobile server signed in {} ms={}", crate::log::kv("server", &server.name), started.elapsed().as_millis());
+                        crate::info!("mobile server signed in {} tls={} ms={}", crate::log::kv("server", &server.name), s.url.starts_with("https://"), started.elapsed().as_millis());
                         fresh = true;
                         s
                     }
@@ -685,7 +723,8 @@ async fn round(app: &AppState, login: &Login, sessions: &mut HashMap<String, Ses
     if due {
         match crate::api::servers::mobile_items(&client).await {
             Ok(items) => {
-                *servers = items.iter().take(SERVERS_AT_MOST).filter_map(|(item, address)| Some(Server { id: item["Id"].as_str()?.to_lowercase(), name: item["Name"].as_str().unwrap_or("").to_string(), url: communication_url(address).unwrap_or_default() })).collect();
+                let named = crate::api::servers::mobile_addresses(&client, &items).await;
+                *servers = items.iter().zip(named).take(SERVERS_AT_MOST).filter_map(|((item, _), all)| Some(Server { id: item["Id"].as_str()?.to_lowercase(), name: item["Name"].as_str().unwrap_or("").to_string(), urls: all.iter().filter_map(|a| communication_url(a)).collect() })).collect();
                 *listed = Some((Instant::now(), changes, true));
                 crate::log::recovered(PART, "list", "reading the mobile servers");
             }
@@ -695,7 +734,7 @@ async fn round(app: &AppState, login: &Login, sessions: &mut HashMap<String, Ses
             }
         }
     }
-    let gone: Vec<String> = sessions.keys().filter(|id| !servers.iter().any(|s| &s.id == *id && !s.url.is_empty())).cloned().collect();
+    let gone: Vec<String> = sessions.keys().filter(|id| !servers.iter().any(|s| &s.id == *id && !s.urls.is_empty())).cloned().collect();
     let mut left = HashMap::new();
     for id in gone {
         if let Some(s) = sessions.remove(&id) {
@@ -710,7 +749,7 @@ async fn round(app: &AppState, login: &Login, sessions: &mut HashMap<String, Ses
         let wait = held.get(&server.id).filter(|(until, ..)| session.is_none() && Instant::now() < *until).map(|(.., why)| why.clone());
         let http = &http;
         async move {
-            if server.url.is_empty() {
+            if server.urls.is_empty() {
                 return (None, Err("Milestone names no address of this mobile server.".to_string()), false);
             }
             if let Some(why) = wait {
@@ -729,12 +768,13 @@ async fn round(app: &AppState, login: &Login, sessions: &mut HashMap<String, Ses
             (Some(_), _) => {
                 held.remove(&server.id);
             }
-            (None, Err(why)) if !waited && !server.url.is_empty() => {
+            (None, Err(why)) if !waited && !server.urls.is_empty() => {
                 let next = held.get(&server.id).map_or(HELD_FIRST, |(_, wait, _)| (*wait * 2).min(HELD_MOST));
                 held.insert(server.id.clone(), (Instant::now() + next, next, why.clone()));
             }
             _ => {}
         }
+        let warning = session.as_ref().and_then(|s| plain_note(&server.urls, &s.url));
         if let Some(s) = session {
             sessions.insert(server.id.clone(), s);
         }
@@ -750,7 +790,7 @@ async fn round(app: &AppState, login: &Login, sessions: &mut HashMap<String, Ses
             }
             Err(e) => (None, Some(e)),
         };
-        readings.push(Reading { id: server.id.clone(), name: server.name.clone(), at: Some(now.clone()), status, error });
+        readings.push(Reading { id: server.id.clone(), name: server.name.clone(), at: Some(now.clone()), status, error, warning });
     }
     name_cameras(&client, &mut readings, cameras).await;
     *app.mobile.readings.lock().unwrap_or_else(|e| e.into_inner()) = readings;
@@ -894,6 +934,17 @@ mod tests {
     }
 
     #[test]
+    fn a_session_over_http_says_which_https_address_did_not_answer() {
+        let c = |a: &str| communication_url(a).unwrap();
+        let both = [c("https://mobile.vms.example:8082/"), c("http://mobile.vms.example:8081/")];
+        assert_eq!(plain_note(&both, &both[0]), None);
+        assert_eq!(plain_note(&both, &both[1]).unwrap(), "https://mobile.vms.example:8082 does not answer, so this is read over http://mobile.vms.example:8081, without TLS. Check the https port and the certificate of the mobile server, and avoid http.");
+        assert!(plain_note(&both[1..], &both[1]).unwrap().starts_with("Milestone names only an http address of this mobile server (http://mobile.vms.example:8081)"));
+        // Only an address where nothing answers is followed by the next: a refused login is sent once.
+        assert!(no_answer("The mobile server did not answer in time.") && !no_answer("The mobile server refused the login of the service account (InvalidCredentials)") && !no_answer("The mobile server answered with HTTP 404."));
+    }
+
+    #[test]
     fn every_session_ends_when_nobody_looks_the_login_changes_or_the_service_stops() {
         assert_eq!(ends(false, true, false), None);
         assert_eq!(ends(false, false, false), Some("nobody looks"));
@@ -960,12 +1011,13 @@ mod tests {
     async fn sign_in_status_and_sign_out_against_a_stand_in_mobile_server() {
         let (url, seen) = mobile_stand_in("Mobile-Secret-9001");
         let http = http(false).unwrap();
-        let server = Server { id: "m".into(), name: "Mobile".into(), url: url.clone() };
+        let server = Server { id: "m".into(), name: "Mobile".into(), urls: vec!["https://127.0.0.1:9/XProtectMobile/Communication".into(), url.clone()] }; // nothing answers at the first
         let login = Login { key: String::new(), user: "CORP\\svc".into(), password: Zeroizing::new("Mobile-Secret-9001".into()), windows: true, accept_untrusted: false };
         let (session, said, fresh) = read_one(&http, &server, None, &login).await;
         let mut status = parse_status(&said.unwrap()).unwrap();
         without_own(&mut status.users, &login.user);
-        assert!(fresh && session.is_some());
+        assert!(fresh && session.as_ref().is_some_and(|s| s.url == url), "the second address is used when nothing answers at the first");
+        assert!(plain_note(&server.urls, &url).is_some());
         assert_eq!((status.threads, status.users.iter().map(|u| u.name.clone().unwrap()).collect::<Vec<_>>()), (Some(9), vec!["anna".to_string()]));
         // The session is kept: the next reading signs in no more.
         let (session, said, fresh) = read_one(&http, &server, session, &login).await;
