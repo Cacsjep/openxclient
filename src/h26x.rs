@@ -184,6 +184,17 @@ impl Sets {
     }
 }
 
+/// The picture size that one SPS (a NAL unit with its header, without a start code) says.
+pub fn picture_size(sps: &[u8], codec: Codec) -> Option<(u32, u32)> {
+    let first = *sps.first()?;
+    let shape = match codec {
+        Codec::H264 if first & 0x1F == 7 => h264_shape(sps),
+        Codec::H265 if (first >> 1) & 0x3F == 33 => h265_shape(sps),
+        _ => None,
+    }?;
+    Some((shape.width, shape.height))
+}
+
 /// The parameter sets of a stream with the picture size from its SPS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Params {

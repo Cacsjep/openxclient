@@ -187,6 +187,7 @@
 | The guide is a short register, `AGENTS.md`, with the bulk in topic files under `docs\agents\`; the section numbers stay | `CLAUDE.md` loads `AGENTS.md` into every agent session; a guide of 160k tokens filled it before any work began. Kept numbers keep every reference "(6.13)" in code and docs true. |
 | npm scripts are off for the site (`ignore-scripts`) and globally on every computer that works here | Owner's decision: a package that is taken over runs its code at the installation; nothing here needs such a script. |
 | The rules for contributors and their agents stand first in `AGENTS.md` (section 0), and a script checks what a script can | OpenXClient is written almost wholly with agents and open to everybody; some tools load only the beginning of a long file, and a rule that is checked needs no reviewer's memory. |
+| The service checks an RTSP or ONVIF device at an address typed in the page, before it is added (5.11): the one outbound call whose address comes from a request. Only for who may add hardware there, capped in time and size, only fields of a report come back | Owner's decision (2026-12-23): Milestone checks nothing when a Universal hardware is added, so a wrong path or codec is only seen afterwards. |
 
 Settled with the owner: GitHub owner `Cacsjep`, copyright holder "OpenXClient contributors", first
 version `0.1.0`. Still open: the install test on a test computer, the date of the first tag, code

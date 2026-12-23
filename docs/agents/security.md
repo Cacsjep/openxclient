@@ -86,6 +86,7 @@
 | Recordings retrieved from a camera's own storage | the user's own login; Read and Retrieve remote recordings of the camera asked first (`Visible.retrieve`); the task record cleaned up with the service account |
 | The status of the mobile servers and who uses them (`status/mobile`, 6.10) | service account, signed in to each mobile server as `Basic` or, a Windows account, `ActiveDirectory`; administrators only |
 | The oldest recording of each camera, for the recording span of the statistics (administrators only) | service account and its recorder token |
+| The check of a device before it is added (`recorders/{id}/check/…`, 5.11) | the user's own login says whether the recording server is theirs to add hardware to; the device gets the typed login, never one of Milestone |
 | States of inputs and outputs (`status/io`, a dashboard widget) | service account and its recorder token, kept 10 s for everybody; then filtered to the inputs and outputs the user's own login may read (`Me::sees`) |
 | Recorder token for live view | SOAP login of the service, as one connection serves every viewer of a camera; the user's right is checked first and again every 20 s |
 | Archive, playback in a live cell, timeline and sequences, export | the user's own recorder token (`Me::vms_token`, `recorders::OwnToken`), so the recording server refuses what the user may not play; our own check stays |
@@ -262,7 +263,7 @@ certificate (it sends nothing and follows no redirect).
 
 ### 5.9 Outbound calls to tile providers
 
-- **The only outbound calls that are not to Milestone** are those of `tiles.rs`, the geocoder among them, the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit), and the calls to the address of an assistant (5.10). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
+- **The only outbound calls that are not to Milestone** (beside the checks of a device, 5.11) are those of `tiles.rs`, the geocoder among them, the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit), and the calls to the address of an assistant (5.10). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
 - **Every address is checked twice**, when it is saved and again before each call (`tileservers::may_be_called`): http or https, no user name or password, never the service itself (`Own`: the name the page was opened with, and `localhost` or any loopback address, on the port it was opened with or the port the service listens on), never an address that is link-local (169.254/16, fe80::/10: where clouds answer with their secrets), multicast, reserved or names no single computer, also inside an IPv6 form that carries an IPv4 address (mapped, IPv4-compatible, NAT64, 6to4) and in any spelling of an IPv4 address. **A server of the customer's own network or of this computer, `localhost` with another port, may be named** (owner's decision, 2026-12-19: an administrator sets it). A **name** is resolved by the service's own resolver (`tiles::Reachable`), which leaves out the addresses that may not be called (loopback too, unless the name is `localhost`: its port was checked), and the call goes to what it answered. What keeps a provider's name that begins to answer with an address of the own network harmless: nothing but a tile, a glyph, a sprite or parsed JSON is passed on, and over https the certificate must be valid for that name. Over http, or with "Allow untrusted certificate", only the first holds, and over http the key of the entry crosses the network readable: the administrator's choice.
 - **The test of an entry** (`viewitems/tileservers/test`, administrators only, 30 a minute) calls an address of the request, as `settings/assistant/test` does (5.10): it passes the same checks as a save (`shaped`, `may_be_called`, `Reachable`) and the same client, keeps nothing, and answers a sentence of ours for each part and, for a raster tile, the picture as a `data:` address (PNG, JPEG, WebP or AVIF by its declared type, at most 2 MiB), never the key, a text of the provider or a part of a style. The page shows it in an `img` only. A save does not trust it and tests again.
 - **Two shared clients** (`CLIENTS`), no redirect followed (a 3xx is an error), one that checks the certificate and one that takes any: the second only for an entry with "Allow untrusted certificate" (`allow_untrusted`, off by default, in Activity; the setting "Accept untrusted certificates" belongs to Milestone alone), 10 s for a call and 5 s to connect, an answer of at most 2 MiB (refused while it is read, not after; a gzip answer is unpacked here and counts unpacked too, another `Content-Encoding` is refused), no system proxy (`no_proxy`, which would resolve the name itself and go past `Reachable`), a generic client name (`OpenXClient`) and nothing of the user in the call but an `If-None-Match` the browser sent.
@@ -363,5 +364,36 @@ made by the service after a press on a card (below).
   Anthropic.
 - **Limits** (2.5): a turn five minutes, 16 rounds, 40 tool calls; 5 s to connect, 120 s of silence; a stream of 8 MiB, a
   line of 1 MiB, an answer of 256 KiB of text, 64 KiB of arguments of a call, a whole answer of 2 MiB.
+
+### 5.11 Checks of a device before it is added
+
+`POST /api/recorders/{id}/check/rtsp` (`{url, userName, password}`) and `…/check/onvif` (`{address, port,
+userName, password}`; `address` is a host, or `https://host`) have **the computer of this service** connect to a
+device and say what it answers (`rtspcheck.rs`, `onvifcheck.rs`). The check reads; it changes nothing on the device or
+in Milestone.
+
+**The owner's exception (2026-12-23) to "an outbound call never takes its address from a request" (0.7):** here an
+administrator types the address. What makes it acceptable, and must stay:
+
+- Only who may add hardware to that recording server: `{id}` is read with the user's own login (else 404 or
+  Milestone's refusal), and who is no administrator needs Read and "Manage hardware" of that one server
+  (`may_add_hardware`); what Milestone cannot say is a no. 10 checks a minute for a user, both routes together.
+- Only RTSP, and for ONVIF only HTTP POST of SOAP to `/onvif/device_service` and to the services the device names.
+  **Of an address the device names, the host is ignored** and the typed one used; an explicit port and the path are
+  kept (also of the stream address). No redirect is followed, no proxy is used.
+- Time: 4 s to connect, 5 s for each answer, 25 s for the whole check. Size: a header block 16 KB, a description or
+  SOAP answer 512 KB, at most 3 s or 4 MB of video. XML with a DTD is not read.
+- Nothing of what the device says goes back but the fields of the report; never raw text, headers or bodies. Names
+  (make, model, profile, codec) are cut to 80 characters and are data.
+- The password is never logged, never in Activity, never echoed; both routes are in the test of 2.7 and in
+  `NOT_TOOLS` (5.10). No Activity entry, as nothing is written; one log line (`device check kind= host= port=
+  outcome= ms= user=`), without path, query, device user or password.
+- `rtsps://` and ONVIF over https: **the certificate of the device is not checked** (cameras sign their own), and the
+  report says so. A login sent there can be taken by who stands between.
+- The address is not restricted further: loopback, the network of the service and its own computer can be named, and
+  the answer tells whether a port answers. Whoever may add hardware can learn that much from this computer.
+- A login goes to the device as it asks: HTTP or RTSP digest (MD5 by Windows, `win::md5`), Basic over RTSP when that
+  is all it offers (readable on the way without TLS), a WS-Security token (SHA-1) for ONVIF. A wrong password is
+  tried twice on ONVIF (digest and token), which counts at a device that locks accounts.
 
 End of the guide.

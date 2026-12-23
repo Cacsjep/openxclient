@@ -1,6 +1,6 @@
 //! What is asked of Windows itself: keeping the service password (DPAPI, for the account the
 //! service runs as), finding the SID of a Windows account, who may read a file or folder, and the
-//! client's side of a sign-in with a Windows account (SSPI); and the job that ends child processes with this one.
+//! client's side of a sign-in with a Windows account (SSPI); MD5 for the digest login of cameras; and the job that ends child processes with this one.
 
 use std::ffi::c_void;
 use std::fs::File;
@@ -77,6 +77,24 @@ pub const EARLIER_SERVICE: &str = "S-1-5-80-2291937873-2835175577-3589767730-564
 const INSTALLED_SERVICE: &str = "NT SERVICE\\OpenXClient";
 /// The same account as a SID (`sc showsid OpenXClient`): known also while the service is not installed.
 pub const INSTALLED_SERVICE_SID: &str = "S-1-5-80-648320517-2632945118-3040833745-1305625887-518170057";
+
+#[link(name = "bcrypt")]
+extern "system" {
+    // learn.microsoft.com, bcrypt.h: BCryptHash, Windows 10 or newer.
+    fn BCryptHash(algorithm: *mut c_void, secret: *const u8, secret_len: u32, input: *const u8, input_len: u32, output: *mut u8, output_len: u32) -> i32;
+}
+
+/// MD5, only because the digest login of cameras (HTTP and RTSP, RFC 2617) is made of it: not ours to choose, and never
+/// used to protect anything of our own. Windows' own implementation.
+pub fn md5(input: &[u8]) -> Option<[u8; 16]> {
+    // The pseudo-handle of CNG for MD5, which needs no opening and no closing.
+    const BCRYPT_MD5_ALG_HANDLE: usize = 0x21;
+    let length = u32::try_from(input.len()).ok()?;
+    let mut out = [0u8; 16];
+    // SAFETY: no secret is given for a plain hash; input and output live through the call and have the lengths named.
+    let status = unsafe { BCryptHash(BCRYPT_MD5_ALG_HANDLE as *mut c_void, null(), 0, input.as_ptr(), length, out.as_mut_ptr(), out.len() as u32) };
+    (status >= 0).then_some(out)
+}
 
 #[repr(C)]
 struct OsVersion {
@@ -892,6 +910,15 @@ pub fn drive_is_remote(letter: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn md5_is_that_of_the_known_vectors() {
+        // The vectors of RFC 1321; the digest example of RFC 2617, made of it, is tested in rtspcheck.rs.
+        let hex = |text: &str| md5(text.as_bytes()).unwrap().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(hex(""), "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(hex("abc"), "900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(hex("Mufasa:testrealm@host.com:Circle Of Life"), "939e7578ed9e3c518a452acee763bce9");
+    }
 
     #[test]
     fn the_ports_a_process_listens_on_are_found_by_the_process() {

@@ -20,7 +20,7 @@ Labels used for facts in the guide:
 | 0 Rules, 1 Product, 3 Build, run, test, 7 Safety rules, 10 Release, 11 Keeping the guide current | this file (the table of 0.6 is in `docs\agents\conventions.md`) |
 | 2 Repository map and architecture (2.1 to 2.10), 3.1 CI, 3.2 Documentation in the product | `docs\agents\architecture.md` |
 | 4 Conventions (4.1 code, 4.2 sentences, 4.3 errors, 4.4 Activity, 4.5 the page, 4.6 tests), 0.6 the table | `docs\agents\conventions.md` |
-| 5 Security model (5.1 to 5.10) | `docs\agents\security.md` |
+| 5 Security model (5.1 to 5.11) | `docs\agents\security.md` |
 | 6 Milestone API knowledge base (6.1 to 6.18) | `docs\agents\milestone-api.md` |
 | 8 Feature status | `docs\agents\features.md` (and `site\src\data\features.json`) |
 | 9 Decisions log | `docs\agents\decisions.md` |
@@ -96,7 +96,7 @@ Installing or building a package runs its code with your rights.
 | a socket | `same_origin` before the upgrade, the right asked again while it runs (5.1), a limit per user, an end at sign-out and at the stop of the service (2.6), open and close lines (2.7). |
 | a write to Milestone | Section 7 first. Only listed properties; never retried blindly; read back where Milestone is known to say yes and mean no (6); `app.conn.invalidate()`; one Activity entry per outcome, refusals too (4.4). |
 | a write of our own data | Read, changed and written under `store.editing()`; `modified` compared where two people edit the same thing (2.9). |
-| an outbound call | Address from the settings or from Milestone, never from a request; no redirects; certificate checked as the connection says; time limit; a shared client. |
+| an outbound call | Address from the settings or from Milestone, never from a request (the owner's one exception: the checks of a device, 5.11); no redirects; certificate checked as the connection says; time limit; a shared client. |
 | a page | `stop()`, `onReset`, rights (4.5), a name with `<b>` and quotes in it shown as text, dark and light, keyboard. |
 | a file name, XML, CSV, SQL from data | The one escape function of 0.6, with a test that tries to break out. |
 

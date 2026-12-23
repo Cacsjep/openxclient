@@ -399,6 +399,9 @@ const FILE: &str = "a file";
 const ITSELF: &str = "the assistant itself";
 
 pub static NOT_TOOLS: &[NotTool] = &[
+    // ---------- a check before a device is added: it takes a password and has the service connect to a typed address
+    ("POST", "/api/recorders/{id}/check/rtsp", "carries a device password and reaches an address a person types"),
+    ("POST", "/api/recorders/{id}/check/onvif", "carries a device password and reaches an address a person types"),
     // ---------- sign-in, the session and what the page says about itself
     ("POST", "/api/login", SIGN_IN),
     ("POST", "/api/logout", SIGN_IN),

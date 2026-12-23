@@ -437,6 +437,22 @@ Administrators; the camera list is filtered to what the caller may read.
   answer 404. Recordings of its devices are lost with it.
 - [U] Adding over HTTPS is untested. The factory-default login (`useDefaultCredentials`) is in the
   routes but **the page does not offer it** (owner's decision): the wizard asks for a typed login.
+- [M] 2026 R2 (26.2), 2026-12-23: **the Universal driver** (RTSP sources). The recording server lists the drivers 421
+  (1 channel, model `Universal1ChAdv`), 409 (16), 410 (64), 411 (512) and 402 "ONVIF Conformant Device". The 1 channel
+  driver gives one camera with four video streams and one microphone.
+- [M] 2026 R2, 2026-12-23: its settings (camera part `settings`). Stream: `codec` (`jpeg`, `mpeg4`, `h264`, `h265`),
+  `connectionURI`, `rTSPPort`, `streamingMode` (`RTP (UDP)`, `RTP over RTSP (TCP)`, `HTTP`, `RTP (UDP) Multicast`,
+  `RTP_RTSP_HTTP_TCP`, `SRTP (UDP)`, `SRTP (UDP) Multicast`, `SRTP (TCP)`), `FPS`, `SDP`, `multicastAddress`,
+  `multicastPort`, `useRtsp`, `multicastForceSsm`. General: `deliveryMode` (`Multipart Stream`, `Non Multipart
+  Stream`), `keepAliveType` (`Default`, `OPTIONS`, `OPTIONS_NO_URL`, `GET_PARAMETER`, `RTCP`, `NEVER`),
+  `retrievalMode` (`Streaming`, `Snapshot`). Hardware driver settings: `includeOptionsOnRTSPPlay`, `httpSEnabled`,
+  `httpSPort`, `httpSValidateCertificate`, `httpSValidateHostname`.
+- [D] Of the Universal driver: nothing is checked when the hardware is added; the path is entered without the host;
+  the codec is not detected; Milestone does not show streams with B-frames.
+- [D] Of the ONVIF driver: it conforms to Profiles S, T, G and M, uses Media 2 when the device offers it (H.265 needs
+  it), reads events by pull point, ignores the host of a stream address, and PTZ is switched on by hand after adding.
+  No tolerance for the device's clock is documented.
+- [U] The checks of 5.11 were tried against stand-ins only: no camera, no recording server with a sub-administrator.
 
 ### 6.8 Cameras
 

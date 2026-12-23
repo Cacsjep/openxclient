@@ -18,6 +18,7 @@ use std::collections::HashMap;
 
 use super::{bad, change_item, change_part, conflict, done, fail, gone, name_of, not_found, not_too_often, note, note_refused, refused, ApiError, App, Kind, Me, Who, R, CAMERA_AS_DEVICE, INPUT, METADATA, MICROPHONE, OUTPUT, SPEAKER};
 use crate::milestone::{secret_values, without_secrets, Milestone, MsError};
+use crate::{onvifcheck, rtspcheck};
 use crate::store::{OpenTask, Store};
 use axum::http::StatusCode;
 
@@ -1168,6 +1169,76 @@ pub async fn add_hardware(State(app): State<App>, Extension(me): Extension<Me>, 
     // The hardware is there; should it not let itself be read now, the page gets it without devices.
     let hw = hardware_with_devices(&client, &id).await.unwrap_or(Value::Null);
     Ok(Json(json!({ "ok": true, "id": id, "name": hw["name"], "devices": devices_view(&hw) })))
+}
+
+// ---------- check a device before it is added (5.11)
+
+/// A check has this computer connect to a typed address and try a typed login.
+const CHECKS_A_MINUTE: u32 = 10;
+
+/// Only who may add hardware to this recording server, one they can read, has this computer reach out for them.
+/// Nothing goes to the device before this has said yes; what Milestone cannot say is a no.
+async fn may_check(me: &Me, recorder: &str) -> Result<(), ApiError> {
+    not_too_often(&me.user, "device checks", CHECKS_A_MINUTE)?;
+    let recorder = guid(recorder, "This recording server")?;
+    me.client.call(Method::GET, &format!("recordingServers/{recorder}"), None).await.map_err(gone("This recording server"))?;
+    if !me.admin && !me.client.may_add_hardware(&recorder).await? {
+        return Err(fail(StatusCode::FORBIDDEN, "Milestone does not allow you to add hardware to this recording server."));
+    }
+    Ok(())
+}
+
+/// One line for a check: where to and how it ended, never the path, the query, the user or the password.
+fn checked(kind: &str, host: &str, port: u16, report: &Value, since: Instant, who: &str) {
+    crate::info!("device check kind={kind} host={host} port={port} outcome={} ms={} {}", report["summary"]["state"].as_str().unwrap_or(""), since.elapsed().as_millis(), crate::log::kv("user", who));
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RtspAsked {
+    url: String,
+    #[serde(default)]
+    user_name: String,
+    #[serde(default)]
+    password: String,
+}
+
+/// `POST /api/recorders/{id}/check/rtsp`: what an RTSP source sends, before it is added (rtspcheck.rs). Writes nothing.
+pub async fn check_rtsp(Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(recorder): Path<String>, Json(req): Json<RtspAsked>) -> R {
+    let target = rtspcheck::Target::parse(&req.url).map_err(bad)?;
+    let login = rtspcheck::Login { user: &req.user_name, password: &req.password };
+    rtspcheck::login_ok(login).map_err(bad)?;
+    may_check(&me, &recorder).await?;
+    let since = Instant::now();
+    let until = tokio::time::Instant::now() + rtspcheck::WHOLE_WITHIN;
+    let report = rtspcheck::check(&target, login, true, until).await.json(&target);
+    checked("rtsp", &target.host, target.port, &report, since, &who);
+    Ok(Json(report))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnvifAsked {
+    /// A host, or "https://host" for a secure one.
+    address: String,
+    port: Option<i64>,
+    #[serde(default)]
+    user_name: String,
+    #[serde(default)]
+    password: String,
+}
+
+/// `POST /api/recorders/{id}/check/onvif`: what an ONVIF device offers, before it is added (onvifcheck.rs). Writes nothing.
+pub async fn check_onvif(Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(recorder): Path<String>, Json(req): Json<OnvifAsked>) -> R {
+    let target = onvifcheck::Target::parse(&req.address, req.port).map_err(bad)?;
+    let login = rtspcheck::Login { user: &req.user_name, password: &req.password };
+    rtspcheck::login_ok(login).map_err(bad)?;
+    may_check(&me, &recorder).await?;
+    let since = Instant::now();
+    let until = tokio::time::Instant::now() + rtspcheck::WHOLE_WITHIN;
+    let report = onvifcheck::check(&target, login, until).await;
+    checked("onvif", &target.host, target.port, &report, since, &who);
+    Ok(Json(report))
 }
 
 pub async fn hardware_devices(Extension(me): Extension<Me>, Path(id): Path<String>) -> R {

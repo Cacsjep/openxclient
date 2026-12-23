@@ -3673,6 +3673,8 @@ pub fn routes() -> Router<App> {
         .route("/api/recorders/{id}/scan", post(devadmin::scan))
         .route("/api/recorders/{id}/scan/express", post(devadmin::scan_express))
         .route("/api/recorders/{id}/hardware", post(devadmin::add_hardware))
+        .route("/api/recorders/{id}/check/rtsp", post(devadmin::check_rtsp))
+        .route("/api/recorders/{id}/check/onvif", post(devadmin::check_onvif))
         .route("/api/hardware/{id}/{part}", put(update_hardware_part))
         .route("/api/licenses", get(licenses::get_page))
         .route("/api/licenses/devices", get(licenses::get_devices))
@@ -6406,6 +6408,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_device_check_is_only_for_who_may_add_hardware_to_that_recording_server() {
+        const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
+        // A login that may read the recording server; `mask` is what it may do with it.
+        let milestone = |mask: u64| {
+            crate::recorders::tests::stand_in(move |head, _| {
+                let line = head.lines().next().unwrap_or("");
+                if line.contains("/API/IDP/connect/token") {
+                    (200, json!({ "access_token": "t", "expires_in": 3600 }).to_string())
+                } else if line.contains("/securitynamespaces") {
+                    let actions = json!([{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "ADMIN_HARDWARE", "securityMask": 8 }]);
+                    (200, json!({ "array": [{ "id": "ns-rec", "resourceType": "recordingServers", "securityActions": actions }] }).to_string())
+                } else if line.contains("/effectivePermissions/ns-rec") {
+                    (200, json!({ "data": { "objectPermissions": [{ "id": REC, "mask": mask }] } }).to_string())
+                } else if line.contains(&format!("/recordingServers/{REC}")) {
+                    (200, json!({ "data": { "id": REC } }).to_string())
+                } else {
+                    (404, String::new())
+                }
+            })
+        };
+        let (app, at) = served("check-right", None, true).await;
+        sign_in(&app, "reads", "check-reads", false, &milestone(1));
+        sign_in(&app, "adds", "check-adds", false, &milestone(9));
+        let nothing = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        for (path, body) in [("rtsp", json!({ "url": format!("rtsp://127.0.0.1:{nothing}/a") })), ("onvif", json!({ "address": "127.0.0.1", "port": nothing }))] {
+            let route = format!("/api/recorders/{REC}/check/{path}");
+            let as_who = |cookie: &'static str| [("Cookie", cookie), ("Content-Type", "application/json")];
+            assert_eq!(ask(at, "POST", &route, &as_who("oxc_session=reads"), &body.to_string()).await, (403, "Milestone does not allow you to add hardware to this recording server.".into()));
+            let (status, said) = ask(at, "POST", &route, &as_who("oxc_session=adds"), &body.to_string()).await;
+            assert!(status == 200 && said.contains("Nothing answers"), "{status} {said}");
+            // A recording server this login cannot read.
+            let other = format!("/api/recorders/0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10/check/{path}");
+            assert_eq!(ask(at, "POST", &other, &as_who("oxc_session=adds"), &body.to_string()).await.0, 404);
+        }
+        let route = format!("/api/recorders/{REC}/check/rtsp");
+        let (status, _) = ask(at, "POST", &route, &[("Cookie", "oxc_session=adds"), ("Content-Type", "application/json")], &json!({ "url": "http://192.0.2.7/" }).to_string()).await;
+        assert_eq!(status, 400);
+        // It writes nothing, so Activity has nothing of it.
+        assert!(app.store.audit_page("check-adds", 0, 10).0.is_empty());
+    }
+
+    #[tokio::test]
     async fn no_password_token_cookie_licence_code_or_key_reaches_the_log_or_activity() {
         let (milestone, tasks) = echoing_milestone();
         let json = ("Content-Type", "application/json");
@@ -6413,7 +6457,18 @@ mod tests {
         const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
         const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
         const DRIVER: &str = "9b7c3a52-4b1e-4c57-9a35-2f6f3c1f7a11";
-        let secrets = ["Disk-Secret-8824", "Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823", "Assistant-Secret-8825"];
+        let secrets = ["Disk-Secret-8824", "Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823", "Assistant-Secret-8825", "Check-Secret-8826"];
+        // A device that asks for a login and says back whatever it is sent, the login included.
+        let echoing = crate::rtspcheck::fake::device(|request| {
+            let said = if request.starts_with("POST ") {
+                // The time it gives, so that the logins are tried; everything else is refused.
+                let (code, body) = if request.contains("GetSystemDateAndTime") { (200, "<Envelope/>") } else { (401, request) };
+                format!("HTTP/1.1 {code} X\r\nWWW-Authenticate: Digest realm=\"cam\", nonce=\"n\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes()
+            } else {
+                crate::rtspcheck::fake::rtsp(401, "WWW-Authenticate: Basic realm=\"cam\"\r\n", request)
+            };
+            (said, request.starts_with("POST "))
+        });
 
         // The first setup, wrong and right.
         let (app, at) = served("secrets", None, true).await;
@@ -6441,6 +6496,8 @@ mod tests {
             ("POST", format!("/api/recorders/{REC}/hardware"), json!({ "address": "198.51.100.87", "driverId": DRIVER, "userName": "root", "password": "Add-Secret-8808" }).to_string()),
             ("POST", format!("/api/recorders/{REC}/scan"), json!({ "address": "198.51.100.87", "drivers": [5], "userName": "root", "password": "Add-Secret-8808", "credentials": [{ "userName": "root", "password": "Add-Secret-8808" }] }).to_string()),
             ("POST", format!("/api/recorders/{REC}/scan/express"), json!({ "logins": [{ "userName": "root", "password": "Express-Secret-8814" }, { "userName": "admin", "password": "Express-Secret-8814" }] }).to_string()),
+            ("POST", format!("/api/recorders/{REC}/check/rtsp"), json!({ "url": format!("rtsp://127.0.0.1:{echoing}/cam?key=Check-Secret-8826"), "userName": "root", "password": "Check-Secret-8826" }).to_string()),
+            ("POST", format!("/api/recorders/{REC}/check/onvif"), json!({ "address": "127.0.0.1", "port": echoing, "userName": "root", "password": "Check-Secret-8826" }).to_string()),
             ("POST", format!("/api/hardware/{HW}/replace"), json!({ "address": "198.51.100.85", "port": 80, "userName": "root", "password": "Replace-Secret-8815", "driver": 5 }).to_string()),
             ("GET", format!("/api/mobile/{MOBILE}"), String::new()),
             ("PUT", format!("/api/mobile/{MOBILE}"), json!({ "WebClient": "False", "SystemInfoPassword": "Mobile-Secret-8813" }).to_string()),
@@ -6511,7 +6568,9 @@ mod tests {
                 assert!(!text.contains(markup), "{markup} is in {name}: {}", text.lines().find(|l| l.contains(markup)).unwrap_or(""));
             }
         }
-        for secret in secrets.iter().copied().chain([session.as_str()]) {
+        // Sent to the device as Basic asks: the pair in Base64, which is the password as well.
+        let basic = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "root:Check-Secret-8826");
+        for secret in secrets.iter().copied().chain([session.as_str(), basic.as_str()]) {
             for (name, text) in [("the log", &log), ("Activity", &activity), ("an answer to the page", &answers), ("the server report", &report)] {
                 assert!(!text.contains(secret), "{secret} is in {name}: {}", text.lines().find(|l| l.contains(secret)).unwrap_or(""));
             }

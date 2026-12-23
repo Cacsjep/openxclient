@@ -2526,6 +2526,12 @@ impl Milestone {
         Ok(self.playable_metadata(sequences).await?.is_none_or(|ids| ids.contains(&device.to_lowercase())))
     }
 
+    /// Whether this login may add hardware to this recording server: the two rights `may_edit` asks for under
+    /// `addHardware`, of this one server. An error is "not known".
+    pub(crate) async fn may_add_hardware(&self, recorder: &str) -> Res<bool> {
+        Ok(self.allowed("recordingServers", &["GENERIC_READ", "ADMIN_HARDWARE"]).await?.is_none_or(|ids| ids.contains(&recorder.to_lowercase())))
+    }
+
     /// The metadata devices of which that is so (ids in small letters); None: all.
     pub(crate) async fn playable_metadata(&self, sequences: bool) -> Res<Option<std::collections::HashSet<String>>> {
         let rights: &[&str] = if sequences { &["GENERIC_READ", "PLAYBACK", "READ_SEQUENCES"] } else { &["GENERIC_READ", "PLAYBACK"] };
