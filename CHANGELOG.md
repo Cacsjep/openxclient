@@ -14,6 +14,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Recordings report**: The Reports page writes, for every enabled camera, its first and last recording, used space and recorded stream as PDF and Excel; see the docs for the limits.
 - **Alarm follow-up**: An alarm can be opened in the Archive at its time, and closed with a step to the next new one.
 - **Smart bar creates**: New basic user, New role and New rule can be started from the smart bar.
+- **Smart bar finds more**: The smart bar also finds rules, alarm definitions, the other things of Rules and events, and maps.
 - **Globe**: A geographic map can be shown as a globe in the Viewing mode.
 - **Outages of a camera**: The statistics of a camera show when it was offline.
 
