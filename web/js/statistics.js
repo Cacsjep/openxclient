@@ -574,6 +574,7 @@ export function statisticsPage(main, { chrome }) {
       const d = data[routeOf(lane.source)];
       const list = lane.source.what === 'outages' ? d?.offline?.badNames : lane.source.what === 'conn' ? d?.state?.badNames : null;
       lane.who.textContent = (!lane.source.of && list?.[i]) || '';
+      if (lane.who.textContent) lane.who.dataset.tip = lane.who.textContent; else delete lane.who.dataset.tip;
     }
     badge.hidden = cross === null || !at;
     if (!badge.hidden) {
