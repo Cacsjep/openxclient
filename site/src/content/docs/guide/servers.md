@@ -168,9 +168,10 @@ playback or upload, video or audio, the bandwidth and the frame rate. It is read
 while the tab shows. The users are numbered (User 1, User 2): the mobile server names them only to its own
 login, which OpenXClient does not use.
 
-To ask, OpenXClient signs in to the mobile server with its service account, over https, as a Web Client does;
+To ask, OpenXClient signs in to the mobile server with its service account, at the address Milestone names for it (https, or http where the mobile server is set up
+so), as a Web Client does;
 the mobile server's own log and Milestone's audit log show that sign-in. It stays signed in while an
-administrator looks at the tab or at the Overview, and signs out 90 seconds after the last look. The certificate
+administrator looks at the tab or at the Overview, and signs out 90 seconds after the last look. Over https the certificate
 of the mobile server is checked unless the connection to Milestone accepts untrusted certificates. Who
 OpenXClient is signed in as is not listed as a user.
 

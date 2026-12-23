@@ -186,8 +186,9 @@ else makes a self-signed one. A PFX put into `tls\` by hand is taken at the next
 self-signed certificate taken over from the earlier name still names the old product in its
 organisation field until it is renewed. Outbound calls verify Milestone's certificate, unless
 the connection says "Accept untrusted certificates" (off by default, set by administrators; it holds for the
-management server, its events socket, the recording servers and the sign-in at a mobile server, which sends the
-service account's login and so goes over https only, `communication_url`; and for Milestone's .NET library in the sub service, 2.10, which gets the access token of the service account, never its login). The mobile-server reachability probe accepts any
+management server, its events socket, the recording servers and the sign-in at a mobile server, which is asked at the
+address Milestone names, http or https, `communication_url`: over http there is no certificate to check and no TLS, the
+login is still encrypted with the key of the mobile server's own key exchange (6.10), which nobody vouches for; and for Milestone's .NET library in the sub service, 2.10, which gets the access token of the service account, never its login). The mobile-server reachability probe accepts any
 certificate (it sends nothing and follows no redirect).
 
 ### 5.7 A reason before playback and export

@@ -538,18 +538,17 @@ impl MobileStatus {
     }
 }
 
-/// Where the service signs in: the address Milestone names, over https. An http address is read as
-/// https on 8082 of the same host, so that the login never goes unencrypted by TLS.
+/// Where the service signs in: the address Milestone names, as it names it, http or https (owner's decision,
+/// 2026-12-23: a mobile server that is set up for http only answers nowhere else). Over http the channel has no
+/// TLS; user name and password are still sent encrypted with the key of the exchange of `Connect` (6.10).
 fn communication_url(address: &str) -> Option<String> {
     let url = reqwest::Url::parse(address.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
     let host = url.host_str()?;
-    let base = if url.scheme() == "https" {
-        format!("https://{host}{}", url.port().map(|p| format!(":{p}")).unwrap_or_default())
-    } else {
-        let host = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.to_string() };
-        format!("https://{host}:8082")
-    };
-    Some(format!("{base}/XProtectMobile/Communication"))
+    let host = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.to_string() };
+    Some(format!("{}://{host}{}/XProtectMobile/Communication", url.scheme(), url.port().map(|p| format!(":{p}")).unwrap_or_default()))
 }
 
 /// The login of the service account, its password taken out of the settings so that it is overwritten.
@@ -882,10 +881,12 @@ mod tests {
     }
 
     #[test]
-    fn the_login_goes_over_https_only() {
+    fn the_mobile_server_is_asked_at_the_address_milestone_names() {
         assert_eq!(communication_url("https://mobile.vms.example:8082/").as_deref(), Some("https://mobile.vms.example:8082/XProtectMobile/Communication"));
-        assert_eq!(communication_url("http://mobile.vms.example:8081/").as_deref(), Some("https://mobile.vms.example:8082/XProtectMobile/Communication"));
-        assert_eq!(communication_url("http://[2001:db8::1]:8081/").as_deref(), Some("https://[2001:db8::1]:8082/XProtectMobile/Communication"));
+        // An address Milestone names with http is asked over http, on its port: a mobile server set up for http only.
+        assert_eq!(communication_url("http://mobile.vms.example:8081/").as_deref(), Some("http://mobile.vms.example:8081/XProtectMobile/Communication"));
+        assert_eq!(communication_url("http://[2001:db8::1]:8081/").as_deref(), Some("http://[2001:db8::1]:8081/XProtectMobile/Communication"));
+        assert_eq!(communication_url("ftp://mobile.vms.example/"), None);
         assert_eq!(communication_url(""), None);
     }
 
