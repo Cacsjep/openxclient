@@ -6187,7 +6187,7 @@ mod tests {
         let (app, at) = served("statistics", Some(&fake.base), true).await;
         let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
         let sub = log_in(at, "sub", "pw", false).await.2;
-        for (method, path, body) in [("GET", "/api/statistics/service", ""), ("GET", "/api/statistics/service/csv", ""), ("GET", "/api/statistics/settings", ""), ("PUT", "/api/statistics/settings", "{\"keep\":false}"), ("DELETE", "/api/statistics", "")] {
+        for (method, path, body) in [("GET", "/api/statistics/service", ""), ("GET", "/api/statistics/cameras?each=bps&ids=a,b", ""), ("GET", "/api/statistics/service/csv", ""), ("GET", "/api/statistics/settings", ""), ("PUT", "/api/statistics/settings", "{\"keep\":false}"), ("DELETE", "/api/statistics", "")] {
             assert_eq!(ask(at, method, path, &[("Cookie", &sub), ("Content-Type", "application/json")], body).await.0, 403, "{method} {path}");
         }
         // Nothing written yet: the page says so.

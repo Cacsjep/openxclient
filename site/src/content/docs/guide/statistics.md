@@ -11,24 +11,42 @@ page and its settings are for members of the Administrators role only.
 
 The button **Statistics** at the bottom of the Overview opens it. It is one page, and it shows only what you add to
 it. From top to bottom: the zoom steps, a small strip over everything that is kept, the days of the time shown, the
-data that is added, and one row for each of them.
+data that is added, and one row for each of them. A row can hold one thing or many: 30 ticked cameras are one row
+with 30 lines, not 30 rows.
 
 ![The Statistics page](../../../assets/screens/statistics.png)
 
 ## Choosing what you see
 
-Press **+ Add data**, choose what to see, and then of which camera, recording server or storage: all of them
-together, or one, found with the search. The chooser shows 200 names at most, and not what is a row already. Each choice is a row; the **×** on
-its chip removes it, and **Remove all** beside **+ Add data** removes every row at once. Several can be ticked at once (Shift ticks a stretch): each becomes a row of its own. At most 24 rows can be shown, and the page remembers them until you sign out. A new page shows
-camera outages, the bit rate of all cameras and the usage of all storages.
+Press **+ Add data**, choose what to see (each entry says in a line what it is), and then of which cameras, recording
+servers or storages: all of them together, or those you tick, found with the search. Everything ticked at once
+(Shift ticks a stretch) is **one row** with one chip, such as "3 cameras", up to 300 things. "All ..., together in one
+row" ticked beside them is a row of its own. The same camera may be in several rows, so that sets can be compared.
+
+A press on the words of a chip opens the chooser again with its things ticked, to change them. The **×** on a chip
+removes its row, and **Remove all**, beside **+ Add data** in front of the chips, removes every row at once. At most
+24 rows can be shown, and the page remembers them until you sign out. A new page shows camera outages, the bit rate
+of all cameras and the usage of all storages.
+
+## Several things in one row
+
+- **Values** (bit rate, frames, used space, usage and so on) are a line for each thing on one scale. Up to six lines
+  have a colour each, with their names beside the row. More are drawn thin in the colour of the row, and the line
+  nearest to the pointer is drawn in full on top.
+- Beside the row you read, at the moment under the pointer, the name and value of the nearest line, the highest and
+  the lowest. Hold the pointer over a cut name to see all of it.
+- **Outages** and **Connection** are a thin strip for each thing, in the order of their names, coloured where it was
+  offline or not connected. Beside the row is how many were off, and the strip under the pointer is named. When there
+  are more than fit, those with the most time off are shown, and the row says how many of them.
+- With the keyboard, Up and Down go through the lines or strips of the focused row, so that each can be named.
+- The strip at the top shows of such a row the highest value, or how many were offline.
 
 The menu has these groups: Cameras, Recording servers, Storages, Milestone, This service and Service health.
 
-| Data | All together | One of them |
+| Data | All together | One thing |
 | --- | --- | --- |
 | **Outages** (cameras) | how many cameras were offline at a time | the times the camera was offline, in red |
-| **Bit rate** (cameras) | the bit rates added up | of the camera |
-| **Stream bit rates** (cameras) | | a line for each stream of the camera, four at most; their names are the tip of the value |
+| **Bit rate** (cameras) | the bit rates added up | of the camera; a camera with more than one stream has a thin line for each, four at most |
 | **Frames a second** (cameras) | the average of the cameras | of the camera, with the frame rate asked for as a dashed line |
 | **Used space** (cameras) | the space added up | what the recordings of the camera take in its recording storage |
 | **Recording span** (cameras) | the shortest of any camera that has recordings; the tip of the value names it | how far back the recordings of the camera reach, with what its storage keeps as a thin line |
@@ -47,7 +65,7 @@ The menu has these groups: Cameras, Recording servers, Storages, Milestone, This
 | **Processor**, **Memory**, **Page answer time**, **Log warnings**, **Log errors** | how OpenXClient itself was; warnings and errors a minute | |
 
 Cameras, hardware and recording servers that are switched off in Milestone are neither offered nor counted. A row
-of one of them is taken off the page.
+of one of them is taken off the page; in a row of several it is taken out of the row.
 
 ## Used space and recording span
 
@@ -76,7 +94,7 @@ You choose the time by zooming; at first the page shows everything that is kept,
 The shortest time shown is 4 hours, the longest a year. A time that ends now goes on with the clock and is read
 again every 30 seconds. The page remembers how long a time you chose.
 
-Move the pointer over a row, or focus it and use the arrow keys, to read every row at that moment. Without a
+Move the pointer over a row, or focus it and use the left and right arrow keys, to read every row at that moment. Without a
 pointer a row shows its latest value. Where a row counts cameras or recording servers, the tip of the count names them.
 
 ## Settings

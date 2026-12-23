@@ -40,6 +40,14 @@ const PRUNE_EVERY: Duration = Duration::from_secs(600);
 const POINTS: i64 = 720;
 /// A range of the page is at most this long.
 pub const RANGE_MOST: i64 = 366 * 86400;
+/// A reading of many cameras takes at most this many ids.
+pub const IDS_MOST: usize = 300;
+/// Points of all cameras of such a reading together: 300 cameras have 300 each, up to 125 have all of `POINTS`.
+const EACH_VALUES: i64 = 90_000;
+/// Outages of all cameras of such a reading together: of 300 cameras the newest 100 each.
+const EACH_OUTAGES: usize = 30_000;
+/// What a reading of many cameras can be of.
+const EACH: [&str; 5] = ["outages", "bps", "fps", "used", "span"];
 
 // ---------- answer times as a histogram
 
@@ -704,11 +712,16 @@ impl Statistics {
             return Ok(json!({ "empty": true }));
         }
         let Some(c) = self.open(&mut db) else { return Err("The statistics cannot be read: the log of the service says why.".into()) };
-        let frame = Frame::of(ask.from, ask.to, now);
+        // Many cameras in one reading have fewer points each, so that the answer stays of one size.
+        let points = ask.each.as_ref().map_or(POINTS, |e| (EACH_VALUES / e.ids.len().max(1) as i64).min(POINTS));
+        let frame = Frame::within(ask.from, ask.to, now, points);
         let read = match ask.part {
             Part::Milestone => milestone(c, &frame),
             Part::Recorders => recorders(c, &frame, now),
-            Part::Cameras => cameras(c, &frame, ask.camera.as_deref(), now),
+            Part::Cameras => match &ask.each {
+                Some(each) => cameras_each(c, &frame, each, now),
+                None => cameras(c, &frame, ask.camera.as_deref(), now),
+            },
             Part::Service => service(c, &frame),
         };
         let mut out = read.map_err(|e| format!("The statistics could not be read: {e}"))?;
@@ -869,10 +882,28 @@ pub struct Ask {
     pub from: i64,
     pub to: i64,
     pub camera: Option<String>,
+    pub each: Option<Each>,
+}
+
+/// One measure of many cameras, each with its own line.
+#[derive(Clone, Debug)]
+pub struct Each {
+    /// One of `EACH`.
+    pub what: &'static str,
+    /// Each once, at most `IDS_MOST`.
+    pub ids: Vec<String>,
+    /// How many more were asked.
+    pub left_out: usize,
+}
+
+/// An id of a camera as an address gives it.
+fn one_id(v: &str) -> Option<String> {
+    let v = v.trim().to_lowercase();
+    (!v.is_empty() && v.len() <= 64 && v.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')).then_some(v)
 }
 
 impl Ask {
-    /// `part` of the address; `from` and `to` in ms since 1970; `camera` as it applies.
+    /// `part` of the address; `from` and `to` in ms since 1970; `camera`, or `each` with `ids`, as it applies.
     pub fn parse(part: &str, q: &HashMap<String, String>, now: i64) -> Result<Ask, String> {
         let part = match part {
             "milestone" => Part::Milestone,
@@ -888,8 +919,18 @@ impl Ask {
         if from >= to || to - from > RANGE_MOST || from < 946_684_800 {
             return Err("The range is not one the statistics can show: at most a year, its end after its beginning.".into());
         }
-        let id = |key: &str| q.get(key).map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty() && v.len() <= 64 && v.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'));
-        Ok(Ask { part, from, to, camera: id("camera") })
+        let each = match q.get("each").filter(|_| part == Part::Cameras) {
+            None => None,
+            Some(asked) => {
+                let what = EACH.into_iter().find(|w| w == asked).ok_or("There are no such statistics.")?;
+                let mut seen = HashSet::new();
+                let mut ids: Vec<String> = q.get("ids").map_or("", String::as_str).split(',').filter_map(one_id).filter(|id| seen.insert(id.clone())).collect();
+                let left_out = ids.len().saturating_sub(IDS_MOST);
+                ids.truncate(IDS_MOST);
+                Some(Each { what, ids, left_out })
+            }
+        };
+        Ok(Ask { part, from, to, camera: q.get("camera").and_then(|v| one_id(v)), each })
     }
 }
 
@@ -906,6 +947,11 @@ struct Frame {
 
 impl Frame {
     fn of(from: i64, to: i64, now: i64) -> Frame {
+        Frame::within(from, to, now, POINTS)
+    }
+
+    /// The frame of a range with about `points` points at most.
+    fn within(from: i64, to: i64, now: i64, points: i64) -> Frame {
         let span = to - from;
         let res = if span <= 6 * 3600 && from >= now - FINE_FOR {
             EVERY
@@ -914,7 +960,7 @@ impl Frame {
         } else {
             3600
         };
-        let step = ((span + POINTS - 1) / POINTS).max(res);
+        let step = ((span + points - 1) / points).max(res);
         let step = (step + res - 1) / res * res;
         let from = from - from.rem_euclid(step);
         Frame { from, to, res, step }
@@ -1243,6 +1289,37 @@ fn cameras(c: &Open, frame: &Frame, chosen: Option<&str>, now: i64) -> rusqlite:
     let online = line(&rows_of(c, frame, "sys.online")?);
     let unlicensed = line(&rows_of(c, frame, "sys.unlicensed")?);
     Ok(json!({ "offline": offline, "cameras": list, "total": { "bps": bps, "fps": fps, "used": used, "span": span, "spanOf": span_of, "online": online, "unlicensed": unlicensed } }))
+}
+
+/// One measure of each of the cameras asked, by name and id: a line, or for outages when it was offline. One
+/// that is switched off, gone or not known is left out.
+fn cameras_each(c: &Open, frame: &Frame, each: &Each, now: i64) -> rusqlite::Result<Value> {
+    let last = last_states(c, "cam:")?;
+    let series: HashMap<String, (i64, String)> = Statistics::series(c, "cam:")?.into_iter().map(|(id, key, label)| (key, (id, label))).collect();
+    let asked: Vec<(&String, String)> = each.ids.iter().map(|id| (id, format!("cam:{id}"))).filter(|(_, key)| offered(last.get(key))).collect();
+    let outage_lines = each.what == "outages";
+    let states: HashMap<String, Vec<(i64, String)>> = if outage_lines { Statistics::states_of(c, "cam:", frame.from, frame.to)?.into_iter().map(|(key, _, changes)| (key, changes)).collect() } else { HashMap::new() };
+    let most = EACH_OUTAGES / asked.len().max(1);
+    let mut list = vec![];
+    for (id, key) in asked {
+        let name = series.get(&key).map_or("", |(_, label)| label.as_str());
+        if outage_lines {
+            let (mut spans, mut cut) = outages(states.get(&key).map_or(&[][..], Vec::as_slice), "off", frame.from, frame.to.min(now));
+            if spans.len() > most {
+                spans.drain(..spans.len() - most);
+                cut = true;
+            }
+            list.push(json!({ "id": id, "name": name, "outages": spans.iter().map(|(a, b)| [a * 1000, b * 1000]).collect::<Vec<_>>(), "cut": cut }));
+        } else {
+            let curve = format!("{key}.{}", each.what);
+            let rows = match series.get(&curve) {
+                Some((sid, _)) => frame.merge(Statistics::read_rows(c, *sid, frame.res_for(&curve), frame.from, frame.to)?),
+                None => vec![],
+            };
+            list.push(json!({ "id": id, "name": name, "values": frame.line(&rows, |r| Some(r.v)) }));
+        }
+    }
+    Ok(json!({ "each": list, "leftOut": each.left_out }))
 }
 
 fn service(c: &Open, frame: &Frame) -> rusqlite::Result<Value> {
@@ -1855,12 +1932,52 @@ mod tests {
         // b was offline, then it was switched off.
         s.write(t0, Sample { points, states: states("off") });
         s.write(t0 + 30, Sample { points: vec![point("svc.people", true, 1.0)], states: states("dis") });
-        let ask = |camera: Option<&str>| s.answer(&Ask { part: Part::Cameras, from: t0, to: t0 + 3600, camera: camera.map(str::to_string) }, t0 + 3600).unwrap();
+        let ask = |camera: Option<&str>| s.answer(&Ask { part: Part::Cameras, from: t0, to: t0 + 3600, camera: camera.map(str::to_string), each: None }, t0 + 3600).unwrap();
         let all = ask(None);
         assert_eq!(all["cameras"], json!([{ "id": "a", "name": "Gate" }]));
         assert_eq!((&all["total"]["bps"][0], &all["total"]["fps"][0], &all["offline"]["bad"][0]), (&json!(100.0), &json!(10.0), &json!(0)), "{all}");
         assert_eq!(ask(Some("b"))["chosen"], Value::Null);
         assert_eq!(ask(Some("a"))["chosen"]["bps"][0], json!(100.0));
+    }
+
+    #[test]
+    fn many_cameras_are_read_at_once_each_with_its_line_without_the_disabled_gone_and_unknown_ones() {
+        let s = temp("each");
+        let t0: i64 = 1_800_000_000; // a whole hour
+        let states = |list: &[(&str, &str)]| Some(list.iter().map(|(k, v)| (format!("cam:{k}"), format!("name {k}"), v.to_string())).collect());
+        let points = vec![point("cam:a.bps", false, 100.0), point("cam:b.bps", false, 50.0), point("cam:c.bps", false, 9.0), point("cam:d.bps", false, 7.0)];
+        s.write(t0, Sample { points, states: states(&[("a", "on"), ("b", "off"), ("c", "on"), ("d", "on")]) });
+        s.write(t0 + 30, Sample { points: vec![], states: states(&[("a", "on"), ("b", "off"), ("c", "dis")]) });
+        let ask = |each: &str| {
+            let q = HashMap::from([("from".to_string(), (t0 * 1000).to_string()), ("to".to_string(), ((t0 + 3600) * 1000).to_string()), ("each".to_string(), each.to_string()), ("ids".to_string(), "b,A,c,d,f".to_string())]);
+            s.answer(&Ask::parse("cameras", &q, t0 + 3600).unwrap(), t0 + 3600).unwrap()
+        };
+        // c is switched off, d is gone, f was never there.
+        let bps = ask("bps");
+        let lines = bps["each"].as_array().unwrap();
+        assert_eq!(lines.iter().map(|x| (&x["id"], &x["name"], &x["values"][0])).collect::<Vec<_>>(), [(&json!("b"), &json!("name b"), &json!(50.0)), (&json!("a"), &json!("name a"), &json!(100.0))], "{bps}");
+        assert_eq!((&bps["leftOut"], lines[0]["values"].as_array().unwrap().len()), (&json!(0), bps["t"].as_array().unwrap().len()));
+        let off = ask("outages");
+        assert_eq!(off["each"][0], json!({ "id": "b", "name": "name b", "outages": [[t0 * 1000, (t0 + 3600) * 1000]], "cut": false }), "{off}");
+        assert_eq!(off["each"][1]["outages"], json!([]));
+    }
+
+    #[test]
+    fn a_reading_of_many_cameras_takes_three_hundred_says_how_many_more_were_asked_and_thins_its_points() {
+        let now = 1_800_000_000;
+        let ids = (0..IDS_MOST + 5).map(|i| format!("{i:x}")).chain(["0".to_string(), "x y".to_string()]).collect::<Vec<_>>().join(",");
+        let mut q = HashMap::from([("each".to_string(), "bps".to_string()), ("ids".to_string(), ids), ("from".to_string(), ((now - 5 * 86400) * 1000).to_string())]);
+        let ask = Ask::parse("cameras", &q, now).unwrap();
+        let each = ask.each.as_ref().unwrap();
+        assert_eq!((each.ids.len(), each.left_out), (IDS_MOST, 5), "one asked twice counts once, what is no id not at all");
+        let s = temp("each-cap");
+        s.write(now - 3600, Sample { points: vec![point("svc.people", true, 1.0)], states: None });
+        let got = s.answer(&ask, now).unwrap();
+        assert_eq!((&got["leftOut"], &got["each"]), (&json!(5), &json!([])), "{got}");
+        assert!(got["t"].as_array().unwrap().len() <= (EACH_VALUES as usize / IDS_MOST) + 1, "five days are 721 points of one line, of each of 300 cameras {got}");
+        q.insert("each".into(), "streams".into());
+        assert!(Ask::parse("cameras", &q, now).is_err(), "no other measure");
+        assert!(Ask::parse("service", &q, now).unwrap().each.is_none(), "cameras only");
     }
 
     #[test]
@@ -1873,7 +1990,7 @@ mod tests {
         camera_storage(&mut sample, "cam:b", "Yard", Some(50), Some(600.0));
         camera_storage(&mut sample, "cam:c", "Old", Some(1000), Some(1.0));
         s.write(t0, sample);
-        let ask = |camera: Option<&str>| s.answer(&Ask { part: Part::Cameras, from: t0, to: t0 + 3600, camera: camera.map(str::to_string) }, t0 + 3600).unwrap();
+        let ask = |camera: Option<&str>| s.answer(&Ask { part: Part::Cameras, from: t0, to: t0 + 3600, camera: camera.map(str::to_string), each: None }, t0 + 3600).unwrap();
         let all = ask(None);
         assert_eq!((&all["total"]["used"][0], &all["total"]["span"][0], &all["total"]["spanOf"][0]), (&json!(150.0), &json!(600.0), &json!("Yard")), "{all}");
         assert_eq!((&all["total"]["online"][0], &all["total"]["unlicensed"][0]), (&json!(1.0), &json!(0.0)));
@@ -1900,7 +2017,7 @@ mod tests {
             points.push(Point { key: key.into(), label: key.into(), fine: true, val: Val::Hist(hist(&[10, 10])) });
         }
         s.write(t0, Sample { points, states: Some(vec![("rs:a".to_string(), "One".to_string(), "ok".to_string())]) });
-        let ask = |part| s.answer(&Ask { part, from: t0, to: t0 + 3600, camera: None }, t0 + 3600).unwrap();
+        let ask = |part| s.answer(&Ask { part, from: t0, to: t0 + 3600, camera: None, each: None }, t0 + 3600).unwrap();
         let m = ask(Part::Milestone);
         assert_eq!((&m["wait"][0], &m["held"][0], &m["requests"]["total"][0]), (&json!(12.0), &json!(4.0), &json!(4.0)), "{m}");
         let v = ask(Part::Service);
@@ -1947,7 +2064,7 @@ mod tests {
         let states = |a: &str| Some(vec![("rs:a".to_string(), "One".to_string(), a.to_string()), ("rs:b".to_string(), "Two".to_string(), "dis".to_string())]);
         s.write(t0 - 7200, Sample { points: vec![point("st:a:old.pct", true, 90.0), point("st:a:new.pct", true, 10.0)], states: states("ok") });
         s.write(t0, Sample { points: vec![point("svc.people", true, 1.0), point("st:a:new.pct", true, 20.0), point("st:b:x.pct", true, 99.0), point("rs:a.rec", true, 7.0), point("rs:b.rec", true, 1000.0)], states: states("down") });
-        let got = s.answer(&Ask { part: Part::Recorders, from: t0, to: t0 + 3600, camera: None }, t0 + 3600).unwrap();
+        let got = s.answer(&Ask { part: Part::Recorders, from: t0, to: t0 + 3600, camera: None, each: None }, t0 + 3600).unwrap();
         assert_eq!(got["recorders"].as_array().unwrap().len(), 1, "{got}");
         assert_eq!((&got["recorders"][0]["id"], &got["total"]["recorded"][0], &got["state"]["bad"][0]), (&json!("a"), &json!(7.0), &json!(1)));
         assert_eq!(got["recorders"][0]["outages"], json!([[t0 * 1000, (t0 + 3600) * 1000]]));
@@ -1990,7 +2107,7 @@ mod tests {
         for (i, v) in [4.0, 2.0].into_iter().enumerate() {
             s.write(t0 + i as i64 * EVERY, Sample { points: vec![point("svc.errors", true, v), point("svc.people", true, 3.0)], states: None });
         }
-        let ask = Ask { part: Part::Service, from: t0, to: t0 + 86400, camera: None };
+        let ask = Ask { part: Part::Service, from: t0, to: t0 + 86400, camera: None, each: None };
         let (rows, all) = s.csv_rows(&ask, t0 + 86400, 100).unwrap();
         assert_eq!(all, 2, "one five-minute point of each series");
         let row = |name: &str| rows.iter().find(|r| r[1] == name).unwrap().clone();

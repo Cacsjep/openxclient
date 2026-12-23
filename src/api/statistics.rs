@@ -11,7 +11,8 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
-/// `GET /api/statistics/{part}?from&to[&camera=]`: the figures of one part for the rows of the page.
+/// `GET /api/statistics/{part}?from&to[&camera=]`: the figures of one part for the rows of the page. Of the cameras,
+/// `each=<measure>&ids=a,b` gives one measure of many at once.
 pub(super) async fn read(State(app): State<App>, Extension(Who(who)): Extension<Who>, Path(part): Path<String>, Query(q): Query<HashMap<String, String>>) -> R {
     not_too_often(&who, "statistics", 120)?;
     let now = now();
