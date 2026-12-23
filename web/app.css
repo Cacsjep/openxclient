@@ -1690,8 +1690,9 @@
   /* Statistics (statistics.js): the categorical colours of the charts, in this order everywhere (validated for both themes). */
   :root { --st-1: #338ced; --st-2: #e76624; --st-3: #00a888; --st-4: #9887ef; }
   :root[data-theme='light'] { --st-1: #257de0; --st-2: #f47230; --st-3: #00b894; --st-4: #6a4ce2; }
-  .st { display: grid; gap: 12px; max-width: 1280px; margin: 0 auto; container-type: inline-size; }
-  .st-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .st-head > .grow { margin-left: auto; }
+  .page.st-page { max-width: none; } .st { display: grid; gap: 12px; container-type: inline-size; } /* the whole width of the page (owner) */
+  .st-now { display: flex; gap: 6px; align-items: baseline; min-width: 0; } .st-now > :first-child { color: var(--text); font-weight: 600; } .st-now > :nth-child(3):not(:empty)::before { content: '· '; }
+  .st-crumb > .grow { margin-left: auto; }
   /* All that is kept, small; the time shown is the bright frame on it. */
   .st-strip { padding: 8px 12px 6px; border-radius: 12px; background: var(--group); }
   .st-over { height: 44px; border-radius: 6px; outline: 0; cursor: grab; touch-action: none; user-select: none; } .st-over:active { cursor: grabbing; } .st-over:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

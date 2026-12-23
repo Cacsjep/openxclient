@@ -96,11 +96,11 @@ function chart(t, lines, { fmt = num, height = 170, step = false, most = null, l
     // As many times under the axis as have room, about 90 px each.
     const room = Math.max(2, Math.floor((W - L - R) / 90));
     const every = Math.max(1, Math.ceil(t.length / room));
-    // Up to five days the time of day, and the day where it changes (zoomed in, a row of the same date says nothing).
+    // The day where it changes, else the time of day: a row of the same date says nothing.
     let day = '';
     for (let i = 0; i < t.length; i += every) {
       const date = when(t[i], 'day');
-      const text = span > 5 * DAY || date !== day ? date : when(t[i], 'minute');
+      const text = date !== day ? date : when(t[i], 'minute');
       day = date;
       g.append(s('text', { x: x(i), y: height - 6, 'text-anchor': i === 0 ? 'start' : 'middle' }, text));
     }
@@ -415,12 +415,11 @@ export function statisticsPage(main, { chrome }) {
   const content = h('div', { class: 'st-main' });
   const stripPlot = h('div', { class: 'st-over', tabindex: '0', role: 'group' });
   const stripFrom = h('span', {});
-  const stripAll = h('span', {});
+  const stripAll = h('span', {}); // why the strip could not be read
   const words = h('b', {});
   const long = h('span', { class: 'sec' });
   const usage = h('span', { class: 'sec' });
   const barCsv = h('span', {});
-  const pill = (text, label, act) => h('button', { class: 'pill', type: 'button', 'aria-label': label, onclick: act }, text);
 
   const query = () => {
     const [a, b] = range();
@@ -455,7 +454,6 @@ export function statisticsPage(main, { chrome }) {
     return true;
   }
   const everything = () => { span = Infinity; to = null; keep('oxc.stats.span', null); moved(); };
-  const lastDay = () => { const now = Date.now(); zoomTo(now - DAY, now); };
   const zoom = (factor, around) => { const [a, b] = range(); const mid = around ?? (a + b) / 2; zoomTo(mid - (mid - a) * factor, mid + (b - mid) * factor); };
   const shift = (part) => { const [a, b] = range(); zoomTo(a + part * (b - a), b + part * (b - a)); };
 
@@ -564,7 +562,7 @@ export function statisticsPage(main, { chrome }) {
         (d.t || []).forEach((t, i) => got.push([t, d.step * 1000, d.offline?.bad?.[i]]));
       }
       points = got;
-      stripAll.textContent = `everything that is kept: ${lasted(now - begins())}`;
+      stripAll.textContent = '';
     } catch (e) {
       if (over) return;
       stripAll.textContent = e.message;
@@ -658,7 +656,7 @@ export function statisticsPage(main, { chrome }) {
         : at.startsWith('recorder:') ? part(data.recorders, (d, t) => recorderPart(d, t, draw))
           : part(data.one, (d, t) => cameraPart(d, t, draw));
     return [
-      h('div', { class: 'st-crumb' }, h('button', { type: 'button', class: 'pill small', dataset: { focus: 'back' }, onclick: () => choose('overview') }, 'Overview'), h('span', { class: 'sec', 'aria-hidden': 'true' }, '›'), h('span', {}, nameOf())),
+      h('div', { class: 'st-crumb' }, h('button', { type: 'button', class: 'pill small', dataset: { focus: 'back' }, onclick: () => choose('overview') }, 'Overview'), h('span', { class: 'sec', 'aria-hidden': 'true' }, '›'), h('span', {}, nameOf()), h('span', { class: 'grow' }), barCsv),
       shown,
     ];
   }
@@ -729,10 +727,8 @@ export function statisticsPage(main, { chrome }) {
 
   main.classList.add('st-page');
   fill(main, h('div', { class: 'st' },
-    h('div', { class: 'st-strip' }, stripPlot, h('div', { class: 'st-ends sec' }, stripFrom, stripAll, h('span', {}, 'now'))),
-    h('div', { class: 'st-head' }, words, long,
-      pill('−', 'Zoom out', () => zoom(2)), pill('+', 'Zoom in', () => zoom(0.5)), pill('Last day', null, lastDay), pill('Everything', null, everything),
-      h('span', { class: 'grow' }), usage, barCsv),
+    // No row of buttons under the strip (owner, 2026-12-23): the time shown and what is kept are its caption.
+    h('div', { class: 'st-strip' }, stripPlot, h('div', { class: 'st-ends sec' }, stripFrom, h('span', { class: 'st-now' }, words, long, usage, stripAll), h('span', {}, 'now'))),
     h('div', { class: 'st-cols' }, h('nav', { class: 'st-list', 'aria-label': 'What the statistics are of' }, find, entries), content)));
   paintList();
   paint();

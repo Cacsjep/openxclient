@@ -23,8 +23,7 @@ You choose the time by zooming; at first the page shows everything that is kept,
 - Hold Ctrl and turn the wheel over a chart to zoom around the pointer. The wheel alone scrolls the page.
 - On the strip, drag the frame to move it, press outside it to centre it there, or turn the wheel to zoom. With
   the strip focused, the left and right arrow keys move the time, **+** and **-** zoom and **Home** shows everything.
-- Under the strip the time shown is written, with **−**, **+**, **Last day** and **Everything**, and how much is
-  kept and since when.
+- Under the strip the time shown is written, and how much is kept and since when.
 
 The shortest time shown is 10 minutes, the longest a year. A time that ends now goes on with the clock and is read
 again every 30 seconds. The page remembers how long a time you chose.
