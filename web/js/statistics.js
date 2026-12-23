@@ -123,14 +123,42 @@ function savedSources() {
   return out.slice(0, SOURCES);
 }
 
-/** Which reading a source is drawn from: one reading serves every source that names it. */
-const routeOf = ({ what, of }) => {
-  const m = MEASURES[what];
-  if (m.kind !== 'cam') return m.kind ? 'recorders' : m.part;
-  if (!of) return 'cameras';
-  // Ids are hex and dashes: written as they are.
-  return of.length === 1 ? `cameras?camera=${of[0]}` : `cameras?each=${what}&ids=${[...of].sort().join(',')}`;
-};
+/** A source as the key of its answer. */
+const keyOf = ({ what, of }) => JSON.stringify([what, of]);
+
+/**
+ * Which reading each source is drawn from, as a map by `keyOf`: one reading serves every source that names it. All
+ * single cameras and lists of cameras of one measure are one `each=` reading (more only where their ids are over
+ * `IDS`, a source never split). `extras`: a camera that is a row of its own is named in `one=`, for what is drawn
+ * of one camera only.
+ */
+function plan(list, extras = true) {
+  const out = new Map();
+  const shared = new Map(); // measure -> [{ ids, one, keys }]
+  for (const source of list) {
+    const { what, of } = source;
+    const m = MEASURES[what];
+    if (m.kind !== 'cam') out.set(keyOf(source), m.kind ? 'recorders' : m.part);
+    else if (!of) out.set(keyOf(source), 'cameras');
+    else {
+      if (!shared.has(what)) shared.set(what, []);
+      const groups = shared.get(what);
+      let group = groups.find((g) => new Set([...g.ids, ...of]).size <= IDS);
+      if (!group) groups.push((group = { ids: new Set(), one: new Set(), keys: [] }));
+      for (const id of of) group.ids.add(id);
+      if (of.length === 1 && extras) group.one.add(of[0]);
+      group.keys.push(keyOf(source));
+    }
+  }
+  for (const [what, groups] of shared) {
+    for (const g of groups) {
+      // Ids are hex and dashes: written as they are.
+      const route = `cameras?each=${what}&ids=${[...g.ids].sort().join(',')}${g.one.size ? `&one=${[...g.one].sort().join(',')}` : ''}`;
+      for (const key of g.keys) out.set(key, route);
+    }
+  }
+  return out;
+}
 const pathOf = (route, from, to) => {
   const [part, query] = route.split('?');
   return `statistics/${part}?from=${Math.round(from)}&to=${Math.round(to)}${query ? `&${query}` : ''}`;
@@ -144,31 +172,37 @@ const FIELDS = { recorded: 'recorded', received: 'received', rsOnline: 'online',
 
 /**
  * What a reading holds for a source: the times `t` of its points (their beginnings) and their `step`, `values` (null
- * where nothing was written), `asked` (the frame rate asked of one camera), `spans` (when one thing was not there),
- * `streams` (of one camera that has several) and `kept` (seconds the camera's storage keeps). Of several things also
- * `lines` (`{ id, name, values, spans? }` in the order of their names); `values` is then the highest of them, or of on
- * and off how many were off.
+ * where nothing was written or nothing is known), `asked` (the frame rate asked of one camera), `spans` and `gaps`
+ * (when one thing was not there, and when nothing is known of it), `cut` (older ones were left out), `unknown` (of all
+ * together: how many were not known), `streams` (of one camera that has several) and `kept` (seconds the camera's
+ * storage keeps). Of several things also `lines` (`{ id, name, values, spans?, gaps? }` in the order of their names);
+ * `values` is then the highest of them, or of on and off how many were off.
  */
 function series({ what, of }, d, since) {
   const m = MEASURES[what];
   const t = d.t || [];
   const step = (d.step || 30) * 1000;
   const now = Date.now();
-  // The spans are in order and do not overlap: one walk through them for all points.
-  const stretches = (spans) => {
+  // Spans and gaps are in order and do not overlap: one walk through them for all points.
+  const stretches = (spans, gaps) => {
     let k = 0;
+    let g = 0;
     return t.map((at) => {
       if (at + step <= since || at > now) return null;
       while (k < spans.length && spans[k][1] <= at) k += 1;
-      return k < spans.length && spans[k][0] < at + step ? 1 : 0;
+      if (k < spans.length && spans[k][0] < at + step) return 1;
+      while (g < gaps.length && gaps[g][1] <= at) g += 1;
+      // A minute of room: the reading ended a little before now.
+      return g < gaps.length && gaps[g][0] <= at && gaps[g][1] >= Math.min(at + step, now) - MIN ? null : 0;
     });
   };
+  const byId = (list, id) => list?.find((x) => x.id === id);
   if (several(of)) {
     const found = (m.kind === 'cam' ? d.each : m.kind === 'rec' ? d.recorders : d.storages) || [];
     const wanted = new Set(of);
     const lines = found.filter((x) => wanted.has(x.id)).map((x) => {
       const name = x.recorder ? `${x.recorder} · ${x.name}` : x.name;
-      if (m.how === 'state') return { id: x.id, name, spans: x.outages || [], cut: x.cut, values: stretches(x.outages || []) };
+      if (m.how === 'state') return { id: x.id, name, spans: x.outages || [], gaps: x.gaps || [], cut: x.cut, values: stretches(x.outages || [], x.gaps || []) };
       return { id: x.id, name, values: (m.kind === 'cam' ? x.values : x[FIELDS[what]]) || [] };
     }).sort(byNameOf);
     const values = m.how === 'state'
@@ -177,17 +211,22 @@ function series({ what, of }, d, since) {
     return { t, step, values, lines };
   }
   const one = of?.[0];
-  const rec = one && m.kind === 'rec' ? d.recorders?.find((x) => x.id === one) : null;
-  const off = (spans) => ({ t, step, spans: spans || [], values: stretches(spans || []) });
-  if (what === 'outages' && one) return off(d.chosen?.outages);
-  if (what === 'conn' && one) return off(rec?.outages);
+  const rec = one && m.kind === 'rec' ? byId(d.recorders, one) : null;
+  const cam = one && m.kind === 'cam' ? byId(d.each, one) : null;
+  // A thing the reading does not have is not online: nothing is known of it.
+  const off = (x) => {
+    const [spans, gaps] = [x?.outages || [], x?.gaps || []];
+    return { t, step, spans, gaps, cut: !!x?.cut, values: x ? stretches(spans, gaps) : t.map(() => null) };
+  };
+  if (what === 'outages' && one) return off(cam);
+  if (what === 'conn' && one) return off(rec);
   const values = {
     outages: () => d.offline?.bad,
-    bps: () => (one ? d.chosen?.bps : d.total?.bps),
-    fps: () => (one ? d.chosen?.fps : d.total?.fps),
+    bps: () => (one ? cam?.values : d.total?.bps),
+    fps: () => (one ? cam?.values : d.total?.fps),
     conn: () => d.state?.bad,
-    used: () => (one ? d.chosen?.used : d.total?.used),
-    span: () => (one ? d.chosen?.span : d.total?.span),
+    used: () => (one ? cam?.values : d.total?.used),
+    span: () => (one ? cam?.values : d.total?.span),
     online: () => d.total?.online,
     unlicensed: () => d.total?.unlicensed,
     rsOnline: () => (one ? rec?.online : d.total?.online),
@@ -212,8 +251,9 @@ function series({ what, of }, d, since) {
     live: () => d.viewing?.live,
     memory: () => d.memory,
   }[what]() || [];
-  const streams = what === 'bps' && one && d.chosen?.streams?.length > 1 ? d.chosen.streams : null;
-  return { t, step, values, asked: what === 'fps' && one ? d.chosen?.asked : null, streams, kept: what === 'span' && one ? d.chosen?.keptSeconds : null };
+  const streams = what === 'bps' && cam?.streams?.length > 1 ? cam.streams : null;
+  const unknown = !one && m.how === 'state' ? (what === 'outages' ? d.offline : d.state)?.unknown : null;
+  return { t, step, values, unknown, asked: what === 'fps' ? cam?.asked : null, streams, kept: what === 'span' ? cam?.keptSeconds : null };
 }
 
 // ---------- the drawing
@@ -236,12 +276,27 @@ function pointAt(source, got, values, time) {
   const { t, step } = got;
   if (!t.length || time === null) return -1;
   const i = Math.floor((time - t[0]) / step);
-  const near = MEASURES[source.what].kind === 'cam' ? Math.max(0, Math.ceil((5 * MIN) / step) - 1) : 0;
+  // Not for on and off: a neighbour's value would fill a gap.
+  const m = MEASURES[source.what];
+  const near = m.kind === 'cam' && m.how !== 'state' ? Math.max(0, Math.ceil((5 * MIN) / step) - 1) : 0;
   for (let off = 0; off <= near; off += 1) for (const j of [i - off, i + off]) if (written(values[j])) return j;
   return -1;
 }
 
 const overlay = (g, high) => g.append(s('rect', { class: 'st-sel', y: 2, height: high - UNDER - 2, visibility: 'hidden' }), s('line', { class: 'st-cross', y1: 0, y2: high, visibility: 'hidden' }));
+
+/** The stretches of [from, to] that are not in `gaps` (in order, not overlapping). */
+function knownParts(gaps, from, to) {
+  const out = [];
+  let at = from;
+  for (const [a, b] of gaps) {
+    if (b <= at || a >= to) continue;
+    if (a > at) out.push([at, a]);
+    at = b;
+  }
+  if (at < to) out.push([at, to]);
+  return out;
+}
 
 /** A stretch of time within [from, to] as a block of a drawing `W` wide; none outside it. */
 function block([a, b], from, to, W, y, height) {
@@ -255,7 +310,7 @@ function block([a, b], from, to, W, y, height) {
  * A strip for each of several things, coloured where it was off, in the order of their names; more than fit at 1 px
  * each: those with the most time off. `view` is what the crosshair needs.
  */
-function stripsSvg(source, got, from, to, W) {
+function stripsSvg(source, got, from, to, W, since) {
   const row = clamp(Math.floor(STRIPS / Math.max(1, got.lines.length)), 1, 12);
   const fits = Math.floor(STRIPS / row);
   let shown = got.lines;
@@ -268,7 +323,8 @@ function stripsSvg(source, got, from, to, W) {
   const tall = row >= 4 ? row - 1 : row;
   shown.forEach((l, i) => {
     const y = 4 + i * row;
-    if (row >= 4) g.append(s('rect', { class: 'st-track', x: 0, y, width: W, height: tall }));
+    // The track only where something is known: a gap has no colour.
+    if (row >= 4) for (const [a, z] of knownParts(l.gaps, Math.max(from, since), Math.min(to, Date.now()))) g.append(s('rect', { class: 'st-track', x: (((a - from) / (to - from)) * W).toFixed(1), y, width: (((z - a) / (to - from)) * W).toFixed(1), height: tall }));
     for (const span of l.spans) { const b = block(span, from, to, W, y, tall); if (b) g.append(b); }
   });
   const hi = s('rect', { class: 'st-hirow', x: 0, width: W, height: Math.max(3, row), visibility: 'hidden' });
@@ -278,9 +334,9 @@ function stripsSvg(source, got, from, to, W) {
 }
 
 /** The drawing of a source over [from, to], `W` wide, and what the crosshair needs of it. */
-function laneSvg(source, got, from, to, W) {
+function laneSvg(source, got, from, to, W, since) {
   const m = MEASURES[source.what];
-  if (got.lines && m.how === 'state') return stripsSvg(source, got, from, to, W);
+  if (got.lines && m.how === 'state') return stripsSvg(source, got, from, to, W, since);
   // A row of several lines or of streams is higher: their names stand beside it.
   const high = got.lines ? 146 : got.streams ? 110 : 78;
   const base = high - UNDER;
@@ -290,8 +346,12 @@ function laneSvg(source, got, from, to, W) {
   // A count begins at 1, a percentage is full at 100, a line keeps some room over its highest point.
   const most = m.most || (m.how === 'state' ? Math.max(1, data) : data > 0 ? data * 1.1 : 1);
   const y = (v) => base - (Math.min(v, most) / most) * (base - TOP);
+  // Of on and off the base line runs only where something is known.
+  const known = got.spans ? knownParts(got.gaps, Math.max(from, since), Math.min(to, Date.now()))
+    : m.how === 'state' ? got.values.flatMap((v, i) => (written(v) ? [[Math.max(from, got.t[i]), Math.min(to, got.t[i] + got.step)]] : []))
+      : [[from, to]];
   const g = s('svg', { class: `st-svg st-${m.tone}`, width: W, height: high, viewBox: `0 0 ${W} ${high}`, 'aria-hidden': 'true' },
-    s('line', { class: 'st-grid', x1: 0, x2: W, y1: base + 0.5, y2: base + 0.5 }));
+    known.map(([a, b]) => s('line', { class: 'st-grid', x1: x(a).toFixed(1), x2: x(b).toFixed(1), y1: base + 0.5, y2: base + 0.5 })));
   const view = { y };
   // A single camera is written every 5 minutes: a line goes over the points between.
   const join = m.kind === 'cam' ? Math.max(0, Math.ceil((5 * MIN) / got.step) - 1) : 0;
@@ -361,7 +421,7 @@ export function statisticsPage(main, { chrome }) {
   let to = null;
   let since = Date.now() - DAY; // the oldest that is kept, once the service has said
   let sources = savedSources();
-  let data = {}; // the answers of the last reading, by route
+  let data = new Map(); // the answer for each source, by `keyOf`, of the last reading
   const names = new Map(); // `kind:id` -> the name of one thing, as readings and choosers said it
   let lanes = []; // the rows shown: { source, el, small, value, slots, legend, draw, got, view, step (a line named by the keys) }
   let pointed = null; // the row under the pointer and how far down in its drawing: { lane, y }
@@ -454,19 +514,25 @@ export function statisticsPage(main, { chrome }) {
   function paintDays() {
     const [a, b] = range();
     const d = b - a;
-    const [unit, hours] = d > 20 * DAY ? [7 * DAY, 0] : d > 1.5 * DAY ? [DAY, 0] : d > 12 * HOUR ? [3 * HOUR, 3] : [HOUR, 1];
+    // Above three months the cells are months, so that each stays wide enough to read.
+    const months = d > 92 * DAY;
+    const [unit, hours] = months ? [30 * DAY, 0] : d > 20 * DAY ? [7 * DAY, 0] : d > 1.5 * DAY ? [DAY, 0] : d > 12 * HOUR ? [3 * HOUR, 3] : [HOUR, 1];
     const at = new Date(a);
     if (hours) at.setHours(Math.floor(at.getHours() / hours) * hours, 0, 0, 0);
     else at.setHours(0, 0, 0, 0);
+    if (months) at.setDate(1);
     const out = [];
     while (at.getTime() < b) {
       const begin = at.getTime();
       // By the calendar, so that a day of 23 or 25 hours stays one.
-      if (hours) at.setTime(begin + unit);
+      if (months) at.setMonth(at.getMonth() + 1);
+      else if (hours) at.setTime(begin + unit);
       else at.setDate(at.getDate() + unit / DAY);
       const wide = Math.min(at.getTime(), b) - Math.max(begin, a);
       if (wide < unit * 0.3) continue;
-      const [big, small] = hours ? [when(begin, 'minute'), when(begin, 'weekshort')] : [unit > DAY ? `Week of ${when(begin, 'day')}` : when(begin, 'weekshort'), when(begin, 'month')];
+      const [big, small] = months ? [when(begin, 'monthonly'), when(begin, 'year')]
+        : hours ? [when(begin, 'minute'), when(begin, 'weekshort')]
+          : [unit > DAY ? `Week of ${when(begin, 'day')}` : when(begin, 'weekshort'), when(begin, 'month')];
       out.push(h('span', { style: `flex-grow:${wide / unit}` }, big, h('small', {}, small)));
     }
     fill(cells, out);
@@ -587,7 +653,7 @@ export function statisticsPage(main, { chrome }) {
       const now = Date.now();
       // One reading holds a year at most: more is read a year at a time.
       for (let a = begins(); source && a < now; a += YEAR) {
-        const d = await get(pathOf(routeOf(source), a, Math.min(now, a + YEAR)));
+        const d = await get(pathOf(plan([source], false).get(keyOf(source)), a, Math.min(now, a + YEAR)));
         if (over || mine !== stripAsked) return;
         const one = series(source, d, since);
         one.t.forEach((t, i) => got.push([t, one.step, one.values[i]]));
@@ -639,6 +705,8 @@ export function statisticsPage(main, { chrome }) {
     const at = sources.indexOf(old);
     const rest = sources.filter((x) => x !== old);
     const more = fresh.filter((x) => !rest.some((y) => same(x, y)));
+    // A row changed to what another one shows stays as it was.
+    if (old && fresh.length && !more.length) { toast('This choice is shown already.'); return; }
     const room = Math.max(0, SOURCES - rest.length);
     if (more.length > room) toast(room ? `At most ${SOURCES} rows can be shown: ${room} of ${more.length} were added.` : `At most ${SOURCES} rows can be shown. Remove one first.`);
     const list = [...rest];
@@ -663,8 +731,9 @@ export function statisticsPage(main, { chrome }) {
     const got = await pickDialog({ title: `${m.name}: which ${kind.many.toLowerCase()}`, primary: old ? 'Change' : 'Add', need: 'Choose at least one.', many: true, most: IDS, items, picked: new Set(old?.of), pickedFirst: !!old, top: () => (added(what) ? [] : [{ id: 'all', name: `${kind.all}, together in one row` }]), placeholder: `Search ${kind.many.toLowerCase()}…`, empty: `No ${kind.one} matches.`, label: kind.many });
     choosing = false;
     if (over || !got?.length) return;
-    const things = got.filter((one) => one.id !== 'all' && one.name);
-    for (const one of things) names.set(`${m.kind}:${one.id}`, one.name);
+    // One of the row that the list does not have (nothing written of it yet) stays in it.
+    const things = got.filter((one) => one.id !== 'all' && (one.name || old?.of.includes(one.id)));
+    for (const one of things) if (one.name) names.set(`${m.kind}:${one.id}`, one.name);
     if (things.length > IDS) toast(`At most ${IDS} ${kind.many.toLowerCase()} can be in one row: ${IDS} of ${things.length} were taken.`);
     // "All together" ticked beside single ones is a row of its own.
     place([got.some((one) => one.id === 'all') ? { what, of: null } : null, things.length ? { what, of: things.slice(0, IDS).map((one) => one.id) } : null].filter(Boolean), old);
@@ -740,7 +809,7 @@ export function statisticsPage(main, { chrome }) {
   function drawLanes() {
     const [a, b] = range();
     for (const lane of lanes) {
-      const d = data[routeOf(lane.source)];
+      const d = data.get(keyOf(lane.source));
       lane.small.textContent = ofWhat(lane.source);
       lane.got = d && !d.error && !d.empty ? series(lane.source, d, since) : null;
       lane.view = null;
@@ -750,7 +819,7 @@ export function statisticsPage(main, { chrome }) {
       const W = Math.max(100, lane.draw.clientWidth || 600);
       if (why) fill(lane.draw, h('p', { class: d?.error ? 'st-why form-error' : 'st-why sec' }, why));
       else {
-        const { g, view } = laneSvg(lane.source, lane.got, a, b, W);
+        const { g, view } = laneSvg(lane.source, lane.got, a, b, W, since);
         lane.view = view;
         fill(lane.draw, g);
       }
@@ -796,8 +865,9 @@ export function statisticsPage(main, { chrome }) {
     lane.value.classList.remove('st-wrong');
     if (m.how === 'state') {
       const count = i < 0 ? null : got.values[i];
+      const unsure = count === null ? 0 : got.lines.filter((l) => !written(l.values[i])).length;
       const off = values.filter(([, v]) => v).map(([l]) => l.name);
-      say(first, !got ? '' : count === null ? 'nothing written' : m.words(count, false), off.length > 12 ? `${off.slice(0, 12).join(', ')}, and ${off.length - 12} more` : off.join(', '));
+      say(first, !got ? '' : count === null ? 'nothing written' : `${m.words(count, false)}${unsure ? `, ${unsure} not known` : ''}`, off.length > 12 ? `${off.slice(0, 12).join(', ')}, and ${off.length - 12} more` : off.join(', '));
       first.classList.toggle('st-wrong', !!count);
       say(second, named);
       const left = view && view.shown.length < got.lines.length;
@@ -836,7 +906,9 @@ export function statisticsPage(main, { chrome }) {
         at = { x: lane.draw.offsetLeft + x };
       }
       let i = -1;
-      if (lane.got) i = cross === null ? lane.got.values.findLastIndex(written) : pointAt(lane.source, lane.got, lane.got.values, cross);
+      // The latest of on and off is the latest point a sample is surely written for, known or not.
+      const latest = () => (m.how === 'state' ? lane.got.t.findLastIndex((t) => t <= Date.now() - MIN) : lane.got.values.findLastIndex(written));
+      if (lane.got) i = cross === null ? latest() : pointAt(lane.source, lane.got, lane.got.values, cross);
       if (lane.slots) { hoverMany(lane, i); continue; }
       const one = !!lane.source.of;
       const v = i < 0 ? null : lane.got.values[i];
@@ -844,11 +916,12 @@ export function statisticsPage(main, { chrome }) {
       // Of several streams each value in the tip.
       const each = (lane.got?.streams || []).filter((x) => written(x.bps[i]));
       const said = v === null ? 'nothing written' : `${m.words(v, one)}${written(asked) ? `, ${num(asked, 1)} asked for` : ''}${lane.got?.kept ? ` of ${reach(lane.got.kept)}` : ''}`;
-      lane.value.textContent = !lane.got ? '' : said;
+      const unsure = i < 0 ? 0 : lane.got.unknown?.[i];
+      lane.value.textContent = !lane.got ? '' : `${said}${v !== null && unsure ? `, ${unsure} not known` : ''}${lane.got.cut ? ', older outages left out' : ''}`;
       lane.value.classList.toggle('st-wrong', m.how === 'state' && !!v);
       // Which cameras and servers, where the row counts them: the tip of the count, not a line under it (the rows keep
       // their height while the pointer moves; owner, 2026-12-23).
-      const d = data[routeOf(lane.source)];
+      const d = data.get(keyOf(lane.source));
       const list = lane.source.what === 'outages' ? d?.offline?.badNames : lane.source.what === 'conn' ? d?.state?.badNames : lane.source.what === 'span' ? d?.total?.spanOf : null;
       const who = each.length ? each.map((x) => `${x.name}: ${m.words(x.bps[i])}`).join(', ') : (!one && list?.[i]) || '';
       if (who) lane.value.dataset.tip = who; else delete lane.value.dataset.tip;
@@ -948,22 +1021,19 @@ export function statisticsPage(main, { chrome }) {
   const busy = () => dragging || pulled || choosing;
   const again = () => { clearTimeout(timer); timer = setTimeout(() => read(true), AGAIN); };
 
-  /** The names a reading holds, and the rows without the things that are switched off or gone since: whether any goes. */
+  /** The names a reading holds, and the rows without the things it says are switched off or gone: whether any goes. */
   function learn() {
-    for (const x of data.recorders?.recorders || []) names.set(`rec:${x.id}`, x.name);
-    for (const x of data.recorders?.storages || []) names.set(`sto:${x.id}`, `${x.recorder} · ${x.name}`);
-    for (const x of data.cameras?.cameras || []) names.set(`cam:${x.id}`, x.name);
-    for (const d of Object.values(data)) for (const x of [d.chosen, ...(d.each || [])]) if (x) names.set(`cam:${x.id}`, x.name);
+    for (const d of data.values()) {
+      for (const x of d.recorders || []) names.set(`rec:${x.id}`, x.name);
+      for (const x of d.storages || []) names.set(`sto:${x.id}`, `${x.recorder} · ${x.name}`);
+      for (const x of [...(d.cameras || []), ...(d.each || [])]) names.set(`cam:${x.id}`, x.name);
+    }
     let any = false;
     const list = sources.flatMap((source) => {
       if (!source.of) return [source];
-      const { kind } = MEASURES[source.what];
-      const d = data[routeOf(source)];
-      // What the reading has: a failed or empty one says nothing about what is there.
-      const there = kind !== 'cam' ? (kind === 'rec' ? d?.recorders : d?.storages) : several(source.of) ? d?.each : d?.chosen === null ? [] : null;
-      if (!there) return [source];
-      const known = new Set(there.map((x) => x.id));
-      const of = source.of.filter((id) => known.has(id));
+      // Only what the service names goes: missing from an answer says nothing (statistics just deleted or begun).
+      const off = new Set(data.get(keyOf(source))?.off);
+      const of = source.of.filter((id) => !off.has(id));
       if (of.length === source.of.length) return [source];
       any = true;
       return of.length ? [{ what: source.what, of }] : [];
@@ -978,13 +1048,14 @@ export function statisticsPage(main, { chrome }) {
     const mine = ++asked;
     const [a, b] = range();
     // Only what the rows need, each once; one that fails does not hide the others.
-    const routes = [...new Set(sources.map(routeOf))];
+    const wanted = plan(sources);
+    const routes = [...new Set(wanted.values())];
     const got = Object.fromEntries(await Promise.all(routes.map(async (route) => {
       try { return [route, await get(pathOf(route, a, b))]; } catch (e) { return [route, { error: e.message }]; }
     })));
     if (over || mine !== asked) return undefined;
     if (auto && busy()) return again();
-    data = got;
+    data = new Map([...wanted].map(([key, route]) => [key, got[route]]));
     const left = learn();
     if (left) return changed(left);
     paintWindow(); // "from" goes on with now

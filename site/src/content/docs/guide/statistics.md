@@ -61,11 +61,21 @@ The menu has these groups: Cameras, Recording servers, Storages, Milestone, This
 | **Milestone request slot wait** | the longest wait of a request for one of the six places | |
 | **Milestone requests held back** | requests a minute not sent because Milestone did not answer | |
 | **People signed in**, **Live streams**, **Archive sessions**, **Exports writing** | what OpenXClient itself did | |
-| **Sent to browsers** | bytes a second over live, recording, PTZ and XVideo-Wall connections | |
+| **Sent to browsers** | bits a second over live, recording, PTZ and XVideo-Wall connections | |
 | **Processor**, **Memory**, **Page answer time**, **Log warnings**, **Log errors** | how OpenXClient itself was; warnings and errors a minute | |
 
-Cameras, hardware and recording servers that are switched off in Milestone are neither offered nor counted. A row
-of one of them is taken off the page; in a row of several it is taken out of the row.
+Cameras, hardware and recording servers that are switched off in Milestone are neither offered nor counted, nor are
+the cameras of a switched-off recording server. A row of one of them is taken off the page; in a row of several it is
+taken out of the row. The same happens to one that is gone from Milestone.
+
+## When nothing is known
+
+A time is left empty, never shown as online or connected, when nothing is known of it: before a camera or recording
+server was there, while its state was unknown (for example the cameras of a recording server that does not answer),
+and while the service was stopped or could not read the state of the system. A row of one thing then shows no base
+line and reads "nothing written"; a strip has no track; a count says how many are not known. Strips thinner than
+4 pixels have no track, so there only the value tells. Of very many outages only the newest are kept in a reading:
+the time before them is left empty too, and the row says that older outages are left out.
 
 ## Used space and recording span
 
@@ -73,8 +83,9 @@ The used space is what the recording server says the recordings of a camera take
 camera whose recording server does not answer has none for that time.
 
 For the recording span the service asks each camera that is switched on for its oldest recording once an hour, one
-camera after the other, with the login of the service; with more than 7200 cameras a round takes longer. The first
-5000 cameras are asked. After a start the values of all cameras are there only after an hour, and the shortest span
+camera after the other, with the login of the service. The first
+5000 cameras are asked. A recording server that does not answer for three cameras in a row is not asked for the rest
+of that round. After a start the values of all cameras are there only after an hour, and the shortest span
 of all cameras counts those read so far. A camera without recordings has no span. The thin line of what the storage
 keeps is left out for a recording server that has an archive, as an archive keeps recordings longer. Recordings older
 than 400 days are not looked for.
@@ -89,7 +100,7 @@ You choose the time by zooming; at first the page shows everything that is kept,
 - On the strip, drag the field to move it or one of its two handles to change where it begins or ends, press
   outside it to centre it there, or turn the wheel to zoom. With the strip focused, the left and right arrow keys
   move the time, **+** and **-** zoom and **Home** shows everything. The strip draws the first row of the page.
-- The arrows beside the days go one whole time shown back or on.
+- The arrows beside the days go one whole time shown back or on. Above about three months the header shows months.
 
 The shortest time shown is 4 hours, the longest a year. A time that ends now goes on with the clock and is read
 again every 30 seconds. The page remembers how long a time you chose.

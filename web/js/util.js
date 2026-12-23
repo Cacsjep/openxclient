@@ -179,6 +179,8 @@ const FORMS = {
   long: { weekday: 'long', year: 'numeric', month: D2, day: D2, hour: D2, minute: D2 },
   weekday: { weekday: 'long', day: 'numeric', month: 'long' }, // Wednesday, 21 October
   month: { month: 'long', year: 'numeric' }, // October 2026
+  monthonly: { month: 'short' }, // Oct
+  year: { year: 'numeric' }, // 2026
   dayLong: { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }, // Wednesday, 21 October 2026
 };
 const made = {};

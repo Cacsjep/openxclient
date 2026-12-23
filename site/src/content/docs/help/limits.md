@@ -82,7 +82,7 @@ settings in the database of the service, and the defaults suit a system of a few
 | After 5 requests without an answer | Nothing is sent for 5, 10, 20, 40, then at most 60 seconds |
 | Milestone logs | 31 days in one request, 500 rows a page, 2 requests at a time |
 | Milestone's event log | 31 days in one request; its filters are counted in the newest 2000 events of the range |
-| A log as CSV | 50,000 rows of Activity or of the log (its newest 16 MB), 20,000 of a log of Milestone or of the event log; 200,000 rows of statistics |
+| A log as CSV | 50,000 rows of Activity or of the log (its newest 16 MB), 20,000 of a log of Milestone or of the event log |
 | Status is collected | Only while somebody looked at it in the last 90 seconds |
 | Work schedules check Milestone | Every 60 seconds at first (10 to 3600, on the Connection page) |
 | A user that OpenXClient deactivated and Milestone no longer lists | Forgotten only after two readings at least 60 seconds apart did not name the user |
@@ -145,8 +145,7 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Tasks of Milestone stopped | 30 |
 | Outputs activated, deactivated or triggered | 30 |
 | Cameras whose recordings are retrieved from their own storage, each camera of a request counted (looked at whether it may be: 120) | 32 |
-| Tabs of the [statistics](../../guide/statistics/) | 120 |
-| Statistics as CSV | 6 |
+| Readings of the [statistics](../../guide/statistics/) (the page reads each measure once, every 30 seconds) | 120 |
 | The tasks Milestone is working on (the round button asks every 10 seconds) | 120 |
 | Licence tasks (activate, request file, activated file, another licence file, stop automatic activation), together | 6 |
 | Values of the filters of the event log | 60 |

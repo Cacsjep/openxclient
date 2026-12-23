@@ -284,8 +284,7 @@ pub static TOOLS: &[Tool] = &[
             param("part", Path, OneOf(&["milestone", "recorders", "cameras", "service"]), true, "What the figures are about"),
             param("from", Query, Whole, false, "Start in ms since 1970; a day before the end when left out; a year at most"),
             param("to", Query, Whole, false, "End in ms since 1970; now when left out"),
-            param("recorder", Query, Id, false, "Only this recording server"),
-            param("camera", Query, Id, false, "Only this camera"),
+            param("camera", Query, Id, false, "Only this camera (with part cameras)"),
         ],
         &[],
         "Recorded figures over time, from the service's own database. Large: keep the range short, and report minimum, average, maximum or the worst few, not every point.",
@@ -500,3 +499,12 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("PUT", "/api/mobile/{id}", CHANGE),
     ("PUT", "/api/site", CHANGE),
 ];
+
+#[cfg(test)]
+mod statistics_tool {
+    #[test]
+    fn statistics_get_offers_only_what_the_route_reads() {
+        let tool = super::TOOLS.iter().find(|t| t.name == "statistics_get").unwrap();
+        assert_eq!(tool.takes.iter().map(|p| p.name).collect::<Vec<_>>(), ["part", "from", "to", "camera"]);
+    }
+}

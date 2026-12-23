@@ -12,20 +12,33 @@ fn now() -> i64 {
 }
 
 /// `GET /api/statistics/{part}?from&to[&camera=]`: the figures of one part for the rows of the page. Of the cameras,
-/// `each=<measure>&ids=a,b` gives one measure of many at once.
+/// `each=<measure>&ids=a,b[&one=a]` gives one measure of many at once, `one` naming those that are a row of their own.
 pub(super) async fn read(State(app): State<App>, Extension(Who(who)): Extension<Who>, Path(part): Path<String>, Query(q): Query<HashMap<String, String>>) -> R {
     not_too_often(&who, "statistics", 120)?;
     let now = now();
     let ask = Ask::parse(&part, &q, now).map_err(bad)?;
     let camera = ask.camera.clone().filter(|_| ask.part == crate::statistics::Part::Cameras);
+    // The cameras whose recording span is a row of its own.
+    let spans = ask.each.as_ref().filter(|e| e.what == "span").map_or_else(Vec::new, |e| e.one.clone());
     let stats = app.statistics.clone();
     let read = tokio::task::spawn_blocking(move || stats.answer(&ask, now)).await.map_err(|e| unread(&e))?;
     let mut out = read.map_err(|said| fail(StatusCode::INTERNAL_SERVER_ERROR, said))?;
-    // How long the camera's recording storage keeps recordings, as the system status knows it now.
-    if let Some(minutes) = camera.and_then(|id| app.sysstatus.retain_minutes(&id)).filter(|_| out["chosen"].is_object()) {
-        out["chosen"]["keptSeconds"] = json!(minutes.saturating_mul(60));
-    }
+    add_kept(&mut out, camera.as_deref(), &spans, |id| app.sysstatus.retain_minutes(id));
     Ok(Json(out))
+}
+
+/// Adds how long the camera's recording storage keeps recordings (`retain`, minutes, as the system status knows it
+/// now): to the one camera chosen, and to the cameras of `one` in a reading of many.
+fn add_kept(out: &mut Value, camera: Option<&str>, one: &[String], retain: impl Fn(&str) -> Option<u64>) {
+    let kept = |id: &str| retain(id).map(|minutes| json!(minutes.saturating_mul(60)));
+    if let Some(seconds) = camera.filter(|_| out["chosen"].is_object()).and_then(kept) {
+        out["chosen"]["keptSeconds"] = seconds;
+    }
+    for x in out.get_mut("each").and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(seconds) = x["id"].as_str().filter(|id| one.iter().any(|o| o == id)).and_then(kept) {
+            x["keptSeconds"] = seconds;
+        }
+    }
 }
 
 /// `GET /api/statistics/{part}/csv?from&to`: every series of the tab, a row per point.
@@ -134,4 +147,23 @@ pub(super) async fn delete_all(State(app): State<App>, Extension(Who(who)): Exte
 fn unread(e: &tokio::task::JoinError) -> ApiError {
     crate::error!("the statistics could not be read {}", crate::log::kv("said", &e.to_string()));
     fail(StatusCode::INTERNAL_SERVER_ERROR, "The statistics could not be read. The log of the service says why.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_answer_says_how_long_the_storage_of_a_camera_that_is_a_row_of_its_own_keeps_recordings() {
+        let retain = |id: &str| (id != "c").then_some(2);
+        let mut out = json!({ "chosen": { "id": "a" } });
+        add_kept(&mut out, Some("a"), &[], retain);
+        assert_eq!(out["chosen"]["keptSeconds"], json!(120));
+        let mut out = json!({ "chosen": null });
+        add_kept(&mut out, Some("a"), &[], retain);
+        assert_eq!(out, json!({ "chosen": null }));
+        let mut out = json!({ "each": [{ "id": "a" }, { "id": "b" }, { "id": "c" }] });
+        add_kept(&mut out, None, &["a".to_string(), "c".to_string()], retain);
+        assert_eq!(out, json!({ "each": [{ "id": "a", "keptSeconds": 120 }, { "id": "b" }, { "id": "c" }] }));
+    }
 }

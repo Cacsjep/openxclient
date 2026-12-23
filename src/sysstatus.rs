@@ -618,6 +618,12 @@ struct Inner {
 }
 
 impl Inner {
+    /// A round is through and the lists were read in it or before: until then an empty list says nothing, and what
+    /// is missing from it is not gone.
+    fn whole(&self) -> bool {
+        self.ready && self.inventory_at.is_some()
+    }
+
     fn recorder(&self, id: &str) -> Option<&Recorder> {
         self.recorders.iter().find(|r| !id.is_empty() && r.id.eq_ignore_ascii_case(id))
     }
@@ -803,7 +809,7 @@ impl SysStatus {
     /// streams their recording server named (only while it says how the camera is). None until a round finished.
     pub fn sampled(&self) -> Option<Sampled> {
         let inner = self.inner.lock().unwrap();
-        if !inner.ready || inner.of.is_none() {
+        if !inner.whole() || inner.of.is_none() {
             return None;
         }
         let rows = inner.rows(None);
@@ -1237,6 +1243,14 @@ pub(crate) fn natural_key(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_whose_lists_were_never_read_is_not_whole_so_nothing_counts_as_gone() {
+        let mut inner = Inner { ready: true, ..Inner::default() };
+        assert!(!inner.whole(), "the first round failed");
+        inner.inventory_at = Some(Utc::now());
+        assert!(inner.whole());
+    }
 
     #[test]
     fn names_are_ordered_with_their_numbers_as_numbers() {
