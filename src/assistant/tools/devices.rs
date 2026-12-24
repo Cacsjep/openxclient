@@ -20,6 +20,12 @@ const fn write(name: &'static str, says: &'static str, path: &'static str, takes
     Tool { name, area: "devices", about, says, class, method: "PUT", path, takes, hide: &[], core: false }
 }
 
+/// A new thing: proposed, made after a press on the card.
+const fn make(name: &'static str, area: &'static str, says: &'static str, path: &'static str, takes: &'static [Param], about: &'static str) -> Tool {
+    let class: Class = Write;
+    Tool { name, area, about, says, class, method: "POST", path, takes, hide: &[], core: false }
+}
+
 /// A read offered in every request.
 const fn always(tool: Tool) -> Tool {
     Tool { core: true, ..tool }
@@ -103,6 +109,16 @@ pub static TOOLS: &[Tool] = &[
         "devices_enable_set", "Switching of devices proposed", "/api/devices/{kind}/{id}",
         &[KIND, param("devices", Body, Targets, true, "Device ids, at most 200"), YES_NO],
         "Proposes to switch microphones, speakers, metadata devices, inputs or outputs on or off. Nothing changes until the person accepts the card.",
+    ),
+    make(
+        "device_groups_create", "devices", "New device groups proposed", "/api/devicegroups/{kind}",
+        &[
+            param("kind", Body, OneOf(&["cameras", "microphones", "speakers", "metadata", "inputs", "outputs"]), false, "Of which kind of device the groups are; cameras when left out"),
+            param("names", Body, Texts, true, "The names of the new groups"),
+            param("description", Body, Text, false, "A description, the same for all of them"),
+            param("parent", Body, Id, false, "The id of the group they are made in, from device_groups_list; at the top when left out"),
+        ],
+        "Proposes new device groups, one per name, all in one call, empty. Nothing is made: the person gets a card and accepts it.",
     ),
     // ---------- cameras, hardware, devices
     read(
@@ -470,7 +486,6 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("PUT", "/api/devices/{kind}/{id}/failover", CHANGE),
     ("GET", "/api/devices/metadata/{id}/packets", "personal data: licence plates, age, gender"),
     ("POST", "/api/devices/outputs/{id}/switch", ACTION),
-    ("POST", "/api/devicegroups/{kind}", CHANGE),
     ("PUT", "/api/devicegroups/{kind}/{id}", CHANGE),
     ("DELETE", "/api/devicegroups/{kind}/{id}", DANGEROUS),
     ("POST", "/api/devicegroups/{kind}/{id}/members", CHANGE),

@@ -92,7 +92,7 @@ entrance cameras to 10 frames a second". The assistant can propose:
 - new names and descriptions of cameras, new names of microphones, speakers, metadata devices, inputs and outputs,
 - switching these on or off (a disabled camera stops recording),
 - codec, frame rate and resolution of one stream of cameras, as far as each camera offers them,
-- new user-defined events, roles, user groups and basic users, by name. A new role has no members and no permissions,
+- new user-defined events, roles, user groups, basic users, device groups, dashboards and alarm views, by name. A new role has no members and no permissions,
   a new user is in no role. The **password** of a new user is typed by you into the card: the assistant never sees it,
   so do not write it into your question.
 

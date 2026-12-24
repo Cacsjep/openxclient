@@ -407,6 +407,8 @@ mod tests {
         site: Arc<Mutex<Site>>,
         /// The entry the cards are made by.
         entry: Assistant,
+        /// The address of the stand-in for Milestone.
+        base: String,
     }
 
     /// The service with "boss" (administrator) and "op" signed in at a site of two cameras.
@@ -421,7 +423,7 @@ mod tests {
         crate::api::tests::sign_in(&app, "typist", "typist", true, &base);
         let inside = Inside(crate::api::guarded(crate::api::routes(), &app).with_state(app.clone()));
         let entry = stored(&app, "Cards", true, UsedBy { admins: true, users: vec!["S-op".into()], ..Default::default() });
-        Changing { app, at, inside, site, entry }
+        Changing { app, at, inside, site, entry, base }
     }
 
     impl Changing {
@@ -513,6 +515,24 @@ mod tests {
         let entries = c.app.store.audit_page("Basic user created", 0, 10).0;
         assert_eq!(entries.len(), 2);
         assert!(entries.iter().all(|a| !a.detail.contains("Typed-Secret") && a.via == "assistant"));
+    }
+
+    #[tokio::test]
+    async fn things_of_the_service_are_made_by_a_card_too() {
+        let c = changing("assistant-own").await;
+        crate::api::tests::sign_in(&c.app, "owner", "owner", true, &c.base);
+        let card = c.card("owner", "dashboards_create", json!({ "names": ["Gates"] })).await;
+        assert_eq!((card["title"].as_str(), card["can"].as_u64()), (Some("Create 1 dashboard"), Some(1)), "{card}");
+        let (status, said) = c.apply("owner", &card).await;
+        assert!(status == 200 && said.contains("\"done\":1"), "{status} {said}");
+        assert_eq!(c.app.store.dashboards().iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Gates"]);
+        // The name is in use now.
+        let card = c.card("owner", "dashboards_create", json!({ "names": ["gates"] })).await;
+        assert_eq!(card["items"][0]["cannot"], json!("There is a dashboard of this name already."));
+        let card = c.card("owner", "alarm_views_create", json!({ "names": ["Night"] })).await;
+        let (status, said) = c.apply("owner", &card).await;
+        assert!(status == 200 && said.contains("\"done\":1"), "{status} {said}");
+        assert_eq!(c.app.store.alarm_views().len(), 1);
     }
 
     #[tokio::test]

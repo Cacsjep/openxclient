@@ -46,7 +46,7 @@ pub enum Seen {
     /// Values of `GET /api/cameras/{id}?many=1`, by JSON pointer.
     Camera { at: Vec<(String, Value)> },
     /// A new thing: nothing under `key` of this `GET` had its name. `action` is what Activity calls its making.
-    New { list: &'static str, key: &'static str, action: &'static str },
+    New { list: String, key: &'static str, action: &'static str },
 }
 
 /// The request that is kept.
@@ -235,8 +235,33 @@ pub async fn plan(inside: &Inside, asker: &Asker, tool: &'static Tool, args: &Ma
             made
         }
         "events_user_create" => {
-            let new = New { noun: "user-defined event", path: "/api/events/userevents", list: "/api/events/userevents", key: "items", action: "User-defined event created", asks: &[] };
-            made(tool, &new, &ids("names"), send(inside, asker, "GET", new.list, None).await, vec![], |name| json!({ "values": { "name": name } }))
+            let new = New { noun: "user-defined event", path: "/api/events/userevents".into(), list: "/api/events/userevents".into(), key: "items", action: "User-defined event created", asks: &[] };
+            made(tool, &new, &ids("names"), send(inside, asker, "GET", &new.list, None).await, vec![], |name| json!({ "values": { "name": name } }))
+        }
+        "dashboards_create" | "alarm_views_create" => {
+            let (noun, path, action) = if tool.name == "dashboards_create" { ("dashboard", "/api/viewitems/dashboards", "Dashboard created") } else { ("alarm view", "/api/viewitems/alarmviews", "Alarm view created") };
+            let new = New { noun, path: path.into(), list: path.into(), key: "items", action, asks: &[] };
+            made(tool, &new, &ids("names"), send(inside, asker, "GET", &new.list, None).await, vec![], |name| json!({ "name": name }))
+        }
+        "device_groups_create" => {
+            let path = format!("/api/devicegroups/{kind}");
+            let description = text("description").unwrap_or("").trim().to_string();
+            let parent = text("parent").unwrap_or("").to_string();
+            let there = send(inside, asker, "GET", &path, None).await;
+            let mut more = vec![];
+            // Inside another group: that one must be there, and its name is on the card.
+            let (key, above) = if parent.is_empty() { ("groups", None) } else { ("", Some(there.as_ref().ok().and_then(|all| group_named(&all["groups"], &parent)))) };
+            match above {
+                Some(None) if there.is_ok() => return Ok(ids("names").iter().map(|n| Item::new(tool, "Create", "device group", n, n).cannot("The group above was not found.")).collect()),
+                Some(Some(name)) => more.push(Change { what: "In the group".into(), before: String::new(), after: name }),
+                _ => {}
+            }
+            more.push(Change { what: "Of".into(), before: String::new(), after: kind.to_string() });
+            if !description.is_empty() {
+                more.push(Change { what: "Description".into(), before: String::new(), after: description.clone() });
+            }
+            let new = New { noun: "device group", path: path.clone(), list: path, key, action: "Device group created", asks: &[] };
+            made(tool, &new, &ids("names"), there, more, |name| json!({ "name": name, "description": description, "parent": parent }))
         }
         "roles_create" | "user_groups_create" | "basic_users_create" => {
             let description = text("description").unwrap_or("").trim().to_string();
@@ -247,18 +272,18 @@ pub async fn plan(inside: &Inside, asker: &Asker, tool: &'static Tool, args: &Ma
             let there = send(inside, asker, "GET", "/api/data", None).await;
             match tool.name {
                 "roles_create" => {
-                    let new = New { noun: "role", path: "/api/roleeditor/roles", list: "/api/data", key: "roles", action: "Role created", asks: &[] };
+                    let new = New { noun: "role", path: "/api/roleeditor/roles".into(), list: "/api/data".into(), key: "roles", action: "Role created", asks: &[] };
                     made(tool, &new, &ids("names"), there, more, |name| json!({ "name": name, "description": description }))
                 }
                 "user_groups_create" => {
-                    let new = New { noun: "user group", path: "/api/groups", list: "/api/data", key: "groups", action: "Group created", asks: &[] };
+                    let new = New { noun: "user group", path: "/api/groups".into(), list: "/api/data".into(), key: "groups", action: "Group created", asks: &[] };
                     made(tool, &new, &ids("names"), there, more, |name| json!({ "name": name, "description": description, "members": [] }))
                 }
                 _ => {
                     // Milestone asks for a new password at the first sign-in unless the person said otherwise.
                     let must = text("new_password_at_sign_in") != Some("no");
                     more.push(Change { what: "New password at the next sign-in".into(), before: String::new(), after: if must { "Yes" } else { "No" }.into() });
-                    let new = New { noun: "basic user", path: "/api/basicusers", list: "/api/data", key: "users", action: "Basic user created", asks: &[("password", "Password")] };
+                    let new = New { noun: "basic user", path: "/api/basicusers".into(), list: "/api/data".into(), key: "users", action: "Basic user created", asks: &[("password", "Password")] };
                     made(tool, &new, &ids("names"), there, more, |name| json!({ "name": name, "description": description, "mustChange": must }))
                 }
             }
@@ -272,12 +297,17 @@ fn names_in(list: &Value, key: &str) -> Vec<String> {
     list[key].as_array().into_iter().flatten().filter_map(|x| x["name"].as_str().or(x["displayName"].as_str())).map(|n| n.trim().to_lowercase()).collect()
 }
 
+/// The name of the group of this id, here or in a group below.
+fn group_named(groups: &Value, id: &str) -> Option<String> {
+    groups.as_array().into_iter().flatten().find_map(|g| if g["id"].as_str().is_some_and(|i| i.eq_ignore_ascii_case(id)) { Some(plain(&g["name"])) } else { group_named(&g["groups"], id) })
+}
+
 /// A kind of thing that can be made: its word, where it is sent, the list that says which names are in use, what
 /// Activity calls it, and what the person types into the card.
 struct New {
     noun: &'static str,
-    path: &'static str,
-    list: &'static str,
+    path: String,
+    list: String,
     key: &'static str,
     action: &'static str,
     asks: &'static [(&'static str, &'static str)],
@@ -304,8 +334,8 @@ fn made(tool: &Tool, new: &New, names: &[String], there: Result<Value, String>, 
             }
             let mut changes = vec![Change { what: "Name".into(), before: String::new(), after: name.to_string() }];
             changes.extend(more.iter().cloned());
-            let seen = Seen::New { list: new.list, key: new.key, action: new.action };
-            item.does(changes, Write { method: "POST", path: new.path.to_string(), body: body(name), seen, back: vec![], asks: new.asks })
+            let seen = Seen::New { list: new.list.clone(), key: new.key, action: new.action };
+            item.does(changes, Write { method: "POST", path: new.path.clone(), body: body(name), seen, back: vec![], asks: new.asks })
         })
         .collect()
 }

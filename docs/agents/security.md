@@ -301,8 +301,9 @@ made by the service after a press on a card (below).
   only that a card is shown, how many changes and why some cannot; not to say it was done. Kept in memory only, keyed by
   the asker's SID: 200 items, 20 a user and 200 in all (the oldest goes), ten minutes, forgotten at sign-out, when
   pressed and when dismissed (the expired are dropped at the next look into them).
-- **New things** (`Seen::New`): a user-defined event, a role, a user group of OpenXClient and a basic user are made by a
-  `POST` to the route of the page's own dialog, one item per name. An item is refused on the card when the list has the
+- **New things** (`Seen::New`): a user-defined event, a role, a user group of OpenXClient, a basic user, a device group
+  (at the top or in a group that is there), a dashboard and an alarm view are made by a `POST` to the route of the
+  page's own dialog, one item per name. An item is refused on the card when the list has the
   name already, and at the press when it has it meanwhile (then Activity has the refusal); the route decides the rest.
 - **What only the person knows is typed into the card** (`asks` of an item: the password of a new basic user): the tool
   takes no such argument and the model is told never to ask for one. The page sends it with the press (`{typed: {<place

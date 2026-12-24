@@ -90,7 +90,8 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - The AI assistant in the smart bar (5.10): questions about the system, showing and opening things, with a model behind
   Claude's API or an address that speaks the OpenAI chat API. Where "Propose changes" is on, it proposes renaming,
   descriptions, switching on and off of devices, codec, frame rate and resolution of camera streams, and new
-  user-defined events, roles, user groups and basic users (the password typed into the card), made after a press on the
+  user-defined events, roles, user groups, basic users (the password typed into the card), device groups, dashboards
+  and alarm views, made after a press on the
   card. Other changes are not proposed yet (9).
 - Privacy masks painted over the pictures of a camera, in Live, the Archive, the alarm dialog and the tiles; the liftable ones
   lifted for 30 minutes by who has the right, or with the approval of another user who has it (4.5, 6.12).
