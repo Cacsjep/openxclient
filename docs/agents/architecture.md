@@ -621,7 +621,8 @@ After any 409 or 502 read the alarms again.
   user-defined events were measured). Not tied to it: `places` of `live.rs` and the device groups of XVideo-Wall. Lines "configuration changes followed" / "… no longer followed
   changes=N", failures through `trouble` (part `changes`).
 - **System status**: collected only while somebody looked at it in the last 90 s (and while a Viewing
-  mode is open, 4.5), **and all the time while statistics are kept**.
+  mode is open, 4.5), **and all the time while statistics are kept**. The warnings of the licence are read with its lists
+  (`licenses::warnings_now`) and stand among its `problems` (kind `licence`); ones that cannot be read stay as they were.
 - **How long a recording server gets for one request** (`recorders.rs`, `Patience`, named with every call of `post_to`, the one
   place): 3 s to take a connection whatever the call, 3 s for `GetRecorderStatus` (`check`, the quick question that finds one that
   is down), 15 s for every other call (the storages, the state and the figures of the cameras, a timeline, sequences, PTZ and the

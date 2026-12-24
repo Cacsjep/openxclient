@@ -250,7 +250,7 @@ pub static TOOLS: &[Tool] = &[
     always(read(
         "system_status_get", "system", "System status read", "/api/status/system",
         &[], &["host", "uri", "path"],
-        "How the system is now: camera counts by state, recording servers with their storages (bytes, percent full, retention in minutes) and the list of problems, worst first. Start here for \"is everything OK\". `ready: false` or an old `at` means the figures are not current: say so.",
+        "How the system is now: camera counts by state, recording servers with their storages (bytes, percent full, retention in minutes) and the list of problems, licences among them, worst first. Start here for \"is everything OK\". `ready: false` or an old `at` means the figures are not current: say so.",
     )),
     read(
         "service_status_get", "system", "Service status read", "/api/status",

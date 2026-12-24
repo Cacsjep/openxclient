@@ -61,7 +61,7 @@ mod timeprofiles;
 mod roleitems;
 mod roles;
 mod rules;
-mod licenses;
+pub(crate) mod licenses;
 mod loginproviders;
 mod logcsv;
 mod overall;
