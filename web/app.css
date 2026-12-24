@@ -43,7 +43,7 @@
   /* login */
   .login-screen { height: 100%; display: grid; place-items: center; background: var(--bg); }
   .login { width: min(340px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 12px; padding: 28px 24px 24px; border-radius: var(--pr); background: var(--panel); }
-  .login > ak-field { width: auto; }
+  .login > ak-field, .login > ak-select { width: auto; }
   .login p { margin: 0; }
   .login-others { display: flex; flex-direction: column; gap: 8px; } .login-others[hidden] { display: none; } .login-others > .pill { width: 100%; overflow-wrap: anywhere; }
   .idp-address { user-select: all; overflow-wrap: anywhere; }

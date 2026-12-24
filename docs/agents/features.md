@@ -24,6 +24,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Sign-in with the user's own Milestone login (basic user, or a Windows account: tried with a local account of the
   management server), Remember me, first setup on the service's computer.
 - Sign-in through an external identity provider, its settings, its claims and the claims of a role (5.8, 6.1).
+- Sign-in with the Windows login of the browser, Kerberos only, switched on by an administrator (5.12, 6.1).
 - User groups (named lists of users, used by work schedules), work schedules (lock and unlock users),
   roles as one matrix with the lenses Members and Areas (the overall security of every role, read in the
   background, 6.5) and the role editor (members, overall security, device permissions with origin, group

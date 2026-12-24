@@ -16,7 +16,7 @@ use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::handshake::{client::Response, machine::TryParse};
 
-use crate::win::{Handshake, SEC_E_LOGON_DENIED};
+use crate::win::{Handshake, UserToken, SEC_E_LOGON_DENIED};
 
 pub const TOKEN_PATH: &str = "/IDP/connect/token";
 /// As the shared HTTP client has them (milestone.rs).
@@ -55,18 +55,30 @@ fn gone(e: impl std::fmt::Display) -> Failed {
     Failed::Unreachable { timed_out: false, why: e.to_string() }
 }
 
-/// Asks the management server at `base` for a token with a Windows account.
-pub async fn ask(base: &str, account: &str, password: &str, accept_untrusted: bool, form: &str) -> Result<Answer, Failed> {
-    tokio::time::timeout(WITHIN, exchange(base, account, password, accept_untrusted, form)).await.unwrap_or(Err(Failed::Unreachable { timed_out: true, why: "no answer in time".into() }))
+/// Whose Windows login a token is asked with.
+pub enum Login {
+    /// Typed at the sign-in: "DOMAIN\name" and the password.
+    Typed { account: String, password: zeroize::Zeroizing<String> },
+    /// Of a user who signed in with the ticket of their browser (`api/windows_signin.rs`): Windows
+    /// passes it on as far as the domain lets this computer delegate.
+    Held(std::sync::Arc<UserToken>),
 }
 
-async fn exchange(base: &str, account: &str, password: &str, accept_untrusted: bool, form: &str) -> Result<Answer, Failed> {
+/// Asks the management server at `base` for a token with a Windows account.
+pub async fn ask(base: &str, login: Login, accept_untrusted: bool, form: &str) -> Result<Answer, Failed> {
+    tokio::time::timeout(WITHIN, exchange(base, login, accept_untrusted, form)).await.unwrap_or(Err(Failed::Unreachable { timed_out: true, why: "no answer in time".into() }))
+}
+
+async fn exchange(base: &str, login: Login, accept_untrusted: bool, form: &str) -> Result<Answer, Failed> {
     let url = reqwest::Url::parse(&format!("{base}{TOKEN_PATH}")).map_err(gone)?;
     let host = url.host_str().unwrap_or_default().to_string();
     let (mut io, certificate) = tokio::time::timeout(CONNECT_WITHIN, crate::events::stream_to(&url, accept_untrusted)).await.map_err(|_| Failed::Unreachable { timed_out: true, why: "no answer in time".into() })?.map_err(gone)?;
     let head = format!("POST {} HTTP/1.1\r\nHost: {host}{}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n", url.path(), url.port().map(|p| format!(":{p}")).unwrap_or_default(), form.len());
-    let (account, password) = (account.to_string(), zeroize::Zeroizing::new(password.to_string()));
-    let mut handshake = blocking(move || Handshake::new(&account, &password, &host, certificate.as_deref())).await?;
+    let mut handshake = blocking(move || match login {
+        Login::Typed { account, password } => Handshake::new(&account, &password, &host, certificate.as_deref()),
+        Login::Held(token) => Handshake::as_user(&token, &host, certificate.as_deref()),
+    })
+    .await?;
     let mut said: Option<Vec<u8>> = None;
     for round in 0..ROUNDS {
         let (next, token) = blocking(move || handshake.step(said.as_deref()).map(|token| (handshake, token))).await?;
@@ -258,7 +270,7 @@ pub(crate) mod tests {
                             // The last word on a connection that did not see the first: Windows knows nothing of it.
                             (Some(_), false) => (401, "Negotiate".to_string(), "another connection".into()),
                             (None, _) => {
-                                let back = server.get_or_insert_with(|| crate::win::AcceptSide::new(None)).step(&word).unwrap().1;
+                                let back = server.get_or_insert_with(|| crate::win::AcceptSide::new(None).unwrap()).step(&word).unwrap().1;
                                 (401, format!("Negotiate {}", STANDARD.encode(back)), "<html><title>401</title></html>".into())
                             }
                         };
@@ -285,17 +297,37 @@ pub(crate) mod tests {
 
     const FORM: &str = "grant_type=windows_credentials&client_id=x";
 
+    fn typed(account: &str, password: &str) -> Login {
+        Login::Typed { account: account.into(), password: zeroize::Zeroizing::new(password.into()) }
+    }
+
+    #[tokio::test]
+    async fn a_held_login_asks_as_its_user_and_the_thread_is_itself_again_afterwards() {
+        // Within one computer Windows names nobody in the last word of a login of its own (a local
+        // call): the stand-in takes whoever comes.
+        let (base, _) = stand_in_with_windows(|_, _| (200, "token".into()), |_, _| (404, String::new()));
+        let token = std::sync::Arc::new(UserToken::of_this_process());
+        assert!(token.user().is_some_and(|(sid, name)| sid.starts_with("S-1-5-") && name.contains('\\')));
+        assert_eq!(said(ask(&base, Login::Held(token), false, FORM).await), "200 token");
+        let after = tokio::task::spawn_blocking(|| {
+            let token = UserToken::of_this_process();
+            let made = Handshake::as_user(&token, "localhost", None).is_ok();
+            (made, crate::win::thread_acts_as_another())
+        }).await.unwrap();
+        assert_eq!(after, (true, false), "the thread acts as itself again");
+    }
+
     #[tokio::test]
     async fn a_windows_account_gets_its_token_through_one_connection_and_its_password_is_never_sent() {
         let (base, seen) = stand_in_with_windows(|domain, name| if name == "anna" { (200, format!("token of {domain}/{name}")) } else { (401, "<html>0xc000006d</html>".into()) }, |_, _| (404, String::new()));
-        assert_eq!(said(ask(&base, "DOMAIN\\anna", "Hand-Shake-5521", false, FORM).await), "200 token of DOMAIN/anna");
+        assert_eq!(said(ask(&base, typed("DOMAIN\\anna", "Hand-Shake-5521"), false, FORM).await), "200 token of DOMAIN/anna");
         let requests = std::mem::take(&mut *seen.lock().unwrap());
         assert!(requests.len() == 2 && requests[0].split(' ').next() == requests[1].split(' ').next(), "{} requests", requests.len());
         assert!(requests.iter().all(|r| r.ends_with(FORM) && !r.contains("Hand-Shake-5521") && !r.contains("anna")));
         // Another sign-in never comes through a connection Windows has signed somebody in on.
-        ask(&base, "DOMAIN\\anna", "x", false, FORM).await.ok();
+        ask(&base, typed("DOMAIN\\anna", "x"), false, FORM).await.ok();
         assert_ne!(seen.lock().unwrap()[0].split(' ').next(), requests[0].split(' ').next());
-        assert_eq!(said(ask(&base, ".\\nobody", "x", false, FORM).await), format!("refused: {WRONG}"));
+        assert_eq!(said(ask(&base, typed(".\\nobody", "x"), false, FORM).await), format!("refused: {WRONG}"));
     }
 
     #[tokio::test]
@@ -311,17 +343,17 @@ pub(crate) mod tests {
             (500, "boom", "500 boom"),
         ] {
             let (base, _) = stand_in_with_windows(move |_, _| (status, answer.into()), |_, _| (404, String::new()));
-            assert_eq!(said(ask(&base, "DOMAIN\\anna", "x", false, FORM).await), expected);
+            assert_eq!(said(ask(&base, typed("DOMAIN\\anna", "x"), false, FORM).await), expected);
         }
     }
 
     #[tokio::test]
     async fn a_server_without_the_handshake_or_without_an_answer_is_told_as_that() {
         let plain = crate::recorders::tests::stand_in(|_, _| (401, "{\"error\":\"invalid_client\"}".into()));
-        assert_eq!(said(ask(&plain, "DOMAIN\\anna", "x", false, FORM).await), format!("not: {NOT_OFFERED}"));
+        assert_eq!(said(ask(&plain, typed("DOMAIN\\anna", "x"), false, FORM).await), format!("not: {NOT_OFFERED}"));
         let moved = crate::recorders::tests::stand_in(|_, _| (404, "nothing here".into()));
-        assert_eq!(said(ask(&moved, "DOMAIN\\anna", "x", false, FORM).await), "404 nothing here");
-        assert!(said(ask("http://127.0.0.1:1", "DOMAIN\\anna", "x", false, FORM).await).starts_with("unreachable: "));
+        assert_eq!(said(ask(&moved, typed("DOMAIN\\anna", "x"), false, FORM).await), "404 nothing here");
+        assert!(said(ask("http://127.0.0.1:1", typed("DOMAIN\\anna", "x"), false, FORM).await).starts_with("unreachable: "));
     }
 
     #[test]

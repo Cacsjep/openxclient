@@ -139,6 +139,9 @@ pub const NEW_PASSWORD_FIRST: &str = "Milestone asks you to set a new password f
 pub const EXTERNAL_LOGIN_OVER: &str = "Milestone no longer renews your sign-in through the identity provider. Sign in again.";
 /// What a client of a signed-in user says once Milestone refused its login.
 pub const LOGIN_OVER: &str = "Milestone no longer accepts your login: the password was changed or the account is deactivated. Sign in again.";
+/// Why a session of somebody who signed in with the Windows login of their browser is over: Windows no
+/// longer passes that login on (its ticket ran out), or Milestone refused it.
+pub const WINDOWS_LOGIN_OVER: &str = "Your Windows sign-in is no longer passed on to Milestone. Sign in again.";
 
 /// What one login may read, by id in small letters: asked with its own token.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -882,6 +885,9 @@ pub struct Milestone {
     /// Who signed in through an external identity provider has no password here but this: the
     /// refresh token, good for one use, each answer bringing the next. `None` inside when it is used up.
     refresh: Option<std::sync::Mutex<Option<zeroize::Zeroizing<String>>>>,
+    /// Who signed in with the Windows login of their browser has no password here but that login,
+    /// which Windows passes on to the management server (`windows_login::Login::Held`).
+    held: Option<std::sync::Arc<crate::win::UserToken>>,
     /// What this login has under way, with every other client of the same login.
     share: std::sync::Arc<Share>,
     /// The login of a signed-in user, kept in memory for the session: named in the log, and its
@@ -1170,6 +1176,20 @@ impl Milestone {
         Ok(client)
     }
 
+    /// The client of a user who signed in with the Windows login of their browser (api/windows_signin.rs).
+    /// `name`: "DOMAIN\\name" as Windows names the user.
+    pub fn for_windows_login(settings: &ConnectionSettings, name: &str, login: crate::win::UserToken) -> Res<Milestone> {
+        let mut client = Milestone::for_user(&ConnectionSettings { username: name.to_string(), password: None, windows: true, ..settings.clone() })?;
+        client.windows = true;
+        client.held = Some(std::sync::Arc::new(login));
+        Ok(client)
+    }
+
+    /// Whether the user signed in with the Windows login of their browser.
+    pub fn is_windows_login(&self) -> bool {
+        self.held.is_some()
+    }
+
     /// The client the service keeps for its stored login (`Conn`): see `LoginHold`.
     pub(crate) fn held_by(mut self, hold: std::sync::Arc<LoginHold>) -> Milestone {
         self.hold = Some(hold);
@@ -1178,7 +1198,7 @@ impl Milestone {
 
     /// Why a session whose login was refused is over, for its user.
     pub fn over_because(&self) -> &'static str {
-        if self.refresh.is_some() { EXTERNAL_LOGIN_OVER } else { LOGIN_OVER }
+        if self.refresh.is_some() { EXTERNAL_LOGIN_OVER } else if self.held.is_some() { WINDOWS_LOGIN_OVER } else { LOGIN_OVER }
     }
 
     /// Whether the user signed in through an external identity provider.
@@ -1242,6 +1262,7 @@ impl Milestone {
             accept_untrusted: settings.accept_invalid_certificates,
             password: zeroize::Zeroizing::new(settings.password.clone().unwrap_or_default()),
             refresh: None,
+            held: None,
             share: share_of("service"),
             session: false,
             gave_up: std::sync::atomic::AtomicBool::new(false),
@@ -1431,11 +1452,17 @@ impl Milestone {
 
     /// The same for a Windows account. What has a status is a refusal, with the sentence for the user.
     async fn ask_as_windows_user(&self) -> Res<(u16, Option<String>, String)> {
-        use crate::windows_login::{ask, Failed, NO_ROLE};
+        use crate::windows_login::{ask, Failed, Login, NO_ROLE};
         let refused = |message: String, status: u16, bad_login: bool| MsError { message, status: Some(status), bad_login };
-        match ask(&self.base, &self.username, &self.password, self.accept_untrusted, &format!("grant_type=windows_credentials&client_id={CLIENT_ID}")).await {
+        let login = match &self.held {
+            Some(held) => Login::Held(held.clone()),
+            None => Login::Typed { account: self.username.clone(), password: self.password.clone() },
+        };
+        match ask(&self.base, login, self.accept_untrusted, &format!("grant_type=windows_credentials&client_id={CLIENT_ID}")).await {
             Ok(a) => Ok((a.status, a.location, a.body)),
             Err(Failed::Unreachable { timed_out, why }) => Err(self.did_not_answer(timed_out, &why, &why)),
+            // A held login that Windows no longer passes on, or that is refused: no password was guessed, and the session is over.
+            Err(Failed::Refused(_) | Failed::Not(_)) if self.held.is_some() => Err(refused(WINDOWS_LOGIN_OVER.into(), 401, true)),
             Err(Failed::Refused(sentence)) => Err(refused(sentence.into(), 401, true)),
             Err(Failed::NoRole) => Err(refused(NO_ROLE.into(), 403, false)),
             Err(Failed::Not(sentence)) => Err(refused(sentence, 403, false)),

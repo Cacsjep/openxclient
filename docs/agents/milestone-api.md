@@ -27,6 +27,10 @@ GenericByteData, ServerCommandService, recorder SOAP) at
     [U] the numbers of a locked, disabled or expired account (`why_refused`, Windows' documented ones).
   - [M] The handshake with the hash of the server's certificate in it (channel binding) is taken. [U] a server
     that demands it (Extended Protection).
+  - Measured on XProtect 2026 R1 (26.1), not yet on 2026 R2: the login of a domain user made from a browser's Kerberos
+    ticket by a service on another computer (impersonated while the credentials were acquired, the computer trusted for
+    constrained delegation to `HTTP/<management server>`) gets a token from the same request, `name` `DOMAIN\name`,
+    `amr` `wia` (5.12). [U] on 2026 R2.
   - [U] An account of a domain, Kerberos, a user known to Milestone only through a Windows group, what an account
     without a role gets (the product takes an `error` in JSON after a whole handshake for it), and a management server on the
     service's own computer reached by another name (Windows may refuse NTLM to itself there).

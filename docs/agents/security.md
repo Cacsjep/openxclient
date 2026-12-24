@@ -28,7 +28,8 @@
   one than the basic user `name`. User groups and "Ask for a reason" go by the SID. A wrong password and an unknown
   account are one sentence; a locked, disabled or expired account has its own only where the web server says
   so (6.1). An account without a role in Milestone gets 403 and is no wrong attempt.
-- The typed login is used, never the account of the process; signing in without a password is not built. Over
+- The typed login is used, never the account of the process; without a password only with the Kerberos ticket of
+  the browser (5.12). Over
   `http://` it works as for a basic user, with the same warning (Windows sends the answer to a challenge, not the password).
   The handshake goes to the management server of the settings only. The service account may be a Windows
   account as well and is kept as `DOMAIN\name` (`kept_as`).
@@ -66,6 +67,7 @@
   at the start and is none any more that is every camera of it.
 
 - **Through an external identity provider**: 5.8.
+- **With the Windows login of the browser** (Kerberos): 5.12.
 
 ### 5.2 Whose login does what
 
@@ -420,5 +422,35 @@ administrator types the address. What makes it acceptable, and must stay:
 - What is read is bounded: 64 services, 32 profiles; of a stream's description 16 sections, 16 payload numbers and 128
   attribute lines each. A name that is unknown and a secure connection that fails are said as such, their cause in a log
   line (`device check connect failed`).
+
+### 5.12 Sign-in with the Windows login of the browser
+
+- `POST /api/signin/windows` (`api\windows_signin.rs`). **Off** until an administrator switches it on (setting
+  `windowsSignIn`, Connection > Windows sign-in, audited), and only when the page is served over HTTPS: otherwise 404
+  and `/api/session` says `windows: false`. Kerberos only (9, not yet decided by the owner).
+- Without `Authorization: Negotiate` the answer is 401 with `WWW-Authenticate: Negotiate`; the browser answers it
+  itself when it may sign in to the address with Windows (Local intranet zone, or its own policy), the page sees the
+  401 only when it may not. `api.js` does not take that 401 for a sign-out.
+- The word (base64, at most 64 KiB) is checked by Windows (`AcceptSide`, package Negotiate, no channel binding). **Only
+  Kerberos is taken**: a handshake that asks for another round, or agreed on another package (NTLM), is refused with
+  401 and no new challenge. NTLM gives a login that cannot be passed on to the management server.
+- Counted like a password (5.1, name `(windows)`): a word Windows refuses stays counted, a Kerberos ticket or an NTLM
+  fallback is taken off. Refusals cost 700 ms. Sign-in gives up after 20 s.
+- The login Windows makes of the ticket (`UserToken`) asks the management server for a token the way a typed Windows
+  login does (6.1): the thread acts as the user **only while the credentials are acquired** (`Handshake::as_user`,
+  `ActingAs`, which ends the process when Windows cannot end the impersonation). How far that login reaches is what the
+  domain lets the computer of the service delegate to (constrained delegation to `HTTP/<management server>`).
+- `{"who": true}` answers only `{"user": "DOMAIN\\name"}` of a Kerberos ticket, with the same checks and counts and
+  without asking Milestone or making a session: the sign-in card shows the name before the user signs in. It tells the
+  browser nothing but its own Windows login.
+- The SID Milestone's token names (`sub`) must be the SID of the ticket, else 502 and nobody is signed in. Then
+  `begin_session` as for every sign-in; Activity says "With the Windows login of the browser".
+- The session keeps the login **in memory only** and renews its token with it (`Milestone::held`); when Windows no
+  longer passes it on or Milestone refuses it, the session is over (`WINDOWS_LOGIN_OVER`). [U] how long a renewal
+  works after the ticket's lifetime.
+- **Never a login by name alone** (S4U, protocol transition): only a ticket the user's own browser brought signs
+  anybody in, even where the domain would allow the computer of the service to make one.
+- The service's computer needs a service principal name `HTTP/<name of the page>` on its computer account; a browser
+  that reaches the page by an address or a name without one falls back to NTLM and is refused with a sentence.
 
 End of the guide.

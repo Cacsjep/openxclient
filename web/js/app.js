@@ -80,6 +80,7 @@ function leave() {
 const REMEMBERED = 'oxc.user'; // the user name of who ticked "Remember me": never a password
 const recall = () => kept(REMEMBERED);
 const keepName = (name) => keep(REMEMBERED, name || null);
+const SIGN_IN_TYPE = 'oxc.signinType'; // "current" when the browser signs in with its Windows login; nothing for the typed login
 const WHY = {
   restarted: 'The OpenXClient service was restarted. Your password is kept in memory only, so sign in again.',
   ended: 'Your session has ended. Sign in again.',
@@ -164,13 +165,7 @@ function login(session, said = '') {
     button.disabled = true;
     card.mark('busy');
     try {
-      const answer = await post('login', { username: name.value.trim(), password: pass.value, newPassword: fresh.value || undefined, remember: !!remember.checked });
-      keepName(remember.checked ? answer.user : '');
-      signedIn(answer);
-      card.mark('ok');
-      await pause(520); // one beat of the mark before the app takes its place
-      if (isOutdated()) { location.reload(); return; } // the card stood open during an upgrade
-      await shell({ fresh: true });
+      await welcome(await post('login', { username: name.value.trim(), password: pass.value, newPassword: fresh.value || undefined, remember: !!remember.checked }));
     } catch (e) {
       if (e.status === 409) return login(await get('session').catch(() => ({})));
       if (e.body?.passwordSet) { pass.value = fresh.value; askNew(false); }
@@ -185,6 +180,61 @@ function login(session, said = '') {
     }
   };
   button.addEventListener('click', enter);
+  /** What every sign-in of this card ends with. */
+  const welcome = async (answer) => {
+    keepName(remember.checked ? answer.user : '');
+    signedIn(answer);
+    card.mark('ok');
+    await pause(520); // one beat of the mark before the app takes its place
+    if (isOutdated()) { location.reload(); return; } // the card stood open during an upgrade
+    await shell({ fresh: true });
+  };
+  // The Windows login of the browser, when an administrator switched it on: the browser answers the service's question itself.
+  // The card first asks only who the browser is (no session), to show the name; Sign in then signs in with it.
+  const current = h('ak-field', { readonly: '', 'aria-label': 'Current Windows user', value: '' });
+  const currentButton = h('button', { class: 'pill primary', type: 'button', onclick: () => withWindows() }, 'Sign in');
+  const type = h('ak-select', { label: 'Sign-in type', 'aria-label': 'Sign-in type', value: session.windows && kept(SIGN_IN_TYPE) === 'current' ? 'current' : 'typed', hidden: !session.windows },
+    h('option', { value: 'typed' }, 'Windows Authentication'), h('option', { value: 'current' }, 'Windows Authentication Current User'));
+  const failed = (e) => {
+    card.mark('fail', 1200);
+    error.textContent = e.message;
+    error.hidden = false;
+  };
+  const whoAmI = async () => {
+    current.value = 'Reading…';
+    try {
+      const { user } = await post('signin/windows', { who: true });
+      if (type.value === 'current') current.value = user;
+    } catch (e) {
+      if (type.value !== 'current') return;
+      current.value = '';
+      failed(e);
+    }
+  };
+  const showType = () => {
+    const now = type.value === 'current';
+    keep(SIGN_IN_TYPE, now ? 'current' : null);
+    error.hidden = true;
+    if (now) askNew(false);
+    for (const el of [name, pass, button]) el.hidden = now;
+    current.hidden = currentButton.hidden = !now;
+    if (now) whoAmI();
+  };
+  type.addEventListener('change', showType);
+  const withWindows = async () => {
+    if (currentButton.disabled) return;
+    error.hidden = true;
+    currentButton.disabled = true;
+    card.mark('busy');
+    try {
+      await welcome(await post('signin/windows', { remember: !!remember.checked }));
+    } catch (e) {
+      if (e.status === 409) return login(await get('session').catch(() => ({})));
+      failed(e);
+    } finally {
+      currentButton.disabled = false;
+    }
+  };
   // A button per identity provider Milestone has; nothing while it has none or they cannot be read.
   const others = h('div', { class: 'login-others', hidden: true });
   get('signin/providers').then((list) => {
@@ -207,10 +257,11 @@ function login(session, said = '') {
       button.disabled = pressed.disabled = false;
     }
   };
-  const card = brandCard(session.serverUrl ? h('p', { class: 'sec' }, session.serverUrl) : null, note, name, pass, fresh, again, remember, error, button, others);
-  card.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.closest('input')) enter(); });
+  const card = brandCard(session.serverUrl ? h('p', { class: 'sec' }, session.serverUrl) : null, note, type, name, pass, fresh, again, current, remember, error, button, currentButton, others);
+  card.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.closest('input')) { if (type.value === 'current') withWindows(); else enter(); } });
   fill(app, h('div', { class: 'login-screen' }, card));
-  setTimeout(() => (known ? pass : name).querySelector('input')?.focus(), 50);
+  showType();
+  setTimeout(() => (type.value === 'current' ? currentButton : (known ? pass : name).querySelector('input'))?.focus(), 50);
 }
 
 /** Before the first setup: the terms of use. What was accepted goes to the service with the setup. */

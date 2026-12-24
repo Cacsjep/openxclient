@@ -534,32 +534,47 @@ fn channel_binding(certificate: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The server's side of the same, with the account of this process, for tests.
-#[cfg(test)]
+/// The server's side of the same, with the account of this process: a browser that signs in with
+/// its Windows login (`api/windows_signin.rs`), and the stand-in of the management server in tests.
 pub struct AcceptSide {
     credentials: SecHandle,
     context: Option<SecHandle>,
     binding: Option<Vec<u8>>,
 }
 
-#[cfg(test)]
 #[link(name = "secur32")]
 extern "system" {
     fn AcceptSecurityContext(credentials: *const SecHandle, context: *const SecHandle, input: *const SecBuffers, asked: u32, representation: u32, new_context: *mut SecHandle, output: *mut SecBuffers, got: *mut u32, expiry: *mut i64) -> i32;
+    fn QueryContextAttributesW(context: *const SecHandle, attribute: u32, buffer: *mut c_void) -> i32;
+    fn FreeContextBuffer(buffer: *mut c_void) -> i32;
+    fn QuerySecurityContextToken(context: *const SecHandle, token: *mut *mut c_void) -> i32;
 }
 
-#[cfg(test)]
+#[link(name = "advapi32")]
+extern "system" {
+    fn ImpersonateLoggedOnUser(token: *mut c_void) -> i32;
+    fn RevertToSelf() -> i32;
+}
+
+/// SSPI's "the handle is not valid": a handshake asked for what it does not have yet.
+const SEC_E_INVALID_HANDLE: i32 = 0x8009_0301_u32 as i32;
+/// SSPI's "no impersonation is allowed for this context".
+const SEC_E_NO_IMPERSONATION: i32 = 0x8009_030B_u32 as i32;
+
 impl AcceptSide {
-    pub fn new(certificate: Option<&[u8]>) -> AcceptSide {
+    pub fn new(certificate: Option<&[u8]>) -> Result<AcceptSide, i32> {
         const SECPKG_CRED_INBOUND: u32 = 1;
         let (mut credentials, mut expiry) = (SecHandle::default(), 0i64);
         // SAFETY: as in `Handshake::with`.
         let code = unsafe { AcquireCredentialsHandleW(null(), wide("Negotiate").as_ptr(), SECPKG_CRED_INBOUND, null(), null(), null(), null(), &mut credentials, &mut expiry) };
-        assert_eq!(code, 0);
-        AcceptSide { credentials, context: None, binding: certificate.map(channel_binding) }
+        if code != 0 {
+            return Err(code);
+        }
+        Ok(AcceptSide { credentials, context: None, binding: certificate.map(channel_binding) })
     }
 
-    /// (whether the client is who it says, what is answered), or why it is not taken.
+    /// (whether the client is who it says, what is answered), or why it is not taken. It may ask a
+    /// domain controller: call it where blocking is fine.
     pub fn step(&mut self, said: &[u8]) -> Result<(bool, Vec<u8>), i32> {
         let mut input = vec![SecBuffer { len: said.len() as u32, kind: SECBUFFER_TOKEN, data: said.as_ptr() as *mut c_void }];
         if let Some(binding) = &self.binding {
@@ -576,12 +591,55 @@ impl AcceptSide {
             return Err(code);
         }
         self.context = Some(context);
-        token.truncate(out.len as usize);
+        token.truncate((out.len as usize).min(LONGEST_TOKEN));
         Ok((code == 0, token))
+    }
+
+    /// The package the two sides agreed on ("Kerberos", "NTLM"), once the handshake has begun.
+    pub fn package(&self) -> Option<String> {
+        const SECPKG_ATTR_NEGOTIATION_INFO: u32 = 12;
+        #[repr(C)]
+        struct PackageInfo {
+            capabilities: u32,
+            version: u16,
+            rpc_id: u16,
+            max_token: u32,
+            name: *const u16,
+            comment: *const u16,
+        }
+        #[repr(C)]
+        struct NegotiationInfo {
+            package: *mut PackageInfo,
+            state: u32,
+        }
+        let context = self.context.as_ref()?;
+        let mut info = NegotiationInfo { package: null_mut(), state: 0 };
+        // SAFETY: the context is this handshake's; Windows fills `info` with a buffer of its own,
+        // whose name ends with a zero, and that buffer is given back once.
+        unsafe {
+            if QueryContextAttributesW(context, SECPKG_ATTR_NEGOTIATION_INFO, &mut info as *mut NegotiationInfo as *mut c_void) != 0 || info.package.is_null() {
+                return None;
+            }
+            let name = (*info.package).name;
+            let found = if name.is_null() { String::new() } else { text_at(name) };
+            FreeContextBuffer(info.package as *mut c_void);
+            Some(found)
+        }
+    }
+
+    /// The Windows login of the client, once the handshake is done.
+    pub fn token(&self) -> Result<UserToken, i32> {
+        let context = self.context.as_ref().ok_or(SEC_E_INVALID_HANDLE)?;
+        let mut token: *mut c_void = null_mut();
+        // SAFETY: the context is this handshake's; the handle Windows gives is owned by the UserToken.
+        let code = unsafe { QuerySecurityContextToken(context, &mut token) };
+        if code != 0 || token.is_null() {
+            return Err(if code != 0 { code } else { SEC_E_INVALID_HANDLE });
+        }
+        Ok(UserToken(token))
     }
 }
 
-#[cfg(test)]
 impl Drop for AcceptSide {
     fn drop(&mut self) {
         // SAFETY: as in `Handshake::drop`.
@@ -592,6 +650,102 @@ impl Drop for AcceptSide {
             FreeCredentialsHandle(&self.credentials);
         }
     }
+}
+
+/// The Windows login of a user who signed in with the ticket of their browser: the session keeps it,
+/// in memory only, to renew its Milestone token (`Handshake::as_user`). Closed when dropped.
+pub struct UserToken(*mut c_void);
+
+// SAFETY: a token handle may be used and closed from any thread; nothing here changes it.
+unsafe impl Send for UserToken {}
+// SAFETY: as above.
+unsafe impl Sync for UserToken {}
+
+impl UserToken {
+    /// (SID, "DOMAIN\name") of the login.
+    pub fn user(&self) -> Option<(String, String)> {
+        token_user(self.0)
+    }
+
+    /// The login of this process, for the tests.
+    #[cfg(test)]
+    pub fn of_this_process() -> UserToken {
+        const TOKEN_QUERY: u32 = 0x8;
+        const TOKEN_DUPLICATE: u32 = 0x2;
+        const TOKEN_IMPERSONATE: u32 = 0x4;
+        let mut token: *mut c_void = null_mut();
+        // SAFETY: the handle is owned by the UserToken.
+        assert_ne!(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, &mut token) }, 0);
+        UserToken(token)
+    }
+}
+
+impl Drop for UserToken {
+    fn drop(&mut self) {
+        // SAFETY: the handle is this value's alone and closed once.
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
+/// While it lives, this thread acts as the user of a token; at its end it is this process again,
+/// also when what came between panicked. A thread that kept a user's login would serve the next
+/// request with it: where Windows cannot take it back, the process ends.
+struct ActingAs;
+
+impl ActingAs {
+    fn begin(token: &UserToken) -> Result<ActingAs, i32> {
+        // SAFETY: the handle is a valid token for the life of `token`.
+        if unsafe { ImpersonateLoggedOnUser(token.0) } == 0 {
+            return Err(SEC_E_NO_IMPERSONATION);
+        }
+        Ok(ActingAs)
+    }
+}
+
+impl Drop for ActingAs {
+    fn drop(&mut self) {
+        // SAFETY: no arguments; it ends the impersonation of this thread.
+        if unsafe { RevertToSelf() } == 0 {
+            crate::error!("Windows did not end acting as a signed-in user: the service stops");
+            std::process::abort();
+        }
+    }
+}
+
+impl Handshake {
+    /// With the login of a user who signed in with their browser (`UserToken`). Windows takes the
+    /// login when the credentials are acquired: only that call acts as the user. What it may reach
+    /// is what the domain allows this computer to delegate to (constrained delegation).
+    pub fn as_user(token: &UserToken, host: &str, certificate: Option<&[u8]>) -> Result<Handshake, i32> {
+        let acting = ActingAs::begin(token)?;
+        let made = Handshake::with(null(), host, certificate);
+        drop(acting);
+        made
+    }
+}
+
+/// Whether this thread acts as somebody else now, for the tests.
+#[cfg(test)]
+pub fn thread_acts_as_another() -> bool {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenThreadToken(thread: *mut c_void, access: u32, as_self: i32, token: *mut *mut c_void) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentThread() -> *mut c_void;
+    }
+    let mut token: *mut c_void = null_mut();
+    // SAFETY: a pseudo handle of this thread; a token that is given is closed again.
+    unsafe {
+        if OpenThreadToken(GetCurrentThread(), 0x8, 1, &mut token) == 0 {
+            return false;
+        }
+        CloseHandle(token);
+    }
+    true
 }
 
 // ---------- who may read a file or folder
@@ -639,19 +793,27 @@ unsafe fn account_of(sid: *mut c_void) -> String {
 /// The account this process runs as: (SID, "DOMAIN\name").
 fn process_user() -> Option<(String, String)> {
     const TOKEN_QUERY: u32 = 0x8;
-    const TOKEN_USER: u32 = 1;
-    // SAFETY: the token is closed again; the buffer is 8-aligned and as long as it says, and
-    // Windows puts a pointer to the SID (inside the buffer) at its start.
+    // SAFETY: the token is closed again.
     unsafe {
         let mut token: *mut c_void = null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
             return None;
         }
+        let found = token_user(token);
+        CloseHandle(token);
+        found
+    }
+}
+
+/// The user of a token: (SID, "DOMAIN\name").
+fn token_user(token: *mut c_void) -> Option<(String, String)> {
+    const TOKEN_USER: u32 = 1;
+    // SAFETY: `token` is a valid token that may be queried; the buffer is 8-aligned and as long as it says, and
+    // Windows puts a pointer to the SID (inside the buffer) at its start.
+    unsafe {
         let mut buffer = [0u64; 32];
         let mut needed = 0u32;
-        let ok = GetTokenInformation(token, TOKEN_USER, buffer.as_mut_ptr() as *mut c_void, std::mem::size_of_val(&buffer) as u32, &mut needed) != 0;
-        CloseHandle(token);
-        if !ok {
+        if GetTokenInformation(token, TOKEN_USER, buffer.as_mut_ptr() as *mut c_void, std::mem::size_of_val(&buffer) as u32, &mut needed) == 0 {
             return None;
         }
         let sid = *(buffer.as_ptr() as *const *mut c_void);
@@ -1059,9 +1221,9 @@ mod tests {
             }
             panic!("it never ends");
         }
-        assert_eq!(run(Handshake::of_this_process("localhost", Some(&[1; 32])).unwrap(), AcceptSide::new(Some(&[1; 32]))), Ok(()));
+        assert_eq!(run(Handshake::of_this_process("localhost", Some(&[1; 32])).unwrap(), AcceptSide::new(Some(&[1; 32])).unwrap()), Ok(()));
         let nobody = format!(".\\oxc-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
-        assert!(run(Handshake::new(&nobody, "not a password of anybody", "localhost", None).unwrap(), AcceptSide::new(None)).is_err());
+        assert!(run(Handshake::new(&nobody, "not a password of anybody", "localhost", None).unwrap(), AcceptSide::new(None).unwrap()).is_err());
     }
 
     #[test]

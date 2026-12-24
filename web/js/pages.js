@@ -636,7 +636,7 @@ export function settingsPage(main, { chrome, signOut }) {
   const body = h('div', {});
   // Each part is a card that is filled by itself.
   const part = () => h('div', { class: 'set-part' });
-  const [logging, support, web, version] = [part(), part(), part(), part()];
+  const [logging, support, web, version, windows] = [part(), part(), part(), part(), part()];
   fill(main, body);
 
   // The recording servers are asked only when "Check" is pressed: opening this page costs Milestone nothing.
@@ -763,7 +763,7 @@ export function settingsPage(main, { chrome, signOut }) {
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Check Milestone every'), every),
         outcome, h('div', { class: 'bar end' }, save)], { icon: 'user' }),
       card('Recording servers', recorders, { icon: 'server', side: check }),
-      version, web, cert, logging, support,
+      version, web, windows, cert, logging, support,
       card('Signed in', h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, S.user || '')), h('button', { class: 'pill', type: 'button', onclick: signOut }, 'Sign out')), { icon: 'shield' })));
   };
   // ---- the port of the page: the service listens on another one at once, and this page goes there
@@ -790,6 +790,15 @@ export function settingsPage(main, { chrome, signOut }) {
       }
     });
     fill(web, card('Web page', [h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Port'), port), h('div', { class: 'bar end' }, save)]));
+  };
+
+  // ---- signing in with the Windows login of the browser (src/api/windows_signin.rs): Kerberos only, over HTTPS only
+  const loadWindows = async () => {
+    const now = await get('settings/windowssignin');
+    const on = h('ak-switch', { checked: now.on || null, disabled: !now.secure && !now.on ? '' : null, label: 'Sign in with the Windows login of the browser' });
+    on.addEventListener('change', () => run(async () => { await put('settings/windowssignin', { on: !!on.checked }); }, on.checked ? 'Windows sign-in is on' : 'Windows sign-in is off').then(() => run(loadWindows)));
+    const sub = now.secure ? 'Kerberos only. The domain must let this computer pass logins on to the management server; see the docs.' : 'Needs the page served over HTTPS.';
+    fill(windows, card('Windows sign-in', [h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Sign in with the Windows login of the browser'), h('span', { class: 'sub' }, sub)), on)], { icon: 'login' }));
   };
 
   // ---- the log: how much it says and how large it gets
@@ -862,6 +871,7 @@ export function settingsPage(main, { chrome, signOut }) {
   run(load);
   loadCert();
   run(loadPort);
+  run(loadWindows);
   run(() => loadUpdates(version));
   run(loadLogging);
   return { update: () => true };

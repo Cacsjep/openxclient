@@ -83,7 +83,7 @@ function failure(res, body, id, path) {
   lastFailed = ref;
   if (held) onHeld(body.retryIn);
   if (res.status === 403 && /^Only members of the Administrators role/.test(text)) onNoAdmin();
-  if (res.status === 401 && path !== 'login' && path !== 'setup') onSignedOut(err.message === 'Sign in first' ? '' : err.message);
+  if (res.status === 401 && path !== 'login' && path !== 'setup' && path !== 'signin/windows') onSignedOut(err.message === 'Sign in first' ? '' : err.message);
   return err;
 }
 

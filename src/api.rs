@@ -42,6 +42,7 @@ mod certificate;
 mod devadmin;
 mod alarmdefs;
 pub(crate) mod external;
+mod windows_signin;
 mod events;
 pub mod find;
 mod eventlog;
@@ -1065,7 +1066,7 @@ async fn admit(app: &App, mut request: Request, next: Next, path: &str, method: 
         if let Some(user) = &me {
             request.extensions_mut().insert(Who(user.user.clone()));
         }
-    } else if !matches!(path, "/api/session" | "/api/login" | "/api/logout" | "/api/setup" | "/api/signin/providers" | "/api/signin/start" | "/api/signin/finish") {
+    } else if !matches!(path, "/api/session" | "/api/login" | "/api/logout" | "/api/setup" | "/api/signin/providers" | "/api/signin/start" | "/api/signin/finish" | "/api/signin/windows") {
         match session_me(app, request.headers()) {
             Some(user) => {
                 // Asked before the refusal below: who was made an administrator and asks only for
@@ -1332,6 +1333,8 @@ async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
         "terms": (!stored(&app) && terms::owed(&app)).then(terms::text),
         // Whether this build carries the documentation: the page shows its link only then.
         "docs": crate::has_docs(),
+        // Whether the sign-in card offers the Windows login of the browser (windows_signin.rs).
+        "windows": me.is_none() && windows_signin::offered(&app),
         "why": why,
     }));
     // A remembered session is used: its cookie lasts 30 days from now again.
@@ -1770,6 +1773,7 @@ async fn begin_session(app: &App, client: Milestone, name: String, sid: String, 
     }
     let admin = client.is_administrator(&sid).await.map_err(no_milestone(server))?;
     let external = client.is_external();
+    let ticket = client.is_windows_login();
 
     let token = format!("{}{}{}", RUN.as_str(), Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let me = Me::new(name.clone(), sid, admin, Arc::new(client));
@@ -1791,7 +1795,7 @@ async fn begin_session(app: &App, client: Milestone, name: String, sid: String, 
         sessions.insert(token.clone(), Session::new(me.clone(), remember));
     }
     let may = me.may().await;
-    let detail = [if external { "Through an external identity provider" } else { "" }, if admin { "" } else { "Not an administrator: Milestone decides what this login may see and change" }];
+    let detail = [if external { "Through an external identity provider" } else if ticket { "With the Windows login of the browser" } else { "" }, if admin { "" } else { "Not an administrator: Milestone decides what this login may see and change" }];
     app.store.audit(&name, "Signed in", &detail.into_iter().filter(|d| !d.is_empty()).collect::<Vec<_>>().join(". "), true);
     Ok(([(header::SET_COOKIE, session_cookie(app, &token, remember))], Json(json!({ "user": name, "admin": admin, "may": may, "reason": reasons::asked(app, &me), "assistant": assistants::may_use(app, &me), "tour": tour_owed(app) }))).into_response())
 }
@@ -3569,6 +3573,7 @@ pub fn routes() -> Router<App> {
         .route("/api/signin/providers", get(external::providers))
         .route("/api/signin/start", post(external::start))
         .route("/api/signin/finish", post(external::finish))
+        .route("/api/signin/windows", post(windows_signin::sign_in))
         .route("/api/setup", post(setup))
         .route("/api/privacy/approve", post(approve_lift))
         .route("/api/status", get(status))
@@ -3811,6 +3816,7 @@ pub fn routes() -> Router<App> {
         .route("/api/settings/port", get(port::get).put(port::put))
         .route("/api/settings/terms", get(terms::get).post(terms::put))
         .route("/api/settings/updates", get(updates::get).put(updates::put))
+        .route("/api/settings/windowssignin", get(windows_signin::get).put(windows_signin::put))
         .route("/api/settings/updates/check", post(updates::check_now))
         .route("/api/settings/report", post(support::build))
         .route("/api/settings/report/{id}", get(support::download))
@@ -4330,7 +4336,7 @@ mod tests {
         sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
         let routes = every_route();
         assert!(routes.len() > 120 && routes.contains(&("DELETE".into(), "/api/exports/c11c11cc-111c-cccc-1111-11c111111111".into())) && routes.contains(&("PUT".into(), "/api/log/settings".into())), "{} routes read", routes.len());
-        let open = ["/api/session", "/api/login", "/api/logout", "/api/setup", "/api/clientlog", "/api/signin/providers", "/api/signin/start", "/api/signin/finish"];
+        let open = ["/api/session", "/api/login", "/api/logout", "/api/setup", "/api/clientlog", "/api/signin/providers", "/api/signin/start", "/api/signin/finish", "/api/signin/windows"];
         let json = ("Content-Type", "application/json");
         for (method, path) in &routes {
             // From the page of another site, with the session of an administrator: never.
@@ -4755,6 +4761,36 @@ mod tests {
         fn asked_by(&self, user: &str, start: &str) -> usize {
             self.asked.lock().unwrap().iter().filter(|(who, line)| who == user && line.starts_with(start)).count()
         }
+    }
+
+    #[tokio::test]
+    async fn the_windows_login_of_a_browser_is_taken_only_when_switched_on_over_https_and_only_with_kerberos() {
+        let fake = fake_milestone();
+        let (app, at) = served("windows-signin", Some(&fake.base), true).await;
+        let json = ("Content-Type", "application/json");
+        let offered = |body: String| serde_json::from_str::<Value>(&body).unwrap()["windows"].clone();
+        // Off: no challenge the browser would answer, and the card offers nothing.
+        assert_eq!(ask(at, "POST", "/api/signin/windows", &[json], "{}").await, (404, windows_signin::NOT_ON.to_string()));
+        assert_eq!(offered(ask(at, "GET", "/api/session", &[], "").await.1), json!(false));
+        // Switched on, but served over plain HTTP: a session cookie and a ticket would travel in the open.
+        app.store.try_set_setting("windowsSignIn", "true").unwrap();
+        assert_eq!(ask(at, "POST", "/api/signin/windows", &[json], "{}").await.0, 404);
+        assert_eq!(offered(ask(at, "GET", "/api/session", &[], "").await.1), json!(false));
+        // Behind the switch: without a word the browser is asked for one.
+        let asked = windows_signin::challenge();
+        assert_eq!((asked.status(), asked.headers().get(header::WWW_AUTHENTICATE).unwrap()), (StatusCode::UNAUTHORIZED, &header::HeaderValue::from_static("Negotiate")));
+        let refused = |answer: Result<Response, ApiError>| answer.err().map(|e| (e.0, e.1["error"].as_str().unwrap_or("").to_string()));
+        // Nonsense is a guess, counted like a wrong password.
+        let before = app.signins.tried.lock().unwrap().values().map(|e| e.0).sum::<u32>();
+        assert_eq!(refused(windows_signin::with_ticket(&app, "not base64!".into(), "192.0.2.7", false, Default::default()).await), Some((StatusCode::UNAUTHORIZED, windows_signin::NOT_TAKEN.to_string())));
+        assert!(app.signins.tried.lock().unwrap().values().map(|e| e.0).sum::<u32>() > before);
+        // A browser that falls back to NTLM: its login could not be passed on, so it is refused.
+        let first = crate::win::Handshake::of_this_process("localhost", None).unwrap().step(None).unwrap();
+        let word = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, first);
+        assert_eq!(refused(windows_signin::with_ticket(&app, word.clone(), "192.0.2.7", false, Default::default()).await), Some((StatusCode::UNAUTHORIZED, windows_signin::NOT_KERBEROS.to_string())));
+        // Nor does asking only who it is name anybody without a Kerberos ticket.
+        assert_eq!(refused(windows_signin::with_ticket(&app, word, "192.0.2.7", false, serde_json::from_value(json!({ "who": true })).unwrap()).await), Some((StatusCode::UNAUTHORIZED, windows_signin::NOT_KERBEROS.to_string())));
+        assert!(app.sessions.lock().unwrap().keys().all(|t| t == "tok"), "nobody else was signed in");
     }
 
     fn fake_milestone() -> Fake {

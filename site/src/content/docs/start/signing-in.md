@@ -22,8 +22,31 @@ What you type as the user name says what it is:
 | `[BASIC]\anna` | a Milestone basic user, said outright |
 
 A basic user whose own name has an `@` in it signs in with that name as ever. The account needs a role in Milestone,
-by itself or through a Windows group. OpenXClient always asks for the password; it does not take over the Windows
-sign-in of your computer.
+by itself or through a Windows group. OpenXClient asks for the password, unless an administrator switched on the
+Windows sign-in below.
+
+### Windows sign-in without a password
+
+When an administrator switched it on, the card has a **Sign-in type**: **Windows Authentication** is the user name and
+password as above, **Windows Authentication Current User** shows the Windows user of your computer and a **Sign in**
+button. Your browser signs in with that login, and you type nothing. The browser keeps your choice. It needs:
+
+- **Kerberos.** Your browser must reach OpenXClient by a name that has a service principal name in the domain
+  (`HTTP/<name>` on the computer account of the service), and that address must be in the **Local intranet** zone
+  of Windows (or allowed by the policy of your browser). Opened by its IP address, or from outside the domain, the
+  browser falls back to NTLM, and OpenXClient refuses that.
+- **Delegation.** The domain must let the computer of the service pass your login on to the management server:
+  constrained delegation (Kerberos only) to `HTTP/<management server>` on the computer account of the service.
+- **HTTPS**, and an administrator switching it on under **System > OpenXClient > Connection > Windows sign-in**.
+
+OpenXClient never signs anybody in by name alone: only the ticket your own browser sends counts. Your login is kept in
+memory only, to renew your session's token, and ends with the session.
+
+| The page says | |
+| --- | --- |
+| "Your browser did not sign in with Windows. …" | The browser does not sign in to this address with Windows. Add it to the Local intranet zone. |
+| "Your browser did not sign in with Kerberos, …" | Open the page by its full name, not by its IP address, and check its service principal name. |
+| "Milestone did not accept your Windows sign-in through this service. …" | The computer of the service may not pass logins on to the management server: delegation is missing. |
 
 ### External identity provider
 

@@ -10,6 +10,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Added
 
 - **Statistics rows**: A row of several cameras names each with its value in a tooltip at the pointer, every line has a colour of its own, and cameras are chosen by the folders of their device groups, all as one line or a line each.
+- **Windows sign-in**: Users can sign in with the Windows login of their browser, without a password, once an administrator switches it on; see the docs for the limits.
 - **Boxes in search results**: What fits a metadata search is boxed on the pictures, and the pointer on a box shows it enlarged at the size it was recorded; see the docs for the limits.
 
 ### Fixed
