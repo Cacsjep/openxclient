@@ -604,14 +604,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       for (const inner of g.groups) groupRows(inner, depth + 1);
       for (const id of g.cameras) if (cams.has(id) && (!term || hit(cams.get(id).name) || hit(g.name))) out.push(camRow(id, depth + 1, key));
     };
-    const some = term ? all.filter((c) => hit(c.name)) : all;
-    out.push(h('div', { class: 'cap vw-cap' }, 'Cameras'));
-    out.push(row({ key: 'all', depth: 0, icon: I.folder, text: 'All cameras', has: true, tip: partOf('all', all.length), drag: () => all.slice(0, MOST).map((c) => c.id),
-      menu: all.length ? (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey('all', true) }, { label: 'Save as view…', run: () => saveAs(all.slice(0, MOST).map((c) => c.id), '') }], 'All cameras') : null }));
-    if (open.has('all') || term) for (const c of some) out.push(camRow(c.id, 1, 'all'));
-    for (const g of groups) groupRows(g, 0);
-    if (!all.length) out.push(h('p', { class: 'hint' }, 'There is no camera you may see.'));
-
+    // The order of the tree (owner, 2026-12-24): views, cameras, visuals.
     // The views of Milestone in their folders (its view groups). A new view or folder goes into the user's private group from here, elsewhere from the menu of a folder.
     const privateGroup = (xgroups || []).find((g) => g.private);
     out.push(h('div', { class: 'cap vw-cap', oncontextmenu: privateGroup ? (e) => { e.preventDefault(); menuAt(e.clientX, e.clientY, folderEntries(privateGroup), 'Views'); } : null }, h('span', { class: 'grow' }, 'Views'),
@@ -638,6 +631,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (xgroups === null) out.push(h('p', { class: 'hint' }, xerror || 'Reading…'));
     else if (!xgroups.length) out.push(h('p', { class: 'hint' }, 'There is no view for you.'));
     else for (const g of xgroups) xRows(g, 0, !!g.private);
+
+    const some = term ? all.filter((c) => hit(c.name)) : all;
+    out.push(h('div', { class: 'cap vw-cap' }, 'Cameras'));
+    out.push(row({ key: 'all', depth: 0, icon: I.folder, text: 'All cameras', has: true, tip: partOf('all', all.length), drag: () => all.slice(0, MOST).map((c) => c.id),
+      menu: all.length ? (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey('all', true) }, { label: 'Save as view…', run: () => saveAs(all.slice(0, MOST).map((c) => c.id), '') }], 'All cameras') : null }));
+    if (open.has('all') || term) for (const c of some) out.push(camRow(c.id, 1, 'all'));
+    for (const g of groups) groupRows(g, 0);
+    if (!all.length) out.push(h('p', { class: 'hint' }, 'There is no camera you may see.'));
 
     // The dashboards shared with this user (all of them for an administrator): a press opens one in a tab, a drag puts it into a cell of a view.
     const boards = (dashes || []).filter((d) => !term || hit(d.name));
@@ -1599,7 +1600,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const tool = (icon, label, act, cls = '') => h('button', { class: `vw-tool${cls}`, type: 'button', 'aria-label': label, 'data-tip': label, prop: { innerHTML: icon }, onclick: (e) => { e.stopPropagation(); act(e.currentTarget); }, ondblclick: (e) => e.stopPropagation() });
       c.box.append(h('div', { class: 'vw-tools' },
         c.hot ? tool(I.out, 'Clear the hotspot', () => { shown.hot = {}; hotOf.delete(shown.key); render(); }) : null,
-        tool(I.snapshot, 'Save this picture as a file', () => snapshot(c)),
+        tool(I.snapshot, 'Save this picture as a file', () => snapshot(c), ' shot'),
         tool(I.mute, 'Switch the sound on', () => { if (hear?.camera === c.cam.id) hearNo(); else hearCell(c); paintSound(); }, ' sound'),
         liftTool(c, tool),
         mode === 'live' && c.cam.playback ? tool(I.replay, 'Play the recordings of this camera', () => replay(c), ' replay') : null,

@@ -77,7 +77,8 @@ for smart search** and **Use exclude regions**.
 
 ## Events
 
-The events in use, with adding the events the camera offers. Each event has its **Enabled** switch, its own
+The events in use, with adding the events the camera offers; in **Add events** an ONVIF event stands under its topic
+and is named by the camera's own words. Each event has its **Enabled** switch, its own
 settings and its removal.
 
 ## Client

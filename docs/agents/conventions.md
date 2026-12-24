@@ -462,7 +462,10 @@ see: Visuals and System are for administrators only, and Security shows others t
 
 #### 4.5.5 Viewing mode: layout and pictures
 
-- **Black only behind an actual picture** (empty or waiting cells have the surface colour). **One
+- **Black only behind an actual picture** (empty or waiting cells have the surface colour). **A cell without a picture** (offline, connecting,
+  nothing recorded) has the surface in the shape 16:9, as a picture fitted into the cell would lie, also on a tile of an alarm view, but not where pictures
+  are stretched to the cell; its tools are only the recordings, the size and what takes the camera out: saving the picture, sound, PTZ and presets are
+  hidden until there is a picture (owner, 2026-12-24). **One
   subscription per camera per page**: further cells mirror the first. Colours over a picture (scrims,
   PTZ ring) are fixed black and white on purpose.
 - **No title above the pictures** (the tab, the tree row and the document title say it) and **no bar
@@ -791,7 +794,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   a question that names it and says that cells of views that show it then say it is gone). A rename from the tree while the
   page has unsaved changes keeps them: the page reads the dashboard and takes over its name, and its `modified` when the
   rest of what is stored is as the page has it, so that Save meets no conflict (as a map does, `maps.js`).
-- **Viewing mode**: one heading Visuals under Views lists the dashboards, alarm views and maps the user sees, in that order, told apart by their icon (owner, 2026-12-24; only when there is one). A press on a dashboard
+- **Viewing mode**: the tree is Views, Cameras, Visuals in this order (owner, 2026-12-24). The one heading Visuals lists the dashboards, alarm views and maps the user sees, in that order, told apart by their icon (owner, 2026-12-24; only when there is one). A press on a dashboard
   opens it in a tab of its own (kind `dashboard`, always Live, takes no drops; kept with the tabs; `#viewing/dashboard/<id>`);
   the smart bar lists them with the views. A row dragged onto a cell of a view of XProtect the user may change puts it
   there: the view is saved at once, and the cell names the dashboard by its id only (6.13). Who may put one in may change the
@@ -901,7 +904,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   when a search reaches it, one group at a time and once while the wizard or page lives; an ONVIF event
   ("VideoSource/ABR (Average bitrate degradation) Falling") stands under the heading of its topic without
   the last part ("Video source / …", `topicOf` in `picker.js`) and is named by the camera's words in the
-  brackets with Rising / Falling, the whole name in search and tip. Everything in a picker's folder is
+  brackets with Rising / Falling, the whole name in search and tip; "Add events" on the Events tab of a camera, a device and a hardware
+  names and groups its events the same way (owner, 2026-12-24). Everything in a picker's folder is
   sorted naturally. The actions are a tree to tick, by kind.
 - The list of rules shows each rule as one strip: When (event and sources, or the schedule), If (conditions,
   "Always"), Then (an icon per kind of action and their words), Until (time, event or the end of the

@@ -7,7 +7,7 @@ import { get, post, put } from './api.js';
 import { presetsPane } from './presets.js';
 import { can as allowed, sameId } from './state.js';
 import { formDialog, confirmDialog, divider, enabledWord, keepFocus } from './ui.js';
-import { pickDialog } from './picker.js';
+import { pickDialog, topicOf } from './picker.js';
 import { go, view as openViewing } from './nav.js';
 import { HIDDEN, LEFT, DURING, label, yes, day, plain, fact, jump, control, chosen, walked, rowsOf, found, section, cards, grouped, groupCards, groupTables } from './sheet.js';
 import { streamTable, streamEntries, streamChanges } from './streams.js';
@@ -35,7 +35,8 @@ export function eventEntries(tab, part, data, defs, x) {
 /** The dialog that offers the events not in use yet. Resolves to the places of the chosen ones. */
 async function pickEvents(unused) {
   const r = await pickDialog({ title: 'Add events', primary: 'Add', need: 'Tick at least one event.', placeholder: 'Search events…', empty: 'No event matches.', label: 'Events', tickAll: false,
-    items: unused.map(([e, i]) => ({ id: String(i), name: eventName(e, i), icon: 'bolt', tip: eventName(e, i).length > 48 ? eventName(e, i) : null })) });
+    // An ONVIF event under the heading of its topic, named by the camera's own words, as where a rule chooses its event (`topicOf`).
+    items: unused.map(([e, i]) => { const name = eventName(e, i); return { id: String(i), icon: 'bolt', tip: name.length > 48 ? name : null, ...topicOf(name) }; }) });
   return r ? r.map((x) => Number(x.id)) : [];
 }
 

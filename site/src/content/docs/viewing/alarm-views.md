@@ -7,6 +7,8 @@ An **alarm view** is a wall of tiles for working through alarms: one tile for ea
 starts empty, grows as alarms come in and shrinks as they are closed. The alarms are those of XProtect, the same as
 in the [list of alarms](../alarms/).
 
+![A wall of four open alarms: priority, name and owner at the top left of each tile, the bar with the time, the camera button and the actions at the top right](../../../assets/screens/alarm-view.png)
+
 ## Making one
 
 Members of the Administrators role in Milestone make alarm views.

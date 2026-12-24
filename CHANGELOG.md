@@ -23,6 +23,9 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Changed
 
 - **Statistics on one page**: The statistics are one page where you choose the data, among them the used space and recording span of each camera, and the time is chosen by zooming.
+- **Tree of the Viewing mode**: The views come first, then the cameras, then the visuals.
+- **Cells without a picture**: An offline camera is shown in the shape of a picture, and only with the buttons that still do something.
+- **Add events**: The events a camera offers are grouped by topic and named in the camera's own words.
 - **Visuals in the tree**: Dashboards, alarm views and maps stand under one heading in the tree of the Viewing mode.
 - **Menu of a recording server**: It no longer has Open and Settings of N cameras; a press opens it, and several cameras are set from chosen rows, a hardware or a group.
 
