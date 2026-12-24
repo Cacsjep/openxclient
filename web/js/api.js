@@ -52,6 +52,9 @@ async function send(method, path, data, cache, signal) {
   const headers = { Accept: 'application/json', 'X-Request-Id': id };
   const bytes = data instanceof Blob; // a file goes as its bytes, never as a form
   if (data !== undefined) headers['Content-Type'] = bytes ? 'application/octet-stream' : 'application/json';
+  // A path stays below api/ of this service: nothing that steps out of it ("..", a leading slash, a backslash)
+  // is sent, whatever a caller put into it.
+  if (/^[/\\]|\\|(^|\/)\.\.?(\/|$)/.test(String(path).split(/[?#]/)[0].replace(/%2e/gi, '.'))) throw new Error('This address is not one of the service.');
   let res;
   try {
     res = await fetch(`api/${path}`, { method, cache, credentials: 'same-origin', headers, body: data === undefined ? undefined : bytes ? data : JSON.stringify(data), signal });
