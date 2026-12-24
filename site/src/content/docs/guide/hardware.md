@@ -14,7 +14,7 @@ Everything on this page is written to [Activity](../activity-log/) with your nam
 Press **Add hardware** on the page of a recording server, or **Add hardware…** in its menu. The button shows
 for who has *Read* and *Manage hardware* on a recording server in Milestone.
 
-![Add hardware, first step: the three methods](../../../assets/screens/add-hardware.png)
+![Add hardware, first step: the three ways to search, and two ways with a check first](../../../assets/screens/add-hardware.png)
 
 Beside its title the dialog says how many device licences are free ("10 of 25 device licences free"). The first
 step offers three ways to search, and two ways [with a check first](#add-with-a-check). After a search it has
@@ -60,6 +60,8 @@ For one device whose address you know, the first step has two more cards under *
 
 - **RTSP source**: a stream address of any camera or encoder, added with Milestone's Universal 1 channel driver.
 - **ONVIF device**: a camera that speaks ONVIF, added with the ONVIF Conformant Device driver.
+
+![The check of an ONVIF device: what was reached and found on the left, what the device declares on the right](../../../assets/screens/add-check.png)
 
 A card is off when the recording server does not list its driver.
 

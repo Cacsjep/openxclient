@@ -43,7 +43,7 @@ While an alarm view shows, a new alarm brings no message of its own: it comes on
 ## A tile
 
 - At the top left, over the picture: the priority in words, in its colour, the name of the alarm and below it who has it:
-  **New**, **Mine**, the person's name or **On hold**. Somebody else's alarm is dimmed.
+  **New**, **Free** (in progress and nobody's), **Mine**, the person's name or **On hold**. Somebody else's alarm is dimmed.
 - At the top right one bar with all there is to press: the time of the alarm and how long ago that was
   (**22:07:45 · 8 min**), the camera button, PTZ and presets, and the actions.
 - The picture: a still of the moment of the alarm. The tile you select, and every alarm you have accepted, plays

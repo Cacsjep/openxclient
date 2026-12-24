@@ -10,33 +10,23 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Added
 
 - **Add with a check**: An RTSP source or an ONVIF device is checked before it is added, and set up after; see the docs for the limits.
-- **Device inventory**: The Reports page writes a list of all hardware with model, driver, firmware and devices as PDF and Excel; see the docs for the limits.
-- **Recordings report**: The Reports page writes, for every enabled camera, its first and last recording, used space and recorded stream as PDF and Excel; see the docs for the limits.
-- **Alarm follow-up**: An alarm can be opened in the Archive at its time, and closed with a step to the next new one.
-- **Smart bar creates**: New basic user, New role and New rule can be started from the smart bar.
 - **Alarm views**: Work through open alarms on a wall of pictures and accept, hold, give back and clear them there; see the docs for the limits.
-- **Smart bar finds more**: The smart bar also finds rules, alarm definitions, the other things of Rules and events, and maps.
-- **Trigger from the smart bar**: A user-defined event can be triggered by the button on its row in the smart bar.
+- **Alarm follow-up**: An alarm can be opened in the Archive at its time, and closed with a step to the next new one.
+- **Reports**: The Reports page writes a device inventory and a recordings report as PDF and Excel; see the docs for the limits.
+- **Smart bar**: It also finds rules, alarm definitions and maps, starts a new basic user, role or rule, and triggers a user-defined event.
 - **Globe**: A geographic map can be shown as a globe in the Viewing mode.
-- **Outages of a camera**: The statistics of a camera show when it was offline.
 
 ### Changed
 
-- **Statistics on one page**: The statistics are one page where you choose the data, among them the used space and recording span of each camera, and the time is chosen by zooming.
-- **Record tab**: The recording settings of a device are one card of plain sentences with the storage as its last line, and fetching recordings from the camera by itself can be switched on; the recording frame rate, key frames only and the place of the pre-buffer are no longer offered.
-- **Tree of the Viewing mode**: The views come first, then the cameras, then the visuals.
-- **Cells without a picture**: An offline camera is shown in the shape of a picture, and only with the buttons that still do something.
-- **Add events**: The events a camera offers are grouped by topic and named in the camera's own words.
-- **Visuals in the tree**: Dashboards, alarm views and maps stand under one heading in the tree of the Viewing mode.
-- **Menu of a recording server**: It no longer has Open and Settings of N cameras; a press opens it, and several cameras are set from chosen rows, a hardware or a group.
+- **Statistics**: One page where you choose the data, among them the outages, used space and recording span of each camera; the time is chosen by zooming.
+- **Record tab**: The recording settings of a device are a few plain sentences with the storage as the last line; see the docs for what is no longer offered.
+- **Tree of the Viewing mode**: The views come first, then the cameras, then dashboards, alarm views and maps under Visuals.
+- **Small changes**: An offline camera keeps the shape of a picture, the events a camera offers are grouped by topic, and the menu of a recording server is shorter.
 
 ### Fixed
 
-- **Camera lists sorted over all pages**: Sorting the cameras of a recording server or of the Overview by a column orders all of them, not only the page shown, and cameras without a value stay at the end.
-- **Mobile server over http**: A mobile server whose https address does not answer is read over http, with a warning that says so.
-- **Mobile users of an http mobile server**: The users of a mobile server that answers over http only are shown.
-- **Camera list beside a recording server**: The list shows the columns that fit and no longer scrolls sideways.
-- **Names of mobile users**: The users of a mobile server are shown with their names.
+- **Camera lists**: Sorting orders all cameras, not only the page shown, and the list beside a recording server no longer scrolls sideways.
+- **Mobile server over http**: A mobile server that answers over http only is read, with a warning, and its users are shown by name.
 - **Maps moved quickly**: A map that is moved and zoomed without a rest no longer stops with “Too many requests”.
 
 ## [1.2.1] - 2026-12-23

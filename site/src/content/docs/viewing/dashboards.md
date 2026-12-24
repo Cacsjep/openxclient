@@ -30,7 +30,7 @@ to see it as it is now, and make the change there.
 
 ## Seeing one
 
-In the Viewing mode, **Dashboards** under the views lists the ones shared with you. A press opens one in a tab of
+In the Viewing mode, the tree lists the ones shared with you under **Visuals**. A press opens one in a tab of
 its own; the smart bar finds them too, and a link `#viewing/dashboard/<id>` opens one.
 
 ![A dashboard in a tab of its own: buttons, a clock, a picture, the open alarms, the state of the recording servers and cameras, inputs and outputs](../../../assets/screens/dashboard.png)

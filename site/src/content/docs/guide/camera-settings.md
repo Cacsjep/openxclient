@@ -67,9 +67,6 @@ here; OpenXClient leaves them as they are set in the Management Client.
 - **Storage**, the last line of the card: the storage this camera records to, with how long it keeps recordings and
   how large it gets before the choice. Point at these words for its path and what the camera uses there.
 
-To read: the path, how much this camera uses, how long the storage keeps, its largest size, edge storage and
-failover.
-
 :::note
 What was recorded so far stays in the old storage and can be played as long as that storage keeps it. Milestone offers other
 programs no way to move it along.

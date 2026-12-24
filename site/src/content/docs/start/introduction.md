@@ -29,6 +29,7 @@ Viewing:
 - **[PTZ](../../viewing/ptz/)**, **[snapshots and exports](../../viewing/export/)**.
 - **[Alarms](../../viewing/alarms/)**: the alarms of XProtect with their cameras; acknowledge, hold, close,
   assign and comment.
+- **[Alarm views](../../viewing/alarm-views/)**: the open alarms as a wall of pictures, to work through.
 - **[Dashboards](../../viewing/dashboards/)**: buttons, a clock, the open alarms, states and inputs and outputs in a
   tab or a cell of a view.
 - **[Maps](../../viewing/maps/)**: floor plans and geographic maps with cameras, areas and links, in a tab.

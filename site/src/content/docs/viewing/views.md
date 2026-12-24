@@ -48,7 +48,7 @@ A grid picked from the tree holds at most 16 cameras ("A grid shows at most 16 c
 What you pick is shown in a tab. The tabs are in a row at the top, beside the round button; the row is there
 as soon as something is shown.
 
-![The Viewing mode with a view of sixteen cells in the tab shown, beside six other tabs](../../../assets/screens/view-tabs.png)
+![The Viewing mode with a view of sixteen cells in the tab shown, beside three other tabs](../../../assets/screens/view-tabs.png)
 
 - Every pick opens a tab of its own: from the tree, the [smart bar](../../start/smart-bar/) or a link.
   Something that is open in a tab already is shown in that tab.
@@ -128,7 +128,7 @@ folder. When somebody changed the view meanwhile, the change is refused and the 
 A camera of a view that you may not see, or that no longer exists, is left out, and its cell says so.
 
 A [dashboard](../dashboards/) or a [map](../maps/) shared with you goes into a cell of a view you may change: drag it
-there from **Dashboards** or **Maps** in the tree. A right click on the cell takes it out again. A map in a cell works
+there from **Visuals** in the tree. A right click on the cell takes it out again. A map in a cell works
 as in a tab of its own; a link to another map opens that map in a new tab. In a view with a hotspot, a press on a
 camera of the map shows it in the hotspot.
 
@@ -171,6 +171,9 @@ Move the pointer onto a cell for its tools:
 | **PTZ control** | [PTZ](../ptz/), in Live, for cameras you may move |
 | **Enlarge** | The cell fills the grid. Also by double click or **Enter**; **Esc** goes back. |
 | **Take this camera out of the view** | In a view you may change |
+
+A cell without a picture, of a camera that is offline for example, has the shape 16:9 and only the tools that still
+do something.
 
 The mouse wheel zooms into the picture; see [Digital zoom](../live/#digital-zoom).
 

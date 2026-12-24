@@ -14,7 +14,7 @@ shared map you see only the cameras Milestone lets you see.
 
 ![A geographic map with cameras, their view cones, areas, devices and a link to a floor plan](../../../assets/screens/map-geo.png)
 
-In the Viewing mode, **Maps** lists the ones shared with you. A press opens one in a tab of its own, and a link
+In the Viewing mode, the tree lists the ones shared with you under **Visuals**. A press opens one in a tab of its own, and a link
 `#viewing/map/<id>` opens it too.
 
 - **Move and zoom.** Zoom with the mouse wheel and drag to move; **+** and **-** zoom too. The first button on the left leads
@@ -27,6 +27,9 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
 - **Globe.** The button with the globe below it shows a geographic map as a globe, and flat again. Far out you turn
   the globe by dragging; what lies on its far side is not shown. Zoomed in, the map is flat as before. Your browser
   keeps the choice.
+
+  ![A geographic map far out, shown as a globe](../../../assets/screens/map-globe.png)
+
 - **Numbers** on a geographic map stand for items that lie close together. A press zooms in on them. A name without room shows
   when the pointer rests on its item.
 - **Areas** are coloured shapes. A press lists the cameras inside with their state; **Open as live grid** shows them in a

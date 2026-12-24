@@ -60,11 +60,11 @@ dialog opens:
   no button.
 - **A dialog** shows its number, message, source, time, priority, state, who it is assigned to and
   its history (when, who, what changed, the comment), and the buttons **Acknowledge**, **Put on hold**,
-  **Close…**, **Assign to me** and **Comment**. **Change…** beside the priority and **Assign to…** beside the
+  **Close…**, **Close and next…**, **Assign to me** and **Comment**. **Change…** beside the priority and **Assign to…** beside the
   person it is assigned to change these two. What is typed into **Comment** goes along with any of them. The
   dialog waits until Milestone has the change and then shows it.
 
-![An alarm at the moment it was raised: two cameras, a short timeline, its facts, its history and the actions](../../../assets/screens/alarm-dialog.png)
+![An alarm, live: its cameras, Open in the Archive, its facts, its history and the actions](../../../assets/screens/alarm-dialog.png)
 
 **Close…** asks for a comment and, when Milestone keeps reasons for closing, the **Reason for closing**. An alarm
 definition can make the reason or the comment necessary; the dialog says so before anything is sent.
