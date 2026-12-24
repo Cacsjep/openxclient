@@ -16,7 +16,7 @@ const hasAny = (entries, tab) => entries.some((e) => e.tab === tab);
 const DEVICE_TABS = [['info', 'Info'], ['settings', 'Settings', (cfg) => hasAny(deviceEntries(cfg), 'Settings')], ['record', 'Record', (cfg) => cfg.device?.recordingEnabled !== undefined],
   ['events', 'Events', (cfg) => !!cfg.hardwareDeviceEvents?.[0]?.[EVENT_LIST]?.length], ['client', 'Client', (cfg) => !!cfg.clientSettings?.[0]]];
 // The fields a camera has too, as far as Milestone has them for the kind.
-const DEVICE_FIELDS = CAMERA_FIELDS.filter(([, , key]) => key !== 'recordOnRelatedDevices');
+const DEVICE_FIELDS = CAMERA_FIELDS.filter(([, , key]) => key !== 'recordOnRelatedDevices' && key !== 'edgeStorageEnabled');
 /** `x` is left out where only the tabs are asked about: the events in use are among the entries only with it. */
 const deviceEntries = (cfg, x = null) => {
   const d = cfg.definitions || {};

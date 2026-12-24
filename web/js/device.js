@@ -300,6 +300,7 @@ export const CAMERA_FIELDS = [
   ['Info', 'General', 'name', 'Name', { maxLength: NAME_AT_MOST }], ['Info', 'General', 'shortName', 'Short name', { maxLength: 400 }], ['Info', 'General', 'description', 'Description', { maxLength: 400 }], ['Info', 'General', 'enabled', 'Enabled'],
   ['Record', 'Recording', 'recordingEnabled', 'Recording'], ['Record', 'Recording', 'recordOnRelatedDevices', 'Record on related devices'],
   ['Record', 'Recording', 'manualRecordingTimeoutEnabled', 'Stop manual recording by itself'], ['Record', 'Recording', 'manualRecordingTimeoutMinutes', 'Stop manual recording after (minutes)', { MinValue: 1, MaxValue: 1440, whole: true }],
+  ['Record', 'Recording', 'edgeStorageEnabled', 'Fetch recordings from the camera'],
   ['Record', 'Recording', 'prebufferEnabled', 'Pre-buffer'], ['Record', 'Recording', 'prebufferSeconds', 'Pre-buffer seconds', { MinValue: 0, MaxValue: 3600, whole: true }],
 ];
 /**
@@ -311,7 +312,8 @@ export function recordCard(entries, x, ...more) {
   return section('Recording', rowsOf(entries.filter((o) => o.k === 'recordingEnabled'), 'Record', 'Recording', x),
     sentence(['Keep the', e('prebufferSeconds'), 'seconds before'], e('prebufferEnabled'), x),
     sentence(['Stop a manual recording after', e('manualRecordingTimeoutMinutes'), 'minutes'], e('manualRecordingTimeoutEnabled'), x),
-    sentence(['Record on related devices too'], e('recordOnRelatedDevices'), x), more);
+    sentence(['Record on related devices too'], e('recordOnRelatedDevices'), x),
+    sentence(['Fetch recordings from the camera when the connection is back'], e('edgeStorageEnabled'), x), more);
 }
 /**
  * The storage of a device as the last line of that card (owner's choice of a draft, 2026-12-24): the word, how long the storage
@@ -345,9 +347,11 @@ const HARDWARE_GROUPS = [['Edge recordings', 'database', /^edge/i], ['Sound', 'm
 /** The settings that are not those of a stream: these are in the table of the streams. */
 export const cameraSettings = (cfg) => walked('Settings', 'settings', cfg.settings, cfg.definitions?.settings, LEFT.camera).filter((e) => e.path[1] !== 'stream');
 
+/** Whether the camera can record in itself: its driver says so of a stream (6.8). Without it the switch for fetching those recordings is not offered. */
+const recordsInItself = (cfg) => (cfg.settings?.[0]?.stream || []).some((s) => /^true$/i.test(String(s?.edgeStorageSupported)));
 function cameraEntries(cfg, x) {
   const d = cfg.definitions || {};
-  return [...chosen(CAMERA_FIELDS, 'camera', cfg.camera, d.camera), ...streamEntries(cfg, x, LEFT.camera), ...cameraSettings(cfg),
+  return [...chosen(recordsInItself(cfg) ? CAMERA_FIELDS : CAMERA_FIELDS.filter(([, , key]) => key !== 'edgeStorageEnabled'), 'camera', cfg.camera, d.camera), ...streamEntries(cfg, x, LEFT.camera), ...cameraSettings(cfg),
     ...chosen(MOTION_FIELDS, 'motionDetections', cfg.motionDetections?.[0], d.motionDetections?.[0]), ...eventEntries('Events', 'hardwareDeviceEvents', cfg.hardwareDeviceEvents, d.hardwareDeviceEvents, x),
     ...chosen(CLIENT_FIELDS, 'clientSettings', cfg.clientSettings?.[0], d.clientSettings?.[0]), ...chosen(PRIVACY_FIELDS, 'privacyProtections', cfg.privacyProtections?.[0], d.privacyProtections?.[0])];
 }

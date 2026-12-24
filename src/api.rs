@@ -2169,7 +2169,7 @@ const CAMERA: Kind = Kind {
     this: "This camera",
     audit: "Camera changed",
     text: &["name", "shortName", "description", "gisPoint"],
-    switch: &["enabled", "recordingEnabled", "recordOnRelatedDevices", "prebufferEnabled", "manualRecordingTimeoutEnabled"],
+    switch: &["enabled", "recordingEnabled", "recordOnRelatedDevices", "prebufferEnabled", "manualRecordingTimeoutEnabled", "edgeStorageEnabled"],
     // Not taken: the recording frame rate, key frames only and where the pre-buffer is kept, which no page offers (9).
     number: &[("prebufferSeconds", 0.0, 3600.0, true), ("manualRecordingTimeoutMinutes", 1.0, 1440.0, true),
         // Fractions of a whole turn, not degrees (6.19).
@@ -3851,6 +3851,8 @@ mod tests {
         assert_eq!(said(json!({ "prebufferSeconds": 99999 })), "Pre-buffer seconds must be between 0 and 3600");
         assert_eq!(said(json!({ "prebufferSeconds": -1 })), "Pre-buffer seconds must be between 0 and 3600");
         assert_eq!(said(json!({ "coverageDepth": "x" })), "Coverage depth must be a number");
+        assert_eq!(item_changes(&CAMERA, &json!({ "edgeStorageEnabled": true })).unwrap()["edgeStorageEnabled"], true);
+        assert!(item_changes(&CAMERA, &json!({ "edgeStoragePlaybackEnabled": true })).is_err());
         // What no page offers is not taken (9).
         for key in ["recordingFramerate", "recordKeyframesOnly", "prebufferInMemory"] { assert!(item_changes(&CAMERA, &json!({ key: 1 })).is_err() && item_changes(&MICROPHONE, &json!({ key: true })).is_err(), "{key}"); }
         assert_eq!(said(json!({ "manualRecordingTimeoutMinutes": 0 })), "Manual recording timeout minutes must be between 1 and 1440");

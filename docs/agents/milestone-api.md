@@ -515,6 +515,15 @@ Administrators; the camera list is filtered to what the caller may read.
   [C] Blur is `<blur id level="1..10" …/>`; other levels are refused; `removable` is the liftable versus
   permanent switch. The page uses two brushes and shows solid as level 11.
 - [M] `failoverSetting`: `FullSupport`, `LiveOnly`, `Disabled`.
+- **Fetching recordings from the camera by itself** (the Record tab, `edgeStorageEnabled` of the camera): [M] 2026 R2, 2026-12-24:
+  `?definitions` says `canSet` true for it on every camera of the test system, also on one whose driver says
+  `edgeStorageSupported` False on every stream (`settings[0].stream[n]`, a text "True" / "False"); `PATCH cameras/<id>
+  {"edgeStorageEnabled": true}` through the product was stored and read back, and back to false, the other recording
+  properties untouched. The driver has a setting of the same name (`settings[0].generalSettings[0].edgeStorageEnabled`),
+  which is another value. [U] that it is the box "Automatically retrieve remote recordings when connection is restored" of
+  the Management Client (not looked at there), and that the Management Client shows the box only where a stream supports it.
+  The page offers the switch only for a camera with a stream that says `edgeStorageSupported` True, not on the page of
+  several cameras, and not for other kinds of devices; the service takes it for every camera.
 - **Recordings on the camera's own storage** (`api\edge.rs`): [M] 2026 R2, 2026-12-17: `edgeStorageEnabled` and
   `edgeStoragePlaybackEnabled` are false on all 206 cameras of the test system, while `useEdge` reads true on the recorded
   stream of each enabled one (it counts only with edge storage on); `cameras/<id>?tasks` lists `RetrieveEdgeStorage`.

@@ -168,7 +168,8 @@ Rules and alarm definitions in detail:
   failover and mobile server, Connection. The switch a card is about stands in its head; what counts only while a switch is on
   is hidden while it is off. **The Record tab is one card "Recording" of sentences** (owner's choice of drafts, 2026-12-24; `recordCard`
   in `device.js`, the same on the page of a camera, of another device and of several cameras): its switch in the head, then
-  "Keep the [3] seconds before", "Stop a manual recording after [5] minutes" and, for cameras, "Record on related devices too",
+  "Keep the [3] seconds before", "Stop a manual recording after [5] minutes" and, for cameras, "Record on related devices too" and, for one camera whose driver says it
+  records in itself (6.8), "Fetch recordings from the camera when the connection is back",
   each with its switch at the end of the row (`sentence` in `sheet.js`). The value of a sentence is dimmed and cannot be changed
   while its switch is off; it is not hidden. The storage is the last line of that card (owner's choice of a draft, 2026-12-24; `storageLine`):
   the word, how long the storage keeps and how large it gets ("3 days · up to 20.0 GB"; its path and what the device uses there as the tip), then

@@ -58,6 +58,8 @@ the end of a sentence turns it on or off, and while it is off its number is dimm
 - **Keep the … seconds before**: the pre-buffer, 0 to 3600 seconds.
 - **Stop a manual recording after … minutes**: 1 to 1440 minutes.
 - **Record on related devices too**.
+- **Fetch recordings from the camera when the connection is back**: only for a camera that can record in itself;
+  not offered when several cameras are set at once.
 
 The recording frame rate, key frames only and whether the pre-buffer is kept in memory or on disk are not offered
 here; OpenXClient leaves them as they are set in the Management Client.

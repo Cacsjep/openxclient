@@ -13,7 +13,8 @@ import { streamTable, streamEntries, streamChanges, useWords } from './streams.j
 
 const TABS = [['settings', 'Settings'], ['record', 'Record'], ['motion', 'Motion'], ['client', 'Client']];
 // What belongs to one camera alone is not here: name, address, exclude regions, privacy masks, shortcut, related devices.
-const FIELDS = [...CAMERA_FIELDS.filter(([tab]) => tab === 'Record'), ...MOTION_FIELDS.filter(([, , key]) => key !== 'useExcludeRegions'), ...CLIENT_FIELDS.filter(([, , key]) => key === 'multicastEnabled')];
+// Not here: fetching recordings from the camera, which only some of the chosen cameras may be able to do.
+const FIELDS = [...CAMERA_FIELDS.filter(([tab, , key]) => tab === 'Record' && key !== 'edgeStorageEnabled'), ...MOTION_FIELDS.filter(([, , key]) => key !== 'useExcludeRegions'), ...CLIENT_FIELDS.filter(([, , key]) => key === 'multicastEnabled')];
 const PART = { Record: 'camera', Motion: 'motionDetections', Client: 'clientSettings' };
 
 export const manyKey = (ids) => `many:${[...new Set(ids)].join(',')}`;
