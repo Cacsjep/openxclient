@@ -187,7 +187,7 @@ random numbers come from ring).
 | `locks.js` | Evidence locks on the timeline of the Archive (4.5): `readLocks` (with the rows), `lockCard` (the card under the pointer), `lockDialog` (a new one: the cameras shown that may be locked, header, description, From, To, kept until it is lifted or until a day), `lockView` (one lock, Lift where the user may), `firstSpan` (the export marks, else a minute round the time shown), `lockList` (the dialog of all locks of the cameras played). |
 | `retrieve.js` | Recordings from the camera's own storage in the Archive (4.5, 6.8): `mayRetrieve(id)` (whether the button shows), `retrieveDialog` (From, To, then the cameras as ticks like an export's, the timeline's ticked; the toast). |
 | `bookmarks.js` | Bookmarks on the timeline of the Archive (4.5): `readBookmarks` (with the rows), `bookmarkCard` (the card under the pointer), `bookmarkList` (the search: text, camera, period), `bookmarkDialog` (add, change, delete; times on `momentField`, a time left as it was keeps Milestone's to the millisecond). |
-| `metaboxes.js` | Boxes over the pictures of the Archive (4.5.5), while `client.boxes` is on: what it asks for ahead of the picture (`archive/boxes`, 8 s at 1×, a minute at most, one request in 1.5 s), the canvas over each picture, the mask cut out (`cutMask` of `privacy.js`) (`metadataBoxes`) |
+| `metaboxes.js` | Boxes over the pictures of the Archive (4.5.5), while `client.boxes` is on, or `client.searchBoxes` and a search is shown (then only what fits it); the part in a box under the resting pointer, cut from `archive/search/picture?full=1`: what it asks for ahead of the picture (`archive/boxes`, 8 s at 1×, a minute at most, one request in 1.5 s), the canvas over each picture, the mask cut out (`cutMask` of `privacy.js`) (`metadataBoxes`) |
 | `metafilters.js` | The filters of the metadata search by what an object has (4.5.5): the table `FILTERS` (name, caption, kinds, how it is chosen), the values of the document and others cameras sent so far (`learn`), `passes`, `facts` (in words), their rows in the card (`filterRows`) |
 | `metasearch.js` | Metadata search in the Archive (4.5.5): the button, its card with the check, the kinds and the filters (`metafilters.js`), the socket, "Search here too", the jumps from find to find (`metadataSearch`), `findCard` (the card under the pointer); the bars are drawn by `timeline()` of `archive.js` |
 | `alarmviews.js` | Alarm views in the Configuration under Visuals, administrators only (4.5.14): `alarmViewsNode`, the list read when the node is first open and after every change (`needAlarmViews`, `loadAlarmViews`, `whenAlarmViewsChange`), `alarmViewsPage` (cards), `alarmViewPage` (a form: name, who sees it, order, new alarms, alarm definitions by the one picker, largest grid; `pageEdits`), `newAlarmView`, `renameAlarmView` (F2), `deleteAlarmView` (Delete), `alarmViewItemActions`. |
@@ -510,8 +510,9 @@ and the statistics). Each alarm has `id`, `localId`, `name`, `message`, `source`
 Milestone's form, or null), **`mine`** (true: `assignedTo` is the signed-in user as `accept` writes it, case ignored),
 **`definition`** (the id of its alarm definition in small letters, or null) and `cameras` (ids the user may see; the wall
 shows only alarms with one). Free is `assignedTo` null or `state.level` 1. The still picture of a tile is
-`GET /api/archive/search/picture?camera=<id>&time=<ms>` (needs Playback, and the reason where the user owes one, 5.7;
-404 where there is none, and for a camera with a privacy mask; 120 a minute).
+`GET /api/archive/search/picture?camera=<id>&time=<ms>[&full=1]` (needs Playback, and the reason where the user owes one, 5.7;
+404 where there is none, and for a camera with a privacy mask; 120 a minute). 480 × 270 at most; with `full=1` as large as recorded,
+7680 × 4320 at most (the part in a box, `metaboxes.js`).
 
 `POST /api/alarms/act` (30 a minute) takes, beside what it took: `action` **`accept`** (In progress and assigned to the
 signed-in user) or **`giveback`** (New and assigned to nobody), with `ids` (1 to 10 for these two: each is read back), `comment`? (up to 1000), and for

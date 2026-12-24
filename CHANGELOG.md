@@ -10,6 +10,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Added
 
 - **Statistics tooltip**: A row of several cameras shows each one's name and value in a tooltip at the pointer instead of a legend beside the row.
+- **Boxes in search results**: What fits a metadata search is boxed on the pictures, and the pointer on a box shows it enlarged at the size it was recorded; see the docs for the limits.
 
 ### Fixed
 

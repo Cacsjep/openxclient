@@ -1181,6 +1181,7 @@
   .el-row-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; } .el-row-text > .sec { font-size: 12px; }
   /* The card of a bookmark under the pointer, above the timeline. */
   .tl-card-at { position: fixed; z-index: 50; pointer-events: none; max-width: 320px; }
+  .tl-card-at.mb-zoom-at { max-width: none; } .mb-zoom { gap: 4px; } .mb-zoom canvas { display: block; border-radius: 4px; background: #000; }
   .tl-card { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); border: 1px solid var(--sep); font-size: 12px; }
   .tl-card .sec { color: var(--sec); }
   .tl-card-text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
