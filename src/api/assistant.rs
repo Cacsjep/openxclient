@@ -164,7 +164,7 @@ fn as_lines<H: Send + 'static>(lines: tokio::sync::mpsc::Receiver<Value>, held: 
 /// read again and sent through the guarded router with this session, so rights, checks and Activity are those of the
 /// page. Answered as lines: `{"item": {i, name, ok, why?}}` as each is done (`i` counts the items that could be done),
 /// then `{"end": {done, failed, items}}`. It goes on to its end when the page leaves.
-pub async fn apply(State(app): State<App>, Extension(me): Extension<Me>, Extension(inside): Extension<Inside>, headers: HeaderMap, Path(id): Path<String>, Json(pressed): Json<Value>) -> Result<Response, ApiError> {
+pub async fn apply(State(app): State<App>, Extension(me): Extension<Me>, Extension(inside): Extension<Inside>, headers: HeaderMap, Path(id): Path<String>) -> Result<Response, ApiError> {
     not_too_often(&me.user, "assistant apply", APPLIES_A_MINUTE)?;
     if !app.store.assistant_use().changes {
         return Err(fail(StatusCode::FORBIDDEN, proposals::OFF));
@@ -193,7 +193,7 @@ pub async fn apply(State(app): State<App>, Extension(me): Extension<Me>, Extensi
             if !tools.contains(&item.tool) {
                 tools.push(item.tool);
             }
-            let made = if super::stopping() { Err(proposals::Failed::Ours("The service is stopping.".into())) } else { proposals::send_one(&inside, &asker, item, &pressed["typed"][i.to_string()]).await };
+            let made = if super::stopping() { Err(proposals::Failed::Ours("The service is stopping.".into())) } else { proposals::send_one(&inside, &asker, item).await };
             let mut one = json!({ "name": item.name, "ok": made.is_ok() });
             match made {
                 Ok(()) => ok += 1,
@@ -225,7 +225,7 @@ pub async fn apply(State(app): State<App>, Extension(me): Extension<Me>, Extensi
 
 /// The Activity entry of an item that no route wrote one for.
 fn not_made(app: &App, user: &str, item: &proposals::Item, why: &str) {
-    let action = item.making().unwrap_or(if item.noun() == "camera" { "Camera changed" } else { "Device changed" });
+    let action = if item.noun() == "camera" { "Camera changed" } else { "Device changed" };
     let what: Vec<String> = item.changes.iter().map(|c| format!("{}: {:?} -> {:?}", c.what, crate::models::cut(&c.before, 200), crate::models::cut(&c.after, 200))).collect();
     super::note_refused(app, user, action, &format!("{} ({}): {}", item.name, item.noun(), what.join(", ")), &why.to_string());
 }
@@ -326,8 +326,6 @@ mod tests {
         meddle: bool,
         /// A camera cannot be read alone any more.
         unreadable: bool,
-        /// The names of the user-defined events.
-        events: Vec<String>,
     }
 
     /// A Milestone with two cameras. The token is the user's name; "op" may not change Yard.
@@ -344,27 +342,6 @@ mod tests {
             let user = head.lines().find_map(|l| l.to_lowercase().starts_with("authorization:").then(|| l.rsplit(' ').next().unwrap_or("").to_string())).unwrap_or_default();
             let path = address.trim_start_matches("/api/rest/v1/").split('?').next().unwrap_or("").to_string();
             let mut site = kept.lock().unwrap();
-            if path == "userDefinedEvents" {
-                return match (method.as_str(), address.contains("?definitions")) {
-                    ("POST", true) => (400, json!({ "error": { "httpCode": 400, "details": [{ "errorText": "Bad request: parameters missing" }] }, "params": { "name": "" }, "definitions": { "name": { "canSet": true, "valueType": "string" } } }).to_string()),
-                    ("POST", false) => {
-                        let name = serde_json::from_str::<Value>(body).unwrap_or_default()["name"].as_str().unwrap_or("").to_string();
-                        site.written.push((user, path.clone(), body.to_string()));
-                        site.events.push(name);
-                        (201, json!({ "result": { "id": "99999999-0000-4000-8000-000000000001" } }).to_string())
-                    }
-                    _ => (200, json!({ "array": site.events.iter().map(|n| json!({ "id": "99999999-0000-4000-8000-000000000002", "name": n })).collect::<Vec<_>>() }).to_string()),
-                };
-            }
-            if path == "basicUsers" && method == "POST" {
-                site.written.push((user, path.clone(), body.to_string()));
-                let name = serde_json::from_str::<Value>(body).unwrap_or_default()["name"].as_str().unwrap_or("").to_string();
-                return (201, json!({ "result": { "sid": "S-1-5-21-1-2-3-1001", "name": name, "displayName": name } }).to_string());
-            }
-            // The lists the page of users reads: nobody and nothing there yet.
-            if method == "GET" && ["basicUsers", "roles", "loginProviders"].contains(&path.as_str()) {
-                return (200, json!({ "array": [] }).to_string());
-            }
             let parts: Vec<&str> = path.split('/').collect();
             let which = parts.get(1).and_then(|id| [GATE, YARD].iter().position(|c| c.eq_ignore_ascii_case(id)));
             if method == "PATCH" {
@@ -407,8 +384,6 @@ mod tests {
         site: Arc<Mutex<Site>>,
         /// The entry the cards are made by.
         entry: Assistant,
-        /// The address of the stand-in for Milestone.
-        base: String,
     }
 
     /// The service with "boss" (administrator) and "op" signed in at a site of two cameras.
@@ -418,18 +393,15 @@ mod tests {
         app.store.try_set_assistant_use(&AssistantUse { answers: true, changes: true, include_disabled: false }).unwrap();
         crate::api::tests::sign_in(&app, "boss", "boss", true, &base);
         crate::api::tests::sign_in(&app, "op", "op", false, &base);
-        // The ones that make new things: the presses of a user are counted, and "boss" has enough of them.
-        crate::api::tests::sign_in(&app, "maker", "maker", true, &base);
-        crate::api::tests::sign_in(&app, "typist", "typist", true, &base);
         let inside = Inside(crate::api::guarded(crate::api::routes(), &app).with_state(app.clone()));
         let entry = stored(&app, "Cards", true, UsedBy { admins: true, users: vec!["S-op".into()], ..Default::default() });
-        Changing { app, at, inside, site, entry, base }
+        Changing { app, at, inside, site, entry }
     }
 
     impl Changing {
         /// One write call of the model for `user`: the card it makes.
         async fn card(&self, user: &str, tool: &str, args: Value) -> Value {
-            let asker = Asker { cookie: format!("oxc_session={user}"), rid: "rid0change01".into(), admin: user != "op", changes: true };
+            let asker = Asker { cookie: format!("oxc_session={user}"), rid: "rid0change01".into(), admin: user == "boss", changes: true };
             match crate::assistant::run(&self.inside, &asker, tool, &args).await {
                 crate::assistant::Outcome::Changes(items) => proposals::add(&format!("S-{user}"), user, &self.entry.id.to_string(), &mut None, items).0,
                 crate::assistant::Outcome::Refused(said) => panic!("refused: {said}"),
@@ -470,69 +442,6 @@ mod tests {
         let path = format!("/api/cameras/{GATE}");
         assert_eq!(crate::api::tests::ask(c.at, "PUT", &path, &[("Cookie", "oxc_session=boss"), ("Content-Type", "application/json")], r#"{"name":"By hand"}"#).await.0, 200);
         assert_eq!(c.app.store.audit_page("By hand", 0, 10).0[0].via, "");
-    }
-
-    #[tokio::test]
-    async fn a_new_thing_is_made_by_the_card_once_and_not_under_a_name_in_use() {
-        let c = changing("assistant-create").await;
-        c.site.lock().unwrap().events.push("Door open".into());
-        let card = c.card("maker", "events_user_create", json!({ "names": ["ClaudeEvent1", "door OPEN", " "] })).await;
-        assert_eq!((card["title"].as_str(), card["can"].as_u64(), card["cannot"].as_u64(), c.written()), (Some("Create 1 user-defined event"), Some(1), Some(2), 0), "{card}");
-        assert_eq!(card["items"][0], json!({ "name": "ClaudeEvent1", "kind": "user-defined event", "id": "ClaudeEvent1", "new": true, "changes": [{ "what": "Name", "before": "", "after": "ClaudeEvent1" }] }));
-        assert_eq!((&card["items"][1]["cannot"], &card["items"][2]["cannot"]), (&json!("There is a user-defined event of this name already."), &json!("A name is needed.")));
-        let (status, said) = c.apply("maker", &card).await;
-        assert!(status == 200 && said.contains("\"done\":1") && said.contains("\"failed\":0"), "{status} {said}");
-        assert_eq!(c.site.lock().unwrap().written.last().map(|w| (w.1.clone(), w.2.clone())), Some(("userDefinedEvents".into(), r#"{"name":"ClaudeEvent1"}"#.into())));
-        let entries = c.app.store.audit_page("User-defined event created", 0, 10).0;
-        assert_eq!(entries.iter().map(|a| (a.user.as_str(), a.via.as_str(), a.success)).collect::<Vec<_>>(), [("maker", "assistant", true)]);
-        // Somebody makes one of the name while the card is open: nothing is sent, and Activity has the refusal.
-        let card = c.card("maker", "events_user_create", json!({ "names": ["Second"] })).await;
-        c.site.lock().unwrap().events.push("second".into());
-        let (_, said) = c.apply("maker", &card).await;
-        assert!(said.contains("There is a user-defined event of this name meanwhile.") && said.contains("\"done\":0"), "{said}");
-        assert_eq!(c.written(), 1);
-        assert_eq!(c.app.store.audit_page("User-defined event created", 0, 10).0.iter().filter(|a| !a.success).count(), 1);
-    }
-
-    #[tokio::test]
-    async fn a_password_is_typed_into_the_card_and_is_in_no_card_log_or_activity() {
-        let c = changing("assistant-typed").await;
-        let card = c.card("typist", "basic_users_create", json!({ "names": ["claude", "second"], "description": "Made by a card" })).await;
-        assert_eq!((card["title"].as_str(), card["can"].as_u64()), (Some("Create 2 basic users"), Some(2)), "{card}");
-        assert_eq!(card["items"][0]["asks"], json!([{ "key": "password", "label": "Password" }]));
-        assert_eq!(card["items"][0]["changes"][2], json!({ "what": "New password at the next sign-in", "before": "", "after": "Yes" }));
-        // The first has its password, the second none: one is made, the other says what is missing.
-        let path = format!("/api/assistant/proposals/{}/apply", card["id"].as_str().unwrap());
-        let pressed = json!({ "typed": { "0": { "password": "Typed-Secret-4471", "name": "other" } } }).to_string();
-        let (status, said) = crate::api::tests::ask(c.at, "POST", &path, &[("Cookie", "oxc_session=typist"), ("Content-Type", "application/json")], &pressed).await;
-        assert!(status == 200 && said.contains("\"done\":1") && said.contains("\"failed\":1") && said.contains("Password: type it into the card"), "{status} {said}");
-        let written = c.site.lock().unwrap().written.clone();
-        assert_eq!(written.len(), 1);
-        let sent: Value = serde_json::from_str(&written[0].2).unwrap();
-        assert_eq!(sent, json!({ "name": "claude", "description": "Made by a card", "password": "Typed-Secret-4471", "forcePasswordChange": true }));
-        assert!(!said.contains("Typed-Secret") && !card.to_string().contains("Typed-Secret"));
-        assert!(!crate::log::seen().iter().any(|l| l.contains("Typed-Secret")), "the log has the password");
-        let entries = c.app.store.audit_page("Basic user created", 0, 10).0;
-        assert_eq!(entries.len(), 2);
-        assert!(entries.iter().all(|a| !a.detail.contains("Typed-Secret") && a.via == "assistant"));
-    }
-
-    #[tokio::test]
-    async fn things_of_the_service_are_made_by_a_card_too() {
-        let c = changing("assistant-own").await;
-        crate::api::tests::sign_in(&c.app, "owner", "owner", true, &c.base);
-        let card = c.card("owner", "dashboards_create", json!({ "names": ["Gates"] })).await;
-        assert_eq!((card["title"].as_str(), card["can"].as_u64()), (Some("Create 1 dashboard"), Some(1)), "{card}");
-        let (status, said) = c.apply("owner", &card).await;
-        assert!(status == 200 && said.contains("\"done\":1"), "{status} {said}");
-        assert_eq!(c.app.store.dashboards().iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Gates"]);
-        // The name is in use now.
-        let card = c.card("owner", "dashboards_create", json!({ "names": ["gates"] })).await;
-        assert_eq!(card["items"][0]["cannot"], json!("There is a dashboard of this name already."));
-        let card = c.card("owner", "alarm_views_create", json!({ "names": ["Night"] })).await;
-        let (status, said) = c.apply("owner", &card).await;
-        assert!(status == 200 && said.contains("\"done\":1"), "{status} {said}");
-        assert_eq!(c.app.store.alarm_views().len(), 1);
     }
 
     #[tokio::test]
@@ -606,7 +515,7 @@ mod tests {
         let crate::assistant::Outcome::Changes(mut items) = crate::assistant::run(&c.inside, &asker, "cameras_rename", &renaming()).await else { panic!("items") };
         // A route only administrators may send to: the reading goes through, the write does not reach its route.
         items[0].write.as_mut().unwrap().path = "/api/settings/assistant".into();
-        assert!(matches!(proposals::send_one(&c.inside, &asker, &items[0], &Value::Null).await, Err(proposals::Failed::Ours(_))));
+        assert!(matches!(proposals::send_one(&c.inside, &asker, &items[0]).await, Err(proposals::Failed::Ours(_))));
     }
 
     #[tokio::test]

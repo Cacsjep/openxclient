@@ -10,7 +10,6 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Added
 
 - **Statistics tooltip**: A row of several cameras shows each one's name and value in a tooltip at the pointer instead of a legend beside the row.
-- **Assistant makes new things**: Where changes are allowed, the assistant proposes new user-defined events, roles, user groups, basic users, device groups, dashboards and alarm views; a password is typed into the card.
 
 ### Fixed
 

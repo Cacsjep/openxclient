@@ -45,23 +45,16 @@ pub enum Seen {
     Listed { kind: &'static str, key: &'static str, was: Value },
     /// Values of `GET /api/cameras/{id}?many=1`, by JSON pointer.
     Camera { at: Vec<(String, Value)> },
-    /// A new thing: nothing under `key` of this `GET` had its name. `action` is what Activity calls its making.
-    New { list: String, key: &'static str, action: &'static str },
 }
 
 /// The request that is kept.
 #[derive(Clone, Debug)]
 pub struct Write {
-    /// "PUT" for a change, "POST" for a new thing.
-    method: &'static str,
     pub path: String,
     pub body: Value,
     pub seen: Seen,
     /// What the camera must say afterwards, as texts: where Milestone says yes and may mean no.
     back: Vec<(String, String)>,
-    /// What the person types into the card, sent with the press and put into the body then: (key, label). A password:
-    /// never a model's, never kept here.
-    asks: &'static [(&'static str, &'static str)],
 }
 
 impl Write {
@@ -71,7 +64,6 @@ impl Write {
             Seen::Listed { key, .. } => vec![key],
             // The reference only says which stream is meant: it is changed by nothing.
             Seen::Camera { at } => at.iter().map(|(pointer, _)| pointer.as_str()).filter(|p| !p.ends_with("/streamReferenceId")).collect(),
-            Seen::New { .. } => vec!["new"],
         }
     }
 }
@@ -114,19 +106,6 @@ impl Item {
         self.noun
     }
 
-    /// Whether it makes a new thing; its id is then the name it is given.
-    pub fn makes(&self) -> bool {
-        self.making().is_some()
-    }
-
-    /// What Activity calls the making of the new thing: "Role created".
-    pub fn making(&self) -> Option<&'static str> {
-        match &self.write {
-            Some(Write { seen: Seen::New { action, .. }, .. }) => Some(action),
-            _ => None,
-        }
-    }
-
     /// Whether this later wish takes the place of an earlier item: the same tool and thing, and something of it that
     /// both change. What cannot be done never takes the place of a change.
     fn replaces(&self, old: &Item) -> bool {
@@ -147,12 +126,6 @@ impl Item {
         }
         if let Some(why) = &self.cannot {
             out["cannot"] = json!(why);
-        }
-        if self.makes() {
-            out["new"] = json!(true);
-        }
-        if let Some(asks) = self.write.as_ref().map(|w| w.asks).filter(|a| !a.is_empty()) {
-            out["asks"] = asks.iter().map(|(key, label)| json!({ "key": key, "label": label })).collect();
         }
         out
     }
@@ -234,110 +207,8 @@ pub async fn plan(inside: &Inside, asker: &Asker, tool: &'static Tool, args: &Ma
             let made: Vec<Item> = futures::stream::iter(reads).buffered(AT_ONCE).collect().await;
             made
         }
-        "events_user_create" => {
-            let new = New { noun: "user-defined event", path: "/api/events/userevents".into(), list: "/api/events/userevents".into(), key: "items", action: "User-defined event created", asks: &[] };
-            made(tool, &new, &ids("names"), send(inside, asker, "GET", &new.list, None).await, vec![], |name| json!({ "values": { "name": name } }))
-        }
-        "dashboards_create" | "alarm_views_create" => {
-            let (noun, path, action) = if tool.name == "dashboards_create" { ("dashboard", "/api/viewitems/dashboards", "Dashboard created") } else { ("alarm view", "/api/viewitems/alarmviews", "Alarm view created") };
-            let new = New { noun, path: path.into(), list: path.into(), key: "items", action, asks: &[] };
-            made(tool, &new, &ids("names"), send(inside, asker, "GET", &new.list, None).await, vec![], |name| json!({ "name": name }))
-        }
-        "device_groups_create" => {
-            let path = format!("/api/devicegroups/{kind}");
-            let description = text("description").unwrap_or("").trim().to_string();
-            let parent = text("parent").unwrap_or("").to_string();
-            let there = send(inside, asker, "GET", &path, None).await;
-            let mut more = vec![];
-            // Inside another group: that one must be there, and its name is on the card.
-            let (key, above) = if parent.is_empty() { ("groups", None) } else { ("", Some(there.as_ref().ok().and_then(|all| group_named(&all["groups"], &parent)))) };
-            match above {
-                Some(None) if there.is_ok() => return Ok(ids("names").iter().map(|n| Item::new(tool, "Create", "device group", n, n).cannot("The group above was not found.")).collect()),
-                Some(Some(name)) => more.push(Change { what: "In the group".into(), before: String::new(), after: name }),
-                _ => {}
-            }
-            more.push(Change { what: "Of".into(), before: String::new(), after: kind.to_string() });
-            if !description.is_empty() {
-                more.push(Change { what: "Description".into(), before: String::new(), after: description.clone() });
-            }
-            let new = New { noun: "device group", path: path.clone(), list: path, key, action: "Device group created", asks: &[] };
-            made(tool, &new, &ids("names"), there, more, |name| json!({ "name": name, "description": description, "parent": parent }))
-        }
-        "roles_create" | "user_groups_create" | "basic_users_create" => {
-            let description = text("description").unwrap_or("").trim().to_string();
-            let mut more = vec![];
-            if !description.is_empty() {
-                more.push(Change { what: "Description".into(), before: String::new(), after: description.clone() });
-            }
-            let there = send(inside, asker, "GET", "/api/data", None).await;
-            match tool.name {
-                "roles_create" => {
-                    let new = New { noun: "role", path: "/api/roleeditor/roles".into(), list: "/api/data".into(), key: "roles", action: "Role created", asks: &[] };
-                    made(tool, &new, &ids("names"), there, more, |name| json!({ "name": name, "description": description }))
-                }
-                "user_groups_create" => {
-                    let new = New { noun: "user group", path: "/api/groups".into(), list: "/api/data".into(), key: "groups", action: "Group created", asks: &[] };
-                    made(tool, &new, &ids("names"), there, more, |name| json!({ "name": name, "description": description, "members": [] }))
-                }
-                _ => {
-                    // Milestone asks for a new password at the first sign-in unless the person said otherwise.
-                    let must = text("new_password_at_sign_in") != Some("no");
-                    more.push(Change { what: "New password at the next sign-in".into(), before: String::new(), after: if must { "Yes" } else { "No" }.into() });
-                    let new = New { noun: "basic user", path: "/api/basicusers".into(), list: "/api/data".into(), key: "users", action: "Basic user created", asks: &[("password", "Password")] };
-                    made(tool, &new, &ids("names"), there, more, |name| json!({ "name": name, "description": description, "mustChange": must }))
-                }
-            }
-        }
         _ => return Err("This change cannot be proposed.".into()),
     })
-}
-
-/// The names in use under `key` of a list, in small letters.
-fn names_in(list: &Value, key: &str) -> Vec<String> {
-    list[key].as_array().into_iter().flatten().filter_map(|x| x["name"].as_str().or(x["displayName"].as_str())).map(|n| n.trim().to_lowercase()).collect()
-}
-
-/// The name of the group of this id, here or in a group below.
-fn group_named(groups: &Value, id: &str) -> Option<String> {
-    groups.as_array().into_iter().flatten().find_map(|g| if g["id"].as_str().is_some_and(|i| i.eq_ignore_ascii_case(id)) { Some(plain(&g["name"])) } else { group_named(&g["groups"], id) })
-}
-
-/// A kind of thing that can be made: its word, where it is sent, the list that says which names are in use, what
-/// Activity calls it, and what the person types into the card.
-struct New {
-    noun: &'static str,
-    path: String,
-    list: String,
-    key: &'static str,
-    action: &'static str,
-    asks: &'static [(&'static str, &'static str)],
-}
-
-/// New things of one kind, one item per name, sent as `body` makes it, unless the list has the name. `more` is what
-/// the card says of each besides its name.
-fn made(tool: &Tool, new: &New, names: &[String], there: Result<Value, String>, more: Vec<Change>, body: impl Fn(&str) -> Value) -> Vec<Item> {
-    let used = there.as_ref().map(|list| names_in(list, new.key));
-    names
-        .iter()
-        .map(|name| {
-            let name = name.trim();
-            let item = Item::new(tool, "Create", new.noun, name, name);
-            let used = match &used {
-                Ok(used) => used,
-                Err(why) => return item.cannot(why.as_str()),
-            };
-            if name.is_empty() {
-                return item.cannot("A name is needed.");
-            }
-            if used.contains(&name.to_lowercase()) {
-                return item.cannot(format!("There is a {} of this name already.", new.noun));
-            }
-            let mut changes = vec![Change { what: "Name".into(), before: String::new(), after: name.to_string() }];
-            changes.extend(more.iter().cloned());
-            let seen = Seen::New { list: new.list.clone(), key: new.key, action: new.action };
-            item.does(changes, Write { method: "POST", path: new.path.clone(), body: body(name), seen, back: vec![], asks: new.asks })
-        })
-        .collect()
 }
 
 fn renamed(tool: &Tool, kind: &'static str, all: &[(String, String)], there: &HashMap<String, Value>) -> Vec<Item> {
@@ -356,7 +227,7 @@ fn renamed(tool: &Tool, kind: &'static str, all: &[(String, String)], there: &Ha
                 return item.cannot(SO_ALREADY);
             }
             let changes = vec![Change { what: "Name".into(), before: plain(&was), after: plain(&body["name"]) }];
-            item.does(changes, Write { method: "PUT", path: path_of(kind, id), body, seen: Seen::Listed { kind, key: "name", was }, back: vec![], asks: &[] })
+            item.does(changes, Write { path: path_of(kind, id), body, seen: Seen::Listed { kind, key: "name", was }, back: vec![] })
         })
         .collect()
 }
@@ -379,7 +250,7 @@ fn enabled(tool: &Tool, kind: &'static str, ids: &[String], on: bool, there: &Ha
                 _ => Some("A disabled device stops recording."),
             };
             let changes = vec![Change { what: "Enabled".into(), before: word(!on), after: word(on) }];
-            Item { note, ..item }.does(changes, Write { method: "PUT", path: path_of(kind, id), body: json!({ "enabled": on }), seen: Seen::Listed { kind, key: "enabled", was }, back: vec![], asks: &[] })
+            Item { note, ..item }.does(changes, Write { path: path_of(kind, id), body: json!({ "enabled": on }), seen: Seen::Listed { kind, key: "enabled", was }, back: vec![] })
         })
         .collect()
 }
@@ -400,7 +271,7 @@ fn described(tool: &Tool, id: &str, to: &str, read: Result<Value, String>) -> It
         return item.cannot(SO_ALREADY);
     }
     let changes = vec![Change { what: "Description".into(), before: plain(&was), after: plain(&body["description"]) }];
-    item.does(changes, Write { method: "PUT", path: path_of("cameras", id), body, seen: Seen::Camera { at: vec![("/camera/description".into(), was)] }, back: vec![], asks: &[] })
+    item.does(changes, Write { path: path_of("cameras", id), body, seen: Seen::Camera { at: vec![("/camera/description".into(), was)] }, back: vec![] })
 }
 
 #[derive(Clone)]
@@ -520,7 +391,7 @@ fn streamed(tool: &Tool, id: &str, wanted: &Wanted, read: Result<Value, String>)
     }
     let mut entries = vec![json!({}); at];
     entries.push(Value::Object(patch));
-    item.does(changes, Write { method: "PUT", path: format!("/api/cameras/{id}/settings"), body: json!({ "stream": entries }), seen: Seen::Camera { at: seen }, back, asks: &[] })
+    item.does(changes, Write { path: format!("/api/cameras/{id}/settings"), body: json!({ "stream": entries }), seen: Seen::Camera { at: seen }, back })
 }
 
 // ---------- what is kept
@@ -698,20 +569,9 @@ async fn now(inside: &Inside, asker: &Asker, kind: &str, id: &str) -> Result<Val
     Ok(read.get(if cameras { "camera" } else { "device" }).cloned().unwrap_or_default())
 }
 
-/// What the person typed for one item is at most this long.
-const TYPED_AT_MOST: usize = 200;
-
-/// Reads "before" again and, when it is as the card said, sends the kept request, with what the person typed into the
-/// card for this item (`typed`) in it.
-pub async fn send_one(inside: &Inside, asker: &Asker, item: &Item, typed: &Value) -> Result<(), Failed> {
+/// Reads "before" again and, when it is as the card said, sends the kept request.
+pub async fn send_one(inside: &Inside, asker: &Asker, item: &Item) -> Result<(), Failed> {
     let Some(write) = &item.write else { return Err(Failed::Ours(SO_ALREADY.into())) };
-    let mut body = write.body.clone();
-    for (key, label) in write.asks {
-        match typed[*key].as_str().filter(|t| !t.is_empty() && t.chars().count() <= TYPED_AT_MOST) {
-            Some(text) => body[*key] = json!(text),
-            None => return Err(Failed::Ours(format!("{label}: type it into the card, at most {TYPED_AT_MOST} characters."))),
-        }
-    }
     match &write.seen {
         Seen::Listed { kind, key, was } => {
             if now(inside, asker, kind, &item.id).await.map_err(Failed::Ours)?[*key] != *was {
@@ -724,15 +584,10 @@ pub async fn send_one(inside: &Inside, asker: &Asker, item: &Item, typed: &Value
                 return Err(Failed::Ours(MEANWHILE.into()));
             }
         }
-        Seen::New { list, key, .. } => {
-            if names_in(&send(inside, asker, "GET", list, None).await.map_err(Failed::Ours)?, key).contains(&item.id.to_lowercase()) {
-                return Err(Failed::Ours(format!("There is a {} of this name meanwhile.", item.noun)));
-            }
-        }
     }
     // Once: a write is never tried again blindly.
     // Turned away before the route (signed out, not for this user), no route wrote an entry: the caller does.
-    send_or_turned_away(inside, asker, write.method, &write.path, Some(&body)).await.map_err(|no| if no.turned_away { Failed::Ours(no.said) } else { Failed::Route(no.said) })?;
+    send_or_turned_away(inside, asker, "PUT", &write.path, Some(&write.body)).await.map_err(|no| if no.turned_away { Failed::Ours(no.said) } else { Failed::Route(no.said) })?;
     if !write.back.is_empty() {
         let read = camera(inside, asker, &item.id).await.map_err(|_| Failed::Ours("It was sent, but could not be read back.".into()))?;
         if write.back.iter().any(|(pointer, to)| read.pointer(pointer).map(plain).as_deref() != Some(to.as_str())) {

@@ -18,13 +18,6 @@ const fn read(name: &'static str, area: &'static str, about: &'static str, says:
     Tool { name, area, about, says, class: Read, method: "GET", path, takes, hide, core: false }
 }
 
-const NEW_NAMES: &[Param] = &[needed("names", Body, Texts, "The names of the new ones.")];
-
-/// A new thing: proposed, made after a press on the card (`proposals::plan`).
-const fn make(name: &'static str, about: &'static str, says: &'static str, path: &'static str) -> Tool {
-    Tool { name, area: "views", about, says, class: Write, method: "POST", path, takes: NEW_NAMES, hide: &[], core: false }
-}
-
 /// A tool the open page runs: no route, no Activity. Offered in every request.
 const fn page(name: &'static str, about: &'static str, says: &'static str, takes: &'static [Param]) -> Tool {
     Tool { name, area: "page", about, says, class: Page, method: "", path: "", takes, hide: &[], core: true }
@@ -43,8 +36,6 @@ const OF_A_DASHBOARD: &[&str] = &["picture", "url"];
 const AT: Param = may_leave("at", Body, Moment, "A time (RFC 3339 with offset): the recordings from then are shown instead of live.");
 
 pub static TOOLS: &[Tool] = &[
-    make("dashboards_create", "Administrators only: proposes new dashboards, one per name, empty and shared with no role. Nothing is made: the person gets a card and accepts it.", "New dashboards proposed", "/api/viewitems/dashboards"),
-    make("alarm_views_create", "Administrators only: proposes new alarm views, one per name, with the settings a new one has. Nothing is made: the person gets a card and accepts it.", "New alarm views proposed", "/api/viewitems/alarmviews"),
     // ---------- viewing
     read("viewing_cameras_list", "viewing", "The enabled cameras the person may see, with what they may do with each (live, playback, export, PTZ), the camera groups as a tree of camera ids, and the limits of a layout and an export.", "Cameras to view read", "/api/viewing/cameras", &[], &[]),
     read("camera_microphones_list", "viewing", "Which of the given cameras have a microphone the person may listen to: camera id to microphone name.", "Microphones of the cameras read", "/api/viewing/sound", &[CAMERAS], &[]),
@@ -147,8 +138,10 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("DELETE", "/api/viewing/xprotect/views/{id}", "a change: stage 3"),
     ("POST", "/api/viewing/xprotect/views/{id}/move", "a change: stage 3"),
     ("DELETE", "/api/viewing/viewgroups/{id}", "a change: stage 3"),
+    ("POST", "/api/viewitems/alarmviews", "a change: stage 3"),
     ("PUT", "/api/viewitems/alarmviews/{id}", "a change: stage 3"),
     ("DELETE", "/api/viewitems/alarmviews/{id}", "a change: stage 3"),
+    ("POST", "/api/viewitems/dashboards", "a change: stage 3"),
     ("PUT", "/api/viewitems/dashboards/{id}", "a change: stage 3"),
     ("DELETE", "/api/viewitems/dashboards/{id}", "a change: stage 3"),
     ("POST", "/api/viewitems/dashboards/{id}/copy", "a change: stage 3"),

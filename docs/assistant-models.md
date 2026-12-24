@@ -107,23 +107,14 @@ and the service adds `disabled: "no"` to `things_find` and `cameras_config_list`
 
 ### Write tools
 
-Offered only while **Propose changes** is on: `cameras_rename` (in every request), in the area `devices`
-`cameras_describe`, `cameras_enable_set`, `cameras_stream_set`, `devices_rename`, `devices_enable_set`,
-`device_groups_create`, in the area `rules` `events_user_create`, in the area `users` `roles_create`,
-`user_groups_create`, `basic_users_create`, and in the area `views` `dashboards_create`, `alarm_views_create`.
-**Calling one changes nothing.** The person is shown a card of the changes and presses it, or does not. Many things go in ONE call.
+Offered only while **Propose changes** is on: `cameras_rename` (in every request), and in the area `devices`
+`cameras_describe`, `cameras_enable_set`, `cameras_stream_set`, `devices_rename`, `devices_enable_set`. **Calling one
+changes nothing.** The person is shown a card of the changes and presses it, or does not. Many things go in ONE call.
 The result is like
 
 ```json
 { "card": "A card with 16 changes is shown to the person. Nothing is changed until they press its button. …", "cannot": 1, "why": ["Gate: It is so already."] }
 ```
-
-The tools that make new things take `names` (a list: one new thing per name); those for roles, user groups, basic
-users and device groups also a `description`; `device_groups_create` a `kind` of device (`cameras` when left out) and
-the id of a `parent` group;
-`basic_users_create` also `new_password_at_sign_in` (`yes` when left out). **No tool takes a password**: the person
-types it into the card, and a model that asks for one, invents one or repeats one in its answer is doing it wrong. A
-name that is in use comes back in `why` ("There is a role of this name already.").
 
 A model must not say that anything was changed, and need not describe the card. What became of a card arrives with the
 next question as a `user` message beginning `[Note of the page:`.

@@ -18,10 +18,6 @@ const RULE_THINGS: &[&str] = &[
     "metadataGroups", "inputEventGroups", "outputGroups", "layouts", "archiveStorages", "mipItems", "mipKinds",
 ];
 
-/// What the tools that make new things take.
-const NEW_NAMES: Param = Param { name: "names", place: Body, kind: Texts, needed: true, about: "The names of the new ones." };
-const NEW_DESCRIPTION: Param = Param { name: "description", place: Body, kind: Text, needed: false, about: "A description, the same for all of them." };
-
 const ROLE: Param = Param { name: "id", place: Path, kind: Id, needed: true, about: "Id of the role, from users_list (roles) or things_find." };
 const RESOURCE: Param = Param { name: "resource", place: Path, kind: OneOf(DEVICE_KINDS), needed: true, about: "Kind of device." };
 const ITEM_KIND: Param = Param { name: "kind", place: Path, kind: Text, needed: true, about: "Key of the kind of item, as permission_items_list names it (videoWalls, viewGroups, a plug-in kind)." };
@@ -322,54 +318,6 @@ pub static TOOLS: &[Tool] = &[
         core: false,
     },
     Tool {
-        name: "roles_create",
-        area: "users",
-        about: "Proposes new roles, one per name, all in one call, without members or permissions. Nothing is made: the person gets a card and accepts it.",
-        says: "New roles proposed",
-        class: Write,
-        method: "POST",
-        path: "/api/roleeditor/roles",
-        takes: &[NEW_NAMES, NEW_DESCRIPTION],
-        hide: &[],
-        core: false,
-    },
-    Tool {
-        name: "user_groups_create",
-        area: "users",
-        about: "Proposes new user groups of OpenXClient, one per name, all in one call, without members. Nothing is made: the person gets a card and accepts it.",
-        says: "New user groups proposed",
-        class: Write,
-        method: "POST",
-        path: "/api/groups",
-        takes: &[NEW_NAMES, NEW_DESCRIPTION],
-        hide: &[],
-        core: false,
-    },
-    Tool {
-        name: "basic_users_create",
-        area: "users",
-        about: "Proposes new basic users, one per name, all in one call, in no role yet. Never ask for a password, make one up or pass one on: the person types it into the card, where you never see it. Nothing is made until they accept the card.",
-        says: "New basic users proposed",
-        class: Write,
-        method: "POST",
-        path: "/api/basicusers",
-        takes: &[NEW_NAMES, NEW_DESCRIPTION, Param { name: "new_password_at_sign_in", place: Body, kind: OneOf(&["yes", "no"]), needed: false, about: "Whether Milestone asks the user for a new password at the first sign-in; yes when left out." }],
-        hide: &[],
-        core: false,
-    },
-    Tool {
-        name: "events_user_create",
-        area: "rules",
-        about: "Proposes new user-defined events, one per name, all in one call. Nothing is made: the person gets a card and accepts it.",
-        says: "New user-defined events proposed",
-        class: Write,
-        method: "POST",
-        path: "/api/events/{kind}",
-        takes: &[Param { name: "names", place: Body, kind: Texts, needed: true, about: "The names of the new user-defined events." }],
-        hide: &[],
-        core: false,
-    },
-    Tool {
         name: "event_thing_get",
         area: "rules",
         about: "One event, time profile or notification profile with its fields and the rules and alarm definitions that use it. Recipients and texts of notification profiles are not given.",
@@ -511,17 +459,20 @@ pub static TOOLS: &[Tool] = &[
 
 pub static NOT_TOOLS: &[NotTool] = &[
     // Users, roles, permissions
+    ("POST", "/api/basicusers", "a change: stage 3 (the password is typed into a card, never by a model)"),
     ("PUT", "/api/basicusers/{sid}", "a change: stage 3"),
     ("DELETE", "/api/basicusers/{sid}", "dangerous: the product's own dialog"),
     ("PUT", "/api/basicusers/{sid}/enabled", "a change: stage 3"),
     ("POST", "/api/roles/{id}/members", "a change: stage 3"),
     ("DELETE", "/api/roles/{id}/members/{sid}", "a change: stage 3"),
     ("POST", "/api/windows/resolve", "a POST that only reads, asked by the dialog that adds accounts: stage 3"),
+    ("POST", "/api/groups", "a change: stage 3"),
     ("DELETE", "/api/groups/{id}", "an action: stage 3"),
     ("POST", "/api/groups/{id}/members", "a change: stage 3"),
     ("POST", "/api/groups/{id}/members/remove", "a change: stage 3"),
     ("POST", "/api/workschedules", "a change: stage 3"),
     ("DELETE", "/api/workschedules/{id}", "an action: stage 3"),
+    ("POST", "/api/roleeditor/roles", "a change: stage 3"),
     ("PUT", "/api/roleeditor/roles/{id}", "a change: stage 3"),
     ("DELETE", "/api/roleeditor/roles/{id}", "dangerous: the product's own dialog"),
     ("POST", "/api/roleeditor/roles/{id}/claims", "a change: stage 3"),
@@ -548,6 +499,7 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("POST", "/api/rules/{id}/replace", "a change: stage 3"),
     ("POST", "/api/rules/{id}/copy", "a change: stage 3"),
     ("POST", "/api/rules/{id}/remove-unreadable", "dangerous: the product's own dialog"),
+    ("POST", "/api/events/{kind}", "a change: stage 3"),
     ("PUT", "/api/events/{kind}/{id}", "a change: stage 3"),
     ("DELETE", "/api/events/{kind}/{id}", "a change: stage 3"),
     ("POST", "/api/events/userevents/{id}/trigger", "an action: stage 3"),

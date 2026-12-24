@@ -303,7 +303,7 @@ function showCard(mine, turn, card) {
   if (typeof card.id !== 'string' || !Array.isArray(card.items)) return;
   let c = turn.cards.get(card.id);
   if (!c) {
-    c = { id: card.id, state: 'open', results: new Map(), why: '', typed: {}, el: h('div', { class: 'sb-card', role: 'group' }), timer: 0 };
+    c = { id: card.id, state: 'open', results: new Map(), why: '', el: h('div', { class: 'sb-card', role: 'group' }), timer: 0 };
     turn.cards.set(card.id, c);
     turn.things.prepend(c.el);
   }
@@ -318,12 +318,6 @@ function expireLater(mine, turn, c) {
   c.timer = setTimeout(() => { if (c.state === 'open') { c.state = 'expired'; drawCard(mine, turn, c); } }, Math.max(0, c.until - Date.now()));
 }
 
-/** Whether everything a card asks the person to type is there. */
-const typedAll = (c) => c.card.items.filter((x) => !x.cannot).every((x, i) => (x.asks || []).every((a) => c.typed[i]?.[a.key]));
-
-/** "created" for a card that only makes new things, else "changed". */
-const wordOf = (c) => (c.card.items.length && c.card.items.every((x) => x.new || x.cannot) && c.card.items.some((x) => x.new) ? 'created' : 'changed');
-
 function drawCard(mine, turn, c) {
   const title = String(c.card.title ?? '');
   const can = c.card.items.filter((x) => !x.cannot);
@@ -333,17 +327,12 @@ function drawCard(mine, turn, c) {
     const r = c.results.get(i);
     return h('div', { class: 'sb-change' },
       h('div', { class: 'sb-change-name' }, mark(r), String(x.name ?? '')),
-      (x.changes || []).map((y) => h('div', null, x.new ? `${y.what}: ${y.after}` : `${y.what}: ${y.before || '(empty)'} → ${y.after || '(empty)'}`)),
+      (x.changes || []).map((y) => h('div', null, `${y.what}: ${y.before || '(empty)'} → ${y.after || '(empty)'}`)),
       x.note ? h('div', null, x.note) : null,
-      // What only the person knows (a password): typed here, sent with the press, never part of the talk.
-      c.state === 'open' ? (x.asks || []).map((a) => h('label', { class: 'sb-ask' }, `${a.label} `, h('input', {
-        type: 'password', autocomplete: 'new-password', maxlength: 200, value: c.typed[i]?.[a.key] || '',
-        oninput: (e) => { (c.typed[i] ||= {})[a.key] = e.target.value; const b = c.el.querySelector('.sb-accept'); if (b) b.disabled = turn.running || !typedAll(c); },
-      }))) : null,
       r && !r.ok ? h('div', { class: 'is-no' }, String(r.why ?? '')) : null);
   });
-  const said = c.state === 'applying' ? `${wordOf(c) === 'created' ? 'Creating' : 'Changing'}… ${c.results.size} of ${can.length}`
-    : c.state === 'done' ? `Done: ${c.end.done} ${wordOf(c)}, ${c.end.failed} failed`
+  const said = c.state === 'applying' ? `Changing… ${c.results.size} of ${can.length}`
+    : c.state === 'done' ? `Done: ${c.end.done} changed, ${c.end.failed} failed`
       : c.state === 'dismissed' ? 'Dismissed. Nothing was changed.'
         : c.state === 'expired' ? EXPIRED : c.why;
   const open = c.state === 'open' && can.length > 0;
@@ -352,11 +341,11 @@ function drawCard(mine, turn, c) {
   c.el.replaceChildren(...[
     h('div', { class: 'cap' }, title),
     ...rows,
-    not.length ? h('details', { open: c.el.querySelector('details')?.open ? true : null }, h('summary', null, `Cannot be ${wordOf(c)} (${not.length})`), not.map((x) => h('div', { class: 'sb-change' }, h('div', { class: 'sb-change-name' }, String(x.name ?? '')), h('div', null, String(x.cannot))))) : null,
+    not.length ? h('details', { open: c.el.querySelector('details')?.open ? true : null }, h('summary', null, `Cannot be changed (${not.length})`), not.map((x) => h('div', { class: 'sb-change' }, h('div', { class: 'sb-change-name' }, String(x.name ?? '')), h('div', null, String(x.cannot))))) : null,
     said ? h('div', { class: 'sb-card-say', role: 'status' }, said) : null,
     open ? h('div', { class: 'sb-card-acts' },
       // Off while the answer still runs: the card may grow.
-      h('button', { class: 'pill primary sb-accept', type: 'button', disabled: turn.running || !typedAll(c) ? true : null, onclick: () => accept(mine, turn, c) }, title),
+      h('button', { class: 'pill primary sb-accept', type: 'button', disabled: turn.running ? true : null, onclick: () => accept(mine, turn, c) }, title),
       h('button', { class: 'pill', type: 'button', disabled: turn.running ? true : null, onclick: () => dismiss(mine, turn, c) }, 'Dismiss')) : null,
   ].filter(Boolean));
   // A pressed button is gone: the keys stay in the bar.
@@ -373,11 +362,8 @@ function dismiss(mine, turn, c) {
 
 /** The press on the button. The service goes on to the end also when the bar is closed meanwhile. */
 async function accept(mine, turn, c) {
-  if (c.state !== 'open' || turn.running || !typedAll(c)) return;
+  if (c.state !== 'open' || turn.running) return;
   const who = S.user;
-  // Taken out of the page with the press: what was typed is sent once and kept nowhere.
-  const typed = c.typed;
-  c.typed = {};
   c.state = 'applying';
   c.why = '';
   c.results.clear();
@@ -385,7 +371,7 @@ async function accept(mine, turn, c) {
   drawCard(mine, turn, c);
   const ids = c.card.items.filter((x) => !x.cannot).map((x) => x.id);
   try {
-    await stream(`assistant/proposals/${encodeURIComponent(c.id)}/apply`, { typed }, (line) => {
+    await stream(`assistant/proposals/${encodeURIComponent(c.id)}/apply`, {}, (line) => {
       if (S.user !== who) return;
       if (line?.item) c.results.set(line.item.i, line.item);
       else if (line?.end) c.end = line.end;
@@ -408,7 +394,7 @@ async function accept(mine, turn, c) {
     if (c.state !== 'broken') return;
   }
   if (c.end) {
-    const result = `${c.end.done} ${wordOf(c)}, ${c.end.failed} failed`;
+    const result = `${c.end.done} changed, ${c.end.failed} failed`;
     mine.notes.push(`[Note of the page: the person accepted the card "${c.card.title}": ${result}.]`);
     if (unseen && c.state === 'done') toast(`${c.card.title}: ${result}`, { kind: c.end.failed ? 'warn' : 'ok' });
   }

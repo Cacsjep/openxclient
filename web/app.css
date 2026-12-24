@@ -1037,8 +1037,6 @@
   .sb-change { padding: 4px 0; border-top: 1px solid var(--sep); color: var(--sec); font-size: 12px; }
   .sb-change-name { color: var(--text); font-size: 13px; }
   .sb-change i { margin-right: 6px; font-style: normal; }
-  .sb-ask { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
-  .sb-ask input { flex: 0 1 220px; min-width: 0; padding: 4px 8px; border: 1px solid var(--sep); border-radius: 6px; background: transparent; color: var(--text); font: inherit; }
   .sb-card .is-ok { color: var(--green); } .sb-card .is-no { color: var(--orange); }
   .sb-card summary { padding: 6px 0; color: var(--sec); font-size: 12px; cursor: pointer; }
   .sb-card-say { margin-top: 6px; }
