@@ -1504,7 +1504,8 @@ only.
   like a secret) with `names` (one `names_and_why` over the links of all rules), `events` (the start and
   stop event types of all rules from the kept `eventTypes`; one it does not list is "Unknown event",
   never asked by itself) and `why` (by id: why Milestone cannot name it; `GET /api/rules/{id}` and both
-  alarm definition routes answer it too). An id is said to be gone only when the list that would name it
+  alarm definition routes answer it too). Milestone's own "All cameras", "All microphones", "All speakers" and "All metadata"
+  groups are in none of its lists and are named by the service (`all_group_name`). An id is said to be gone only when the list that would name it
   was read whole ("Milestone has no camera of this id: it was deleted, or you may not see it."), never
   for a reading that failed. Measured through the product on 2026 R2 (20 rules): 7 Milestone readings the
   first time (`rules?disabled`, four device group trees, `cameras?disabled`, `eventTypes`), 6 while

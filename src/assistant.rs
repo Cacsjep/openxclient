@@ -216,6 +216,9 @@ pub async fn run(inside: &Inside, asker: &Asker, name: &str, args: &Value) -> Ou
     };
     // A model that was offered nothing of another kind can still name it: a guard sees to the rights, not to this.
     if tool.class == Class::Page {
+        if let Some(said) = not_there(inside, asker, tool.name, &args).await {
+            return Outcome::Refused(said);
+        }
         return Outcome::Page(json!({ "tool": tool.name, "args": args }));
     }
     if tool.class == Class::Write {
@@ -235,6 +238,38 @@ pub async fn run(inside: &Inside, asker: &Asker, name: &str, args: &Value) -> Ou
         Ok(response) => answer(tool, response).await,
         Err(never) => match never {},
     }
+}
+
+/// The page tools that show a thing by its id: (tool, argument, what it is, the page's own list of what the person can
+/// be shown, the key of the things in it).
+const SHOWN: &[(&str, &str, &str, &str, &str)] = &[
+    ("page_camera_open", "cameras", "camera", "/api/viewing/cameras", "cameras"),
+    ("page_group_open", "group", "camera group", "/api/viewing/cameras", "groups"),
+    ("page_view_open", "view", "view", "/api/viewing/xprotect", "views"),
+    ("page_dashboard_open", "dashboard", "dashboard", "/api/viewing/dashboards", "items"),
+    ("page_map_open", "map", "map", "/api/viewing/maps", "items"),
+];
+
+/// Why the page could not show what a page tool names: the page does not answer the model, which would be told that it
+/// is done. None when everything is there, and when the list could not be read: not known is no reason to refuse.
+async fn not_there(inside: &Inside, asker: &Asker, name: &str, args: &Map<String, Value>) -> Option<String> {
+    let (_, argument, what, list, key) = SHOWN.iter().find(|s| s.0 == name)?;
+    let ids: Vec<&str> = match args.get(*argument)? {
+        Value::Array(ids) => ids.iter().filter_map(Value::as_str).collect(),
+        id => id.as_str().into_iter().collect(),
+    };
+    if name == "page_group_open" && ids == ["all"] {
+        return None;
+    }
+    let there = send(inside, asker, "GET", list, None).await.ok().filter(|there| *key != "groups" || there["groupsUnread"] != true)?;
+    let missing: Vec<&str> = ids.into_iter().filter(|id| !holds(&there, key, id)).collect();
+    (!missing.is_empty()).then(|| format!("Nothing was shown: there is no {what} to show with the id {}. Look the id up by name.", missing.join(", ")))
+}
+
+/// Whether a thing of this id is under `key`, here or in a group below.
+fn holds(at: &Value, key: &str, id: &str) -> bool {
+    let list = |key: &str| at[key].as_array().into_iter().flatten();
+    list(key).any(|x| x["id"].as_str().is_some_and(|i| i.eq_ignore_ascii_case(id))) || list("groups").any(|g| holds(g, key, id))
 }
 
 /// The router as the service it is (`tower::Service`, which axum names only as the bound of its `ServiceExt`).
@@ -689,5 +724,43 @@ mod tests {
         assert!(matches!(run(&inside, &asker(), "cameras_rename", &renaming).await, Outcome::Refused(said) if said == proposals::OFF));
         assert!(matches!(run(&inside, &asker(), "page_theme_set", &json!({ "theme": "pink" })).await, Outcome::Refused(_)));
         assert!(matches!(run(&inside, &asker(), "hardware_delete", &json!({})).await, Outcome::Refused(said) if said == "There is no tool hardware_delete."));
+    }
+
+    #[tokio::test]
+    async fn a_page_tool_that_names_what_the_page_cannot_show_is_refused() {
+        use axum::routing::get;
+        let cameras = json!({ "cameras": [{ "id": "c1" }], "groups": [{ "id": "g1", "groups": [{ "id": "g2", "groups": [] }] }] });
+        let views = json!({ "groups": [{ "id": "f1", "views": [], "groups": [{ "id": "f2", "views": [{ "id": "v1" }] }] }] });
+        let inside = Inside(axum::Router::new()
+            .route("/api/viewing/cameras", get(move || async move { axum::Json(cameras) }))
+            .route("/api/viewing/xprotect", get(move || async move { axum::Json(views) }))
+            .route("/api/viewing/maps", get(|| async { axum::Json(json!({ "items": [{ "id": "m1" }] })) })));
+        let refused = |name: &'static str, args: Value| {
+            let inside = inside.clone();
+            async move {
+                match run(&inside, &asker(), name, &args).await {
+                    Outcome::Refused(said) => Some(said),
+                    Outcome::Page(_) => None,
+                    _ => panic!("{name}"),
+                }
+            }
+        };
+        // `C1` in capitals is the same id; a group and a view are found in the folders below.
+        for (name, args) in [("page_camera_open", json!({ "cameras": ["C1"] })), ("page_group_open", json!({ "group": "all" })), ("page_group_open", json!({ "group": "g2" })), ("page_view_open", json!({ "view": "v1" })), ("page_map_open", json!({ "map": "m1" }))] {
+            assert_eq!(refused(name, args).await, None, "{name}");
+        }
+        assert_eq!(refused("page_camera_open", json!({ "cameras": ["c1", "h1"] })).await.unwrap(), "Nothing was shown: there is no camera to show with the id h1. Look the id up by name.");
+        for (name, args) in [("page_group_open", json!({ "group": "c1" })), ("page_view_open", json!({ "view": "f2" })), ("page_map_open", json!({ "map": "m2" }))] {
+            assert!(refused(name, args).await.is_some(), "{name}");
+        }
+        // The list of dashboards cannot be read here: not known is no reason to refuse.
+        assert_eq!(refused("page_dashboard_open", json!({ "dashboard": "d1" })).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_camera_group_is_not_refused_while_the_groups_could_not_be_read() {
+        let unread = json!({ "cameras": [], "groups": [], "groupsUnread": true });
+        let inside = Inside(axum::Router::new().route("/api/viewing/cameras", axum::routing::get(move || async move { axum::Json(unread) })));
+        assert!(matches!(run(&inside, &asker(), "page_group_open", &json!({ "group": "g1" })).await, Outcome::Page(_)));
     }
 }

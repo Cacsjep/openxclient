@@ -22,6 +22,8 @@ const FINDS_A_MINUTE: u32 = 120;
 const Q_AT_MOST: usize = 100;
 const LIMIT: usize = 20;
 const LIMIT_AT_MOST: usize = 50;
+/// How many things of other kinds are named when nothing of the kinds asked for fits.
+const OTHERS_AT_MOST: usize = 5;
 
 /// The kinds, in the order that decides between two equally good names.
 const KINDS: &[&str] = &["camera", "group", "view", "dashboard", "alarmview", "map", "page", "recorder", "hardware", "microphone", "speaker", "input", "output", "metadata", "user", "role", "usergroup"];
@@ -390,7 +392,9 @@ async fn read(kind: &'static str, app: &App, me: &Me, shared: &Shared) -> Result
 }
 
 /// `GET /api/find?q=&kinds=&limit=&disabled=`. A kind that could not be read is named in `unread`, so that "not found" is not
-/// taken for "there is none"; only when nothing at all could be read is the request a failure.
+/// taken for "there is none"; only when nothing at all could be read is the request a failure. When nothing of the kinds
+/// asked for has the name, `otherKinds` holds the best things of the other kinds that do: a camera is often looked for
+/// as hardware, and an empty answer reads as "there is no such thing".
 pub async fn find(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
     not_too_often(&me.user, "find", FINDS_A_MINUTE)?;
     let ask = parse(&q).map_err(bad)?;
@@ -428,10 +432,30 @@ pub async fn find(State(app): State<App>, Extension(me): Extension<Me>, Query(q)
     }
     let (found, more) = ranked(things, &ask.words, ask.limit);
     let mut out = json!({ "things": found.iter().map(Thing::out).collect::<Vec<_>>(), "more": more });
+    if found.is_empty() && !ask.words.is_empty() {
+        let others = elsewhere(&app, &me, &ask).await;
+        if !others.is_empty() {
+            out["otherKinds"] = others.iter().map(Thing::out).collect();
+        }
+    }
     if !unread.is_empty() {
         out["unread"] = json!(ask.kinds.iter().filter(|k| unread.contains(*k)).collect::<Vec<_>>());
     }
     Ok(Json(out))
+}
+
+/// What fits among the kinds that were not asked for. A kind that could not be read is left out: this is only a hint.
+async fn elsewhere(app: &App, me: &Me, ask: &Ask) -> Vec<Thing> {
+    let kinds: Vec<&'static str> = KINDS.iter().filter(|k| !ask.kinds.contains(k)).copied().collect();
+    if kinds.is_empty() {
+        return Vec::new();
+    }
+    let shared = shared(app, me, &kinds).await;
+    let mut things: Vec<Thing> = join_all(kinds.iter().map(|kind| read(kind, app, me, &shared))).await.into_iter().flatten().flatten().collect();
+    if ask.enabled_only {
+        switched_on(&mut things);
+    }
+    ranked(things, &ask.words, OTHERS_AT_MOST).0
 }
 
 #[cfg(test)]
@@ -529,6 +553,31 @@ mod tests {
         assert_eq!(unread("find-boss-2", true, &[("kinds", "camera,input,page"), ("disabled", "no")]).await.unwrap(), json!(["camera", "input"]));
         assert_eq!(unread("find-boss-3", true, &[("kinds", "camera,page")]).await.unwrap(), Value::Null);
         assert_eq!(unread("find-sub", false, &[("kinds", "camera,page")]).await.unwrap(), json!(["camera"]));
+    }
+
+    #[tokio::test]
+    async fn a_name_only_another_kind_has_is_found_there_and_said_so() {
+        let milestone = crate::recorders::tests::stand_in(|head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("connect/token") {
+                return (200, json!({ "access_token": "t", "expires_in": 3600 }).to_string());
+            }
+            let array = if line.contains("/v1/cameras?") { json!([{ "id": "C1", "name": "North Gate", "enabled": true }, { "id": "C2", "name": "North Gate old", "enabled": false }]) } else { json!([]) };
+            (200, json!({ "array": array }).to_string())
+        });
+        let (app, _) = crate::api::tests::served("find-other-kinds", None, true).await;
+        let me = crate::api::tests::sign_in(&app, "find-other", "find-other", true, &milestone);
+        let answer = |pairs: &'static [(&'static str, &'static str)]| {
+            let asked = find(State(app.clone()), Extension(me.clone()), Query(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()));
+            async move { asked.await.unwrap().0 }
+        };
+        let said = answer(&[("q", "north gate"), ("kinds", "hardware"), ("disabled", "no")]).await;
+        assert_eq!((&said["things"], &said["otherKinds"]), (&json!([]), &json!([{ "kind": "camera", "id": "c1", "name": "North Gate", "where": "" }])), "{said}");
+        // Nothing is said of other kinds when something was found, when nothing has the name, and when all kinds were asked.
+        for pairs in [&[("q", "north gate"), ("kinds", "camera")] as &'static [(&str, &str)], &[("q", "south gate"), ("kinds", "hardware")], &[("q", "south gate")], &[("kinds", "hardware")]] {
+            let said = answer(pairs).await;
+            assert!(said.get("otherKinds").is_none(), "{pairs:?}: {said}");
+        }
     }
 
     #[test]

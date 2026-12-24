@@ -243,6 +243,12 @@ pub(crate) fn warnings(details: &Value) -> Vec<(&'static str, String)> {
     out
 }
 
+/// `warnings` of this site, read with the client given. None when they cannot be read: that is not "no warnings".
+pub(crate) async fn warnings_now(client: &Milestone) -> Option<Vec<(&'static str, String)>> {
+    let [_, _, _, details] = read(client, false).await.ok()?;
+    Some(warnings(&details))
+}
+
 /// The page, out of the four answers. `full`: the licence codes as they are (administrators);
 /// otherwise masked here, so that a full code never leaves the service. Only named values are
 /// taken over: whatever else Milestone puts into its answers stays inside.

@@ -325,6 +325,9 @@ made by the service after a press on a card (below).
 - **What the model sent is outside text**: the name must be a tool, every argument one it takes, of its kind and size
   (a text 500 characters, an id letters, digits and `-`, a list 64), and a place of an address holds no `/`, `\`, `%`
   or `..`.
+- **A page tool is checked before it goes to the page**, which does not answer the model: a camera, camera group, view,
+  dashboard or map that is not in the page's own list of what the asker can be shown is refused (`not_there`). A list that
+  cannot be read refuses nothing.
 - **Taken out before a model sees an answer**: every key that `milestone::secret_name` matches, is named `key` or `slc`, or ends in password, pwd, passphrase,
   secret, token, apikey, api_key, credential(s), licensecode, licencecode or privatekey, at any depth; the keys of the
   tool's `hide`; every text goes through `log::scrub`. A file is not read at all. A route's answer over 256 KiB is

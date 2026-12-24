@@ -403,15 +403,18 @@ pub struct Problem {
 }
 
 /// What is wrong, the worst first: a source that is down, recording servers that do not answer
-/// or are not connected, storages that are gone or full, cameras that are offline (one entry
-/// per recording server).
-pub fn problems(inventory_error: Option<&str>, token_error: Option<&str>, recorders: &[RecorderOut]) -> Vec<Problem> {
+/// or are not connected, storages that are gone or full, licences that are missing or run in a grace period, cameras
+/// that are offline (one entry per recording server).
+pub fn problems(inventory_error: Option<&str>, token_error: Option<&str>, licences: &[(&'static str, String)], recorders: &[RecorderOut]) -> Vec<Problem> {
     let mut all = vec![];
     if let Some(e) = inventory_error {
         all.push(Problem { severity: "bad", kind: "sourceDown", subject: "Milestone".into(), recorder_id: None, count: None, text: e.to_string() });
     }
     if let Some(e) = token_error {
         all.push(Problem { severity: "bad", kind: "sourceDown", subject: "Token for the recording servers".into(), recorder_id: None, count: None, text: e.to_string() });
+    }
+    for (severity, text) in licences {
+        all.push(Problem { severity, kind: "licence", subject: "Licences".into(), recorder_id: None, count: None, text: text.clone() });
     }
     for r in recorders.iter().filter(|r| r.enabled) {
         let id = Some(r.id.clone());
@@ -437,7 +440,7 @@ pub fn problems(inventory_error: Option<&str>, token_error: Option<&str>, record
             all.push(Problem { severity: "warn", kind: "camerasOffline", subject: r.name.clone(), recorder_id: id, count: Some(r.cameras_offline), text });
         }
     }
-    let rank = |p: &Problem| (p.severity != "bad", ["sourceDown", "recorderUnreachable", "storageUnavailable", "storageHigh", "camerasOffline"].iter().position(|k| *k == p.kind));
+    let rank = |p: &Problem| (p.severity != "bad", ["sourceDown", "recorderUnreachable", "storageUnavailable", "storageHigh", "licence", "camerasOffline"].iter().position(|k| *k == p.kind));
     all.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.subject.to_lowercase().cmp(&b.subject.to_lowercase())));
     all
 }
@@ -605,6 +608,8 @@ struct Inner {
     by_id: HashMap<String, usize>,
     inventory_at: Option<DateTime<Utc>>,
     inventory_error: Option<String>,
+    /// The warnings of the licence, read with the lists: (how bad, sentence).
+    licences: Vec<(&'static str, String)>,
     /// When the lists were tried, at which count of `Conn::changes`, and whether it worked.
     inventory_tried: Option<(Instant, u64, bool)>,
     /// A recording server did not answer: its address is asked of Milestone again within `INVENTORY_RETRY`, because a
@@ -753,7 +758,7 @@ impl Inner {
                 "recording": rows.iter().filter(|r| r.recording).count(),
                 "storageAlerts": recorders.iter().flat_map(|r| r.storages.iter()).filter(|s| s.level != "ok").count(),
             },
-            "problems": problems(self.inventory_error.as_deref(), self.token_error.as_deref(), &recorders),
+            "problems": problems(self.inventory_error.as_deref(), self.token_error.as_deref(), &self.licences, &recorders),
             "recorders": recorders,
         })
     }
@@ -970,7 +975,7 @@ impl SysStatus {
         inner.at = Some(Utc::now());
     }
 
-    /// Recording servers, hardware and cameras: three requests, when they are due.
+    /// Recording servers, hardware and cameras, and the warnings of the licence, when they are due.
     async fn inventory(&self, conn: &Conn, ms: &Milestone, forced: bool) {
         let (now, changes) = (Instant::now(), conn.changes());
         {
@@ -986,9 +991,13 @@ impl SysStatus {
                 conn.recorders_again();
             }
         }
-        let (recorders, cameras, hardware) = tokio::join!(conn.recorders(), ms.cameras_all(), ms.hardware_all());
+        let (recorders, cameras, hardware, licences) = tokio::join!(conn.recorders(), ms.cameras_all(), ms.hardware_all(), crate::api::licenses::warnings_now(ms));
         let read = recorders.and_then(|r| Ok((r, cameras?, hardware?)));
         let mut inner = self.inner.lock().unwrap();
+        // Warnings that could not be read now stay as they were: silence would read as "all is well".
+        if let Some(licences) = licences {
+            inner.licences = licences;
+        }
         match read {
             Ok((recorders, cameras, hardware)) => {
                 // A recording server reached at another address now starts afresh there.
@@ -1274,6 +1283,7 @@ mod tests {
     const C5: &str = "33333333-0000-4000-8000-000000000005";
     const C6: &str = "33333333-0000-4000-8000-000000000006";
     const S1: &str = "44444444-0000-4000-8000-000000000001";
+    const LICENCE: &str = "77777777-0000-4000-8000-000000000001";
 
     fn recorder(id: &str, name: &str) -> Recorder {
         Recorder { id: id.into(), name: name.into(), enabled: true, host: "rec".into(), port: 7563, uri: "http://rec:7563/".into(), tls: false, version: "26.2".into() }
@@ -1411,7 +1421,7 @@ mod tests {
 
     #[test]
     fn what_is_wrong_is_listed_the_worst_first() {
-        assert!(problems(None, None, &[recorder_out("Fine")]).is_empty());
+        assert!(problems(None, None, &[], &[recorder_out("Fine")]).is_empty());
         let mut gone = recorder_out("Zeta");
         (gone.ok, gone.unreachable, gone.error) = (false, true, Some("Zeta did not answer at http://h:7563/ within 3 seconds.".into()));
         gone.storages = vec![storage("Old", true, 990)]; // what was read before it went away still counts
@@ -1422,7 +1432,7 @@ mod tests {
         (loose.ok, loose.connection, loose.cameras_offline) = (false, Some("Disconnected".into()), 1);
         let mut off = recorder_out("Off");
         (off.enabled, off.ok, off.cameras_offline, off.unreachable) = (false, false, 3, true);
-        let all = problems(Some("https://vms did not answer: timed out."), None, &[gone, busy, loose, off]);
+        let all = problems(Some("https://vms did not answer: timed out."), None, &[("warn", "Device License: 2 in a grace period.".into()), ("bad", "Device License: 1 without a licence.".into())], &[gone, busy, loose, off]);
         let short: Vec<(&str, &str, &str)> = all.iter().map(|p| (p.severity, p.kind, p.subject.as_str())).collect();
         assert_eq!(short, [
             ("bad", "sourceDown", "Milestone"),
@@ -1431,7 +1441,9 @@ mod tests {
             ("bad", "storageUnavailable", "Lost"),
             ("bad", "storageHigh", "Hot"),
             ("bad", "storageHigh", "Old"),
+            ("bad", "licence", "Licences"),
             ("warn", "storageHigh", "Warm"),
+            ("warn", "licence", "Licences"),
             ("warn", "camerasOffline", "Alpha"),
             ("warn", "camerasOffline", "Mid"),
         ]);
@@ -1440,14 +1452,15 @@ mod tests {
         assert_eq!((all[2].text.as_str(), all[2].count, all[2].recorder_id.as_deref()), ("Zeta did not answer at http://h:7563/ within 3 seconds.", Some(10), Some("id-Zeta")));
         assert_eq!(all[3].text, "The storage Lost of Alpha is not available.");
         assert_eq!(all[4].text, "The storage Hot of Alpha is 97.5\u{a0}% full.");
-        assert_eq!((all[7].text.as_str(), all[7].count), ("20 cameras of Alpha are offline.", Some(20)));
-        assert_eq!(all[8].text, "1 camera of Mid is offline.");
-        assert_eq!(json!(all[7]), json!({ "severity": "warn", "kind": "camerasOffline", "subject": "Alpha", "recorderId": "id-Alpha", "count": 20, "text": "20 cameras of Alpha are offline." }));
+        assert_eq!((all[9].text.as_str(), all[9].count), ("20 cameras of Alpha are offline.", Some(20)));
+        assert_eq!((all[8].text.as_str(), all[8].count), ("Device License: 2 in a grace period.", None));
+        assert_eq!(all[10].text, "1 camera of Mid is offline.");
+        assert_eq!(json!(all[9]), json!({ "severity": "warn", "kind": "camerasOffline", "subject": "Alpha", "recorderId": "id-Alpha", "count": 20, "text": "20 cameras of Alpha are offline." }));
 
         // Without a token nothing current is known of a recording server: one problem, not one each.
         let mut stale = recorder_out("Stale");
         stale.ok = false;
-        let all = problems(None, Some("Milestone gave no token for the recording servers (503)"), &[stale]);
+        let all = problems(None, Some("Milestone gave no token for the recording servers (503)"), &[], &[stale]);
         assert_eq!(all.iter().map(|p| (p.kind, p.subject.as_str())).collect::<Vec<_>>(), [("sourceDown", "Token for the recording servers")]);
     }
 
@@ -1810,6 +1823,9 @@ mod tests {
                     ] }).to_string()),
                     "cameras?disabled" => (200, json!({ "array": camera_list() }).to_string()),
                     "hardware?disabled" => (200, json!({ "array": hardware_list() }).to_string()),
+                    "licenseInformations" => (200, json!({ "array": [{ "relations": { "self": { "type": "licenseInformations", "id": LICENCE } } }] }).to_string()),
+                    _ if rest == format!("licenseInformations/{LICENCE}/licenseOverviewAll") => (200, json!({ "array": [] }).to_string()),
+                    _ if rest == format!("licenseInformations/{LICENCE}/licenseDetails") => (200, json!({ "array": [{ "licenseType": "Device License", "inGrace": 2, "graceExpired": "0", "notLicensed": "0", "firstGraceExpirationDate": "2027-01-15T00:00:00.0000000Z" }] }).to_string()),
                     _ if rest == format!("recordingServers/{R1}/storages") => (200, json!({ "array": [{ "id": S1, "name": "Local default", "diskPath": "C:\\MediaDatabase", "retainMinutes": 4320, "maxSize": 30720, "isDefault": true }] }).to_string()),
                     _ => (404, String::new()),
                 }
@@ -1874,7 +1890,8 @@ mod tests {
         assert!(one["at"].is_string() && one["storagesAt"].is_string());
         assert_eq!((&gone["name"], &gone["ok"], &gone["attach"], &gone["cameras"]), (&json!("Rec gone"), &json!(false), &Value::Null, &json!(0)));
         assert!(gone["error"].as_str().unwrap().starts_with("Rec gone "), "{gone}");
-        assert_eq!(all["problems"].as_array().unwrap().iter().map(|p| (p["severity"].as_str().unwrap(), p["kind"].as_str().unwrap(), p["subject"].as_str().unwrap())).collect::<Vec<_>>(), [("bad", "recorderUnreachable", "Rec gone"), ("bad", "storageHigh", "Local default"), ("warn", "camerasOffline", "Rec one")]);
+        assert_eq!(all["problems"].as_array().unwrap().iter().map(|p| (p["severity"].as_str().unwrap(), p["kind"].as_str().unwrap(), p["subject"].as_str().unwrap())).collect::<Vec<_>>(), [("bad", "recorderUnreachable", "Rec gone"), ("bad", "storageHigh", "Local default"), ("warn", "licence", "Licences"), ("warn", "camerasOffline", "Rec one")]);
+        assert_eq!(all["problems"][2]["text"], "Device License: 2 in a grace period. The first grace period expires on 2027-01-15. Activate your licenses.");
         assert!(!all.to_string().contains("TOKEN"), "the token never leaves the service");
 
         let door = status.device(C1).unwrap();

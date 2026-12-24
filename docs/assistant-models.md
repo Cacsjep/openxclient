@@ -81,7 +81,7 @@ The whole talk each time; the server keeps nothing.
 | `system` | `content`: OpenXClient's instructions, ending with the current time (RFC 3339) and weekday. Always first, only one. |
 | `user` | `content`: a string |
 | `assistant` | `content`: a string, possibly empty; `tool_calls` when it called tools: `[{ "id", "type": "function", "function": { "name", "arguments" } }]`, `arguments` a JSON object as a string |
-| `tool` | `tool_call_id`, `content`: a string. Mostly the JSON a lookup gave; `Done by the page.` for a page tool; `{"error": "<sentence>"}` when it was refused. Longer than 64 KiB: cut, with a note at the end. |
+| `tool` | `tool_call_id`, `content`: a string. Mostly the JSON a lookup gave; `Done by the page.` for a page tool (the page itself does not report back); `{"error": "<sentence>"}` when it was refused, also when a page tool names a camera, group, view, dashboard or map that cannot be shown. Longer than 64 KiB: cut, with a note at the end. |
 
 ### tools and the areas
 
@@ -95,7 +95,8 @@ Not all tools are offered at once. Every request has:
 
 - `tools_open` (first), with `area`, one of `devices`, `servers`, `system`, `users`, `rules`, `alarms`, `walls`,
   `viewing`, `views`, `page`. Its description says what each holds.
-- `things_find` (search by name: the way from a name to an id), `cameras_config_list` (codec, frame rate and
+- `things_find` (search by name: the way from a name to an id; `otherKinds` in the answer: nothing of the kinds asked
+  for has the name, these things of other kinds do), `cameras_config_list` (codec, frame rate and
   resolution of streams), `system_status_get`.
 - The page tools, `page_…`: show rows, open a camera, group, view, dashboard, map, alarms or a page, go to a
   time, theme and browser settings.
