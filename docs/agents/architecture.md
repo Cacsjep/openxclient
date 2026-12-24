@@ -511,8 +511,8 @@ Milestone's form, or null), **`mine`** (true: `assignedTo` is the signed-in user
 **`definition`** (the id of its alarm definition in small letters, or null) and `cameras` (ids the user may see; the wall
 shows only alarms with one). Free is `assignedTo` null or `state.level` 1. The still picture of a tile is
 `GET /api/archive/search/picture?camera=<id>&time=<ms>[&full=1]` (needs Playback, and the reason where the user owes one, 5.7;
-404 where there is none, and for a camera with a privacy mask; 120 a minute). 480 × 270 at most; with `full=1` as large as recorded,
-7680 × 4320 at most (the part in a box, `metaboxes.js`).
+404 where there is none, and for a camera with a privacy mask; 120 a minute). 480 × 270 at most; with `full=1` the size it was recorded in,
+read first on a connection of its own (6.12; 404 where nothing says it, 7680 × 4320 at most), for the part in a box (`metaboxes.js`).
 
 `POST /api/alarms/act` (30 a minute) takes, beside what it took: `action` **`accept`** (In progress and assigned to the
 signed-in user) or **`giveback`** (New and assigned to nobody), with `ids` (1 to 10 for these two: each is read back), `comment`? (up to 1000), and for

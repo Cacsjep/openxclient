@@ -711,18 +711,38 @@ async fn serve(hub: Arc<Searches>, socket: WebSocket, who: String, token: UserTo
 
 // ---------- the small picture of a find
 
-/// How large the picture of a find is: small for its card, or `full`, as large as the camera recorded it (8K at most), for the
-/// part of the picture in a box (metaboxes.js). The recording server makes no picture larger than it has (`allowupsizing`).
-fn size_of(full: bool) -> Picture {
-    if full { Picture::Jpeg { width: 7680, height: 4320 } } else { Picture::Jpeg { width: 480, height: 270 } }
-}
+/// The small picture of a find, at most this large.
+const SMALL: (u32, u32) = (480, 270);
+/// The largest picture asked for, whatever a recording says of its size.
+const LARGEST: (u32, u32) = (7680, 4320);
 
-/// A recorded picture of a camera at a time as JPEG (`size_of`). None where there is none, where the role may not play it,
-/// and of a camera with a privacy mask: nobody paints it on this one.
+/// A recorded picture of a camera at a time as JPEG: small for the card of a find, or `full`, as large as the camera recorded it,
+/// for the part of the picture in a box (metaboxes.js). The recording server enlarges a picture to the size asked for,
+/// `allowupsizing` or not (6.12), so the size recorded is read first, on a connection of its own. None where there is no
+/// picture, where the role may not play it, where nothing says the size, and of a camera with a privacy mask: nobody paints
+/// it on this one.
 pub async fn still(live: &Live, token: &UserToken, camera: &str, time: i64, full: bool) -> Result<Option<Bytes>, String> {
     if live.stored_mask(camera).await?.is_some() {
         return Ok(None);
     }
+    let (width, height) = if full {
+        let Some(group) = group_at(live, token, camera, time, Picture::Raw).await? else { return Ok(None) };
+        let Some((w, h)) = live::recorded_size(&group.pictures) else { return Ok(None) };
+        (w.clamp(1, LARGEST.0), h.clamp(1, LARGEST.1))
+    } else {
+        SMALL
+    };
+    let Some(group) = group_at(live, token, camera, time, Picture::Jpeg { width, height }).await? else { return Ok(None) };
+    // `goto` gives the last picture before a time without recordings, however old.
+    Ok(group.pictures.into_iter().find_map(|p| match p {
+        Event::Jpeg { timestamp_ms, data } if i64::try_from(timestamp_ms).is_ok_and(|t| (t - time).abs() <= 5000) => Some(data),
+        _ => None,
+    }))
+}
+
+/// What a recording server answers for a camera at a time, on a connection of its own. None where the recording is locked
+/// or the answer carries a privacy mask.
+async fn group_at(live: &Live, token: &UserToken, camera: &str, time: i64, picture: Picture) -> Result<Option<imageserver::Group>, String> {
     let r = live.place(camera).await.map_err(|(_, text)| text)?.recorder;
     let own = OwnToken::get(token).await?;
     let (addresses, _) = live.recorders.addresses(&r).await?;
@@ -730,7 +750,7 @@ pub async fn still(live: &Live, token: &UserToken, camera: &str, time: i64, full
         live.forget(camera);
         crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why)
     })?;
-    let mut client = Client::export(io, camera, size_of(full));
+    let mut client = Client::export(io, camera, picture);
     let answer = async {
         if let Err(reason) = client.connect(&own.token).await? {
             if live::token_trouble(&reason) {
@@ -745,23 +765,13 @@ pub async fn still(live: &Live, token: &UserToken, camera: &str, time: i64, full
     if group.locked || group.mask.as_deref().is_some_and(|m| crate::privacy::from_header(m) != Ok(None)) {
         return Ok(None);
     }
-    // `goto` gives the last picture before a time without recordings, however old.
-    Ok(group.pictures.into_iter().find_map(|p| match p {
-        Event::Jpeg { timestamp_ms, data } if i64::try_from(timestamp_ms).is_ok_and(|t| (t - time).abs() <= 5000) => Some(data),
-        _ => None,
-    }))
+    Ok(Some(group))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::live::tests::{bench, own, METADATA};
-
-    #[test]
-    fn the_picture_of_a_box_is_asked_for_as_large_as_it_was_recorded() {
-        assert_eq!(size_of(false), Picture::Jpeg { width: 480, height: 270 });
-        assert_eq!(size_of(true), Picture::Jpeg { width: 7680, height: 4320 });
-    }
 
     /// A packet as an AXIS camera sends it, with made-up values.
     fn packet(objects: &str) -> String {
@@ -1049,6 +1059,30 @@ mod tests {
             assert_eq!(still(&b.live, &token, crate::live::tests::CAMERA, 11_000, full).await, Ok(None));
         }
         assert_eq!(b.fake.get(|s| s.logins), 0, "the recording server is not even asked");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_picture_of_a_box_is_asked_for_as_large_as_it_was_recorded() {
+        let b = bench(crate::live::Limits::default()).await;
+        let token = own(&b.live.recorders);
+        b.fake.set(|s| s.recorded = vec![10_000]);
+        assert!(still(&b.live, &token, crate::live::tests::CAMERA, 11_000, true).await.unwrap().is_some());
+        let connects = b.fake.get(|s| s.connects.clone());
+        assert_eq!(connects.len(), 2, "the size is read first");
+        assert!(!connects[0].contains("<transcode>"), "{}", connects[0]);
+        // The fake camera recorded 1280 x 720: that is asked for, not the largest there is.
+        assert!(connects[1].contains("<width>1280</width><height>720</height>"), "{}", connects[1]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_small_picture_is_asked_for_small_at_once() {
+        let b = bench(crate::live::Limits::default()).await;
+        let token = own(&b.live.recorders);
+        b.fake.set(|s| s.recorded = vec![10_000]);
+        assert!(still(&b.live, &token, crate::live::tests::CAMERA, 11_000, false).await.unwrap().is_some());
+        let connects = b.fake.get(|s| s.connects.clone());
+        assert_eq!(connects.len(), 1);
+        assert!(connects[0].contains("<width>480</width><height>270</height>"), "{}", connects[0]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

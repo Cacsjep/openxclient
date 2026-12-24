@@ -25,7 +25,7 @@ const RESTS = 300; // the pointer on a box this long shows what is in it
 const ZOOM_MOST = 360; // the longer side of that, at most, in CSS pixels
 const ZOOM_UP = 4; // a small part of the picture is enlarged this much at most
 const AROUND = 0.15; // and shown with this much of its size round it
-const ZOOMS = 12; // large pictures kept
+const ZOOMS = 4; // large pictures kept: one of 4K is some 30 MB once decoded
 const LANDED = 400; // a find whose best picture is this close to the one shown has its own box there
 
 /** The last entry of a list ordered by time (`[time, …]`) that is not after `time`, or null. */

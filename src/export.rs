@@ -2203,15 +2203,7 @@ impl Exports {
         let Ok(mut open) = self.open(job, camera, Picture::Raw).await else { return Ok(None) };
         let Ok(request) = open.client.goto(at.max(0) as u64).await else { return Ok(None) };
         let Some(answer) = open.client.group(request, self.limits.answer).await? else { return Ok(None) };
-        let mut sets = Sets::default();
-        Ok(answer.pictures.iter().find_map(|p| match p {
-            Event::Frame { codec: codec @ (Codec::H264 | Codec::H265 | Codec::Av1), data, .. } => {
-                sets.take(data, *codec);
-                sets.build(*codec).map(|params| (params.width, params.height))
-            }
-            Event::Jpeg { data, .. } => live::jpeg_size(data),
-            _ => None,
-        }))
+        Ok(live::recorded_size(&answer.pictures))
     }
 
     /// Still images of one camera: the recording server converts the picture at every interval

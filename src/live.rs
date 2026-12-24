@@ -556,6 +556,19 @@ impl Stream {
     }
 }
 
+/// The size of the pictures of an answer of a recording server: from the parameter sets of a key frame, or the JPEG itself.
+pub fn recorded_size(pictures: &[Event]) -> Option<(u32, u32)> {
+    let mut sets = Sets::default();
+    pictures.iter().find_map(|p| match p {
+        Event::Frame { codec: codec @ (Codec::H264 | Codec::H265 | Codec::Av1), data, .. } => {
+            sets.take(data, *codec);
+            sets.build(*codec).map(|params| (params.width, params.height))
+        }
+        Event::Jpeg { data, .. } => jpeg_size(data),
+        _ => None,
+    })
+}
+
 /// Width and height of a JPEG, from its frame header.
 pub fn jpeg_size(b: &[u8]) -> Option<(u32, u32)> {
     let mut at = 2;
