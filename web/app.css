@@ -213,6 +213,10 @@
   .set-rows > .row { min-height: 38px; padding: 0; background: none; border-radius: 0; overflow: visible; } .set-rows > .row[hidden] { display: none; }
   .set-rows > button.row:hover:not(:disabled), .set-rows > a.row:hover { background: none; } .set-rows > :is(button, a).row:hover .cam-value { text-decoration: underline; }
   .set-rows > .row .cam-value { color: var(--text); } .set-rows > .row.is-under > .cam-key { padding-left: 14px; }
+  /* A setting as a sentence (`sentence` in sheet.js): the words wrap, the field is as wide as its largest number, the switch stays at the top right. */
+  .set-rows > .row.stc { align-items: flex-start; gap: 12px; } .stc-words { flex: 1; min-width: 0; padding: 3px 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; } .stc-words > span { min-height: 34px; display: flex; align-items: center; }
+  .stc > .cam-ctl, .stc > .cam-value { flex: none; min-height: 38px; align-items: center; display: flex; } .stc-val { display: flex; } .stc-val > * { flex: none; padding: 1px 0; } .stc-val .cam-in { width: 84px; } .stc-val .ak-fh.bad { width: max-content; max-width: 230px; } /* what is wrong with a number is said under it, wider than the field */
+  .stc-val.off { opacity: 0.45; }
   .set-rows > .bar { margin: 8px 0 2px; } .set-rows > .hint { margin: 4px 0; } .set-rows > .hint:empty { display: none; } .set-rows .row > ak-field { width: min(220px, 60%); } .set-rows .row > :is(.pill, .badge) { flex: none; }
   /* Settings as a table to read: a value is pressed to become a field. */
   .set-scroll { margin-top: 12px; padding: 2px 0 6px; border-radius: var(--r); background: var(--strip); overflow-x: auto; }

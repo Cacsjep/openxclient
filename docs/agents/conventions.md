@@ -166,7 +166,11 @@ Rules and alarm definitions in detail:
   `LEFT.camera`, `HIDDEN` in `sheet.js`).
 - **Settings are cards side by side** (owner's choice): camera (all tabs but Settings), hardware, the other devices, recording,
   failover and mobile server, Connection. The switch a card is about stands in its head; what counts only while a switch is on
-  is hidden while it is off. **Camera › Settings is a table** (owner's choice): a column per stream in use, the rest of the
+  is hidden while it is off. **The Record tab is one card "Recording" of sentences** (owner's choice of drafts, 2026-12-24; `recordCard`
+  in `device.js`, the same on the page of a camera, of another device and of several cameras): its switch in the head, then
+  "Keep the [3] seconds before", "Stop a manual recording after [5] minutes" and, for cameras, "Record on related devices too",
+  each with its switch at the end of the row (`sentence` in `sheet.js`). The value of a sentence is dimmed and cannot be changed
+  while its switch is off; it is not hidden. Other cards keep their rows; a sentence row is for a switch with one value. **Camera › Settings is a table** (owner's choice): a column per stream in use, the rest of the
   settings as small tables; a value is pressed to become a field (Enter, a choice or leaving it closes it, Escape puts it
   back). Of several streams only what differs is shown until asked for all. There is no tab Streams: what a stream is used
   for stands on it, streams are added and removed like any change, with Save.

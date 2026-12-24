@@ -50,10 +50,18 @@ Client or on the camera.
 
 ## Record
 
-- **Recording** on or off, and **Record on related devices**.
-- **Stop manual recording by itself** after a number of minutes.
-- **Pre-buffer** with its seconds, kept in memory or on disk.
-- **Frame rate** and **Key frames only**.
+![The Record tab of a camera: the card Recording as sentences, each with its switch, and the storage below](../../../assets/screens/record-tab.png)
+
+One card **Recording**, with the switch for recording in its head and a sentence for each setting; the switch at
+the end of a sentence turns it on or off, and while it is off its number is dimmed:
+
+- **Keep the … seconds before**: the pre-buffer, 0 to 3600 seconds.
+- **Stop a manual recording after … minutes**: 1 to 1440 minutes.
+- **Record on related devices too**.
+
+The recording frame rate, key frames only and whether the pre-buffer is kept in memory or on disk are not offered
+here; OpenXClient leaves them as they are set in the Management Client.
+
 - **Storage**: the storage this camera records to.
 
 To read: the path, how much this camera uses, how long the storage keeps, its largest size, edge storage and

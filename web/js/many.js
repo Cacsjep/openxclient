@@ -8,7 +8,7 @@ import { confirmDialog, progressDialog } from './ui.js';
 import { go } from './nav.js';
 import { cameraById } from './status.js';
 import { MIXED, HIDDEN, LEFT, shown, chosen, rowsOf, section, cards, grouped, groupTables } from './sheet.js';
-import { pane, split, bodiesOf, cameraSettings, CAMERA_FIELDS, MOTION_FIELDS, CAMERA_GROUPS, CLIENT_FIELDS } from './device.js';
+import { pane, split, bodiesOf, cameraSettings, recordCard, CAMERA_FIELDS, MOTION_FIELDS, CAMERA_GROUPS, CLIENT_FIELDS } from './device.js';
 import { streamTable, streamEntries, streamChanges, useWords } from './streams.js';
 
 const TABS = [['settings', 'Settings'], ['record', 'Record'], ['motion', 'Motion'], ['client', 'Client']];
@@ -236,7 +236,7 @@ export function manyPage(main, { chrome, param }) {
     const name = TABS.find(([v]) => v === tab)[1];
     const groups = [...new Set(all.filter((e) => e.tab === name).map((e) => e.group))];
     if (!groups.length) return h('ak-empty', { heading: 'Not available', text: 'Milestone did not give these settings to the service.' });
-    return cards((tab === 'record' ? ['Pre-buffer', 'Recording', 'Recording frame rate'] : groups).map((g) => section(g, rowsOf(all, name, g, x))));
+    return cards(tab === 'record' ? recordCard(all, x) : groups.map((g) => section(g, rowsOf(all, name, g, x))));
   }
 
   /** Asks once, then one camera after the other. What a camera did not take stays a change: "Save" again sends it to that one only. */

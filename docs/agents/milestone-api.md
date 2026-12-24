@@ -547,7 +547,7 @@ devices of an own simulated hardware, each read back):
   read-only `channel`, `createdDate`, `lastModified`. Microphones, speakers and metadata also `recordingEnabled`,
   `prebufferEnabled`, `prebufferInMemory`, `prebufferSeconds`, `manualRecordingTimeoutEnabled`,
   `manualRecordingTimeoutMinutes`, `edgeStorageEnabled`, `edgeStoragePlaybackEnabled`, `failoverSetting`; `recordingStorage`
-  is read-only. There is no frame rate and no `recordOnRelatedDevices`.
+  is read-only. There is no frame rate and no `recordOnRelatedDevices`. `prebufferInMemory` is not offered and not taken by the service (9).
 - Parts (`?resources`): `settings`, `hardwareDeviceEvents`, and for the three that record `clientSettings` (it answers 200
   for inputs and outputs too, though not listed); `customProperties` was empty everywhere.
   - `settings` depends on the driver and may hold only its name: audio source, gain and encoding of a microphone,

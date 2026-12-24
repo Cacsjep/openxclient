@@ -33,13 +33,13 @@ export const jump = (text, value, key) => h('button', { class: 'row', type: 'but
 // ---------- cards: what belongs together, with an icon and a name; the switch it is about stands in its head
 
 // The icon of a card by its title (of Milestone or ours); a title that is not here has the plain one.
-const CARD_ICONS = { General: 'tune', Hardware: 'chip', Identity: 'tag', Milestone: 'tag', Recording: 'play', 'Pre-buffer': 'hourglass', 'Recording frame rate': 'cctv', Storage: 'database', Network: 'repeat', 'Belongs to': 'server',
+const CARD_ICONS = { General: 'tune', Hardware: 'chip', Identity: 'tag', Milestone: 'tag', Recording: 'play', Storage: 'database', Network: 'repeat', 'Belongs to': 'server',
   'Motion detection': 'pulse', Sensitivity: 'tune', Detection: 'search', 'Exclude regions': 'square', 'Privacy masking': 'lock', 'Client settings': 'camera', 'Related cameras': 'cctv',
   'Public address': 'shapes', Multicast: 'repeat', 'Address range': 'repeat', 'Port range': 'repeat', Datagrams: 'repeat', 'Failover groups': 'serverswap', 'Hot standby': 'serverswap', Port: 'repeat', Failover: 'serverswap',
   'Mobile server': 'server', Features: 'dashboard', 'Internet access': 'shapes', 'Video streaming': 'play', Logging: 'comment', Investigations: 'search', 'Export formats': 'output', 'Video Push': 'cctv', Notifications: 'bell',
   'Two-step verification': 'shield', 'Email provider': 'mail', 'Verification code': 'clock' };
 /** A value that counts only while another is on, and that other one: it is hidden while it is off. */
-const UNDER = { prebufferInMemory: 'prebufferEnabled', prebufferSeconds: 'prebufferEnabled', manualRecordingTimeoutMinutes: 'manualRecordingTimeoutEnabled', manualSensitivity: 'manualSensitivityEnabled',
+const UNDER = { prebufferSeconds: 'prebufferEnabled', manualRecordingTimeoutMinutes: 'manualRecordingTimeoutEnabled', manualSensitivity: 'manualSensitivityEnabled',
   ptzDeviceID: 'ptzEnabled', ptzCOMPort: 'ptzEnabled', ptzProtocol: 'ptzEnabled', manualPTZTimeout: 'ptzEnabled', pausePatrollingTimeout: 'ptzEnabled', reservedPTZTimeout: 'ptzEnabled',
   httpSPort: 'httpSEnabled', httpSValidateCertificate: 'httpSEnabled', httpSValidateHostname: 'httpSEnabled', publicWebserverHostName: 'publicAccessEnabled', publicWebserverPort: 'publicAccessEnabled',
   AccessServerHttp: 'AccessCustomConfigEnabled', AccessServerHttps: 'AccessCustomConfigEnabled', AccessServerPort: 'AccessCustomConfigEnabled', AccessDynamicIpEnabled: 'AccessCustomConfigEnabled', AccessDisableDefaultAddress: 'AccessCustomConfigEnabled',
@@ -47,7 +47,7 @@ const UNDER = { prebufferInMemory: 'prebufferEnabled', prebufferSeconds: 'prebuf
   ExportsIncludeTimestamps: 'ExportsEnableAvi', ExportsAviCodec: 'ExportsEnableAvi', ExportsAviBitrate: 'ExportsEnableAvi', MaintainDeviceRegistration: 'NotificationsEnabled' };
 const LEADS = new Set(Object.values(UNDER));
 /** The switches a whole card is about, where the switch is not called like the card. */
-const HEADS = new Set(['prebufferEnabled', 'ptzEnabled', 'httpSEnabled', 'publicAccessEnabled', 'AccessCustomConfigEnabled', 'ExportsEnabled', 'TwoStepsVerificationEnabled']);
+const HEADS = new Set(['ptzEnabled', 'httpSEnabled', 'publicAccessEnabled', 'AccessCustomConfigEnabled', 'ExportsEnabled', 'TwoStepsVerificationEnabled']);
 /** Shows the rows of `box` whose switch is on, now and whenever one is changed. `all`: the rows, also one that gave its control to the head. */
 function follow(box, all) {
   const leads = new Map(all.filter((r) => LEADS.has(r.dataset.k)).map((r) => [r.dataset.k, r]));
@@ -314,6 +314,32 @@ function marked(text, low) {
 
 /** A value as a row. An entry may bring its own control (`e.ctl()`). */
 const line = (e, x, low = '') => known(h('div', { class: 'row' }, h('span', { class: 'sec cam-key', 'data-tip': e.def?.tip || null }, marked(e.text, low)), e.ctl ? h('span', { class: 'grow cam-ctl' }, e.ctl()) : control(e.k, e.v, e.def, e.path, x.edit(e.part), e.text)), e, x);
+/**
+ * A setting as a sentence: words with the field of a value among them (`parts`: texts and entries), and at the end the switch it
+ * goes by (`lead`, an entry): "Keep the [3] seconds before" (4.5.1). Field and switch are those of `control`. While the switch is
+ * off the value is dimmed and cannot be changed, and a field that shows no number does not hold the save up; the sentence stays
+ * to read. Nothing without the entry of the switch; without the entry of a value the switch is a row like any other.
+ */
+export function sentence(parts, lead, x) {
+  if (!lead) return null;
+  if (parts.some((p) => !p)) return line(lead, x);
+  const values = parts.filter((p) => typeof p !== 'string').map((e) => ({ e, el: h('span', { class: 'stc-val' }, control(e.k, e.v, e.def, e.path, x.edit(e.part), e.text)) }));
+  const row = h('div', { class: 'row stc' }, h('span', { class: 'stc-words' }, parts.map((p) => (typeof p === 'string' ? h('span', {}, p) : values.find((v) => v.e === p).el))),
+    control(lead.k, lead.v, lead.def, lead.path, x.edit(lead.part), lead.text));
+  const edit = x.edit(lead.part);
+  const tell = () => {
+    const off = /^(no|off|false|0)$/i.test(String(shown(edit.get(lead.path) ?? lead.v, lead.def)));
+    for (const { e, el } of values) {
+      const field = el.querySelector('ak-field');
+      const was = el.inert;
+      el.classList.toggle('off', off); el.inert = off;
+      if (off) { x.edit(e.part).bad?.(e.path, false); if (field) field.error = ''; } else if (was) field?.dispatchEvent(new Event('input')); // what it shows is looked at again
+    }
+  };
+  row.addEventListener('change', tell);
+  tell();
+  return row;
+}
 /** The entries of one group of a tab as rows. */
 export const rowsOf = (entries, tab, group, x) => entries.filter((e) => e.tab === tab && e.group === group).map((e) => line(e, x));
 /** What the search found over all tabs: one list, grouped by tab and group, every hit still a field. */

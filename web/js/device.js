@@ -9,7 +9,7 @@ import { can as allowed, sameId } from './state.js';
 import { formDialog, confirmDialog, divider, enabledWord, keepFocus } from './ui.js';
 import { pickDialog, topicOf } from './picker.js';
 import { go, view as openViewing } from './nav.js';
-import { HIDDEN, LEFT, DURING, label, yes, day, plain, fact, jump, control, chosen, walked, rowsOf, found, section, cards, grouped, groupCards, groupTables } from './sheet.js';
+import { HIDDEN, LEFT, DURING, label, yes, day, plain, fact, jump, control, chosen, walked, rowsOf, sentence, found, section, cards, grouped, groupCards, groupTables } from './sheet.js';
 import { streamTable, streamEntries, streamChanges } from './streams.js';
 import { liveView, liveTiles, stateWord, figures } from './live.js';
 import { EVERY, poll, tell, keeps, lastStatus, rereadTree, hardwareById, starting, startingHardware, notStarting } from './status.js';
@@ -300,9 +300,19 @@ export const CAMERA_FIELDS = [
   ['Info', 'General', 'name', 'Name', { maxLength: NAME_AT_MOST }], ['Info', 'General', 'shortName', 'Short name', { maxLength: 400 }], ['Info', 'General', 'description', 'Description', { maxLength: 400 }], ['Info', 'General', 'enabled', 'Enabled'],
   ['Record', 'Recording', 'recordingEnabled', 'Recording'], ['Record', 'Recording', 'recordOnRelatedDevices', 'Record on related devices'],
   ['Record', 'Recording', 'manualRecordingTimeoutEnabled', 'Stop manual recording by itself'], ['Record', 'Recording', 'manualRecordingTimeoutMinutes', 'Stop manual recording after (minutes)', { MinValue: 1, MaxValue: 1440, whole: true }],
-  ['Record', 'Pre-buffer', 'prebufferEnabled', 'Pre-buffer'], ['Record', 'Pre-buffer', 'prebufferInMemory', 'Keep it in memory (off: on disk)'], ['Record', 'Pre-buffer', 'prebufferSeconds', 'Pre-buffer seconds', { MinValue: 0, MaxValue: 3600, whole: true }],
-  ['Record', 'Recording frame rate', 'recordingFramerate', 'Frame rate (fps)', { MinValue: 0, MaxValue: 120 }], ['Record', 'Recording frame rate', 'recordKeyframesOnly', 'Key frames only'],
+  ['Record', 'Recording', 'prebufferEnabled', 'Pre-buffer'], ['Record', 'Recording', 'prebufferSeconds', 'Pre-buffer seconds', { MinValue: 0, MaxValue: 3600, whole: true }],
 ];
+/**
+ * The card "Recording" of the Record tab, of one device and of several: its switch in the head, the rest as sentences (4.5.1).
+ * The recording frame rate, key frames only and where the pre-buffer is kept are not offered (9).
+ */
+export function recordCard(entries, x) {
+  const e = (k) => entries.find((o) => o.tab === 'Record' && o.k === k);
+  return section('Recording', rowsOf(entries.filter((o) => o.k === 'recordingEnabled'), 'Record', 'Recording', x),
+    sentence(['Keep the', e('prebufferSeconds'), 'seconds before'], e('prebufferEnabled'), x),
+    sentence(['Stop a manual recording after', e('manualRecordingTimeoutMinutes'), 'minutes'], e('manualRecordingTimeoutEnabled'), x),
+    sentence(['Record on related devices too'], e('recordOnRelatedDevices'), x));
+}
 const named = (...pairs) => ({ options: pairs.map(([value, displayName]) => ({ value, displayName })) });
 // Motion detection as Management Client's Motion tab has it. Milestone's Fast, Optimized and Normal
 // are the detection resolutions Management Client calls 12 %, 25 % and 100 %.
@@ -480,7 +490,7 @@ export function cameraPage(main, { chrome, param }) {
         section('Identity', fact('Id', c.id || id, 'mono')));
     }
     if (tab === 'record') {
-      return cards(section('Pre-buffer', rowsOf(entries, 'Record', 'Pre-buffer', x)), section('Recording', rowsOf(entries, 'Record', 'Recording', x)), section('Recording frame rate', rowsOf(entries, 'Record', 'Recording frame rate', x)),
+      return cards(recordCard(entries, x),
         section('Storage', storagePicker(cfg, x), fact('Path', st ? st.diskPath : ''), fact('Used by this camera', row?.usedBytes ? bytes(row.usedBytes) : ''),
           fact('Keeps', st && st.retainMinutes ? keeps(st.retainMinutes) : ''), fact('Largest size', st && st.maxSize ? bytes(st.maxSize * 1048576) : ''),
           fact('Edge storage', yes(c.edgeStorageEnabled)), fact('Failover', DURING.find(([v]) => v === c.failoverSetting)?.[1] || plain(c.failoverSetting))));

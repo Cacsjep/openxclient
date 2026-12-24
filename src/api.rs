@@ -2169,8 +2169,9 @@ const CAMERA: Kind = Kind {
     this: "This camera",
     audit: "Camera changed",
     text: &["name", "shortName", "description", "gisPoint"],
-    switch: &["enabled", "recordingEnabled", "recordKeyframesOnly", "recordOnRelatedDevices", "prebufferEnabled", "prebufferInMemory", "manualRecordingTimeoutEnabled"],
-    number: &[("recordingFramerate", 0.0, 120.0, false), ("prebufferSeconds", 0.0, 3600.0, true), ("manualRecordingTimeoutMinutes", 1.0, 1440.0, true),
+    switch: &["enabled", "recordingEnabled", "recordOnRelatedDevices", "prebufferEnabled", "manualRecordingTimeoutEnabled"],
+    // Not taken: the recording frame rate, key frames only and where the pre-buffer is kept, which no page offers (9).
+    number: &[("prebufferSeconds", 0.0, 3600.0, true), ("manualRecordingTimeoutMinutes", 1.0, 1440.0, true),
         // Fractions of a whole turn, not degrees (6.19).
         ("coverageDirection", -1.0, 1.0, false), ("coverageFieldOfView", 0.0, 1.0, false), ("coverageDepth", 0.0, 100_000.0, false)],
     parts: &["settings", "clientSettings", "hardwareDeviceEvents", "motionDetections", "privacyProtections"],
@@ -2187,7 +2188,7 @@ const CAMERA_AS_DEVICE: Kind = Kind { resource: "cameras", word: "camera", this:
 const DEVICE_TEXT: &[&str] = &["name", "shortName", "description"];
 /// Those that stand on a geographic map (`maps::PLACED`) have their position too.
 const PLACED_TEXT: &[&str] = &["name", "shortName", "description", "gisPoint"];
-const RECORDING_SWITCH: &[&str] = &["enabled", "recordingEnabled", "prebufferEnabled", "prebufferInMemory", "manualRecordingTimeoutEnabled"];
+const RECORDING_SWITCH: &[&str] = &["enabled", "recordingEnabled", "prebufferEnabled", "manualRecordingTimeoutEnabled"];
 const RECORDING_NUMBER: &[(&str, f64, f64, bool)] = &[("prebufferSeconds", 0.0, 3600.0, true), ("manualRecordingTimeoutMinutes", 1.0, 1440.0, true)];
 const RECORDING_PARTS: &[&str] = &["settings", "clientSettings", "hardwareDeviceEvents"];
 const MICROPHONE: Kind = Kind { resource: "microphones", word: "microphone", this: "This microphone", audit: DEVICE_CHANGED, text: PLACED_TEXT, switch: RECORDING_SWITCH, number: RECORDING_NUMBER, parts: RECORDING_PARTS };
@@ -3841,15 +3842,17 @@ mod tests {
 
     #[test]
     fn camera_changes_take_only_what_may_be_changed() {
-        let ok = item_changes(&CAMERA, &json!({ "name": " Gate ", "enabled": false, "recordingFramerate": 7.5, "prebufferSeconds": 5.0, "gisPoint": "POINT  ( 12.5   55.7 )", "coverageDirection": -0.25, "coverageFieldOfView": 1 })).unwrap();
-        assert_eq!(Value::Object(ok), json!({ "name": "Gate", "enabled": false, "recordingFramerate": 7.5, "prebufferSeconds": 5, "gisPoint": "POINT (12.5 55.7)", "coverageDirection": -0.25, "coverageFieldOfView": 1.0 }));
+        let ok = item_changes(&CAMERA, &json!({ "name": " Gate ", "enabled": false, "coverageDepth": 7.5, "prebufferSeconds": 5.0, "gisPoint": "POINT  ( 12.5   55.7 )", "coverageDirection": -0.25, "coverageFieldOfView": 1 })).unwrap();
+        assert_eq!(Value::Object(ok), json!({ "name": "Gate", "enabled": false, "coverageDepth": 7.5, "prebufferSeconds": 5, "gisPoint": "POINT (12.5 55.7)", "coverageDirection": -0.25, "coverageFieldOfView": 1.0 }));
         assert_eq!(item_changes(&CAMERA, &json!({ "gisPoint": "" })).unwrap()["gisPoint"], "POINT EMPTY");
         // Whole numbers are not rounded, and what is refused is said with the name people know.
         let said = |asked: Value| item_changes(&CAMERA, &asked).unwrap_err();
         assert_eq!(said(json!({ "prebufferSeconds": 3.7 })), "Pre-buffer seconds must be a whole number");
         assert_eq!(said(json!({ "prebufferSeconds": 99999 })), "Pre-buffer seconds must be between 0 and 3600");
         assert_eq!(said(json!({ "prebufferSeconds": -1 })), "Pre-buffer seconds must be between 0 and 3600");
-        assert_eq!(said(json!({ "recordingFramerate": "x" })), "Recording frame rate must be a number");
+        assert_eq!(said(json!({ "coverageDepth": "x" })), "Coverage depth must be a number");
+        // What no page offers is not taken (9).
+        for key in ["recordingFramerate", "recordKeyframesOnly", "prebufferInMemory"] { assert!(item_changes(&CAMERA, &json!({ key: 1 })).is_err() && item_changes(&MICROPHONE, &json!({ key: true })).is_err(), "{key}"); }
         assert_eq!(said(json!({ "manualRecordingTimeoutMinutes": 0 })), "Manual recording timeout minutes must be between 1 and 1440");
         assert_eq!((label("coverageFieldOfView"), label("recordKeyframesOnly"), label("name")), ("Coverage field of view".into(), "Record keyframes only".into(), "Name".into()));
         // A name of 256 characters is taken, a longer one refused: Milestone would cut it off.
@@ -7038,10 +7041,10 @@ mod tests {
             for (key, value) in [("name", json!("Gate")), ("shortName", json!("G")), ("description", json!("at the gate")), ("enabled", json!(false))] {
                 assert!(takes(kind, key, value), "{word}: {key}");
             }
-            for (key, value) in [("recordingEnabled", json!(true)), ("prebufferEnabled", json!(true)), ("prebufferInMemory", json!(true)), ("prebufferSeconds", json!(3)), ("manualRecordingTimeoutEnabled", json!(true)), ("manualRecordingTimeoutMinutes", json!(5))] {
+            for (key, value) in [("recordingEnabled", json!(true)), ("prebufferEnabled", json!(true)), ("prebufferSeconds", json!(3)), ("manualRecordingTimeoutEnabled", json!(true)), ("manualRecordingTimeoutMinutes", json!(5))] {
                 assert_eq!(takes(kind, key, value), records, "{word}: {key}");
             }
-            for (key, value) in [("recordingFramerate", json!(5)), ("failoverSetting", json!("Disabled")), ("edgeStorageEnabled", json!(true)), ("recordingStorage", json!("x")), ("channel", json!(1)), ("icon", json!(1)), ("id", json!("x")), ("relations", json!({}))] {
+            for (key, value) in [("recordingFramerate", json!(5)), ("prebufferInMemory", json!(true)), ("failoverSetting", json!("Disabled")), ("edgeStorageEnabled", json!(true)), ("recordingStorage", json!("x")), ("channel", json!(1)), ("icon", json!(1)), ("id", json!("x")), ("relations", json!({}))] {
                 assert!(!takes(kind, key, value), "{word}: {key}");
             }
             let part = |part: &str| part_changes(kind, part, &json!({ "shortcut": 4 }), None).is_ok();

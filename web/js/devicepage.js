@@ -8,7 +8,7 @@ import { enabledWord } from './ui.js';
 import { go } from './nav.js';
 import { keeps, cameraById } from './status.js';
 import { walked, chosen, rowsOf, section, cards, grouped, groupCards, fact, jump, yes, plain, LEFT, DURING } from './sheet.js';
-import { pane, split, eventEntries, eventsTab, pageOpened, EVENT_LIST, CAMERA_FIELDS, CLIENT_FIELDS } from './device.js';
+import { pane, split, eventEntries, eventsTab, pageOpened, recordCard, EVENT_LIST, CAMERA_FIELDS, CLIENT_FIELDS } from './device.js';
 import { recordedMetadata } from './metadata.js';
 import { DEVICE_KINDS, deviceInGroups, outputActions, loadGroups, whenGroupsChange } from './devadmin.js';
 
@@ -16,7 +16,7 @@ const hasAny = (entries, tab) => entries.some((e) => e.tab === tab);
 const DEVICE_TABS = [['info', 'Info'], ['settings', 'Settings', (cfg) => hasAny(deviceEntries(cfg), 'Settings')], ['record', 'Record', (cfg) => cfg.device?.recordingEnabled !== undefined],
   ['events', 'Events', (cfg) => !!cfg.hardwareDeviceEvents?.[0]?.[EVENT_LIST]?.length], ['client', 'Client', (cfg) => !!cfg.clientSettings?.[0]]];
 // The fields a camera has too, as far as Milestone has them for the kind.
-const DEVICE_FIELDS = CAMERA_FIELDS.filter(([, group, key]) => group !== 'Recording frame rate' && key !== 'recordOnRelatedDevices');
+const DEVICE_FIELDS = CAMERA_FIELDS.filter(([, , key]) => key !== 'recordOnRelatedDevices');
 /** `x` is left out where only the tabs are asked about: the events in use are among the entries only with it. */
 const deviceEntries = (cfg, x = null) => {
   const d = cfg.definitions || {};
@@ -42,7 +42,7 @@ export function devicePage(main, { chrome, param }) {
     if (tab === 'settings') return groupCards(grouped(entries.filter((e) => e.tab === 'Settings')), x);
     if (tab === 'events') return eventsTab('hardwareDeviceEvents', cfg.hardwareDeviceEvents, cfg.definitions?.hardwareDeviceEvents, x);
     if (tab === 'record') {
-      return cards(section('Pre-buffer', rowsOf(entries, 'Record', 'Pre-buffer', x)), section('Recording', rowsOf(entries, 'Record', 'Recording', x)),
+      return cards(recordCard(entries, x),
         section('Storage', fact('Storage', st?.name), fact('Path', st?.diskPath), fact('Keeps', st?.retainMinutes ? keeps(st.retainMinutes) : ''), fact('Largest size', st?.maxSize ? bytes(st.maxSize * 1048576) : ''),
           fact('Edge storage', yes(dev.edgeStorageEnabled)), fact('Failover', DURING.find(([v]) => v === dev.failoverSetting)?.[1] || plain(dev.failoverSetting))));
     }
