@@ -23,7 +23,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Changed
 
 - **Statistics on one page**: The statistics are one page where you choose the data, among them the used space and recording span of each camera, and the time is chosen by zooming.
-- **Record tab**: The recording settings of a device are one card of plain sentences; the recording frame rate, key frames only and the place of the pre-buffer are no longer offered.
+- **Record tab**: The recording settings of a device are one card of plain sentences with the storage as its last line; the recording frame rate, key frames only and the place of the pre-buffer are no longer offered.
 - **Tree of the Viewing mode**: The views come first, then the cameras, then the visuals.
 - **Cells without a picture**: An offline camera is shown in the shape of a picture, and only with the buttons that still do something.
 - **Add events**: The events a camera offers are grouped by topic and named in the camera's own words.

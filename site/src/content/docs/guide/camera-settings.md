@@ -50,7 +50,7 @@ Client or on the camera.
 
 ## Record
 
-![The Record tab of a camera: the card Recording as sentences, each with its switch, and the storage below](../../../assets/screens/record-tab.png)
+![The Record tab of a camera: the card Recording as sentences, each with its switch, and the storage as its last line](../../../assets/screens/record-tab.png)
 
 One card **Recording**, with the switch for recording in its head and a sentence for each setting; the switch at
 the end of a sentence turns it on or off, and while it is off its number is dimmed:
@@ -62,7 +62,8 @@ the end of a sentence turns it on or off, and while it is off its number is dimm
 The recording frame rate, key frames only and whether the pre-buffer is kept in memory or on disk are not offered
 here; OpenXClient leaves them as they are set in the Management Client.
 
-- **Storage**: the storage this camera records to.
+- **Storage**, the last line of the card: the storage this camera records to, with how long it keeps recordings and
+  how large it gets before the choice. Point at these words for its path and what the camera uses there.
 
 To read: the path, how much this camera uses, how long the storage keeps, its largest size, edge storage and
 failover.

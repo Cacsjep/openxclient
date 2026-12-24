@@ -1,14 +1,14 @@
 // The page of one microphone, speaker, metadata device, input or output: the property sheet of a
 // camera (device.js) without a picture, with the tabs Milestone has something for. A metadata device has what it
 // recorded in the place of the picture (metadata.js).
-import { h, fill, bytes, arrow, byNameOf } from './util.js';
+import { h, fill, arrow, byNameOf } from './util.js';
 import { get } from './api.js';
 import { can, sameId } from './state.js';
 import { enabledWord } from './ui.js';
 import { go } from './nav.js';
-import { keeps, cameraById } from './status.js';
-import { walked, chosen, rowsOf, section, cards, grouped, groupCards, fact, jump, yes, plain, LEFT, DURING } from './sheet.js';
-import { pane, split, eventEntries, eventsTab, pageOpened, recordCard, EVENT_LIST, CAMERA_FIELDS, CLIENT_FIELDS } from './device.js';
+import { cameraById } from './status.js';
+import { walked, chosen, rowsOf, section, cards, grouped, groupCards, fact, jump, yes, LEFT } from './sheet.js';
+import { pane, split, eventEntries, eventsTab, pageOpened, recordCard, storageLine, EVENT_LIST, CAMERA_FIELDS, CLIENT_FIELDS } from './device.js';
 import { recordedMetadata } from './metadata.js';
 import { DEVICE_KINDS, deviceInGroups, outputActions, loadGroups, whenGroupsChange } from './devadmin.js';
 
@@ -42,9 +42,7 @@ export function devicePage(main, { chrome, param }) {
     if (tab === 'settings') return groupCards(grouped(entries.filter((e) => e.tab === 'Settings')), x);
     if (tab === 'events') return eventsTab('hardwareDeviceEvents', cfg.hardwareDeviceEvents, cfg.definitions?.hardwareDeviceEvents, x);
     if (tab === 'record') {
-      return cards(recordCard(entries, x),
-        section('Storage', fact('Storage', st?.name), fact('Path', st?.diskPath), fact('Keeps', st?.retainMinutes ? keeps(st.retainMinutes) : ''), fact('Largest size', st?.maxSize ? bytes(st.maxSize * 1048576) : ''),
-          fact('Edge storage', yes(dev.edgeStorageEnabled)), fact('Failover', DURING.find(([v]) => v === dev.failoverSetting)?.[1] || plain(dev.failoverSetting))));
+      return cards(recordCard(entries, x, st?.name ? storageLine(st, 0, h('span', { class: 'cam-value' }, st.name)) : null));
     }
     if (tab === 'client') {
       const cameras = [...(cfg.cameras || [])].sort(byNameOf).map((c) => {

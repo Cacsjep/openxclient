@@ -9,7 +9,7 @@ import { can as allowed, sameId } from './state.js';
 import { formDialog, confirmDialog, divider, enabledWord, keepFocus } from './ui.js';
 import { pickDialog, topicOf } from './picker.js';
 import { go, view as openViewing } from './nav.js';
-import { HIDDEN, LEFT, DURING, label, yes, day, plain, fact, jump, control, chosen, walked, rowsOf, sentence, found, section, cards, grouped, groupCards, groupTables } from './sheet.js';
+import { HIDDEN, LEFT, label, yes, day, plain, fact, jump, control, chosen, walked, rowsOf, sentence, found, section, cards, grouped, groupCards, groupTables } from './sheet.js';
 import { streamTable, streamEntries, streamChanges } from './streams.js';
 import { liveView, liveTiles, stateWord, figures } from './live.js';
 import { EVERY, poll, tell, keeps, lastStatus, rereadTree, hardwareById, starting, startingHardware, notStarting } from './status.js';
@@ -306,12 +306,21 @@ export const CAMERA_FIELDS = [
  * The card "Recording" of the Record tab, of one device and of several: its switch in the head, the rest as sentences (4.5.1).
  * The recording frame rate, key frames only and where the pre-buffer is kept are not offered (9).
  */
-export function recordCard(entries, x) {
+export function recordCard(entries, x, ...more) {
   const e = (k) => entries.find((o) => o.tab === 'Record' && o.k === k);
   return section('Recording', rowsOf(entries.filter((o) => o.k === 'recordingEnabled'), 'Record', 'Recording', x),
     sentence(['Keep the', e('prebufferSeconds'), 'seconds before'], e('prebufferEnabled'), x),
     sentence(['Stop a manual recording after', e('manualRecordingTimeoutMinutes'), 'minutes'], e('manualRecordingTimeoutEnabled'), x),
-    sentence(['Record on related devices too'], e('recordOnRelatedDevices'), x));
+    sentence(['Record on related devices too'], e('recordOnRelatedDevices'), x), more);
+}
+/**
+ * The storage of a device as the last line of that card (owner's choice of a draft, 2026-12-24): the word, how long the storage
+ * keeps and how large it gets, then `el`, its name or the choice. Its path and what the device uses there are the tip.
+ */
+export function storageLine(st, used, el) {
+  const words = [st?.retainMinutes ? keeps(st.retainMinutes) : '', st?.maxSize ? `up to ${bytes(st.maxSize * 1048576)}` : ''].filter(Boolean).join(' · ');
+  const tip = [st?.diskPath, used ? `${bytes(used)} used by this device` : ''].filter(Boolean).join(' · ');
+  return h('div', { class: 'row sto-line' }, h('span', { class: 'sec cam-key' }, 'Storage'), words ? h('span', { class: 'sto-info', 'data-tip': tip || null }, words) : h('span', { class: 'grow' }), el);
 }
 const named = (...pairs) => ({ options: pairs.map(([value, displayName]) => ({ value, displayName })) });
 // Motion detection as Management Client's Motion tab has it. Milestone's Fast, Optimized and Normal
@@ -437,18 +446,19 @@ function relatedDevices(cs, cfg, x, def) {
  * The storage the camera records to, among the ones of its recording server. What was recorded so far stays in the old
  * one: Milestone's switch to move it does nothing (measured), so none is shown.
  */
-function storagePicker(cfg, x) {
+function storagePicker(cfg, x, used) {
   const edit = x.edit('storage');
   const PATH = [0, 'to'];
   const now = cfg.storage?.id || '';
   const list = [...(cfg.storages || [])].sort(byNameOf);
-  if (!edit.can || !now || !list.some((s) => sameId(s.id, now))) return fact('Storage', cfg.storage?.name || '');
+  if (!cfg.storage?.name) return null;
+  if (!edit.can || !now || !list.some((s) => sameId(s.id, now))) return storageLine(cfg.storage, used, h('span', { class: 'cam-value' }, cfg.storage.name));
   const to = edit.get(PATH);
   const set = (storage) => { edit.set(PATH, sameId(storage, now) ? undefined : { storage }, undefined); x.redraw(); };
   const pick = h('ak-select', { value: to?.storage || list.find((s) => sameId(s.id, now)).id, 'aria-label': 'Storage', class: 'cam-in' }, list.map((s) => h('option', { value: s.id }, s.name || s.id)));
   pick.addEventListener('change', (e) => { if (e.target === pick) set(String(e.detail ?? pick.value)); });
-  const line = (text, el) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, text), h('span', { class: 'grow cam-ctl' }, el));
-  return [line('Storage', pick), to ? h('p', { class: 'hint' }, `What was recorded so far stays in “${cfg.storage?.name || 'the old storage'}”, as long as that keeps it.`) : null];
+  // Of a storage chosen but not saved the page knows what the list says of it.
+  return [to ? storageLine(list.find((s) => sameId(s.id, to.storage)), 0, h('span', { class: 'cam-ctl' }, pick)) : storageLine(cfg.storage, used, h('span', { class: 'cam-ctl' }, pick)), to ? h('p', { class: 'hint' }, `What was recorded so far stays in “${cfg.storage?.name || 'the old storage'}”, as long as that keeps it.`) : null];
 }
 
 export function cameraPage(main, { chrome, param }) {
@@ -476,7 +486,6 @@ export function cameraPage(main, { chrome, param }) {
   function draw(tab, cfg, x) {
     const c = cfg.camera || {};
     const hw = cfg.hardware || null;
-    const st = cfg.storage || null;
     const d = cfg.definitions || {};
     const entries = cameraEntries(cfg, x);
     const recorderId = hw?.relations?.parent?.type === 'recordingServers' ? hw.relations.parent.id : row?.recorderId || '';
@@ -490,10 +499,7 @@ export function cameraPage(main, { chrome, param }) {
         section('Identity', fact('Id', c.id || id, 'mono')));
     }
     if (tab === 'record') {
-      return cards(recordCard(entries, x),
-        section('Storage', storagePicker(cfg, x), fact('Path', st ? st.diskPath : ''), fact('Used by this camera', row?.usedBytes ? bytes(row.usedBytes) : ''),
-          fact('Keeps', st && st.retainMinutes ? keeps(st.retainMinutes) : ''), fact('Largest size', st && st.maxSize ? bytes(st.maxSize * 1048576) : ''),
-          fact('Edge storage', yes(c.edgeStorageEnabled)), fact('Failover', DURING.find(([v]) => v === c.failoverSetting)?.[1] || plain(c.failoverSetting))));
+      return cards(recordCard(entries, x, storagePicker(cfg, x, row?.usedBytes)));
     }
     if (tab === 'events') return eventsTab('hardwareDeviceEvents', cfg.hardwareDeviceEvents, d.hardwareDeviceEvents, x);
     if (tab === 'client') {
