@@ -10804,9 +10804,9 @@ mod tests {
         assert!(items.iter().all(|x| x.get("relations").is_none()), "{list}");
         assert!(!list.to_string().contains("pw-of-a-rule-list-7Qx") && !list.to_string().contains(".Password"), "{list}");
         // What the rules name, and their events; an event `eventTypes` does not list is "Unknown event", an `unknown` source "Unknown source",
-        // unless another rule names the same id as something else.
+        // unless the id is one of Milestone's own ("All cameras"), whichever type a rule names it with.
         assert_eq!((&list["names"][CAM], &list["names"][GROUP], &list["names"][PROFILE], &list["names"][NOWHERE]), (&json!("Gate camera"), &json!("Gates"), &json!("Office hours"), &json!("Unknown source")), "{list}");
-        assert!(list["names"].get(ALL_CAMERAS).is_none(), "{list}");
+        assert_eq!(list["names"][ALL_CAMERAS], json!("All cameras"), "{list}");
         assert_eq!(list["events"], json!({ (LOST): "Unknown event", (KNOWN): "Motion Started" }));
         // One reading of each kind for all rules, one of the event types, none per rule.
         let counts = asked.lock().unwrap().clone();

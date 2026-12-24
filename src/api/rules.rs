@@ -176,6 +176,12 @@ fn list_of(kind: &str) -> Option<&'static str> {
 const BUILT_IN: &[&str] = &["00000000-0000-0000-0000-000000000000", "11111111-1111-1111-1111-111111111111", "e8bd6cee-1119-4296-ba91-e3803e2c591e",
     "0e1b0ad3-f67c-4d5f-b792-4bd6c3cf52f8", "76d123cb-1e0e-4a2a-bdd5-e4b4b2894614", "d92e5c68-f712-49d7-a99d-f88256645d5a", "875b442c-9e07-4359-8a70-4b64f21e356e"];
 
+/// The name of one of Milestone's own "All …" groups in `BUILT_IN`, in the page's words (`ALL_GROUPS` of `web\js\fields.js`).
+/// The ids before them mean something else in each place, which the page says.
+fn all_group_name(id: &str) -> Option<&'static str> {
+    BUILT_IN.iter().skip(3).zip(["All cameras", "All microphones", "All speakers", "All metadata"]).find(|(group, _)| **group == id).map(|(_, name)| name)
+}
+
 /// One thing of a kind, as a sentence says it: "camera", "camera group".
 fn one_of(kind: &str) -> &'static str {
     match kind {
@@ -274,6 +280,10 @@ pub(crate) async fn names_why_and_lists(me: &Me, links: &[Value]) -> (Map<String
     let mut why = Map::new();
     for l in links {
         let (Some(kind), Some(id)) = (l["type"].as_str(), l["id"].as_str().map(str::to_lowercase)) else { continue };
+        if let Some(name) = all_group_name(&id) {
+            names.insert(id, json!(name));
+            continue;
+        }
         if names.contains_key(&id) || BUILT_IN.contains(&id.as_str()) || why.contains_key(&id) {
             continue;
         }
@@ -1545,9 +1555,9 @@ async fn exists_here(me: &Me, lists: &HashMap<String, Map<String, Value>>, kind:
         return Some(name.to_string());
     }
     // Milestone's own "All …" groups (`BUILT_IN`, in the order of the page's `ALL_GROUPS`), each of its kind of group only.
-    let all = match kind { "cameraGroups" => Some((3, "All cameras")), "microphoneGroups" => Some((4, "All microphones")), "speakerGroups" => Some((5, "All speakers")), "metadataGroups" => Some((6, "All metadata")), _ => None };
-    if let Some((_, words)) = all.filter(|(at, _)| BUILT_IN[*at] == new) {
-        return Some(words.into());
+    let all = match kind { "cameraGroups" => Some(3), "microphoneGroups" => Some(4), "speakerGroups" => Some(5), "metadataGroups" => Some(6), _ => None };
+    if all.is_some_and(|at| BUILT_IN[at] == new) {
+        return all_group_name(new).map(String::from);
     }
     if kind == "patrollingProfiles" || kind == "monitors" {
         return me.client.item(kind, new).await.ok().and_then(|x| x["name"].as_str().or(x["displayName"].as_str()).map(String::from));
