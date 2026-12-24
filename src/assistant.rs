@@ -82,7 +82,7 @@ pub struct Tool {
     /// For the person, the grey line of a step: past tense, no full stop.
     pub says: &'static str,
     pub class: Class,
-    /// "GET" for a read, "PUT" for a write; "" for a page tool.
+    /// "GET" for a read, "PUT" for a write and "POST" for one that makes a new thing; "" for a page tool.
     pub method: &'static str,
     /// The template of `routes()`; "" for a page tool.
     pub path: &'static str,

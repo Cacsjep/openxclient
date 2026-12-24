@@ -1037,6 +1037,8 @@
   .sb-change { padding: 4px 0; border-top: 1px solid var(--sep); color: var(--sec); font-size: 12px; }
   .sb-change-name { color: var(--text); font-size: 13px; }
   .sb-change i { margin-right: 6px; font-style: normal; }
+  .sb-ask { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  .sb-ask input { flex: 0 1 220px; min-width: 0; padding: 4px 8px; border: 1px solid var(--sep); border-radius: 6px; background: transparent; color: var(--text); font: inherit; }
   .sb-card .is-ok { color: var(--green); } .sb-card .is-no { color: var(--orange); }
   .sb-card summary { padding: 6px 0; color: var(--sec); font-size: 12px; cursor: pointer; }
   .sb-card-say { margin-top: 6px; }
@@ -1749,7 +1751,7 @@
   :is(.st-seg, .st-days, .st-chips) button:focus-visible, .st-over:focus-visible, .st-draw:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .st-lanes { position: relative; margin-top: 14px; }
   .st-lane { display: grid; grid-template-columns: 210px minmax(0, 1fr); border-top: 1px solid var(--sep); }
-  .st-side { min-width: 0; padding: 9px 10px 4px 0; overflow-wrap: anywhere; } .st-side b { display: block; font-size: 13px; font-weight: 600; } .st-side small { color: var(--sec); font-size: 12px; } .st-val { margin-top: 3px; font-size: 12px; font-variant-numeric: tabular-nums; } .st-val.st-wrong, .st-slot.st-wrong { color: var(--c); }
+  .st-side { min-width: 0; padding: 9px 10px 4px 0; overflow-wrap: anywhere; } .st-side b { display: block; font-size: 13px; font-weight: 600; } .st-side small { color: var(--sec); font-size: 12px; } .st-val { margin-top: 3px; font-size: 12px; font-variant-numeric: tabular-nums; } .st-val.st-wrong, .st-val .st-wrong { color: var(--c); }
   .st-draw { min-width: 0; min-height: 78px; border-radius: 6px; outline: 0; cursor: crosshair; touch-action: pan-y; user-select: none; }
   .st-why { margin: 0; padding: 28px 8px 0; font-size: 12px; } .st-none { position: relative; height: 220px; border-top: 1px solid var(--sep); }
   .st-badge { position: absolute; top: -9px; z-index: 2; padding: 1px 6px; transform: translateX(-50%); border-radius: 5px; background: var(--accent); color: var(--on-fg, #000); font-size: 11px; font-weight: 700; white-space: nowrap; pointer-events: none; } .st-badge[hidden] { display: none; }
@@ -1760,9 +1762,14 @@
   .st-k0 { --k: var(--st-1); } .st-k1 { --k: var(--st-2); } .st-k2 { --k: var(--st-3); } .st-k3 { --k: var(--st-4); } .st-k4 { --k: var(--accent); } .st-k5 { --k: var(--green); }
   .st-line.st-k { stroke: var(--k); } .st-line.st-thin { stroke-width: 1; } .st-line.st-many { stroke-width: 1; opacity: 0.3; } .st-line.st-hi { stroke-width: 2.8; }
   .st-track { fill: var(--sep); opacity: 0.35; } .st-hirow { fill: color-mix(in srgb, var(--accent) 25%, transparent); stroke: var(--accent); stroke-width: 1; }
-  .st-slot { height: 16px; overflow: hidden; line-height: 16px; white-space: nowrap; text-overflow: ellipsis; }
-  .st-legend { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 8px; margin-top: 4px; font-size: 11px; line-height: 15px; } .st-legend:empty { display: none; }
-  .st-legend span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .st-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: var(--k); }
+  /* What the keys read out of a row of several things: not seen. */
+  .st-read { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* The tip at the pointer (in the body): the values of the row at the crosshair, each line with its colour. */
+  .st-tip { position: fixed; z-index: 50; left: 0; top: 0; box-sizing: border-box; min-width: 180px; max-width: min(440px, calc(100vw - 16px)); padding: 8px 11px; border-radius: 10px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-size: 12px; line-height: 17px; font-variant-numeric: tabular-nums; pointer-events: none; } .st-tip[hidden] { display: none; }
+  .st-tip-head { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 3px; white-space: nowrap; } .st-tip-head span, .st-tip-more, .st-tip-row small, .st-tip-row.quiet .st-tip-says { color: var(--sec); }
+  .st-tip-row { display: flex; align-items: center; gap: 6px; } .st-tip-row i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--k, var(--c)); } .st-tip-row.quiet i { background: var(--sec); opacity: 0.5; }
+  .st-tip-name { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .st-tip-says { flex: none; margin-left: auto; padding-left: 10px; white-space: nowrap; } .st-tip-row small { flex: none; font-size: 11px; }
+  .st-tip-row.on { font-weight: 700; } .st-tip-row.st-wrong .st-tip-says, .st-tip-sum { font-weight: 600; } .st-tip-row.st-wrong .st-tip-says { color: var(--c); } .st-tip-more { overflow-wrap: anywhere; }
   /* The colour of a source, for its chip, its row and the strip; red is what is wrong, as everywhere. */
   .st-c1 { --c: var(--st-1); } .st-c2 { --c: var(--st-2); } .st-c3 { --c: var(--st-3); } .st-c4 { --c: var(--st-4); } .st-bad { --c: var(--red); }
   @container (max-width: 700px) { .st-lane { grid-template-columns: minmax(0, 1fr); } .st-days small { display: none; } }

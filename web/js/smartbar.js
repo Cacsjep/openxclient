@@ -598,6 +598,8 @@ export function openSmartBar() {
     }
     // The buttons of a card are their own: Enter and Space press the one that has the focus, never from the field.
     if (e.target.closest?.('.sb-card') && !e.altKey) {
+      // What a card asks the person to type (a password) is typed there: the keys stay in that field, but for Escape.
+      if (e.target.closest('.sb-ask') && e.key !== 'Escape') { e.stopPropagation(); return; }
       if (e.key === 'Escape') { e.preventDefault(); input.focus(); } else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey) input.focus();
       e.stopPropagation();
       return;

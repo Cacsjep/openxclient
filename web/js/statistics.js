@@ -6,7 +6,8 @@
 //
 // A source is one measure (`MEASURES`) of all of a kind together (`of` null) or of the things of a list of ids, one
 // chip and one row either way: several things are several lines, or strips, in that row. The rows are drawn here as SVG
-// elements (never as markup text) on one time axis with one crosshair; the colours are those of `app.css`.
+// elements (never as markup text) on one time axis with one crosshair; the colours are those of `app.css`. Beside a row
+// stands what fits there (its name, of what, one short value); the values of its lines are in the tip at the pointer.
 import { h, fill, icon, when, keep, kept, debounce, bitrate, bytes, plural, toast, byNameOf } from './util.js';
 import { get, put, del } from './api.js';
 import { confirmDialog, shareBar, run, keepFocus, menuAt, emptyMark } from './ui.js';
@@ -29,8 +30,10 @@ const STRIP_AGAIN = 300_000;
 const IDS = 300;
 /** Rows at most. */
 const SOURCES = 24;
-/** Up to this many lines have a colour each and their names beside the row. */
+/** Up to this many lines have a colour each. */
 const FEW = 6;
+/** Lines the tip names at most; of more it says how many it leaves out. */
+const TIP_ROWS = 12;
 /** The height strips of on and off take at most. */
 const STRIPS = 160;
 const KEPT = 'oxc.stats.sources';
@@ -337,7 +340,7 @@ function stripsSvg(source, got, from, to, W, since) {
 function laneSvg(source, got, from, to, W, since) {
   const m = MEASURES[source.what];
   if (got.lines && m.how === 'state') return stripsSvg(source, got, from, to, W, since);
-  // A row of several lines or of streams is higher: their names stand beside it.
+  // A row of several lines or of streams is higher: they are told apart by how they run.
   const high = got.lines ? 146 : got.streams ? 110 : 78;
   const base = high - UNDER;
   const x = (v) => ((v - from) / (to - from)) * W;
@@ -423,8 +426,9 @@ export function statisticsPage(main, { chrome }) {
   let sources = savedSources();
   let data = new Map(); // the answer for each source, by `keyOf`, of the last reading
   const names = new Map(); // `kind:id` -> the name of one thing, as readings and choosers said it
-  let lanes = []; // the rows shown: { source, el, small, value, slots, legend, draw, got, view, step (a line named by the keys) }
-  let pointed = null; // the row under the pointer and how far down in its drawing: { lane, y }
+  let lanes = []; // the rows shown: { source, el, small, value, count, note, read, draw, got, view, step (a line named by the keys) }
+  let pointed = null; // the row under the pointer, how far down in its drawing, and where in the window: { lane, y, cx, cy }
+  let keyed = null; // the row the keys move the crosshair in
   let cross = null; // the time under the crosshair
   let timer = null;
   let stripTimer = null;
@@ -446,6 +450,9 @@ export function statisticsPage(main, { chrome }) {
   const rows = h('div', { class: 'st-lanes' });
   const none = h('div', { class: 'st-none' }); // the mark of an empty page
   const badge = h('span', { class: 'st-badge', hidden: true });
+  // The values at the crosshair, at the pointer. In the body: nothing of the page cuts it off, and it is placed by the
+  // window. It takes no pointer and no focus; what the keys read out is in the row (`read`).
+  const tip = h('div', { class: 'st-tip', hidden: true, 'aria-hidden': 'true' });
 
   // ----- the window of time
 
@@ -779,31 +786,27 @@ export function statisticsPage(main, { chrome }) {
   function build() {
     cross = null;
     pointed = null;
+    keyed = null;
     badge.hidden = true;
+    tip.hidden = true;
     lanes = sources.map((source) => {
       const many = several(source.of);
       const small = h('small', {}, ofWhat(source));
-      // Of several things three lines that are always there, so that the row keeps its height under the pointer.
-      const slots = many ? [0, 1, 2].map(() => h('div', { class: 'st-slot' })) : null;
-      const value = h('div', { class: 'st-val' }, slots);
-      const legend = h('div', { class: 'st-legend' });
+      // Of several things the side has no room for names and values (owner, 2026-12-24): they are in the tip. On and
+      // off keeps how many are off and what the row leaves out; `read` is not seen, the keys read it out.
+      const state = many && MEASURES[source.what].how === 'state';
+      const count = state ? h('div', {}) : null;
+      const note = state ? h('div', { class: 'sec' }) : null;
+      const read = many ? h('span', { class: 'st-read' }) : null;
+      const value = h('div', { class: 'st-val' }, count, read, note);
       const draw = h('div', { class: 'st-draw', tabindex: '0', role: 'img' });
-      const el = h('div', { class: `st-lane st-${MEASURES[source.what].tone}` }, h('div', { class: 'st-side' }, h('b', {}, nameOf(source)), small, value, legend), draw);
-      return { source, el, small, value, slots, legend, draw, got: null, view: null, step: null };
+      const el = h('div', { class: `st-lane st-${MEASURES[source.what].tone}` }, h('div', { class: 'st-side' }, h('b', {}, nameOf(source)), small, value), draw);
+      return { source, el, small, value, count, note, read, draw, got: null, view: null, step: null };
     });
     fill(none, lanes.length ? null : emptyMark('Nothing is added. Press Add data to choose what to see.'));
     fill(rows, lanes.length ? [badge, lanes.map((l) => l.el)] : none);
     paintChips();
     drawLanes();
-  }
-
-  /** The names of the lines of a row: of a few things, or of the streams of one camera. */
-  function paintLegend(lane) {
-    const { got } = lane;
-    let list = [];
-    if (got?.streams) list = [{ name: nameOf(lane.source) }, ...got.streams];
-    else if (got?.lines && MEASURES[lane.source.what].how !== 'state' && got.lines.length <= FEW) list = got.lines;
-    fill(lane.legend, list.map((x, n) => h('span', { class: `st-k${n}`, 'data-tip': x.name }, h('i', {}), x.name)));
   }
 
   function drawLanes() {
@@ -823,16 +826,9 @@ export function statisticsPage(main, { chrome }) {
         lane.view = view;
         fill(lane.draw, g);
       }
-      paintLegend(lane);
     }
     hover(cross);
   }
-
-  /** The text of a line of a row's side; cut with an ellipsis, so the tip has all of it. */
-  const say = (el, text, tip = text) => {
-    el.textContent = text;
-    if (tip) el.dataset.tip = tip; else delete el.dataset.tip;
-  };
 
   /** The line or strip of a row of several that is named: under the pointer, else the one the keys are on. */
   function namedOf(lane, values) {
@@ -852,48 +848,98 @@ export function statisticsPage(main, { chrome }) {
     });
   }
 
-  /** The side and the highlight of a row of several things; `i` is the point at the crosshair, else the latest. */
+  /** The first `TIP_ROWS` of the rows of a tip, and how many are left out. */
+  const capped = (rows) => ({ rows: rows.slice(0, TIP_ROWS), more: Math.max(0, rows.length - TIP_ROWS) });
+
+  /**
+   * The side and the highlight of a row of several things; `i` is the point at the crosshair, else the latest. Gives
+   * what the tip says of it: `sum`, `rows` (`{ k, name, says, on, wrong, tag }`), `more` left out and `notes`.
+   */
   function hoverMany(lane, i) {
     const m = MEASURES[lane.source.what];
     const { got, view } = lane;
-    const [first, second, third] = lane.slots;
     const time = cross ?? got?.t[i] ?? null;
     const values = got ? valuesAt(lane, time) : [];
     const one = namedOf(lane, values);
     const found = one ? values.find(([l]) => l === one) : null;
     const named = one ? (found ? `${one.name}: ${m.words(found[1], true)}` : one.name) : '';
-    lane.value.classList.remove('st-wrong');
     if (m.how === 'state') {
       const count = i < 0 ? null : got.values[i];
       const unsure = count === null ? 0 : got.lines.filter((l) => !written(l.values[i])).length;
-      const off = values.filter(([, v]) => v).map(([l]) => l.name);
-      say(first, !got ? '' : count === null ? 'nothing written' : `${m.words(count, false)}${unsure ? `, ${unsure} not known` : ''}`, off.length > 12 ? `${off.slice(0, 12).join(', ')}, and ${off.length - 12} more` : off.join(', '));
-      first.classList.toggle('st-wrong', !!count);
-      say(second, named);
+      const sum = !got ? '' : count === null ? 'nothing written' : `${m.words(count, false)}${unsure ? `, ${unsure} not known` : ''}`;
+      lane.count.textContent = sum;
+      lane.count.classList.toggle('st-wrong', !!count);
+      lane.read.textContent = named;
       const left = view && view.shown.length < got.lines.length;
-      const cut = got?.lines.some((l) => l.cut);
-      say(third, [left ? `${view.shown.length} of ${got.lines.length} shown` : '', cut ? 'older outages left out' : ''].filter(Boolean).join(' · '),
-        left ? 'Those with the most time off are shown.' : '');
-      if (!view) return;
+      const notes = [left ? `${view.shown.length} of ${got.lines.length} shown` : '', got?.lines.some((l) => l.cut) ? 'older outages left out' : ''].filter(Boolean);
+      lane.note.textContent = notes.join(' · ');
+      if (!view) return null;
       const at = view.shown.indexOf(one);
       view.hi.setAttribute('y', 4 + Math.max(0, at) * view.row);
       view.hi.setAttribute('visibility', at < 0 ? 'hidden' : 'visible');
-      return;
+      // The strip under the pointer first, then the others that are off.
+      const row = (l, v) => ({ name: l.name, says: written(v) ? m.words(v, true) : 'not known', on: l === one, wrong: !!v, quiet: !v });
+      const rows = [...(one ? [row(one, found?.[1])] : []), ...values.filter(([l, v]) => v && l !== one).map(([l, v]) => row(l, v))];
+      if (left) notes[0] += ': those with the most time off';
+      return { sum, ...capped(rows), notes };
     }
     const sorted = [...values].sort((x, y) => y[1] - x[1]);
     const ends = (word, x) => (x ? `${word} ${m.words(x[1], true)} ${x[0].name}` : '');
-    say(first, named);
-    say(second, sorted.length ? ends('highest', sorted[0]) : got ? 'nothing written' : '');
-    say(third, ends('lowest', sorted.at(-1)));
+    lane.read.textContent = [named, sorted.length ? ends('highest', sorted[0]) : got ? 'nothing written' : '', ends('lowest', sorted.at(-1))].filter(Boolean).join(', ');
     const path = one && view?.paths.get(one.id);
     view?.hi.setAttribute('class', path ? `${path.cls} st-hi` : '');
     view?.hi.setAttribute('d', path ? path.d : '');
+    if (!view) return null;
+    // By value, the highest first. Of more than the tip names: the highest ones, the named one, and the lowest.
+    const few = got.lines.length <= FEW;
+    const [top, low] = [sorted[0], sorted.length > 1 ? sorted.at(-1) : null];
+    const row = (x) => ({ k: few ? `st-k${got.lines.indexOf(x[0])}` : '', name: x[0].name, says: m.words(x[1], true), on: x[0] === one, tag: !low ? '' : x === top ? 'highest' : x === low ? 'lowest' : '' });
+    let list = sorted;
+    if (sorted.length > TIP_ROWS) {
+      const head = sorted.slice(0, TIP_ROWS - 2);
+      list = [...head, found && !head.includes(found) && found !== low ? found : sorted[TIP_ROWS - 2], low];
+    }
+    const missing = got.lines.length - values.length;
+    return { rows: list.map(row), more: sorted.length - list.length, notes: [!sorted.length ? 'nothing written' : missing ? `${missing} without a value` : ''].filter(Boolean) };
+  }
+
+  /**
+   * The tip of the row under the pointer, or of the one the keys are in: the time, the row, and `said` (`sum`, `rows`,
+   * `more`, `notes`). Every name is a text child. It stays inside the window: left of the pointer and above it where
+   * the other side has no room.
+   */
+  function paintTip(lane, said) {
+    const some = said && (said.sum || said.rows.length || said.notes.length);
+    tip.hidden = !some || cross === null;
+    if (tip.hidden) return;
+    const [a, b] = range();
+    const line = ({ k, name, says, on, wrong, quiet, tag }) => h('div', { class: ['st-tip-row', k, on ? 'on' : '', wrong ? 'st-wrong' : '', quiet ? 'quiet' : ''].filter(Boolean).join(' ') },
+      h('i', {}), h('span', { class: 'st-tip-name' }, name), tag ? h('small', {}, tag) : null, h('span', { class: 'st-tip-says' }, says));
+    // The rows left out stand before the last one where that is the lowest.
+    const rest = said.more ? h('div', { class: 'st-tip-more' }, `and ${num(said.more)} more`) : null;
+    const rows = said.rows.map(line);
+    if (rest) rows.splice(said.rows.at(-1)?.tag === 'lowest' ? rows.length - 1 : rows.length, 0, rest);
+    tip.className = `st-tip st-${MEASURES[lane.source.what].tone}`;
+    // The time stands at the crosshair, not here once more (owner, 2026-12-24).
+    fill(tip, h('div', { class: 'st-tip-head' }, h('b', {}, nameOf(lane.source))),
+      said.sum ? h('div', { class: 'st-tip-sum' }, said.sum) : null, rows, said.notes.map((text) => h('div', { class: 'st-tip-more' }, text)));
+    const r = lane.draw.getBoundingClientRect();
+    // With the keys: at the crosshair, at the top of the row.
+    const [px, py] = pointed?.lane === lane ? [pointed.cx, pointed.cy] : [r.left + ((cross - a) / (b - a)) * r.width, r.top];
+    // Measured at the corner of the window, where nothing narrows it.
+    Object.assign(tip.style, { left: '0', top: '0' });
+    const [w, hgt] = [tip.offsetWidth, tip.offsetHeight];
+    const [W, H] = [document.documentElement.clientWidth, document.documentElement.clientHeight];
+    tip.style.left = `${Math.max(8, px + 14 + w > W - 8 ? px - 14 - w : px + 14)}px`;
+    tip.style.top = `${Math.max(8, py + 16 + hgt > H - 8 ? py - 12 - hgt : py + 16)}px`;
   }
 
   /** The crosshair and the value of every row at `time`; null: the latest values. */
   function hover(time) {
     const [a, b] = range();
     cross = time === null || time < a || time > b ? null : time;
+    const tipped = pointed?.lane ?? keyed;
+    let said = null;
     let at = null;
     for (const lane of lanes) {
       const m = MEASURES[lane.source.what];
@@ -909,23 +955,32 @@ export function statisticsPage(main, { chrome }) {
       // The latest of on and off is the latest point a sample is surely written for, known or not.
       const latest = () => (m.how === 'state' ? lane.got.t.findLastIndex((t) => t <= Date.now() - MIN) : lane.got.values.findLastIndex(written));
       if (lane.got) i = cross === null ? latest() : pointAt(lane.source, lane.got, lane.got.values, cross);
-      if (lane.slots) { hoverMany(lane, i); continue; }
+      if (lane.read) {
+        const parts = hoverMany(lane, i);
+        if (lane === tipped) said = parts;
+        continue;
+      }
       const one = !!lane.source.of;
       const v = i < 0 ? null : lane.got.values[i];
       const asked = lane.got?.asked?.[i];
-      // Of several streams each value in the tip.
       const each = (lane.got?.streams || []).filter((x) => written(x.bps[i]));
-      const said = v === null ? 'nothing written' : `${m.words(v, one)}${written(asked) ? `, ${num(asked, 1)} asked for` : ''}${lane.got?.kept ? ` of ${reach(lane.got.kept)}` : ''}`;
+      const text = v === null ? 'nothing written' : `${m.words(v, one)}${written(asked) ? `, ${num(asked, 1)} asked for` : ''}${lane.got?.kept ? ` of ${reach(lane.got.kept)}` : ''}`;
       const unsure = i < 0 ? 0 : lane.got.unknown?.[i];
-      lane.value.textContent = !lane.got ? '' : `${said}${v !== null && unsure ? `, ${unsure} not known` : ''}${lane.got.cut ? ', older outages left out' : ''}`;
+      lane.value.textContent = !lane.got ? '' : `${text}${v !== null && unsure ? `, ${unsure} not known` : ''}${lane.got.cut ? ', older outages left out' : ''}`;
       lane.value.classList.toggle('st-wrong', m.how === 'state' && !!v);
-      // Which cameras and servers, where the row counts them: the tip of the count, not a line under it (the rows keep
-      // their height while the pointer moves; owner, 2026-12-23).
+      if (lane !== tipped || !lane.view) continue;
+      // In the tip the value once more, each of several streams in its colour, and which cameras and servers, where
+      // the row counts them: not a line under the count (the rows keep their height while the pointer moves; owner,
+      // 2026-12-23).
       const d = data.get(keyOf(lane.source));
       const list = lane.source.what === 'outages' ? d?.offline?.badNames : lane.source.what === 'conn' ? d?.state?.badNames : lane.source.what === 'span' ? d?.total?.spanOf : null;
-      const who = each.length ? each.map((x) => `${x.name}: ${m.words(x.bps[i])}`).join(', ') : (!one && list?.[i]) || '';
-      if (who) lane.value.dataset.tip = who; else delete lane.value.dataset.tip;
+      said = {
+        rows: [{ name: ofWhat(lane.source), says: lane.value.textContent, wrong: m.how === 'state' && !!v }, ...each.map((x) => ({ k: `st-k${lane.got.streams.indexOf(x) + 1}`, name: x.name, says: m.words(x.bps[i]) }))],
+        more: 0,
+        notes: [(!one && list?.[i]) || ''].filter(Boolean),
+      };
     }
+    paintTip(tipped, said);
     badge.hidden = cross === null || !at;
     if (!badge.hidden) {
       badge.textContent = when(cross, b - a > 2 * DAY ? 'near' : 'minute');
@@ -962,7 +1017,8 @@ export function statisticsPage(main, { chrome }) {
     if (!el) return;
     if (pulled) stretch(el, inside(el, e));
     const lane = lanes.find((l) => l.draw === el);
-    pointed = lane ? { lane, y: e.clientY - el.getBoundingClientRect().top } : null;
+    pointed = lane ? { lane, y: e.clientY - el.getBoundingClientRect().top, cx: e.clientX, cy: e.clientY } : null;
+    keyed = null;
     for (const l of lanes) l.step = null;
     hover(timeIn(el, e));
   });
@@ -997,10 +1053,11 @@ export function statisticsPage(main, { chrome }) {
     const lane = lanes.find((l) => l.draw === e.target);
     if (!lane?.got || e.ctrlKey || e.altKey || e.metaKey) return;
     const go = { ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity, Escape: 0 }[e.key];
-    const by = lane.slots && lane.view ? { ArrowUp: -1, ArrowDown: 1 }[e.key] : undefined;
+    const by = lane.read && lane.view ? { ArrowUp: -1, ArrowDown: 1 }[e.key] : undefined;
     if (go === undefined && by === undefined) return;
     e.preventDefault();
     pointed = null;
+    keyed = lane;
     lane.value.setAttribute('aria-live', 'polite');
     if (by !== undefined) { stepLine(lane, by); return; }
     const [a, b] = range();
@@ -1012,6 +1069,7 @@ export function statisticsPage(main, { chrome }) {
     const lane = lanes.find((l) => l.draw === e.target);
     lane?.value.removeAttribute('aria-live');
     if (lane) lane.step = null;
+    if (lane === keyed) keyed = null;
     hover(null);
   });
 
@@ -1075,6 +1133,7 @@ export function statisticsPage(main, { chrome }) {
   fill(main, h('div', { class: 'st' }, h('div', { class: 'st-timeline' },
     h('div', { class: 'st-zoom' }, h('span', { class: 'sec' }, 'Zoom'), zoomBy, h('span', { class: 'st-shown' }, long, words)),
     stripPlot, stripSaid, days, chips, rows)));
+  document.body.append(tip);
   build();
   // How far back it goes is known first: the window is cut to it.
   readSince().then(() => {
@@ -1090,6 +1149,7 @@ export function statisticsPage(main, { chrome }) {
       clearTimeout(stripTimer);
       for (const d of [soon, redraw]) d.cancel();
       sized?.disconnect();
+      tip.remove();
       main.classList.remove('st-page');
     },
   };

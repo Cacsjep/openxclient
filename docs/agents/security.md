@@ -301,8 +301,16 @@ made by the service after a press on a card (below).
   only that a card is shown, how many changes and why some cannot; not to say it was done. Kept in memory only, keyed by
   the asker's SID: 200 items, 20 a user and 200 in all (the oldest goes), ten minutes, forgotten at sign-out, when
   pressed and when dismissed (the expired are dropped at the next look into them).
+- **New things** (`Seen::New`): a user-defined event, a role, a user group of OpenXClient and a basic user are made by a
+  `POST` to the route of the page's own dialog, one item per name. An item is refused on the card when the list has the
+  name already, and at the press when it has it meanwhile (then Activity has the refusal); the route decides the rest.
+- **What only the person knows is typed into the card** (`asks` of an item: the password of a new basic user): the tool
+  takes no such argument and the model is told never to ask for one. The page sends it with the press (`{typed: {<place
+  of the item>: {password}}}`, at most 200 characters, only keys the item asks for), the service puts it into the body of
+  that one request and keeps it nowhere: not in the proposal, the card, the log or Activity. An item without it is not
+  sent.
 - **One item per thing and setting**: a later proposal of the same turn for the same thing and setting replaces the earlier one, and the model is told; an item that cannot be done never replaces a change.
-- **Apply** (`POST assistant/proposals/{id}/apply`, empty body; behind the guard, 10 a minute, 403 while the switch is
+- **Apply** (`POST assistant/proposals/{id}/apply`, `{}` or `{typed}`; behind the guard, 10 a minute, 403 while the switch is
   off or the person may no longer use the entry that made the card, which dies with that): only the asker's own (else 404, as for a used or expired one), once. For each item "before" is read again just before its write (a
   thing that changed is refused: "Changed meanwhile: read it again.") and the kept request is sent through the router with
   the session of who pressed, so `admin_only`, Milestone's rights of that user, the checks, the limits and Activity are

@@ -7,6 +7,11 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Added
+
+- **Statistics tooltip**: A row of several cameras shows each one's name and value in a tooltip at the pointer instead of a legend beside the row.
+- **Assistant makes new things**: Where changes are allowed, the assistant proposes new user-defined events, roles, user groups and basic users; a password is typed into the card.
+
 ### Fixed
 
 - **Answers of the assistant**: It is told when a camera, group, view, dashboard or map it wants to open is not there, when a name belongs to another kind of thing, when licences are missing or in a grace period, and the names of the “All cameras” groups in rules.

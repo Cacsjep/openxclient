@@ -4279,7 +4279,7 @@ mod tests {
             assert!(tool.takes.iter().all(|p| p.place != Place::Path || p.needed), "{name}: a place is always needed");
             match tool.class {
                 Class::Read => assert!(tool.method == "GET" && there(tool.method, tool.path), "{name}: a read is a GET of a route"),
-                Class::Write => assert!(tool.method == "PUT" && there(tool.method, tool.path), "{name}: a write is a PUT of a route"),
+                Class::Write => assert!(["PUT", "POST"].contains(&tool.method) && there(tool.method, tool.path), "{name}: a write is a PUT or a POST of a route"),
                 Class::Page => assert!(tool.method.is_empty() && tool.path.is_empty() && name.starts_with("page_"), "{name}: a page tool has no route"),
             }
         }

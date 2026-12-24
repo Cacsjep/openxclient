@@ -91,7 +91,10 @@ entrance cameras to 10 frames a second". The assistant can propose:
 
 - new names and descriptions of cameras, new names of microphones, speakers, metadata devices, inputs and outputs,
 - switching these on or off (a disabled camera stops recording),
-- codec, frame rate and resolution of one stream of cameras, as far as each camera offers them.
+- codec, frame rate and resolution of one stream of cameras, as far as each camera offers them,
+- new user-defined events, roles, user groups and basic users, by name. A new role has no members and no permissions,
+  a new user is in no role. The **password** of a new user is typed by you into the card: the assistant never sees it,
+  so do not write it into your question.
 
 It shows a **card**: what would change, before and after, and what cannot be changed, with why. Nothing is changed
 until you press its button, such as **Rename 4 cameras**. **Dismiss** throws it away. **Enter** in the field never
