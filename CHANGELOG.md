@@ -15,6 +15,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Fixed
 
 - **Answers of the assistant**: It is told when a camera, group, view, dashboard or map it wants to open is not there, when a name belongs to another kind of thing, when licences are missing or in a grace period, and the names of the “All cameras” groups in rules.
+- **Storages in order**: The Overview and the list of recording servers show every storage, each recording storage followed by its archives.
 
 ## [1.3.0] - 2026-12-24
 

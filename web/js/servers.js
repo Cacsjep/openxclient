@@ -486,7 +486,7 @@ function storageStrip(st) {
   const tone = gone ? 'bad' : st.level === 'ok' ? '' : st.level;
   const tip = gone ? [st.name, 'not available', st.path].filter(Boolean).join(' · ') : [st.name, st.archive ? 'archive' : null, known && tone ? (tone === 'bad' ? 'full' : 'nearly full') : null, known ? `${bytes(st.free)} free of ${bytes(st.total)}` : null].filter(Boolean).join(' · ');
   return h('span', { class: `rs-sto${tone ? ` t-${tone}` : ''}`, 'data-tip': tip },
-    icon('database'), h('span', { class: 'rs-sname' }, st.name),
+    icon('database'), h('span', { class: 'rs-sname' }, st.archive ? `${st.name} (archive)` : st.name),
     gone ? h('span', { class: 'rs-gone' }, said('error', 'Not available', 'bad'))
       : known ? [fullBar(st.percent, tone, bytes(st.total - st.free), bytes(st.free)),
         h('span', { class: 'rs-pct' }, tone ? said('warn', `${PCT.format(st.percent)} %`, tone) : `${PCT.format(st.percent)} %`)]

@@ -176,9 +176,44 @@ pub fn hardware_rows(recorders: &[Recorder], hardware: &[Value], cameras: &[Came
     all
 }
 
-/// `maxSize` (MB) and `retainMinutes` of each storage a recording server is configured with, by id.
-fn storage_config(list: &[Value]) -> HashMap<String, (Option<u64>, Option<u64>)> {
-    list.iter().filter(|s| s.is_object()).map(|s| (field(s, "id").to_lowercase(), (field(s, "maxSize").parse().ok(), field(s, "retainMinutes").parse().ok()))).collect()
+/// Sizes and places of the storages of a recording server, read from its configuration.
+#[derive(Debug, Default)]
+struct StorageConfig {
+    /// `maxSize` (MB) and `retainMinutes` of each storage and archive, by id.
+    sizes: HashMap<String, (Option<u64>, Option<u64>)>,
+    /// Where each stands, by id: the recording storages by name, each followed by its archives in the order they take the
+    /// recordings (the shortest retention first, as the Configuration shows them).
+    order: HashMap<String, (usize, usize)>,
+}
+
+/// Of each storage a recording server is configured with and its archives (nothing where those were not read).
+fn storage_config(list: &[(Value, Vec<Value>)]) -> StorageConfig {
+    let sizes = |s: &Value| (field(s, "maxSize").parse().ok(), field(s, "retainMinutes").parse().ok());
+    let mut primaries: Vec<&(Value, Vec<Value>)> = list.iter().filter(|(s, _)| s.is_object()).collect();
+    primaries.sort_by_cached_key(|(s, _)| natural_key(&field(s, "name")));
+    let mut out = StorageConfig::default();
+    for (i, (s, archives)) in primaries.into_iter().enumerate() {
+        out.sizes.insert(field(s, "id").to_lowercase(), sizes(s));
+        out.order.insert(field(s, "id").to_lowercase(), (i, 0));
+        let mut archives: Vec<&Value> = archives.iter().filter(|a| a.is_object()).collect();
+        archives.sort_by_key(|a| field(a, "retainMinutes").parse::<u64>().unwrap_or(u64::MAX));
+        for (k, a) in archives.into_iter().enumerate() {
+            out.sizes.insert(field(a, "id").to_lowercase(), sizes(a));
+            out.order.insert(field(a, "id").to_lowercase(), (i, k + 1));
+        }
+    }
+    out
+}
+
+/// The storages of a recording server as they are shown: each recording storage followed by its archives, where the
+/// configuration was read; what it does not place after them, the recording storages first, by name.
+fn storages_out(l: &RecLive) -> Vec<StorageOut> {
+    let mut out: Vec<(Option<(usize, usize)>, StorageOut)> = l.storages.iter().map(|(s, archive)| {
+        let id = s.id.to_lowercase();
+        (l.config.order.get(&id).copied(), storage_out(s, *archive, l.config.sizes.get(&id)))
+    }).collect();
+    out.sort_by_cached_key(|(at, s)| (at.unwrap_or((usize::MAX, usize::from(s.archive))), natural_key(&s.name)));
+    out.into_iter().map(|(_, s)| s).collect()
 }
 
 // ---------- how a camera is
@@ -579,7 +614,7 @@ struct RecLive {
     storages_at: Option<DateTime<Utc>>,
     /// When it last said how its cameras are.
     status_at: Option<DateTime<Utc>>,
-    config: HashMap<String, (Option<u64>, Option<u64>)>,
+    config: StorageConfig,
 }
 
 impl RecLive {
@@ -685,7 +720,7 @@ impl Inner {
         if live.storages_at.is_none() || live.storages.iter().any(|(_, archive)| *archive) {
             return None;
         }
-        live.config.get(&camera.storage_id)?.1
+        live.config.sizes.get(&camera.storage_id.to_lowercase())?.1
     }
 
     /// The cameras `seen` may read; all of them without it (an administrator).
@@ -732,7 +767,7 @@ impl Inner {
             cameras_offline: own().filter(|row| row.state == CamState::Offline).count(),
             bytes_per_second: known.then(bytes),
             recorded_bytes_per_second: known.then(recorded),
-            storages: live.map(|l| l.storages.iter().map(|(s, archive)| storage_out(s, *archive, l.config.get(&s.id))).collect()).unwrap_or_default(),
+            storages: live.map(storages_out).unwrap_or_default(),
             storages_at: live.and_then(|l| l.storages_at).map(|t| t.to_rfc3339()),
             unreachable: r.enabled && down.is_some(),
         }
@@ -828,7 +863,7 @@ impl SysStatus {
     }
 
     /// How long the recording storage of a camera keeps recordings, in minutes. None when it is not known, and on a
-    /// recording server with an archive: that keeps them longer, and which archive belongs to which storage is not read.
+    /// recording server with an archive: that keeps them longer.
     pub fn retain_minutes(&self, camera_id: &str) -> Option<u64> {
         self.inner.lock().unwrap().retain_minutes(camera_id)
     }
@@ -1026,7 +1061,8 @@ impl SysStatus {
         }
     }
 
-    /// `maxSize` and `retainMinutes` of the storages: one request per recording server, every half
+    /// `maxSize`, `retainMinutes` and the order of the storages and their archives: one request per recording server and
+    /// one per storage for its archives, every half
     /// hour and after a change (a storage whose size or retention was just set says so at once).
     async fn storage_configuration(&self, conn: &Conn, ms: &Milestone) {
         let (now, changes) = (Instant::now(), conn.changes());
@@ -1043,7 +1079,13 @@ impl SysStatus {
             }
             todo
         };
-        let lists = join_all(todo.iter().map(|id| ms.recorder_storages(id))).await;
+        // Each storage with its archives: an archive whose list could not be read is shown after the others.
+        let lists = join_all(todo.iter().map(|id| async move {
+            let list = ms.recorder_storages(id).await?;
+            let ids: Vec<String> = list.iter().map(|s| field(s, "id")).collect();
+            let archives = join_all(ids.iter().map(|id| ms.storage_archives(id))).await;
+            Ok::<_, crate::milestone::MsError>(list.into_iter().zip(archives).map(|(s, a)| (s, a.unwrap_or_default())).collect::<Vec<_>>())
+        })).await;
         let mut inner = self.inner.lock().unwrap();
         for (id, list) in todo.iter().zip(lists) {
             // A failure is in the log; the storages are then shown without these two figures.
@@ -1336,16 +1378,37 @@ mod tests {
         assert!(hw[2].recorder_id.is_empty() && hw[2].camera_ids == [C6]);
         assert_eq!(json!(hw[1])["cameraIds"], json!([C4]));
 
-        let config = storage_config(json!([{ "id": S1.to_uppercase(), "name": "Local default", "diskPath": "C:\\MediaDatabase", "retainMinutes": 4320, "maxSize": 30720, "isDefault": true }, { "id": "x", "maxSize": "many" }, 5]).as_array().unwrap());
-        assert_eq!(config.get(S1), Some(&(Some(30720), Some(4320))));
-        assert_eq!(config.get("x"), Some(&(None, None)));
+        let list = json!([{ "id": S1.to_uppercase(), "name": "Local default", "diskPath": "C:\\MediaDatabase", "retainMinutes": 4320, "maxSize": 30720, "isDefault": true }, { "id": "x", "maxSize": "many" }, 5]);
+        let config = storage_config(&list.as_array().unwrap().iter().map(|s| (s.clone(), vec![])).collect::<Vec<_>>());
+        assert_eq!(config.sizes.get(S1), Some(&(Some(30720), Some(4320))));
+        assert_eq!(config.sizes.get("x"), Some(&(None, None)));
+    }
+
+    #[test]
+    fn each_recording_storage_is_shown_with_its_archives_under_it_in_their_order() {
+        let storage = |id: &str, name: &str| json!({ "id": id, "name": name, "retainMinutes": 1440 });
+        let archive = |id: &str, keep: u64| json!({ "id": id, "name": format!("Archive {id}"), "retainMinutes": keep, "maxSize": 100 });
+        // Read in another order than they are shown: the storages by name, the archives by how long they keep.
+        let config = storage_config(&[
+            (storage("B", "Second"), vec![archive("B2", 20_000)]),
+            (storage("A", "First"), vec![archive("A2", 40_000), archive("A1", 10_000)]),
+        ]);
+        let status = |id: &str, name: &str| StorageStatus { id: id.into(), name: name.into(), path: String::new(), available: true, used: 1, free: 1 };
+        // As the recording server says them: the recording storages, then the archives, each by its own order.
+        let live = RecLive { config, storages: vec![(status("b", "Second"), false), (status("a", "First"), false), (status("X", "Unknown"), true), (status("a2", "Archive A2"), true), (status("b2", "Archive B2"), true), (status("a1", "Archive A1"), true), (status("Y", "New"), false)], ..RecLive::default() };
+        let shown: Vec<_> = storages_out(&live).into_iter().map(|s| (s.name, s.archive, s.retain_minutes)).collect();
+        assert_eq!(shown, [
+            ("First".into(), false, Some(1440)), ("Archive A1".into(), true, Some(10_000)), ("Archive A2".into(), true, Some(40_000)),
+            ("Second".into(), false, Some(1440)), ("Archive B2".into(), true, Some(20_000)),
+            ("New".into(), false, None), ("Unknown".into(), true, None),
+        ]);
     }
 
     #[test]
     fn the_retention_of_a_camera_is_that_of_its_storage_and_unknown_beside_an_archive() {
         let camera = Camera { id: C1.into(), recorder_id: R1.into(), storage_id: S1.into(), ..Camera::default() };
         let mut inner = Inner { cameras: vec![camera], by_id: HashMap::from([(C1.to_lowercase(), 0)]), ..Inner::default() };
-        let live = RecLive { storages_at: Some(Utc::now()), config: HashMap::from([(S1.to_string(), (Some(100), Some(4320)))]), ..RecLive::default() };
+        let live = RecLive { storages_at: Some(Utc::now()), config: StorageConfig { sizes: HashMap::from([(S1.to_string(), (Some(100), Some(4320)))]), ..StorageConfig::default() }, ..RecLive::default() };
         inner.rec.insert(R1.to_lowercase(), live);
         assert_eq!(inner.retain_minutes(C1), Some(4320));
         let storage = StorageStatus { id: S1.into(), name: "Archive".into(), path: String::new(), available: true, used: 0, free: 1 };
@@ -1579,7 +1642,7 @@ mod tests {
             live.status_at = Some(at);
             live.storages = vec![(StorageStatus { id: S1.into(), name: "Local default".into(), path: "C:\\MediaDatabase".into(), available: true, used: 920, free: 80 }, false)];
             live.storages_at = Some(at);
-            live.config.insert(S1.into(), (Some(30720), Some(4320)));
+            live.config.sizes.insert(S1.into(), (Some(30720), Some(4320)));
             let stream = |name: &str, live_default: bool, bps: u64, size: Option<(u32, u32)>| crate::recorders::StreamStatistics { id: name.into(), name: name.into(), recording: !live_default, live: true, live_default, bps, fps: 25.0, size, format: "H264".into(), image_bytes: 30_000, fps_requested: 30.0 };
             inner.dev.insert(C1.into(), DevLive { status: Some((says(|s| s.recording = true), at)), statistics: Some(DeviceStatistics { id: C1.into(), used: 123, streams: vec![stream("Record", false, 1000, Some((3840, 2160))), stream("Live", true, 300, Some((1920, 1080)))] }) });
             inner.dev.insert(C2.into(), DevLive { status: Some((says(|s| { s.error = true; s.no_connection = true }), at)), statistics: Some(DeviceStatistics { id: C2.into(), used: 7, streams: vec![stream("Only", false, 50, None)] }) });
@@ -1641,7 +1704,7 @@ mod tests {
             cameras_offline: own().filter(|row| row.state == CamState::Offline).count(),
             bytes_per_second: known.then(bytes),
             recorded_bytes_per_second: known.then(recorded),
-            storages: live.map(|l| l.storages.iter().map(|(s, archive)| storage_out(s, *archive, l.config.get(&s.id))).collect()).unwrap_or_default(),
+            storages: live.map(storages_out).unwrap_or_default(),
             storages_at: live.and_then(|l| l.storages_at).map(|t| t.to_rfc3339()),
             unreachable: r.enabled && down.is_some(),
         }

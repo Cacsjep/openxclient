@@ -429,8 +429,8 @@ Rules and alarm definitions in detail:
 queries (under 900 px figures 2×2 and columns stacked, thinner under 560 and 380 px). No head line (owner's decision,
 2026-12-18); **one band of four figures of one anatomy** (label with icon, number with
 unit, thin meter, a state line with icon): cameras online of the enabled, recording servers connected,
-fullest storage, device licences; then "Recording servers" (a row per server with every storage gone or
-nearly full, else its fullest; Incoming and Recorded, the bit rates of all its streams and of the recording streams of the cameras recording now (`RecordingStream` names the stream set up for recording, also while nothing is recorded); the reason under one not connected),
+fullest storage, device licences; then "Recording servers" (a row per server with its first storage, then a row for each other storage, recording storages before archives
+as the service sends them, the server named once (`data-follows`, so sorting keeps them under it); Incoming and Recorded, the bit rates of all its streams and of the recording streams of the cameras recording now (`RecordingStream` names the stream set up for recording, also while nothing is recorded); the reason under one not connected),
 "Failover and mobile servers" (only when there are any; out of what the tree last read, `otherServersCard`; a mobile server with its `Version`,
 a failover server has none in Milestone) and "Cameras" (bar and a key per
 state that opens the list below); for administrators "Users and roles" and "Work schedules" as rows with

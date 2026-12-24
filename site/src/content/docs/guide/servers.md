@@ -12,7 +12,7 @@ under overall security.
 ## Recording servers
 
 The folder **Recording servers** shows a strip per server: its state (**Connected**, **Not connected** or
-**Disabled**), its cameras by state, every storage with how full it is and how long it keeps recordings, its
+**Disabled**), its cameras by state, every storage with how full it is and how long it keeps recordings (each recording storage followed by its archives, in the order they take the recordings), its
 version and, for a server that is not connected, why. Press a strip to open the server.
 
 Press a recording server. On the left are its cameras, on the right its settings in tabs.
