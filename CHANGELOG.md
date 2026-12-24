@@ -7,6 +7,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
 ### Added
 
 - **Add with a check**: An RTSP source or an ONVIF device is checked before it is added, and set up after; see the docs for the limits.
