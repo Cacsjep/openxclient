@@ -25,7 +25,7 @@
     <!-- Without its build part, which would copy 270 MB of video libraries nothing here uses. -->
     <PackageReference Include="MilestoneSystems.VideoOS.Platform.SDK" Version="[26.2.1]" ExcludeAssets="build" GeneratePathProperty="true" />
     <!-- Milestone's package asks for 9.0.0 and, through another one, for 10.0.0. -->
-    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="[10.0.0]" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="[10.0.16]" />
   </ItemGroup>
   <!-- The parts of the package that build leaves out: the library in lib needs some of them. files.txt says which are shipped. -->
   <Target Name="MipParts" AfterTargets="Build">
