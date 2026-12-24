@@ -109,7 +109,7 @@ Installing or building a package runs its code with your rights.
 ### 0.9 One change, and when it is done
 
 - One thing per pull request, readable in one sitting. Moving code and changing it are two commits. Generated files (`web\docs\`, builds) are never committed.
-- **Whoever opens the pull request answers for every line**, whoever or whatever wrote it: has read it, has run it, can explain it without asking the agent. What it was made with is one free line of the template.
+- **Whoever opens the pull request answers for every line**, whoever or whatever wrote it: has read it, has run it, can explain it without asking the agent. What it was made with is one free line of the template. A change that shows in the page comes with one or two screenshots of it in the pull request, with nothing of a real system in them (0.5).
 - Done is the list "Done means" of section 3. Then read your own diff once as a stranger would: every line needed, nothing private, nothing left over.
 - **Stop and ask** when the change would: touch a decision (9), a safety rule (7) or what the owner worded or designed; add a dependency or a permission; weaken a check; delete data; need a write to Milestone that nobody measured; or grow past what was asked. Ask one question with the options and your recommendation.
 - Git: no force push, no rewriting of what was pushed, no `--no-verify`, no merge of your own pull request without the owner's review.

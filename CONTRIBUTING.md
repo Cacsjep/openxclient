@@ -134,7 +134,7 @@ the topic files of [docs/agents/](docs/agents/), which its first table names.
 - `AGENTS.md` and its topic files in `docs/agents/` are the guide to the code (architecture, conventions, what is
   known about Milestone's APIs); the file of a topic is kept current in the same change.
 - Say in the pull request what you ran and saw, and what you could not check.
-- A change that shows in the page comes with a screenshot or a short recording of it in the pull request: no names,
+- A change that shows in the page comes with one or two screenshots or a short recording of it in the pull request: no names,
   addresses or pictures of a real system in it (invented data, video pictures blurred).
 - Maintainers release by pushing a tag `vX.Y.Z`; see [RELEASING.md](RELEASING.md).
 
