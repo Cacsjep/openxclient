@@ -81,7 +81,7 @@ The whole talk each time; the server keeps nothing.
 | `system` | `content`: OpenXClient's instructions, ending with the current time (RFC 3339) and weekday. Always first, only one. |
 | `user` | `content`: a string |
 | `assistant` | `content`: a string, possibly empty; `tool_calls` when it called tools: `[{ "id", "type": "function", "function": { "name", "arguments" } }]`, `arguments` a JSON object as a string |
-| `tool` | `tool_call_id`, `content`: a string. Mostly the JSON a lookup gave; `Done by the page.` for a page tool; `{"error": "<sentence>"}` when it was refused. Longer than 64 KiB: cut, with a note at the end. |
+| `tool` | `tool_call_id`, `content`: a string. Mostly the JSON a lookup gave; `Done by the page.` for a page tool (the page itself does not report back); `{"error": "<sentence>"}` when it was refused, also when a page tool names a camera, group, view, dashboard or map that cannot be shown. Longer than 64 KiB: cut, with a note at the end. |
 
 ### tools and the areas
 
