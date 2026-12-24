@@ -290,7 +290,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     if let Some(newest) = aside.last() {
         crate::warn!("the installer found something it could not trust in the place of the data folder and set it aside: look at what is in it, then delete it {} count={}", log::kv("newest", newest), aside.len());
     }
-    let store = Arc::new(Store::open(&data.join("openxclient.db")).map_err(&fail)?);
+    let store = Arc::new(Store::open(&data.join("openxclient.db")).map_err(fail)?);
     // The level and the bounds of the log as the settings have them, from the first line on.
     let limits = api::apply_log_settings(&store);
     log::set_limits(limits);
@@ -308,7 +308,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         println!("The stored service account was removed.");
     }
     if reset_port {
-        store.try_forget_setting(port::KEY).map_err(&fail)?;
+        store.try_forget_setting(port::KEY).map_err(fail)?;
         store.audit("", "Port changed", "The port set in the page was removed from the command line", true);
         println!("The port set in the page was removed.");
     }
@@ -327,7 +327,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     }
     store.note_left_role_members();
     let address: std::net::SocketAddr = listen.parse().map_err(|_| fail(format!("'{listen}' is not an address like 0.0.0.0:5290")))?;
-    let (listener, page_port, moves) = port::at_start(&store, address).await.map_err(&fail)?;
+    let (listener, page_port, moves) = port::at_start(&store, address).await.map_err(fail)?;
     let address = page_port.listen();
 
     // The certificate of the page, before anything is served. A PFX file someone put into tls\ is taken first.
@@ -345,7 +345,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
             Some(Err(said)) => crate::error!("{said}"),
             None => {}
         }
-        let (cert, key) = tls::ensure(&data).map_err(&fail)?.inspect_new(|text| if text.contains("was not usable") { crate::warn!("{text}") } else { crate::info!("{text}") });
+        let (cert, key) = tls::ensure(&data).map_err(fail)?.inspect_new(|text| if text.contains("was not usable") { crate::warn!("{text}") } else { crate::info!("{text}") });
         match tls::current(&data) {
             Ok((info, self_made)) => crate::info!("certificate of the page {} {} self_signed={self_made} not_after={} days_left={} {}", log::kv("subject", &info.subject), log::kv("names", &info.names.join(",")), info.not_after.format("%Y-%m-%d"), (info.not_after - chrono::Utc::now()).num_days(), log::kv("sha256", &info.fingerprint)),
             Err(e) => crate::warn!("certificate of the page cannot be read {}", log::kv("said", &e)),

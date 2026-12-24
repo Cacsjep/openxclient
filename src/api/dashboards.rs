@@ -463,8 +463,8 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     not_too_often(&me.user, "dashboard changes", CHANGES_A_MINUTE)?;
     let named = name_of(asked.name.as_deref(), "A dashboard", NAME_AT_MOST)?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Dashboard created", &named, &e); e };
-    let names = role_names(&app, &me).await.map_err(&refused)?;
-    let mut d = shaped(asked, &Dashboard::default(), &names, own_host(&uri, &headers).as_deref()).map_err(&refused)?;
+    let names = role_names(&app, &me).await.map_err(refused)?;
+    let mut d = shaped(asked, &Dashboard::default(), &names, own_host(&uri, &headers).as_deref()).map_err(refused)?;
     let written = write_new(&app, &mut d);
     note(&app, &who, "Dashboard created", &format!("{}: {}", d.name, words(&d, &names)), &written);
     written?;
@@ -476,9 +476,9 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     not_too_often(&me.user, "dashboard changes", CHANGES_A_MINUTE)?;
     let before = app.store.dashboard(id).ok_or_else(|| not_found(WHAT))?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Dashboard changed", &before.name, &e); e };
-    super::unchanged_since(asked.modified, before.modified, WHAT, OPEN_AGAIN).map_err(&refused)?;
-    let names = role_names(&app, &me).await.map_err(&refused)?;
-    let mut d = shaped(asked, &before, &names, own_host(&uri, &headers).as_deref()).map_err(&refused)?;
+    super::unchanged_since(asked.modified, before.modified, WHAT, OPEN_AGAIN).map_err(refused)?;
+    let names = role_names(&app, &me).await.map_err(refused)?;
+    let mut d = shaped(asked, &before, &names, own_host(&uri, &headers).as_deref()).map_err(refused)?;
     let parts = changes(&before, &d, &names);
     if parts.is_empty() {
         return Ok(Json(json!(before)));

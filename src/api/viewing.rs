@@ -507,9 +507,9 @@ pub async fn create_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     if target.top && !own_private(&target, me.client.milestone_name()) {
         return Err(refused(bad("Views are made in the private group or in a group inside a top group.")));
     }
-    named_twice(&names_in(&me, &group).await.map_err(&refused)?, &name, "").map_err(&refused)?;
+    named_twice(&names_in(&me, &group).await.map_err(refused)?, &name, "").map_err(refused)?;
     let client = Uuid::new_v4().to_string();
-    let items = items_of(&app, &me, &cells, &[], &client).await.map_err(&refused)?;
+    let items = items_of(&app, &me, &cells, &[], &client).await.map_err(refused)?;
     let body = json!({ "name": name, "shortcut": "", "viewLayoutType": CUSTOM_LAYOUT, "layoutCustomId": Uuid::new_v4().to_string(), "layoutIcon": layout_icon(&grid), "layoutViewItems": layout_xml(&grid), "clientId": client, "viewItem": items });
     let result = make_xview(&me, &group, body).await;
     super::note(&app, &who, "XProtect view created", &format!("{where_} / {name}: {}", what_it_holds(&cells)), &result);
@@ -541,7 +541,7 @@ pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     let new_name = name.unwrap_or_else(|| old_name.clone());
     let renamed = new_name != old_name;
     if renamed {
-        named_twice(&names_in(&me, &group).await.map_err(&refused)?, &new_name, &id).map_err(&refused)?;
+        named_twice(&names_in(&me, &group).await.map_err(refused)?, &new_name, &id).map_err(refused)?;
     }
     let named = if renamed { format!("{where_} / {old_name}: name: \"{old_name}\" -> \"{new_name}\"") } else { format!("{where_} / {old_name}") };
     // Another name alone: changed in place, the view keeps its id.
@@ -560,7 +560,7 @@ pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     let count = ask.grid.as_ref().map_or(places, |g| g.cells.len());
     let cells = cells_asked(cells, count, before.len())?;
     let client = Uuid::new_v4().to_string();
-    let items = items_of(&app, &me, &cells, &before, &client).await.map_err(&refused)?;
+    let items = items_of(&app, &me, &cells, &before, &client).await.map_err(refused)?;
     let mut body = json!({ "name": new_name, "shortcut": old["shortcut"].as_str().unwrap_or(""), "clientId": client, "viewItem": items });
     match &ask.grid {
         Some(grid) => {
@@ -678,7 +678,7 @@ pub async fn move_xview(State(app): State<App>, Extension(me): Extension<Me>, Ex
         return Err(refused(bad("Views are made in the private group or in a group inside a top group.")));
     }
     // A name the folder has already is refused before anything is sent: Milestone takes no second one.
-    named_twice(&names_in(&me, &to).await.map_err(&refused)?, &name, "").map_err(&refused)?;
+    named_twice(&names_in(&me, &to).await.map_err(refused)?, &name, "").map_err(refused)?;
     let mut before = old["viewItem"].as_array().cloned().unwrap_or_default();
     before.sort_by_key(|i| i["viewItemPosition"].as_u64().unwrap_or(u64::MAX));
     let items: Vec<Value> = before.iter().map(|i| json!({ "viewItemDefinitionXml": kept_item(i["viewItemDefinitionXml"].as_str().unwrap_or(""), &Uuid::new_v4().to_string()) })).collect();
@@ -686,7 +686,7 @@ pub async fn move_xview(State(app): State<App>, Extension(me): Extension<Me>, Ex
     for key in ["viewLayoutType", "layoutCustomId", "layoutIcon", "layoutViewItems"] {
         body[key] = old[key].clone();
     }
-    let (new_id, view) = make_xview(&me, &to, body).await.map_err(&refused)?;
+    let (new_id, view) = make_xview(&me, &to, body).await.map_err(refused)?;
     let follow = walls_follow(&app, &id, &new_id);
     if let Err(e) = drop_xview(&app, &me, &who, &id, &name).await.or_else(|e| if e.0 == StatusCode::NOT_FOUND { Ok(()) } else { Err(e) }) {
         let why = e.1["error"].as_str().unwrap_or("Milestone gave no reason").trim_end_matches('.').to_string();
@@ -742,7 +742,7 @@ pub async fn create_folder(State(app): State<App>, Extension(me): Extension<Me>,
     if !mine {
         return Err(refused(bad("Folders are not made in the private group of somebody else.")));
     }
-    named_twice_here(&target, &name, "").map_err(&refused)?;
+    named_twice_here(&target, &name, "").map_err(refused)?;
     let result = async {
         let made = me.client.change_once(Method::POST, &format!("viewGroups/{parent}/viewGroups"), json!({ "name": name, "description": "" })).await?;
         let said = made["result"]["id"].as_str().or(made["result"]["relations"]["self"]["id"].as_str()).map(str::to_lowercase);
@@ -785,8 +785,8 @@ pub async fn rename_folder(State(app): State<App>, Extension(me): Extension<Me>,
     if g.name == name {
         return Ok(Json(json!({ "ok": true, "group": { "id": id, "name": name } })));
     }
-    let siblings = me.client.view_group(&g.parent).await.map_err(super::gone("The folder it is in")).map_err(&refused)?;
-    named_twice_here(&siblings, &name, &id).map_err(&refused)?;
+    let siblings = me.client.view_group(&g.parent).await.map_err(super::gone("The folder it is in")).map_err(refused)?;
+    named_twice_here(&siblings, &name, &id).map_err(refused)?;
     let result = async {
         me.client.change_once(Method::PATCH, &format!("viewGroups/{id}"), json!({ "name": name })).await.map_err(super::gone("This folder"))?;
         let now = me.client.view_group(&id).await.map_err(super::gone("This folder"))?;
@@ -811,7 +811,7 @@ pub async fn delete_folder(State(app): State<App>, Extension(me): Extension<Me>,
         return Err(refused(conflict("The private group and the groups at the top are not deleted here.")));
     }
     // The views directly in it are asked for by themselves too: what a reading of the group lists of them is not all measured.
-    g.views = g.views.max(names_in(&me, &id).await.map_err(&refused)?.len());
+    g.views = g.views.max(names_in(&me, &id).await.map_err(refused)?.len());
     if !g.empty() {
         return Err(refused(conflict(format!("This folder is not empty: it holds {}. Move or delete them first.", holds(&g, "folder")))));
     }

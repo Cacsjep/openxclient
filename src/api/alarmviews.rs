@@ -170,8 +170,8 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     not_too_often(&me.user, "alarm view changes", CHANGES_A_MINUTE)?;
     let named = name_of(asked.name.as_deref(), "An alarm view", NAME_AT_MOST)?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Alarm view created", &named, &e); e };
-    let names = role_names(&app, &me).await.map_err(&refused)?;
-    let mut v = shaped(asked, &AlarmView::default(), &names).map_err(&refused)?;
+    let names = role_names(&app, &me).await.map_err(refused)?;
+    let mut v = shaped(asked, &AlarmView::default(), &names).map_err(refused)?;
     let written = {
         let _editing = app.store.editing();
         let all = app.store.alarm_views();
@@ -191,9 +191,9 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     not_too_often(&me.user, "alarm view changes", CHANGES_A_MINUTE)?;
     let before = app.store.alarm_view(id).ok_or_else(|| not_found(WHAT))?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Alarm view changed", &before.name, &e); e };
-    super::unchanged_since(asked.modified, before.modified, WHAT, OPEN_AGAIN).map_err(&refused)?;
-    let names = role_names(&app, &me).await.map_err(&refused)?;
-    let mut v = shaped(asked, &before, &names).map_err(&refused)?;
+    super::unchanged_since(asked.modified, before.modified, WHAT, OPEN_AGAIN).map_err(refused)?;
+    let names = role_names(&app, &me).await.map_err(refused)?;
+    let mut v = shaped(asked, &before, &names).map_err(refused)?;
     let parts = changes(&before, &v, &names);
     if parts.is_empty() {
         return Ok(Json(json!(before)));

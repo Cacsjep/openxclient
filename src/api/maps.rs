@@ -698,8 +698,8 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     not_too_often(&me.user, "map changes", CHANGES_A_MINUTE)?;
     let named = name_of(asked.name.as_deref(), "A map", NAME_AT_MOST)?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Map created", &named, &e); e };
-    let names = role_names(&app, &me).await.map_err(&refused)?;
-    let mut m = shaped(asked, &Map::default(), &names, true).map_err(&refused)?;
+    let names = role_names(&app, &me).await.map_err(refused)?;
+    let mut m = shaped(asked, &Map::default(), &names, true).map_err(refused)?;
     let written = write_new(&app.store, &mut m, None);
     note(&app, &who, "Map created", &format!("{}: {}", m.name, words(&m, &names)), &written);
     written?;
@@ -719,9 +719,9 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     }
     let before = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Map changed", &before.name, &e); e };
-    super::unchanged_since(Some(super::must_name_modified(asked.modified).map_err(&refused)?), before.modified, WHAT, OPEN_AGAIN).map_err(&refused)?;
-    let names = role_names(&app, &me).await.map_err(&refused)?;
-    let mut m = shaped(asked, &before, &names, false).map_err(&refused)?;
+    super::unchanged_since(Some(super::must_name_modified(asked.modified).map_err(refused)?), before.modified, WHAT, OPEN_AGAIN).map_err(refused)?;
+    let names = role_names(&app, &me).await.map_err(refused)?;
+    let mut m = shaped(asked, &before, &names, false).map_err(refused)?;
     let parts = changes(&before, &m, &names);
     if parts.is_empty() {
         return Ok(Json(json!(before)));
@@ -933,15 +933,15 @@ pub async fn picture_put(State(app): State<App>, Extension(Who(who)): Extension<
     not_too_often(&me.user, "map pictures", PICTURES_A_MINUTE)?;
     let before = app.store.map(id).ok_or_else(|| { let e = not_found(WHAT); note_refused(&app, &who, "Map picture set", &id.to_string(), &e); e })?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Map picture set", &before.name, &e); e };
-    let seen = seen_modified(&asked).map_err(&refused)?;
-    sent_as_bytes(&headers).map_err(&refused)?;
+    let seen = seen_modified(&asked).map_err(refused)?;
+    sent_as_bytes(&headers).map_err(refused)?;
     if before.kind != "floorplan" {
         return Err(refused(bad("Only a floor plan has a picture.")));
     }
     let drawing = !body.is_empty() && sniff(&body).is_none();
     let (mime, bytes, words) = if drawing {
         let part = part_of(&asked).map_err(|e| refused(bad(e)))?;
-        let (data, words) = drawing_of(body, part).await.map_err(&refused)?;
+        let (data, words) = drawing_of(body, part).await.map_err(refused)?;
         if data.len() > PICTURE_AT_MOST {
             return Err(refused(bad("This part of the drawing is too large. Choose a smaller one.")));
         }

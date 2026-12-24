@@ -346,7 +346,7 @@ pub struct DeviceRow {
 /// How full a storage is, in percent of what is used and free together. None when both are zero.
 pub fn percent(used: u64, free: u64) -> Option<f64> {
     let total = used as f64 + free as f64;
-    (total > 0.0).then(|| used as f64 / total * 100.0)
+    (total > 0.0).then_some(used as f64 / total * 100.0)
 }
 
 /// "ok", "warn" from 90 %, "bad" from 95 % or when the storage is not available.

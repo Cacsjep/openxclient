@@ -339,8 +339,8 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let refused = |e: ApiError| { note_refused(&app, &who, "Tile server created", &named, &e); e };
     let others = app.store.tile_servers();
     let own = own_address(&app, &uri, &headers);
-    let (mut t, key) = shaped(asked, &TileServer::default(), &others, Some(&own)).map_err(&refused)?;
-    tested(&app, &me, &t, &key, &own).await.map_err(&refused)?;
+    let (mut t, key) = shaped(asked, &TileServer::default(), &others, Some(&own)).map_err(refused)?;
+    tested(&app, &me, &t, &key, &own).await.map_err(refused)?;
     let seen = t.modified;
     let written = write(&app, &mut t, key, true, seen);
     note(&app, &who, "Tile server created", &format!("{}: {}", t.name, words(&t)), &written);
@@ -374,10 +374,10 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     not_too_often(&me.user, "tile server changes", CHANGES_A_MINUTE)?;
     let before = app.store.tile_server(id).ok_or_else(|| not_found(WHAT))?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Tile server changed", &before.name, &e); e };
-    super::unchanged_since(Some(super::must_name_modified(asked.modified).map_err(&refused)?), before.modified, WHAT, OPEN_AGAIN).map_err(&refused)?;
+    super::unchanged_since(Some(super::must_name_modified(asked.modified).map_err(refused)?), before.modified, WHAT, OPEN_AGAIN).map_err(refused)?;
     let others = app.store.tile_servers();
     let own = own_address(&app, &uri, &headers);
-    let (mut t, key) = shaped(asked, &before, &others, Some(&own)).map_err(&refused)?;
+    let (mut t, key) = shaped(asked, &before, &others, Some(&own)).map_err(refused)?;
     let parts = changes(&before, &t, &key);
     if parts.is_empty() {
         return Ok(Json(json!(before)));
@@ -385,7 +385,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     // A name, who may choose it or who is active changes while the server is away too.
     let called = |t: &TileServer| (t.kind.clone(), t.url.clone(), t.style_url.clone(), t.glyphs_url.clone(), t.sprite_url.clone(), t.geocoder.clone(), t.allow_untrusted);
     if called(&before) != called(&t) || !matches!(key, KeyChange::Keep) {
-        tested(&app, &me, &t, &key, &own).await.map_err(&refused)?;
+        tested(&app, &me, &t, &key, &own).await.map_err(refused)?;
     }
     let written = write(&app, &mut t, key, false, before.modified);
     note(&app, &who, "Tile server changed", &format!("{}: {}", before.name, cut(&parts.join("; "), 600)), &written);
