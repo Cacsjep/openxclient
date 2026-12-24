@@ -23,7 +23,7 @@ const text = (it) => `${it.name} ${it.sub || ''} ${it.search || ''}`;
  * picked at the opening first; `onlyPicked` adds the chip "Only ticked", on at the opening when something is picked.
  * `confirm()` is Enter and a double press. `foot` goes at the end of the lower bar. `change(picked)` is told every change.
  * `tickFolders` (with `many`): a folder whose `kids` are a list has a tick of its own, which ticks or unticks all it holds
- * (a press on the tick, or Space); the rest of its row still opens it. `divide` draws a line under the rows of `top`.
+ * (a press on the tick, or Space; while searching only what of it is shown); the rest of its row still opens it. `divide` draws a line under the rows of `top`.
  */
 export function picker({ items, kinds = null, many = true, picked = new Set(), open = [], top = () => [], pickedFirst = false, onlyPicked = false, tickAll = many,
   placeholder = 'Search…', empty = 'Nothing matches.', none = empty, most = 300, label = '', foot = null, sort = true, tickFolders = false, divide = false, change = () => {}, confirm = () => {} }) {
@@ -68,7 +68,9 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
   /** What of a folder can be ticked, where it has a tick of its own. */
   const ticksOf = (it) => (tickFolders && many && Array.isArray(it.kids) ? it.kids.filter((k) => free(k)) : []);
   const tickFolder = (it) => {
-    const kids = ticksOf(it);
+    // While searching only what of it is shown: a tick never takes what the search left out.
+    const shown = new Set(rows.filter((r) => r.parent === it).map((r) => r.item.id));
+    const kids = ticksOf(it).filter((k) => !term || shown.has(k.id));
     if (!kids.length) return;
     const on = !kids.every((k) => picked.has(k.id));
     for (const k of kids) set(k, on);

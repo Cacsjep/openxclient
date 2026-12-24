@@ -735,6 +735,7 @@ export function statisticsPage(main, { chrome }) {
     const m = MEASURES[what];
     const kind = KINDS[m.kind];
     const [a, b] = range();
+    if (choosing) return; // a second press while the first still reads
     const all = new Map(); // id -> name, of everything offered
     const held = new Set(old?.of);
     const items = async () => {
