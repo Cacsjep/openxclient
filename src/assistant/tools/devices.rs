@@ -54,7 +54,7 @@ pub static TOOLS: &[Tool] = &[
             DISABLED,
         ],
         &[],
-        "Finds things by name and gives their kind, id, name, where they are and state. The way from a name a person says to the id other tools need; with kinds and no words it lists a kind.",
+        "Finds things by name and gives their kind, id, name, where they are and state. The way from a name a person says to the id other tools need; with kinds and no words it lists a kind. `otherKinds`: nothing of the kinds asked for has the name, these of other kinds do.",
     )),
     always(read(
         "cameras_config_list", "devices", "Streams of the cameras read", "/api/streams",

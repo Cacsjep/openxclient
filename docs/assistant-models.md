@@ -95,7 +95,8 @@ Not all tools are offered at once. Every request has:
 
 - `tools_open` (first), with `area`, one of `devices`, `servers`, `system`, `users`, `rules`, `alarms`, `walls`,
   `viewing`, `views`, `page`. Its description says what each holds.
-- `things_find` (search by name: the way from a name to an id), `cameras_config_list` (codec, frame rate and
+- `things_find` (search by name: the way from a name to an id; `otherKinds` in the answer: nothing of the kinds asked
+  for has the name, these things of other kinds do), `cameras_config_list` (codec, frame rate and
   resolution of streams), `system_status_get`.
 - The page tools, `page_…`: show rows, open a camera, group, view, dashboard, map, alarms or a page, go to a
   time, theme and browser settings.
