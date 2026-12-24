@@ -1123,11 +1123,8 @@ fn sweep(frame: &Frame, alive: &[Row], entities: &[Entity], names_of: impl Fn(&s
     let live: HashSet<usize> = alive.iter().filter_map(|r| frame.at(r.t)).collect();
     let known = |i: usize| live.contains(&i) && counts.iter().any(|line| line[i] > 0);
     let shown = |line: &Vec<u32>| (0..n).map(|i| known(i).then_some(line[i])).collect::<Vec<_>>();
-    let said = |list: &Vec<Vec<String>>, line: &Vec<u32>| (0..n).map(|i| {
-        let more = line[i] as usize - list[i].len();
-        if list[i].is_empty() { String::new() } else if more > 0 { format!("{}, and {more} more", list[i].join(", ")) } else { list[i].join(", ") }
-    }).collect::<Vec<_>>();
-    json!({ "good": shown(&counts[0]), "middle": shown(&counts[1]), "bad": shown(&counts[2]), "unknown": shown(&unknown), "middleNames": said(&names[1], &counts[1]), "badNames": said(&names[2], &counts[2]) })
+    // The names of a point as a list, 12 at most: the count says how many more there are.
+    json!({ "good": shown(&counts[0]), "middle": shown(&counts[1]), "bad": shown(&counts[2]), "unknown": shown(&unknown), "middleNames": names[1], "badNames": names[2] })
 }
 
 /// The last state written of every series under `prefix`, whatever the range: what is switched off or gone now.
@@ -2082,7 +2079,7 @@ mod tests {
         let v = sweep(&frame, &alive[..2], &entities, |n, _| n.to_string());
         assert_eq!(v["bad"], json!([0, 1, null]), "the point without a sample of the service is null");
         assert_eq!(v["good"], json!([2, 1, null]));
-        assert_eq!(v["badNames"][1], json!("Gate"));
+        assert_eq!(v["badNames"][1], json!(["Gate"]));
     }
 
     #[test]

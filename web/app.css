@@ -688,7 +688,9 @@
   .pk-mark { flex: none; width: 16px; height: 16px; box-sizing: border-box; border-radius: 4px; border: 1.5px solid color-mix(in srgb, var(--text) 40%, transparent); display: grid; place-items: center; color: var(--on-fill); transition: background var(--t1) var(--ease), border-color var(--t1) var(--ease); }
   .pk-mark .pk-tick, .pk-mark svg { display: grid; width: 12px; height: 12px; }
   .pk-mark svg { transform: scale(0); transition: transform var(--t2) var(--ease-spring); }
-  .pk-row[aria-selected='true'] .pk-mark { background: var(--fill); border-color: var(--fill); } .pk-row[aria-selected='true'] .pk-mark svg { transform: none; }
+  .pk-row:is([aria-selected='true'], .folder.all) .pk-mark { background: var(--fill); border-color: var(--fill); } .pk-row:is([aria-selected='true'], .folder.all) .pk-mark svg { transform: none; }
+  .pk-row.folder.some .pk-mark { border-color: var(--fill); background: linear-gradient(var(--fill), var(--fill)) center / 8px 2px no-repeat; } /* some of a folder ticked */
+  .pk-sep { flex: none; height: 1px; margin: 6px 10px; background: var(--sep); }
   .pk-row.locked { cursor: default; } .pk-row.locked:hover { background: none; } .pk-row.locked :is(.pk-mark, .pk-i, .pk-name) { opacity: 0.45; }
   .pk-i, .pk-fold { flex: none; display: grid; color: var(--sec); } .pk-i svg, .pk-fold svg { width: 16px; height: 16px; }
   .pk-fold svg { transition: transform var(--t1) var(--ease); } .pk-row.folder[aria-expanded='true'] .pk-fold svg { transform: rotate(90deg); }
@@ -1759,7 +1761,7 @@
   .st-block { fill: var(--c); } .st-line { fill: none; stroke: var(--c); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; } .st-asked { stroke-dasharray: 4 4; opacity: 0.6; } .st-area { fill: var(--c); opacity: 0.18; } .st-dot { fill: var(--c); }
   .st-kept { stroke: var(--sec); stroke-width: 1; stroke-dasharray: 2 3; }
   .st-k0 { --k: var(--st-1); } .st-k1 { --k: var(--st-2); } .st-k2 { --k: var(--st-3); } .st-k3 { --k: var(--st-4); } .st-k4 { --k: var(--accent); } .st-k5 { --k: var(--green); }
-  .st-line.st-k { stroke: var(--k); } .st-line.st-thin { stroke-width: 1; } .st-line.st-many { stroke-width: 1; opacity: 0.3; } .st-line.st-hi { stroke-width: 2.8; }
+  .st-line.st-k { stroke: var(--k); } .st-line.st-thin { stroke-width: 1; } .st-line.st-many { stroke-width: 1; opacity: 0.75; } .st-line.st-hi { stroke-width: 2.8; opacity: 1; }
   .st-track { fill: var(--sep); opacity: 0.35; } .st-hirow { fill: color-mix(in srgb, var(--accent) 25%, transparent); stroke: var(--accent); stroke-width: 1; }
   /* What the keys read out of a row of several things: not seen. */
   .st-read { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

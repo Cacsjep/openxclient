@@ -22,9 +22,11 @@ const text = (it) => `${it.name} ${it.sub || ''} ${it.search || ''}`;
  * `picked` is a Set of ids that it changes in place; `open` the folders open at the start. `pickedFirst` puts what was
  * picked at the opening first; `onlyPicked` adds the chip "Only ticked", on at the opening when something is picked.
  * `confirm()` is Enter and a double press. `foot` goes at the end of the lower bar. `change(picked)` is told every change.
+ * `tickFolders` (with `many`): a folder whose `kids` are a list has a tick of its own, which ticks or unticks all it holds
+ * (a press on the tick, or Space); the rest of its row still opens it. `divide` draws a line under the rows of `top`.
  */
 export function picker({ items, kinds = null, many = true, picked = new Set(), open = [], top = () => [], pickedFirst = false, onlyPicked = false, tickAll = many,
-  placeholder = 'Search…', empty = 'Nothing matches.', none = empty, most = 300, label = '', foot = null, sort = true, change = () => {}, confirm = () => {} }) {
+  placeholder = 'Search…', empty = 'Nothing matches.', none = empty, most = 300, label = '', foot = null, sort = true, tickFolders = false, divide = false, change = () => {}, confirm = () => {} }) {
   const first = new Set(picked);
   let kind = kinds?.[0]?.value ?? '';
   let term = '';
@@ -63,12 +65,27 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
   const allIds = () => new Set((top(kind) || []).filter((x) => x.all).map((x) => x.id)); // the rows that stand for the whole kind
   const free = (it) => !it.locked && !isFolder(it) && !(covered && !fixedIds().has(it.id));
 
+  /** What of a folder can be ticked, where it has a tick of its own. */
+  const ticksOf = (it) => (tickFolders && many && Array.isArray(it.kids) ? it.kids.filter((k) => free(k)) : []);
+  const tickFolder = (it) => {
+    const kids = ticksOf(it);
+    if (!kids.length) return;
+    const on = !kids.every((k) => picked.has(k.id));
+    for (const k of kids) set(k, on);
+    tell();
+  };
+
   const tell = () => change(picked);
   const set = (it, on) => { if (!free(it)) return; if (on) picked.add(it.id); else picked.delete(it.id); };
   const mark = () => {
     rows.forEach(({ item, el }, i) => {
-      if (isFolder(item)) el.setAttribute('aria-expanded', String(opened.has(item.id) || !!term));
-      else el.setAttribute('aria-selected', String(picked.has(item.id)));
+      if (isFolder(item)) {
+        el.setAttribute('aria-expanded', String(opened.has(item.id) || !!term));
+        const kids = ticksOf(item);
+        const n = kids.filter((k) => picked.has(k.id)).length;
+        el.classList.toggle('all', n > 0 && n === kids.length);
+        el.classList.toggle('some', n > 0 && n < kids.length);
+      } else el.setAttribute('aria-selected', String(picked.has(item.id)));
       el.classList.toggle('cur', i === cur);
     });
     if (rows[cur]) list.setAttribute('aria-activedescendant', rows[cur].el.id); else list.removeAttribute('aria-activedescendant');
@@ -125,7 +142,8 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
     const under = covered && !folder && !fixedIds().has(it.id) && !it.note;
     return h('div', { class: `pk-row${folder ? ' folder' : ''}${it.locked || under ? ' locked' : ''}${it.tone ? ` is-${it.tone}` : ''}`, id: `${base}-${i}`, role: 'option', 'aria-disabled': it.locked || under ? 'true' : null,
       'data-at': String(i), 'data-tip': it.tip || null, style: depth ? `--depth: ${depth}` : null },
-    folder ? icon('chevron', 'pk-fold') : many ? h('span', { class: 'pk-mark' }, icon('check', 'pk-tick')) : null,
+    folder ? icon('chevron', 'pk-fold') : null,
+    (folder ? ticksOf(it).length : many) ? h('span', { class: 'pk-mark' }, icon('check', 'pk-tick')) : null,
     it.icon || folder ? icon(it.icon || 'folder', 'pk-i') : null,
     h('span', { class: 'pk-name' }, it.name),
     sub ? h('span', { class: 'pk-sub' }, sub) : null);
@@ -193,6 +211,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
       if (r.depth === 0 && r.item.kids) group = null; // a heading of one folder never carries over into the next
       if (r.item.group && r.item.group !== group) { group = r.item.group; kids.push(h('div', { class: `pk-cap${r.depth ? ' in' : ''}`, role: 'presentation' }, group)); }
       kids.push(r.el);
+      if (divide && r === rows[head.length - 1] && rows.length > head.length) kids.push(h('div', { class: 'pk-sep', role: 'presentation' }));
     }
     const nothing = !rows.length && !(term && reading.size);
     fill(list, kids, notes,
@@ -213,7 +232,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
     if (many && e.shiftKey && !isFolder(rows[i].item)) { e.preventDefault(); range(i); cur = i; mark(); return; }
     cur = i;
     anchor = i;
-    toggle(i);
+    if (isFolder(rows[i].item) && e.target.closest('.pk-mark')) tickFolder(rows[i].item); else toggle(i);
     mark();
   });
   list.addEventListener('dblclick', (e) => { const el = e.target.closest('.pk-row'); const it = el && rows[Number(el.dataset.at)]?.item; if (it && !many && free(it)) confirm(); });
@@ -239,7 +258,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
       e.preventDefault();
       if (isFolder(it) && opened.has(it.id) && !term) fold(it, false);
       else if (rows[cur].parent) goTo(rows.findIndex((r) => r.item === rows[cur].parent), { choose: false });
-    } else if (e.key === ' ') { e.preventDefault(); if (cur < 0) goTo(0, { choose: false }); anchor = cur; toggle(cur); mark(); }
+    } else if (e.key === ' ') { e.preventDefault(); if (cur < 0) goTo(0, { choose: false }); anchor = cur; if (rows[cur] && ticksOf(rows[cur].item).length) tickFolder(rows[cur].item); else toggle(cur); mark(); }
     else if (e.key === 'Enter') { e.preventDefault(); if (it && isFolder(it)) { if (!term) fold(it, !opened.has(it.id)); } else confirm(); }
     else if (many && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); tick(true); }
     else if (e.key === 'Escape' && term) { e.preventDefault(); clear(); }

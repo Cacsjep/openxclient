@@ -298,7 +298,9 @@ Rules and alarm definitions in detail:
   alarm definitions, events, actions, drivers, owners) is the same component. Rows and search are 13 px
   with a tick of 16 px; a picker dialog is 768 px wide (a fifth more than a form) with a list of 312 px,
   taller when the dialog holds only the picker. A list never shows more than 300 rows ("N more. Narrow
-  the search to see them."). Choosing all of a kind ("All cameras") is the first row of its kind
+  the search to see them."). Where a folder is a set to take as a whole (the device groups in the chooser of the Statistics), it has a tick of
+  its own that ticks all it holds (`tickFolders`: filled with all ticked, a dash with some; the rest of its row opens it), and a line
+  parts the rows on top from the list (`divide`). Choosing all of a kind ("All cameras") is the first row of its kind
   wherever Milestone allows it; ticked, it stands for the kind: the other rows are dimmed and cannot be ticked, and what
   was ticked of them is let go. What is switched off in Milestone is hidden until "Show disabled" (offered only while
   the kind has such items; `off` of `rules/things`). Not on it: the report folder chooser, the Columns dialog, the export's

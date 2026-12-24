@@ -14,6 +14,7 @@ import { confirmDialog, shareBar, run, keepFocus, menuAt, emptyMark } from './ui
 import { pickDialog } from './picker.js';
 import { card as settingsCard } from './sheet.js';
 import { onReset } from './state.js';
+import { deviceGroups, loadGroups } from './devadmin.js';
 
 const MIN = 60_000;
 const HOUR = 3_600_000;
@@ -30,7 +31,7 @@ const STRIP_AGAIN = 300_000;
 const IDS = 300;
 /** Rows at most. */
 const SOURCES = 24;
-/** Up to this many lines have a colour each. */
+/** Up to this many lines have a colour of the page each; the lines after them one of `hueOf`, and are thin. */
 const FEW = 6;
 /** Lines the tip names at most; of more it says how many it leaves out. */
 const TIP_ROWS = 12;
@@ -63,24 +64,24 @@ const OURS = 'This service';
 
 /**
  * `group` of the menu, `hint` its second line there, `kind` of thing (none: of the whole system, then `part` is its
- * reading and `of` what its row says), `tone` of its colour, `how` it is drawn ('state' counts or stretches, 'line',
+ * reading and `of` what its row says; with a kind `all`: what the one line of all of them is), `tone` of its colour, `how` it is drawn ('state' counts or stretches, 'line',
  * 'area', 'bars'), `words(v, one)` what a value says (`peak(v)`: what the highest of the scale says, where that differs).
  */
 const MEASURES = {
-  outages: { group: 'Cameras', name: 'Outages', kind: 'cam', tone: 'bad', how: 'state', words: onOff('online', 'offline'), hint: 'When a camera was offline, and for how long.' },
-  bps: { group: 'Cameras', name: 'Bit rate', kind: 'cam', tone: 'c1', how: 'line', words: bitrate, hint: 'How much video the camera sends, in bits a second.' },
-  fps: { group: 'Cameras', name: 'Frames a second', kind: 'cam', tone: 'c3', how: 'line', words: (v) => `${num(v, 1)} frames a second`, hint: 'How many pictures the camera sends each second.' },
-  used: { group: 'Cameras', name: 'Used space', kind: 'cam', tone: 'c4', how: 'area', words: bytes, hint: "How much room the camera's recordings take." },
-  span: { group: 'Cameras', name: 'Recording span', kind: 'cam', tone: 'c2', how: 'area', peak: reach, words: (v, one) => (one ? reach(v) : `shortest ${reach(v)}`), hint: "How many days back the camera's recordings reach." },
+  outages: { group: 'Cameras', name: 'Outages', kind: 'cam', all: 'how many are offline', tone: 'bad', how: 'state', words: onOff('online', 'offline'), hint: 'When a camera was offline, and for how long.' },
+  bps: { group: 'Cameras', name: 'Bit rate', kind: 'cam', all: 'total', tone: 'c1', how: 'line', words: bitrate, hint: 'How much video the camera sends, in bits a second.' },
+  fps: { group: 'Cameras', name: 'Frames a second', kind: 'cam', all: 'average', tone: 'c3', how: 'line', words: (v) => `${num(v, 1)} frames a second`, hint: 'How many pictures the camera sends each second.' },
+  used: { group: 'Cameras', name: 'Used space', kind: 'cam', all: 'total', tone: 'c4', how: 'area', words: bytes, hint: "How much room the camera's recordings take." },
+  span: { group: 'Cameras', name: 'Recording span', kind: 'cam', all: 'shortest', tone: 'c2', how: 'area', peak: reach, words: (v, one) => (one ? reach(v) : `shortest ${reach(v)}`), hint: "How many days back the camera's recordings reach." },
   online: { group: 'Cameras', name: 'Cameras online', part: 'cameras', of: 'All cameras', tone: 'c2', how: 'line', words: (v) => `${num(v)} online`, hint: 'How many cameras were online.' },
   unlicensed: { group: 'Cameras', name: 'Cameras not licensed', part: 'cameras', of: 'All cameras', tone: 'bad', how: 'bars', words: (v) => `${num(v)} not licensed`, hint: 'How many cameras had no licence.' },
-  conn: { group: 'Recording servers', name: 'Connection', kind: 'rec', tone: 'c2', how: 'state', words: onOff('connected', 'not connected'), hint: 'When a recording server was not connected.' },
-  recorded: { group: 'Recording servers', name: 'Recorded', kind: 'rec', tone: 'c1', how: 'line', words: bitrate, hint: 'How much video is written to storage each second.' },
-  received: { group: 'Recording servers', name: 'Received', kind: 'rec', tone: 'c3', how: 'line', words: bitrate, hint: 'How much video comes in from the cameras each second.' },
-  rsOnline: { group: 'Recording servers', name: 'Cameras online', kind: 'rec', tone: 'c2', how: 'line', words: (v) => `${num(v)} online`, hint: 'How many cameras of a recording server were online.' },
-  rsOffline: { group: 'Recording servers', name: 'Cameras offline', kind: 'rec', tone: 'bad', how: 'bars', words: (v) => `${num(v)} offline`, hint: 'How many cameras of a recording server were offline.' },
-  rsAnswer: { group: 'Recording servers', name: 'Status answer time', kind: 'rec', tone: 'c4', how: 'line', words: (v, one) => (one ? ms(v) : `slowest ${ms(v)}`), peak: ms, hint: 'How long a recording server took to say how it is.' },
-  usage: { group: 'Storages', name: 'Usage', kind: 'sto', tone: 'c4', how: 'area', most: 100, words: (v) => `${num(v)} %`, hint: 'How full a storage is, in percent.' },
+  conn: { group: 'Recording servers', name: 'Connection', kind: 'rec', all: 'how many are not connected', tone: 'c2', how: 'state', words: onOff('connected', 'not connected'), hint: 'When a recording server was not connected.' },
+  recorded: { group: 'Recording servers', name: 'Recorded', kind: 'rec', all: 'total', tone: 'c1', how: 'line', words: bitrate, hint: 'How much video is written to storage each second.' },
+  received: { group: 'Recording servers', name: 'Received', kind: 'rec', all: 'total', tone: 'c3', how: 'line', words: bitrate, hint: 'How much video comes in from the cameras each second.' },
+  rsOnline: { group: 'Recording servers', name: 'Cameras online', kind: 'rec', all: 'total', tone: 'c2', how: 'line', words: (v) => `${num(v)} online`, hint: 'How many cameras of a recording server were online.' },
+  rsOffline: { group: 'Recording servers', name: 'Cameras offline', kind: 'rec', all: 'total', tone: 'bad', how: 'bars', words: (v) => `${num(v)} offline`, hint: 'How many cameras of a recording server were offline.' },
+  rsAnswer: { group: 'Recording servers', name: 'Status answer time', kind: 'rec', all: 'slowest', tone: 'c4', how: 'line', words: (v, one) => (one ? ms(v) : `slowest ${ms(v)}`), peak: ms, hint: 'How long a recording server took to say how it is.' },
+  usage: { group: 'Storages', name: 'Usage', kind: 'sto', all: 'fullest', tone: 'c4', how: 'area', most: 100, words: (v) => `${num(v)} %`, hint: 'How full a storage is, in percent.' },
   answer: { group: 'Milestone', name: 'Milestone answer time', part: 'milestone', tone: 'c3', how: 'line', words: ms, hint: 'How long the management server took to answer.' },
   requests: { group: 'Milestone', name: 'Milestone requests', part: 'milestone', tone: 'c1', how: 'line', words: aMinute, hint: 'How often this service asked the management server.' },
   failed: { group: 'Milestone', name: 'Milestone requests failed', part: 'milestone', tone: 'bad', how: 'bars', words: aMinute, hint: 'Requests to the management server that failed.' },
@@ -99,6 +100,9 @@ const MEASURES = {
 };
 
 const DEFAULTS = [{ what: 'outages', of: null }, { what: 'bps', of: null }, { what: 'usage', of: null }];
+
+/** The colour of line `n` of a row, past the colours of the page: hues a golden angle apart, so neighbours differ. */
+const hueOf = (n) => `hsl(${Math.round((n * 137.508) % 360)} 68% 56%)`;
 
 const several = (of) => !!of && of.length > 1;
 /** Two sources that show the same. */
@@ -386,10 +390,11 @@ function laneSvg(source, got, from, to, W, since) {
   if (got.lines) {
     const few = got.lines.length <= FEW;
     view.paths = new Map(got.lines.map((l, n) => {
-      const cls = few ? `st-line st-k st-k${n}` : 'st-line';
+      const cls = n < FEW ? `st-line st-k st-k${n}` : 'st-line st-k';
+      const style = n < FEW ? null : `--k: ${hueOf(n)}`;
       const { d } = trace(l.values);
-      g.append(s('path', { class: few ? cls : `${cls} st-many`, d }));
-      return [l.id, { d, cls }];
+      g.append(s('path', { class: few ? cls : `${cls} st-many`, style, d }));
+      return [l.id, { d, cls, style }];
     }));
     // The line under the pointer once more, on top.
     view.hi = s('path', {});
@@ -688,7 +693,8 @@ export function statisticsPage(main, { chrome }) {
   const ofWhat = (source) => {
     const { kind, of } = MEASURES[source.what];
     if (!kind) return of || '';
-    if (!source.of) return KINDS[kind].all;
+    // What the one line of all of them is, said with it; of on and off the count says it.
+    if (!source.of) return MEASURES[source.what].how === 'state' ? KINDS[kind].all : `${KINDS[kind].all}, ${MEASURES[source.what].all}`;
     if (several(source.of)) return `${source.of.length} ${KINDS[kind].many.toLowerCase()}`;
     return names.get(`${kind}:${source.of[0]}`) || '…';
   };
@@ -722,28 +728,59 @@ export function statisticsPage(main, { chrome }) {
   }
 
   /**
-   * Of what: all of the kind, or things of it, out of what statistics were written for and is not switched off. What is
-   * ticked is one row; `old`: the row whose things are changed.
+   * Of what: all of the kind as one line, all of it each on its own, or things of it, out of what statistics were written
+   * for and is not switched off. What is ticked is one row; `old`: the row whose things are changed.
    */
   async function choose(what, old = null) {
     const m = MEASURES[what];
     const kind = KINDS[m.kind];
     const [a, b] = range();
+    const all = new Map(); // id -> name, of everything offered
+    const held = new Set(old?.of);
     const items = async () => {
       const d = await get(pathOf(m.kind === 'cam' ? 'cameras' : 'recorders', a, b));
-      const list = m.kind === 'cam' ? d.cameras : m.kind === 'rec' ? d.recorders : d.storages?.map((x) => ({ id: x.id, name: `${x.recorder} · ${x.name}` }));
-      return (list || []).map((x) => ({ id: x.id, name: x.name }));
+      if (m.kind === 'rec') { for (const x of d.recorders || []) all.set(x.id, x.name); return [...all].map(([id, name]) => ({ id, name })); }
+      // The storages of a recording server are its folder; the cameras are in the folders of their device groups, one
+      // in several groups in each, one in none beside the folders. A folder is ticked as a whole.
+      const folders = new Map(); // name -> [{ id, name }]
+      const into = (folder, id, name) => { if (!folders.has(folder)) folders.set(folder, []); if (!folders.get(folder).some((x) => x.id === id)) folders.get(folder).push({ id, name }); };
+      if (m.kind === 'sto') {
+        for (const x of d.storages || []) { all.set(x.id, `${x.recorder} · ${x.name}`); into(x.recorder, x.id, x.name); }
+      } else {
+        for (const x of d.cameras || []) all.set(x.id, x.name);
+        // Without the groups (they could not be read) the cameras are one list.
+        if (!deviceGroups('cameras')) await loadGroups('cameras');
+        const walk = (groups, path) => {
+          for (const g of groups || []) {
+            const here = [...path, g.name];
+            for (const dev of g.devices || []) { const id = String(dev.id).toLowerCase(); if (all.has(id)) into(here.join(' › '), id, all.get(id)); }
+            walk(g.groups, here);
+          }
+        };
+        walk(deviceGroups('cameras'), []);
+      }
+      const inside = new Set([...folders.values()].flat().map((x) => x.id));
+      return [...[...folders].map(([name, kids]) => ({ id: `folder:${name}`, name, sub: plural(kids.length, kind.one), kids })),
+        ...[...all].filter(([id]) => !inside.has(id)).map(([id, name]) => ({ id, name }))];
     };
+    const each = m.how === 'state' ? 'a strip each' : 'a line each';
+    const top = () => [added(what) ? null : { id: 'all', name: `${kind.all} as one line (${m.all})` }, { id: 'each', name: `${kind.all}, ${each}` }].filter(Boolean);
     choosing = true;
-    const got = await pickDialog({ title: `${m.name}: which ${kind.many.toLowerCase()}`, primary: old ? 'Change' : 'Add', need: 'Choose at least one.', many: true, most: IDS, items, picked: new Set(old?.of), pickedFirst: !!old, top: () => (added(what) ? [] : [{ id: 'all', name: `${kind.all}, together in one row` }]), placeholder: `Search ${kind.many.toLowerCase()}…`, empty: `No ${kind.one} matches.`, label: kind.many });
+    // Read before the dialog opens: the folders that hold what the row has are open in it.
+    let list;
+    try { list = await items(); } catch (e) { choosing = false; toast(e.message, { kind: 'bad' }); return; }
+    if (over) return;
+    const open = list.filter((x) => x.kids?.some((k) => held.has(k.id))).map((x) => x.id);
+    const got = await pickDialog({ title: `${m.name}: which ${kind.many.toLowerCase()}`, primary: old ? 'Change' : 'Add', need: 'Choose at least one.', many: true, most: IDS, items: list, open, picked: new Set(old?.of), pickedFirst: !!old, top, tickFolders: true, divide: true, placeholder: `Search ${kind.many.toLowerCase()}…`, empty: `No ${kind.one} matches.`, label: kind.many });
     choosing = false;
     if (over || !got?.length) return;
-    // One of the row that the list does not have (nothing written of it yet) stays in it.
-    const things = got.filter((one) => one.id !== 'all' && (one.name || old?.of.includes(one.id)));
-    for (const one of things) if (one.name) names.set(`${m.kind}:${one.id}`, one.name);
+    const ticked = new Set(got.map((one) => one.id));
+    // "A line each": all there are. One of the row that the list does not have (nothing written of it yet) stays in it.
+    const things = ticked.has('each') ? [...all.keys()] : [...ticked].filter((id) => all.has(id) || held.has(id));
+    for (const id of things) if (all.has(id)) names.set(`${m.kind}:${id}`, all.get(id));
     if (things.length > IDS) toast(`At most ${IDS} ${kind.many.toLowerCase()} can be in one row: ${IDS} of ${things.length} were taken.`);
-    // "All together" ticked beside single ones is a row of its own.
-    place([got.some((one) => one.id === 'all') ? { what, of: null } : null, things.length ? { what, of: things.slice(0, IDS).map((one) => one.id) } : null].filter(Boolean), old);
+    // "As one line" ticked beside single ones is a row of its own.
+    place([ticked.has('all') ? { what, of: null } : null, things.length ? { what, of: things.slice(0, IDS) } : null].filter(Boolean), old);
   }
 
   function menu(e) {
@@ -853,7 +890,7 @@ export function statisticsPage(main, { chrome }) {
 
   /**
    * The side and the highlight of a row of several things; `i` is the point at the crosshair, else the latest. Gives
-   * what the tip says of it: `sum`, `rows` (`{ k, name, says, on, wrong, tag }`), `more` left out and `notes`.
+   * what the tip says of it: `sum`, `rows` (`{ k | hue, name, says, on, wrong, tag }`), `more` left out and `notes`.
    */
   function hoverMany(lane, i) {
     const m = MEASURES[lane.source.what];
@@ -889,11 +926,12 @@ export function statisticsPage(main, { chrome }) {
     const path = one && view?.paths.get(one.id);
     view?.hi.setAttribute('class', path ? `${path.cls} st-hi` : '');
     view?.hi.setAttribute('d', path ? path.d : '');
+    if (path?.style) view.hi.setAttribute('style', path.style); else view?.hi.removeAttribute('style');
     if (!view) return null;
     // By value, the highest first. Of more than the tip names: the highest ones, the named one, and the lowest.
-    const few = got.lines.length <= FEW;
     const [top, low] = [sorted[0], sorted.length > 1 ? sorted.at(-1) : null];
-    const row = (x) => ({ k: few ? `st-k${got.lines.indexOf(x[0])}` : '', name: x[0].name, says: m.words(x[1], true), on: x[0] === one, tag: !low ? '' : x === top ? 'highest' : x === low ? 'lowest' : '' });
+    const colour = (n) => (n < FEW ? { k: `st-k${n}` } : { hue: hueOf(n) });
+    const row = (x) => ({ ...colour(got.lines.indexOf(x[0])), name: x[0].name, says: m.words(x[1], true), on: x[0] === one, tag: !low ? '' : x === top ? 'highest' : x === low ? 'lowest' : '' });
     let list = sorted;
     if (sorted.length > TIP_ROWS) {
       const head = sorted.slice(0, TIP_ROWS - 2);
@@ -913,7 +951,7 @@ export function statisticsPage(main, { chrome }) {
     tip.hidden = !some || cross === null;
     if (tip.hidden) return;
     const [a, b] = range();
-    const line = ({ k, name, says, on, wrong, quiet, tag }) => h('div', { class: ['st-tip-row', k, on ? 'on' : '', wrong ? 'st-wrong' : '', quiet ? 'quiet' : ''].filter(Boolean).join(' ') },
+    const line = ({ k, hue, name, says, on, wrong, quiet, tag }) => h('div', { class: ['st-tip-row', k, on ? 'on' : '', wrong ? 'st-wrong' : '', quiet ? 'quiet' : ''].filter(Boolean).join(' '), style: hue ? `--k: ${hue}` : null },
       h('i', {}), h('span', { class: 'st-tip-name' }, name), tag ? h('small', {}, tag) : null, h('span', { class: 'st-tip-says' }, says));
     // The rows left out stand before the last one where that is the lowest.
     const rest = said.more ? h('div', { class: 'st-tip-more' }, `and ${num(said.more)} more`) : null;
@@ -973,11 +1011,14 @@ export function statisticsPage(main, { chrome }) {
       // the row counts them: not a line under the count (the rows keep their height while the pointer moves; owner,
       // 2026-12-23).
       const d = data.get(keyOf(lane.source));
-      const list = lane.source.what === 'outages' ? d?.offline?.badNames : lane.source.what === 'conn' ? d?.state?.badNames : lane.source.what === 'span' ? d?.total?.spanOf : null;
+      // Which are off, a row each (the service names 12 at most; the tip `TIP_ROWS` rows in all).
+      const off = (!one && (lane.source.what === 'outages' ? d?.offline?.badNames : lane.source.what === 'conn' ? d?.state?.badNames : null)?.[i]) || [];
+      const named = off.slice(0, TIP_ROWS - 1);
       said = {
-        rows: [{ name: ofWhat(lane.source), says: lane.value.textContent, wrong: m.how === 'state' && !!v }, ...each.map((x) => ({ k: `st-k${lane.got.streams.indexOf(x) + 1}`, name: x.name, says: m.words(x.bps[i]) }))],
-        more: 0,
-        notes: [(!one && list?.[i]) || ''].filter(Boolean),
+        rows: [{ name: ofWhat(lane.source), says: lane.value.textContent, wrong: m.how === 'state' && !!v }, ...each.map((x) => ({ k: `st-k${lane.got.streams.indexOf(x) + 1}`, name: x.name, says: m.words(x.bps[i]) })),
+          ...named.map((name) => ({ name, says: m.words(1, true), wrong: true }))],
+        more: off.length ? Math.max(0, (v || 0) - named.length) : 0,
+        notes: [(!one && lane.source.what === 'span' && d?.total?.spanOf?.[i]) || ''].filter(Boolean),
       };
     }
     paintTip(tipped, said);

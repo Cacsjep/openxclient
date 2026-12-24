@@ -19,9 +19,13 @@ with 30 lines, not 30 rows.
 ## Choosing what you see
 
 Press **+ Add data**, choose what to see (each entry says in a line what it is), and then of which cameras, recording
-servers or storages: all of them together, or those you tick, found with the search. Everything ticked at once
-(Shift ticks a stretch) is **one row** with one chip, such as "3 cameras", up to 300 things. "All ..., together in one
-row" ticked beside them is a row of its own. The same camera may be in several rows, so that sets can be compared.
+servers or storages. The first two choices are all of them: **as one line**, with what that line is in brackets (the
+total, the average, the shortest and so on, as the table below says; the row says it too, such as "All cameras,
+average"), or **a line each**, which takes all there are at that moment. Under them are the single ones, found with
+the search: cameras in the folders of their device groups, storages in the folder of their recording server. The tick
+of a folder ticks all it holds. Everything ticked at once (Shift ticks a stretch) is **one row** with one chip, such
+as "3 cameras", up to 300 things. "As one line" ticked beside them is a row of its own. The same camera may be in
+several rows, so that sets can be compared.
 
 A press on the words of a chip opens the chooser again with its things ticked, to change them. The **×** on a chip
 removes its row, and **Remove all**, beside **+ Add data** in front of the chips, removes every row at once. At most
@@ -30,13 +34,13 @@ of all cameras and the usage of all storages.
 
 ## Several things in one row
 
-- **Values** (bit rate, frames, used space, usage and so on) are a line for each thing on one scale. Up to six lines
-  have a colour each, with their names beside the row. More are drawn thin in the colour of the row, and the line
-  nearest to the pointer is drawn in full on top.
-- Beside the row you read, at the moment under the pointer, the name and value of the nearest line, the highest and
-  the lowest. Hold the pointer over a cut name to see all of it.
+- **Values** (bit rate, frames, used space, usage and so on) are a line for each thing on one scale, each in a colour
+  of its own. More than six are drawn thin, and the line nearest to the pointer is drawn in full on top.
+- A tooltip at the pointer names the lines with their colours and values at that moment, the highest first, with the
+  highest and the lowest marked; of more than twelve it says how many it leaves out.
 - **Outages** and **Connection** are a thin strip for each thing, in the order of their names, coloured where it was
-  offline or not connected. Beside the row is how many were off, and the strip under the pointer is named. When there
+  offline or not connected. Beside the row is how many were off, and the tooltip names the strip under the pointer
+  and the others that were off. A row of all cameras as one line names in its tooltip which were offline. When there
   are more than fit, those with the most time off are shown, and the row says how many of them.
 - With the keyboard, Up and Down go through the lines or strips of the focused row, so that each can be named.
 - The strip at the top shows of such a row the highest value, or how many were offline.
