@@ -101,7 +101,8 @@ More than 20,000 alarms in a range are not counted: the newest ones are, and a s
 
 The list follows XProtect every 5 seconds while the Viewing mode is on the screen and the browser tab is in sight.
 A new alarm shows a message "New alarm: <name> – <source>"; a press on it opens the alarm. Several at once are one
-message ("3 new alarms") that shows the list. The strip at the bottom of the side names the newest new alarm until it is
+message ("3 new alarms") that shows the list. While an [alarm view](../alarm-views/) shows, there is no message: the
+alarm comes onto the wall. The strip at the bottom of the side names the newest new alarm until it is
 acknowledged, put on hold or closed.
 
 With **Sound for a new alarm** in the [Client Settings](../views/#client-settings) two short quiet tones come with the

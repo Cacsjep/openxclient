@@ -18,6 +18,7 @@
 //     .give(what)    { title, alarms }: the panel lists these (a bar of the statistics, alarmstats.js) until they are let go
 //                    (onGiven), null: its own list again. onChanged(alarms) gets what was read anew; onStats: the chart icon
 //   onArchive(ids, at): "Open in the Archive" of the dialog, with the cameras of the alarm the user may play back
+//   quiet(): true while a new alarm needs no toast (an alarm view shows); the sound is played all the same
 //     .destroy()
 import { h, fill, toast, when, matches, plural, ic, icon, keep, kept, moreLine } from './util.js';
 import { get, post } from './api.js';
@@ -53,7 +54,7 @@ function personItem(who) {
 /** What an action may be done to: not to what it would leave as it is. */
 const fits = (act, a) => (act === 'acknowledge' ? ![4, 11].includes(a.state.level) : act === 'hold' ? ![9, 11].includes(a.state.level) : act === 'close' ? a.state.level !== 11 : true);
 
-export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onPanel = () => {}, onStats = () => {}, onGiven = () => {}, onChanged = () => {}, onArchive = () => {} } = {}) {
+export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onPanel = () => {}, onStats = () => {}, onGiven = () => {}, onChanged = () => {}, onArchive = () => {}, quiet = () => false } = {}) {
   let dead = false;
   const open = new Map(); // id → alarm: the open ones, as read and then followed
   let given = null; // { title, alarms }: what a bar of the statistics counts, listed instead of the panel's own
@@ -555,6 +556,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   function tell(fresh) {
     if (!fresh.length) return;
     if (client.sound) chimeFor(fresh.map((a) => a.id));
+    if (quiet()) return; // an alarm view shows: the alarm comes onto the wall, which says it
     const one = fresh.length === 1 ? fresh[0] : null;
     const go = () => (one ? openAlarm(one.id) : onPanel());
     const leave = toast(one ? `New alarm: ${one.name} – ${one.source || 'unknown source'}` : `${fresh.length} new alarms`, { kind: 'alarm', stay: 10000, action: { label: one ? 'Open' : 'Show', run: go } });

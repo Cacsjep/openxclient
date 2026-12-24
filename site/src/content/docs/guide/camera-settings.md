@@ -112,7 +112,7 @@ The other kinds of devices have a page too, see
 ## Several cameras at once
 
 Choose cameras in the tree with **Ctrl** or **Shift**, open the menu with the right mouse button and take
-**Settings of N cameras…**. The menu of a hardware, a device group of cameras and a recording server has the same
+**Settings of N cameras…**. The menu of a hardware and of a device group of cameras has the same
 entry, for all the cameras below it.
 
 - A value all of them have is shown as on the page of one camera. Where they do not agree it says **Different**: press

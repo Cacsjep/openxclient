@@ -2,6 +2,8 @@
 // open alarm with a camera. The alarms come from the alarm centre the mode already runs (alarms.js), which also sends what
 // is done to them: the wall reads no alarm list of its own. A tile shows a still of the moment of the alarm; the selected
 // one and the ones the user has play live. Which alarm stands where is `arrange`, a function of its arguments alone.
+// A live picture is zoomed as in a cell of the Viewing mode (zoom.js), and the camera of the selected tile is moved by
+// the same layer and presets (ptz.js, presets.js).
 //
 //   alarmWall(id, { alarms, cameras, onPanel, onName, onGone })
 //     .el         the wall
@@ -13,6 +15,9 @@ import { confirmDialog, formDialog, menuAt, isMenuKey } from './ui.js';
 import { liveView, mirrorView } from './live.js';
 import { client, onClient } from './client.js';
 import { PRIORITY, person } from './alarms.js';
+import { ptzLayer, PRESET, MOVE } from './ptz.js';
+import { presetMenu } from './presets.js';
+import { zoomer } from './zoom.js';
 
 const EVERY = 1000; // ages count, and a wall that was held is put in order once it was left alone
 const IDLE = 5000; // this long without a selection or the pointer on it, and a calm wall is put in order
@@ -42,9 +47,10 @@ export const sideFor = (n, most) => Math.min(most, Math.max(1, Math.ceil(Math.sq
 
 /**
  * Which alarm stands where. `alarms` are those the wall may show; `places` what stands now (ids or null, one a square);
- * `grid` the largest grid of the view; `hold` while somebody works on a calm wall: nothing changes place, the grid keeps
- * its size, and an alarm that comes takes a free square or waits.
- * Answers { places, side, waiting (they would be on the wall in order), more (they do not fit), top (the order) }.
+ * `grid` the largest grid of the view; `hold` while somebody works on a calm wall: no tile changes its place among the
+ * others, the square of an alarm that is no longer among `alarms` (closed) is free at once, and an alarm that comes takes
+ * a free square; without one the grid grows by itself, up to the view's largest (nobody presses for it: owner, 2026-12-24).
+ * Answers { places, side, more (they do not fit) }.
  */
 export function arrange(alarms, { order, grid, places = [], hold = false }) {
   const sorted = inOrder(alarms, order);
@@ -53,19 +59,21 @@ export function arrange(alarms, { order, grid, places = [], hold = false }) {
   if (!hold || !places.some(Boolean)) {
     const side = sideFor(top.length, grid);
     const next = Array.from({ length: side * side }, (_, i) => top[i]?.id ?? null);
-    return { places: next, side, waiting: [], more };
+    return { places: next, side, more };
   }
-  const side = Math.round(Math.sqrt(places.length));
-  const next = [...places];
-  const waiting = [];
+  let side = Math.round(Math.sqrt(places.length));
+  const there = new Set(alarms.map((a) => a.id));
+  const next = places.map((x) => (there.has(x) ? x : null));
+  const late = []; // the largest grid is full of what stands there
   for (const a of top) {
     if (next.includes(a.id)) continue;
+    if (!next.includes(null) && side < grid) { side += 1; while (next.length < side * side) next.push(null); }
     const free = next.indexOf(null);
-    if (free < 0) waiting.push(a);
+    if (free < 0) late.push(a);
     else next[free] = a.id;
   }
   // One that stands on the wall is not among those that do not fit, wherever it now is in the order.
-  return { places: next, side, waiting, more: more.filter((a) => !next.includes(a.id)) };
+  return { places: next, side, more: [...late, ...more.filter((a) => !next.includes(a.id))] };
 }
 
 // ---------- the pictures of the moment of an alarm
@@ -77,9 +85,10 @@ const asData = (blob) => new Promise((done, failed) => { const r = new FileReade
 
 // ---------- the actions of a tile
 
-const ACTS = { accept: ['tick', 'Accept'], hold: ['pause', 'Hold'], resume: ['play', 'Resume'], giveback: ['undo', 'Give back'], clear: ['done', 'Clear'], takeover: ['user', 'Take over'], more: ['more', 'More'] };
+const ACTS = { accept: ['tick', 'Accept'], hold: ['pause', 'Hold'], resume: ['play', 'Resume'], giveback: ['undo', 'Give back'], clear: ['close', 'Clear'], takeover: ['user', 'Take over'], more: ['more', 'More'] };
 const SENT = { accept: 'accept', hold: 'hold', resume: 'acknowledge', giveback: 'giveback' };
 const KEYS = { a: 'accept', h: 'hold', r: 'resume', g: 'giveback', c: 'clear' };
+const TOOLS = { ptz: [MOVE, 'PTZ control'], preset: [PRESET, 'Presets'] };
 
 /** Somebody else has it: not New (that is free for whoever takes it), assigned, and not to me. */
 const others = (a) => !!a.assignedTo && !a.mine && a.state.level !== 1;
@@ -89,7 +98,8 @@ export function offered(a) {
   if (others(a)) return { acts: ['takeover', 'more'], primary: 'takeover' };
   if (a.state.level === 9) return a.assignedTo ? { acts: ['resume', 'giveback', 'clear', 'more'], primary: 'resume' } : { acts: ['accept', 'resume', 'clear', 'more'], primary: 'resume' };
   if (a.state.level !== 1 && a.mine) return { acts: ['hold', 'giveback', 'clear', 'more'], primary: 'clear' };
-  return { acts: ['accept', 'hold', 'clear', 'more'], primary: 'accept' };
+  // Nobody's: it is accepted first. Hold comes with having it.
+  return { acts: ['accept', 'clear', 'more'], primary: 'accept' };
 }
 
 function whoWords(a) {
@@ -124,12 +134,12 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
   let waitTill = 0; // no picture is asked for before this: the service said too many
   const busy = new Set(); // alarms an action is sent for
   const tiles = new Map(); // alarm id → the tile
-  const last = new Map(); // alarm id → the alarm as last seen open: a closed one keeps its place with it
-  const players = new Map(); // camera id → { view, owner, mirrors: Map(alarm id → mirror) }
+  const last = new Map(); // alarm id → the alarm as last seen open: an action that is still on its way reads it here
+  const players = new Map(); // camera id → { view, owner, ids (the tiles that show it), mirrors: Map(alarm id → mirror) }
+  let steer = null; // the PTZ layer of the selected tile: { alarmId, camId, layer }
 
-  const count = h('strong', { class: 'aw-count' });
   const note = h('span', { class: 'sec' });
-  const head = h('div', { class: 'aw-top' }, count, note);
+  const head = h('div', { class: 'aw-top' }, note);
   const bars = h('div', { class: 'aw-bars' });
   const box = h('div', { class: 'aw-grid' });
   const empty = h('div', { class: 'aw-empty' });
@@ -151,22 +161,29 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
   function makeTile(alarmId) {
     const t = {
       prio: h('span', { class: 'aw-prio' }), name: h('span', { class: 'aw-name' }), age: h('span', { class: 'aw-age' }),
-      media: h('div', { class: 'aw-media' }), tag: h('span', { class: 'aw-tag' }), more: h('button', { class: 'aw-more', type: 'button' }),
-      who: h('span', { class: 'aw-who' }), acts: h('span', { class: 'aw-acts' }), sign: '', shows: '',
+      media: h('div', { class: 'aw-media' }), cam: h('span', { class: 'aw-cam' }), moreText: h('span'), who: h('span', { class: 'aw-who' }),
+      tools: h('span', { class: 'aw-tools' }), acts: h('span', { class: 'aw-acts' }), sign: '', toolSign: '', shows: '',
     };
-    t.el = h('div', { class: 'aw-tile', role: 'group', tabindex: '-1', dataset: { id: alarmId } },
-      h('div', { class: 'aw-pic' }, t.media, h('div', { class: 'aw-head' }, t.prio, t.name, t.age), t.tag, t.more, h('div', { class: 'aw-foot' }, t.who, t.acts)));
+    t.more = h('button', { class: 'aw-more', type: 'button' }, h('span', { class: 'aw-mi', prop: { innerHTML: ic('camera') } }), t.moreText);
+    const sep = () => h('i', { class: 'aw-sep' });
+    // All there is to press is one bar at the top right (owner's choice of three drafts, 2026-12-24): the time, the
+    // alarm's next camera, PTZ and presets of the selected tile, the actions. The foot of the picture stays free.
+    t.pic = h('div', { class: 'aw-pic' }, t.media, h('div', { class: 'aw-head' }, h('div', { class: 'aw-id' }, h('div', { class: 'aw-line' }, t.prio, t.name), t.who),
+      h('div', { class: 'aw-bar' }, t.age, sep(), t.more, sep(), t.tools, sep(), t.acts)), t.cam);
+    t.el = h('div', { class: 'aw-tile', role: 'group', tabindex: '-1', dataset: { id: alarmId } }, t.pic);
+    // While the PTZ layer is open the wheel and the pointer are the camera's own.
+    t.zoom = zoomer(t.pic, { picture: () => t.media.querySelector(':scope > .live > .live-pic'), fills: () => client.fit === 'fill', allowed: () => steer?.alarmId !== alarmId, onChange: sharpenAll });
     // The next camera of the alarm, in this tile.
     t.more.addEventListener('click', () => {
       const a = last.get(alarmId);
       const n = a ? camerasOf(a).length : 0;
-      if (n < 2 || t.closed) return;
+      if (n < 2) return;
       turned.set(alarmId, ((turned.get(alarmId) || 0) + 1) % n);
       update();
     });
     t.el.addEventListener('click', (e) => { if (!e.target.closest('button')) choose(alarmId); });
-    t.el.addEventListener('dblclick', (e) => { if (!e.target.closest('button') && !t.closed) alarms.open(alarmId); });
-    t.el.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!t.closed) moreMenu(alarmId, e.clientX, e.clientY); });
+    t.el.addEventListener('dblclick', (e) => { if (!e.target.closest('button, .ptz')) alarms.open(alarmId); });
+    t.el.addEventListener('contextmenu', (e) => { e.preventDefault(); moreMenu(alarmId, e.clientX, e.clientY); });
     t.el.addEventListener('focus', () => { if (t.el.matches(':focus-visible')) choose(alarmId); });
     return t;
   }
@@ -182,47 +199,86 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     return b;
   }
 
-  function paintTile(t, alarmId, closed) {
+  function toolButton(alarmId, tool) {
+    const [icon, word] = TOOLS[tool];
+    const b = h('button', { class: 'aw-ib', type: 'button', 'aria-label': word, 'data-tip': word, dataset: { tool }, prop: { innerHTML: icon } });
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (tool === 'ptz') { togglePtz(alarmId); return; }
+      const cam = known().get(cameraOf(last.get(alarmId)));
+      // Through the layer when it is open: its socket ends a move before the camera goes.
+      if (cam) presetMenu(cam, b, (name) => steer?.alarmId === alarmId && !!steer.layer.go(name));
+    });
+    b.addEventListener('dblclick', (e) => e.stopPropagation());
+    return b;
+  }
+
+  const endSteer = () => { steer?.layer.destroy(); steer = null; };
+  /** The PTZ layer over the live picture of the selected tile, on and off. */
+  function togglePtz(alarmId) {
+    const was = steer?.alarmId === alarmId;
+    endSteer();
+    const cam = was ? null : liveCamera(alarmId);
+    const p = cam ? players.get(cam.id) : null;
+    if (p && p.owner === alarmId) {
+      steer = { alarmId, camId: cam.id, layer: ptzLayer({ cameraId: cam.id, name: cam.name, picture: () => p.view.el.querySelector('canvas'), fills: () => client.fit === 'fill' }) };
+      p.view.el.append(steer.layer.el);
+      tiles.get(alarmId)?.zoom.reset(); // the camera is moved by what the whole picture shows
+    }
+    update();
+  }
+
+  function paintTile(t, alarmId) {
     const a = last.get(alarmId);
-    t.closed = closed;
     const level = PRIORITY[a.priority?.level] || 'low';
     const cams = camerasOf(a);
     const age = ageWords(Date.now() - Date.parse(a.time));
-    const who = closed ? 'Closed' : whoWords(a);
-    const cls = `aw-tile ${level}${selected === alarmId ? ' sel' : ''}${!closed && others(a) ? ' other' : ''}${closed ? ' closed' : ''}`;
+    const who = whoWords(a);
+    const cls = `aw-tile ${level}${selected === alarmId ? ' sel' : ''}${others(a) ? ' other' : ''}`;
     if (t.el.className !== cls) t.el.className = cls;
     set(t.prio, a.priority?.name || '');
     set(t.name, a.name || 'Alarm');
     t.name.title = [a.name, a.source].filter(Boolean).join(' · ');
-    set(t.age, closed ? '' : [atWords(a.time), age].filter(Boolean).join(' · '));
+    set(t.age, [atWords(a.time), age].filter(Boolean).join(' · '));
     set(t.who, who);
     const at = (turned.get(alarmId) || 0) % (cams.length || 1);
-    set(t.more, cams.length > 1 ? `Camera ${at + 1} of ${cams.length}` : '');
+    set(t.moreText, cams.length > 1 ? `${at + 1} / ${cams.length}` : '');
     const camName = known().get(cams[at])?.name || '';
+    set(t.cam, camName); // of the still as of the live picture, shown as the Client Settings say (always, or on hover)
     const tip = cams.length > 1 ? `${camName}. Press for the next camera of this alarm.` : '';
     if (t.more.title !== tip) { t.more.title = tip; t.more.setAttribute('aria-label', `Camera ${at + 1} of ${cams.length}, ${camName}: next camera`); }
     t.more.hidden = cams.length < 2;
     const label = [a.priority?.name, a.name, a.source, who].filter(Boolean).join(', ');
     if (t.el.getAttribute('aria-label') !== label) t.el.setAttribute('aria-label', label);
-    const { acts, primary } = closed ? { acts: [], primary: '' } : offered(a);
+    const { acts, primary } = offered(a);
+    // PTZ and presets of the selected tile, whose picture is live.
+    const cam = selected === alarmId ? known().get(cams[at]) : null;
+    const tools = cam?.live ? [cam.move ? 'ptz' : '', cam.preset ? 'preset' : ''].filter(Boolean) : [];
     const sign = `${acts.join()}|${primary}`;
-    if (sign !== t.sign) {
+    if (sign !== t.sign || tools.join() !== t.toolSign) {
+      const had = t.acts.contains(document.activeElement) || t.tools.contains(document.activeElement);
+      if (sign !== t.sign) fill(t.acts, ...acts.map((act) => button(alarmId, act, act === primary)));
+      if (tools.join() !== t.toolSign) fill(t.tools, ...tools.map((tool) => toolButton(alarmId, tool)));
       t.sign = sign;
-      const had = t.acts.contains(document.activeElement);
-      fill(t.acts, ...acts.map((act) => button(alarmId, act, act === primary)));
-      if (had) t.el.focus({ preventScroll: true });
+      t.toolSign = tools.join();
+      if (had && !t.el.contains(document.activeElement)) t.el.focus({ preventScroll: true });
     }
+    const steers = t.tools.querySelector('[data-tool="ptz"]');
+    if (steers) { const on = steer?.alarmId === alarmId; steers.classList.toggle('on', on); steers.setAttribute('aria-pressed', String(on)); }
     for (const b of t.acts.children) b.disabled = busy.has(alarmId);
   }
 
   // ---------- pictures: a still, or live
 
-  /** The camera a tile plays live, or null: the selected tile and the ones I have. */
+  /** A tile that is live whatever its still: the selected one and the ones I have. */
+  const worked = (alarmId) => { const a = last.get(alarmId); return selected === alarmId || (a.mine && a.state.level !== 1); };
+  /** The camera a tile plays live, or null: a worked tile, and one that has no picture of its moment (yet). */
   function liveCamera(alarmId) {
     const a = last.get(alarmId);
-    if (tiles.get(alarmId)?.closed || !(selected === alarmId || (a.mine && a.state.level !== 1))) return null;
     const cam = known().get(cameraOf(a));
-    return cam && cam.live ? cam : null;
+    if (!cam || !cam.live) return null;
+    // No still: the camera as it is now says more than words. A still that is asked again takes its place when it comes.
+    return worked(alarmId) || stillOf(a).words ? cam : null;
   }
 
   const stillKey = (a) => { const at = Date.parse(a.time); const cam = cameraOf(a); return cam && Number.isFinite(at) ? `${cam}@${Math.round(at)}` : ''; };
@@ -239,7 +295,7 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
   }
 
   function paintStill(t, a) {
-    const s = t.closed ? { words: 'Closed' } : stillOf(a);
+    const s = stillOf(a);
     const shows = s.src || s.words || 'loading';
     if (t.shows === shows) return;
     t.shows = shows;
@@ -252,7 +308,7 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     let want = null;
     for (const alarmId of places) {
       const t = tiles.get(alarmId);
-      if (!t || t.closed || liveCamera(alarmId)) continue;
+      if (!t || (worked(alarmId) && liveCamera(alarmId))) continue;
       const a = last.get(alarmId);
       const s = stillOf(a);
       if (s.loading || (s.again && Date.now() >= s.again)) { want = { a, key: stillKey(a), had: s }; break; }
@@ -284,13 +340,20 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     const p = players.get(cam);
     if (!p) return;
     players.delete(cam);
+    if (steer?.camId === cam) endSteer();
     for (const m of p.mirrors.values()) m.destroy();
     p.view.destroy();
     p.view.el.remove();
   }
 
+  /** A zoomed tile asks its player for the pixels it shows. */
+  const sharpenPlayer = (p) => p.view.sharpen(Math.max(1, ...p.ids.map((alarmId) => tiles.get(alarmId)?.zoom.z || 1)), client.fit === 'fill');
+  function sharpenAll() { for (const p of players.values()) sharpenPlayer(p); }
+
   /** The live players of the tiles that want one: one stream a camera, the further tiles of it draw the same pictures. */
   function syncPlayers() {
+    // The layer goes with the selection, and with another camera of the alarm.
+    if (steer && (steer.alarmId !== selected || liveCamera(steer.alarmId)?.id !== steer.camId)) endSteer();
     const wanted = new Map(); // camera → { cam, ids }
     for (const alarmId of places) {
       if (!tiles.has(alarmId)) continue;
@@ -304,10 +367,11 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     for (const [camId, { cam, ids }] of wanted) {
       let p = players.get(camId);
       const fresh = !p;
-      if (fresh) players.set(camId, p = { view: liveView({ cameraId: camId, name: cam.name, size: 'tile', open: false }), owner: null, mirrors: new Map() });
+      if (fresh) players.set(camId, p = { view: liveView({ cameraId: camId, name: cam.name, size: 'tile', open: false }), owner: null, ids: [], mirrors: new Map() });
       // The selected tile has the player itself: a mirror of one that is scrolled out of sight stands still.
       const owner = ids.includes(selected) ? selected : ids.includes(p.owner) ? p.owner : ids[0];
       p.owner = owner;
+      p.ids = ids;
       for (const [alarmId, m] of [...p.mirrors]) if (!ids.includes(alarmId) || alarmId === owner) { m.destroy(); m.el.remove(); p.mirrors.delete(alarmId); }
       for (const alarmId of ids) {
         const t = tiles.get(alarmId);
@@ -317,18 +381,15 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
           show = p.mirrors.get(alarmId).el;
         }
         playing.add(alarmId);
-        if (show.parentNode !== t.media) { fill(t.media, show); t.shows = 'live'; }
+        if (show.parentNode !== t.media) { fill(t.media, show); t.shows = 'live'; t.zoom.again(); }
       }
-      p.view.sharpen(1, client.fit === 'fill');
+      sharpenPlayer(p);
       if (fresh) p.view.start(); // on the page by now, so that it measures its tile
     }
     for (const [alarmId, t] of tiles) {
-      const on = playing.has(alarmId);
-      const a = last.get(alarmId);
-      set(t.tag, on ? 'LIVE' : '');
-      t.tag.classList.toggle('now', on);
-      t.tag.hidden = !t.tag.textContent;
-      if (!on) paintStill(t, a);
+      if (playing.has(alarmId)) continue;
+      t.zoom.reset(); // a still is the whole picture
+      paintStill(t, last.get(alarmId));
     }
   }
 
@@ -346,7 +407,7 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
 
   function clearAll() {
     for (const camId of [...players.keys()]) endPlayer(camId);
-    for (const t of tiles.values()) t.el.remove();
+    for (const t of tiles.values()) { t.zoom.destroy(); t.el.remove(); }
     tiles.clear();
     turned.clear();
     places = [];
@@ -363,7 +424,7 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
   }
   const highs = (list) => list.filter((a) => a.priority?.level === 1).length;
 
-  /** `now`: put in order at once ("Show"). */
+  /** `now`: put in order at once (new settings of the view). */
   function update({ now = false } = {}) {
     if (dead) return;
     if (working()) workedAt = Date.now();
@@ -380,26 +441,21 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     places = next.places;
 
     const here = new Set(places.filter(Boolean));
-    for (const [alarmId, t] of tiles) if (!here.has(alarmId)) { t.el.remove(); tiles.delete(alarmId); turned.delete(alarmId); }
+    for (const [alarmId, t] of tiles) if (!here.has(alarmId)) { t.zoom.destroy(); t.el.remove(); tiles.delete(alarmId); turned.delete(alarmId); }
     for (const alarmId of last.keys()) if (!here.has(alarmId) && !open.has(alarmId)) last.delete(alarmId);
     for (const alarmId of here) if (!tiles.has(alarmId)) tiles.set(alarmId, makeTile(alarmId));
-    // A selection ends with its alarm: closed, or no longer on the wall.
-    if (selected && (!here.has(selected) || !open.has(selected))) selected = null;
-    for (const alarmId of here) paintTile(tiles.get(alarmId), alarmId, !open.has(alarmId));
+    // A selection ends with its alarm: no longer on the wall.
+    if (selected && !here.has(selected)) selected = null;
+    for (const alarmId of here) paintTile(tiles.get(alarmId), alarmId);
 
     const stamp = snap.readAt ? when(snap.readAt, 'time') : '';
     const lines = [];
     if (snap.trouble) lines.push([' bad', `The alarms could not be read.${stamp ? ` What is shown is from ${stamp}.` : ''}`]);
-    if (next.waiting.length) {
-      const n = next.waiting.length;
-      lines.push([' wait', `${n} new${highs(next.waiting) ? `, ${highs(next.waiting)} High` : ''} ${n === 1 ? 'is' : 'are'} waiting`, 'Show', () => update({ now: true })]);
-    }
     if (next.more.length) {
       const n = next.more.length;
       lines.push(['', `${n} more ${n === 1 ? 'alarm does' : 'alarms do'} not fit${highs(next.more) ? `, ${highs(next.more)} High` : ''}`, 'Open the list', onPanel]);
     }
     paintBars(lines);
-    const notes = [without ? `${without} without a camera` : '', snap.cut ? 'only the newest alarms are here' : ''].filter(Boolean).join(' · ');
 
     if (!here.size) {
       for (const camId of [...players.keys()]) endPlayer(camId);
@@ -412,9 +468,9 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     empty.hidden = true;
     empty.dataset.sign = '';
     box.hidden = false;
-    head.hidden = false;
-    set(count, `${mine.length} open`);
-    set(note, notes);
+    // The line over the wall is there only for what the wall cannot show.
+    head.hidden = !snap.cut;
+    set(note, snap.cut ? 'Only the newest alarms are here' : '');
     box.style.setProperty('--side', String(next.side));
     box.dataset.side = String(next.side);
     el.classList.toggle('small', next.side >= 5);
@@ -438,7 +494,6 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
   // ---------- choosing and doing
 
   function choose(alarmId) {
-    if (alarmId && tiles.get(alarmId)?.closed) alarmId = null;
     if (selected === alarmId) return;
     selected = alarmId;
     workedAt = Date.now();
@@ -449,7 +504,7 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
   /** Does one action. It is sent by the alarm centre, which reads what changed before it is over. */
   async function run(alarmId, act, extra = {}) {
     const a = last.get(alarmId);
-    if (!a || busy.has(alarmId) || tiles.get(alarmId)?.closed) return;
+    if (!a || busy.has(alarmId)) return;
     // Busy from the first press: a second one while a question is still on its way opens no second question.
     busy.add(alarmId);
     update();
@@ -507,11 +562,10 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     const squares = [...box.children];
     const columns = squares.filter((s) => s.offsetTop === squares[0].offsetTop).length || 1;
     const from = squares.indexOf(tiles.get(selected)?.el);
-    if (from < 0) { choose(places.find((x) => x && !tiles.get(x).closed) || null); return; }
+    if (from < 0) { choose(places.find(Boolean) || null); return; }
     const jump = down ? by * columns : by;
     for (let i = from + jump; i >= 0 && i < squares.length; i += jump) {
-      const t = tiles.get(squares[i].dataset.id);
-      if (t && !t.closed) { choose(squares[i].dataset.id); return; }
+      if (tiles.has(squares[i].dataset.id)) { choose(squares[i].dataset.id); return; }
     }
   }
 
@@ -520,13 +574,15 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     if (document.querySelector('dialog[open], body > [role="menu"]')) return;
     const at = e.target;
     if (at !== document.body && !el.contains(at)) return;
+    if (at.closest?.('.ptz')) return; // the keys of the PTZ layer are the camera's
     // A key on a button of another tile is meant for that tile.
     const on = at.closest?.('.aw-tile')?.dataset.id;
-    if (on && on !== selected && tiles.has(on) && !tiles.get(on).closed && (KEYS[String(e.key).toLowerCase()] || isMenuKey(e))) choose(on);
+    if (on && on !== selected && tiles.has(on) && (KEYS[String(e.key).toLowerCase()] || isMenuKey(e))) choose(on);
     if (at.closest?.('input, textarea, select, [contenteditable]')) return;
     const arrow = { ArrowLeft: [-1, false], ArrowRight: [1, false], ArrowUp: [-1, true], ArrowDown: [1, true] }[e.key];
     const act = KEYS[String(e.key).toLowerCase()];
     if (arrow) step(...arrow);
+    else if (e.key === 'Escape' && selected && tiles.get(selected).zoom.z > 1) tiles.get(selected).zoom.reset();
     else if (e.key === 'Escape' && selected) { choose(null); el.focus({ preventScroll: true }); }
     else if ((e.key === 'Enter' || e.key === ' ') && at.closest?.('button')) return; // the button's own
     else if (e.key === 'Enter' && selected) alarms.open(selected);
@@ -570,7 +626,8 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
   const dress = () => {
     el.classList.toggle('dots', client.dots);
     el.classList.toggle('fills', client.fit === 'fill');
-    for (const p of players.values()) p.view.sharpen(1, client.fit === 'fill');
+    el.classList.toggle('name-hover', client.name === 'hover');
+    sharpenAll();
   };
   const undress = onClient(dress);
   dress();

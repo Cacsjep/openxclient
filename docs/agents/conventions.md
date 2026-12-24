@@ -173,8 +173,8 @@ Rules and alarm definitions in detail:
 - Fields come from `?definitions` (`canSet`, `valueType` enum / bool / int / double / slider / string);
   sections sorted naturally with **General first**; lists sorted with the natural collator ("Camera 2"
   before "Camera 10").
-- **Several cameras at once** (`many.js`): "Settings of N cameras…" in the menu of chosen rows, a hardware, a device group and a recording
-  server, for two cameras or more. Left the cameras, right their shared sheet without what belongs to one camera (name, address, storage,
+- **Several cameras at once** (`many.js`): "Settings of N cameras…" in the menu of chosen rows, a hardware and a device group
+  (not of a recording server: owner's decision, 2026-12-24), for two cameras or more. Left the cameras, right their shared sheet without what belongs to one camera (name, address, storage,
   events, exclude regions, masks, shortcut, relations). A value they do not share is the button "Different": who has what, "Use for all",
   "Another value…". Save asks once (each change with its number of cameras) and writes one camera after the other through the routes of one
   camera, only what it does not have; what a camera refused stays a change. The chosen rows stay chosen in the tree.
@@ -262,7 +262,8 @@ Rules and alarm definitions in detail:
   "Search", and "RTSP source" and "ONVIF device" under "With a check first" (a card whose driver the recording server
   does not list is off and says so). These two go on in a dialog of their own (`addcheck.js`): Address, Check, Names
   and groups, Add. A check that found something wrong, or could not be run, warns and never blocks ("Go on anyway",
-  "Go on without a check"). Nothing is written before "Add to Milestone", a new device group included. The add is sent
+  "Go on without a check"); "Check again" is offered only then. The lines of a check stand alone: no
+  line over them, no table of streams, no copy of the report. Nothing is written before "Add to Milestone", a new device group included. The add is sent
   once ("Try again" is a press), each later step says what came of it and the rest still runs; Close is off until the
   writes are done, and the wait for the first picture can be left. The end offers "Open the camera" and "Add
   another", or after a step that fell short "Open the hardware" and "Remove it again" (`removeHardware`). An ONVIF
@@ -790,7 +791,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   a question that names it and says that cells of views that show it then say it is gone). A rename from the tree while the
   page has unsaved changes keeps them: the page reads the dashboard and takes over its name, and its `modified` when the
   rest of what is stored is as the page has it, so that Save meets no conflict (as a map does, `maps.js`).
-- **Viewing mode**: the heading Dashboards under Views lists the ones the user sees (only when there is one). A press
+- **Viewing mode**: one heading Visuals under Views lists the dashboards, alarm views and maps the user sees, in that order, told apart by their icon (owner, 2026-12-24; only when there is one). A press on a dashboard
   opens it in a tab of its own (kind `dashboard`, always Live, takes no drops; kept with the tabs; `#viewing/dashboard/<id>`);
   the smart bar lists them with the views. A row dragged onto a cell of a view of XProtect the user may change puts it
   there: the view is saved at once, and the cell names the dashboard by its id only (6.13). Who may put one in may change the
@@ -863,7 +864,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   `closeDialogs` and the end of the mode take it down with its pictures. In "At the alarm" a short
   timeline lies under the pictures (`momentTimeline`); "From the alarm" brings its span back.
 - A new alarm (not the backlog at load) is one toast (kind `alarm`, a bell) "New alarm: <name> – <source>", several "3 new
-  alarms", and with the Client Setting "Sound for a new alarm" two short quiet tones at the same moment (once for
+  alarms" (not while an alarm view shows, `quiet`: the wall says it; owner, 2026-12-24), and with the Client Setting "Sound for a new alarm" two short quiet tones at the same moment (once for
   several; once in this browser, whichever of its windows reads the alarm first). Where the browser holds sound back
   (nothing was pressed in the page since it was loaded) nothing is played, then or later, and nothing is said. Read every 5 s while the mode shows and the tab is in sight, once a minute while
   Milestone refuses. An answer overtaken by that of a later reading is dropped (it would undo a change on the screen). A full reading of changes (`more`) reads the open list again and takes it in like
@@ -989,24 +990,30 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 - **Configuration**: under Visuals beside Dashboards and Maps, administrators only: the list as cards, a page per view that is a
   form (Name, Who sees it, Order, New alarms, Largest grid, Alarm definitions: All or Chosen ones by the one picker), the save
   bar; New, Rename (F2), Delete (Delete key, a question). There is no copy.
-- **Viewing**: the heading Alarm views lists the ones the user sees (only when there is one). A press opens a tab of its own
+- **Viewing**: the heading Visuals lists the alarm views the user sees. A press opens a tab of its own
   (kind `alarmview`, always Live, takes no drops, kept with the tabs, `#viewing/alarmview/<id>`); the smart bar lists them. The
   wall reads the view every 30 s: new settings apply at once, and a view that is gone or no longer shared is said in a toast and
   its tab closed.
 - **Alarms** come from the alarm centre of the Viewing mode (`alarms.watch`): the wall never reads the alarm list itself (20 and
   30 a minute). A tile is an open alarm of the view's definitions with a camera the user sees; the others with no camera are
-  counted beside "N open". A reading that failed is said (a bar, or the empty wall) and never looks like "No open alarms".
-- **Grid**: 1, 2×2 (2 to 4), 3×3 (to 9), 4×4 (to 16), 5×5 (to 25), never beyond the view's largest; what does not fit is said in a
+  not on the wall, and no line counts the open ones (owner, 2026-12-24); a line over the wall says only that not all alarms
+  were read ("Only the newest alarms are here"). A reading that failed is said (a bar, or the empty wall) and never looks like "No open alarms".
+- **Grid**: 1, 2×2 (2 to 4), 3×3 (to 9), 4×4 (to 16), 5×5 (to 25), never beyond the view's largest; the tiles lie edge to edge as the cells of a view do (a thin line between them, no padding round the wall, no rounding of their own; owner, 2026-12-24); what does not fit is said in a
   bar with "Open the list". **Order** `free`: nobody's (New or not assigned), mine, others', on hold, inside each High first then
   newest; `priority`: priority, then that; `newest`: time alone.
 - **Calm** (`placing`): while a tile is selected, the pointer is on the wall, an action is being sent or a dialog or menu is open,
-  and 5 s after, nothing changes place and the grid keeps its size: a new alarm takes a free square or waits behind a bar with
-  "Show", a closed one says Closed where it stood. All of it is `arrange` (pure).
-- **Tile**: the picture fills it; priority as a word in its colour, name and, at the right, the time of the alarm with its age ("22:07:45 · 8 min") lie over its top on a dark fade (owner's
-  wish: no coloured edge, no line of its own); the picture (a still of the moment, kept; of a failure only "you may not" and "nothing recorded" are kept, anything else is asked again every minute; or why
-  there is none; live, "LIVE", for the selected tile and every alarm the user has, In progress or On hold, without a limit of
-  our own); "Camera 1 of N", a button that shows the alarm's next camera in the tile (`turned`, forgotten with the tile); at the foot who has it in words and round icon buttons (tooltip and `aria-label`), the next step in the
-  accent. Somebody else's is dimmed and offers Take over (asks first) and More. At 5×5 the buttons are on the selected tile only.
+  and 5 s after, no tile changes its place among the others: a new alarm takes a free square, and without one the grid grows by itself up to
+  the view's largest (no bar to press: owner, 2026-12-24), the square of a closed one is free at once (owner, 2026-12-24). All of it is `arrange` (pure).
+- **Tile**: the picture fills it; priority as a word in its colour and the name, with who has it below them, lie over its top left on a dark fade (owner's
+  wish: no coloured edge, no line of its own). **All there is to press is one bar at the top right** (owner's choice of three drafts, 2026-12-24; the foot of
+  the picture stays free, because the switch of the modes floats over it): the time of the alarm with its age ("22:07:45 · 8 min"), the alarm's next camera
+  ("1 / N", `turned`, forgotten with the tile), PTZ control and Presets, the actions; on a narrow tile the bar goes below the name. The picture is the picture (a still of the moment, kept; of a failure only "you may not" and "nothing recorded" are kept, anything else is asked again every minute; or why
+  there is none; live, without a badge (owner, 2026-12-24), for the selected tile, every alarm the user has, In progress or On hold, and a tile that has no still, until one comes (owner, 2026-12-24), without a limit of
+  our own. **A live picture is zoomed as in a cell of the Viewing mode** (`zoomer`: wheel, drag, rectangle, Esc; its badge at the foot left; a still is never zoomed),
+  the name of the shown camera at the foot left, of a still too, always or on hover as the Client Setting "Camera name" says,
+  and **the camera of the selected tile is moved** by the layer and the presets of a cell (`ptzLayer`, `presetMenu`; shown by `move` and `preset` of the camera;
+  the layer ends with the selection or another camera, and its keys are the camera's). The buttons are round icons (tooltip and `aria-label`), the next step in the
+  accent. Somebody else's is dimmed and offers Take over (asks first) and More. Nobody's offers Accept, Clear and More: Hold (button, H, "Hold with a comment…") is there once the alarm is the user's (owner, 2026-12-24). At 5×5 the buttons are on the selected tile only.
 - **Actions** are the alarm centre's own (`send`, the close with its question, the assign picker). Offered are what the state
   allows; whether the user may, Milestone decides (as in the panel), and Give back of an alarm that is not the user's is offered to
   administrators only, as the service takes it.

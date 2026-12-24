@@ -15,7 +15,7 @@ import { metadataSearch } from './metasearch.js';
 import { metadataBoxes } from './metaboxes.js';
 import { mayRetrieve, retrieveDialog } from './retrieve.js';
 import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
-import { ptzLayer, PRESET } from './ptz.js';
+import { ptzLayer, PRESET, MOVE } from './ptz.js';
 import { presetMenu } from './presets.js';
 import { listen } from './sound.js';
 import { zoomer } from './zoom.js';
@@ -45,7 +45,7 @@ const I = {
   heard: svg('M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z'),
   mute: svg('M12,4L9.91,6.09L12,8.18M4.27,3L3,4.27L7.73,9H3V15H7L12,20V13.27L16.25,17.53C15.58,18.04 14.83,18.46 14,18.7V20.77C15.38,20.45 16.63,19.82 17.68,18.96L19.73,21L21,19.73L12,10.73M19,12C19,12.94 18.8,13.82 18.46,14.64L19.97,16.15C20.62,14.91 21,13.5 21,12C21,7.72 18,4.14 14,3.23V5.29C16.89,6.15 19,8.83 19,12M16.5,12C16.5,10.23 15.5,8.71 14,7.97V10.18L16.45,12.63C16.5,12.43 16.5,12.21 16.5,12Z'),
   camera: svg('M17,10.5V7A1,1 0 0,0 16,6H4A1,1 0 0,0 3,7V17A1,1 0 0,0 4,18H16A1,1 0 0,0 17,17V13.5L21,17.5V6.5L17,10.5Z'),
-  move: svg('M10 9h4V6h3l-5-5-5 5h3v3zm-1 1H6V7l-5 5 5 5v-3h3v-4zm14 2l-5-5v3h-3v4h3v3l5-5zm-9 3h-4v3H7l5 5 5-5h-3v-3z'),
+  move: MOVE,
   ptz: svg('M12,8A4,4 0 0,1 16,12A4,4 0 0,1 12,16A4,4 0 0,1 8,12A4,4 0 0,1 12,8M3.05,13H1V11H3.05C3.5,6.83 6.83,3.5 11,3.05V1H13V3.05C17.17,3.5 20.5,6.83 20.95,11H23V13H20.95C20.5,17.17 17.17,20.5 13,20.95V23H11V20.95C6.83,20.5 3.5,17.17 3.05,13M12,5A7,7 0 0,0 5,12A7,7 0 0,0 12,19A7,7 0 0,0 19,12A7,7 0 0,0 12,5Z'),
   folder: svg('M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z'),
   grid: svg('M3,11H11V3H3M3,21H11V13H3M13,21H21V13H13M13,3V11H21V3'),
@@ -340,7 +340,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // The side is the cameras and views. At its foot a strip names the newest New alarm and their number; a press on it (or Alt+A)
   // slides the alarms of Milestone up over the tree as a sheet, and its head (or Escape) lets it down again (owner's choice, 2026-12-18).
   const camBox = h('div', { class: 'vw-cams' }, search, treeBox, pickBar);
-  const alarms = alarmCenter({ cameras: () => cams, onCount: (c) => paintCount(c), onPanel: () => sideTo('alarms'), onStats: () => openTarget('alarmstats'), onGiven: () => stats.unpick(), onChanged: (list) => stats.changed(list),
+  const alarms = alarmCenter({ cameras: () => cams, quiet: () => !!wallBoard, onCount: (c) => paintCount(c), onPanel: () => sideTo('alarms'), onStats: () => openTarget('alarmstats'), onGiven: () => stats.unpick(), onChanged: (list) => stats.changed(list),
     // As a link does it: the reason is asked as there, and no more cameras are taken than are played at once.
     onArchive: (ids, at) => openTarget(`cam/${ids.slice(0, Math.min(MOST, playMost)).join(',')}/archive/${Math.round(at)}`) });
   const stats = alarmStats({ cameras: () => cams, onPick: (what) => { alarms.give(what); if (what && !dead) sideTo('alarms'); } });
@@ -641,8 +641,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
 
     // The dashboards shared with this user (all of them for an administrator): a press opens one in a tab, a drag puts it into a cell of a view.
     const boards = (dashes || []).filter((d) => !term || hit(d.name));
+    const sirens = (walls || []).filter((v) => !term || hit(v.name));
+    const atlas = (plans || []).filter((m) => !term || hit(m.name));
+    // Dashboards, alarm views and maps stand under one heading, as under Visuals of the Configuration; the icon says which is which.
+    if (boards.length || sirens.length || atlas.length) out.push(h('div', { class: 'cap vw-cap' }, 'Visuals'));
     if (boards.length) {
-      out.push(h('div', { class: 'cap vw-cap' }, 'Dashboards'));
       for (const d of boards) {
         const r = row({ key: `d:${d.id}`, depth: 0, icon: I.dash, text: d.name, menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(`d:${d.id}`, true) }, S.admin && { label: 'Change the dashboard…', icon: 'edit', run: () => goConfig(`dash:${d.id}`) }].filter(Boolean), d.name) });
         r.draggable = true;
@@ -651,15 +654,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
       }
     }
     // The alarm views shared with this user (all of them for an administrator): a press opens one in a tab.
-    const sirens = (walls || []).filter((v) => !term || hit(v.name));
-    if (sirens.length) {
-      out.push(h('div', { class: 'cap vw-cap' }, 'Alarm views'));
-      for (const v of sirens) out.push(row({ key: `av:${v.id}`, depth: 0, icon: ic('siren'), text: v.name, menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(`av:${v.id}`, true) }, S.admin && { label: 'Change the alarm view…', icon: 'edit', run: () => goConfig(`alarmview:${v.id}`) }].filter(Boolean), v.name) }));
-    }
+    for (const v of sirens) out.push(row({ key: `av:${v.id}`, depth: 0, icon: ic('siren'), text: v.name, menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(`av:${v.id}`, true) }, S.admin && { label: 'Change the alarm view…', icon: 'edit', run: () => goConfig(`alarmview:${v.id}`) }].filter(Boolean), v.name) }));
     // The maps shared with this user: a press opens one in a tab, a drag puts it into a cell of a view.
-    const atlas = (plans || []).filter((m) => !term || hit(m.name));
     if (atlas.length) {
-      out.push(h('div', { class: 'cap vw-cap' }, 'Maps'));
       for (const m of atlas) {
         const r = row({ key: `m:${m.id}`, depth: 0, icon: I.map, text: m.name, menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(`m:${m.id}`, true) }, S.admin && { label: 'Change the map…', icon: 'edit', run: () => goConfig(`map:${m.id}`) }].filter(Boolean), m.name) });
         r.draggable = true;

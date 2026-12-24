@@ -1054,8 +1054,6 @@ export function deviceActions(kind, d, key) {
 
 /** What the menu of a recording server offers. */
 export const recorderActions = (r) => [
-  { label: 'Open', icon: 'next', run: () => go(`status/recorder:${r.id}`) },
-  manyEntry(camerasIn(r.id).map((c) => c.id)),
   can('addHardware') && { label: 'Add hardware…', icon: 'plus', run: () => addHardware(r.id) },
   can('recorders') && { sep: true },
   can('recorders') && { label: 'Delete recording server…', icon: 'trash', danger: true, run: () => deleteRecorder(r) },

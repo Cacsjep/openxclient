@@ -95,6 +95,7 @@ user), the commands and the pages.
 | **↑** **↓**, **Page Up** **Page Down** | Move through the rows |
 | **Enter** | Go there |
 | **Shift+Enter** or **Ctrl+Enter** on a camera | Its page in the Configuration (the cog at the end of the row does the same) |
+| The lightning button at the end of a user-defined event | Triggers the event, for those who may trigger it. No key does this. |
 | **Tab** on a camera | Choose it; **Enter** then shows all chosen cameras together in one grid. **Ctrl** + press does the same with the mouse. |
 | **Alt+1** … **Alt+7** | Only the kind of that chip (again: everything); **Alt+0** everything |
 | **Esc** | Forgets the chosen cameras first, then the chip, then closes the bar |

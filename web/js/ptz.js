@@ -11,6 +11,8 @@ const ARROW = svg('M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z'
 const HOME = svg('M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z');
 const PLUS = svg('M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z');
 const MINUS = svg('M19,13H5V11H19V13Z');
+/** The drawing of the button that opens this layer. */
+export const MOVE = svg('M10 9h4V6h3l-5-5-5 5h3v3zm-1 1H6V7l-5 5 5 5v-3h3v-4zm14 2l-5-5v3h-3v4h3v3l5-5zm-9 3h-4v3H7l5 5 5-5h-3v-3z');
 export const PRESET = svg('M12,11.5A2.5,2.5 0 0,1 9.5,9A2.5,2.5 0 0,1 12,6.5A2.5,2.5 0 0,1 14.5,9A2.5,2.5 0 0,1 12,11.5M12,2A7,7 0 0,0 5,9C5,14.25 12,22 12,22C12,22 19,14.25 19,9A7,7 0 0,0 12,2Z');
 const KEEP_EVERY = 500; // ms between two "still moving"
 const SEND_EVERY = 210; // a changed direction goes out at most this often (five a second, with room)

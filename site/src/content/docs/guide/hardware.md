@@ -68,11 +68,10 @@ A card is off when the recording server does not list its driver.
    the port, the ONVIF user name and the password. Press **Check**. For a secure connection to an ONVIF device type
    `https://` before the address, for example `https://192.0.2.61`: the port is then 443 unless you type another one,
    the check does not check the certificate of the device, and the hardware is added with a secure connection.
-2. **Check**: one line says what came of it, and below it what was checked, line by line. **RTSP**: whether the
+2. **Check**: what was checked, line by line. **RTSP**: whether the
    device is reached, the login, the path, the video, whether pictures arrive and in which order, and the audio.
    **ONVIF**: reached, clock, login, video, PTZ, events, audio, inputs and outputs, with the ONVIF version and
-   profiles the device declares and its streams; **Copy report** copies it as text, without a password. A box says
-   what will be set in Milestone. **Check again** repeats it.
+   profiles the device declares. For RTSP a box says what will be set in Milestone. When something was wrong, **Check again** repeats it.
 3. **Names and groups**: the name of the hardware and, per device the check found, whether it is enabled, its name
    and its [device group](../devices/#device-groups). The names follow the name of the hardware until you change one.
    The group used last in this browser is suggested, else the first; **change** picks another or a new one. Nothing

@@ -16,12 +16,15 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Smart bar creates**: New basic user, New role and New rule can be started from the smart bar.
 - **Alarm views**: Work through open alarms on a wall of pictures and accept, hold, give back and clear them there; see the docs for the limits.
 - **Smart bar finds more**: The smart bar also finds rules, alarm definitions, the other things of Rules and events, and maps.
+- **Trigger from the smart bar**: A user-defined event can be triggered by the button on its row in the smart bar.
 - **Globe**: A geographic map can be shown as a globe in the Viewing mode.
 - **Outages of a camera**: The statistics of a camera show when it was offline.
 
 ### Changed
 
 - **Statistics on one page**: The statistics are one page where you choose the data, among them the used space and recording span of each camera, and the time is chosen by zooming.
+- **Visuals in the tree**: Dashboards, alarm views and maps stand under one heading in the tree of the Viewing mode.
+- **Menu of a recording server**: It no longer has Open and Settings of N cameras; a press opens it, and several cameras are set from chosen rows, a hardware or a group.
 
 ### Fixed
 

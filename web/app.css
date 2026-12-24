@@ -768,11 +768,10 @@
   /* Add hardware with a check first: the parts of a stream address, the lines of a report or of a run, the devices with their groups. */
   .chk-split { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -8px; font-size: 12px; } .chk-split:empty { display: none; }
   .chk-split > span { padding: 2px 8px; border-radius: 6px; background: var(--group); overflow-wrap: anywhere; } .chk-split i { font-style: normal; color: var(--sec); }
-  .chk-list > .row { flex-shrink: 0; align-items: flex-start; gap: 10px; }
-  .chk-list .chk-name { flex: none; width: 140px; align-items: flex-start; white-space: normal; font-size: 13px; }
-  .chk-mark { flex: none; width: 90px; display: flex; }
+  .chk-list > .row { flex-shrink: 0; align-items: center; gap: 10px; }
+  .chk-list .chk-name { flex: none; width: 140px; white-space: normal; font-size: 13px; } .chk-name + .grow > .title { font-weight: 400; }
+  .chk-mark { flex: none; width: 90px; display: flex; align-items: center; }
   .chk-profile { flex: none; min-width: 26px; text-align: center; }
-  .chk-streams th { width: auto; }
   .wiz-dev { display: flex; align-items: flex-end; gap: 10px; } .wiz-dev > .grow { flex: 1; min-width: 0; width: auto; }
   /* enable and name: one row per hardware and per device, the tick boxes in one column */
   .wiz-names { display: flex; flex-direction: column; gap: 10px; } .wiz-names > * { margin: 0; }
@@ -1980,40 +1979,49 @@ polyline.mp-dshape { fill: none; }
 .mp-icb:hover { border-color: var(--sec); } .mp-icb[aria-checked='true'] { border-color: var(--accent); color: var(--accent); } .mp-icb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .mp-hic { display: inline-flex; }
 /* an alarm view (alarmwall.js): a wall of tiles of the open alarms; the edge and the word of a tile say the priority */
-.aw { position: absolute; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 8px; outline: 0; container-type: inline-size; }
-.aw-top { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: var(--ctl); padding: 0 calc(2 * var(--ctl) + var(--inset) + 18px) 0 6px; font-size: 13px; }
-.aw-top[hidden], .aw-grid[hidden], .aw-empty[hidden], .aw-tile :is(.aw-tag, .aw-more)[hidden] { display: none; }
-.aw-bars { flex: none; display: flex; flex-direction: column; gap: 6px; } .aw-bars:empty { display: none; }
+/* The tiles lie edge to edge as the cells of a view do: a thin line between them, no rounding of their own (the pane rounds the four outer corners). */
+.aw { position: absolute; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; outline: 0; container-type: inline-size; }
+.aw-top { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: var(--ctl); margin: 8px 8px 0; padding: 0 calc(2 * var(--ctl) + var(--inset) + 18px) 0 6px; font-size: 13px; }
+.aw-top[hidden], .aw-grid[hidden], .aw-empty[hidden], .aw-tile .aw-more[hidden] { display: none; }
+.aw-bars { flex: none; display: flex; flex-direction: column; gap: 6px; margin: 8px; } .aw-bars:empty { display: none; }
 .aw-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 6px 12px; border-radius: var(--r); background: var(--strip); font-size: 13px; }
-.aw-bar.wait { background: color-mix(in srgb, var(--accent) 16%, var(--panel)); font-weight: 600; }
 .aw-bar.bad { background: color-mix(in srgb, var(--red) 16%, var(--panel)); color: color-mix(in srgb, var(--red) 80%, var(--text)); }
 .aw-empty { flex: 1; display: grid; place-content: center; justify-items: center; text-align: center; }
-.aw-grid { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 8px; padding: 3px; grid-template-columns: repeat(var(--side, 1), minmax(0, 1fr)); grid-template-rows: repeat(var(--side, 1), minmax(130px, 1fr)); }
+.aw-grid { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 2px; grid-template-columns: repeat(var(--side, 1), minmax(0, 1fr)); grid-template-rows: repeat(var(--side, 1), minmax(130px, 1fr)); }
 @container (max-width: 860px) { .aw-grid:not([data-side='1']) { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: minmax(180px, 1fr); } }
 @container (max-width: 520px) { .aw-grid:not([data-side='1']) { grid-template-columns: minmax(0, 1fr); } }
 .aw-slot { min-width: 0; }
-.aw-tile { --edge: #d8d8d8; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: var(--r); background: var(--strip); outline: 0; }
+.aw-tile { --edge: #d8d8d8; min-width: 0; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; background: var(--strip); outline: 0; }
 /* On the dark fade over the picture in both themes, so not the theme's colours. */
 .aw-tile.high { --edge: #ff6b66; } .aw-tile.medium { --edge: #ffb54a; }
-.aw-tile:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); } .aw-tile.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
-.aw-head { position: absolute; left: 0; right: 0; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 10px 16px; font-size: 13px; background: linear-gradient(rgba(0, 0, 0, 0.82), transparent); color: #fff; text-shadow: 0 1px 2px #000; pointer-events: none; }
-.aw-prio { flex: none; font-weight: 700; color: var(--edge); } .aw-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .aw-age { flex: none; color: rgba(255, 255, 255, 0.8); font-variant-numeric: tabular-nums; }
+.aw-tile::after { content: ''; position: absolute; inset: 0; z-index: 5; pointer-events: none; } .aw-tile:focus-visible::after { box-shadow: inset 0 0 0 1px var(--accent); } .aw-tile.sel::after { box-shadow: inset 0 0 0 2px var(--accent); }
+.aw-head { position: absolute; left: 0; right: 0; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; min-width: 0; padding: 5px 6px 18px 10px; font-size: 13px; background: linear-gradient(rgba(0, 0, 0, 0.82), transparent); color: #fff; text-shadow: 0 1px 2px #000; pointer-events: none; }
+.aw-id { flex: 1 1 110px; min-width: 0; padding-top: 2px; } .aw-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.aw-prio { flex: none; font-weight: 700; color: var(--edge); } .aw-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .aw-age { flex: none; padding: 0 4px 0 6px; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.aw-who { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: rgba(255, 255, 255, 0.85); }
+/* One bar at the top right holds all there is to press: the foot of the picture is free (the switch of the modes floats there). */
+.aw-bar { flex: none; max-width: 100%; margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px 4px; padding: 2px 3px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 17px; background: rgba(0, 0, 0, 0.62); text-shadow: none; pointer-events: auto; }
+.aw-sep { flex: none; width: 1px; height: 16px; background: rgba(255, 255, 255, 0.22); } .aw-sep:has(+ [hidden]), .aw-sep:has(+ :empty) { display: none; }
+.aw-tools, .aw-acts { flex: none; display: flex; gap: 2px; } .aw-tools:empty { display: none; }
 .aw-pic { flex: 1; min-height: 0; position: relative; overflow: hidden; }
-.aw-media { position: absolute; inset: 0; }
+.aw-media { position: absolute; inset: 0; z-index: 0; }
 .aw-tile.other:not(.sel) .aw-media { filter: grayscale(0.8) brightness(0.55); }
-.aw-media > .live { position: absolute; inset: 0; width: auto; height: auto; aspect-ratio: auto; border-radius: 0; } .aw-media .live-name { display: none; } .aw-media .live-marks { top: 54px; }
+.aw-media > .live { position: absolute; inset: 0; width: auto; height: auto; aspect-ratio: auto; border-radius: 0; } .aw-media .live-name { display: none; } .aw-media .live-marks { top: 58px; }
 .aw-still { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
 .aw-words { box-sizing: border-box; height: 100%; display: grid; place-content: center; padding: 52px 12px 40px; text-align: center; font-size: 12px; color: var(--sec); background: var(--group); }
-.aw-tag, .aw-more { position: absolute; top: 32px; z-index: 2; padding: 2px 7px; border-radius: 6px; background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 11px; white-space: nowrap; pointer-events: none; }
+.aw-more { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 7px; border: 0; border-radius: 13px; background: none; color: #fff; font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; } .aw-mi { display: grid; } .aw-mi svg { width: 14px; height: 14px; }
 .avs-ctl { display: flex; justify-content: flex-end; } .avs-ctl > ak-select { width: min(240px, 100%); }
-.aw-tag { left: 8px; } .aw-more { right: 8px; } button.aw-more { border: 1px solid rgba(255, 255, 255, 0.2); font: inherit; font-size: 11px; cursor: pointer; pointer-events: auto; } button.aw-more:hover { background: rgba(70, 70, 70, 0.9); } button.aw-more:focus-visible { outline: 2px solid #fff; outline-offset: 1px; } .aw-tag.now { background: var(--red); font-weight: 700; }
-.aw-foot { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 18px 8px 7px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.82)); color: #fff; }
-.aw-who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; text-shadow: 0 1px 2px #000; }
-.aw-acts { flex: none; display: flex; gap: 6px; }
-.aw-ib { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 50%; background: rgba(0, 0, 0, 0.65); color: #fff; cursor: pointer; }
-.aw-ib svg { width: 16px; height: 16px; } .aw-ib:hover { background: rgba(70, 70, 70, 0.9); } .aw-ib:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.aw-more:hover { background: rgba(255, 255, 255, 0.16); } .aw-more:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.aw-ib { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: none; color: #fff; cursor: pointer; }
+.aw-ib svg { width: 16px; height: 16px; } .aw-ib:hover { background: rgba(255, 255, 255, 0.16); } .aw-ib:focus-visible { outline: 2px solid #fff; outline-offset: 1px; } .aw-ib.on { background: #fff; color: #000; }
 /* The next step: only its drawing is coloured (owner's wish: nothing on the picture pulls the eye). */
 .aw-ib.primary { color: #ffd54a; }
 .aw-ib:disabled { opacity: 0.45; cursor: default; }
-.aw.small .aw-head { padding: 3px 7px 10px; gap: 5px; font-size: 11px; } .aw.small :is(.aw-tag, .aw-more) { top: 22px; font-size: 10px; padding: 1px 5px; }
-.aw.small .aw-foot { padding: 10px 5px 4px; gap: 4px; } .aw.small .aw-who { font-size: 11px; } .aw.small .aw-tile:not(.sel) .aw-ib { display: none; } .aw.small .aw-ib { width: 24px; height: 24px; } .aw.small .aw-ib svg { width: 14px; height: 14px; } .aw.small .aw-acts { gap: 3px; }
+.aw.small .aw-head { padding: 3px 4px 10px 7px; gap: 2px 5px; font-size: 11px; } .aw.small :is(.aw-age, .aw-more, .aw-who) { font-size: 11px; } .aw.small .aw-more { height: 22px; padding: 0 5px; }
+.aw.small .aw-tile:not(.sel) :is(.aw-acts, .aw-sep:has(+ .aw-acts)) { display: none; } .aw.small .aw-ib { width: 22px; height: 22px; } .aw.small .aw-ib svg { width: 14px; height: 14px; }
+/* The digital zoom of a live tile (zoom.js), as in a cell of the Viewing mode; its badge at the left, the right foot stays free. */
+.aw-pic.zoomed .live { cursor: grab; user-select: none; } .aw-pic.panning .live { cursor: grabbing; } .aw-pic.framing .live { cursor: crosshair; user-select: none; }
+.aw-pic > .vw-zoom { right: auto; left: 7px; }
+/* The name of the camera a tile shows, at the foot left as on a live picture, always or on hover (Client Settings). */
+.aw-cam { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 14px 10px 6px; font-size: 12px; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: linear-gradient(transparent, rgba(0, 0, 0, 0.62)); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); pointer-events: none; transition: opacity var(--t1) var(--ease); }
+.aw-cam:empty, .aw.name-hover .aw-tile:not(:hover, :focus-visible, :has(:focus-visible)) .aw-cam { opacity: 0; } .aw-pic.zoomed .aw-cam { padding-left: 62px; } .aw.small .aw-cam { padding: 10px 7px 4px; font-size: 11px; }

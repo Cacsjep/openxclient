@@ -22,7 +22,7 @@ import { allNodes as treeNodes } from './tree.js';
 import { lastStatus, rereadTree } from './status.js';
 import { serversData, rereadServers } from './servers.js';
 import * as dialogs from './dialogs.js';
-import { KINDS as RX, kindsShown, needKind, whenRulesChange, canKind, create, kindOf } from './rules.js';
+import { KINDS as RX, kindsShown, needKind, whenRulesChange, canKind, create, kindOf, trigger } from './rules.js';
 import { kindIcon } from './maps.js';
 import { formDialog, momentField } from './ui.js';
 import { AI, ask, attachTalk, chooseEntry, chosenEntry, forgetTalk, offeredEntries, outsideMark, readEntries, talking, talkNode, talkRows, stepTurn, thingNamed, turnSeen, turnTo, working } from './assistant.js';
@@ -114,7 +114,9 @@ function configItems() {
           seen.add(mark);
           const g = n.group;
           out.push({ id: kind === 'user' ? `user:${lower(id)}` : `cfg:${n.key}`, kind, title: n.title, state: n.kind === 'rxitem' && n.tone === 'off' ? 'disabled' : undefined, sub: path.slice(DEPTH[kind] ?? 1).join(' › '), icon: ic(n.icon), search: n.search || n.user?.account || '',
-            run: kind === 'usergroup' ? () => goTo('groups', () => dialogs.userGroup({ existing: g })) : () => goTo(n.key) });
+            run: kind === 'usergroup' ? () => goTo('groups', () => dialogs.userGroup({ existing: g })) : () => goTo(n.key),
+            // A user-defined event is triggered from its row, by a press on its button only: no key of the field does it (9).
+            act: kind === 'userevents' && can('trigger') ? { label: 'Trigger', icon: ic('bolt'), run: () => trigger(n.item) } : null });
         }
       }
       if (n.kids?.length) walk(n.kids, below);
@@ -421,7 +423,8 @@ export function openSmartBar() {
       h('span', { class: `sb-ri${x.kind === 'ask' ? ' is-ai' : CAM_TONE[x.state] ? ` is-${CAM_TONE[x.state]}` : ''}`, prop: { innerHTML: chosen ? ic('check') : x.icon } }),
       h('span', { class: 'sb-t' }, x.title),
       x.sub ? h('span', { class: 'sb-s' }, x.sub) : null,
-      x.page && x.run !== x.page ? h('button', { class: 'sb-page', type: 'button', tabindex: '-1', 'aria-label': 'Configuration', 'data-tip': 'Configuration', prop: { innerHTML: ic('cog') } }) : null);
+      x.page && x.run !== x.page ? h('button', { class: 'sb-page', type: 'button', tabindex: '-1', 'aria-label': 'Configuration', 'data-tip': 'Configuration', prop: { innerHTML: ic('cog') } }) : null,
+      x.act ? h('button', { class: 'sb-page sb-do', type: 'button', tabindex: '-1', 'aria-label': x.act.label, 'data-tip': x.act.label, prop: { innerHTML: x.act.icon } }) : null);
   };
   const numbered = (row, i) => { row.id = `sb-${i}`; row.dataset.i = i; return row; };
   const groupOf = (g, from) => h('div', { class: 'sb-group', role: 'group', 'aria-label': KINDS[g.kind] },
@@ -573,7 +576,7 @@ export function openSmartBar() {
     if (!x) return;
     if (x.kind === 'fold') { fold(x); return; }
     if (x.id === 'ask') { askNow(); return; }
-    const job = how === 'page' && x.page ? x.page : x.cam && picked.length && how === 'run' ? () => view(inMode(`cam/${[...new Set([...picked, x.cam])].join(',')}`)) : x.run;
+    const job = how === 'act' ? x.act.run : how === 'page' && x.page ? x.page : x.cam && picked.length && how === 'run' ? () => view(inMode(`cam/${[...new Set([...picked, x.cam])].join(',')}`)) : x.run;
     remember(x.id);
     d.close();
     setTimeout(() => { try { job(); } catch (e) { toast(e.message, { kind: 'bad' }); } }, 0);
@@ -699,7 +702,8 @@ export function openSmartBar() {
       return;
     }
     const x = rows[Number(r.dataset.i)];
-    if (e.target.closest('.sb-page')) run(x, 'page');
+    if (e.target.closest('.sb-do')) run(x, 'act');
+    else if (e.target.closest('.sb-page')) run(x, 'page');
     else if ((e.ctrlKey || e.metaKey) && x?.cam) pick(x);
     else run(x);
   });

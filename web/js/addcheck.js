@@ -1,7 +1,7 @@
 // Add hardware with a check first: an RTSP source (Universal driver) or an ONVIF device (ONVIF driver). The address,
 // the service's report of the device, the names and groups, then the writes one after the other, each said in its line.
 // The check runs on the OpenXClient computer, not on the recording server. A failed check warns and never blocks.
-import { h, fill, icon, plural, toast, labelled, byNameOf, keep, kept, bitrate } from './util.js';
+import { h, fill, icon, plural, labelled, byNameOf, keep, kept } from './util.js';
 import { get, post, put } from './api.js';
 import { confirmDialog, askName, keepFocus, said, typedIn } from './ui.js';
 import { pickDialog } from './picker.js';
@@ -162,24 +162,16 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
     n.cameras = n.cameras || 1;
     return n;
   }
-  const foundWords = () => Object.entries(predicted()).filter(([, n]) => n).map(([k, n]) => (n === 1 ? word(k) : plural(n, kindOf(k).one, `${kindOf(k).one}s`))).join(', ');
 
-  /** The box "Will be set in Milestone", as [label, value] with Milestone's own labels. */
+  /** The box "Will be set in Milestone" of an RTSP source, as [label, value] with Milestone's own labels. */
   function willBeSet() {
     const set = settings();
     const out = [['Driver', about.driver]];
-    if (rtsp) {
-      for (const [k, label] of Object.entries(SET_LABELS)) out.push([label, text(set[k])]);
-      if (set.microphone) out.push(['Microphone', `${typeof set.microphone === 'string' ? set.microphone : st.report?.audio?.codec || 'Sound'}, enabled`]);
-    } else {
-      if (set.ptz) out.push(['PTZ', `enabled${predicted().cameras > 1 ? ' for the first camera only' : ''} (Milestone leaves it off)`]);
-      else if (st.report?.ptz?.present) out.push(['PTZ', 'left off (incomplete)']);
-      out.push(['Devices enabled', foundWords()]);
-    }
+    for (const [k, label] of Object.entries(SET_LABELS)) out.push([label, text(set[k])]);
+    if (set.microphone) out.push(['Microphone', `${typeof set.microphone === 'string' ? set.microphone : st.report?.audio?.codec || 'Sound'}, enabled`]);
     return out.filter(([, v]) => v !== '');
   }
 
-  const videoWords = (v) => [v.codec, v.width && v.height ? `${v.width} × ${v.height}` : '', v.fps ? `${v.fps} fps` : '', v.bitrate ? bitrate(v.bitrate / 8) : ''].filter(Boolean).join(', ');
   const declared = () => (st.report?.profiles || []).filter((p) => p?.letter);
   const stepRow = (s) => {
     const [mark, tone] = MARKS[s.state] || MARKS.na;
@@ -191,13 +183,8 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
   function paintReport() {
     const r = st.report;
     if (!r) { fill(checkBox, h('ak-banner', { kind: 'bad' }, st.failed), notice()); return; }
-    const sum = r.summary || {};
     const device = r.device || {};
-    const table = !rtsp && r.streams?.length ? h('table', { class: 'set-table kv chk-streams' },
-      h('thead', {}, h('tr', {}, ['Profile', 'Codec', 'Size', 'fps', 'Bit rate'].map((t) => h('th', {}, t)))),
-      h('tbody', {}, r.streams.map((s) => h('tr', {}, [s.name, s.codec, s.width && s.height ? `${s.width} × ${s.height}` : '', s.fps, s.bitrate ? bitrate(s.bitrate / 8) : ''].map((v) => h('td', {}, text(v))))))) : null;
     fill(checkBox,
-      h('ak-banner', { kind: { ok: 'ok', bad: 'bad' }[sum.state] || 'warn' }, h('b', {}, text(sum.text)), sum.detail ? h('div', {}, text(sum.detail)) : null),
       h('div', { class: 'wiz-two as-form' },
         h('div', { class: 'wiz-part' }, h('div', { class: 'cap' }, rtsp ? 'Checked' : 'Report'), h('div', { class: 'group chk-list' }, (r.steps || []).map(stepRow))),
         h('div', { class: 'wiz-part' },
@@ -206,28 +193,13 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
             fact('ONVIF version', text(r.version)),
             declared().map((p) => h('div', { class: 'row' }, h('span', { class: `badge chk-profile${p.declared ? ' on' : ''}` }, text(p.letter)),
               h('span', { class: 'grow' }, h('span', { class: 'title' }, p.declared ? PROFILES[p.letter]?.[0] || 'Declared' : 'Not declared'), PROFILES[p.letter] ? h('span', { class: 'sub' }, PROFILES[p.letter][1]) : null)))),
-          table ? [h('div', { class: 'cap' }, 'Streams'), table] : null,
-          section('Will be set in Milestone', willBeSet().map(([k, v]) => fact(k, v))))),
+          rtsp ? section('Will be set in Milestone', willBeSet().map(([k, v]) => fact(k, v))) : null)),
       notice());
-  }
-
-  /** The report as plain text. It holds no login: the service writes none into its sentences. */
-  function reportText() {
-    const r = st.report;
-    const device = r.device || {};
-    return [`ONVIF device ${deviceAt()}, checked from the OpenXClient computer`,
-      [r.summary?.text, r.summary?.detail].filter(Boolean).join(' '),
-      [device.make, device.model, device.firmware && `firmware ${device.firmware}`, r.version && `ONVIF ${r.version}`].filter(Boolean).join(', '),
-      ...(r.steps || []).map((s) => `${LABELS[s.key] || s.key} (${s.state}): ${[s.text, s.hint].filter(Boolean).join(' ')}`),
-      ...declared().map((p) => `Profile ${p.letter}: ${p.declared ? 'declared' : 'not declared'}`),
-      ...(r.streams || []).map((s) => `Stream ${s.name}: ${videoWords(s)}`),
-      ...willBeSet().map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('\n');
   }
 
   // ----- names and groups: before anything is added
   const hwName = h('ak-field', { label: 'Name of the hardware', maxlength: NAME_AT_MOST });
   const nameBox = h('div', { class: 'wiz-part' });
-  const counted = h('span', { class: 'sec grow', slot: 'foot' });
   const enabled = () => (st.lines || []).filter((l) => l.check.checked);
   const groupWords = (l) => {
     if (!l.group) return 'No group';
@@ -286,7 +258,6 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
       if (groupsError(l.kind)) warnings.add(groupsError(l.kind));
     }
     if (st.full) st.full.textContent = [...warnings].join(' ');
-    counted.textContent = `${plural(enabled().length, 'device')} enabled · takes one device licence`;
   }
 
   async function chooseGroupOf(l) {
@@ -314,13 +285,13 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
   // ----- adding: every write once, in its line
   const bar = h('ak-progress', { label: 'Adding', value: 0 });
   const runBox = h('div', { class: 'wiz-part' });
-  const line = (title, sub, work) => ({ title, sub, work, state: 'wait', said: '', took: '', el: null });
+  const line = (title, sub, work) => ({ title, sub, work, state: 'wait', said: '', el: null });
   function paintRun() {
     const rows = st.run.map((l) => {
       const mark = l.state === 'run' ? h('ak-spinner', { size: 'small', label: 'Working' })
         : said(...{ wait: ['clock', 'Waiting', 'off'], done: ['tick', 'Done', 'on'], warn: ['warn', 'Warning', 'warn'], fail: ['error', 'Failed', 'bad'], skip: ['minus', 'Left out', 'off'] }[l.state]);
       return h('div', { class: 'row' }, h('span', { class: 'chk-mark' }, mark),
-        h('span', { class: 'grow' }, h('span', { class: 'title' }, l.title), h('span', { class: `sub${l.state === 'fail' ? ' bad' : ''}` }, l.said || l.sub)), h('span', { class: 'sec' }, l.took));
+        h('span', { class: 'grow' }, h('span', { class: 'title' }, l.title), h('span', { class: `sub${l.state === 'fail' ? ' bad' : ''}` }, l.said || l.sub)));
     });
     bar.value = Math.round((st.run.filter((l) => !['wait', 'run'].includes(l.state)).length / st.run.length) * 100);
     fill(runBox, bar, h('div', { class: 'group chk-list' }, rows), st.end || null);
@@ -330,14 +301,12 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
     if (st.closed) return false;
     l.state = 'run';
     paintRun();
-    const began = performance.now();
     try {
       const r = await l.work();
       l.state = r?.skip !== undefined ? 'skip' : r?.warn !== undefined ? 'warn' : 'done';
       l.said = r?.skip ?? r?.warn ?? r ?? '';
       l.missed = !!r?.missed; // left undone because something before it failed
     } catch (e) { l.state = 'fail'; l.said = e.message; l.missed = true; }
-    if (l.state !== 'skip') l.took = `${Math.max(1, Math.round((performance.now() - began) / 1000))} s`;
     if (!st.closed) paintRun();
     return l.state !== 'fail';
   }
@@ -572,11 +541,9 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
   press(cancel, () => leave());
   cancel.textContent = 'Cancel';
   const back = button();
-  const copy = button('', () => navigator.clipboard.writeText(reportText()).then(() => toast('Copied', { kind: 'ok' }), (e) => toast(e.message, { kind: 'bad' })));
-  copy.textContent = 'Copy report';
   const again = button();
   const next = button(' primary');
-  const d = h('ak-dialog', { label: `${about.heading} to ${recorder}`, class: 'wiz wiz-short', fixed: true }, h('div', { class: 'wiz-top' }, steps, licences.el), panels, error, cancel, counted, back, copy, again, next);
+  const d = h('ak-dialog', { label: `${about.heading} to ${recorder}`, class: 'wiz wiz-short', fixed: true }, h('div', { class: 'wiz-top' }, steps, licences.el), panels, error, cancel, back, again, next);
   const typed = typedIn(d);
 
   function foot() {
@@ -590,15 +557,13 @@ export function addWithCheck(way, { recorderId, recorder, drivers }) {
     const end = added && st.over;
     cancel.disabled = st.busy || run && st.locked;
     cancel.textContent = run ? 'Close' : 'Cancel';
-    counted.hidden = s !== S_NAMES;
     // At the end of a run that went well "Add another" stands where "Back" was.
     back.hidden = run && !refused && !(end && !st.short);
     back.disabled = st.busy;
     again.disabled = st.busy;
     back.textContent = end ? 'Add another' : 'Back';
-    copy.hidden = !(s === S_CHECK && !rtsp && st.report && navigator.clipboard);
-    // "Check again" on the report, "Try again" after a refusal, "Remove it again" after a step that fell short.
-    again.hidden = !(s === S_CHECK && !st.asking || refused && !st.unsure || end && st.short);
+    // "Check again" on a report that is not all well, "Try again" after a refusal, "Remove it again" after a step that fell short.
+    again.hidden = !(s === S_CHECK && !st.asking && st.report?.summary?.state !== 'ok' || refused && !st.unsure || end && st.short);
     again.textContent = s === S_CHECK ? 'Check again' : refused ? 'Try again' : 'Remove it again';
     next.hidden = s === S_CHECK && st.asking || refused;
     next.disabled = st.busy || run && !st.over;

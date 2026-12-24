@@ -26,32 +26,37 @@ Members of the Administrators role in Milestone make alarm views.
 
 ## Working with one
 
-In the Viewing mode, the tree has the heading **Alarm views** when one is shared with you. A press opens it in a tab,
+In the Viewing mode, the tree lists the alarm views shared with you under **Visuals**. A press opens one in a tab,
 and the [smart bar](../../start/smart-bar/) finds it by its name.
 
 The wall has one tile for one alarm, two by two for up to four, then three by three, four by four and five by five,
 never larger than the view's largest grid. When there are more alarms than tiles, a bar above the wall says how many
 do not fit and how many of them are High; **Open the list** shows the list of alarms. Alarms without a camera are not
-on the wall; a note says how many there are. With no open alarm the wall says **No open alarms** and when it last
+on the wall. With no open alarm the wall says **No open alarms** and when it last
 read them. When the alarms cannot be read, it says so.
 
 ## A tile
 
-- At the top, over the picture: the priority in words, in its colour, the name of the alarm and, at the right, the time of
-  the alarm and how long ago that was (**22:07:45 · 8 min**).
+- At the top left, over the picture: the priority in words, in its colour, the name of the alarm and below it who has it:
+  **New**, **Mine**, the person's name or **On hold**. Somebody else's alarm is dimmed.
+- At the top right one bar with all there is to press: the time of the alarm and how long ago that was
+  (**22:07:45 · 8 min**), the camera button, PTZ and presets, and the actions.
 - The picture: a still of the moment of the alarm. The tile you select, and every alarm
-  you have accepted, plays live instead, marked **LIVE**. Where there is no still, the tile says why: you may not play
+  you have accepted, plays live instead, and so does a tile that has no picture of its moment. Where there is neither a still nor a live picture, the tile says why: you may not play
   back the camera, a reason is asked before recordings are opened, or nothing was recorded or may be shown.
-- **Camera 1 of 3**: the alarm has more cameras; the first one is shown. Press it for the next camera of the alarm,
-  still or live, in the same tile.
-- At the bottom left who has it: **New**, **Mine**, the person's name or **On hold**. Somebody else's alarm is dimmed.
-- At the bottom right the actions as round buttons. Rest the pointer on one to read its name. The one with the yellow drawing is the
+- The camera button (**1 / 3**): the alarm has more cameras; the first one is shown. Press it for the next camera of the
+  alarm, still or live, in the same tile.
+- A live picture can be [zoomed](../live/) with the wheel or by drawing a rectangle, as in a view; **Esc** shows the
+  whole picture again. On the selected tile a camera that can be moved has **PTZ control** and **Presets** in the bar.
+- At the bottom left the name of the camera the tile shows, always or only while the pointer is on the tile, as
+  **Camera name** of the Client Settings says.
+- The actions are round buttons. Rest the pointer on one to read its name. The one with the yellow drawing is the
   usual next step. On a 5×5 wall the buttons show on the selected tile only.
 
 | Button | What it does |
 | --- | --- |
 | **Accept** | The alarm is yours and in progress. |
-| **Hold** | Puts it on hold. |
+| **Hold** | Puts it on hold. Offered once the alarm is yours. |
 | **Resume** | An alarm on hold is in progress again. |
 | **Give back** | It is new again, and free for anybody. |
 | **Clear** | Closes it, after asking for the reason as the list of alarms does. |
@@ -79,9 +84,9 @@ can give it back.
 With **Come in at once** the wall is always in its order: a new alarm takes its place as soon as it is read.
 
 With **Wait while I work** tiles do not move while a tile is selected, the pointer is over the wall, a question is open
-or an action is being sent, and for five seconds after. A new alarm takes a free place of the grid; without one it
-waits, and a bar says for example "2 new, 1 High are waiting" with **Show**. A tile whose alarm is closed says
-**Closed** and keeps its place. Then, or when you press **Show**, the wall is put in order.
+or an action is being sent, and for five seconds after. A new alarm takes a free place of the grid; without one the
+grid grows by itself, up to the view's largest. The place of an alarm that is closed is free at once. Then the wall
+is put in order.
 
 ## Limits
 
