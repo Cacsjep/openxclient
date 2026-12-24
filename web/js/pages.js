@@ -499,7 +499,7 @@ export function reportsPage(main, { chrome }) {
   const choose = h('button', { class: 'pill small', type: 'button', hidden: !own }, 'Choose');
   const state = h('span', { class: 'rp-foot' }); // writing, failed, or when the next one is written
   const folderState = h('span', { class: 'rp-foot' }); // the service cannot write into the folder: no report until it can
-  const list = h('div', { class: 'rp-days' });
+  const list = h('div', { class: 'rp-list' });
   // The camera permissions are written when asked for, never daily.
   const withDisabled = h('ak-switch', {}, 'Include disabled cameras');
   const runCameras = h('button', { class: 'pill small', type: 'button' }, 'Write now');
@@ -508,6 +508,8 @@ export function reportsPage(main, { chrome }) {
   let timer = null;
   let built = false;
   let listed = ''; // the reports the list was built of
+  let last = null; // the last reading
+  let only = ''; // the kind of report the chips chose; empty: all
   const KINDS = { users: ['Roles and users', 'shield'], cameras: ['Camera permissions', 'camera'], inventory: ['Device inventory', 'cctv'], recordings: ['Recordings', 'database'] };
   const kindOf = (x) => KINDS[x.kind] || KINDS.users;
   const nameOf = (x) => `${kindOf(x)[0]}${x.disabledCameras === true ? ' with disabled cameras' : x.disabledCameras === false ? ' without disabled cameras' : ''}`;
@@ -535,26 +537,40 @@ export function reportsPage(main, { chrome }) {
       : r.running ? said('hourglass', r.total ? `Writing ${Math.round((r.done / r.total) * 100)} %` : 'Writing')
         : r.lastError ? said('error', r.lastError, 'bad')
           : r.settings.enabled && r.next ? h('span', { class: 'sec' }, `Next ${short(wall(r.next))}`) : null);
-    // The reports by the day they were written, newest first.
-    const today = now();
-    const days = [];
-    for (const x of r.reports) {
-      const at = x.created ? wall(x.created) : null;
-      const head = at ? dayHeading(at, today) : 'Undated';
-      if (days.at(-1)?.head !== head) days.push({ head, rows: [] });
-      days.at(-1).rows.push([x, at]);
-    }
-    // Every reading of a running report comes here: the rows are built again only when they changed, so none goes under a press.
-    const rows = JSON.stringify([r.reports, isoDay(today)]);
-    if (rows !== listed) fill(list, days.length ? days.map((d) => h('section', { class: 'rp-day' }, h('div', { class: 'cap' }, d.head), h('div', { class: 'rp-rows' }, d.rows.map(([x, at]) => h('div', { class: 'rp-row', tabindex: '0', dataset: { id: x.id, name: nameOf(x) } },
-      icon(kindOf(x)[1]),
-      h('span', { class: 'title' }, nameOf(x)),
-      h('span', { class: 'sec rp-time' }, at ? whenText(at, 'minute') : x.id),
-      h('span', { class: 'rp-files' }, file(x, 'pdf', 'PDF'), file(x, 'xlsx', 'Excel'), file(x, 'csv', 'CSV'))))))) : empty('No reports yet'));
-    listed = rows;
+    last = r;
+    draw();
     clearTimeout(timer);
     running = r.running;
     if (r.running && main.isConnected) timer = setTimeout(follow, 700);
+  };
+  /** One list, newest first: each row says its report and below it when it was written. The chips show one kind only. */
+  const shown = () => (last?.reports || []).filter((x) => !only || (KINDS[x.kind] ? x.kind : 'users') === only);
+  const draw = () => {
+    if (!last) return;
+    const today = now();
+    const all = last.reports;
+    const count = (k) => all.filter((x) => (KINDS[x.kind] ? x.kind : 'users') === k).length;
+    const kinds = Object.keys(KINDS).filter(count);
+    if (only && !kinds.includes(only)) only = '';
+    // Every reading of a running report comes here: the rows are built again only when they changed, so none goes under a press.
+    const rows = JSON.stringify([all, isoDay(today), only]);
+    if (rows === listed) return;
+    listed = rows;
+    if (!all.length) return fill(list, empty('No reports yet'));
+    const pick = (k, words, n) => h('button', { class: 'pill tiny chip', type: 'button', 'aria-pressed': String(only === k), onclick: () => { only = k; draw(); } }, `${words} ${n}`);
+    fill(list,
+      h('div', { class: 'rp-bar' },
+        kinds.length > 1 ? h('div', { class: 'chips' }, pick('', 'All', all.length), kinds.map((k) => pick(k, KINDS[k][0], count(k)))) : null,
+        h('span', { class: 'bar-gap' }),
+        own ? h('button', { class: 'pill small', type: 'button', onclick: removeAll }, icon('trash'), 'Delete all…') : null),
+      h('div', { class: 'rp-rows' }, shown().map((x) => {
+        const at = x.created ? wall(x.created) : null;
+        return h('div', { class: 'rp-row', tabindex: '0', dataset: { id: x.id, name: nameOf(x) } },
+          icon(kindOf(x)[1]),
+          h('span', { class: 'rp-what' }, h('span', { class: 'title' }, nameOf(x)), h('span', { class: 'sec rp-time' }, at ? `${dayHeading(at, today)}, ${whenText(at, 'minute')}` : x.id)),
+          h('span', { class: 'rp-files' }, file(x, 'pdf', 'PDF'), file(x, 'xlsx', 'Excel'), file(x, 'csv', 'CSV')),
+          own ? h('button', { class: 'rp-del', type: 'button', 'aria-label': `Delete report ${nameOf(x)}`, 'data-tip': 'Delete this report', onclick: (e) => remove(e.currentTarget.closest('.rp-row')) }, icon('trash')) : null);
+      })));
   };
   const load = async () => paint(await get('reports'));
   // While a report is written the page follows it; a reading that fails is tried again, and said once.
@@ -585,6 +601,16 @@ export function reportsPage(main, { chrome }) {
     const name = `${row.dataset.name} · ${row.querySelector('.rp-time')?.textContent || ''}`;
     // The button of the question deletes; the dialog stays until the list no longer has the report.
     if (await confirmDialog('The files of the report are deleted from its folder.', { title: `Delete report “${name}”?`, ok: 'Delete report', danger: true, run: async () => { await del(`reports/${row.dataset.id}`); await load(); } })) toast(`Deleted report “${name}”`, { kind: 'ok' });
+  };
+  /** All that is listed: every report, or every one of the kind the chips chose. One at a time, each with its entry in Activity. */
+  const removeAll = async () => {
+    const them = shown();
+    if (!them.length) return;
+    const what = only ? `${plural(them.length, 'report')} “${KINDS[only][0]}”` : them.length === 1 ? 'the report' : `all ${them.length} reports`;
+    let gone = 0;
+    const ok = await confirmDialog('Their files are deleted from the folder of the reports.', { title: `Delete ${what}?`, ok: 'Delete', danger: true,
+      run: async () => { try { for (const x of them) { await del(`reports/${x.id}`); gone++; } } finally { await load(); } } });
+    if (ok) toast(`Deleted ${plural(gone, 'report')}`, { kind: 'ok' });
   };
   const menu = (row, x, y) => menuAt(x, y, [{ label: 'Delete report…', icon: 'trash', danger: true, key: 'Del', run: () => remove(row) }], row.dataset.name);
   rowKeys(list, '.rp-row', own ? { menu, del: remove } : {});

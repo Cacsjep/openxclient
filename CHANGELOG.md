@@ -12,7 +12,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Add with a check**: An RTSP source or an ONVIF device is checked before it is added, and set up after; see the docs for the limits.
 - **Alarm views**: Work through open alarms on a wall of pictures and accept, hold, give back and clear them there; see the docs for the limits.
 - **Alarm follow-up**: An alarm can be opened in the Archive at its time, and closed with a step to the next new one.
-- **Reports**: The Reports page writes a device inventory and a recordings report as PDF and Excel; see the docs for the limits.
+- **Reports**: The Reports page writes a device inventory and a recordings report as PDF and Excel, lists the reports in one list by kind, and deletes one or all of them; see the docs for the limits.
 - **Smart bar**: It also finds rules, alarm definitions and maps, starts a new basic user, role or rule, and triggers a user-defined event.
 - **Globe**: A geographic map can be shown as a globe in the Viewing mode.
 

@@ -104,9 +104,12 @@ An example:
 
 ## The list
 
-The reports stand under the day they were written ("Today", "Yesterday", then the weekday and date), each with
-its time and its files: **PDF**, **Excel** or **CSV** downloads it. **Delete report…** in the menu of a row, or
-**Del**, deletes a report after a question; its files are deleted from the folder.
+The reports are one list, newest first. Each row says its report and below it when it was written ("Today",
+"Yesterday", then the weekday and date, and the time); **PDF**, **Excel** or **CSV** downloads it. The chips above
+the list show one kind of report only.
+
+The bin on a row, **Delete report…** in its menu or **Del** deletes a report after a question. **Delete all…**
+deletes the reports listed: all of them, or all of the kind a chip chose. Their files are deleted from the folder.
 
 ## Not built
 

@@ -287,8 +287,11 @@ Rules and alarm definitions in detail:
   what holds now (faces of members or of who is on shift, states with icon and word, the next change), then chips
   of what it is tied to; a press opens it, the menu and the Delete key are those of the tree, the search icon stands
   in the page actions. **Reports** are control cards (Daily report, Folder, Camera permissions, Device inventory, Recordings; a folder that
-  cannot be written says so on its card, no banner) and the reports under the day they were written ("Today",
-  "Yesterday", weekday and date), each row with its time and downloads; Delete on a row asks first.
+  cannot be written says so on its card, no banner) and one list of the reports, newest first: each row says its report and below it, small, when it was
+  written ("Today", "Yesterday", weekday and date, then the time), then its downloads and, on the row the pointer
+  or the focus is on, a bin. Chips above the list show one kind of report only, with the number of each; **Delete
+  all…** removes what is listed, one report at a time through the route of one. Both deletions ask first. No
+  heading per day (owner, 2026-12-24).
 - The layout editor has the steppers Columns and Rows and the board; no row of ready layouts (owner's
   decision).
 - **One picker** (`picker.js`): everything chosen from a list (users, devices, groups, links of rules and
