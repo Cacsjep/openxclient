@@ -2166,6 +2166,11 @@ impl Milestone {
         Ok(list(&self.get(&format!("recordingServers/{recorder_id}/storages")).await?).to_vec())
     }
 
+    /// The archives of one storage, one request (the list of storages leaves them out, rules.rs).
+    pub async fn storage_archives(&self, storage_id: &str) -> Res<Vec<Value>> {
+        Ok(list(&self.get(&format!("storages/{storage_id}/archiveStorages")).await?).to_vec())
+    }
+
     pub async fn roles(&self) -> Res<Vec<MilestoneRole>> {
         Ok(list(&self.get("roles").await?).iter().map(|r| MilestoneRole { id: s(r, "id"), name: s(r, "name"), description: s(r, "description"), role_type: s(r, "roleType") }).collect())
     }

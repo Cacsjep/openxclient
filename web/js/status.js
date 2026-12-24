@@ -55,9 +55,9 @@ export const rereadTree = () => readTree().catch(() => { /* the next round shows
 
 /** Takes an answer of api/status/system as the last one: the tree follows it. */
 export function remember(snapshot) {
-  // Recording servers and their storages by name, as every list is (util.js).
+  // Recording servers by name, as every list is (util.js); their storages as the service orders them: each recording
+  // storage followed by its archives.
   snapshot.recorders?.sort(byNameOf);
-  for (const r of snapshot.recorders || []) r.storages?.sort(byNameOf);
   last = snapshot;
   const now = JSON.stringify((snapshot.recorders || []).map((r) => [r.id, r.name, trouble(r)]));
   if (now === sign) return;
@@ -431,26 +431,25 @@ export function licenceFigure(f) {
     f.state, note, [f.line, ...(f.warnings || []).map((w) => w.text)].filter(Boolean).join(' · '));
 }
 
-/** A storage in the row of its recording server: name and how long it keeps, how full, and the bar. */
-function storageOf(st, others) {
+/** A storage in a row of its recording server: name and how long it keeps, how full, and the bar. */
+function storageOf(st) {
   const gone = st.available === false;
   const none = gone || st.percent === null || st.percent === undefined;
-  const about = [`${st.name}${st.archive ? ' (archive)' : ''}`, gone ? 'not available' : st.retainMinutes ? `keeps ${keeps(st.retainMinutes)}` : null, others ? `the fullest of ${n(others + 1)}` : null].filter(Boolean).join(' · ');
+  const about = [`${st.name}${st.archive ? ' (archive)' : ''}`, gone ? 'not available' : st.retainMinutes ? `keeps ${keeps(st.retainMinutes)}` : null].filter(Boolean).join(' · ');
   return h('span', { class: 'ov-sto', 'data-tip': gone ? st.path || about : `${about} · ${bytes(st.free)} free of ${bytes(st.total)}` },
     h('small', {}, about), h('b', {}, st.level === 'ok' ? null : mark('warn', st.level), none ? '–' : `${ONE.format(st.percent)} %`),
     shareBar(none ? [] : [[st.percent, st.level === 'ok' ? 'fill' : st.level, 'Used', bytes(st.used)], [Math.max(0, 100 - st.percent), '', 'Free', bytes(st.free)]]));
 }
 
 /**
- * A recording server as rows of the table: one row each, with every storage of it that is gone or nearly
- * full (else the fullest one), and under a server that is not connected the reason the service has.
+ * A recording server as rows of the table: its own row with its first storage, under a server that is not connected
+ * the reason the service has, then a row for each of its other storages, the recording storages before the archives
+ * (as the service sends them), the server named only once.
  */
 function recorderRows(r) {
   const fo = r.enabled && standInFor(r.id);
   const [tone, word, icon] = !r.enabled ? ['off', 'Disabled', 'pause'] : fo ? ['warn', `Failover ${fo.name} stands in`, 'warn'] : r.ok ? ['ok', 'Connected', 'check'] : ['bad', 'Not connected', 'warn'];
   const stos = r.storages || [];
-  const wrong = stos.filter((x) => x.level !== 'ok');
-  const top = worst(stos);
   const why = !r.ok && r.enabled ? r.error || (r.attach && r.connection ? `It says it is ${r.attach} / ${r.connection}, not Attached / Connected.` : '') : '';
   // What a column sorts by (sortable of ui.js), where the cell shows more than one figure.
   const cell = (cls, ...kids) => h('td', { class: cls || null, role: 'cell' }, kids);
@@ -461,8 +460,10 @@ function recorderRows(r) {
     // What it receives from the cameras, and of that what it records; what goes out to clients Milestone does not tell.
     by(r.ok && r.bytesPerSecond ? r.bytesPerSecond : null, cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.bytesPerSecond) : '–')),
     by(r.ok && r.bytesPerSecond ? r.recordedBytesPerSecond || 0 : null, cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.recordedBytesPerSecond || 0) : '–')),
-    by(Math.max(-1, ...stos.map((x) => x.percent ?? -1)) >= 0 ? Math.max(...stos.map((x) => x.percent ?? -1)) : null, cell('', wrong.length ? h('span', { class: 'ov-stos' }, wrong.map((x) => storageOf(x, 0))) : top ? storageOf(top, stos.length - 1) : h('span', { class: 'sec' }, '–')))),
-  why ? h('tr', { class: 'ov-why', role: 'row', 'data-follows': '' }, cell('', h('span', {}, mark('warn', 'bad'), h('span', {}, why)))) : null];
+    by(Math.max(-1, ...stos.map((x) => x.percent ?? -1)) >= 0 ? Math.max(...stos.map((x) => x.percent ?? -1)) : null, cell('', stos.length ? storageOf(stos[0]) : h('span', { class: 'sec' }, '–')))),
+  why ? h('tr', { class: 'ov-why', role: 'row', 'data-follows': '' }, cell('', h('span', {}, mark('warn', 'bad'), h('span', {}, why)))) : null,
+  // Its other storages: under it when the table is sorted, the other columns empty.
+  ...stos.slice(1).map((st) => h('tr', { class: 'ov-more', role: 'row', 'data-follows': '' }, cell(''), cell('num'), cell('num ov-wide'), cell('num ov-wide'), cell('', storageOf(st))))];
 }
 
 /** The failover and mobile servers, as the tree last read them (servers.js): a row each, with its group or kind, how it is

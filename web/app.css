@@ -347,7 +347,7 @@
   .ov-table { display: grid; grid-template-columns: minmax(0, 26fr) minmax(0, 13fr) minmax(0, 13fr) minmax(0, 13fr) minmax(0, 35fr); margin-top: 8px; }
   .ov-table :is(thead, tbody) { display: contents; }
   .ov-table tr { position: relative; display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; }
-  .ov-table tbody tr:not(.ov-why) { border-top: 1px solid var(--sep); } .ov-table tbody tr:hover, .ov-table tbody tr.has-why:hover + .ov-why, .ov-table tbody tr:has(+ .ov-why:hover) { background: var(--group-hover); }
+  .ov-table tbody tr:not(.ov-why, .ov-more) { border-top: 1px solid var(--sep); } .ov-table tr.ov-more td { padding-top: 0; } .ov-table tbody tr:hover, .ov-table tbody tr.has-why:hover + .ov-why, .ov-table tbody tr:has(+ .ov-why:hover) { background: var(--group-hover); }
   .ov-table :is(th, td) { display: block; min-width: 0; padding: 10px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
   .ov-table th { padding-block: 6px; color: var(--sec); font-size: 12px; font-weight: 500; }
   .ov-table :is(th, td):first-child { padding-left: 18px; } .ov-table :is(th, td):last-child { padding-right: 18px; }
@@ -359,7 +359,7 @@
   .ov-two { display: grid; } .ov-two small { overflow: hidden; text-overflow: ellipsis; color: var(--sec); font-size: 12px; }
   .ov-sto { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
   .ov-sto small { overflow: hidden; text-overflow: ellipsis; color: var(--sec); font-size: 12px; } .ov-sto b { display: inline-flex; align-items: center; gap: 4px; font-weight: 650; font-variant-numeric: tabular-nums; } .ov-sto b svg { width: 14px; height: 14px; }
-  .ov-sto .share-bar { grid-column: 1 / -1; } .ov-stos { display: grid; gap: 10px; }
+  .ov-sto .share-bar { grid-column: 1 / -1; }
   /* Why a recording server is not connected: under its row, as part of it. */
   .ov-table tr.has-why td { padding-bottom: 4px; } .ov-table tr.ov-why td { grid-column: 1 / -1; padding-top: 0; white-space: normal; color: var(--sec); font-size: 12px; } .ov-why td > span { display: flex; align-items: flex-start; gap: 8px; } .ov-why svg { width: 14px; height: 14px; margin-top: 1px; }
   .ov-split { padding: 12px 18px 4px; } .ov-split .share-bar { height: 8px; } .ov-split .share-bar > i { border-radius: 4px; }
