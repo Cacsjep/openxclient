@@ -7,6 +7,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Fixed
+
+- **Answers of the assistant**: It is told when a camera, group, view, dashboard or map it wants to open is not there, when a name belongs to another kind of thing, when licences are missing or in a grace period, and the names of the “All cameras” groups in rules.
+
 ## [1.3.0] - 2026-12-24
 
 ### Added
