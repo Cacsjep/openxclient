@@ -35,19 +35,24 @@ do not fit and how many of them are High; **Open the list** shows the list of al
 on the wall. With no open alarm the wall says **No open alarms** and when it last
 read them. When the alarms cannot be read, it says so.
 
+While an alarm view shows, a new alarm brings no message of its own: it comes onto the wall. The
+[sound for a new alarm](../alarms/#new-alarms) is played as everywhere.
+
 ## A tile
 
 - At the top left, over the picture: the priority in words, in its colour, the name of the alarm and below it who has it:
   **New**, **Mine**, the person's name or **On hold**. Somebody else's alarm is dimmed.
 - At the top right one bar with all there is to press: the time of the alarm and how long ago that was
   (**22:07:45 · 8 min**), the camera button, PTZ and presets, and the actions.
-- The picture: a still of the moment of the alarm. The tile you select, and every alarm
-  you have accepted, plays live instead, and so does a tile that has no picture of its moment. Where there is neither a still nor a live picture, the tile says why: you may not play
-  back the camera, a reason is asked before recordings are opened, or nothing was recorded or may be shown.
+- The picture: a still of the moment of the alarm. The tile you select, and every alarm you have accepted, plays
+  live instead. A tile that has no still plays live too, until the still is there: the recording server needs some
+  seconds to have the moment of a new alarm. Where there is neither a still nor a live picture, the tile says why:
+  you may not play back the camera, a reason is asked before recordings are opened, or nothing was recorded.
 - The camera button (**1 / 3**): the alarm has more cameras; the first one is shown. Press it for the next camera of the
   alarm, still or live, in the same tile.
 - A live picture can be [zoomed](../live/) with the wheel or by drawing a rectangle, as in a view; **Esc** shows the
-  whole picture again. On the selected tile a camera that can be moved has **PTZ control** and **Presets** in the bar.
+  whole picture again. A still is not zoomed. On the selected tile a camera that can be moved has **PTZ control**
+  and **Presets** in the bar; they work as in a view, see [PTZ](../ptz/).
 - At the bottom left the name of the camera the tile shows, always or only while the pointer is on the tile, as
   **Camera name** of the Client Settings says.
 - The actions are round buttons. Rest the pointer on one to read its name. The one with the yellow drawing is the
@@ -77,7 +82,7 @@ can give it back.
 | **G** | Give back |
 | **C** | Clear (asks first) |
 | Menu key | **More** |
-| **Esc** | Select none |
+| **Esc** | The whole picture of a zoomed tile, then: select none |
 
 ## New alarms while you work
 
@@ -93,5 +98,6 @@ is put in order.
 - 200 alarm views; 500 alarm definitions chosen in one.
 - The wall shows the newest 1000 open alarms at most. The alarms are read every 5 seconds.
 - Stills are read one after another, so a full wall fills in a moment.
-- There is no limit of our own on how many tiles play live; a computer and a network have one.
+- There is no limit of our own on how many tiles play live; a computer and a network have one. A wall of alarms
+  without recordings plays every tile live.
 - An alarm view that is deleted, or no longer shared with you, closes and says so within half a minute.

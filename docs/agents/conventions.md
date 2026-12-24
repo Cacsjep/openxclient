@@ -1007,9 +1007,10 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 - **Tile**: the picture fills it; priority as a word in its colour and the name, with who has it below them, lie over its top left on a dark fade (owner's
   wish: no coloured edge, no line of its own). **All there is to press is one bar at the top right** (owner's choice of three drafts, 2026-12-24; the foot of
   the picture stays free, because the switch of the modes floats over it): the time of the alarm with its age ("22:07:45 · 8 min"), the alarm's next camera
-  ("1 / N", `turned`, forgotten with the tile), PTZ control and Presets, the actions; on a narrow tile the bar goes below the name. The picture is the picture (a still of the moment, kept; of a failure only "you may not" and "nothing recorded" are kept, anything else is asked again every minute; or why
-  there is none; live, without a badge (owner, 2026-12-24), for the selected tile, every alarm the user has, In progress or On hold, and a tile that has no still, until one comes (owner, 2026-12-24), without a limit of
-  our own. **A live picture is zoomed as in a cell of the Viewing mode** (`zoomer`: wheel, drag, rectangle, Esc; its badge at the foot left; a still is never zoomed),
+  ("1 / N", `turned`, forgotten with the tile), PTZ control and Presets, the actions; on a narrow tile the bar goes below the name. **The picture** is a still of the moment, kept (of a failure only "you may not" and
+  "nothing recorded" are kept, anything else is asked again every minute). It is live, without a badge (owner, 2026-12-24) and without a limit of our own, for the
+  selected tile, for every alarm the user has, In progress or On hold, and for a tile that has no still, until one comes (owner, 2026-12-24). Words say why
+  there is no picture only where the camera has no live picture either. **A live picture is zoomed as in a cell of the Viewing mode** (`zoomer`: wheel, drag, rectangle, Esc; its badge at the foot left; a still is never zoomed),
   the name of the shown camera at the foot left, of a still too, always or on hover as the Client Setting "Camera name" says,
   and **the camera of the selected tile is moved** by the layer and the presets of a cell (`ptzLayer`, `presetMenu`; shown by `move` and `preset` of the camera;
   the layer ends with the selection or another camera, and its keys are the camera's). The buttons are round icons (tooltip and `aria-label`), the next step in the
@@ -1018,7 +1019,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   allows; whether the user may, Milestone decides (as in the panel), and Give back of an alarm that is not the user's is offered to
   administrators only, as the service takes it.
 - **Keys**: arrows move the selection, Enter opens the alarm's dialog (double press too), `A` accept, `H` hold, `R` resume, `G`
-  give back, `C` clear, Escape deselects, the menu key opens More; only with the focus on the wall or nowhere, never over a dialog,
+  give back, `C` clear, Escape shows the whole picture of a zoomed tile and then deselects, the menu key opens More; only with the focus on the wall or nowhere, never over a dialog,
   a menu or a field.
 
 ### 4.6 Tests
