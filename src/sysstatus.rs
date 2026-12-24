@@ -1083,7 +1083,8 @@ impl SysStatus {
         let lists = join_all(todo.iter().map(|id| async move {
             let list = ms.recorder_storages(id).await?;
             let ids: Vec<String> = list.iter().map(|s| field(s, "id")).collect();
-            let archives = join_all(ids.iter().map(|id| ms.storage_archives(id))).await;
+            // An id goes into the address only as a GUID.
+            let archives = join_all(ids.iter().map(|id| async move { if uuid::Uuid::parse_str(id).is_ok() { ms.storage_archives(id).await } else { Ok(vec![]) } })).await;
             Ok::<_, crate::milestone::MsError>(list.into_iter().zip(archives).map(|(s, a)| (s, a.unwrap_or_default())).collect::<Vec<_>>())
         })).await;
         let mut inner = self.inner.lock().unwrap();

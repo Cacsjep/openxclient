@@ -463,7 +463,7 @@ function recorderRows(r) {
     by(Math.max(-1, ...stos.map((x) => x.percent ?? -1)) >= 0 ? Math.max(...stos.map((x) => x.percent ?? -1)) : null, cell('', stos.length ? storageOf(stos[0]) : h('span', { class: 'sec' }, '–')))),
   why ? h('tr', { class: 'ov-why', role: 'row', 'data-follows': '' }, cell('', h('span', {}, mark('warn', 'bad'), h('span', {}, why)))) : null,
   // Its other storages: under it when the table is sorted, the other columns empty.
-  ...stos.slice(1).map((st) => h('tr', { class: 'ov-more', role: 'row', 'data-follows': '' }, cell(''), cell('num'), cell('num ov-wide'), cell('num ov-wide'), cell('', storageOf(st))))];
+  ...stos.slice(1).map((st) => h('tr', { class: 'ov-also', role: 'row', 'data-follows': '' }, cell(''), cell('num'), cell('num ov-wide'), cell('num ov-wide'), cell('', storageOf(st))))];
 }
 
 /** The failover and mobile servers, as the tree last read them (servers.js): a row each, with its group or kind, how it is

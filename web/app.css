@@ -347,7 +347,7 @@
   .ov-table { display: grid; grid-template-columns: minmax(0, 26fr) minmax(0, 13fr) minmax(0, 13fr) minmax(0, 13fr) minmax(0, 35fr); margin-top: 8px; }
   .ov-table :is(thead, tbody) { display: contents; }
   .ov-table tr { position: relative; display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; }
-  .ov-table tbody tr:not(.ov-why, .ov-more) { border-top: 1px solid var(--sep); } .ov-table tr.ov-more td { padding-top: 0; } .ov-table tbody tr:hover, .ov-table tbody tr.has-why:hover + .ov-why, .ov-table tbody tr:has(+ .ov-why:hover) { background: var(--group-hover); }
+  .ov-table tbody tr:not(.ov-why, .ov-also) { border-top: 1px solid var(--sep); } .ov-table tr.ov-also td { padding-top: 0; } .ov-table tbody tr:hover, .ov-table tbody tr.has-why:hover + .ov-why, .ov-table tbody tr:has(+ .ov-why:hover) { background: var(--group-hover); }
   .ov-table :is(th, td) { display: block; min-width: 0; padding: 10px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
   .ov-table th { padding-block: 6px; color: var(--sec); font-size: 12px; font-weight: 500; }
   .ov-table :is(th, td):first-child { padding-left: 18px; } .ov-table :is(th, td):last-child { padding-right: 18px; }
