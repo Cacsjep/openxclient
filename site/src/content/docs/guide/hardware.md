@@ -116,7 +116,7 @@ Press a hardware in the tree. On the left are the live pictures of its enabled c
 
 | Tab | |
 | --- | --- |
-| **Info** | Name, description, enabled, address, user name. Model, MAC address, firmware and driver to read. **Change password…**, a link to the web page of the device, when the password was last changed, and the recording server it belongs to. |
+| **Info** | Name, description, enabled, address, user name. Model, MAC address, firmware, driver and the recording server (a link) to read, and when the password was last changed. **Change password…** beside the user name, the web page of the device from the button at the end of the address, **Copy Id** for the id. |
 | **Settings** | The settings of the driver, every value Milestone lets be set |
 | **PTZ** | The PTZ settings of the hardware |
 | **Events** | The events of the hardware: add, remove, enable, change |

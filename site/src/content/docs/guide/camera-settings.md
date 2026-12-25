@@ -22,8 +22,8 @@ To change a camera your role needs *Edit* for cameras under overall security; se
 
 ## Info
 
-**Name**, **Short name**, **Description** and **Enabled**. To read: the hardware (a link), model, address, the
-recording server (a link) and the id.
+**Name**, **Short name**, **Description** and **Enabled**. To read: the hardware (a link), the recording
+server (a link), model and address. **Copy Id** copies the id of the camera.
 
 ## Settings
 
