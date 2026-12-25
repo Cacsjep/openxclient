@@ -295,8 +295,13 @@ export function mountViewing({ tools, target = '', configure = null }) {
     }
   }
   paintJumps();
-  // Time-lapse (lapse.js) is of one camera: the button is there while the Archive plays one the user may export.
-  const lapseCam = () => (mode === 'archive' && session && lineRows.length === 1 && cams.get(lineRows[0].id)?.export ? cams.get(lineRows[0].id) : null);
+  // Time-lapse (lapse.js) is of one camera: the button is there while the Archive shows one the user may export,
+  // alone in the view or enlarged out of its grid.
+  const lapseCam = () => {
+    if (mode !== 'archive' || !session) return null;
+    const id = big !== null ? (cells[big]?.player ? cells[big].cam?.id : null) : lineRows.length === 1 ? lineRows[0].id : null;
+    return id && cams.get(id)?.export ? cams.get(id) : null;
+  };
   const lapse = timeLapse({ camera: lapseCam, exports: exportsOf });
   const said = h('span', { class: 'vw-said', role: 'status' });
   // The switch sits in a tab that grows out of the bottom edge. Live: it comes when the pointer
@@ -1673,6 +1678,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (mode === 'live' && cells.length > 1) for (const n of [was, big]) { const c = cells[n]?.same || cells[n]; if (c?.live && !sameStep(c.size, sizeOf(c))) liveInto(c, sizeOf(c)); }
     if (big !== null) select(big);
     if (mode === 'archive' && line) line.cameras(rowsShown());
+    lapse.button.hidden = !lapseCam();
     paintFigures();
   }
 

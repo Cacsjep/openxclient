@@ -192,7 +192,7 @@ recording."
 
 ## Time-lapse
 
-A **time-lapse** is a video of a long span with one picture every so often. Show one camera in the Archive and press the
+A **time-lapse** is a video of a long span with one picture every so often. Show one camera in the Archive, alone or enlarged with a double click, and press the
 **Time-lapse** button (right of Play); it is there when you have the *Export* permission for the camera.
 
 - **Span**: the last 24 hours, 2 days, week or 4 weeks, or your own **From** and **To**, 31 days at most.
