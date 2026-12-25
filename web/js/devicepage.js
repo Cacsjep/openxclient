@@ -69,7 +69,7 @@ export function devicePage(main, { chrome, param }) {
   });
   pageOpened({ main, side, covers: (hid) => sameId(side.cfg()?.hardware?.id ?? '', hid) });
   title(null);
-  const recorded = kind === 'metadata' ? recordedMetadata(id) : null;
+  const recorded = kind === 'metadata' ? recordedMetadata(id, main) : null;
   fill(main, recorded ? split(h('div', { class: 'cam-stage' }, recorded.el), side.el) : h('div', { class: 'srv-page' }, side.el));
   side.reload();
   return { update: () => true, dirty: side.dirty, save: side.save, stop: () => { off(); recorded?.stop(); } };

@@ -269,7 +269,8 @@ Rules and alarm definitions in detail:
 - **The page of a metadata device** has what it recorded where a camera has its picture (owner's design, 2026-12-20): a thin
   line of 24 hours or 3 days with a mark at the time (a click or the arrow keys go there), the packets newest first (time,
   classes with their number, "Object" where the device names none, "Event", size) with "Load older", and the XML of the
-  chosen one with Copy and Enlarge. "Only with objects" and the search look through the loaded packets only, and the list says so.
+  chosen one with Copy and Enlarge. At the newest the list follows by itself every 5 s (`poll`, ended in `stop()`; owner, 2026-12-25): not after a packet was picked or older ones
+  were loaded, until Newest, and not while the list is scrolled, searched, filtered or has the focus. "Only with objects" and the search look through the loaded packets only, and the list says so.
 - **Add hardware** is the wizard of `addHardware`, its first step the cards Express, Address range and Manual under
   "Search", and "RTSP source" and "ONVIF device" under "With a check first" (a card whose driver the recording server
   does not list is off and says so). These two go on in a dialog of their own (`addcheck.js`): Address, Check, Names

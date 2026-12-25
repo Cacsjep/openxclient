@@ -118,6 +118,8 @@ The page of a metadata device shows on the left what the device recorded, as the
 
 - The thin line shows where something was recorded in the last **24 hours** or **3 days**. Press it to go to a time; **Newest**
   goes back to the end.
+- At the newest the list follows what is recorded, every 5 seconds. It stands still once you pick a packet or load older ones,
+  until **Newest**, and while you scroll, search or show **Only with objects**.
 - Each row is one packet: its time, the kinds of objects in it with their number, or **Event**, and its size. **Object** stands for
   one the camera gave no kind. **Load older** adds the 50 packets before.
 - Below is the XML of the chosen packet, with **Copy** and **Enlarge**.

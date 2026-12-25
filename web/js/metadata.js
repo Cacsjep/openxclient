@@ -1,10 +1,11 @@
 // What a metadata device recorded, on its page where a camera has its picture (devicepage.js): a line of where something was
 // recorded, the packets newest first and the XML of the chosen one. The packets come 50 at a time from the service
-// (metadata.rs); the filter and the search look through those that are loaded only.
-//   recordedMetadata(id) → { el, stop() }
+// (metadata.rs); the filter and the search look through those that are loaded only. At the newest the list follows by itself.
+//   recordedMetadata(id, main) → { el, stop() }; `main` is the page it is on, in the document already
 import { h, fill, when, icon, bytes, labelled, toast, debounce, isoDay } from './util.js';
 import { get } from './api.js';
 import { rowKeys } from './ui.js';
+import { EVERY, poll } from './status.js';
 
 const HOUR = 3_600_000;
 /** Longer XML is shown as it came: cut into lines and colours it would take the page long. */
@@ -76,7 +77,7 @@ const holds = (p) => {
   return tags.length ? tags : h('span', { class: 'sec' }, 'No objects');
 };
 
-export function recordedMetadata(id) {
+export function recordedMetadata(id, main) {
   const base = `devices/metadata/${encodeURIComponent(id)}`;
   let hours = 24;
   let line = null; // { begin, interval, recorded }
@@ -86,6 +87,8 @@ export function recordedMetadata(id) {
   let at = null; // the time asked for; null is the newest
   let only = false;
   let turn = 0; // an answer to an earlier question writes nothing
+  let reading = false; // a question of read() is on its way
+  let held = false; // a packet was picked or older ones were loaded: the list stays as it is until Newest
 
   const range = h('ak-seg', { value: '24', label: 'Range' }, h('option', { value: '24' }, '24 hours'), h('option', { value: '72' }, '3 days'));
   const newest = h('button', { class: 'pill small', type: 'button', onclick: () => read(null, true) }, 'Newest');
@@ -155,7 +158,7 @@ export function recordedMetadata(id) {
       const of = isoDay(new Date(p.time));
       const caption = of === day ? null : h('div', { class: 'md-day sec' }, when(p.time, 'weekday'));
       day = of;
-      return [caption, h('button', { class: 'md-row', type: 'button', prop: { packet: p }, onclick: () => choose(p) }, h('span', { class: 'mono' }, milliseconds(p.time)), h('span', { class: 'md-holds' }, holds(p)), h('span', { class: 'sec md-size' }, bytes(p.size)))];
+      return [caption, h('button', { class: 'md-row', type: 'button', prop: { packet: p }, onclick: () => { held = true; choose(p); } }, h('span', { class: 'mono' }, milliseconds(p.time)), h('span', { class: 'md-holds' }, holds(p)), h('span', { class: 'sec md-size' }, bytes(p.size)))];
     }), shown.length ? null : h('p', { class: 'hint center' }, filtered && packets.length ? 'No loaded packet matches.' : 'Nothing was recorded before this time in this range.'),
     filtered && older ? h('p', { class: 'hint center' }, 'Only the loaded packets are looked through.') : null,
     older ? h('button', { class: 'pill small md-more', type: 'button', onclick: more }, 'Load older') : null);
@@ -172,6 +175,7 @@ export function recordedMetadata(id) {
     try {
       const got = await ask(older);
       if (mine !== turn) return;
+      held = true;
       packets = packets.concat(got.packets);
       older = got.older;
       const top = list.scrollTop;
@@ -188,6 +192,8 @@ export function recordedMetadata(id) {
   async function read(time, fresh = false) {
     const mine = ++turn;
     at = time;
+    held = false;
+    reading = true;
     if (fresh) {
       const got = await get(`${base}/recorded?hours=${hours}`).catch((e) => e);
       if (mine !== turn) return;
@@ -198,6 +204,7 @@ export function recordedMetadata(id) {
       there.hidden = none;
       nothing.hidden = !none;
       if (none) {
+        reading = false;
         fill(nothing, h('b', {}, `Nothing was recorded in the last ${hours > 24 ? '3 days' : '24 hours'}.`), h('span', { class: 'sec' }, 'Recording has to be on for this device, and a rule has to record it.'));
         return;
       }
@@ -217,7 +224,25 @@ export function recordedMetadata(id) {
       choose(null);
       fill(list, h('p', { class: 'hint center' }, icon('warn'), ' ', e.message));
     }
+    reading = false;
   }
+
+  /**
+   * The list follows what is recorded while it stands at the newest and nobody works in it: not after a packet was picked or
+   * older ones were loaded (until Newest), and not while it is scrolled, searched, filtered or has the focus.
+   */
+  const following = () => at === null && !held && !reading && !there.hidden && list.scrollTop === 0 && !only && !find.value.trim() && !list.contains(document.activeElement);
+  const follow = poll(main, async () => {
+    if (!following()) return EVERY;
+    const mine = turn;
+    try {
+      const got = await ask(null);
+      if (mine !== turn || !following() || got.packets[0]?.time === packets[0]?.time) return EVERY;
+      [packets, older] = [got.packets, got.older];
+      paintList();
+    } catch { /* what is shown stays; the next round asks again */ }
+    return EVERY;
+  });
 
   const later = debounce((time) => read(time), 250);
   const jump = (time) => { at = Math.min(end(), Math.max(line.begin, time)); chosen = null; paintLine(); later(at); };
@@ -231,8 +256,8 @@ export function recordedMetadata(id) {
     e.preventDefault();
     jump(to);
   });
-  rowKeys(list, '.md-row', { moved: (row) => choose(row.packet) });
+  rowKeys(list, '.md-row', { moved: (row) => { held = true; choose(row.packet); } });
   choose(null);
   read(null, true);
-  return { el, stop: () => { turn++; later.cancel(); } };
+  return { el, stop: () => { turn++; later.cancel(); follow.stop(); } };
 }
