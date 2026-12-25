@@ -1108,8 +1108,8 @@ every write answers at once, no task record):
 - **Time-lapse** (`lapse.rs`; `lapse` in the body of `POST /api/exports`: `every`, `mode`, `most`, `daily`, `fps` 5, 10
   (default) or 25). *Moments*: the recorded marks of the timelines of all cameras, joined, in marks of `grain` ms
   (a second at least, at most 6 calls of 4000 marks a camera; four cameras at a time). `continuous` takes one every
-  10, 60, 600 or 3600 s from the begin of each recorded stretch; `events` takes every stretch as an event, one every
-  2, 5, 10 or 30 s from its begin, 5, 10 (default) or 20 at most. `daily` "<start>-<end>" (minutes of the day on the
+  5, 10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 28800 or 86400 s from the begin of each recorded stretch; `events` takes every stretch as an event, one every
+  1, 2, 5, 10, 30 or 60 s from its begin, 5, 10 (default) or 20 at most. `daily` "<start>-<end>" (minutes of the day on the
   service's clock, over midnight when the end is not after the start) clips the stretches. At most 10,000 moments;
   the page's preview is `GET /api/archive/lapse?cameras&from&to&every&mode&most&daily` → `{times, cut, grain, lines}`
   (31 days, the cells of the archive, 6 a minute, rights as `timelines`, no reason asked: it shows no picture).

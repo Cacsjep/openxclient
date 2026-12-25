@@ -68,9 +68,9 @@ impl Asked {
     /// The sampling asked for, or the sentence why there is none.
     pub fn sampling(&self) -> Result<Lapse, String> {
         let (mode, every) = match self.mode.as_deref() {
-            Some("continuous") => (Mode::Continuous, self.every.and_then(|e| one_of(e, &[10, 60, 600, 3600])).ok_or("A time-lapse takes a picture every 10 seconds, every minute, every 10 minutes or every hour")?),
+            Some("continuous") => (Mode::Continuous, self.every.and_then(|e| one_of(e, &[5, 10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14_400, 28_800, 86_400])).ok_or("A time-lapse takes a picture every 5 seconds at least and every day at most, at one of the intervals offered")?),
             Some("events") => {
-                let every = self.every.and_then(|e| one_of(e, &[2, 5, 10, 30])).ok_or("A time-lapse of events takes a picture every 2, 5, 10 or 30 seconds")?;
+                let every = self.every.and_then(|e| one_of(e, &[1, 2, 5, 10, 30, 60])).ok_or("A time-lapse of events takes a picture every 1, 2, 5, 10, 30 or 60 seconds")?;
                 let most = one_of(self.most.unwrap_or(10.0), &[5, 10, 20]).ok_or("A time-lapse takes 5, 10 or 20 pictures of an event at most")?;
                 (Mode::Events { most }, every)
             }
@@ -121,6 +121,8 @@ impl Timelapse {
         let every = match l.every_ms / 1000 {
             60 => "every minute".to_string(),
             3600 => "every hour".to_string(),
+            86_400 => "every day".to_string(),
+            s if s > 3600 && s % 3600 == 0 => format!("every {} hours", s / 3600),
             s if s > 60 && s % 60 == 0 => format!("every {} minutes", s / 60),
             s => format!("every {s} seconds"),
         };
@@ -333,10 +335,13 @@ mod tests {
         let asked = |every: f64, mode: &str, most: Option<f64>, daily: Option<&str>| Asked { every: Some(every), mode: Some(mode.into()), most, daily: daily.map(str::to_string), fps: None };
         assert_eq!(asked(600.0, "continuous", None, Some("480-1020")).sampling(), Ok(lapse(600_000, Mode::Continuous, Some((480, 1020)))));
         assert_eq!(asked(5.0, "events", None, None).timelapse(), Ok(Timelapse { sampling: lapse(5000, Mode::Events { most: 10 }, None), fps: 10 }));
-        for wrong in [asked(5.0, "continuous", None, None), asked(60.0, "events", None, None), asked(5.0, "events", Some(7.0), None), asked(60.0, "often", None, None), asked(60.0, "continuous", None, Some("5-5")), asked(60.0, "continuous", None, Some("1-1440")), asked(60.0, "continuous", None, Some("1")), Asked { fps: Some(30.0), ..asked(60.0, "continuous", None, None) }] {
+        for wrong in [asked(7.0, "continuous", None, None), asked(45.0, "events", None, None), asked(5.0, "events", Some(7.0), None), asked(60.0, "often", None, None), asked(60.0, "continuous", None, Some("5-5")), asked(60.0, "continuous", None, Some("1-1440")), asked(60.0, "continuous", None, Some("1")), Asked { fps: Some(30.0), ..asked(60.0, "continuous", None, None) }] {
             assert!(wrong.timelapse().is_err(), "{wrong:?}");
         }
         let said = asked(600.0, "continuous", None, Some("480-1020")).timelapse().unwrap().said();
         assert_eq!(said, "time-lapse: a picture every 10 minutes, 10 pictures a second, only between 08:00 and 17:00");
+        assert!(asked(86_400.0, "continuous", None, None).timelapse().unwrap().said().contains("a picture every day"));
+        assert!(asked(7200.0, "continuous", None, None).timelapse().unwrap().said().contains("a picture every 2 hours"));
+        assert!(asked(60.0, "events", None, None).timelapse().unwrap().said().contains("one every minute"));
     }
 }

@@ -15,7 +15,10 @@ const DAY = 86400000;
 const MOST_DAYS = 31;
 const PRESETS = [[1, '24 hours'], [2, '2 days'], [7, 'Week'], [28, '4 weeks']];
 const MODES = [['continuous', 'Continuous'], ['events', 'Event-based']];
-const EVERY = { continuous: [[10, '10 s'], [60, '1 min'], [600, '10 min'], [3600, '1 h']], events: [[2, '2 s'], [5, '5 s'], [10, '10 s'], [30, '30 s']] };
+const EVERY = {
+  continuous: [[5, '5 seconds'], [10, '10 seconds'], [30, '30 seconds'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes'], [600, '10 minutes'], [900, '15 minutes'], [1800, '30 minutes'], [3600, '1 hour'], [7200, '2 hours'], [14400, '4 hours'], [28800, '8 hours'], [86400, '1 day']],
+  events: [[1, '1 second'], [2, '2 seconds'], [5, '5 seconds'], [10, '10 seconds'], [30, '30 seconds'], [60, '1 minute']],
+};
 const MOST = [5, 10, 20];
 const FPS = [5, 10, 25];
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -37,6 +40,11 @@ function choices() {
   };
 }
 
+const pick = (label, list, value, change) => {
+  const el = h('ak-select', { value: String(value), 'aria-label': label }, list.map(([v, text]) => h('option', { value: String(v) }, text)));
+  el.addEventListener('change', (e) => { if (e.target === el) change(el.value); });
+  return el;
+};
 const seg = (label, list, value, change) => {
   const el = h('ak-seg', { value: String(value), label }, list.map(([v, text]) => h('option', { value: String(v) }, text)));
   el.addEventListener('change', (e) => { if (e.target === el) change(el.value); });
@@ -103,11 +111,11 @@ export function timeLapse({ camera, exports }) {
     from.addEventListener('change', typed);
     to.addEventListener('change', typed);
     const how = seg('Mode', MODES, set.mode, (v) => { set.mode = v; anew(); });
-    const steady = seg('A picture every', EVERY.continuous, set.every.continuous, (v) => { set.every.continuous = Number(v); anew(); });
-    const events = seg('A picture every', EVERY.events, set.every.events, (v) => { set.every.events = Number(v); anew(); });
+    const steady = pick('A picture every', EVERY.continuous, set.every.continuous, (v) => { set.every.continuous = Number(v); anew(); });
+    const events = pick('A picture every', EVERY.events, set.every.events, (v) => { set.every.events = Number(v); anew(); });
     const most = seg('At most per event', MOST.map((n) => [n, String(n)]), set.most, (v) => { set.most = Number(v); anew(); });
     const clockOf = (key, label) => {
-      const el = h('ak-date', { type: 'time', value: set.daily[key], label });
+      const el = h('ak-date', { type: 'time', value: set.daily[key], 'aria-label': label });
       el.addEventListener('change', (e) => { e.stopPropagation(); if (TIME.test(el.value) && el.value !== set.daily[key]) { set.daily[key] = el.value; anew(); } });
       return el;
     };
@@ -115,7 +123,7 @@ export function timeLapse({ camera, exports }) {
     const dayTo = clockOf('to', 'Only between: to');
     const daySwitch = h('ak-switch', { checked: set.daily.on || null, label: 'Only between' });
     daySwitch.addEventListener('change', (e) => { e.stopPropagation(); set.daily.on = daySwitch.checked; anew(); });
-    const fps = seg('Output fps', FPS.map((n) => [n, String(n)]), set.fps, (v) => { set.fps = Number(v); save(); paint(); });
+    const fps = pick('Output fps', FPS.map((n) => [n, String(n)]), set.fps, (v) => { set.fps = Number(v); save(); paint(); });
     const row = (label, ...control) => h('div', { class: 'vw-lapse-row' }, h('span', {}, label), h('span', {}, control));
     const eventsOnly = row('At most per event', most);
     const estimate = h('div', { class: 'vw-lapse-est', role: 'status' });

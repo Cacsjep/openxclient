@@ -196,8 +196,8 @@ A **time-lapse** is a video of a long span with one picture every so often. Show
 **Time-lapse** button (right of Play); it is there when you have the *Export* permission for the camera.
 
 - **Span**: the last 24 hours, 2 days, week or 4 weeks, or your own **From** and **To**, 31 days at most.
-- **Mode**: **Continuous** takes pictures from the whole recording, one every 10 seconds, 1 minute, 10 minutes or 1 hour.
-  **Event-based** takes them from events only, one every 2, 5, 10 or 30 seconds, and 5, 10 or 20 at most per event.
+- **Mode**: **Continuous** takes pictures from the whole recording, one every 5 seconds up to one a day.
+  **Event-based** takes them from events only, one every second up to every minute, and 5, 10 or 20 at most per event.
 - **Only between** two times of the day, for example working hours. An end before the start goes over midnight.
 - **Output fps**: how many pictures a second the video shows, 5, 10 or 25, in both modes. The video is an MP4.
 
