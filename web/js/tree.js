@@ -58,6 +58,18 @@ const comes = (c) => isStarting(c.id) && c.state !== 'online';
 const camNode = (prefix, c) => ({ key: `${prefix}/cam:${c.id}`, kind: 'camera', title: c.name, icon: 'cctv', camera: c, tone: comes(c) ? '' : CAM_TONE[c.state] || '', busy: comes(c),
   tip: [c.name, comes(c) ? 'Starting…' : c.reason || CAM_WORD[c.state] || (c.recording ? 'Online, recording' : 'Online'), c.hardwareName, c.address].filter(Boolean).join('\n') });
 
+// A hardware with many channels uses a few of them: its disabled cameras are one folded row under the ones in use
+// (owner, 2026-12-25). Not when all are disabled, and not for a single one.
+const foldedAway = (c) => c.state === 'disabled' && !comes(c);
+function hardwareKids(key, own) {
+  const off = own.filter(foldedAway);
+  if (off.length < 2 || off.length === own.length) return own.map((c) => camNode(key, c));
+  return [...own.filter((c) => !foldedAway(c)).map((c) => camNode(key, c)),
+    { key: `${key}/off`, kind: 'category', title: `${off.length} disabled`, icon: 'cctv', tone: 'off', kids: off.map((c) => camNode(key, c)) }];
+}
+/** The cameras under a hardware row, those of its folded row too. */
+const camerasUnder = (n) => (n.kids || []).flatMap((k) => (k.camera ? [k.camera] : camerasUnder(k)));
+
 /** How a hardware is, from its cameras: [tone, why]. */
 function hardwareState(x, own) {
   if (!x.enabled) return ['off', 'Disabled'];
@@ -82,7 +94,7 @@ function recorderNode(r) {
     const [tone, why] = busy ? ['', 'Starting…'] : hardwareState(x, own);
     // Several of the same name are told apart by their address.
     return { key: `${key}/hw:${x.id}`, kind: 'hardware', title: x.name, icon: 'chip', hardware: x, tone, busy, sub: names.get(x.name) > 1 ? where(x) : '', search: `${x.address} ${x.model}`,
-      tip: [x.name, why, x.model, x.address].filter(Boolean).join('\n'), kids: own.map((c) => camNode(`${key}/hw:${x.id}`, c)) };
+      tip: [x.name, why, x.model, x.address].filter(Boolean).join('\n'), kids: hardwareKids(`${key}/hw:${x.id}`, own) };
   });
   return { key, kind: 'status', title: r.name, icon: 'server', recorder: r, sub: trouble(r), warn: !!trouble(r), kids,
     tip: [r.name, trouble(r), `${hardware.length} hardware · ${plural(cams.length, 'camera')}`].filter(Boolean).join('\n') };
@@ -400,7 +412,11 @@ export function select(key, { follow = true } = {}) {
       // The way to a camera or a hardware: its recording server, and for a camera its hardware.
       const [recorder, hw, last] = [parts.slice(0, 2).join('/'), parts.find((p) => p.startsWith('hw:')), parts[parts.length - 1]];
       open.add(recorder);
-      if (hw && last.startsWith('cam:')) open.add(`${recorder}/${hw}`);
+      if (hw && last.startsWith('cam:')) {
+        open.add(`${recorder}/${hw}`);
+        const c = cameraById(last.slice(4));
+        if (c && foldedAway(c)) open.add(`${recorder}/${hw}/off`); // a disabled camera is in the folded row of its hardware
+      }
     }
   }
   paint();
@@ -779,7 +795,7 @@ export function mount(container, onOpen, railBox = null, onEmptied = () => {}) {
     } else if (n.kind === 'camera' || n.kind === 'device' || n.kind === 'hardware') {
       // A camera or another device, from a recording server or out of a group; a hardware stands for its
       // cameras. One of several chosen rows takes the others of its kind of device with it.
-      const of = (x) => (x.kind === 'hardware' ? (x.kids || []).map((k) => ({ id: k.camera.id, name: k.camera.name })) : x.kind === 'camera' || x.kind === 'device' ? [x.device || { id: x.camera.id, name: x.camera.name }] : []);
+      const of = (x) => (x.kind === 'hardware' ? camerasUnder(x).map((c) => ({ id: c.id, name: c.name })) : x.kind === 'camera' || x.kind === 'device' ? [x.device || { id: x.camera.id, name: x.camera.name }] : []);
       const devKind = n.devKind || 'cameras';
       const rows = chosenWith(n).filter((x) => (x.devKind || 'cameras') === devKind);
       const devices = [...new Map(rows.flatMap(of).map((d) => [d.id, d])).values()];
