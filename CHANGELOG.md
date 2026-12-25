@@ -7,6 +7,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-25
+
 ### Added
 
 - **Time-lapse**: Make a video of one camera with a picture every so often over up to 31 days, watch it in the page and download it; see the docs for the limits.

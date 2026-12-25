@@ -1,6 +1,6 @@
 {
-  "basedOn": "1.3.0",
-  "updated": "2026-12-24",
+  "basedOn": "1.4.0",
+  "updated": "2026-12-25",
   "statuses": {
     "built": { "label": "Built", "weight": 1, "meaning": "In OpenXClient. If something does not work on your system, open an issue on GitHub." },
     "differ": { "label": "Built differently", "weight": 1, "meaning": "The same need is met in OpenXClient's own way; the row says how." },
