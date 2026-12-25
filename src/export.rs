@@ -1924,7 +1924,7 @@ impl Exports {
             let status = job.status.lock().unwrap();
             (status.pictures, status.files.len())
         };
-        let mut film = Film { mux: job.format.mux(&title), title, label, dir, step: moments.timelapse.step_ms(), writing: None, last: None, parts: 0, earlier: 0, base, zero: 0, looked: std::time::Instant::now() };
+        let mut film = Film { mux: job.format.mux(&title), title, label, dir, step: moments.timelapse.step_ms(), writing: None, last: None, parts: 0, earlier: 0, base, zero: 0, looked: std::time::Instant::now(), reel: vec![], reeled: 0 };
         let events = matches!(moments.timelapse.sampling.mode, lapse::Mode::Events { .. });
         let every = moments.timelapse.sampling.every_ms;
         // The picture that waits to be written until it is known how long it lasts.
@@ -1955,7 +1955,7 @@ impl Exports {
                 if new_picture(job, asked, moments.grain, covered, at, taken) {
                     taken = Some(at);
                     if let Some(still) = pending.replace(Still { codec, shots, at, slot: i }) {
-                        full = self.picture(job, &mut film, still, i).await?;
+                        full = self.picture(job, &mut film, still, i, false).await?;
                     }
                 }
             }
@@ -1967,7 +1967,9 @@ impl Exports {
             }
         }
         if let (Some(still), None) = (pending, &full) {
-            full = self.picture(job, &mut film, still, total).await?;
+            full = self.picture(job, &mut film, still, total, true).await?;
+        } else if full.is_none() {
+            full = self.reel(job, &mut film).await?;
         }
         self.end_part(job, &mut film, false).await?;
         match (job.status.lock().unwrap().files.len() - first_file, full) {
@@ -1992,30 +1994,65 @@ impl Exports {
         Ok(answer)
     }
 
-    /// Writes one picture of a time-lapse, shown from its moment to the moment `until`. Answers
-    /// why no more fits, when it does not.
-    async fn picture(&self, job: &Job, film: &mut Film<'_>, still: Still, until: usize) -> Result<Option<String>, Fault> {
+    /// Takes one picture of a time-lapse, shown from its moment to the moment `until`, and writes
+    /// those taken when they are a reel (or at the `end`). Answers why no more fits, when it does not.
+    async fn picture(&self, job: &Job, film: &mut Film<'_>, still: Still, until: usize, end: bool) -> Result<Option<String>, Fault> {
+        if film.reel.first().is_some_and(|(first, _)| first.codec != still.codec) {
+            if let Some(why) = self.reel(job, film).await? {
+                return Ok(Some(why));
+            }
+        }
+        film.reeled += still.shots.iter().map(|shot| shot.2.len()).sum::<usize>();
+        film.reel.push((still, until));
+        if end || film.reel.len() >= REEL_PICTURES || film.reeled >= REEL_BYTES {
+            return self.reel(job, film).await;
+        }
+        Ok(None)
+    }
+
+    /// Writes the pictures taken since the last time as one fragment: a browser asks for every
+    /// fragment of a file by itself before it plays, so a fragment a picture keeps it waiting.
+    async fn reel(&self, job: &Job, film: &mut Film<'_>) -> Result<Option<String>, Fault> {
+        let reel = std::mem::take(&mut film.reel);
+        let held = std::mem::take(&mut film.reeled);
+        // Near the end of a file the pictures go in one by one: each that still fits stays in this part.
+        if reel.len() > 1 && film.mux.takes().saturating_add((held + reel.len() * 1024) as u64) > self.limits.bytes {
+            for one in reel {
+                film.reel = vec![one];
+                if let Some(why) = Box::pin(self.reel(job, film)).await? {
+                    return Ok(Some(why));
+                }
+            }
+            return Ok(None);
+        }
+        let (Some((first, _)), Some((last, until))) = (reel.first(), reel.last()) else { return Ok(None) };
         self.disk_low(&mut film.looked)?;
+        let (codec, last_at, until) = (first.codec, last.at, *until);
         // The first picture of a camera stands for the moments before it too.
-        let first = film.last.is_none();
-        let slot = if first { 0 } else { still.slot };
-        if first {
-            film.zero = still.at;
+        let begins = film.last.is_none();
+        if begins {
+            film.zero = first.at;
         }
         // The times of the film, one step a moment from the first picture's own time.
-        let time = |slot: usize| film.zero.saturating_add(slot as i64 * film.step);
-        let (start, end) = (time(slot), time(until));
-        let shots: Vec<Shot> = still.shots.into_iter().map(|(_, key, data)| (start, key, data)).collect();
+        let (zero, step) = (film.zero, film.step);
+        let time = |slot: usize| zero.saturating_add(slot as i64 * step);
+        let mut shots: Vec<Shot> = vec![];
+        let mut start = time(0);
+        for (n, (still, _)) in reel.into_iter().enumerate() {
+            start = time(if begins && n == 0 { 0 } else { still.slot });
+            shots.extend(still.shots.into_iter().map(|(_, key, data)| (start, key, data)));
+        }
+        let end = time(until);
         let mut mark = film.mux.mark();
         film.mux.paced(film.step);
-        let mut bytes = film.mux.group(still.codec, &shots, Some(end)).map_err(Fault::Camera)?;
+        let mut bytes = film.mux.group(codec, &shots, Some(end)).map_err(Fault::Camera)?;
         if film.mux.takes() > self.limits.bytes && mark.started() {
             film.mux.rewind(mark);
             self.end_part(job, film, true).await?;
             film.mux = film.mux.follow(&film.title);
             mark = film.mux.mark();
             film.mux.paced(film.step);
-            bytes = film.mux.group(still.codec, &shots, Some(end)).map_err(Fault::Camera)?;
+            bytes = film.mux.group(codec, &shots, Some(end)).map_err(Fault::Camera)?;
         }
         if film.mux.takes() > self.limits.bytes {
             film.mux.rewind(mark);
@@ -2039,10 +2076,10 @@ impl Exports {
         if let Some((_, file)) = film.writing.as_mut() {
             file.write_all(&bytes).await.map_err(|e| Fault::Export(format!("The file could not be written: {e}")))?;
         }
-        film.last = Some(still.at);
+        film.last = Some(last_at);
         let mut status = job.status.lock().unwrap();
         status.pictures = film.base + film.earlier + film.mux.pictures();
-        let codec = still.codec.name();
+        let codec = codec.name();
         if !status.codec.split(", ").any(|c| c == codec) {
             status.codec = if status.codec.is_empty() { codec } else { format!("{}, {codec}", status.codec) };
         }
@@ -2538,7 +2575,14 @@ struct Film<'a> {
     /// The time in the film of the first moment.
     zero: i64,
     looked: std::time::Instant,
+    /// The pictures taken and not written yet, each with the moment it is shown until, and their bytes.
+    reel: Vec<(Still, usize)>,
+    reeled: usize,
 }
+
+/// A fragment of a time-lapse holds at most this many pictures and about this many bytes.
+const REEL_PICTURES: usize = 250;
+const REEL_BYTES: usize = 8 * 1024 * 1024;
 
 /// The time of the last picture of an answered group: how far it reaches.
 fn covers(answer: &imageserver::Group) -> i64 {
@@ -3885,6 +3929,10 @@ pub(crate) mod tests {
             let read = if format == Format::Mkv { read_back(&bytes) } else { read_mp4(&bytes) };
             assert_eq!(read.blocks.iter().map(|b| (b.0, b.1)).collect::<Vec<_>>(), [(0, true), (100, true), (200, true), (300, true)]);
             assert_eq!((read.duration, read.date_ms), (400.0, 10_000), "{format:?}");
+            // The pictures are in one fragment, not one each: a browser asks for every fragment before it plays.
+            if format == Format::Mp4 {
+                assert_eq!(bytes.windows(4).filter(|w| w == b"moof").count(), 1);
+            }
             let note = job.note();
             assert!(note.contains("time-lapse: a picture every 2 seconds, 10 pictures a second") && !note.contains("Sound") && !note.contains("no microphone"), "{note}");
             assert_eq!(job.json()["lapse"], json!({ "every": 2, "mode": "continuous", "most": null, "daily": null, "fps": 10 }));

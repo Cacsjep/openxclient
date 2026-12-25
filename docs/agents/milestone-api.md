@@ -1117,6 +1117,9 @@ every write answers at once, no task record):
   the first key frame of the group answered goes into the file, not coded again, at `i × 1000 / fps` ms from the
   first. No new picture (the group taken before, or one that ends more than `grain` + 2 s before the moment: a gap)
   makes the picture before last longer; moments before the first picture show that one, so the files stay equally long.
+  The pictures are written in fragments of up to 250 pictures or about 8 MiB (one by one where that does not fit the
+  rest of a file). [M] Chrome asks for every fragment of an MP4 by itself before it plays it: 867 pictures in a
+  fragment each took 2.5 s until the first picture, in such fragments 0.2 s.
   A mark begins up to `grain` before its recording: where the answered group ends more than 2 s before the moment
   and `Next` lies within `grain` after it, `goto Next`, and in `events` mode the following moments of that event move
   by as much (the preview does not). A sampling of more than 10,000 fails the export. Parts, masks, locked time (seen

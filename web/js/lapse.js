@@ -250,7 +250,8 @@ export function timeLapse({ camera, exports }) {
       if (j.state === 'running') {
         bar.value = Math.round(j.progress * 100);
         percent.textContent = `${bar.value} %`;
-        note.textContent = dated(j.text);
+        // All pictures are in the file: the service reads it once more for its checksum, which takes a moment with a large one.
+        note.textContent = dated(j.text) || (j.progress >= 1 ? 'Checking the file…' : '');
         return;
       }
       if (step === 'ready') return;
