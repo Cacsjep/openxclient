@@ -8,7 +8,7 @@ import { go } from './nav.js';
 import { poll } from './status.js';
 import { dismissWarnings } from './tree.js';
 import * as dialogs from './dialogs.js';
-import { card, cards } from './sheet.js';
+import { card, facts, pair } from './sheet.js';
 import { loadUpdates } from './updates.js';
 
 const empty = (heading, text = '') => h('ak-empty', { heading, text });
@@ -679,7 +679,7 @@ export function settingsPage(main, { chrome, signOut }) {
     return fill(cert, card('Certificate', [c.error ? h('ak-banner', { kind: 'bad' }, c.error) : null,
       c.warning ? h('ak-banner', { kind: 'warn' }, c.warning) : null,
       left !== null && left < 30 ? h('ak-banner', { kind: left < 0 ? 'bad' : 'warn' }, left < 0 ? 'This certificate has expired.' : `This certificate expires in ${plural(left, 'day')}.`) : null,
-      info ? [certRows(info), info.chain > 1 ? h('div', { class: 'row' }, h('span', { class: 'sec cert-key' }, 'Chain'), h('span', { class: 'grow cert-value' }, `${info.chain - 1} more ${info.chain === 2 ? 'certificate vouches' : 'certificates vouch'} for it`)) : null,
+      info ? [facts(pair('Issued to', info.subject), pair('Issued by', info.issuer), pair('Valid for', info.names.length ? info.names.join(', ') : 'No name'), pair('Valid', `${when(info.notBefore)} to ${when(info.notAfter)}`)), info.chain > 1 ? h('div', { class: 'row' }, h('span', { class: 'sec cert-key' }, 'Chain'), h('span', { class: 'grow cert-value' }, `${info.chain - 1} more ${info.chain === 2 ? 'certificate vouches' : 'certificates vouch'} for it`)) : null,
         c.previousKeptUntil ? h('div', { class: 'row' }, h('span', { class: 'sec cert-key' }, 'Previous certificate kept'), h('span', { class: 'grow cert-value' }, `as cert.pem.bak and key.pem.bak in ${c.folder}, until ${when(c.previousKeptUntil)}`)) : null] : null,
       h('div', { class: 'bar end' },
         info && !c.selfMade ? h('button', { class: 'pill', type: 'button', onclick: backToSelfSigned }, 'Back to self-signed…') : null,
@@ -725,6 +725,15 @@ export function settingsPage(main, { chrome, signOut }) {
     if (how === 'saved') toast(noted || 'The page uses your certificate now', { kind: noted ? 'warn' : 'ok' });
   }
 
+  // A Save button of a card is there only while something in the card differs from what was read: one yellow button at a time.
+  const whenChanged = (button, ...controls) => {
+    const now = () => controls.map((c) => (c.tagName === 'AK-SWITCH' ? String(c.checked) : String(c.value ?? '')));
+    const read = now();
+    const show = () => { button.hidden = now().every((v, i) => v === read[i]); };
+    for (const c of controls) for (const type of ['input', 'change']) c.addEventListener(type, show);
+    show();
+    return button;
+  };
   const load = async () => {
     const { settings: cs } = await get('settings/connection');
     const url = h('ak-field', { value: cs.serverUrl, placeholder: 'https://vms.example.local' });
@@ -754,7 +763,9 @@ export function settingsPage(main, { chrome, signOut }) {
         keepFocus(save);
       }
     });
-    fill(body, cards(
+    whenChanged(save, url, name, pass, untrusted, every);
+    const column = (...list) => h('div', {}, list);
+    fill(body, h('div', { class: 'conn-cols' }, column(
       card('Service account', [
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Management server'), url),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'User'), name),
@@ -762,9 +773,9 @@ export function settingsPage(main, { chrome, signOut }) {
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Accept untrusted certificates'), untrusted),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Check Milestone every'), every),
         outcome, h('div', { class: 'bar end' }, save)], { icon: 'user' }),
-      card('Recording servers', recorders, { icon: 'server', side: check }),
-      version, web, cert, logging, support,
-      card('Signed in', h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, S.user || '')), h('button', { class: 'pill', type: 'button', onclick: signOut }, 'Sign out')), { icon: 'shield' })));
+      card('Recording servers', recorders, { icon: 'server', side: check }), web, cert),
+      column(logging, support, version,
+      card('Signed in', h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, S.user || '')), h('button', { class: 'pill', type: 'button', onclick: signOut }, 'Sign out')), { icon: 'shield' }))));
   };
   // ---- the port of the page: the service listens on another one at once, and this page goes there
   const loadPort = async () => {
@@ -789,7 +800,7 @@ export function settingsPage(main, { chrome, signOut }) {
         await loadPort();
       }
     });
-    fill(web, card('Web page', [h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Port'), port), h('div', { class: 'bar end' }, save)]));
+    fill(web, card('Web page', [h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Port'), port), h('div', { class: 'bar end' }, whenChanged(save, port))]));
   };
 
   // ---- the log: how much it says and how large it gets
@@ -831,13 +842,13 @@ export function settingsPage(main, { chrome, signOut }) {
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'A new file after'), fileMb),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Keep files for'), keepDays),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'All files together at most'), totalMb),
-        h('div', { class: 'bar end' }, save)]));
+        h('div', { class: 'bar end' }, whenChanged(save, level, detail, fileMb, keepDays, totalMb))]));
   };
 
   // ---- the server report: one file with everything that helps to find a fault
   const days = h('ak-select', { 'aria-label': 'Days of logs', value: '3' }, [1, 3, 7, 14].map((d) => h('option', { value: String(d) }, d === 1 ? '1 day' : `${d} days`)));
   const anonymise = h('ak-switch', { label: 'Anonymise names and addresses' });
-  const download = h('button', { class: 'pill primary', type: 'button' }, 'Download');
+  const download = h('button', { class: 'pill', type: 'button' }, 'Download');
   download.addEventListener('click', async () => {
     if (download.classList.contains('busy')) return;
     download.classList.add('busy');

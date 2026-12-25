@@ -91,15 +91,13 @@ function recorderNode(r) {
   const cams = [...camerasIn(r.id)].sort(byNameOf);
   const byId = new Map(cams.map((c) => [c.id, c]));
   const hardware = [...hardwareIn(r.id)].sort((x, y) => byNameOf(x, y) || byName(x.address, y.address));
-  const names = hardware.reduce((by, x) => by.set(x.name, (by.get(x.name) || 0) + 1), new Map());
-  const where = (x) => (x.address || '').replace(/^https?:\/\//i, '').replace(/\/$/, '');
   // The hardware stands right under its recording server, each with its own cameras.
   const kids = hardware.map((x) => {
     const own = x.cameraIds.map((id) => byId.get(id)).filter(Boolean).sort(byNameOf);
     const busy = hardwareStarting(x.id);
     const [tone, why] = busy ? ['', 'Starting…'] : hardwareState(x, own);
-    // Several of the same name are told apart by their address.
-    return { key: `${key}/hw:${x.id}`, kind: 'hardware', title: x.name, icon: 'chip', hardware: x, tone, busy, sub: names.get(x.name) > 1 ? where(x) : '', search: `${x.address} ${x.model}`,
+    // No address beside the name, also not for several of the same name (owner, 2026-12-25): the tip and the search have it.
+    return { key: `${key}/hw:${x.id}`, kind: 'hardware', title: x.name, icon: 'chip', hardware: x, tone, busy, search: `${x.address} ${x.model}`,
       tip: [x.name, why, x.model, x.address].filter(Boolean).join('\n'), kids: hardwareKids(`${key}/hw:${x.id}`, x, own) };
   });
   return { key, kind: 'status', title: r.name, icon: 'server', recorder: r, sub: trouble(r), warn: !!trouble(r), kids,
