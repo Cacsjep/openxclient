@@ -95,7 +95,7 @@ search button at the foot of the rail, or **Ctrl+F**, unfolds the tree with its 
 | **Visuals** | Administrators only: **Dashboards**, widgets that a tab or a cell of a view shows instead of a camera. See [Dashboards](../../viewing/dashboards/). **Alarm views**: walls of open alarms. See [Alarm views](../../viewing/alarm-views/). **Maps**: floor plans, geographic maps and their tile servers. See [Maps](../../viewing/maps/). |
 | **Devices** | Milestone's device groups: Cameras, Microphones, Speakers, Metadata, Inputs, Outputs. See [Devices](../devices/). |
 | **Security** | **Warnings** (users with a warning, only while there are any), **Users** (Basic users, Windows users and, for administrators, Not in any group and User groups; see [Users](../users/)), **Roles** (every role with its members; see [Roles](../roles/)) and, for administrators, **Work schedules** (see [Work schedules](../work-schedules/)). |
-| **System** | **OpenXClient** (administrators only): Reports, Activity, Log, Connection. **Milestone**: Audit log, System log, Event log, Licence and system. The page of System is for administrators; for others its button shows its tree. |
+| **System** | **OpenXClient** (administrators only): Reports, Activity, Log, Configuration. **Milestone**: Audit log, System log, Event log, Licence and system. The page of System is for administrators; for others its button shows its tree. |
 
 You see the areas you have. **Alt** + **1** to the number of areas chooses one by its place (**1** is the Overview).
 With the keyboard, **Tab** reaches the rail, the arrow keys, **Home** and **End** move in it, **Enter** or

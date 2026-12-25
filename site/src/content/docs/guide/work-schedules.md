@@ -71,7 +71,7 @@ Switching **Active** off, or deleting the schedule, activates the users it deact
 ## How exact it is
 
 OpenXClient acts a second after the start and the end of every shift, a moment after you change a schedule, and
-besides that checks Milestone every 60 seconds (10 to 3600, under **System > OpenXClient > Connection**, **Check
+besides that checks Milestone every 60 seconds (10 to 3600, under **System > OpenXClient > Configuration**, **Check
 Milestone every**). If Milestone cannot be reached, it tries again every 30 seconds.
 
 - The service must be running. While it is stopped, nobody is activated or deactivated.

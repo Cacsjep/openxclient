@@ -10,6 +10,7 @@ import { dismissWarnings } from './tree.js';
 import * as dialogs from './dialogs.js';
 import { card, facts, pair } from './sheet.js';
 import { loadUpdates } from './updates.js';
+import { statisticsCard } from './statistics.js';
 
 const empty = (heading, text = '') => h('ak-empty', { heading, text });
 
@@ -631,7 +632,8 @@ export function reportsPage(main, { chrome }) {
 // ---------- connection
 
 export function settingsPage(main, { chrome, signOut }) {
-  chrome({ title: 'Connection', icon: 'cog' });
+  chrome({ title: 'Configuration', icon: 'cog' });
+  const statistics = statisticsCard();
   const outcome = h('p', { class: 'hint' });
   const body = h('div', {});
   // Each part is a card that is filled by itself.
@@ -773,8 +775,8 @@ export function settingsPage(main, { chrome, signOut }) {
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Accept untrusted certificates'), untrusted),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Check Milestone every'), every),
         outcome, h('div', { class: 'bar end' }, save)], { icon: 'user' }),
-      card('Recording servers', recorders, { icon: 'server', side: check }), web, cert),
-      column(logging, support, version,
+      card('Recording servers', recorders, { icon: 'server', side: check }), web, cert, version),
+      column(logging, statistics.el, support,
       card('Signed in', h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, S.user || '')), h('button', { class: 'pill', type: 'button', onclick: signOut }, 'Sign out')), { icon: 'shield' }))));
   };
   // ---- the port of the page: the service listens on another one at once, and this page goes there
@@ -875,5 +877,5 @@ export function settingsPage(main, { chrome, signOut }) {
   run(loadPort);
   run(() => loadUpdates(version));
   run(loadLogging);
-  return { update: () => true };
+  return { update: () => true, stop: () => statistics.stop() };
 }

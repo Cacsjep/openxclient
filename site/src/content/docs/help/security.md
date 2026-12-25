@@ -42,7 +42,7 @@ refused.
 ### Windows accounts
 
 The password of a Windows account is never sent to Milestone. Windows itself proves it to the management server
-(NTLM, or Kerberos where a domain offers it), only to the management server of the Connection page, on a connection of its
+(NTLM, or Kerberos where a domain offers it), only to the management server of the Configuration page, on a connection of its
 own for each sign-in, bound to the certificate of that server. One account has one count of wrong passwords however its
 name is written, and a login that failed as a Windows account is never tried as a basic user, or the other way round.
 
@@ -114,7 +114,7 @@ name is written, and a login that failed as a Windows account is never tried as 
 ## Towards Milestone
 
 - The service checks the certificate of the management server and of the recording servers. **Accept untrusted
-  certificates** on the Connection page switches that off for systems with self-made certificates; prefer to
+  certificates** on the Configuration page switches that off for systems with self-made certificates; prefer to
   make the computer of the service trust them.
 - An address that starts with `http://` works, with a warning: passwords then travel unencrypted between the
   service and the management server.

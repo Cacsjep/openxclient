@@ -1,6 +1,6 @@
 //! The certificate of the page. Without one, the first start makes a self-signed one, and makes a
 //! new one before it runs out. A certificate that someone put there is never touched.
-//! An administrator can put an own one there from the Connection page: checked first (it parses,
+//! An administrator can put an own one there from the Configuration page: checked first (it parses,
 //! the key belongs to it, it is valid today), then put in place whole or not at all; the old
 //! files stay as cert.pem.bak and key.pem.bak for 30 days, the way back at a start when the pair
 //! in use is none, and the listener takes the new one without a restart.

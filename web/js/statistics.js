@@ -1,8 +1,8 @@
 // Statistics over time (crate::statistics of the service): the page Statistics (key `statistics`, the button in the
-// notch at the bottom of the Overview) and its settings (key `statsettings`, under System › OpenXClient). For administrators.
+// notch at the bottom of the Overview) and its settings (`statisticsCard`, a card of the Configuration page). For administrators.
 //
 //   statisticsPage(main, ctx)   one card: zoom, a strip of all that is kept, and a row per source that was added
-//   statisticsSettings(main, ctx)
+//   statisticsCard()
 //
 // A source is one measure (`MEASURES`) of all of a kind together (`of` null) or of the things of a list of ids, one
 // chip and one row either way: several things are several lines, or strips, in that row. The rows are drawn here as SVG
@@ -1199,15 +1199,15 @@ export function statisticsPage(main, { chrome }) {
 
 // ---------- the settings
 
-export function statisticsSettings(main, { chrome }) {
-  chrome({ title: 'Statistics', icon: 'chart' });
+/** The card Statistics of the Configuration page: `{ el, stop }`. What is changed in it is saved at once. */
+export function statisticsCard() {
   let over = false;
   const keepOn = h('ak-switch', { 'aria-label': 'Keep statistics' });
   const size = h('ak-number', { min: 0.1, max: 100, step: 0.5, unit: 'GB', 'aria-label': 'At most' });
   const sub = h('span', { class: 'sub' });
   const used = h('span', { class: 'grow st-used' });
   const remove = h('button', { class: 'pill', type: 'button' }, icon('trash'), 'Delete all statistics…');
-  const box = h('div', {});
+  const box = h('div', { class: 'set-part' });
   let now = null; // what the service said last: the stored size and the bytes in use
 
   const show = (u) => {
@@ -1245,7 +1245,6 @@ export function statisticsSettings(main, { chrome }) {
       run: async () => show(await del('statistics')) })) toast('Deleted all statistics', { kind: 'ok' });
     keepFocus(remove);
   });
-  fill(main, box);
   // The switch the card is about stands in its head.
   fill(box, settingsCard('Statistics', [
     h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', {}, 'At most'), sub), size),
@@ -1253,5 +1252,5 @@ export function statisticsSettings(main, { chrome }) {
     h('div', { class: 'row' }, h('span', { class: 'st-key' }, 'How fine'), h('span', { class: 'grow sec' }, 'every 30 s for 7 days (single cameras every 5 minutes), 5-minute averages for 30 days, then hourly ones, each with its lowest and highest')),
     h('div', { class: 'bar end' }, remove)], { icon: 'chart', side: keepOn, cls: 'st-set' }));
   load();
-  return { stop() { over = true; } };
+  return { el: box, stop() { over = true; } };
 }

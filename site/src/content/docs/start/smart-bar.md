@@ -42,7 +42,7 @@ The keys are at the foot of the bar.
 
 You see only what OpenXClient shows you elsewhere: the cameras and views Milestone lets you see, and the pages
 of the tree of the Configuration. Pages of OpenXClient itself (user groups, work schedules, Activity, Log, Reports,
-Connection, Maps, Tile Servers, XVideo-Wall) are there for administrators only. A map is found by who it is shared
+Configuration, Maps, Tile Servers, XVideo-Wall) are there for administrators only. A map is found by who it is shared
 with.
 
 A camera says how it is as the trees do: by its icon, with the word (offline, not licensed, disabled or unknown) in

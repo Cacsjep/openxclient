@@ -78,7 +78,7 @@ fn http_client(accept_invalid_certificates: bool) -> Res<reqwest::Client> {
 }
 
 /// Why a server was not reached, as `unreachable` puts it in brackets into its sentence and the
-/// Connection page tells the administrator (`why_not` in api.rs).
+/// Configuration page tells the administrator (`why_not` in api.rs).
 pub const NO_SUCH_NAME: &str = "its name does not resolve";
 pub const CONNECTION_REFUSED: &str = "the connection was refused";
 pub const NOT_IN_TIME: &str = "no answer in time";

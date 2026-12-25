@@ -13,7 +13,7 @@
   All four are remembered in the registry, so an upgrade keeps them; a value on the command line of an
   installation or an upgrade wins over the remembered one. Running the
   installer that is installed already once more is a repair, which changes none of them, whatever its command line says.
-  The port is changed in the page (System, Connection), which keeps it in the database: PORT is what the
+  The port is changed in the page (System, Configuration), which keeps it in the database: PORT is what the
   service is started with, and a port set in the page takes its place until another PORT is given (src\port.rs).
   So nothing here but the start of the service names the port.
 

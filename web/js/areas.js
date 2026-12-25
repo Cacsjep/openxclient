@@ -416,7 +416,7 @@ export function systemArea(main, { chrome }) {
           cert ? figure('go:connection', 'lock', 'Certificate', n(certLeft), certLeft === 1 ? 'day left' : 'days left', shareBar([[Math.max(0, certLeft), 'fill', 'Left']]), certLeft < 30 ? 'warn' : 'ok',
             got.cert.selfMade ? 'Self-signed · renewed by itself' : `Ends ${when(cert.notAfter, 'date')}`)
             : figure('go:connection', 'lock', 'Certificate', '–', '', shareBar([]), got.cert?.error || got.cert?.failed ? 'bad' : 'idle', got.cert?.error || got.cert?.failed || got.cert?.note || 'No certificate'),
-          usedMb !== null ? figure('go:statsettings', 'chart', 'Statistics', n(usedMb), `MB of ${n(st.maxMb)}`, shareBar([[usedMb, 'fill', 'Used'], [Math.max(0, st.maxMb - usedMb), '', 'Free']]), st.keep ? 'ok' : 'off',
+          usedMb !== null ? figure('go:connection', 'chart', 'Statistics', n(usedMb), `MB of ${n(st.maxMb)}`, shareBar([[usedMb, 'fill', 'Used'], [Math.max(0, st.maxMb - usedMb), '', 'Free']]), st.keep ? 'ok' : 'off',
             st.keep ? (st.since ? `Kept since ${when(st.since, 'date')}` : 'Nothing kept yet') : 'Not kept') : null,
           log && !log.failed ? figure('go:log', 'info', 'Log', n(log.keepDays), 'days kept', shareBar([]), 'idle', `Level ${log.level[0].toUpperCase()}${log.level.slice(1)} · up to ${n(log.totalMb)} MB`) : null),
         h('div', { class: 'ov-cols' },

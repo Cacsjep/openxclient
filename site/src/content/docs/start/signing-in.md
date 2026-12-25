@@ -58,7 +58,7 @@ and not Milestone's:
 - [XVideo-Wall](../../guide/video-wall/) entries,
 - [statistics](../../guide/statistics/) and their settings,
 - making [dashboards](../../viewing/dashboards/) under Visuals (others see the ones shared with their roles),
-- **System > OpenXClient**: Reports, [Activity, Log](../../guide/activity-log/) and Connection (service account,
+- **System > OpenXClient**: Reports, [Activity, Log](../../guide/activity-log/) and Configuration (service account,
   certificate, logging, server report).
 
 Milestone lets only administrators change users and roles, so the buttons for that (new, edit, delete, members,

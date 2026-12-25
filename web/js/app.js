@@ -19,7 +19,7 @@ import { rolePage } from './role.js';
 import * as dialogs from './dialogs.js';
 import { workPage, workList } from './work.js';
 import { statusPage, recorderPage, whenRecordersChange, watchTree, stopTree, tell } from './status.js';
-import { statisticsPage, statisticsSettings } from './statistics.js';
+import { statisticsPage } from './statistics.js';
 import { cameraPage, hardwarePage } from './device.js';
 import { devicePage } from './devicepage.js';
 import { manyPage } from './many.js';
@@ -404,7 +404,7 @@ function route(key) {
   if (key.startsWith('map:')) return S.admin ? [mapPage, key.slice(4)] : [overview, ''];
   if (key.startsWith('mslog:')) return [pages.milestoneLogPage, key.slice(6)];
   // A Map, not an object: a key that came from the address or the browser's storage never reaches a property of Object ("constructor").
-  const plain = new Map([['overview', overview], ['status', overview], ['roles', rolesPage], ['licenses', licensePage], ...(S.admin ? [['groups', pages.groupsPage], ['activity', pages.activityPage], ['reports', pages.reportsPage], ['works', workList], ['log', pages.logPage], ['connection', pages.settingsPage], ['statsettings', statisticsSettings], ['assistants', assistantsPage], ['statistics', statisticsPage], ['idp', idp.mount]] : [])]);
+  const plain = new Map([['overview', overview], ['status', overview], ['roles', rolesPage], ['licenses', licensePage], ...(S.admin ? [['groups', pages.groupsPage], ['activity', pages.activityPage], ['reports', pages.reportsPage], ['works', workList], ['log', pages.logPage], ['connection', pages.settingsPage], ['assistants', assistantsPage], ['statistics', statisticsPage], ['idp', idp.mount]] : [])]);
   return [plain.get(key) || overview, ''];
 }
 

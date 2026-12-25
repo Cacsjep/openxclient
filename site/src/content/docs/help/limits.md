@@ -84,7 +84,7 @@ settings in the database of the service, and the defaults suit a system of a few
 | Milestone's event log | 31 days in one request; its filters are counted in the newest 2000 events of the range |
 | A log as CSV | 50,000 rows of Activity or of the log (its newest 16 MB), 20,000 of a log of Milestone or of the event log |
 | Status is collected | Only while somebody looked at it in the last 90 seconds |
-| Work schedules check Milestone | Every 60 seconds at first (10 to 3600, on the Connection page) |
+| Work schedules check Milestone | Every 60 seconds at first (10 to 3600, on the Configuration page) |
 | A user that OpenXClient deactivated and Milestone no longer lists | Forgotten only after two readings at least 60 seconds apart did not name the user |
 | The service stops | Within 25 seconds of being asked. A running export is ended by the stop and has to be started again. |
 
@@ -217,7 +217,7 @@ More than this is refused, not cut:
 | | |
 | --- | --- |
 | Statistics | 1 GB at first (100 MB to 100 GB, System › OpenXClient › Statistics); the oldest days go first. Points of 30 seconds for 7 days, of 5 minutes for 30 days, then hourly; a range of at most 366 days; the recording span of at most 5000 cameras, each asked once an hour; four streams of a camera drawn |
-| Log files | 30 days and 500 MB together at first; a new file after 20 MB and with every day (Connection page) |
+| Log files | 30 days and 500 MB together at first; a new file after 20 MB and with every day (Configuration page) |
 | Detailed logging | Switches itself off after an hour |
 | Activity | Until it reaches 100 MB; then the oldest tenth goes |
 | Daily reports | 365 days at first (1 to 365, Reports page) |
