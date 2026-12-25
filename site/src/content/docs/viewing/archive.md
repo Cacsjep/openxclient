@@ -199,7 +199,7 @@ A **time-lapse** is a video of a long span with one picture every so often. Show
 - **Mode**: **Continuous** takes pictures from the whole recording, one every 10 seconds, 1 minute, 10 minutes or 1 hour.
   **Event-based** takes them from events only, one every 2, 5, 10 or 30 seconds, and 5, 10 or 20 at most per event.
 - **Only between** two times of the day, for example working hours. An end before the start goes over midnight.
-- **Video speed**: how many pictures a second the video shows, 5, 10 or 25, in both modes. The video is an MP4.
+- **Output fps**: how many pictures a second the video shows, 5, 10 or 25, in both modes. The video is an MP4.
 
 The dialog says how many pictures that makes and how long they play. With more than 10,000, choose a longer interval or a
 shorter span. When a [user group](../../guide/user-groups/#ask-for-a-reason) of yours asks for one, write the **Reason**.

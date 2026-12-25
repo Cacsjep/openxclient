@@ -115,12 +115,12 @@ export function timeLapse({ camera, exports }) {
     const dayTo = clockOf('to', 'Only between: to');
     const daySwitch = h('ak-switch', { checked: set.daily.on || null, label: 'Only between' });
     daySwitch.addEventListener('change', (e) => { e.stopPropagation(); set.daily.on = daySwitch.checked; anew(); });
-    const fps = seg('Video speed', FPS.map((n) => [n, `${n} fps`]), set.fps, (v) => { set.fps = Number(v); save(); paint(); });
+    const fps = seg('Output fps', FPS.map((n) => [n, String(n)]), set.fps, (v) => { set.fps = Number(v); save(); paint(); });
     const row = (label, ...control) => h('div', { class: 'vw-lapse-row' }, h('span', {}, label), h('span', {}, control));
     const eventsOnly = row('At most per event', most);
     const estimate = h('div', { class: 'vw-lapse-est', role: 'status' });
     const choosing = h('div', { class: 'vw-lapse-body' }, row('Span', preset), row('From', from, h('span', { class: 'sec' }, 'to'), to), row('Mode', how), row('A picture every', steady, events), eventsOnly,
-      row('Only between', dayFrom, dayTo, daySwitch), row('Video speed', fps), why, estimate);
+      row('Only between', dayFrom, dayTo, daySwitch), row('Output fps', fps), why, estimate);
 
     // ---------- prepare and ready
 
