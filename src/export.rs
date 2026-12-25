@@ -40,6 +40,7 @@ use uuid::Uuid;
 use crate::av1;
 use crate::h26x::{self, Codec, Params, Sets};
 use crate::imageserver::{self, Client, Event, Picture};
+use crate::lapse::{self, Timelapse};
 use crate::live::{self, Live};
 use crate::ptz::UserToken;
 use crate::recorders::OwnToken;
@@ -335,7 +336,7 @@ impl Mkv {
         let mut out = vec![];
         if self.start.is_none() {
             let start = times[0];
-            self.step = median(times.windows(2).map(|w| w[1] - w[0]).collect()).unwrap_or(40).clamp(1, 10_000);
+            self.step = median(times.windows(2).map(|w| w[1] - w[0]).collect()).unwrap_or(self.step).clamp(1, 10_000);
             let params = self.coded.params.clone().ok_or("The video of this camera cannot be read.")?;
             out = self.head(&params, start);
             self.pos = out.len() as u64;
@@ -560,7 +561,7 @@ impl Mp4 {
         let mut out = vec![];
         if self.start.is_none() {
             let start = times[0];
-            self.step = median(times.windows(2).map(|w| w[1] - w[0]).collect()).unwrap_or(40).clamp(1, 10_000);
+            self.step = median(times.windows(2).map(|w| w[1] - w[0]).collect()).unwrap_or(self.step).clamp(1, 10_000);
             let params = self.coded.params.clone().ok_or("The video of this camera cannot be read.")?;
             out = self.head(&params, start);
             self.pos = out.len() as u64;
@@ -713,6 +714,14 @@ impl Mux {
         }
     }
 
+    /// How long a picture lasts that no other follows within its group, as each of a time-lapse.
+    fn paced(&mut self, step: i64) {
+        match self {
+            Mux::Mkv(m) => m.step = step,
+            Mux::Mp4(m) => m.step = step,
+        }
+    }
+
     /// The track with the sound, when the file gets one: set before the first group.
     pub fn sound(&mut self) -> &mut Option<Track> {
         match self {
@@ -774,6 +783,9 @@ impl Mux {
 }
 
 // ---------- what is exported
+
+/// Said when a time-lapse is asked for as still images.
+pub const STILLS_NO_LAPSE: &str = "Still images have their own interval.";
 
 /// The intervals a still image can be taken at, in seconds.
 pub const EVERY_S: [i64; 5] = [1, 5, 10, 30, 60];
@@ -853,8 +865,10 @@ pub struct Order {
     pub format: Format,
     /// Why the recordings are exported, when the user was asked: it goes into the note of the export.
     pub reason: Option<String>,
-    /// The microphones whose sound goes into the video files.
+    /// The microphones whose sound goes into the video files. A time-lapse has none.
     pub sound: Microphones,
+    /// A time-lapse of the recordings instead of all of them: video only.
+    pub lapse: Option<Timelapse>,
 }
 
 /// Camera → the microphone that is exported with it, or why none is, though sound was asked for.
@@ -944,6 +958,7 @@ pub struct Job {
     pub format: Format,
     pub reason: Option<String>,
     pub sound: Microphones,
+    pub lapse: Option<Timelapse>,
     pub created: DateTime<Utc>,
     pub status: Mutex<Status>,
     cancel: watch::Sender<bool>,
@@ -1011,7 +1026,7 @@ impl Job {
             [(_, first), more @ ..] => format!("{first} and {} more", more.len()),
             [] => String::new(),
         };
-        Job { id: Uuid::new_v4(), owner: who.to_string(), cameras: order.cameras.clone(), name, from: order.from, to: order.to, format: order.format, reason: order.reason.clone(), sound: order.sound.clone(), created: Utc::now(), status: Mutex::new(Status::new(order.from)), token: Mutex::new(None), cancel: watch::channel(false).0, readers: AtomicUsize::new(0), fetched: Mutex::new(None), dropped: AtomicBool::new(false) }
+        Job { id: Uuid::new_v4(), owner: who.to_string(), cameras: order.cameras.clone(), name, from: order.from, to: order.to, format: order.format, reason: order.reason.clone(), sound: if order.lapse.is_some() { Microphones::new() } else { order.sound.clone() }, lapse: order.lapse, created: Utc::now(), status: Mutex::new(Status::new(order.from)), token: Mutex::new(None), cancel: watch::channel(false).0, readers: AtomicUsize::new(0), fetched: Mutex::new(None), dropped: AtomicBool::new(false) }
     }
 
     fn running(&self) -> bool {
@@ -1026,6 +1041,14 @@ impl Job {
 
     fn span(&self) -> String {
         format!("{} to {}", moment(self.from), moment(self.to))
+    }
+
+    /// The format as Activity and the note of the export say it, with what a time-lapse takes.
+    fn said(&self) -> String {
+        match &self.lapse {
+            Some(lapse) => format!("{}, {}", self.format.said(), lapse.said()),
+            None => self.format.said(),
+        }
     }
 
     /// The cameras' names, for Activity and the log.
@@ -1059,14 +1082,14 @@ impl Job {
         let within = ((s.at - self.from) as f64 / (self.to - self.from).max(1) as f64).clamp(0.0, 1.0);
         let done = if s.state == "done" { 1.0 } else { ((s.camera as f64 + within) / n).clamp(0.0, 1.0) };
         let cameras: Vec<Value> = self.cameras.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
-        json!({ "id": self.id, "camera": self.cameras.first().map(|c| c.0.clone()), "cameras": cameras, "name": self.name, "from": self.from, "to": self.to, "format": self.format.word(), "state": s.state, "text": s.text, "bytes": s.bytes, "pictures": s.pictures, "codec": s.codec, "sound": !s.heard.is_empty(), "files": s.files.len(), "progress": done, "created": self.created.timestamp_millis(), "ended": s.ended.map(|t| t.timestamp_millis()), "downloaded": self.fetched.lock().unwrap().map(|t| t.timestamp_millis()), "file": self.file_name() })
+        json!({ "id": self.id, "camera": self.cameras.first().map(|c| c.0.clone()), "cameras": cameras, "name": self.name, "from": self.from, "to": self.to, "format": self.format.word(), "lapse": self.lapse.map(|l| l.json()), "state": s.state, "text": s.text, "bytes": s.bytes, "pictures": s.pictures, "codec": s.codec, "sound": !s.heard.is_empty(), "files": s.files.len(), "progress": done, "created": self.created.timestamp_millis(), "ended": s.ended.map(|t| t.timestamp_millis()), "downloaded": self.fetched.lock().unwrap().map(|t| t.timestamp_millis()), "file": self.file_name() })
     }
 
     fn sidecar(&self) -> Value {
         let s = self.status.lock().unwrap().clone();
         let every = if let Format::Stills { every_ms } = self.format { Some(every_ms) } else { None };
         let cameras: Vec<Value> = self.cameras.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
-        json!({ "id": self.id, "owner": self.owner, "cameras": cameras, "from": self.from, "to": self.to, "format": self.format.word(), "everyMs": every, "reason": self.reason, "created": self.created, "text": s.text, "bytes": s.bytes, "pictures": s.pictures, "codec": s.codec, "ended": s.ended, "files": s.files, "missed": s.missed, "sound": self.sound, "heard": s.heard })
+        json!({ "id": self.id, "owner": self.owner, "cameras": cameras, "from": self.from, "to": self.to, "format": self.format.word(), "everyMs": every, "lapse": self.lapse, "reason": self.reason, "created": self.created, "text": s.text, "bytes": s.bytes, "pictures": s.pictures, "codec": s.codec, "ended": s.ended, "files": s.files, "missed": s.missed, "sound": self.sound, "heard": s.heard })
     }
 
     /// A job of an earlier run of the service, from its note.
@@ -1077,7 +1100,7 @@ impl Job {
             word => Format::parse(word, None).ok()?,
         };
         let files: Vec<Made> = serde_json::from_value(v["files"].clone()).ok()?;
-        let order = Order { cameras, from: v["from"].as_i64()?, to: v["to"].as_i64()?, format, reason: v["reason"].as_str().map(str::to_string), sound: serde_json::from_value(v["sound"].clone()).unwrap_or_default() };
+        let order = Order { cameras, from: v["from"].as_i64()?, to: v["to"].as_i64()?, format, reason: v["reason"].as_str().map(str::to_string), sound: serde_json::from_value(v["sound"].clone()).unwrap_or_default(), lapse: serde_json::from_value(v["lapse"].clone()).unwrap_or_default() };
         let mut job = Job::new(v["owner"].as_str()?, &order);
         job.id = serde_json::from_value(v["id"].clone()).ok()?;
         job.created = serde_json::from_value(v["created"].clone()).ok()?;
@@ -1099,7 +1122,7 @@ impl Job {
         lines.push(format!("Span: {}", self.span()));
         let how = match self.format {
             Format::Stills { .. } => format!("{}, converted by the recording server", self.format.said()),
-            _ => format!("{}, the cameras' own video ({}), not coded again", self.format.said(), if s.codec.is_empty() { "H.264 or H.265" } else { &s.codec }),
+            _ => format!("{}, the cameras' own video ({}), not coded again", self.said(), if s.codec.is_empty() { "H.264 or H.265" } else { &s.codec }),
         };
         lines.push(format!("Format: {how}"));
         let heard: Vec<&str> = s.heard.iter().filter_map(|i| self.cameras.get(*i)).map(|(_, n)| n.as_str()).collect();
@@ -1419,7 +1442,14 @@ impl Exports {
         if to - from < 1000 {
             return Err(wrong("The span is shorter than a second".into()));
         }
-        if to - from > self.limits.span_ms {
+        if order.lapse.is_some() {
+            if matches!(order.format, Format::Stills { .. }) {
+                return Err(wrong(STILLS_NO_LAPSE.into()));
+            }
+            if to.saturating_sub(from) > lapse::SPAN_AT_MOST_MS {
+                return Err(wrong("A time-lapse holds at most 31 days. Choose a shorter span.".into()));
+            }
+        } else if to - from > self.limits.span_ms {
             let most = if self.limits.span_ms % 3_600_000 == 0 && self.limits.span_ms > 3_600_000 { format!("{} hours", self.limits.span_ms / 3_600_000) } else { format!("{} minutes", self.limits.span_ms / 60_000) };
             return Err(wrong(format!("One export holds at most {most}. Choose a shorter span.")));
         }
@@ -1545,7 +1575,7 @@ impl Exports {
     /// The same, with the sound of a microphone in it.
     #[cfg(test)]
     pub(crate) fn plant_with_sound(&self, who: &str, camera: &str, name: &str, bytes: &[u8], microphone: Option<&str>) -> Arc<Job> {
-        let order = Order { cameras: vec![(camera.into(), name.into())], from: 10_000, to: 20_000, format: Format::Mkv, reason: None, sound: microphone.iter().map(|id| (camera.to_string(), Ok(id.to_string()))).collect() };
+        let order = Order { cameras: vec![(camera.into(), name.into())], from: 10_000, to: 20_000, format: Format::Mkv, reason: None, lapse: None, sound: microphone.iter().map(|id| (camera.to_string(), Ok(id.to_string()))).collect() };
         let job = Job::new(who, &order);
         let mut crc = flate2::Crc::new();
         crc.update(bytes);
@@ -1736,7 +1766,7 @@ impl Exports {
             return;
         }
         let store = &self.live.store;
-        let what = format!("{}: {}", job.names(), job.format.said());
+        let what = format!("{}: {}", job.names(), job.said());
         let with_sound = if job.status.lock().unwrap().heard.is_empty() { "" } else { " with sound" };
         match outcome {
             Ok(_) => {
@@ -1755,7 +1785,7 @@ impl Exports {
                 let _ = tokio::fs::write(self.path(job.id, "json"), job.sidecar().to_string()).await;
                 let seconds = began.elapsed().as_secs_f64().max(0.001);
                 crate::info!("export written id={} {} {} format={} {} bytes={bytes} files={files} s={:.1} pictures={pictures}", job.id, crate::log::kv("user", &job.owner), crate::log::kv("cameras", &job.names()), job.format.word(), crate::log::kv("span", &job.span()), seconds);
-                store.audit(&job.owner, "Export created", &format!("{exported}: {}{with_sound}, recordings from {}, {}{not}{sha}{}", job.format.said(), job.span(), size_text(bytes), crate::api::reasons::because(job.reason.as_deref().unwrap_or("").trim())), true);
+                store.audit(&job.owner, "Export created", &format!("{exported}: {}{with_sound}, recordings from {}, {}{not}{sha}{}", job.said(), job.span(), size_text(bytes), crate::api::reasons::because(job.reason.as_deref().unwrap_or("").trim())), true);
             }
             Err(why) => {
                 crate::warn!("export not written id={} {} {} format={} {} {}", job.id, crate::log::kv("user", &job.owner), crate::log::kv("cameras", &job.names()), job.format.word(), crate::log::kv("span", &job.span()), crate::log::kv("said", &why));
@@ -1792,6 +1822,11 @@ impl Exports {
         let mut said: Vec<String> = vec![];
         let mut stopped: Option<String> = None;
         let mut missed: Vec<(usize, String)> = vec![];
+        // The moments of a time-lapse, once for all cameras: their films stay in step.
+        let sampled = match &job.lapse {
+            Some(timelapse) => Some(self.moments(job, timelapse).await?),
+            None => None,
+        };
         for (index, ((camera, name), label)) in job.cameras.iter().zip(&names).enumerate() {
             let before = {
                 let mut status = job.status.lock().unwrap();
@@ -1799,8 +1834,12 @@ impl Exports {
                 status.before()
             };
             let had = before.files;
-            let ended = match job.format {
-                Format::Stills { every_ms } => self.stills(job, camera, label, every_ms, dir).await,
+            let ended = match (job.format, &sampled) {
+                (Format::Stills { every_ms }, _) => self.stills(job, camera, label, every_ms, dir).await,
+                (_, Some(moments)) => match moments.unread.get(index).and_then(Option::as_ref) {
+                    Some(why) => Err(Fault::Camera(why.clone())),
+                    None => self.film(job, camera, label, moments, dir).await,
+                },
                 _ => self.video(job, index, label, dir).await,
             };
             match ended {
@@ -1847,6 +1886,166 @@ impl Exports {
         }
         let notes = job.status.lock().unwrap().notes.clone();
         Ok(stopped.into_iter().chain(said).chain(notes).collect::<Vec<_>>().join(" "))
+    }
+
+    /// Where the cameras of a time-lapse were recorded, and the moments it shows of that.
+    async fn moments(&self, job: &Job, timelapse: &Timelapse) -> Result<Moments, String> {
+        let ask = job.token.lock().unwrap().clone().ok_or("The export has ended.")?;
+        let read = lapse::read(&self.live, &ask, job.cameras.iter().map(|c| c.0.clone()).collect(), job.from, job.to).await;
+        let segments = lapse::segments(read.iter().filter_map(|r| r.as_ref().ok()).flatten());
+        let (times, cut) = lapse::times(&segments, job.from, job.to, &timelapse.sampling, &chrono::Local);
+        if cut {
+            return Err(lapse::TOO_MANY.into());
+        }
+        Ok(Moments { timelapse: *timelapse, times, grain: lapse::grain_ms(job.from, job.to), unread: read.into_iter().map(Result::err).collect() })
+    }
+
+    /// The time-lapse of one camera: `goto` every moment, the key frame of the group answered
+    /// goes into the file as the next picture. A moment without a new one (a gap of this camera,
+    /// or the group that was taken before) makes the picture before last longer; moments before
+    /// the first picture show that one, so the files of all cameras are equally long.
+    async fn film(&self, job: &Job, camera: &str, label: &str, moments: &Moments, dir: &Path) -> Ended {
+        let mut open = self.open(job, camera, Picture::Raw).await.map_err(Fault::Camera)?;
+        let nothing = || format!("This camera has no recordings between {} and {}.", moment(job.from), moment(job.to));
+        let title = format!("{} {}", label, job.span());
+        let (base, first_file) = {
+            let status = job.status.lock().unwrap();
+            (status.pictures, status.files.len())
+        };
+        let mut film = Film { mux: job.format.mux(&title), title, label, dir, step: moments.timelapse.step_ms(), writing: None, last: None, parts: 0, earlier: 0, base, zero: 0, looked: std::time::Instant::now() };
+        let events = matches!(moments.timelapse.sampling.mode, lapse::Mode::Events { .. });
+        let every = moments.timelapse.sampling.every_ms;
+        // The picture that waits to be written until it is known how long it lasts.
+        let mut pending: Option<Still> = None;
+        let mut full: Option<String> = None;
+        // The time of the last picture taken, and how far an event's recordings begin after its first moment.
+        let (mut taken, mut shift, mut before) = (None::<i64>, 0i64, None::<i64>);
+        let total = moments.times.len();
+        for (i, &time) in moments.times.iter().enumerate() {
+            // A mark of the timeline begins before the recording does: the moments of an event follow its first picture.
+            let new_event = before.is_none_or(|b| time - b != every);
+            before = Some(time);
+            if new_event {
+                shift = 0;
+            }
+            let mut asked = if events { time.saturating_add(shift).min(job.to) } else { time };
+            let mut answer = self.ask(job, &mut open, camera, asked, i == 0, nothing()).await?;
+            let next = answer.next as i64;
+            if covers(&answer) < asked - 2000 && next > asked && next - asked <= moments.grain && next <= job.to {
+                if events && new_event {
+                    shift = next - time;
+                }
+                asked = next;
+                answer = self.ask(job, &mut open, camera, asked, false, nothing()).await?;
+            }
+            let covered = covers(&answer);
+            if let Some((codec, shots, at)) = key_frame(answer)? {
+                if new_picture(job, asked, moments.grain, covered, at, taken) {
+                    taken = Some(at);
+                    if let Some(still) = pending.replace(Still { codec, shots, at, slot: i }) {
+                        full = self.picture(job, &mut film, still, i).await?;
+                    }
+                }
+            }
+            let mut status = job.status.lock().unwrap();
+            status.at = job.from + ((job.to - job.from) as f64 * (i + 1) as f64 / total as f64) as i64;
+            drop(status);
+            if full.is_some() {
+                break;
+            }
+        }
+        if let (Some(still), None) = (pending, &full) {
+            full = self.picture(job, &mut film, still, total).await?;
+        }
+        self.end_part(job, &mut film, false).await?;
+        match (job.status.lock().unwrap().files.len() - first_file, full) {
+            (0, None) => Err(Fault::Camera(nothing())),
+            (0, Some(why)) => Ok(Some(format!("{why}, and the first pictures of this span do not fit."))),
+            (_, None) => Ok(None),
+            (_, Some(why)) => Ok(Some(format!("The export stopped: {why}. It has the pictures up to {}.", film.last.map(moment).unwrap_or_default()))),
+        }
+    }
+
+    /// `goto` a time, with what keeps a picture of it out of an export.
+    async fn ask(&self, job: &Job, open: &mut Opened, camera: &str, at: i64, first: bool, nothing: String) -> Result<imageserver::Group, Fault> {
+        open.renew().await.map_err(Fault::Camera)?;
+        let request = open.client.goto(at.max(0) as u64).await.map_err(Fault::Camera)?;
+        let answer = self.answer(open, request, first, camera, job.from, nothing).await.map_err(Fault::Camera)?;
+        if answer.mask.as_deref().is_some_and(|m| crate::privacy::from_header(m) != Ok(None)) {
+            return Err(Fault::Camera(MASKED.into()));
+        }
+        if answer.locked && answer.current as i64 <= job.to && answer.current as i64 >= job.from {
+            return Err(Fault::Camera(LOCKED.into()));
+        }
+        Ok(answer)
+    }
+
+    /// Writes one picture of a time-lapse, shown from its moment to the moment `until`. Answers
+    /// why no more fits, when it does not.
+    async fn picture(&self, job: &Job, film: &mut Film<'_>, still: Still, until: usize) -> Result<Option<String>, Fault> {
+        self.disk_low(&mut film.looked)?;
+        // The first picture of a camera stands for the moments before it too.
+        let first = film.last.is_none();
+        let slot = if first { 0 } else { still.slot };
+        if first {
+            film.zero = still.at;
+        }
+        // The times of the film, one step a moment from the first picture's own time.
+        let time = |slot: usize| film.zero.saturating_add(slot as i64 * film.step);
+        let (start, end) = (time(slot), time(until));
+        let shots: Vec<Shot> = still.shots.into_iter().map(|(_, key, data)| (start, key, data)).collect();
+        let mut mark = film.mux.mark();
+        film.mux.paced(film.step);
+        let mut bytes = film.mux.group(still.codec, &shots, Some(end)).map_err(Fault::Camera)?;
+        if film.mux.takes() > self.limits.bytes && mark.started() {
+            film.mux.rewind(mark);
+            self.end_part(job, film, true).await?;
+            film.mux = film.mux.follow(&film.title);
+            mark = film.mux.mark();
+            film.mux.paced(film.step);
+            bytes = film.mux.group(still.codec, &shots, Some(end)).map_err(Fault::Camera)?;
+        }
+        if film.mux.takes() > self.limits.bytes {
+            film.mux.rewind(mark);
+            return Ok(Some(format!("a picture is larger than a file may be ({})", size_text(self.limits.bytes))));
+        }
+        let made = job.status.lock().unwrap().made();
+        if !self.book(job, made + film.mux.takes()) {
+            film.mux.rewind(mark);
+            return Ok(Some(format!("the exports of everyone together hold at most {}", size_text(self.limits.total_bytes))));
+        }
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        // A Matroska file ends one step after its last picture: that step is how long it is shown.
+        film.mux.paced(end - start);
+        if film.writing.is_none() {
+            let n = job.status.lock().unwrap().files.len();
+            let file = tokio::fs::File::create(film.dir.join(n.to_string())).await.map_err(|e| Fault::Export(format!("The file could not be made: {e}")))?;
+            film.writing = Some((n, file));
+        }
+        if let Some((_, file)) = film.writing.as_mut() {
+            file.write_all(&bytes).await.map_err(|e| Fault::Export(format!("The file could not be written: {e}")))?;
+        }
+        film.last = Some(still.at);
+        let mut status = job.status.lock().unwrap();
+        status.pictures = film.base + film.earlier + film.mux.pictures();
+        let codec = still.codec.name();
+        if !status.codec.split(", ").any(|c| c == codec) {
+            status.codec = if status.codec.is_empty() { codec.into() } else { format!("{}, {codec}", status.codec) };
+        }
+        Ok(None)
+    }
+
+    /// Ends the file of a time-lapse that is being written. `more` follows when the next picture
+    /// found no room in it: a file that is not the only one of its camera is a part.
+    async fn end_part(&self, job: &Job, film: &mut Film<'_>, more: bool) -> Result<(), Fault> {
+        let Some((n, file)) = film.writing.take() else { return Ok(()) };
+        film.parts += 1;
+        let stem = if film.parts == 1 && !more { film.label.to_string() } else { format!("{} part {}", film.label, film.parts) };
+        self.close(job, &mut film.mux, file, &film.dir.join(n.to_string()), format!("{stem}.{}", job.format.extension())).await?;
+        film.earlier += film.mux.pictures();
+        Ok(())
     }
 
     /// Opens a connection for recordings of a camera.
@@ -2289,6 +2488,84 @@ impl Exports {
     }
 }
 
+/// The moments of a time-lapse and what they were read from.
+struct Moments {
+    timelapse: Timelapse,
+    times: Vec<i64>,
+    /// How long one mark of the timelines was.
+    grain: i64,
+    /// For each camera of the export, why its timeline could not be read.
+    unread: Vec<Option<String>>,
+}
+
+/// A key frame taken for a time-lapse: with what came before it in its group, its time, and the
+/// moment (by its number) it was first asked for.
+struct Still {
+    codec: Codec,
+    shots: Vec<Shot>,
+    at: i64,
+    slot: usize,
+}
+
+/// The file of a camera's time-lapse that is being written.
+struct Film<'a> {
+    mux: Mux,
+    title: String,
+    label: &'a str,
+    dir: &'a Path,
+    /// How long one moment is shown.
+    step: i64,
+    writing: Option<(usize, tokio::fs::File)>,
+    /// The time of the last picture written.
+    last: Option<i64>,
+    /// Files of this camera that are complete, and their pictures.
+    parts: usize,
+    earlier: u64,
+    /// The pictures of the export before this camera.
+    base: u64,
+    /// The time in the film of the first moment.
+    zero: i64,
+    looked: std::time::Instant,
+}
+
+/// The time of the last picture of an answered group: how far it reaches.
+fn covers(answer: &imageserver::Group) -> i64 {
+    let times = answer.pictures.iter().filter_map(|p| match p {
+        Event::Frame { timestamp_ms, .. } => Some(*timestamp_ms as i64),
+        _ => None,
+    });
+    times.max().unwrap_or(answer.current as i64)
+}
+
+/// The first key frame of an answered group, with what came before it (parameter sets sent on
+/// their own). None for a group without one.
+fn key_frame(answer: imageserver::Group) -> Result<Option<(Codec, Vec<Shot>, i64)>, Fault> {
+    let mut shots: Vec<Shot> = vec![];
+    for picture in answer.pictures {
+        match picture {
+            Event::Frame { codec: c @ (Codec::H264 | Codec::H265 | Codec::Av1), key, timestamp_ms, data } => {
+                let found = key && h26x::has_picture(&data, c);
+                shots.push((timestamp_ms as i64, key, data));
+                if found {
+                    return Ok(Some((c, shots, timestamp_ms as i64)));
+                }
+            }
+            Event::Frame { codec: c, .. } => return Err(Fault::Camera(format!("This camera records {}. Only H.264, H.265 and AV1 are exported as video: export it as still images.", c.name()))),
+            Event::Jpeg { .. } => return Err(Fault::Camera("This camera records JPEG pictures. Export it as still images.".into())),
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the key frame at `at`, of a group that reaches to `covered`, is a new picture for the
+/// moment asked for: of the span, not of a gap (further from the moment than a mark of the
+/// timeline and 2 s), and after the one taken before.
+fn new_picture(job: &Job, asked: i64, grain: i64, covered: i64, at: i64, taken: Option<i64>) -> bool {
+    let near = grain.saturating_add(2000);
+    at <= job.to && covered >= job.from - 1000 && asked.saturating_sub(covered) <= near && at.saturating_sub(asked) <= near && taken.is_none_or(|t| at > t)
+}
+
 /// What is said when a recording server sent nothing for the first request of an export.
 /// `listed` is its list of the recordings around the span, when it gave one.
 fn silence(recorder: &str, waited: Duration, listed: Option<&[(i64, i64)]>, nothing: String) -> String {
@@ -2308,7 +2585,7 @@ pub(crate) mod tests {
 
     /// One camera's recordings as Matroska, as an export was before there were more ways.
     pub(crate) fn one(camera: &str, name: &str, from: i64, to: i64) -> Order {
-        Order { cameras: vec![(camera.into(), name.into())], from, to, format: Format::Mkv, reason: None, sound: Default::default() }
+        Order { cameras: vec![(camera.into(), name.into())], from, to, format: Format::Mkv, reason: None, sound: Default::default(), lapse: None }
     }
 
     /// The bytes of the nth file of a finished export.
@@ -3414,7 +3691,7 @@ pub(crate) mod tests {
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { answer: Duration::from_millis(500), ..Limits::default() });
         // The camera of the far recording server cannot be reached; the other two are the same camera under two names that clash.
         let cameras = vec![(CAMERA.to_string(), "Front door".to_string()), (crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "front door".to_string())];
-        let job = exports.start("ann", own(&b.live.recorders), Order { cameras, from: 10_000, to: 13_500, format: Format::Mp4, reason: Some("Incident 42".into()), sound: Default::default() }).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), Order { cameras, from: 10_000, to: 13_500, format: Format::Mp4, reason: Some("Incident 42".into()), sound: Default::default(), lapse: None }).map_err(|r| r.sentence).unwrap();
         assert_eq!(job.name, "Front door and 2 more");
         let status = finished(&job).await;
         assert_eq!(status.state, "done", "{status:?}");
@@ -3446,7 +3723,7 @@ pub(crate) mod tests {
         assert!(created.detail.starts_with("Front door, front door: MP4, recordings from ") && created.detail.contains("; not exported: Far camera (Far recorder ") && created.detail.ends_with(&format!("on this port); SHA-256: {}, {}; reason: \"Incident 42\"", sha(&inside[1].1), sha(&inside[2].1))), "{}", created.detail);
 
         // Of two cameras one is left: the ZIP is named by its camera and says which one is missing; after a restart too.
-        let alone = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 10_000, to: 13_500, format: Format::Mp4, reason: None, sound: Default::default() }).map_err(|r| r.sentence).unwrap();
+        let alone = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 10_000, to: 13_500, format: Format::Mp4, reason: None, sound: Default::default(), lapse: None }).map_err(|r| r.sentence).unwrap();
         assert_eq!(finished(&alone).await.state, "done");
         let note = folder.join(format!("{}.json", alone.id));
         until("the note of the export is written", || std::fs::read_to_string(&note).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| Job::kept(&v)).is_some()).await;
@@ -3462,7 +3739,7 @@ pub(crate) mod tests {
         assert!(note.contains("Cameras: Front door\r\n") && note.contains("Note: Far camera: ") && note.contains(&format!("{}  Front door.mp4\r\n", sha(&inside[1].1))), "{note}");
 
         // Nothing of any camera: the export fails and says why for each.
-        let none = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 30_000, to: 40_000, format: Format::Mp4, reason: None, sound: Default::default() }).map_err(|r| r.sentence).unwrap();
+        let none = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 30_000, to: 40_000, format: Format::Mp4, reason: None, sound: Default::default(), lapse: None }).map_err(|r| r.sentence).unwrap();
         let status = finished(&none).await;
         assert!(status.state == "failed" && status.text.starts_with("Nothing was exported. Far camera: ") && status.text.contains("Front door: This camera has no recordings between "), "{}", status.text);
         let _ = std::fs::remove_dir_all(folder);
@@ -3477,7 +3754,7 @@ pub(crate) mod tests {
         // A file of at most 4000 bytes: about four of the stand-in's groups, so both cameras are split into parts.
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { bytes: 4000, answer: Duration::from_millis(300), ..Limits::default() });
         let cameras = vec![(CAMERA.to_string(), "Front door".to_string()), (CAMERA.to_string(), "Back door".to_string())];
-        let job = exports.start("ann", own(&b.live.recorders), Order { cameras, from: 10_000, to: 39_000, format: Format::Mkv, reason: None, sound: Default::default() }).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), Order { cameras, from: 10_000, to: 39_000, format: Format::Mkv, reason: None, sound: Default::default(), lapse: None }).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!(status.state, "done", "{status:?}");
         assert!(status.files.len() >= 5);
@@ -3537,7 +3814,7 @@ pub(crate) mod tests {
         b.fake.set(|s| s.recorded = vec![10_000, 11_000, 12_000, 13_000, 14_000, 15_000, 60_000, 61_000]);
         let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { answer: Duration::from_millis(500), ..Limits::default() });
-        let job = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None, sound: Default::default() }).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None, sound: Default::default(), lapse: None }).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!((status.state, status.text.as_str(), status.codec.as_str(), status.pictures), ("done", "", "JPEG", 8));
         // The size of the camera's pictures is read first (one group of its video), then a JPEG connection of that size, one `goto` a picture;
@@ -3557,10 +3834,126 @@ pub(crate) mod tests {
 
         // So many still images in an export, and no more.
         let few = Exports::with(b.live.clone(), folder.join("few"), Limits { stills: 3, ..Limits::default() });
-        let job = few.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None, sound: Default::default() }).map_err(|r| r.sentence).unwrap();
+        let job = few.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None, sound: Default::default(), lapse: None }).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!((status.state, status.text.as_str(), status.files.len()), ("done", "The export stopped at 3 still images: an export holds at most 3 still images.", 3));
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    // ---------- time-lapse
+
+    fn lapsed(format: Format, from: i64, to: i64, every_ms: i64) -> Order {
+        let sampling = lapse::Lapse { every_ms, mode: lapse::Mode::Continuous, daily: None };
+        Order { format, lapse: Some(Timelapse { sampling, fps: 10 }), ..one(CAMERA, "Front door", from, to) }
+    }
+
+    async fn entry(b: &crate::live::tests::Bench, action: &str) -> String {
+        for _ in 0..200 {
+            if b.store.audit_page(action, 0, 10).1 > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        b.store.audit_page(action, 0, 10).0[0].detail.clone()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_time_lapse_has_one_key_frame_a_moment_at_the_times_of_the_film() {
+        let b = bench(crate::live::Limits::default()).await;
+        b.fake.set(|s| s.recorded = vec![10_000, 11_000, 12_000, 13_000, 14_000, 15_000, 60_000, 61_000]);
+        let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
+        let exports = Exports::with(b.live.clone(), folder.clone(), Limits { answer: Duration::from_millis(500), per_user: 10, ..Limits::default() });
+        for format in [Format::Mkv, Format::Mp4] {
+            // Sound asked for is not part of a time-lapse.
+            let order = Order { sound: [(CAMERA.to_string(), Err("no microphone".to_string()))].into(), ..lapsed(format, 10_000, 61_500, 2000) };
+            let job = exports.start("ann", own(&b.live.recorders), order).map_err(|r| r.sentence).unwrap();
+            let status = finished(&job).await;
+            assert_eq!((status.state, status.text.as_str(), status.pictures, status.files.len()), ("done", "", 4, 1), "{status:?}");
+            let bytes = file_of(&exports, &job, 0);
+            let read = if format == Format::Mkv { read_back(&bytes) } else { read_mp4(&bytes) };
+            assert_eq!(read.blocks.iter().map(|b| (b.0, b.1)).collect::<Vec<_>>(), [(0, true), (100, true), (200, true), (300, true)]);
+            assert_eq!((read.duration, read.date_ms), (400.0, 10_000), "{format:?}");
+            let note = job.note();
+            assert!(note.contains("time-lapse: a picture every 2 seconds, 10 pictures a second") && !note.contains("Sound") && !note.contains("no microphone"), "{note}");
+            assert_eq!(job.json()["lapse"], json!({ "every": 2, "mode": "continuous", "most": null, "daily": null, "fps": 10 }));
+        }
+        assert!(entry(&b, "Export created").await.contains("time-lapse: a picture every 2 seconds"));
+
+        // Two moments in one group of pictures: one picture, which lasts longer.
+        let job = exports.start("ann", own(&b.live.recorders), lapsed(Format::Mp4, 10_000, 11_500, 500)).map_err(|r| r.sentence).unwrap();
+        assert_eq!(finished(&job).await.state, "done");
+        let read = read_mp4(&file_of(&exports, &job, 0));
+        assert_eq!((read.blocks.iter().map(|b| b.0).collect::<Vec<_>>(), read.duration), (vec![0, 200], 300.0));
+
+        // A span of two days has marks of 7.2 s: a moment before the recording of its mark takes the picture that follows.
+        b.fake.set(|s| s.recorded = vec![10_000, 3_613_000]);
+        let job = exports.start("ann", own(&b.live.recorders), lapsed(Format::Mkv, 10_000, 172_810_000, 3_600_000)).map_err(|r| r.sentence).unwrap();
+        let status = finished(&job).await;
+        assert_eq!((status.state, status.pictures), ("done", 2), "{status:?}");
+
+        // Events: the moments of one that began inside its mark follow its first picture, so none of it is missed.
+        b.fake.set(|s| s.recorded = vec![10_000, 3_613_000, 3_615_000, 3_617_000]);
+        let mut order = lapsed(Format::Mkv, 10_000, 172_810_000, 2000);
+        order.lapse.as_mut().unwrap().sampling.mode = lapse::Mode::Events { most: 5 };
+        let job = exports.start("ann", own(&b.live.recorders), order).map_err(|r| r.sentence).unwrap();
+        let status = finished(&job).await;
+        assert_eq!((status.state, status.pictures), ("done", 4), "{status:?}");
+
+        // More moments than a time-lapse holds: nothing is exported.
+        b.fake.set(|s| s.recorded = (10..21).map(|n| n * 1000).collect());
+        let job = exports.start("ann", own(&b.live.recorders), lapsed(Format::Mp4, 10_000, 25_000, 1)).map_err(|r| r.sentence).unwrap();
+        let status = finished(&job).await;
+        assert_eq!((status.state, status.text.as_str(), status.files.len()), ("failed", lapse::TOO_MANY, 0));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_time_lapse_larger_than_a_file_is_split_into_parts() {
+        let b = bench(crate::live::Limits::default()).await;
+        b.fake.set(|s| s.recorded = vec![10_000, 11_000, 12_000, 13_000]);
+        let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
+        let exports = Exports::with(b.live.clone(), folder.clone(), Limits { answer: Duration::from_millis(500), bytes: 1800, ..Limits::default() });
+        let job = exports.start("ann", own(&b.live.recorders), lapsed(Format::Mkv, 10_000, 13_500, 1000)).map_err(|r| r.sentence).unwrap();
+        let status = finished(&job).await;
+        assert_eq!((status.state, status.pictures), ("done", 4), "{status:?}");
+        assert!(status.files.len() > 1 && status.files.iter().enumerate().all(|(n, f)| f.name == format!("Front door part {}.mkv", n + 1)), "{:?}", status.files);
+        let pictures: usize = (0..status.files.len()).map(|n| read_back(&file_of(&exports, &job, n)).blocks.len()).sum();
+        assert_eq!(pictures, 4);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_time_lapse_is_video_of_at_most_31_days_and_one_kept_without_it_is_read() {
+        let b = bench(crate::live::Limits::default()).await;
+        let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
+        let exports = Exports::with(b.live.clone(), folder.clone(), Limits::default());
+        let now = Utc::now().timestamp_millis();
+        let refused = |order: Order| exports.start("ann", own(&b.live.recorders), order).err().map(|r| r.sentence).unwrap();
+        assert_eq!(refused(lapsed(Format::Stills { every_ms: 1000 }, now - 60_000, now, 600_000)), "Still images have their own interval.");
+        assert_eq!(refused(lapsed(Format::Mp4, now - 31 * 86_400_000 - 1000, now, 600_000)), "A time-lapse holds at most 31 days. Choose a shorter span.");
+
+        let planted = exports.plant("ann", CAMERA, "Gate", b"a film");
+        let mut note = planted.sidecar();
+        assert_eq!(Job::kept(&note).unwrap().lapse, None);
+        note.as_object_mut().unwrap().remove("lapse");
+        assert!(Job::kept(&note).is_some_and(|j| j.lapse.is_none()));
+        let timelapse = lapsed(Format::Mp4, 0, 1, 600_000).lapse;
+        note["lapse"] = json!(timelapse);
+        assert_eq!(Job::kept(&note).unwrap().lapse, timelapse);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_picture_of_a_gap_or_one_taken_before_is_not_taken_again() {
+        let job = Job::new("ann", &one(CAMERA, "Gate", 100_000, 200_000));
+        // Asked for 150 s with marks of 1 s: a group that ends 3 s before is of now, one that ended earlier is of a gap.
+        assert!(new_picture(&job, 150_000, 1000, 147_000, 146_000, None));
+        assert!(!new_picture(&job, 150_000, 1000, 146_999, 146_000, None));
+        assert!(!new_picture(&job, 150_000, 1000, 150_000, 149_000, Some(149_000)));
+        // Nor one from long after the moment, from after the span, or of a group that ends before it.
+        assert!(!new_picture(&job, 150_000, 1000, 153_002, 153_001, None));
+        assert!(!new_picture(&job, 200_000, 1000, 200_500, 200_001, None));
+        assert!(!new_picture(&job, 100_000, 1000, 98_000, 97_000, None));
     }
 
     #[test]

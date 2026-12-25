@@ -15,6 +15,7 @@ mod export;
 mod h26x;
 mod imageserver;
 mod iostatus;
+mod lapse;
 mod mip;
 mod mobilestatus;
 mod live;

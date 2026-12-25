@@ -3731,6 +3731,7 @@ pub fn routes() -> Router<App> {
         .route("/api/locks", get(locks::list).post(locks::create))
         .route("/api/locks/{id}", delete(locks::remove))
         .route("/api/archive/timelines", get(viewing::timelines))
+        .route("/api/archive/lapse", get(viewing::lapse))
         .route("/api/archive/search", get(metasearch::search))
         .route("/api/archive/boxes", get(metasearch::boxes))
         .route("/api/archive/search/check", get(metasearch::check))
@@ -9141,6 +9142,19 @@ mod tests {
             assert_eq!(ask(at, "GET", &many, &sub, "").await.0, 200, "request {n}");
         }
         assert_eq!(ask(at, "GET", &many, &sub, "").await, (429, "Too many requests of this kind. Wait a moment".into()));
+
+        // The moments of a time-lapse follow the same rights; a camera left out is named.
+        let lapse = format!("/api/archive/lapse?cameras={CAM1},{CAM2}&from={}&to={}&every=600&mode=continuous", now - 3_600_000, now);
+        let (status, body) = ask(at, "GET", &lapse, &sub, "").await;
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!((status, &v["times"], &v["cut"], v["grain"].as_i64(), v["lines"].as_array().map(Vec::len)), (200, &json!([]), &json!(false), Some(1000), Some(2)), "{body}");
+        assert_eq!(v["lines"][0], json!({ "camera": CAM1, "said": NO_PLAYBACK }));
+        assert_eq!(ask(at, "GET", &lapse.replace("every=600", "every=7"), &sub, "").await.0, 400);
+        assert_eq!(ask(at, "GET", &lapse.replace(&format!("to={now}"), "to=1"), &sub, "").await.0, 400);
+        for n in 1..6 {
+            assert_eq!(ask(at, "GET", &lapse, &sub, "").await.0, 200, "request {n}");
+        }
+        assert_eq!(ask(at, "GET", &lapse, &sub, "").await.0, 429);
     }
 
     #[tokio::test]

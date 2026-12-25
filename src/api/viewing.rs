@@ -17,13 +17,12 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::{bad, conflict, cookie, done, fail, not_found, ApiError, App, Me, Who, NO_PLAYBACK, R};
+use crate::lapse::{self, MARKS_AT_MOST};
 use crate::milestone::Visible;
 use crate::models::Grid;
 use crate::report::natural;
 
 const VIEW_NAME_AT_MOST: usize = 80;
-/// A timeline is asked for in at most this many marks.
-const MARKS_AT_MOST: u32 = 4000;
 /// The most cells a layout has (`Grid::check`), and so the most cameras of a view or of one request.
 const CELLS_AT_MOST: usize = 64;
 /// How often a user asks for a timeline and for the next recording in a minute, at most. The
@@ -31,6 +30,8 @@ const CELLS_AT_MOST: usize = 64;
 /// and for a recording with a press of a button: it stays far below both.
 const TIMELINES_A_MINUTE: u32 = 120;
 const SEQUENCES_A_MINUTE: u32 = 60;
+/// One time-lapse may ask six timelines of each of its cameras.
+const LAPSES_A_MINUTE: u32 = 6;
 /// The page asks which cameras have a microphone once for the cameras it shows anew.
 const MICROPHONES_A_MINUTE: u32 = 120;
 /// Recordings are not asked for before 2000-01-01, nor for more than a day ahead of now.
@@ -1071,6 +1072,43 @@ pub async fn timelines(State(app): State<App>, Extension(me): Extension<Me>, Que
     Ok(Json(json!({ "begin": from as i64, "interval": interval, "lines": lines })))
 }
 
+/// `GET /api/archive/lapse?cameras=id,id&from=ms&to=ms&every=s&mode=continuous|events&most=n&daily=a-b`:
+/// the moments a time-lapse of these cameras shows (lapse.rs), one list for all of them, in marks
+/// of `grain` ms. A camera whose recordings the user may not look up, that is gone, or whose
+/// recording server did not answer is named in `lines` and left out.
+pub async fn lapse(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
+    let ids = cameras_asked(q.get("cameras").map_or("", String::as_str))?;
+    if ids.is_empty() {
+        return Err(bad("A time-lapse needs the cameras it is of"));
+    }
+    if ids.len() > app.archive.limits.max_cells {
+        return Err(bad(format!("A time-lapse holds at most {} cameras", app.archive.limits.max_cells)));
+    }
+    let number = |key: &str| q.get(key).map(|v| v.parse::<f64>().unwrap_or(f64::NAN));
+    let (Some(from), Some(to)) = (number("from"), number("to")) else { return Err(bad("A time-lapse needs the times it is from and to")) };
+    if !(from >= 0.0 && to > from && to < 1e14 && to - from <= lapse::SPAN_AT_MOST_MS as f64) {
+        return Err(bad("A time-lapse is of at most 31 days, and ends after it begins"));
+    }
+    let (from, to) = (from as i64, to as i64);
+    let sampling = lapse::Asked { every: number("every"), mode: q.get("mode").cloned(), most: number("most"), daily: q.get("daily").cloned(), fps: None }.sampling().map_err(bad)?;
+    super::not_too_often(&me.user, "lapse", LAPSES_A_MINUTE)?;
+    let seen = me.sees(&app, false).await;
+    let refused = |id: &str| {
+        if !may(&seen, id, |s| &s.playback) {
+            Some(NO_PLAYBACK)
+        } else {
+            (!may_look_up(&seen, id)).then_some(NO_SEQUENCES)
+        }
+    };
+    let allowed: Vec<String> = ids.iter().filter(|id| refused(id).is_none()).cloned().collect();
+    let read = lapse::read(&app.live, &super::presets::token_of(&me), allowed.clone(), from, to).await;
+    let mut lines: Vec<Value> = ids.iter().filter_map(|id| refused(id).map(|said| json!({ "camera": id, "said": said }))).collect();
+    lines.extend(allowed.iter().zip(&read).filter_map(|(id, r)| r.as_ref().err().map(|said| json!({ "camera": id, "said": crate::log::without_os_error(said) }))));
+    let segments = lapse::segments(read.iter().filter_map(|r| r.as_ref().ok()).flatten());
+    let (times, cut) = lapse::times(&segments, from, to, &sampling, &chrono::Local);
+    Ok(Json(json!({ "times": times, "cut": cut, "grain": lapse::grain_ms(from, to), "lines": lines })))
+}
+
 /// Where the sequence before or after a time begins, of sequences given as (begin, end) by begin.
 /// Back from inside a sequence goes to its begin first, unless the time is (nearly) there.
 pub(crate) fn neighbour(sequences: &[(i64, i64)], time: i64, forward: bool) -> Option<i64> {
@@ -1148,6 +1186,9 @@ pub struct ExportAsked {
     /// For video: with the sound of the microphones related to the cameras.
     #[serde(default)]
     sound: bool,
+    /// For video: a time-lapse of the recordings instead of all of them.
+    #[serde(default)]
+    lapse: Option<lapse::Asked>,
 }
 
 pub(crate) const NO_EXPORT: &str = "Milestone does not allow you to export the recordings of this camera";
@@ -1158,7 +1199,7 @@ pub async fn exports(State(app): State<App>, Extension(me): Extension<Me>) -> R 
     Ok(Json(json!({ "exports": app.exports.list(&me.user), "limits": { "minutes": l.span_ms / 60_000, "bytes": l.bytes, "cameras": l.cameras, "stills": l.stills, "every": crate::export::EVERY_S, "running": l.running, "runningPerUser": l.running_per_user, "totalBytes": l.total_bytes, "keptHours": l.keep.as_secs() / 3600, "keptMinutesAfterDownload": l.after_download.as_secs() / 60 } })))
 }
 
-/// `POST /api/exports` `{cameras, from, to, format, every, sound}`: writes the recordings of the cameras
+/// `POST /api/exports` `{cameras, from, to, format, every, sound, lapse}`: writes the recordings of the cameras
 /// in this span to files, for who may export every one of these cameras in Milestone. Answers at
 /// once; the list tells how far it is.
 pub async fn start_export(State(app): State<App>, Extension(me): Extension<Me>, Json(ask): Json<ExportAsked>) -> R {
@@ -1181,6 +1222,10 @@ pub async fn start_export(State(app): State<App>, Extension(me): Extension<Me>, 
         return Err(bad("Choose at least one camera"));
     }
     let format = crate::export::Format::parse(ask.format.as_deref().unwrap_or("mp4"), ask.every).map_err(bad)?;
+    if ask.lapse.is_some() && matches!(format, crate::export::Format::Stills { .. }) {
+        return Err(bad(crate::export::STILLS_NO_LAPSE));
+    }
+    let lapse = ask.lapse.as_ref().map(lapse::Asked::timelapse).transpose().map_err(bad)?;
     if !(ask.from.is_finite() && ask.to.is_finite() && ask.from > 0.0 && ask.to < 1e14) {
         return Err(bad("These are not the times of a span"));
     }
@@ -1197,8 +1242,8 @@ pub async fn start_export(State(app): State<App>, Extension(me): Extension<Me>, 
         there(&app, &seen, &id).await?;
         cameras.push((id, name));
     }
-    let sound = if ask.sound && !matches!(format, crate::export::Format::Stills { .. }) { microphones_to_export(&app, &me, &cameras).await } else { Default::default() };
-    let order = crate::export::Order { cameras, from: ask.from as i64, to: ask.to as i64, format, reason, sound };
+    let sound = if ask.sound && lapse.is_none() && !matches!(format, crate::export::Format::Stills { .. }) { microphones_to_export(&app, &me, &cameras).await } else { Default::default() };
+    let order = crate::export::Order { cameras, from: ask.from as i64, to: ask.to as i64, format, reason, sound, lapse };
     let job = app.exports.start(&me.user, super::presets::token_of(&me), order).map_err(|r| if r.conflict { conflict(r.sentence) } else { bad(r.sentence) })?;
     Ok(Json(json!({ "ok": true, "export": job.json() })))
 }

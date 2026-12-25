@@ -108,6 +108,7 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("GET", "/api/wall", "a socket"),
     ("GET", "/api/ptz/{camera}", "a socket"),
     ("GET", "/api/archive/search", "a socket; finds carry plates, age and gender"),
+    ("GET", "/api/archive/lapse", "up to 10,000 moments for the preview of a time-lapse; timelines_read says where the recordings are"),
     ("GET", "/api/archive/boxes", "finds of metadata: personal data"),
     ("GET", "/api/archive/search/picture", "a picture"),
     ("POST", "/api/bookmarks", "a change: stage 3"),

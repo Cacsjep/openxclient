@@ -1105,6 +1105,25 @@ every write answers at once, no task record):
   `export.txt` names it with the reason; when none could be read the export fails. A camera that fails
   after it wrote something leaves nothing: its files go, it is named as not exported (`Status.missed`;
   Activity, 4.4), and its codec is taken out of the status again (`Status::before` / `back_to`).
+- **Time-lapse** (`lapse.rs`; `lapse` in the body of `POST /api/exports`: `every`, `mode`, `most`, `daily`, `fps` 5, 10
+  (default) or 25). *Moments*: the recorded marks of the timelines of all cameras, joined, in marks of `grain` ms
+  (a second at least, at most 6 calls of 4000 marks a camera; four cameras at a time). `continuous` takes one every
+  10, 60, 600 or 3600 s from the begin of each recorded stretch; `events` takes every stretch as an event, one every
+  2, 5, 10 or 30 s from its begin, 5, 10 (default) or 20 at most. `daily` "<start>-<end>" (minutes of the day on the
+  service's clock, over midnight when the end is not after the start) clips the stretches. At most 10,000 moments;
+  the page's preview is `GET /api/archive/lapse?cameras&from&to&every&mode&most&daily` → `{times, cut, grain, lines}`
+  (31 days, the cells of the archive, 6 a minute, rights as `timelines`, no reason asked: it shows no picture).
+  *The export* (mp4 or mkv, no sound, 31 days): the moments once for all cameras, then per camera one `goto` a moment;
+  the first key frame of the group answered goes into the file, not coded again, at `i × 1000 / fps` ms from the
+  first. No new picture (the group taken before, or one that ends more than `grain` + 2 s before the moment: a gap)
+  makes the picture before last longer; moments before the first picture show that one, so the files stay equally long.
+  A mark begins up to `grain` before its recording: where the answered group ends more than 2 s before the moment
+  and `Next` lies within `grain` after it, `goto Next`, and in `events` mode the following moments of that event move
+  by as much (the preview does not). A sampling of more than 10,000 fails the export. Parts, masks, locked time (seen
+  only at the moments asked) and the other limits as for any export; `export.txt`, the list (`lapse`) and Activity
+  say what it takes. A camera whose timeline cannot be read is named as not exported. [U] not run against a real
+  recording server: what `goto` answers before a camera's first recording, and whether marks and groups line up as
+  taken here.
 - **The download.** Every export, one video file too, is **one ZIP, stored, not compressed**, put
   together while it is sent (`package`: the headers of `support::stored_layout` between the files on
   disk, ZIP64 past 4 GiB), with `export.txt` first: cameras, span, format, who and when, the reason
@@ -1138,7 +1157,7 @@ every write answers at once, no task record):
   cameras."): Config REST is asked first, and a camera whose mask it cannot say is refused too; the connection of an export
   declares no `privacymask` (6.12), so the recording server never sends it an unmasked picture. [D] Milestone's own export
   with lifted masks leaves the liftable areas out; not built.
-- **Limits**: 24 hours and 16 cameras per export, 2 GiB per file (then the next part), 10,000 still
+- **Limits**: 24 hours (a time-lapse 31 days) and 16 cameras per export, 2 GiB per file (then the next part), 10,000 still
   images, 2 writing at once and one per user, 10 kept per user, kept 24 hours at most; all exports
   together at most `exportsMaxTotalGb` (20); nothing starts, and a running job fails, while the disk
   has less than 2 GiB free (checked at the start and once a second). Needs the **Export** permission of
