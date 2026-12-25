@@ -172,7 +172,9 @@ Rules and alarm definitions in detail:
   and a failover group, in the first card of a mobile server and in the card Management server of the Licences page, under a line
   where rows of settings stand above; a value that leads to a page is a link with an arrow. **An id is not shown: "Copy Id" in
   the head of the card General copies it** (`copyId`; a page without a clipboard shows it among the facts, `shownId`). The group a
-  failover server is in is a link among the facts of its card General. The Info
+  failover server is in is a link among the facts of its card General. **A failover server is one page without tabs** (owner's choice
+  of a draft, 2026-12-25): the cards General, Failover and Network; Network has "Enable public access" as its first line (a row marked
+  `set-line` does not go into the head of its card), the public address and port under it while it is on, then "Multicast source IP address". The Info
   tab of a hardware has the cards General and Network: the web page of the device opens from the button at the end of the address,
   the password is changed beside the user name, and the driver is its name alone. **The Record tab is one card "Recording" of sentences** (owner's choice of drafts, 2026-12-24; `recordCard`
   in `device.js`, the same on the page of a camera, of another device and of several cameras): its switch in the head, then

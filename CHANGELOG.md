@@ -18,6 +18,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Changed
 
 - **Info of devices and servers**: The Info tab of a hardware, a camera, the other devices and the servers shows what is only read in two columns, and the Id is copied with a button instead of shown.
+- **Failover server on one page**: The settings of a failover server are three cards on one page instead of three tabs.
 
 ### Fixed
 

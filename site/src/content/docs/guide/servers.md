@@ -143,7 +143,8 @@ group**. Press a server or the name of a group to open it.
 - **Move to another group…** on a failover server: it becomes the last server of that group.
 - **Delete group…** works for an empty group: move its servers to another group first. Recording servers that
   have it as their failover group are left without it.
-- A failover server has the tabs **Info**, **Network** and **Multicast**.
+- A failover server is one page of three cards: **General**, **Failover** and **Network** (public access, and the
+  source address of multicast).
 - How a failover server is: **Answers** when its failover service answers (port 8990, where the management server
   asks it too), **Does not answer**, or **Stands in for** a recording server, in blue: it is doing its job.
   The recording server it stands in for has a warning, **Failover … stands in**, here, in the tree and on the Overview, and its

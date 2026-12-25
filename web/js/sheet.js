@@ -78,13 +78,13 @@ export function card(title, body, { icon: name = CARD_ICONS[title] || 'tune', si
 }
 /** Cards beside each other, as many as there is room for. */
 export const cards = (...list) => h('div', { class: 'set-cards' }, list);
-/** A card of rows, or nothing without rows. The switch the rest goes by is in its head, and so is what is marked `set-side`. */
+/** A card of rows, or nothing without rows. The switch the rest goes by is in its head (not one marked `set-line`: that card is about more), and so is what is marked `set-side`. */
 export const section = (title, ...rows) => rowCard(title, rows);
 function rowCard(title, rows, name) {
   const list = rows.flat(9).filter(Boolean);
   if (!list.length) return null;
   const all = list.filter((r) => r.dataset.k);
-  const lead = all.find((r) => (HEADS.has(r.dataset.k) || r.querySelector('.cam-key').textContent === title) && r.querySelector('ak-switch'));
+  const lead = all.find((r) => !r.classList.contains('set-line') && (HEADS.has(r.dataset.k) || r.querySelector('.cam-key').textContent === title) && r.querySelector('ak-switch'));
   const side = list.filter((r) => r.classList.contains('set-side'));
   if (side.length === list.length) return null;
   const el = card(title, list.filter((r) => r !== lead && !side.includes(r)), { icon: name, side: [lead?.querySelector('.cam-ctl'), side] });

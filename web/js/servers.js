@@ -620,9 +620,9 @@ export function failoverGroupPage(main, { chrome, param }) {
 
 // ---------- one failover server
 
-const FO_TABS = [['info', 'Info'], ['network', 'Network'], ['multicast', 'Multicast']];
+const FO_TABS = [['info', 'Info']]; // one page (owner's choice of a draft, 2026-12-25)
 const FO_FIELDS = [['Info', 'General', 'name', 'Name', { maxLength: NAME_AT_MOST }], ['Info', 'General', 'description', 'Description', { maxLength: 400 }], ['Info', 'General', 'enabled', 'Enabled'],
-  ['Info', 'Failover', 'udpPort', 'Port for talking to the other failover servers (UDP)', PORT], ['Info', 'Failover', 'databasePath', 'Database path', { maxLength: 240, tip: 'A folder on the failover server, like E:\\MediaDatabase' }], ...PUBLIC, SOURCE];
+  ['Info', 'Failover', 'udpPort', 'Port for talking to the other failover servers (UDP)', PORT], ['Info', 'Failover', 'databasePath', 'Database path', { maxLength: 240, tip: 'A folder on the failover server, like E:\\MediaDatabase' }], ...PUBLIC, [...SOURCE.slice(0, 3), 'Multicast source IP address', SOURCE[4]]];
 
 export function failoverServerPage(main, { chrome, param }) {
   const id = param;
@@ -642,12 +642,13 @@ export function failoverServerPage(main, { chrome, param }) {
     const s = cfg.server || {};
     const all = entries(cfg);
     const group = cfg.groups.find((g) => sameId(g.id, cfg.group));
-    if (tab === 'info') return cards(section('General', rowsOf(all, 'Info', 'General', x), copyId(s.id || id),
+    // The card Network is not about public access alone: its switch is the first line, not in the head.
+    const open = rowsOf(all, 'Network', 'Public address', x);
+    open.find((r) => r.dataset.k === 'publicAccessEnabled')?.classList.add('set-line');
+    return cards(section('General', rowsOf(all, 'Info', 'General', x), copyId(s.id || id),
       facts(pair('Host name', s.hostName), pair('Address', s.webServerUri), pair('Failover group', group ? `${group.name} · place ${(s.position ?? 0) + 1}` : 'Not in a group', { to: group ? `fo:group:${group.id}` : '' }),
         pair('Changed', day(s.lastModified)), shownId(s.id || id))),
-      section('Failover', rowsOf(all, 'Info', 'Failover', x)));
-    if (tab === 'network') return cards(section('Public address', rowsOf(all, 'Network', 'Public address', x)));
-    return cards(section('Multicast', rowsOf(all, 'Multicast', 'Multicast', x)));
+      section('Failover', rowsOf(all, 'Info', 'Failover', x)), section('Network', open, rowsOf(all, 'Multicast', 'Multicast', x)));
   }
   const side = pane({ tabs: FO_TABS, store: 'oxc.failover.tab', base: `failover/servers/${encodeURIComponent(id)}`, own: 'server', parts: new Set(), locked: !can('management'),
     read: async () => { const cfg = await get(`failover/servers/${encodeURIComponent(id)}`); show(cfg); return cfg; }, draw, entries, changed: rereadServers,
