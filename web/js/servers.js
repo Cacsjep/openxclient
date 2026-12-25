@@ -9,7 +9,7 @@ import { go } from './nav.js';
 import { S, can, onReset, sameId } from './state.js';
 import { poll, settle, keeps, lastStatus, camerasIn } from './status.js';
 import { stateOfDevices, recorderActions } from './devadmin.js';
-import { chosen, rowsOf, section, cards, fact, jump, day, DURING } from './sheet.js';
+import { chosen, rowsOf, section, cards, fact, pair, facts, copyId, shownId, yes, day, DURING } from './sheet.js';
 import { pane, split, NAME_AT_MOST } from './device.js';
 
 // ---------- what the tree shows under "Failover servers" and "Mobile servers": read every half minute
@@ -410,8 +410,8 @@ export function recorderFrame(left, id, o = {}) {
   function draw(tab, cfg, x) {
     const r = cfg.recorder || {};
     const entries = recorderEntries(cfg);
-    if (tab === 'info') return cards(section('General', rowsOf(entries, 'Info', 'General', x), fact('Host name', r.hostName), fact('Address', r.webServerUri), fact('Version', r.version), fact('Time zone', r.timeZoneName), fact('Changed', day(r.lastModified))),
-      section('Milestone', fact('Enabled', r.enabled === undefined ? '' : r.enabled ? 'Yes' : 'No'), fact('Id', r.id || id, 'mono')));
+    if (tab === 'info') return cards(section('General', rowsOf(entries, 'Info', 'General', x), copyId(r.id || id),
+      facts(pair('Host name', r.hostName), pair('Address', r.webServerUri), pair('Version', r.version), pair('Time zone', r.timeZoneName), pair('Enabled', yes(r.enabled)), pair('Changed', day(r.lastModified)), shownId(r.id || id))));
     if (tab === 'storage') { watch(cfg); return storageTab(cfg, x, id); }
     if (tab === 'failover') return failoverTab(cfg, x);
     if (tab === 'multicast') return cfg[M]?.[0] ? cards(['Multicast', 'Address range', 'Port range', 'Datagrams'].map((g) => section(g, rowsOf(entries, 'Multicast', g, x)))) : h('ak-empty', { heading: 'Not available', text: 'Milestone did not give the multicast settings to your login.' });
@@ -610,7 +610,7 @@ export function failoverGroupPage(main, { chrome, param }) {
   };
   const side = pane({ tabs: [['info', 'Info']], store: 'oxc.fogroup.tab', base: `failover/groups/${encodeURIComponent(id)}`, own: 'group', parts: new Set(), locked: !can('management'),
     read: async () => { const cfg = await get(`failover/groups/${encodeURIComponent(id)}`); show(cfg); return cfg; }, entries, changed: rereadServers,
-    draw: (tab, cfg, x) => cards(section('General', rowsOf(entries(cfg), 'Info', 'General', x), fact('Changed', day(cfg.group?.lastModified))), section('Milestone', fact('Id', cfg.group?.id || id, 'mono'))) });
+    draw: (tab, cfg, x) => cards(section('General', rowsOf(entries(cfg), 'Info', 'General', x), copyId(cfg.group?.id || id), facts(pair('Changed', day(cfg.group?.lastModified)), shownId(cfg.group?.id || id)))) });
   side.el.classList.add('one');
   chrome({ title: 'Failover group', icon: 'folder' });
   fill(main, h('div', { class: 'srv-page' }, side.el, servers));
@@ -642,9 +642,10 @@ export function failoverServerPage(main, { chrome, param }) {
     const s = cfg.server || {};
     const all = entries(cfg);
     const group = cfg.groups.find((g) => sameId(g.id, cfg.group));
-    if (tab === 'info') return cards(section('General', rowsOf(all, 'Info', 'General', x), fact('Host name', s.hostName), fact('Address', s.webServerUri), fact('Changed', day(s.lastModified))),
-      section('Failover', group ? jump('Failover group', `${group.name} · place ${(s.position ?? 0) + 1}`, `fo:group:${group.id}`) : fact('Failover group', 'Not in a group'), rowsOf(all, 'Info', 'Failover', x)),
-      section('Milestone', fact('Id', s.id || id, 'mono')));
+    if (tab === 'info') return cards(section('General', rowsOf(all, 'Info', 'General', x), copyId(s.id || id),
+      facts(pair('Host name', s.hostName), pair('Address', s.webServerUri), pair('Failover group', group ? `${group.name} · place ${(s.position ?? 0) + 1}` : 'Not in a group', { to: group ? `fo:group:${group.id}` : '' }),
+        pair('Changed', day(s.lastModified)), shownId(s.id || id))),
+      section('Failover', rowsOf(all, 'Info', 'Failover', x)));
     if (tab === 'network') return cards(section('Public address', rowsOf(all, 'Network', 'Public address', x)));
     return cards(section('Multicast', rowsOf(all, 'Multicast', 'Multicast', x)));
   }
@@ -725,7 +726,7 @@ export function mobilePage(main, { chrome, param }) {
     const all = entries(cfg);
     const groups = [...new Set(all.filter((e) => e.tab === title).map((e) => e.group))];
     return [cfg.canWrite ? null : hint('Milestone\'s API does not allow changing these settings.'),
-      cards(tab === 'general' ? section('Mobile server', fact('Name', cfg.name), fact('Version', cfg.version), fact('Address', cfg.address), fact('Changed', day(cfg.lastModified))) : null,
+      cards(tab === 'general' ? section('Mobile server', facts(pair('Name', cfg.name), pair('Version', cfg.version), pair('Address', cfg.address), pair('Changed', day(cfg.lastModified)))) : null,
       groups.map((g) => section(g, rowsOf(all, title, g, x)))),
       groups.length ? null : h('ak-empty', { heading: 'Nothing here', text: 'This mobile server has no such settings.' })];
   }

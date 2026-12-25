@@ -6,7 +6,7 @@ import { h, fill, icon, ic, when, toast } from './util.js';
 import { get, post } from './api.js';
 import { sortable, formDialog, confirmDialog, menuAt, field } from './ui.js';
 import { S } from './state.js';
-import { chosen, rowsOf, section, card, fact } from './sheet.js';
+import { chosen, rowsOf, section, card, fact, pair, facts } from './sheet.js';
 import { pane, NAME_AT_MOST } from './device.js';
 
 const EVERY = 60000;
@@ -121,7 +121,7 @@ export function licensePage(main, { chrome }) {
     draw();
     const site = cfg.site;
     return [head, h('div', { class: 'set-cards lic-top' }, licenceCard,
-      site ? section('Management server', rowsOf(entries(cfg), 'Site', 'General', x), fact('Version', site.version), fact('Computer', site.computer), fact('Time zone', site.timeZone)) : null), box];
+      site ? section('Management server', rowsOf(entries(cfg), 'Site', 'General', x), facts(pair('Version', site.version), pair('Computer', site.computer), pair('Time zone', site.timeZone))) : null), box];
   };
   const side = pane({ tabs: [['all', 'Licence and system']], store: 'oxc.system.tab', base: 'site', own: 'site', parts: new Set(), locked: false,
     read: async () => { const [cfg] = await Promise.all([get('site').catch(() => ({ site: null })), readLicences()]); return cfg; },

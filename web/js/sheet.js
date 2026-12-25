@@ -1,7 +1,7 @@
 // What Milestone's "?definitions" become on a page: a label, a control for one value, the entries of a
 // part, and the two looks they are shown in: cards side by side, and a table to read whose value
 // becomes a field when it is pressed. Used by the pages of devices and servers.
-import { h, fill, truth, boolAs, numAs, labelled, when, icon, arrow, byName, toast } from './util.js';
+import { h, fill, truth, boolAs, numAs, labelled, when, icon, byName, toast } from './util.js';
 import { go } from './nav.js';
 
 export const HIDDEN = new Set(['id', 'relations', 'displayName', 'lastModified', 'createdDate', 'streamReferenceId', 'edgeTrackId']);
@@ -30,17 +30,16 @@ export const plain = (v) => (v === null || v === undefined || v === '' || typeof
 export const fact = (text, value, cls = '') => (value === null || value === undefined || value === '' ? null : h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, text), h('span', { class: `grow cam-value ${cls}` }, value)));
 /** What is only read, in two columns (`facts`): the name small above the value. `to`: the key of the page a press on the value opens. */
 export const pair = (text, value, { to = '', cls = '' } = {}) => (value === null || value === undefined || value === '' ? null
-  : h('div', {}, h('dt', {}, text), h('dd', { class: cls }, to ? h('button', { class: 'link', type: 'button', onclick: () => go(to) }, value, icon('chevron')) : value)));
+  : h('div', {}, h('dt', {}, text), h('dd', { class: cls }, to ? h('button', { class: 'link', type: 'button', onclick: () => go(to) }, value) : value)));
 export const facts = (...pairs) => { const list = pairs.flat(9).filter(Boolean); return list.length ? h('dl', { class: 'set-facts' }, list) : null; };
 /** An id is not shown: this button copies it. Among the rows of `section` it stands at the end of the card's head. A page without a clipboard (not served over HTTPS) has `shownId` for it. */
 export const copyId = (id) => (id && navigator.clipboard ? h('button', { class: 'pill tiny set-side', type: 'button', onclick: () => navigator.clipboard.writeText(id).then(() => toast('Copied', { kind: 'ok' }), (e) => toast(e.message, { kind: 'bad' })) }, 'Copy Id') : null);
 export const shownId = (id) => (navigator.clipboard ? null : pair('Id', id, { cls: 'mono' }));
-export const jump = (text, value, key) => h('button', { class: 'row', type: 'button', onclick: () => go(key) }, h('span', { class: 'sec cam-key' }, text), h('span', { class: 'grow cam-value' }, value), arrow());
 
 // ---------- cards: what belongs together, with an icon and a name; the switch it is about stands in its head
 
 // The icon of a card by its title (of Milestone or ours); a title that is not here has the plain one.
-const CARD_ICONS = { General: 'tune', Hardware: 'chip', Identity: 'tag', Milestone: 'tag', Recording: 'play', Storage: 'database', Network: 'repeat', 'Belongs to': 'server',
+const CARD_ICONS = { General: 'tune', Hardware: 'chip', Recording: 'play', Storage: 'database', Network: 'repeat',
   'Motion detection': 'pulse', Sensitivity: 'tune', Detection: 'search', 'Exclude regions': 'square', 'Privacy masking': 'lock', 'Client settings': 'camera', 'Related cameras': 'cctv',
   'Public address': 'shapes', Multicast: 'repeat', 'Address range': 'repeat', 'Port range': 'repeat', Datagrams: 'repeat', 'Failover groups': 'serverswap', 'Hot standby': 'serverswap', Port: 'repeat', Failover: 'serverswap',
   'Mobile server': 'server', Features: 'dashboard', 'Internet access': 'shapes', 'Video streaming': 'play', Logging: 'comment', Investigations: 'search', 'Export formats': 'output', 'Video Push': 'cctv', Notifications: 'bell',

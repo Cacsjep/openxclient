@@ -17,7 +17,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Changed
 
-- **Info of devices**: The Info tab of a hardware, a camera and the other devices shows what is only read in two columns, and the Id is copied with a button instead of shown.
+- **Info of devices and servers**: The Info tab of a hardware, a camera, the other devices and the servers shows what is only read in two columns, and the Id is copied with a button instead of shown.
 
 ### Fixed
 
