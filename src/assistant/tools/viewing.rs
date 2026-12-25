@@ -119,6 +119,7 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("POST", "/api/exports", "an action: stage 3"),
     ("DELETE", "/api/exports/{id}", "a change: stage 3"),
     ("GET", "/api/exports/{id}/file", "a file"),
+    ("GET", "/api/exports/{id}/video", "a file"),
     ("POST", "/api/presets/{camera}", "a change: stage 3"),
     ("POST", "/api/presets/{camera}/go", "an action: stage 3"),
     ("POST", "/api/presets/{camera}/import", "dangerous: the product's own dialog"),

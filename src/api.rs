@@ -3739,6 +3739,7 @@ pub fn routes() -> Router<App> {
         .route("/api/exports", get(viewing::exports).post(viewing::start_export))
         .route("/api/exports/{id}", delete(viewing::remove_export))
         .route("/api/exports/{id}/file", get(viewing::export_file))
+        .route("/api/exports/{id}/video", get(viewing::export_video))
         .route("/api/alarmdefs", get(alarmdefs::list).post(alarmdefs::create))
         .route("/api/alarmdefs/template", get(alarmdefs::template))
         .route("/api/alarmdefs/choices", get(alarmdefs::choices_route))
@@ -4293,7 +4294,7 @@ mod tests {
             let signs_in = ["/api/login", "/api/logout", "/api/setup", "/api/privacy/approve"].contains(&path) || path.starts_with("/api/signin/");
             let guarded = path.starts_with("/api/settings/connection") || path.starts_with("/api/settings/certificate") || path.starts_with("/api/settings/assistant") || path.starts_with("/api/assistant/");
             let licence = path.starts_with("/api/licenses") && method != "GET";
-            let file = path.ends_with("/csv") || path.ends_with("/pdf") || path.ends_with("/file") || path.ends_with("/picture") || path.ends_with("/export")
+            let file = path.ends_with("/csv") || path.ends_with("/pdf") || path.ends_with("/file") || path.ends_with("/video") || path.ends_with("/picture") || path.ends_with("/export")
                 || ["/api/reports/{id}/{kind}", "/api/settings/report/{id}"].contains(&path) || path.starts_with("/api/viewing/maptiles/") || path.starts_with("/api/viewing/mapassets/");
             let socket = ["/api/live/{camera}", "/api/archive", "/api/sound/{camera}", "/api/ptz/{camera}", "/api/archive/search", "/api/wall"].contains(&path);
             assert!(!(signs_in || guarded || licence || file || socket), "{}: {method} {path} is never a tool", tool.name);
@@ -9056,6 +9057,39 @@ mod tests {
             }
         }
         assert_eq!(words, [json!({ "type": "done", "camera": 0, "time": 1000, "none": true, "said": "No metadata device", "found": 0, "unnamed": 0 }), json!({ "type": "session", "state": "end", "text": "" })]);
+    }
+
+    #[tokio::test]
+    async fn an_export_is_played_whole_or_one_range_of_it_and_that_is_no_download() {
+        let fake = fake_milestone();
+        let (app, at) = served("export-video", Some(&fake.base), true).await;
+        let (boss, sub) = (log_in(at, "boss", "pw", false).await.2, log_in(at, "sub", "pw", false).await.2);
+        let bytes: Vec<u8> = (0..700_000u32).map(|i| (i % 249) as u8).collect();
+        let job = app.exports.plant("boss", CAM1, "Gate", &bytes);
+        let video = format!("/api/exports/{}/video", job.id);
+        let (status, head, body) = ask_whole(at, "GET", &video, &[("Cookie", &boss)], "").await;
+        assert!(status == 200 && body == bytes, "{head}");
+        assert_eq!((header(&head, "content-type"), header(&head, "content-disposition"), header(&head, "accept-ranges"), header(&head, "content-length")), (Some("video/x-matroska"), Some("inline"), Some("bytes"), Some("700000")));
+        for (asked, first, last) in [("bytes=300000-600000", 300_000, 600_000), ("bytes=-10", 699_990, 699_999), ("bytes=699000-", 699_000, 699_999)] {
+            let (status, head, body) = ask_whole(at, "GET", &video, &[("Cookie", &boss), ("Range", asked)], "").await;
+            assert!(status == 206 && body == bytes[first..=last], "{asked}: {head}");
+            assert_eq!(header(&head, "content-range"), Some(format!("bytes {first}-{last}/700000").as_str()));
+        }
+        let (status, head, _) = ask_whole(at, "GET", &video, &[("Cookie", &boss), ("Range", "bytes=700000-")], "").await;
+        assert_eq!((status, header(&head, "content-range")), (416, Some("bytes */700000")));
+        // Somebody else, an export that is not finished, and one whose camera may not be exported: as for the download.
+        assert_eq!(ask(at, "GET", &video, &[], "").await.0, 401);
+        assert_eq!(ask(at, "GET", &video, &[("Cookie", &sub)], "").await, (404, "This export no longer exists".into()));
+        let running = app.exports.plant("boss", CAM1, "Gate", b"half");
+        running.status.lock().unwrap().state = "running";
+        assert_eq!(ask(at, "GET", &format!("/api/exports/{}/video", running.id), &[("Cookie", &boss)], "").await, (404, "This export no longer exists".into()));
+        let own = app.exports.plant("sub", CAM2, "Yard", b"no export permission here");
+        let said = ask(at, "GET", &format!("/api/exports/{}/video", own.id), &[("Cookie", &sub)], "").await;
+        assert_eq!(said, ask(at, "GET", &format!("/api/exports/{}/file", own.id), &[("Cookie", &sub)], "").await);
+        assert_eq!(said.0, 403);
+        // Played, it is not downloaded: nothing is written down and it waits for its download as before.
+        assert!(app.store.audit_page("Export downloaded", 0, 10).0.is_empty());
+        assert!(app.exports.list("boss").iter().all(|e| e["downloaded"].is_null()));
     }
 
     #[tokio::test]

@@ -573,8 +573,6 @@ impl Cell {
         // At the end of the recordings: look again for what was recorded since.
         let mut stale = false;
         let mut shown_at = Instant::now();
-        // The change of the clock the browser was last told nothing follows of.
-        let mut kept = 0u64;
         loop {
             let clock = *self.clock.borrow_and_update();
             let time = clock.now(Instant::now());
@@ -680,16 +678,7 @@ impl Cell {
                 return Ended::Problem("empty", "This camera has no recordings that can be shown.".into(), recheck);
             }
             match plan(g, sent, time, clock.keys_only(), pace.gap_ms) {
-                // A key-frame seek inside the group that is shown brings no picture: the browser is told once,
-                // so that who waits for the picture of each seek (a time-lapse) does not wait for this one.
-                Plan::Nothing => {
-                    if !clock.playing && !clock.exact && kept != clock.epoch {
-                        kept = clock.epoch;
-                        if self.out.send(Out::Text(json!({ "type": "kept", "cell": self.index, "epoch": clock.epoch }).to_string())).await.is_err() {
-                            return Ended::Closed;
-                        }
-                    }
-                }
+                Plan::Nothing => {}
                 Plan::Blank => {
                     if !self.say("blank", BLANK).await {
                         return Ended::Closed;
@@ -1557,27 +1546,6 @@ mod tests {
         say(&mut ws, &json!({ "type": "seek", "time": 12_000 }).to_string()).await;
         let seen = until(&mut ws, |v| v["type"] == "mask" || v["picture"].as_u64().is_some_and(|t| t >= 12_000)).await;
         assert_eq!(seen.last().unwrap()["mask"]["size"], 16, "{seen:?}");
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_key_frame_seek_inside_the_group_that_is_shown_says_once_that_no_picture_follows() {
-        let b = bench(crate::live::Limits::default()).await;
-        b.fake.set(|s| s.recorded = RECORDED.to_vec());
-        let archive = Archive::with(b.live.clone(), Limits::default(), Pace::default());
-        let at = served(archive.clone(), true).await;
-        let mut ws = browser(at, &format!("cameras={CAMERA}&time=10000")).await;
-        until(&mut ws, |v| v["picture"].is_u64()).await;
-        // Into the same group: its key frame is on the screen, so nothing but this word comes.
-        say(&mut ws, &json!({ "type": "seek", "time": 10_500, "exact": false }).to_string()).await;
-        let seen = until(&mut ws, |v| v["type"] == "kept").await;
-        let epoch = seen.iter().find(|v| v["type"] == "clock").map(|v| v["epoch"].clone());
-        assert_eq!(seen.last().unwrap(), &json!({ "type": "kept", "cell": 0, "epoch": seen.last().unwrap()["epoch"] }));
-        assert!(epoch.is_none_or(|e| e == seen.last().unwrap()["epoch"]), "{seen:?}");
-        assert!(seen.iter().all(|v| v["picture"].is_null()), "{seen:?}");
-        // Into another group: its picture, and no such word.
-        say(&mut ws, &json!({ "type": "seek", "time": 12_000, "exact": false }).to_string()).await;
-        let seen = until(&mut ws, |v| v["picture"].is_u64()).await;
-        assert!(seen.iter().all(|v| v["type"] != "kept"), "{seen:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -10,7 +10,6 @@ import { clockText, dayText } from './archive.js';
 import { whenAsked, reasonOf } from './reasons.js';
 
 const FORMATS = [['mp4', 'MP4'], ['mkv', 'Matroska'], ['jpeg', 'Still images']];
-const LAPSE_DAYS = 31; // the span of a time-lapse, which the limit of an export's span does not apply to
 const formatText = (f) => (FORMATS.find(([v]) => v === f) || [null, ''])[1];
 const everyText = (s) => (s % 60 ? (s === 1 ? 'Every second' : `Every ${s} seconds`) : s === 60 ? 'Every minute' : `Every ${s / 60} minutes`);
 const spanText = (from, to) => `${dayText(from)} ${clockText(from)} to ${dayText(from) === dayText(to) ? '' : `${dayText(to)} `}${clockText(to)}`;
@@ -23,14 +22,16 @@ export function lengthText(ms) {
 /** What a row of the list says of an export: span, format, codec or pictures, size. */
 function aboutText(j) {
   const what = j.format === 'jpeg' ? (j.pictures ? j.pictures === 1 ? 'one picture' : `${j.pictures} pictures` : null) : j.codec || null;
-  return [spanText(j.from, j.to), [[formatText(j.format), j.sound ? 'with sound' : ''].filter(Boolean).join(' '), j.lapse ? 'time-lapse' : ''].filter(Boolean).join(', ') || null, what, j.bytes ? bytes(j.bytes) : null].filter(Boolean).join(' · ');
+  return [spanText(j.from, j.to), [formatText(j.format), j.sound ? 'with sound' : ''].filter(Boolean).join(' ') || null, what, j.bytes ? bytes(j.bytes) : null].filter(Boolean).join(' · ');
 }
 
 const DOWNLOAD = svg('M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z');
 /**
  * The exports of who is signed in. `button` is the element that opens the list (hidden while
- * there is nothing in it). `ask(camera, from, to)` asks for the span and starts the export;
- * with `lapse` (the choices of lapse.js) it is that of a time-lapse: video only, without sound.
+ * there is nothing in it). `ask(camera, from, to)` asks for the span and starts the export.
+ * A time-lapse (`lapse` of an entry) belongs to its dialog (lapse.js): it is not in the list or in
+ * the button's number; the dialog follows it with `watch`, downloads it with `downloadLink` and
+ * takes it away with `discard`.
  */
 export function exportsCenter() {
   let list = [];
@@ -39,31 +40,36 @@ export function exportsCenter() {
   let timer = null;
   let dialog = null; // the open list: { rows, paint }
   const fetching = new Map(); // exports whose download was begun here: id → name, until the service says that its whole file went out
+  let watcher = null; // hears every reading of the list: the time-lapse dialog
+  const listed = () => list.filter((j) => !j.lapse);
   const count = h('span', { class: 'vw-exp-n', hidden: true });
   const button = h('button', { class: 'pill icon vw-exp', type: 'button', hidden: true, 'aria-label': 'Exports', 'data-tip': 'Exports', onclick: () => open(),
     prop: { innerHTML: DOWNLOAD } });
   button.append(count);
 
   function paintButton() {
-    const running = list.filter((j) => j.state === 'running').length;
-    button.hidden = !list.length;
+    const own = listed();
+    const running = own.filter((j) => j.state === 'running').length;
+    button.hidden = !own.length;
     button.classList.toggle('busy', running > 0);
-    count.hidden = !list.length;
-    count.textContent = String(list.length);
+    count.hidden = !own.length;
+    count.textContent = String(own.length);
     button.dataset.tip = running ? `Exports: ${running} being written` : 'Exports';
   }
 
   async function read() {
     if (dead) return;
     const before = new Map(list.map((j) => [j.id, j.state]));
+    let fresh = false;
     try {
       const got = await get('exports');
       if (dead) return; // signed out or left meanwhile: nothing is said any more
       list = got.exports;
       limits = got.limits || limits;
+      fresh = true;
     } catch { /* the next reading shows it */ }
     // What ended while nobody looked at the list is said once.
-    for (const j of list) {
+    for (const j of listed()) {
       if (before.get(j.id) !== 'running' || j.state === 'running' || dialog) continue;
       if (j.state === 'done') toast(`The export of ${j.name} is ready.`, { kind: 'ok' }); else toast(`The export of ${j.name} failed: ${dated(j.text)}`, { kind: 'bad' });
     }
@@ -72,30 +78,19 @@ export function exportsCenter() {
       const j = list.find((x) => x.id === id);
       if (j && !j.downloaded) continue;
       fetching.delete(id);
-      if (j) toast(`Downloaded the export of ${name}. It stays here for ${limits.keptMinutesAfterDownload} minutes, then it is deleted from the service.`, { kind: 'ok' });
+      if (j && !j.lapse) toast(`Downloaded the export of ${name}. It stays here for ${limits.keptMinutesAfterDownload} minutes, then it is deleted from the service.`, { kind: 'ok' });
     }
     paintButton();
     dialog?.paint();
+    if (fresh) watcher?.(list);
     clearTimeout(timer);
     // While one is written it is followed closely; the open list is read every few seconds anyway, for what was started or deleted elsewhere.
     const running = list.some((j) => j.state === 'running');
-    if (!dead && (running || dialog || fetching.size)) timer = setTimeout(read, running ? (dialog ? 700 : 2000) : fetching.size ? 1000 : 3000);
+    if (!dead && (running || dialog || watcher || fetching.size)) timer = setTimeout(read, running ? (dialog || watcher ? 700 : 2000) : fetching.size ? 1000 : 3000);
   }
 
-  function row(j) {
-    // Each of the three is asked about first, done by the button of the question, and said afterwards.
-    const act = (label, question, title, ok, said, only = null) => h('button', { class: 'pill tiny', type: 'button', onclick: async () => {
-      if (await confirmDialog(question, { title, ok, danger: true, run: async () => {
-        // "Stop" was asked of an export that was being written: one that got ready meanwhile is a file now, and stays.
-        if (only) { await read(); const now = list.find((x) => x.id === j.id); if (now && now.state !== only) throw new Error(now.state === 'done' ? 'The export got ready meanwhile: it was not stopped, and its file is kept.' : 'The export ended meanwhile.'); }
-        await del(`exports/${j.id}`);
-        fetching.delete(j.id);
-        await read();
-      } })) toast(said, { kind: 'ok' });
-    } }, label);
-    const what = `the export of ${j.name}`;
-    const stop = () => act('Stop…', 'What was written so far is deleted.', `Stop ${what}?`, 'Stop export', `Stopped ${what}`, 'running');
-    const remove = (label) => act(label, j.state === 'done' ? (j.downloaded ? 'The file is deleted from the service.' : 'The file is deleted from the service without having been downloaded.') : 'It is taken off the list.', `Delete ${what}?`, 'Delete export', `Deleted ${what}`);
+  /** The link that downloads a finished export. */
+  function downloadLink(j, cls) {
     // The browser downloads by itself; asked first, so that a refusal (the camera's Export permission was taken away, the file is gone) is a sentence and not a page of the browser.
     const download = async (e) => {
       if (e.currentTarget.dataset.ok) { delete e.currentTarget.dataset.ok; return; }
@@ -113,6 +108,23 @@ export function exportsCenter() {
       clearTimeout(timer);
       timer = setTimeout(read, 500);
     };
+    return h('a', { class: cls, href: `api/exports/${j.id}/file`, download: j.file, onclick: download }, 'Download');
+  }
+
+  function row(j) {
+    // Each of the three is asked about first, done by the button of the question, and said afterwards.
+    const act = (label, question, title, ok, said, only = null) => h('button', { class: 'pill tiny', type: 'button', onclick: async () => {
+      if (await confirmDialog(question, { title, ok, danger: true, run: async () => {
+        // "Stop" was asked of an export that was being written: one that got ready meanwhile is a file now, and stays.
+        if (only) { await read(); const now = list.find((x) => x.id === j.id); if (now && now.state !== only) throw new Error(now.state === 'done' ? 'The export got ready meanwhile: it was not stopped, and its file is kept.' : 'The export ended meanwhile.'); }
+        await del(`exports/${j.id}`);
+        fetching.delete(j.id);
+        await read();
+      } })) toast(said, { kind: 'ok' });
+    } }, label);
+    const what = `the export of ${j.name}`;
+    const stop = () => act('Stop…', 'What was written so far is deleted.', `Stop ${what}?`, 'Stop export', `Stopped ${what}`, 'running');
+    const remove = (label) => act(label, j.state === 'done' ? (j.downloaded ? 'The file is deleted from the service.' : 'The file is deleted from the service without having been downloaded.') : 'It is taken off the list.', `Delete ${what}?`, 'Delete export', `Deleted ${what}`);
     const about = aboutText(j);
     if (j.state === 'running') {
       return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about),
@@ -121,7 +133,7 @@ export function exportsCenter() {
     if (j.state === 'done') {
       return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about), j.text ? h('span', { class: 'sub warn' }, dated(j.text)) : null,
         j.downloaded ? h('span', { class: 'sub' }, `Downloaded. Deleted from the service at ${clockText(j.downloaded + limits.keptMinutesAfterDownload * 60000)}.`) : null),
-        remove('Delete…'), h('a', { class: 'pill tiny primary', href: `api/exports/${j.id}/file`, download: j.file, onclick: download }, 'Download'));
+        remove('Delete…'), downloadLink(j, 'pill tiny primary'));
     }
     return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about), h('span', { class: 'sub bad' }, dated(j.text))), remove('Delete…'));
   }
@@ -133,15 +145,16 @@ export function exportsCenter() {
     let key = '';
     const paint = () => {
       // Only what changed is built anew, so that a button that is being pressed stays under the pointer.
-      const now = list.map((j) => `${j.id}|${j.state}|${j.downloaded || ''}|${j.bytes}|${Math.round(j.progress * 100)}`).join('\n');
+      const own = listed();
+      const now = own.map((j) => `${j.id}|${j.state}|${j.downloaded || ''}|${j.bytes}|${Math.round(j.progress * 100)}`).join('\n');
       if (now === key) return;
-      const stays = list.length === rows.children.length && list.every((j, i) => rows.children[i].dataset?.id === j.id && key.includes(`${j.id}|${j.state}|${j.downloaded || ''}|`));
+      const stays = own.length === rows.children.length && own.every((j, i) => rows.children[i].dataset?.id === j.id && key.includes(`${j.id}|${j.state}|${j.downloaded || ''}|`));
       key = now;
       if (stays) {
-        list.forEach((j, i) => { const bar = rows.children[i].querySelector('ak-progress'); if (bar) { bar.value = Math.round(j.progress * 100); const sub = rows.children[i].querySelector('.sub'); if (sub) sub.textContent = aboutText(j); } });
+        own.forEach((j, i) => { const bar = rows.children[i].querySelector('ak-progress'); if (bar) { bar.value = Math.round(j.progress * 100); const sub = rows.children[i].querySelector('.sub'); if (sub) sub.textContent = aboutText(j); } });
         return;
       }
-      fill(rows, ...(list.length ? list.map(row) : [h('ak-empty', { heading: 'No exports' })]));
+      fill(rows, ...(own.length ? own.map(row) : [h('ak-empty', { heading: 'No exports' })]));
     };
     dialog = { paint, close: () => d.close() };
     d.addEventListener('close', (e) => { if (e.target !== d || d.querySelector('dialog')?.open) return; dialog = null; setTimeout(() => d.remove(), 400); });
@@ -156,12 +169,12 @@ export function exportsCenter() {
    * the further cameras that may be added (those shown with it). Answers whether one was started.
    */
   let asking = false; // a second press while the dialog is on its way (the reason is asked of the service first) opens no second one
-  async function ask(camera, from, to, others, lapse) {
+  async function ask(...args) {
     if (asking || dead) return false;
     asking = true;
-    try { return await askOnce(camera, from, to, others, lapse); } finally { asking = false; }
+    try { return await askOnce(...args); } finally { asking = false; }
   }
-  async function askOnce(camera, from, to, others = [], lapse = null) {
+  async function askOnce(camera, from, to, others = []) {
     const pool = [camera, ...others.filter((c) => c && c.id !== camera.id && c.export !== false)].filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i);
     // The parts of the dialog: each has its element and adds its share to the request (or says what is wrong).
     // A field every export needs is one more part, in the place it belongs.
@@ -176,8 +189,7 @@ export function exportsCenter() {
       },
     };
     const last = kept('oxc.export.format');
-    const formats = lapse ? FORMATS.filter(([v]) => v !== 'jpeg') : FORMATS;
-    const format = h('ak-seg', { value: formats.some(([v]) => v === last) ? last : 'mp4', label: 'Format' }, formats.map(([v, text]) => h('option', { value: v }, text)));
+    const format = h('ak-seg', { value: FORMATS.some(([v]) => v === last) ? last : 'mp4', label: 'Format' }, FORMATS.map(([v, text]) => h('option', { value: v }, text)));
     const every = h('ak-select', { value: '10', label: 'Interval' }, (limits.every || [10]).map((s) => h('option', { value: String(s) }, everyText(s))));
     const everyBox = h('div', { class: 'vw-exp-every' }, every);
     const formatPart = {
@@ -185,7 +197,7 @@ export function exportsCenter() {
       order: () => ({ format: format.value, ...(format.value === 'jpeg' ? { every: Number(every.value) } : {}) }),
     };
     // Sound goes with video only, and is offered when Milestone relates a microphone to one of the cameras.
-    const heard = lapse ? [] : Object.keys((await get(`viewing/sound?cameras=${pool.map((c) => encodeURIComponent(c.id)).join(',')}`).catch(() => null))?.microphones || {});
+    const heard = Object.keys((await get(`viewing/sound?cameras=${pool.map((c) => encodeURIComponent(c.id)).join(',')}`).catch(() => null))?.microphones || {});
     if (dead) return false;
     const sound = heard.length ? h('ak-check', { class: 'small', checked: kept('oxc.export.sound') !== 'no' || null }, 'With sound') : null;
     const soundPart = {
@@ -201,8 +213,7 @@ export function exportsCenter() {
         const [a, b] = times();
         if (!Number.isFinite(a) || !Number.isFinite(b)) throw new Error('Set both times.');
         if (b <= a) throw new Error('The end of the span must be after its begin.');
-        if (lapse && b - a > LAPSE_DAYS * 86400000) throw new Error(`A time-lapse spans at most ${LAPSE_DAYS} days.`);
-        if (!lapse && b - a > limits.minutes * 60000) throw new Error(`One export holds at most ${limits.minutes % 60 ? `${limits.minutes} minutes` : `${limits.minutes / 60} hours`}. Choose a shorter span.`);
+        if (b - a > limits.minutes * 60000) throw new Error(`One export holds at most ${limits.minutes % 60 ? `${limits.minutes} minutes` : `${limits.minutes / 60} hours`}. Choose a shorter span.`);
         return { from: a, to: b };
       },
     };
@@ -217,7 +228,7 @@ export function exportsCenter() {
     showEvery();
     const body = parts.map((p) => p.el).filter(Boolean);
     const outcome = await formDialog({ title: 'Export recordings', body, primary: { label: 'Export', run: async () => {
-      const order = Object.assign({}, ...parts.map((p) => p.order()), lapse ? { lapse } : {});
+      const order = Object.assign({}, ...parts.map((p) => p.order()));
       await post('exports', order);
       keep('oxc.export.format', order.format);
       if ('sound' in order) keep('oxc.export.sound', order.sound ? 'yes' : 'no');
@@ -228,6 +239,22 @@ export function exportsCenter() {
     return true;
   }
 
+  /** Takes a time-lapse away: stopped while it is written, else deleted (a download on its way is finished first). */
+  async function discard(id) {
+    fetching.delete(id);
+    await del(`exports/${id}`).catch(() => {}); // gone already, or the session is over: the lifetime of exports ends it
+    await read();
+  }
+  /** Every time-lapse there still is of this user: there is one place for one. */
+  async function discardLapses() {
+    for (const j of (await get('exports')).exports) if (j.lapse) await discard(j.id);
+  }
+  /** `fn(list)` hears every reading of the list until `watch(null)`; while it is there the list is read without the dialog of it too. */
+  function watch(fn) {
+    watcher = fn;
+    if (fn) read();
+  }
+
   read();
-  return { button, ask, open, destroy() { dead = true; clearTimeout(timer); fetching.clear(); try { dialog?.close(); } catch { /* closed already */ } list = []; } };
+  return { button, ask, open, watch, downloadLink, discard, discardLapses, destroy() { dead = true; watcher = null; clearTimeout(timer); fetching.clear(); try { dialog?.close(); } catch { /* closed already */ } list = []; } };
 }

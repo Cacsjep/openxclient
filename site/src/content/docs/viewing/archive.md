@@ -192,24 +192,24 @@ recording."
 
 ## Time-lapse
 
-A **time-lapse** shows a long span as one picture every so often. Press the **Time-lapse** button (right of Play) and
-switch it on in the card that opens. It works on the cameras of the view.
+A **time-lapse** is a video of a long span with one picture every so often. Show one camera in the Archive and press the
+**Time-lapse** button (right of Play); it is there when you have the *Export* permission for the camera.
 
 - **Span**: the last 24 hours, 2 days, week or 4 weeks, or your own **From** and **To**, 31 days at most.
 - **Mode**: **Continuous** takes pictures from the whole recording, one every 10 seconds, 1 minute, 10 minutes or 1 hour.
   **Event-based** takes them from events only, one every 2, 5, 10 or 30 seconds, and 5, 10 or 20 at most per event.
 - **Only between** two times of the day, for example working hours. An end before the start goes over midnight.
-- **Pictures a second**: 5, 10 or 25.
+- **Pictures a second**: 5, 10 or 25. The video is an MP4.
 
-The card says how many pictures that makes and how long they play. With more than 10,000, choose a longer interval or a
-shorter span.
+The dialog says how many pictures that makes and how long they play. With more than 10,000, choose a longer interval or a
+shorter span. When a [user group](../../guide/user-groups/#ask-for-a-reason) of yours asks for one, write the **Reason**.
 
-The span is tinted on the timeline. **Play** shows the pictures one after the other in the cells; a slow recording server
-makes it slower. A press on the timeline goes to the nearest of these pictures, and the buttons for one picture back and
-on go from one to the next. Switch the time-lapse off in its card to play as before; leaving the Archive switches it off
-too.
+Press **Prepare**. The service writes the video, which the dialog shows with a progress bar; then you can watch it there
+and **Download** it (a ZIP, see [The files](../export/#the-files)). Where your browser cannot play the camera's video
+(H.265 in some browsers), download it and use a video player. **New** goes back to the choices.
 
-**Export…** in the card writes it as a video, see [Export a time-lapse](../export/#export-a-time-lapse).
+**The time-lapse is not kept.** Closing the dialog or pressing **New** removes it from the service, also while it is
+being written, and you can have one at a time. A download that has begun is finished.
 
 ## Keyboard
 

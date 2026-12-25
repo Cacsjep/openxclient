@@ -934,9 +934,7 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
 - [C] Browser protocol of `/api/archive` (WebSocket): JSON commands and state, binary frames with a
   16-byte header: kind (u8), flags (u8; bit 0 key frame, bit 1 decode only, do not show), cell (u16),
   generation (u32, changes only when the decoder is set up anew; a seek is told by `epoch` in the JSON
-  clock, and the page drops frames of an older one), time in ms (u64). A key-frame seek (`exact:false`,
-  not playing) into the group whose key frame a cell shows brings no picture: the cell says once
-  `{"type":"kept","cell":n,"epoch":e}`, so that the time-lapse does not wait for one.
+  clock, and the page drops frames of an older one), time in ms (u64).
 - [M] A WebCodecs decoder **holds its last frames**: when nothing follows (pause, one step) the page
   calls `flush()` and feeds the group again before the next picture.
 - Limits: `archiveMaxSessions` 16, `archiveMaxPerUser` 4, `archiveMaxCells` 16 cameras per session. A
@@ -1126,6 +1124,12 @@ every write answers at once, no task record):
   say what it takes. A camera whose timeline cannot be read is named as not exported. [U] not run against a real
   recording server: what `goto` answers before a camera's first recording, and whether marks and groups line up as
   taken here.
+- **Playing a finished video**: `GET /api/exports/{id}/video` is the first video file of the caller's own finished
+  export (`video/mp4` or `video/x-matroska`, `inline`), read from the disk in pieces, whole or one range (`bytes=a-b`,
+  `a-`, `-n`; 206 with `Content-Range`, 416 outside the file, `Accept-Ranges: bytes`; several ranges or one not
+  understood: the whole file). Who may have it is decided as for the download; **it is no download**: not "taken", no
+  entry, the lifetime as before. Deleting the export does not wait for who plays it. The page plays time-lapses with it.
+  [U] which browsers play the H.265 of a camera.
 - **The download.** Every export, one video file too, is **one ZIP, stored, not compressed**, put
   together while it is sent (`package`: the headers of `support::stored_layout` between the files on
   disk, ZIP64 past 4 GiB), with `export.txt` first: cameras, span, format, who and when, the reason

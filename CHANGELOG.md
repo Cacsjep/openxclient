@@ -9,7 +9,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
-- **Time-lapse**: Play a span of up to 31 days in the Archive as a picture every so often and export it as a video; see the docs for the limits.
+- **Time-lapse**: Make a video of one camera with a picture every so often over up to 31 days, watch it in the page and download it; see the docs for the limits.
 - **Statistics rows**: A row of several cameras names each with its value in a tooltip at the pointer, every line has a colour of its own, and cameras are chosen by the folders of their device groups, all as one line or a line each.
 - **Go to hardware**: The menu of a camera, microphone, speaker, metadata device, input or output opens the hardware it is on.
 - **Devices of a hardware**: The menu of a hardware lists all its devices to jump to one, and its page shows pictures of enabled cameras only.

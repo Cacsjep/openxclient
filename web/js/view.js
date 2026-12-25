@@ -295,18 +295,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
     }
   }
   paintJumps();
-  // Time-lapse (lapse.js): a mode of the Archive in which Play goes from one picture every so often to the next.
-  const lapse = timeLapse({
-    cameras: () => lineRows.map((r) => ({ id: r.id, name: r.name, export: !!cams.get(r.id)?.export })),
-    session: () => session,
-    line: () => line,
-    changed: () => { paintMarks(); if (session) paintDial(); },
-    exportIt: (from, to, order) => {
-      const list = lineRows.map((r) => cams.get(r.id)).filter((c) => c?.export);
-      const cam = exportCam() || list[0];
-      if (cam) exportsOf.ask(cam, from, to, list, order);
-    },
-  });
+  // Time-lapse (lapse.js) is of one camera: the button is there while the Archive plays one the user may export.
+  const lapseCam = () => (mode === 'archive' && session && lineRows.length === 1 && cams.get(lineRows[0].id)?.export ? cams.get(lineRows[0].id) : null);
+  const lapse = timeLapse({ camera: lapseCam, exports: exportsOf });
   const said = h('span', { class: 'vw-said', role: 'status' });
   // The switch sits in a tab that grows out of the bottom edge. Live: it comes when the pointer
   // is near the bottom (or it has the focus) and goes a moment after. Archive: it stays, with the
@@ -1196,7 +1187,6 @@ export function mountViewing({ tools, target = '', configure = null }) {
     wallBoard = null;
     mapHost?.destroy();
     mapHost = null;
-    lapse.halt();
     for (const c of cells) { clearTimeout(c.resize); c.dash?.destroy(); c.map?.destroy(); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
     session?.close();
     shutPick?.();
@@ -1594,12 +1584,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
         const first = firstOf.get(c.cam.id);
         if (first.player) { c.same = first; c.player = first.player; c.mirror = mirrorOf(c, first); c.box.prepend(c.mirror.el); } else c.box.prepend(h('div', { class: 'vw-empty' }, h('strong', {}, c.cam.name), `Not played: recordings are played for ${playMost} cameras at once, and this view has ${once.length}.`));
       }
-      line = timeline({ now: () => session.now(), seek: (time, exact) => { moved(); if (lapse.on) session.seek(lapse.nearest(time), false); else session.seek(time, exact); if (!said.dataset.own) said.textContent = ''; }, jump: (time, dir) => sequence(dir, time), latest: () => { if (!lapse.on) return toLatest(); moved(); return session.seek(lapse.nearest(Date.now()), false); }, opened: (b) => (b.find ? goTo([b.camera], b.at) : b.kind === 'lock' ? openLock(b) : openBookmark(b)), booked: () => paintMarks(), pick: (b) => pickTime(b) });
+      line = timeline({ now: () => session.now(), seek: (time, exact) => { moved(); session.seek(time, exact); if (!said.dataset.own) said.textContent = ''; }, jump: (time, dir) => sequence(dir, time), latest: () => toLatest(), opened: (b) => (b.find ? goTo([b.camera], b.at) : b.kind === 'lock' ? openLock(b) : openBookmark(b)), booked: () => paintMarks(), pick: (b) => pickTime(b) });
       // A row per camera that is played, in the order of the cells.
       lineRows = played.map((c) => ({ id: c.cam.id, name: c.cam.name, look: c.cam.sequences !== false }));
       line.cameras(rowsShown());
       countLocks();
-      lapse.shown();
       fill(lineBox, line.el, meta.here);
       meta.of(line);
       const tick = () => { if (!session) return; paintClock(); frame = requestAnimationFrame(tick); };
@@ -1912,7 +1901,6 @@ export function mountViewing({ tools, target = '', configure = null }) {
     fitBar();
     tabShow(tab.matches(':hover'));
     modeSeg.toggleAttribute('disabled', !shown && !configure); // with nothing shown only the way to the Configuration is of use
-    if (mode !== 'archive') lapse.off();
     el.classList.toggle('is-archive', archive);
     paintMarks();
   }
@@ -1941,10 +1929,10 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (!c.playing) paintFigures();
   }
 
-  const togglePlay = () => { if (!session) return; if (lapse.on) lapse.toggle(); else if (session.clock.playing) session.pause(); else session.play(speed); };
-  const step = (dir) => { if (lapse.on) { lapse.step(dir); return; } const c = selected()?.player ? selected() : cells.find((x) => x.player); if (session && c) session.step(dir, c.player.index); };
-  const paintDial = () => { const c = session?.clock; dial.paint(lapse.on ? { playing: lapse.running, speed: 1, back: false, says: lapse.says } : { playing: !!c?.playing, speed, back: !!c?.playing && c.speed < 0 }); };
-  const setSpeed = (s) => { if (lapse.on) return; speed = s; paintDial(); if (session?.clock.playing) session.play(session.clock.speed < 0 ? -s : s); };
+  const togglePlay = () => { if (!session) return; if (session.clock.playing) session.pause(); else session.play(speed); };
+  const step = (dir) => { const c = selected()?.player ? selected() : cells.find((x) => x.player); if (session && c) session.step(dir, c.player.index); };
+  const paintDial = () => { const c = session?.clock; dial.paint({ playing: !!c?.playing, speed, back: !!c?.playing && c.speed < 0 }); };
+  const setSpeed = (s) => { speed = s; paintDial(); if (session?.clock.playing) session.play(session.clock.speed < 0 ? -s : s); };
   let jumpNo = 0; // of the last time anybody asked for: the answer to an older jump moves nothing
   let aimed = null; // { s, to }: where a jump of this session went whose answer has not come: the next press counts on from there
   /** A jump back (-1) or on (1). One of a length that ends where none of the cameras recorded goes past the gap. */
@@ -1972,13 +1960,13 @@ export function mountViewing({ tools, target = '', configure = null }) {
     s.seek(past, true);
     line?.show(past);
   }
-  const moved = () => { jumpNo += 1; aimed = null; lapse.halt(); };
+  const moved = () => { jumpNo += 1; aimed = null; };
   function jumpMenu(dir) {
     const [back, on] = jumpBtns;
     const b = (dir > 0 ? on : back).el.getBoundingClientRect();
     const items = JUMPS.map((j) => ({ label: `${jumpLabel(j, dir)}${j === jumpBy ? '  ✓' : ''}`, key: jumpKey(j, dir), run: () => { jumpBy = j; keep('oxc.jump', j.id); paintJumps(); jump(j, dir); } }));
     if (dir > 0) items.push({ sep: true }, { label: 'The newest recordings', key: 'End', run: () => toLatest() });
-    else items.push({ sep: true }, ...(lapse.on ? [] : [{ label: 'Play backwards (key frames)', run: () => session?.play(-speed) }]), { label: 'The first recording', key: 'Home', run: () => sequence(1, 0) });
+    else items.push({ sep: true }, { label: 'Play backwards (key frames)', run: () => session?.play(-speed) }, { label: 'The first recording', key: 'Home', run: () => sequence(1, 0) });
     // Away from the middle, so that the time above Play stays in sight.
     menuAt(dir > 0 ? b.left : b.right, b.top - 4, items, dir > 0 ? 'Jump on' : 'Jump back', { end: dir < 0 });
   }
@@ -2003,7 +1991,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const exportCam = () => (lineCam && cams.get(lineCam)?.export ? cams.get(lineCam) : null);
   function paintMarks() {
     const cam = mode === 'archive' && session ? exportCam() : null;
-    exportBox.hidden = !cam || lapse.on; // a time-lapse has its own span and its export on its card
+    exportBox.hidden = !cam;
+    lapse.button.hidden = !lapseCam();
     bookBtn.hidden = !(mode === 'archive' && session && lineCam && line?.bookmarkRights(lineCam)?.add);
     booksBtn.hidden = !bookCams().length;
     lockBtn.hidden = !(mode === 'archive' && session && lineCam && line?.lockRights(lineCam)?.add);
@@ -2014,8 +2003,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     retrieveBtn.dataset.tip = retrieveBtn.disabled ? `Retrieve from camera: ${shownCams.length > 1 ? 'all cameras shown are' : 'the camera is'} offline` : 'Retrieve from camera…';
     if (mode === 'archive' && session && lineCam && !retrievable.has(lineCam)) askRetrievable(lineCam);
     paintLocks();
-    // The span of a time-lapse is shaded as that of an export is.
-    if (lapse.on) line?.marks(lapse.span?.from ?? null, lapse.span?.to ?? null); else line?.marks(cam ? marks.from : null, cam ? marks.to : null);
+    line?.marks(cam ? marks.from : null, cam ? marks.to : null);
     const whole = marks.from !== null && marks.to !== null;
     exportBtn.disabled = !whole;
     exportBtn.dataset.tip = whole ? `Export ${lengthText(marks.to - marks.from)} of ${cam?.name || 'this camera'}` : 'Set the start and the end of the span first';
@@ -2024,7 +2012,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     clearMarks.hidden = marks.from === null && marks.to === null;
   }
   function mark(which) {
-    if (!session || !exportCam() || lapse.on) return;
+    if (!session || !exportCam()) return;
     const at = Math.round(line ? line.centre() : session.now());
     marks = { ...marks, [which]: at };
     // An end before the begin (or a begin after the end) starts the span anew from this mark.
@@ -2205,7 +2193,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (side.classList.contains('alarms') && !side.hidden) sideTo('cameras', { back: true }); else sideTo('alarms', { keys: true });
       return;
     }
-    if (e.target.closest?.('input, textarea, select, [contenteditable], [role="menu"], .vw-when, .gt, .vw-lapse-card')) return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable], [role="menu"], .vw-when, .gt')) return;
     if (tabs.key(e)) { e.preventDefault(); return; }
     if (e.key === 'Escape' && tabs.running) { tabs.stop(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); if (side.hidden) fold(false); if (alarms.inSight) alarms.focus(); else search.querySelector('input')?.focus(); return; }

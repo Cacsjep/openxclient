@@ -18,22 +18,18 @@ const ARC = `<svg viewBox="0 0 56 56" aria-hidden="true">${SPEEDS.map((_, i) => 
   return `<g><path class="hit" d="${arc(27, a, a + STEP)}"/><path class="arc" d="${arc(24.5, a + 5, a + STEP - 5)}"/></g>`;
 }).join('')}</svg>`;
 
-/**
- * `onPlay()` at a press of Play, `onSpeed(speed)` when another speed was chosen. `.paint({ playing, speed, back })` shows how
- * it stands; with `says` there is no speed to choose and the words stand in its place (time-lapse).
- */
+/** `onPlay()` at a press of Play, `onSpeed(speed)` when another speed was chosen. `.paint({ playing, speed, back })` shows how it stands. */
 export function playDial({ onPlay, onSpeed }) {
   let speed = 1;
   let shown = '';
   let drag = false;
   let turned = 0;
-  let fixed = ''; // `says` of the last paint
   const play = h('button', { class: 'vw-play', type: 'button', onclick: () => onPlay() });
   const number = h('button', { class: 'vw-dial-n', type: 'button', onclick: () => choose(1) });
   const ring = h('span', { class: 'vw-arc', role: 'slider', tabindex: '0', 'aria-label': 'Speed', 'aria-valuemin': '0', 'aria-valuemax': String(SPEEDS.length - 1), prop: { innerHTML: ARC } });
   const parts = [...ring.querySelectorAll('g')];
   const el = h('div', { class: 'vw-dial', role: 'group', 'aria-label': 'Play and speed' }, ring, play, number);
-  const choose = (s) => { if (!fixed && s !== speed) onSpeed(s); };
+  const choose = (s) => { if (s !== speed) onSpeed(s); };
   const by = (d) => choose(SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, SPEEDS.indexOf(speed) + d))]);
   const partAt = (e) => {
     const r = el.getBoundingClientRect();
@@ -41,7 +37,7 @@ export function playDial({ onPlay, onSpeed }) {
     return Math.max(0, Math.min(SPEEDS.length - 1, Math.floor((deg - FROM) / STEP)));
   };
   // The part under the pointer, and its speed in place of the one that is set.
-  const point_ = (i) => { if (fixed) return; parts.forEach((g, k) => g.classList.toggle('at', k === i)); number.textContent = i === null ? number.dataset.now || '' : speedText(SPEEDS[i]); };
+  const point_ = (i) => { parts.forEach((g, k) => g.classList.toggle('at', k === i)); number.textContent = i === null ? number.dataset.now || '' : speedText(SPEEDS[i]); };
   ring.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     drag = true;
@@ -68,30 +64,26 @@ export function playDial({ onPlay, onSpeed }) {
   }, { passive: false });
   return {
     el,
-    paint({ playing, speed: s, back, says = '' }) {
+    paint({ playing, speed: s, back }) {
       // Only when it changes: an icon that is built anew under a pressed pointer takes the press with it (no click follows).
-      const now = `${playing}|${s}|${back}|${says}`;
+      const now = `${playing}|${s}|${back}`;
       if (now === shown) return;
       const was = shown.split('|')[0];
       shown = now;
       speed = s;
-      fixed = says;
-      el.classList.toggle('fixed', !!says);
-      ring.setAttribute('aria-disabled', String(!!says));
-      ring.tabIndex = says ? -1 : 0;
       if (was !== String(playing)) {
         play.innerHTML = playing ? I.pause : I.play;
         play.dataset.tip = playing ? 'Pause (Space)' : 'Play (Space)';
         play.setAttribute('aria-label', play.dataset.tip);
       }
       const at = SPEEDS.indexOf(s);
-      const text = says || `${back ? '−' : ''}${speedText(s)}`;
-      parts.forEach((g, k) => { g.classList.toggle('on', !says && k <= at); if (says) g.classList.remove('at'); });
-      el.classList.toggle('other', !says && (s !== 1 || back));
+      const text = `${back ? '−' : ''}${speedText(s)}`;
+      parts.forEach((g, k) => g.classList.toggle('on', k <= at));
+      el.classList.toggle('other', s !== 1 || back);
       number.dataset.now = text;
       if (!parts.some((g) => g.classList.contains('at'))) number.textContent = text;
-      if (says) delete number.dataset.tip; else number.dataset.tip = s === 1 ? 'Speed (+ and −)' : 'Back to normal speed';
-      number.setAttribute('aria-label', says || `Speed ${text}`);
+      number.dataset.tip = s === 1 ? 'Speed (+ and −)' : 'Back to normal speed';
+      number.setAttribute('aria-label', `Speed ${text}`);
       ring.setAttribute('aria-valuenow', String(at));
       ring.setAttribute('aria-valuetext', `${text}${s > 4 || back ? ', key frames only' : ''}`);
     },

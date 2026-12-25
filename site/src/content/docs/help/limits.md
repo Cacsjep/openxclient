@@ -55,7 +55,7 @@ settings in the database of the service, and the defaults suit a system of a few
 
 | | |
 | --- | --- |
-| Length of one export | 24 hours; a [time-lapse](../../viewing/export/#export-a-time-lapse) 31 days, with 10,000 pictures at most |
+| Length of one export | 24 hours; a [time-lapse](../../viewing/export/#time-lapse) 31 days, with 10,000 pictures at most |
 | Cameras in one export | 16 |
 | Size of one file | 2 GB; a camera's video that is larger is split into parts |
 | Still images in one export | 10,000 |

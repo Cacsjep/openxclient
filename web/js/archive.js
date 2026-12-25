@@ -32,8 +32,6 @@ function cellPlayer(index, name, send, onPrivacy) {
   let fails = 0;
   let serial = 0;
   let shownAt = 0; // the time of the picture on the canvas
-  let drawn = 0; // pictures put on the canvas: a time-lapse waits for the next one
-  let kept = 0; // the epoch of the last seek the service said brings no new picture
   let state = '';
   // The privacy mask (privacy.js): undefined until the service said it on this connection; no picture before.
   let mask;
@@ -84,7 +82,6 @@ function cellPlayer(index, name, send, onPrivacy) {
     image.close();
     stats.drew(w, ht);
     shownAt = time;
-    drawn += 1;
     if (state === 'ok' || state === '') { el.dataset.shows = 'pic'; note.hidden = true; }
   };
   const askJpeg = () => { closeDecoder(); send({ type: 'mode', cell: index, want: 'jpeg' }); };
@@ -187,11 +184,6 @@ function cellPlayer(index, name, send, onPrivacy) {
     },
     get config() { return cfg; },
     get shownAt() { return shownAt; },
-    get drawn() { return drawn; },
-    get kept() { return kept; },
-    kept_(m) { kept = m.epoch; },
-    /** What the service said of the cell last. */
-    get state() { return state; },
     // At a pause the pictures the decoder still holds are asked for at once, not after the long wait of playing.
     playing(on) { drainAfter = on ? 600 : 60; if (!on && cur && !drained) { clearTimeout(drainTimer); drainTimer = setTimeout(drain, 60); } },
     config_(m) {
@@ -279,7 +271,6 @@ export function archiveSession({ cameras, time, play = 0, reason = heldReason(),
         onClock({ ...clock, note: m.note || '' });
       } else if (m.type === 'cell') cells[m.cell]?.say(m.state, m.text);
       else if (m.type === 'config') cells[m.cell]?.config_(m);
-      else if (m.type === 'kept') cells[m.cell]?.kept_(m);
       else if (m.type === 'mask') cells[m.cell]?.mask_(m);
       else if (m.type === 'lift') cells[m.cell]?.lift_(m);
       else if (m.type === 'session' && m.state !== 'ok') {
@@ -314,8 +305,6 @@ export function archiveSession({ cameras, time, play = 0, reason = heldReason(),
     cells,
     now,
     get clock() { return clock; },
-    /** Every seek sent has its answer. */
-    get answered() { return !owed; },
     seek(to, exact = true) { clock = { ...clock, time: to, at: performance.now() }; if (send({ type: 'seek', time: Math.round(to), exact })) { owed += 1; owedSince = performance.now(); } },
     /** The speed it plays at, or is about to (the service was asked and has not answered); 0 while it stands. */
     get playing() { return wantPlay || (clock.playing ? clock.speed : 0); },
@@ -339,7 +328,7 @@ const MIN = 60000;
 const SPAN_LEAST = 10 * MIN;
 const SPAN_MOST = 7 * 24 * 60 * MIN;
 // The distances between two marks of the scale, and what is written at them.
-const STEPS = [MIN, 2 * MIN, 5 * MIN, 10 * MIN, 15 * MIN, 30 * MIN, 60 * MIN, 120 * MIN, 180 * MIN, 360 * MIN, 720 * MIN, 1440 * MIN, 2880 * MIN, 7200 * MIN, 14400 * MIN];
+const STEPS = [MIN, 2 * MIN, 5 * MIN, 10 * MIN, 15 * MIN, 30 * MIN, 60 * MIN, 120 * MIN, 180 * MIN, 360 * MIN, 720 * MIN, 1440 * MIN];
 export const clockText = (ms) => when(ms, 'time');
 export const dayText = (ms) => when(ms, 'date');
 
@@ -805,7 +794,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
       seekSoon(to, false);
       clearTimeout(settle);
       settle = setTimeout(() => seekSoon(now(), true), 250);
-    } else span = Math.min(Math.max(SPAN_MOST, span), Math.max(SPAN_LEAST, span * (e.deltaY > 0 ? 1.25 : 0.8))); // a time-lapse shows more than the wheel zooms out to: never snapped back
+    } else span = Math.min(SPAN_MOST, Math.max(SPAN_LEAST, span * (e.deltaY > 0 ? 1.25 : 0.8)));
     paint();
   }, { passive: false });
   let named = null;
@@ -839,8 +828,6 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     get error() { return el.dataset.error || ''; },
     /** The span marked for an export: its begin and its end, each null while it is not set. */
     marks(from, to) { span_ = { from, to }; paint(); },
-    /** Shows `length` of time across the rows, round the time in the middle; gives what was shown before. */
-    zoom(length) { const was = span; span = Math.max(SPAN_LEAST, length); paint(); return was; },
     /** What the user may do with the bookmarks of a camera ({add, edit, delete}), or null while it is not known. */
     bookmarkRights(id) { return books.may.get(String(id || '').toLowerCase()) || null; },
     /** What the user may do with the evidence locks of a camera ({add, delete}), or null while it is not known. */

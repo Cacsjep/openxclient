@@ -1285,22 +1285,7 @@ pub async fn remove_export(State(app): State<App>, Extension(me): Extension<Me>,
 /// counts as a download.
 /// A HEAD is the page asking whether the download would be handed out: answered the same way, without the files and without an entry.
 pub async fn export_file(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, method: axum::http::Method, Path(id): Path<String>) -> Result<Response, ApiError> {
-    let job = app.exports.file(&me.user, &id).ok_or_else(|| not_found("This export"))?;
-    // The files wait for their download for up to a day, the permission may be gone before: asked
-    // again with every download, for every camera whose recordings are in it (not for one that was
-    // asked for but not exported).
-    let seen = me.sees(&app, false).await;
-    let exported = job.exported();
-    if let Some((_, name)) = exported.iter().find(|(camera, _)| !may(&seen, camera, |s| &s.export)) {
-        return Err(fail(StatusCode::FORBIDDEN, if exported.len() == 1 { EXPORT_NO_LONGER.to_string() } else { format!("Milestone no longer allows you to export the recordings of {name}, so this export cannot be downloaded") }));
-    }
-    let microphones = job.microphones();
-    if !microphones.is_empty() {
-        let allowed = me.client.may_export_sound().await?;
-        if let Some((_, name)) = microphones.iter().find(|(id, _)| allowed.as_ref().is_some_and(|ids| !ids.contains(id))) {
-            return Err(fail(StatusCode::FORBIDDEN, format!("Milestone no longer allows you to export the sound of {name}, so this export cannot be downloaded")));
-        }
-    }
+    let job = handed_out(&app, &me, &id).await?;
     if method == axum::http::Method::HEAD {
         let package = app.exports.package(&job).await.ok_or_else(|| not_found("This export"))?;
         return Ok(([(axum::http::header::CONTENT_TYPE, package.kind.to_string()), (axum::http::header::CONTENT_LENGTH, package.length.to_string())], ()).into_response());
@@ -1312,6 +1297,81 @@ pub async fn export_file(State(app): State<App>, Extension(me): Extension<Me>, E
     let coded: String = name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
     let headers = [(axum::http::header::CONTENT_TYPE, kind.to_string()), (axum::http::header::CONTENT_LENGTH, length.to_string()), (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{coded}"))];
     Ok((headers, axum::body::Body::from_stream(reading.pieces())).into_response())
+}
+
+/// A finished export of this user that may be handed out now.
+async fn handed_out(app: &App, me: &Me, id: &str) -> Result<std::sync::Arc<crate::export::Job>, ApiError> {
+    let job = app.exports.file(&me.user, id).ok_or_else(|| not_found("This export"))?;
+    // The files wait for their download for up to a day, the permission may be gone before: asked
+    // again with every download, for every camera whose recordings are in it (not for one that was
+    // asked for but not exported).
+    let seen = me.sees(app, false).await;
+    let exported = job.exported();
+    if let Some((_, name)) = exported.iter().find(|(camera, _)| !may(&seen, camera, |s| &s.export)) {
+        return Err(fail(StatusCode::FORBIDDEN, if exported.len() == 1 { EXPORT_NO_LONGER.to_string() } else { format!("Milestone no longer allows you to export the recordings of {name}, so this export cannot be downloaded") }));
+    }
+    let microphones = job.microphones();
+    if !microphones.is_empty() {
+        let allowed = me.client.may_export_sound().await?;
+        if let Some((_, name)) = microphones.iter().find(|(id, _)| allowed.as_ref().is_some_and(|ids| !ids.contains(id))) {
+            return Err(fail(StatusCode::FORBIDDEN, format!("Milestone no longer allows you to export the sound of {name}, so this export cannot be downloaded")));
+        }
+    }
+    Ok(job)
+}
+
+/// The one range of bytes a `Range` header asks of a file of `length` bytes, as its first and last byte: `Ok(None)` for
+/// none (or one that is not understood, several among them: the whole file is sent), `Err` when nothing of it is in the file.
+fn one_range(asked: Option<&str>, length: u64) -> Result<Option<(u64, u64)>, ()> {
+    let Some((first, last)) = asked.and_then(|v| v.trim().strip_prefix("bytes=")).and_then(|v| v.split_once('-')) else { return Ok(None) };
+    let number = |v: &str| v.bytes().all(|b| b.is_ascii_digit()).then(|| v.parse::<u64>().ok()).flatten();
+    match (first.trim(), last.trim()) {
+        // The last so many bytes.
+        ("", n) => match number(n) {
+            Some(n) if n > 0 && length > 0 => Ok(Some((length.saturating_sub(n), length - 1))),
+            Some(_) => Err(()),
+            None => Ok(None),
+        },
+        (a, b) => match (number(a), number(b)) {
+            (Some(a), _) if b.is_empty() => if a < length { Ok(Some((a, length - 1))) } else { Err(()) },
+            (Some(a), Some(b)) if a <= b => if a < length { Ok(Some((a, b.min(length - 1)))) } else { Err(()) },
+            _ => Ok(None),
+        },
+    }
+}
+
+/// `GET /api/exports/{id}/video`: the first video file of a finished export of the user, to be played in the page, whole
+/// or one range of it. Who may have it is as for `export_file`; it is no download: the export stays as long as before and
+/// nothing is written to Activity.
+pub async fn export_video(State(app): State<App>, Extension(me): Extension<Me>, headers: HeaderMap, Path(id): Path<String>) -> Result<Response, ApiError> {
+    use axum::http::header;
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let job = handed_out(&app, &me, &id).await?;
+    let (path, length, kind) = app.exports.video_file(&job).ok_or_else(|| bad("This export holds still images, not a video"))?;
+    let gone = || not_found("This export");
+    let mut file = tokio::fs::File::open(&path).await.map_err(|_| gone())?;
+    if file.metadata().await.map_err(|_| gone())?.len() != length {
+        return Err(gone());
+    }
+    let Ok(range) = one_range(headers.get(header::RANGE).and_then(|v| v.to_str().ok()), length) else {
+        return Ok((StatusCode::RANGE_NOT_SATISFIABLE, [(header::CONTENT_RANGE, format!("bytes */{length}"))], Json(json!({ "error": "This part is outside of the video." }))).into_response());
+    };
+    let (first, size) = range.map_or((0, length), |(first, last)| (first, last - first + 1));
+    file.seek(std::io::SeekFrom::Start(first)).await.map_err(|_| gone())?;
+    let pieces = futures::stream::try_unfold(file.take(size), |mut rest| async move {
+        let mut piece = vec![0u8; 256 * 1024];
+        let n = rest.read(&mut piece).await?;
+        piece.truncate(n);
+        Ok::<_, std::io::Error>((n > 0).then_some((piece, rest)))
+    });
+    let mut answer = ([(header::CONTENT_TYPE, kind.to_string()), (header::CONTENT_LENGTH, size.to_string()), (header::CONTENT_DISPOSITION, "inline".to_string()), (header::ACCEPT_RANGES, "bytes".to_string())], axum::body::Body::from_stream(pieces)).into_response();
+    if let Some((first, last)) = range {
+        *answer.status_mut() = StatusCode::PARTIAL_CONTENT;
+        if let Ok(value) = format!("bytes {first}-{last}/{length}").parse() {
+            answer.headers_mut().insert(header::CONTENT_RANGE, value);
+        }
+    }
+    Ok(answer)
 }
 
 // ---------- PTZ
@@ -1393,6 +1453,18 @@ mod tests {
         assert!(still_played(&sees(&[CAM]), &sees(&[CAM, OTHER]), &both));
         assert!(!still_played(&sees(&[CAM, OTHER]), &sees(&[CAM]), &both));
         assert!(still_played(&sees(&[CAM]), &None, &both), "who became an administrator");
+    }
+
+    #[test]
+    fn one_range_of_a_file_is_read_and_what_is_outside_of_it_refused() {
+        let of = |v: &str| one_range(Some(v), 1000);
+        assert_eq!((of("bytes=0-99"), of("bytes=500-"), of("bytes=-100"), of("bytes=990-2000"), of("bytes=-5000")), (Ok(Some((0, 99))), Ok(Some((500, 999))), Ok(Some((900, 999))), Ok(Some((990, 999))), Ok(Some((0, 999)))));
+        assert_eq!((of("bytes=1000-"), of("bytes=1000-1001"), of("bytes=-0"), one_range(Some("bytes=-1"), 0)), (Err(()), Err(()), Err(()), Err(())));
+        // Several ranges and what is no range: the whole file.
+        for no in ["bytes=0-1,3-4", "bytes=9-1", "bytes=a-", "bytes=-", "bytes=+1-2", "items=0-1", "bytes=0-99999999999999999999"] {
+            assert_eq!(of(no), Ok(None), "{no}");
+        }
+        assert_eq!(one_range(None, 1000), Ok(None));
     }
 
     #[test]

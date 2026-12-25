@@ -1513,6 +1513,18 @@ impl Exports {
         (status.state == "done" && !status.files.is_empty()).then(|| job.clone())
     }
 
+    /// The first video file of a finished export with its length and type, to be played: no download, so
+    /// nothing is counted or written down. None for still images.
+    pub fn video_file(&self, job: &Job) -> Option<(PathBuf, u64, &'static str)> {
+        let kind = match job.format {
+            Format::Mp4 => "video/mp4",
+            Format::Mkv => "video/x-matroska",
+            Format::Stills { .. } => return None,
+        };
+        let size = job.status.lock().unwrap().files.first()?.size;
+        Some((self.files_of(job.id).join("0"), size, kind))
+    }
+
     /// `package_now` away from the workers of the requests: it asks the disk about every file.
     pub async fn package(self: &Arc<Self>, job: &Arc<Job>) -> Option<Package> {
         let (exports, job) = (self.clone(), job.clone());
