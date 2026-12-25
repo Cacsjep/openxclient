@@ -2032,7 +2032,7 @@ impl Exports {
         status.pictures = film.base + film.earlier + film.mux.pictures();
         let codec = still.codec.name();
         if !status.codec.split(", ").any(|c| c == codec) {
-            status.codec = if status.codec.is_empty() { codec.into() } else { format!("{}, {codec}", status.codec) };
+            status.codec = if status.codec.is_empty() { codec } else { format!("{}, {codec}", status.codec) };
         }
         Ok(None)
     }

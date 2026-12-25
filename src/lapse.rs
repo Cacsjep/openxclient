@@ -172,7 +172,7 @@ pub fn segments<'a>(timelines: impl IntoIterator<Item = &'a Timeline>) -> Vec<(i
     for t in timelines {
         let mut at = t.begin_ms;
         let mut since = None;
-        for mark in t.recorded.bytes().chain([b'0']) {
+        for mark in t.recorded.bytes().chain(*b"0") {
             match (mark, since) {
                 (b'1', None) => since = Some(at),
                 (b'1', Some(_)) | (_, None) => {}
