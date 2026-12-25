@@ -69,7 +69,39 @@ export async function loadGroups(kind) {
  */
 export function needGroups(kind) { const c = slot(kind); if (!c.groups && !c.busy && !c.error) loadGroups(kind); }
 /** Reads every kind again that was read before: after a hardware came or went, or on "Reload". */
-export const reloadGroups = () => Promise.all([...cache.keys()].map(loadGroups));
+export const reloadGroups = () => { staleHardware(); return Promise.all([...cache.keys()].map(loadGroups)); };
+
+// ---- the devices of a hardware that are no cameras: read when its row of the tree is first opened (one request each)
+const HARDWARE_KEPT = 200; // the hardware opened longest ago is forgotten beyond that
+const onHardware = new Map(); // hardware id -> { devices: [{ kind, id, name, enabled }] | null, error, refused, stale, asked, busy }; of the user signed in
+onReset(() => { for (const c of onHardware.values()) c.asked++; onHardware.clear(); });
+/** The microphones, speakers, metadata devices, inputs and outputs of a hardware, in that order and by name, or null while they were never read. */
+export const devicesOfHardware = (id) => onHardware.get(id)?.devices || null;
+/** Why they could not be read, or nothing; a user who may not read them is told nothing. */
+export const devicesOfHardwareError = (id) => { const c = onHardware.get(id); return c && !c.refused ? c.error : ''; };
+async function loadHardwareDevices(id) {
+  const c = onHardware.get(id);
+  const mine = ++c.asked;
+  c.busy += 1;
+  try {
+    const { devices } = await get(`hardware/${encodeURIComponent(id)}/devices`);
+    if (mine === c.asked) Object.assign(c, { devices: DEVICE_KINDS.slice(1).flatMap((k) => [...(devices?.[k.kind] || [])].sort(byNameOf).map((d) => ({ kind: k.kind, id: d.id, name: d.name, enabled: d.enabled !== false }))), error: '', refused: false, stale: false });
+  } catch (e) {
+    if (mine === c.asked) Object.assign(c, { error: e.message, refused: e.status === 403, stale: false }); // what was read before stays
+  }
+  c.busy -= 1;
+  for (const fn of [...listeners]) fn();
+}
+/** Reads them unless that was done, is being done or has failed; again after a change (`reloadGroups`). The tree calls this for each open hardware whenever it is painted. */
+export function needDevicesOfHardware(id) {
+  if (!onHardware.has(id)) {
+    if (onHardware.size >= HARDWARE_KEPT) onHardware.delete(onHardware.keys().next().value);
+    onHardware.set(id, { devices: null, error: '', refused: false, stale: true, asked: 0, busy: 0 });
+  }
+  const c = onHardware.get(id);
+  if (c.stale && !c.busy) loadHardwareDevices(id);
+}
+function staleHardware() { for (const c of onHardware.values()) c.stale = true; }
 
 /** A group by its id, with the groups above it from the top: { group, above } or null. */
 export function findGroup(kind, id) {

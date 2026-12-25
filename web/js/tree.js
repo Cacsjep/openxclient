@@ -58,14 +58,20 @@ const comes = (c) => isStarting(c.id) && c.state !== 'online';
 const camNode = (prefix, c) => ({ key: `${prefix}/cam:${c.id}`, kind: 'camera', title: c.name, icon: 'cctv', camera: c, tone: comes(c) ? '' : CAM_TONE[c.state] || '', busy: comes(c),
   tip: [c.name, comes(c) ? 'Starting…' : c.reason || CAM_WORD[c.state] || (c.recording ? 'Online, recording' : 'Online'), c.hardwareName, c.address].filter(Boolean).join('\n') });
 
-// A hardware with many channels uses a few of them: its disabled cameras are one folded row under the ones in use
-// (owner, 2026-12-25). Not when all are disabled, and not for a single one.
+// Under a hardware: its cameras in use, then its other devices in use (read when the row is first opened), then one
+// folded row with everything on it that is disabled (owner, 2026-12-25). No folded row when all is disabled or only
+// one thing is; the row is open while the page of something inside it is.
 const foldedAway = (c) => c.state === 'disabled' && !comes(c);
-function hardwareKids(key, own) {
-  const off = own.filter(foldedAway);
-  if (off.length < 2 || off.length === own.length) return own.map((c) => camNode(key, c));
-  return [...own.filter((c) => !foldedAway(c)).map((c) => camNode(key, c)),
-    { key: `${key}/off`, kind: 'category', title: `${off.length} disabled`, icon: 'cctv', tone: 'off', kids: off.map((c) => camNode(key, c)) }];
+function hardwareKids(key, x, own) {
+  const cams = own.map((c) => ({ off: foldedAway(c), node: camNode(key, c) }));
+  const others = (devadmin.devicesOfHardware(x.id) || []).map((d) => ({ off: !d.enabled, node: { key: `${key}/dev:${d.kind}:${d.id}`, kind: 'device', title: d.name, icon: devadmin.DEVICE_KINDS.find((k) => k.kind === d.kind).icon,
+    tone: d.enabled ? '' : 'off', tip: [d.name, d.enabled ? null : 'Disabled'].filter(Boolean).join('\n'), device: { id: d.id, name: d.name, enabled: d.enabled }, devKind: d.kind } }));
+  const all = [...cams, ...others];
+  const off = all.filter((k) => k.off).map((k) => k.node);
+  const failed = devadmin.devicesOfHardwareError(x.id) ? [note(`${key}/failed`, 'Could not read the other devices. Press F5 to try again.', devadmin.devicesOfHardwareError(x.id))] : [];
+  if (off.length < 2 || off.length === all.length) return [...all.map((k) => k.node), ...failed];
+  return [...all.filter((k) => !k.off).map((k) => k.node), ...failed,
+    { key: `${key}/off`, kind: 'category', title: `${off.length} disabled`, icon: 'folder', tone: 'off', forced: off.some((k) => k.key === current), kids: off }];
 }
 /** The cameras under a hardware row, those of its folded row too. */
 const camerasUnder = (n) => (n.kids || []).flatMap((k) => (k.camera ? [k.camera] : camerasUnder(k)));
@@ -94,7 +100,7 @@ function recorderNode(r) {
     const [tone, why] = busy ? ['', 'Starting…'] : hardwareState(x, own);
     // Several of the same name are told apart by their address.
     return { key: `${key}/hw:${x.id}`, kind: 'hardware', title: x.name, icon: 'chip', hardware: x, tone, busy, sub: names.get(x.name) > 1 ? where(x) : '', search: `${x.address} ${x.model}`,
-      tip: [x.name, why, x.model, x.address].filter(Boolean).join('\n'), kids: hardwareKids(`${key}/hw:${x.id}`, own) };
+      tip: [x.name, why, x.model, x.address].filter(Boolean).join('\n'), kids: hardwareKids(`${key}/hw:${x.id}`, x, own) };
   });
   return { key, kind: 'status', title: r.name, icon: 'server', recorder: r, sub: trouble(r), warn: !!trouble(r), kids,
     tip: [r.name, trouble(r), `${hardware.length} hardware · ${plural(cams.length, 'camera')}`].filter(Boolean).join('\n') };
@@ -265,7 +271,8 @@ function filter(list) {
 }
 
 /** Whether this is the row of the open page. A device other than a camera that was opened from its hardware has no row there: its hardware is marked. */
-const isCurrent = (n) => n.key === current || (n.kind === 'hardware' && current.startsWith(`${n.key}/dev:`));
+// A device of a hardware whose devices are not read yet has no row: its hardware stands for it until then.
+const isCurrent = (n) => n.key === current || (n.kind === 'hardware' && current.startsWith(`${n.key}/dev:`) && !devadmin.devicesOfHardware(n.hardware.id));
 
 function row(n, depth) {
   const has = n.kids && n.kids.length > 0;
@@ -277,6 +284,7 @@ function row(n, depth) {
   if (n.kind === 'dashboards' && isOpen) needDashboards();
   if (n.kind === 'alarmviews' && isOpen) needAlarmViews();
   if ((n.kind === 'maplist' || n.kind === 'mapsroot') && isOpen) needMaps();
+  if (n.kind === 'hardware' && open.has(n.key)) devadmin.needDevicesOfHardware(n.hardware.id); // by who opened it, not by a search that unfolds it
   if (n.kind === 'devkind' && isOpen) devadmin.needGroups(n.devKind); // read when first opened; not again by itself after a failure
   const el = h('div', {
     class: `tn${n.area ? ' tarea' : ''}${isCurrent(n) ? ' cur' : ''}${picked.has(n.key) ? ' sel' : ''}${(isCurrent(n) || picked.has(n.key)) && !barred.has(n.key) ? ' fresh' : ''}${n.warn ? ' warn' : ''}${n.on ? ' on' : ''}${n.tone ? ` is-${n.tone}` : ''}${n.kind === 'note' ? ' note' : ''}`, role: 'treeitem', tabindex: isCurrent(n) ? '0' : '-1',
@@ -412,11 +420,7 @@ export function select(key, { follow = true } = {}) {
       // The way to a camera or a hardware: its recording server, and for a camera its hardware.
       const [recorder, hw, last] = [parts.slice(0, 2).join('/'), parts.find((p) => p.startsWith('hw:')), parts[parts.length - 1]];
       open.add(recorder);
-      if (hw && last.startsWith('cam:')) {
-        open.add(`${recorder}/${hw}`);
-        const c = cameraById(last.slice(4));
-        if (c && foldedAway(c)) open.add(`${recorder}/${hw}/off`); // a disabled camera is in the folded row of its hardware
-      }
+      if (hw && (last.startsWith('cam:') || last.startsWith('dev:'))) open.add(`${recorder}/${hw}`);
     }
   }
   paint();

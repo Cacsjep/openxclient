@@ -9,7 +9,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Changed
 
-- **Disabled cameras folded**: In the tree a hardware shows its cameras in use, and the disabled ones in one row that opens on a press.
+- **Devices under their hardware**: In the tree a hardware shows its cameras and its other devices in use, and everything disabled in one row that opens on a press.
 
 ## [1.4.0] - 2026-12-25
 
