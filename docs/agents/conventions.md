@@ -21,6 +21,7 @@ Look here first, and extend what is there before writing a second one:
 | choosing things | `picker`, `pickDialog`, `pickEvent`, `userPicker`, `userItems` (`picker.js`), `pickLinks` (`fields.js`); `cameraTicks` (`ui.js`: the cameras of an export, a lock, a retrieval) |
 | several steps, fields from definitions | `wizard`, `control` (`fields.js`), `pane` (`device.js`) |
 | settings as cards, as a table to read | `section`, `card`, `cards`, `grouped` with `groupCards` / `groupTables`, `cell` (`sheet.js`) |
+| values that are only read, on a card; an id to copy | `facts` of `pair`, `copyId` with `shownId` (`sheet.js`) |
 | requests, rights, state of a user | `get`, `post`, `put`, `del`, `download`, `socketUrl` (`api.js`), `can`, `onReset`, `sameId` (`state.js`) |
 | this browser's storage | `keep`, `kept` (`util.js`) |
 | errors of a route | `bad`, `conflict`, `gone`, `kept` … (4.3) |
@@ -166,7 +167,12 @@ Rules and alarm definitions in detail:
   `LEFT.camera`, `HIDDEN` in `sheet.js`).
 - **Settings are cards side by side** (owner's choice): camera (all tabs but Settings), hardware, the other devices, recording,
   failover and mobile server, Connection. The switch a card is about stands in its head; what counts only while a switch is on
-  is hidden while it is off. **The Record tab is one card "Recording" of sentences** (owner's choice of drafts, 2026-12-24; `recordCard`
+  is hidden while it is off. **What is only read stands in two columns, the name small above the value** (owner's choice of
+  drafts, 2026-12-25; `facts` of `pair` in `sheet.js`): on the Info tab of a hardware, a camera and the other devices, under a line
+  where rows of settings stand above; a value that leads to a page is a link with an arrow. **An id is not shown: "Copy Id" in
+  the head of the card General copies it** (`copyId`; a page without a clipboard shows it among the facts, `shownId`). The Info
+  tab of a hardware has the cards General and Network: the web page of the device opens from the button at the end of the address,
+  the password is changed beside the user name, and the driver is its name alone. **The Record tab is one card "Recording" of sentences** (owner's choice of drafts, 2026-12-24; `recordCard`
   in `device.js`, the same on the page of a camera, of another device and of several cameras): its switch in the head, then
   "Keep the [3] seconds before", "Stop a manual recording after [5] minutes" and, for cameras, "Record on related devices too" and, for one camera whose driver says it
   records in itself (6.8), "Fetch recordings from the camera when the connection is back",

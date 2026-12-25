@@ -15,6 +15,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Recorded metadata follows**: The list of recorded metadata shows new packets by itself while it stands at the newest.
 - **Boxes in search results**: What fits a metadata search is boxed on the pictures, and the pointer on a box shows it enlarged at the size it was recorded; see the docs for the limits.
 
+### Changed
+
+- **Info of devices**: The Info tab of a hardware, a camera and the other devices shows what is only read in two columns, and the Id is copied with a button instead of shown.
+
 ### Fixed
 
 - **Answers of the assistant**: It is told when a camera, group, view, dashboard or map it wants to open is not there, when a name belongs to another kind of thing, when licences are missing or in a grace period, and the names of the “All cameras” groups in rules.

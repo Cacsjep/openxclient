@@ -2,14 +2,14 @@
 // Client has for it. What Milestone lets be set is a field right in its tab; the changes are kept
 // until "Save" (a bar at the bottom), also while another tab or the search is shown. The fields are
 // built from Milestone's own "?definitions": whether a value can be set, its kind, its choices.
-import { h, fill, bytes, debounce, toast, labelled, findToggle, arrow, kept, keep, byName, byNameOf } from './util.js';
+import { h, fill, bytes, debounce, toast, labelled, findToggle, arrow, icon, kept, keep, byName, byNameOf } from './util.js';
 import { get, post, put } from './api.js';
 import { presetsPane } from './presets.js';
 import { can as allowed, sameId } from './state.js';
 import { formDialog, confirmDialog, divider, enabledWord, keepFocus } from './ui.js';
 import { pickDialog, topicOf } from './picker.js';
 import { go, view as openViewing } from './nav.js';
-import { HIDDEN, LEFT, label, yes, day, plain, fact, jump, control, chosen, walked, rowsOf, sentence, found, section, cards, grouped, groupCards, groupTables } from './sheet.js';
+import { HIDDEN, LEFT, label, yes, day, plain, pair, facts, copyId, shownId, control, chosen, walked, rowsOf, sentence, found, section, cards, grouped, groupCards, groupTables } from './sheet.js';
 import { streamTable, streamEntries, streamChanges } from './streams.js';
 import { liveView, liveTiles, stateWord, figures } from './live.js';
 import { EVERY, poll, tell, keeps, lastStatus, rereadTree, hardwareById, starting, startingHardware, notStarting } from './status.js';
@@ -495,12 +495,10 @@ export function cameraPage(main, { chrome, param }) {
     const recorderId = hw?.relations?.parent?.type === 'recordingServers' ? hw.relations.parent.id : row?.recorderId || '';
     const recorderName = lastStatus()?.recorders?.find((r) => r.id === recorderId)?.name || row?.recorderName || '';
     if (tab === 'info') {
-      return cards(section('General', rowsOf(entries, 'Info', 'General', x)),
-        section('Hardware',
-          hw?.id && recorderId ? jump('Hardware', hw.name, `status/recorder:${recorderId}/hw:${hw.id}`) : fact('Hardware', hw?.name || row?.hardwareName),
-          fact('Model', hw?.model), fact('Address', hw?.address || row?.address), fact('Enabled', hw ? yes(hw.enabled) : ''),
-          recorderId ? jump('Recording server', recorderName, `status/recorder:${recorderId}`) : null),
-        section('Identity', fact('Id', c.id || id, 'mono')));
+      return cards(section('General', rowsOf(entries, 'Info', 'General', x), copyId(c.id || id)),
+        section('Hardware', facts(pair('Hardware', hw?.name || row?.hardwareName, { to: hw?.id && recorderId ? `status/recorder:${recorderId}/hw:${hw.id}` : '' }),
+          pair('Recording server', recorderName, { to: recorderId ? `status/recorder:${recorderId}` : '' }),
+          pair('Model', hw?.model), pair('Address', hw?.address || row?.address), pair('Enabled', hw ? yes(hw.enabled) : ''), shownId(c.id || id))));
     }
     if (tab === 'record') {
       return cards(recordCard(entries, x, storagePicker(cfg, x, row?.usedBytes)));
@@ -615,13 +613,20 @@ export function hardwarePage(main, { chrome, param }) {
     const general = cfg.hardwareDriverSettings?.[0]?.hardwareDriverSettings || {};
     const driver = cfg.driver || null;
     if (tab === 'info') {
-      const web = /^https?:\/\//i.test(hw.address || '') ? h('a', { class: 'row', href: hw.address, target: '_blank', rel: 'noopener noreferrer' }, h('span', { class: 'sec cam-key' }, 'Web page of the device'), h('span', { class: 'grow cam-value' }, 'Open in browser'), arrow()) : null;
-      return cards(section('General', rowsOf(entries, 'Info', 'General', x), fact('Model', hw.model), fact('MAC address', plain(general.macAddress)), fact('Firmware version', plain(general.firmwareVersion)),
-        fact('Driver', driver ? [driver.name, driver.driverVersion].filter(Boolean).join(' · ') : '')),
-        section('Network', rowsOf(entries, 'Info', 'Network', x),
-          allowed('hardware') ? h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, 'Password'), h('span', { class: 'grow cam-ctl' }, h('button', { class: 'pill tiny', type: 'button', onclick: async () => { if (await changePassword(id, hw.name)) { toast(`Changed the password of “${hw.name}”`, { kind: 'ok' }); x.reload(); } } }, 'Change password…'))) : null,
-          web, fact('Password last changed', day(hw.passwordLastModified)), fact('Changed', day(hw.lastModified))),
-        section('Belongs to', cfg.recorder?.id ? jump('Recording server', cfg.recorder.name || lastStatus()?.recorders?.find((r) => r.id === cfg.recorder.id)?.name || '', `status/recorder:${cfg.recorder.id}`) : null, fact('Id', hw.id || id, 'mono')));
+      const network = rowsOf(entries, 'Info', 'Network', x);
+      // A button at the end of the row of a value, where its field stands, so the fields of the card end in one line; without that row a row of its own.
+      const beside = (k, text, el) => {
+        const line = el && network.find((r) => r.dataset.k === k);
+        if (line) (line.querySelector('.cam-ctl') || line).append(el);
+        return el && !line ? h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, text), h('span', { class: 'grow cam-ctl' }, el)) : null;
+      };
+      const web = /^https?:\/\//i.test(hw.address || '') ? h('a', { class: 'pill tiny icon', href: hw.address, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Open the web page of the device', 'data-tip': 'Open the web page of the device' }, icon('open')) : null;
+      const password = allowed('hardware') ? h('button', { class: 'pill tiny', type: 'button', onclick: async () => { if (await changePassword(id, hw.name)) { toast(`Changed the password of “${hw.name}”`, { kind: 'ok' }); x.reload(); } } }, 'Change password…') : null;
+      return cards(section('General', rowsOf(entries, 'Info', 'General', x), copyId(hw.id || id),
+        facts(pair('Model', hw.model), pair('MAC address', plain(general.macAddress)), pair('Firmware version', plain(general.firmwareVersion)), pair('Driver', driver?.name),
+          pair('Recording server', cfg.recorder?.id ? cfg.recorder.name || lastStatus()?.recorders?.find((r) => r.id === cfg.recorder.id)?.name || '' : '', { to: `status/recorder:${cfg.recorder?.id}` }), shownId(hw.id || id))),
+        section('Network', network, beside('address', 'Web page of the device', web), beside('userName', 'Password', password),
+          facts(pair('Password last changed', day(hw.passwordLastModified)), pair('Changed', day(hw.lastModified)))));
     }
     if (tab === 'settings' || tab === 'ptz') {
       const list = entries.filter((e) => e.tab === (tab === 'ptz' ? 'PTZ' : 'Settings'));

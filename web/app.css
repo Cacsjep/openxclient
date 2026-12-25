@@ -210,6 +210,11 @@
   .set-part { break-inside: avoid; }
   .set-head { display: flex; align-items: center; gap: 8px; min-height: 34px; } .set-head > .i { display: grid; color: var(--sec); } .set-head > .i svg { width: 18px; height: 18px; } .set-head > .cap { margin: 0; font-weight: 600; overflow-wrap: anywhere; } .set-head > .grow { flex: 1; }
   .set-head > .cam-ctl { flex: none; }
+  /* What is only read (sheet.js `facts`): two columns, the name small above the value; under a line where rows stand above. A button beside a field stands where the field does. */
+  .set-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin: 6px 0 0; padding: 9px 0 2px; border-top: 1px solid var(--sep); } .set-facts:first-child { margin-top: 0; padding-top: 2px; border-top: 0; }
+  .set-facts > div { min-width: 0; } .set-facts dt { color: var(--sec); font-size: 11px; } .set-facts dd { margin: 1px 0 0; overflow-wrap: anywhere; } .set-facts dd.mono { font-family: var(--mono, monospace); font-size: 11px; }
+  .set-facts .link { display: inline-flex; align-items: center; overflow-wrap: anywhere; } .set-facts .link > .i { flex: none; display: grid; color: var(--sec); } .set-facts .link svg { width: 16px; height: 16px; }
+  .cam-ctl:has(> .cam-in + .pill) { gap: 8px; align-items: center; } .cam-ctl > .cam-in.text:has(+ .pill) { flex: 1; min-width: 0; } .cam-ctl > .cam-in + .pill { flex: none; }
   .set-rows > .row { min-height: 38px; padding: 0; background: none; border-radius: 0; overflow: visible; } .set-rows > .row[hidden] { display: none; }
   .set-rows > button.row:hover:not(:disabled), .set-rows > a.row:hover { background: none; } .set-rows > :is(button, a).row:hover .cam-value { text-decoration: underline; }
   .set-rows > .row .cam-value { color: var(--text); } .set-rows > .row.is-under > .cam-key { padding-left: 14px; }

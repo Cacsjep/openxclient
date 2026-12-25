@@ -7,7 +7,7 @@ import { can, sameId } from './state.js';
 import { enabledWord } from './ui.js';
 import { go } from './nav.js';
 import { cameraById } from './status.js';
-import { walked, chosen, rowsOf, section, cards, grouped, groupCards, fact, jump, yes, LEFT } from './sheet.js';
+import { walked, chosen, rowsOf, section, cards, grouped, groupCards, pair, facts, copyId, shownId, yes, LEFT } from './sheet.js';
 import { pane, split, eventEntries, eventsTab, pageOpened, recordCard, storageLine, EVENT_LIST, CAMERA_FIELDS, CLIENT_FIELDS } from './device.js';
 import { recordedMetadata } from './metadata.js';
 import { DEVICE_KINDS, deviceInGroups, outputActions, loadGroups, whenGroupsChange } from './devadmin.js';
@@ -52,11 +52,10 @@ export function devicePage(main, { chrome, param }) {
       });
       return cards(section('Client settings', rowsOf(entries, 'Client', 'Client settings', x)), section('Related cameras', cameras));
     }
-    return cards(section('General', rowsOf(entries, 'Info', 'General', x)),
-      section('Hardware', hw?.id && recorder?.id ? jump('Hardware', hw.name, `status/recorder:${recorder.id}/hw:${hw.id}`) : fact('Hardware', hw?.name), dev.channel === undefined || dev.channel === null ? null : fact('Port', String(dev.channel + 1)),
-        fact('Model', hw?.model), fact('Address', hw?.address), fact('Enabled', hw ? yes(hw.enabled) : ''),
-        recorder?.id ? jump('Recording server', recorder.name || '', `status/recorder:${recorder.id}`) : null),
-      section('Identity', fact('Id', dev.id || id, 'mono')));
+    return cards(section('General', rowsOf(entries, 'Info', 'General', x), copyId(dev.id || id)),
+      section('Hardware', facts(pair('Hardware', hw?.name, { to: hw?.id && recorder?.id ? `status/recorder:${recorder.id}/hw:${hw.id}` : '' }),
+        pair('Recording server', recorder?.id ? recorder.name || '' : '', { to: `status/recorder:${recorder?.id}` }),
+        pair('Model', hw?.model), pair('Address', hw?.address), pair('Enabled', hw ? yes(hw.enabled) : ''), dev.channel === undefined || dev.channel === null ? null : pair('Port', String(dev.channel + 1)), shownId(dev.id || id))));
   }
 
   const base = `devices/${kind}/${encodeURIComponent(id)}`;
