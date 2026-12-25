@@ -114,7 +114,7 @@ pointer a row shows its latest value. Where a row counts cameras or recording se
 
 ## Settings
 
-**System > OpenXClient > Configuration**, card **Statistics**:
+**System > OpenXClient > General**, card **Statistics**:
 
 - **Statistics**: the switch in the head keeps them or stops keeping them. Nothing is deleted when it is off.
 - **At most**: how much room they may take, 1 GB by default. When the file is full the oldest days go first. A size below what the statistics take at that moment deletes the oldest of them at once and for good; the page asks first.

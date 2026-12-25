@@ -117,7 +117,7 @@ or Disabled.
 
 ### Check the connection
 
-**System > OpenXClient > Configuration** (administrators) lists the recording servers with a **Check** button. It
+**System > OpenXClient > General** (administrators) lists the recording servers with a **Check** button. It
 tries the direct connection from the service to each recording server and says **Connected**, **Failed** or
 **Disabled**. Status, live pictures, recordings and PTZ need this connection.
 

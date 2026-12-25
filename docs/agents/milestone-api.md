@@ -170,7 +170,7 @@ GenericByteData, ServerCommandService, recorder SOAP) at
   account that is locked, `ChangePassword`; a Windows account that is refused or has no role) it is not sent again for 1
   minute, then 2, 5 and at most 10; meanwhile every call that needs a token fails at once with the sentence of the refusal,
   and nothing is asked. After the hold one login goes out; one that is taken ends it. A fault of the server and no answer
-  start no hold (the breaker's). Setting the connection (first setup, the Configuration page: `Conn::connect`) starts without
+  start no hold (the breaker's). Setting the connection (first setup, the General page: `Conn::connect`) starts without
   a hold; the tries of the worker with the stored settings (`connect_stored`) keep it. Said once when it starts and once
   when it works again (`log::trouble`, key `login <server>`). A user's session is over at its first refusal instead (`gave_up`).
 - [M] A management server out of breath (its database connections used up) answers nothing for a minute

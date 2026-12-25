@@ -1,5 +1,5 @@
 // Statistics over time (crate::statistics of the service): the page Statistics (key `statistics`, the button in the
-// notch at the bottom of the Overview) and its settings (`statisticsCard`, a card of the Configuration page). For administrators.
+// notch at the bottom of the Overview) and its settings (`statisticsCard`, a card of the General page). For administrators.
 //
 //   statisticsPage(main, ctx)   one card: zoom, a strip of all that is kept, and a row per source that was added
 //   statisticsCard()
@@ -1199,7 +1199,7 @@ export function statisticsPage(main, { chrome }) {
 
 // ---------- the settings
 
-/** The card Statistics of the Configuration page: `{ el, stop }`. What is changed in it is saved at once. */
+/** The card Statistics of the General page: `{ el, stop }`. What is changed in it is saved at once. */
 export function statisticsCard() {
   let over = false;
   const keepOn = h('ak-switch', { 'aria-label': 'Keep statistics' });

@@ -535,7 +535,7 @@ impl IntoResponse for ApiError {
 
 /// A failure of Milestone is a 502 with what it said. Its 404 is not made "no longer exists"
 /// here: only a request about one thing knows what is gone (`gone`), and at a login or on the
-/// Configuration page a 404 means that no Milestone answers at the address (`no_milestone`).
+/// General page a 404 means that no Milestone answers at the address (`no_milestone`).
 /// Its 403 is the answer to a user whose own login may not do this: a 403 with a plain sentence.
 impl From<MsError> for ApiError {
     fn from(e: MsError) -> Self {
@@ -655,7 +655,7 @@ fn no_milestone(server: &str) -> impl Fn(MsError) -> ApiError + '_ {
     }
 }
 
-/// As `no_milestone`, for who sets the address: an administrator on the Configuration page, and the
+/// As `no_milestone`, for who sets the address: an administrator on the General page, and the
 /// first setup, which only the computer of the service gets. They are told the cause as far as it
 /// can be told (the name, a refused connection, no answer in time, the certificate, an address
 /// that sends on elsewhere); never the words of whatever answered.
@@ -1551,7 +1551,7 @@ async fn refused_login<T>(status: StatusCode, sentence: impl Into<String>) -> Re
 /// name is made to point here (DNS rebinding) comes from this computer too, but under its own name.
 async fn setup(State(app): State<App>, axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, headers: HeaderMap, uri: axum::http::Uri, Json(mut req): Json<Login>) -> R {
     if stored(&app) {
-        return Err(conflict("The service account is set up already. An administrator changes it under Configuration."));
+        return Err(conflict("The service account is set up already. An administrator changes it under General."));
     }
     let host = uri.authority().map(|a| a.as_str()).or_else(|| headers.get(header::HOST).and_then(|v| v.to_str().ok())).and_then(host_port);
     let here = host.is_some_and(|(name, _)| name == "localhost" || name.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.to_canonical().is_loopback()));
@@ -1669,7 +1669,7 @@ async fn set_own_password(app: App, name: String, password: zeroize::Zeroizing<S
     let service = app.conn.client().ok_or_else(|| fail(StatusCode::BAD_GATEWAY, "The service is not connected to Milestone, so the new password cannot be set here now"))?;
     // The service would go on with the old one and stand still.
     if service_login(&app).await.is(&name, "") {
-        return Err(bad("This is the login of the service itself. Set its new password in a client of Milestone, then under Configuration."));
+        return Err(bad("This is the login of the service itself. Set its new password in a client of Milestone, then under General."));
     }
     let (sid, enabled) = service.basic_user_named(&name).await?.ok_or_else(|| fail(StatusCode::NOT_FOUND, "This user is gone"))?;
     if !enabled {
@@ -1865,7 +1865,7 @@ fn status_of(app: &AppState) -> Value {
     })
 }
 
-/// The login of the service, for the Configuration page (administrators only, as all of it).
+/// The login of the service, for the General page (administrators only, as all of it).
 async fn get_connection(State(app): State<App>) -> Json<Value> {
     let mut cs = app.conn.settings().or_else(|| app.store.connection()).unwrap_or_default();
     cs.password = None; // never leaves the service
@@ -2077,7 +2077,7 @@ async fn update_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
     let service = service_login(&app).await;
     // The service would go on with the old password and stand still.
     if password.is_some() && service.is(&name, &sid) {
-        let e = bad("This is the login of the service itself. Change its password in Management Client, then enter it under Configuration.");
+        let e = bad("This is the login of the service itself. Change its password in Management Client, then enter it under General.");
         note_refused(&app, &who, "Basic user updated", &name, &e);
         return Err(e);
     }
@@ -2636,7 +2636,7 @@ async fn delete_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
     let sid = user_id(&sid)?;
     let name = basic_user_name(&me, &sid).await;
     let refused = if service_login(&app).await.is(&name, &sid) {
-        Some("This is the login of the service itself. Deleted, OpenXClient could no longer work. Give the service another login under Configuration first.")
+        Some("This is the login of the service itself. Deleted, OpenXClient could no longer work. Give the service another login under General first.")
     } else if name.eq_ignore_ascii_case(&who) || sid.eq_ignore_ascii_case(me.sid()) {
         Some("You cannot delete the user you are signed in with.")
     } else {
@@ -3289,7 +3289,7 @@ async fn milestone_log_facets(Extension(me): Extension<Me>, Path(kind): Path<Str
 /// when there is none, and one per recording server that is switched on. Never asked on a
 /// timer: only when someone presses "Check", which is written into the activity. `token` says
 /// whether Milestone gave the service a token for them; the token itself never leaves the service.
-/// Asked with the login of the service, from the Configuration page: for administrators only.
+/// Asked with the login of the service, from the General page: for administrators only.
 async fn milestone_recorders(State(app): State<App>, Extension(Who(who)): Extension<Who>) -> R {
     let list = match app.conn.recorders().await {
         Ok(list) => list,
@@ -4025,12 +4025,12 @@ mod tests {
         let gone_400 = MsError { message: "PATCH hardware/1/hardwareDriverSettings/1 failed (400): The hardware does not exist. The system could not retrieve its settings.".into(), status: Some(400), bad_login: false };
         assert_eq!(said(part_refused(&HARDWARE, gone_400.clone())).1, "This hardware no longer exists");
         assert_eq!(part_refused(&CAMERA, gone_400).0, StatusCode::BAD_REQUEST);
-        // At a login and on the Configuration page a 404 means a wrong address.
+        // At a login and on the General page a 404 means a wrong address.
         assert_eq!(said(no_milestone("https://vms.example")(ms(404))), (StatusCode::BAD_GATEWAY, "No Milestone management server answers at https://vms.example (404 Not Found). Check the address.".into()));
         // Anything else is a fixed sentence: what answered at the address is not repeated to whoever asks.
         assert_eq!(said(no_milestone("https://vms.example")(ms(500))).1, "The Milestone management server answered with an error (500). The log of the service says more.");
         assert_eq!(said(no_milestone("https://vms.example")(MsError::new("https://vms.example did not answer: <html>secret words</html>"))).1, "The Milestone management server did not answer. The log of the service says more.");
-        // Who sets the address (the Configuration page, the first setup) is told the cause; who signs in is not.
+        // Who sets the address (the General page, the first setup) is told the cause; who signs in is not.
         let unreached = |cause: &str| MsError::new(format!("https://vms.example did not answer ({cause}): words of the system (os error 1)."));
         let told = |e: MsError| (said(why_not("https://vms.example")(e.clone())).1, said(no_milestone("https://vms.example")(e)).1);
         let plain = "The Milestone management server did not answer. The log of the service says more.";
@@ -5068,7 +5068,7 @@ mod tests {
         assert_eq!((&after["setup"], &after["user"], &after["serverUrl"], &after["terms"]), (&json!(false), &Value::Null, &Value::Null, &Value::Null));
         assert!(!terms::owed(&app));
         assert_eq!(ask(at, "GET", "/api/audit", &[], "").await, (401, "Sign in first".into()));
-        // Once: after that an administrator changes it under Configuration.
+        // Once: after that an administrator changes it under General.
         assert_eq!(ask(at, "POST", "/api/setup", &json, &setup(&fake.base, "boss", "pw")).await.0, 409);
         // Then everyone signs in with their own account.
         let (status, answer, boss, _) = log_in(at, "boss", "pw", false).await;
@@ -5279,7 +5279,7 @@ mod tests {
         // The last digit chooses the user of the stand-in: 0 the service, 1 who asks, 2 another one, 9 one that cannot be read.
         let user = |n: u8| format!("/api/basicusers/S-1-5-21-1-2-3-{n}");
         let (status, said) = ask(at, "PUT", &user(0), &me, "{\"description\":\"x\",\"password\":\"Other-Secret-8831\"}").await;
-        assert_eq!((status, said.as_str()), (400, "This is the login of the service itself. Change its password in Management Client, then enter it under Configuration."));
+        assert_eq!((status, said.as_str()), (400, "This is the login of the service itself. Change its password in Management Client, then enter it under General."));
         // Who it is cannot be read: it may be the login of the service.
         assert_eq!(ask(at, "PUT", &user(9), &me, "{\"description\":\"x\",\"password\":\"Other-Secret-8831\"}").await.0, 403);
         for (n, why) in [(0, "This is the login of the service itself. Deleted, OpenXClient could no longer work."), (1, "You cannot delete the user you are signed in with.")] {

@@ -60,7 +60,7 @@ export async function tellUpdate() {
     h('div', { class: 'upd-acts' },
       pill("See what's new", () => { closeNotice(); showRelease(r); }, 'primary'),
       pill('Maybe later', () => { keep(LATER, JSON.stringify({ user: who, version: r.version, until: Date.now() + LATER_FOR })); closeNotice(); }),
-      h('button', { type: 'button', class: 'pill small', 'data-tip': 'Turns the daily check off for all administrators. It can be turned on again under Configuration.', onclick: async () => {
+      h('button', { type: 'button', class: 'pill small', 'data-tip': 'Turns the daily check off for all administrators. It can be turned on again under General.', onclick: async () => {
         try { await put('settings/updates', { daily: false }); closeNotice(); toast('The daily check is off', { kind: 'ok' }); } catch (e) { toast(e.message, { kind: 'bad' }); }
       } }, "Don't notify me")));
   document.body.append(notice);

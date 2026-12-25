@@ -175,7 +175,7 @@ pub fn read_login(status: u16, body: &str) -> Res<Login> {
     }
     match status {
         200..=299 => {}
-        401 | 403 => return Err(failed(format!("Milestone did not accept the login of the service for the recording servers ({status}). Check the login under Configuration."))),
+        401 | 403 => return Err(failed(format!("Milestone did not accept the login of the service for the recording servers ({status}). Check the login under General."))),
         404 => return Err(failed(format!("This Milestone has no sign-in for the recording servers at {LOGIN_PATH} (404)."))),
         _ => {
             let said = cut(body);
@@ -895,7 +895,7 @@ pub fn read_device_statistics(name: &str, status: u16, body: &str) -> Result<Vec
 pub fn unreachable(name: &str, address: &str, timed_out: bool, why: &str) -> String {
     let low = why.to_lowercase();
     if low.contains("certificate") || low.contains("trust") {
-        return format!("The certificate of {name} at {address} is not trusted by this computer: {}. Switch on \"Accept untrusted certificates\" under Configuration to talk to it anyway.", why.trim_end_matches('.'));
+        return format!("The certificate of {name} at {address} is not trusted by this computer: {}. Switch on \"Accept untrusted certificates\" under General to talk to it anyway.", why.trim_end_matches('.'));
     }
     if timed_out {
         return unanswered(name, address, PROBE_TIMEOUT);
@@ -1556,7 +1556,7 @@ pub(crate) mod tests {
         assert_eq!(refused, "Rec is not reachable at http://rec:7563/: No connection could be made because the target machine actively refused it. (os error 10061). OpenXClient needs a direct network path to the recording server on this port.");
         assert!(unreachable("Rec", "http://rec:7563/", true, "operation timed out").starts_with("Rec did not answer at http://rec:7563/ within 3 seconds."));
         let untrusted = unreachable("Rec", "https://rec:7563/", false, "The certificate chain was issued by an authority that is not trusted.");
-        assert!(untrusted.starts_with("The certificate of Rec at https://rec:7563/ is not trusted by this computer") && untrusted.contains("\"Accept untrusted certificates\" under Configuration"));
+        assert!(untrusted.starts_with("The certificate of Rec at https://rec:7563/ is not trusted by this computer") && untrusted.contains("\"Accept untrusted certificates\" under General"));
     }
 
     #[test]

@@ -92,7 +92,7 @@ and at the end of an error message in the page: "(reference 1a2b3c4d5e6f)". On t
 
 ### Level and files
 
-**System > OpenXClient > Configuration**, section **Logging**:
+**System > OpenXClient > General**, section **Logging**:
 
 | | |
 | --- | --- |
@@ -109,9 +109,9 @@ Older files are named `openxclient-<day>-<time>.log`.
 
 ## Server report
 
-![Certificate, logging and server report on the Configuration page](../../../assets/screens/connection.png)
+![Certificate, logging and server report on the General page](../../../assets/screens/connection.png)
 
-**System > OpenXClient > Configuration**, section **Server report**: choose the **Days of logs** (1, 3, 7 or 14),
+**System > OpenXClient > General**, section **Server report**: choose the **Days of logs** (1, 3, 7 or 14),
 tick **Anonymise names and addresses** if you like, and press **Download**. You get one ZIP file to send to
 whoever helps you.
 

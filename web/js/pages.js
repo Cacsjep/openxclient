@@ -632,7 +632,7 @@ export function reportsPage(main, { chrome }) {
 // ---------- connection
 
 export function settingsPage(main, { chrome, signOut }) {
-  chrome({ title: 'Configuration', icon: 'cog' });
+  chrome({ title: 'General', icon: 'cog' });
   const statistics = statisticsCard();
   const outcome = h('p', { class: 'hint' });
   const body = h('div', {});

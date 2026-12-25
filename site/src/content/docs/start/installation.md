@@ -137,7 +137,7 @@ What can go wrong is said in a sentence:
 An account that is not in the Administrators role is refused, and nothing is stored. An address that starts with
 `http://` is taken, with a warning: passwords then go to the management server unencrypted.
 
-To change the service account or the server later: **System > OpenXClient > Configuration** (administrators only).
+To change the service account or the server later: **System > OpenXClient > General** (administrators only).
 
 :::caution
 Before you change to **another** management server: users who are off shift on a [work schedule](../../guide/work-schedules/)
@@ -158,7 +158,7 @@ A browser does not trust a self-signed certificate, so it warns. Two ways to end
 Use a certificate from your organisation's certificate authority, issued for the name under which people open
 the page.
 
-1. **System > OpenXClient > Configuration**, section **Certificate**, **Use your own certificate…**.
+1. **System > OpenXClient > General**, section **Certificate**, **Use your own certificate…**.
 2. Choose what you have:
    - **A certificate and its key (PEM)**: the certificate file (followed by any intermediate certificates) and
      the private key, not protected by a password.
@@ -206,7 +206,7 @@ A certificate the browser trusts is also what [Install as app](../install-as-app
 
 ### Change the port
 
-**System > OpenXClient > Configuration**, **Web page**, **Port** (administrators only). The service listens on the new port at
+**System > OpenXClient > General**, **Web page**, **Port** (administrators only). The service listens on the new port at
 once, without a restart, and your page moves there by itself.
 
 - A port another program uses is refused, and so is one that browsers do not open (6000, for example). Nothing is
@@ -240,7 +240,7 @@ OpenXClient looks once a day whether there is a new version. Administrators see 
 - **Maybe later** hides the notice for a week.
 - **Don't notify me** switches the daily check off for all administrators.
 
-The switch and **Check now** are under **System > OpenXClient > Configuration**, card **Version**. The service asks
+The switch and **Check now** are under **System > OpenXClient > General**, card **Version**. The service asks
 GitHub for this and sends nothing about your system. Without a way to the internet nobody is notified.
 
 After an update from a version without terms of use, the first administrator who signs in is asked to accept them.

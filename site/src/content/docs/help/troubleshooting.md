@@ -37,7 +37,7 @@ for one file to send to somebody who helps.
 - **The certificate ran out and the browser no longer lets you in**: put a
   [PFX file into the data folder](../../start/installation/#without-the-page-a-pfx-file-in-the-data-folder), or
   open the page on the computer of the service, continue past the warning and replace the certificate on the
-  Configuration page.
+  General page.
 
 ## "The service does not answer"
 
@@ -71,7 +71,7 @@ on purpose: a server that is out of breath recovers sooner when nobody hammers i
 What to check:
 
 - Is the **Management Server** service running, and its SQL Server?
-- Does the computer of the service reach it? **System > OpenXClient > Configuration** shows the address.
+- Does the computer of the service reach it? **System > OpenXClient > General** shows the address.
 - A management server whose database connections are used up answers nothing for a minute and then with an
   error page. It recovers within seconds once the load stops. If this happens while many permissions are being
   saved somewhere else (a script, another tool), stop that.
@@ -80,7 +80,7 @@ The pictures of people who are watching go on meanwhile.
 
 ## The connection to Milestone cannot be saved
 
-On the first-setup card and on the Configuration page the reason is said in a sentence:
+On the first-setup card and on the General page the reason is said in a sentence:
 
 | The page says | |
 | --- | --- |
@@ -98,7 +98,7 @@ The service account must be a **basic user** or a Windows account in the **Admin
 Its password was changed, or the account was deactivated or deleted. Work schedules and reports stop, and the
 status says **Not connected**.
 
-- An administrator who can still sign in: **System > OpenXClient > Configuration**, type the new password, **Save
+- An administrator who can still sign in: **System > OpenXClient > General**, type the new password, **Save
   and connect**.
 - If nobody can sign in: on the computer of the service, in an administrator PowerShell, stop the service, start
   the program once by hand with `--reset-connection` (it says "The stored service account was removed." and ends)
@@ -126,7 +126,7 @@ else is kept.
 The service talks to every recording server directly, on its port (7563 unless changed). Without that there is
 no status, no picture, no recording and no PTZ for its cameras.
 
-- **System > OpenXClient > Configuration**, **Recording servers**, **Check** says which servers are reached.
+- **System > OpenXClient > General**, **Recording servers**, **Check** says which servers are reached.
 - The service uses the address Milestone has for the recording server. From the computer of the service that
   name must resolve and the port must be open.
 - A server that answered before is shown **Not connected** only after three failures in a row, so that one

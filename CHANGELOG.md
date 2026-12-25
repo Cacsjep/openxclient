@@ -10,7 +10,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Changed
 
 - **Devices under their hardware**: In the tree a hardware shows its cameras and its other devices in use, and everything disabled in one row that opens on a press.
-- **Configuration page**: The Connection page is called Configuration, has two columns with wider fields, a Save button only where something was changed, and the settings of the statistics.
+- **General page**: The Connection page is called General, has two columns with wider fields, a Save button only where something was changed, and the settings of the statistics.
 
 ## [1.4.0] - 2026-12-25
 

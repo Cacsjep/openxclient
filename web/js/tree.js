@@ -199,7 +199,7 @@ function build() {
         { key: 'reports', kind: 'page', title: 'Reports', icon: 'chart' },
         { key: 'activity', kind: 'page', title: 'Activity', icon: 'history' },
         { key: 'log', kind: 'page', title: 'Log', icon: 'info' },
-        { key: 'connection', kind: 'page', title: 'Configuration', icon: 'cog' },
+        { key: 'connection', kind: 'page', title: 'General', icon: 'cog' },
         { key: 'assistants', kind: 'page', title: 'AI Assistant', icon: 'comment' },
       ] }] : []),
       // Read live from Milestone (XProtect 2026 R1 and newer).
