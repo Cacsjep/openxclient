@@ -934,7 +934,9 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
 - [C] Browser protocol of `/api/archive` (WebSocket): JSON commands and state, binary frames with a
   16-byte header: kind (u8), flags (u8; bit 0 key frame, bit 1 decode only, do not show), cell (u16),
   generation (u32, changes only when the decoder is set up anew; a seek is told by `epoch` in the JSON
-  clock, and the page drops frames of an older one), time in ms (u64).
+  clock, and the page drops frames of an older one), time in ms (u64). A key-frame seek (`exact:false`,
+  not playing) into the group whose key frame a cell shows brings no picture: the cell says once
+  `{"type":"kept","cell":n,"epoch":e}`, so that the time-lapse does not wait for one.
 - [M] A WebCodecs decoder **holds its last frames**: when nothing follows (pause, one step) the page
   calls `flush()` and feeds the group again before the next picture.
 - Limits: `archiveMaxSessions` 16, `archiveMaxPerUser` 4, `archiveMaxCells` 16 cameras per session. A

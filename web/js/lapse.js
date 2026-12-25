@@ -163,12 +163,13 @@ export function timeLapse({ cameras, session, line, changed, exportIt }) {
     runTimer = setTimeout(follow, 20);
   }
   // The next one not before every cell that plays drew a picture, so that a slow recording server slows the run down
-  // instead of seeks piling up. A cell that says why it has none (no recording, not allowed) is not waited for.
+  // instead of seeks piling up. A cell that says why it has none (no recording, not allowed), or of which the service
+  // says that this moment is in the picture it shows, is not waited for.
   function follow() {
     if (!run) return;
     if (session() !== run.s) { halt(); return; }
     const waited = performance.now() - run.sent;
-    const came = () => run.s.answered && run.s.cells.every((c, n) => c.drawn > run.mark[n] || !['', 'connecting', 'ok'].includes(c.state));
+    const came = () => run.s.answered && run.s.cells.every((c, n) => c.drawn > run.mark[n] || c.kept >= run.s.clock.epoch || !['', 'connecting', 'ok'].includes(c.state));
     if (waited < WAIT_MOST && (waited < 1000 / set.fps || !came())) { runTimer = setTimeout(follow, 20); return; }
     run.at += 1;
     send();

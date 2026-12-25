@@ -33,6 +33,7 @@ function cellPlayer(index, name, send, onPrivacy) {
   let serial = 0;
   let shownAt = 0; // the time of the picture on the canvas
   let drawn = 0; // pictures put on the canvas: a time-lapse waits for the next one
+  let kept = 0; // the epoch of the last seek the service said brings no new picture
   let state = '';
   // The privacy mask (privacy.js): undefined until the service said it on this connection; no picture before.
   let mask;
@@ -187,6 +188,8 @@ function cellPlayer(index, name, send, onPrivacy) {
     get config() { return cfg; },
     get shownAt() { return shownAt; },
     get drawn() { return drawn; },
+    get kept() { return kept; },
+    kept_(m) { kept = m.epoch; },
     /** What the service said of the cell last. */
     get state() { return state; },
     // At a pause the pictures the decoder still holds are asked for at once, not after the long wait of playing.
@@ -276,6 +279,7 @@ export function archiveSession({ cameras, time, play = 0, reason = heldReason(),
         onClock({ ...clock, note: m.note || '' });
       } else if (m.type === 'cell') cells[m.cell]?.say(m.state, m.text);
       else if (m.type === 'config') cells[m.cell]?.config_(m);
+      else if (m.type === 'kept') cells[m.cell]?.kept_(m);
       else if (m.type === 'mask') cells[m.cell]?.mask_(m);
       else if (m.type === 'lift') cells[m.cell]?.lift_(m);
       else if (m.type === 'session' && m.state !== 'ok') {
