@@ -59,7 +59,6 @@ export function alarmViewsNode() {
 }
 
 const viewActions = (v) => [
-  { label: 'Open', icon: 'siren', run: () => go(`alarmview:${v.id}`) },
   { label: 'Rename…', icon: 'edit', run: () => renameAlarmView(v) },
   { label: 'Delete…', icon: 'trash', danger: true, run: () => deleteAlarmView(v) },
 ];

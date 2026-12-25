@@ -665,8 +665,9 @@ export function hardwarePage(main, { chrome, param }) {
       const first = rows === null;
       rows = [...r.rows].sort(byNameOf);
       const hw = side.cfg()?.hardware;
-      if (rows.length) showTiles(rows);
-      else { for (const v of tiles.values()) v.destroy(); tiles.clear(); fill(stage, h('ak-empty', { heading: 'No cameras' })); }
+      const shown = rows.filter((c) => c.state !== 'disabled'); // a disabled camera has no picture: it is on the tab Devices
+      if (shown.length) showTiles(shown);
+      else { for (const v of tiles.values()) v.destroy(); tiles.clear(); fill(stage, h('ak-empty', { heading: rows.length ? 'No enabled cameras' : 'No cameras' })); }
       fill(summary, hw ? enabledWord(hw.enabled) : null, h('span', { class: 'live-where' }, [hw?.model, hw?.address].filter(Boolean).join(' · ')));
       if (first && rows.length && !side.dirty()) side.redraw(); // the list of devices shows their state
     } catch (e) { tell(failed, e.message); }

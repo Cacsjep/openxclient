@@ -228,7 +228,6 @@ export function rolesPage(main, { chrome }) {
   scroll.addEventListener('pointerleave', () => { column = undefined; hover(); });
   const roleOf = (tr) => S.data.roles.find((r) => r.id === tr?.dataset.id);
   const menu = (r, x, y) => menuAt(x, y, [
-    { label: 'Open', icon: 'next', key: 'Enter', run: () => go(`role:${r.id}`) },
     S.admin && { label: 'Members…', icon: 'group', run: () => dialogs.roleMembers(r) },
     S.admin && !isAdminRole(r) && { label: 'Delete role…', icon: 'trash', danger: true, key: 'Del', run: () => dialogs.deleteRole(r) },
   ], r.name);

@@ -81,7 +81,6 @@ export function mapItemActions(n, newTileServer) {
   return [];
 }
 const mapActions = (m) => [
-  { label: 'Open', icon: kindIcon(m), run: () => go(`map:${m.id}`) },
   { label: 'Rename…', icon: 'edit', run: () => renameMap(m) },
   { label: 'Copy…', icon: 'copy', run: () => copyMap(m) },
   { label: 'Delete…', icon: 'trash', danger: true, run: () => deleteMap(m) },

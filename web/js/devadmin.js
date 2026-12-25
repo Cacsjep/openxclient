@@ -720,7 +720,7 @@ export function deviceGroupPage(main, { chrome, param }) {
   if (!wall) {
     body.addEventListener('click', (e) => { const row = e.target.closest('.row[data-id]'); if (row && !e.target.closest('button')) openRow(row); });
     rowKeys(body, '.row[data-id]', { open: openRow, del: (row) => { const d = deviceAt(row); if (d) bulkDelete([inGroup(d)]); },
-      menu: (row, x, y) => { const d = deviceAt(row); if (d) menuAt(x, y, [...deviceActions(kind, d, keyAt(d)), can('management') && { label: `Remove from “${inGroup(d).inDevGroup.name}”`, icon: 'minus', run: () => removeFromGroup(kind, inGroup(d).inDevGroup, [d]) }], d.name); } });
+      menu: (row, x, y) => { const d = deviceAt(row); if (d) menuAt(x, y, [...deviceActions(kind, d), can('management') && { label: `Remove from “${inGroup(d).inDevGroup.name}”`, icon: 'minus', run: () => removeFromGroup(kind, inGroup(d).inDevGroup, [d]) }], d.name); } });
   }
 
   const off = whenGroupsChange(() => (main.isConnected ? paint() : off()));
@@ -969,16 +969,16 @@ async function replaceHardware(hw) {
 }
 
 /** What the menu of a hardware offers. `hw`: { id, name, enabled, recorderId }. Asks Milestone which tasks this hardware has. */
-export async function hardwareActions(hw, { open = true } = {}) {
-  const toOpen = open && { label: 'Open', icon: 'next', run: () => go(`status/recorder:${hw.recorderId}/hw:${hw.id}`) };
-  if (!can('hardware')) return [toOpen]; // Milestone lets this user change no hardware
+export async function hardwareActions(hw) {
+  const toDevices = { label: 'Devices…', icon: 'shapes', run: () => hardwareDevices(hw) };
+  if (!can('hardware')) return [toDevices]; // Milestone lets this user change no hardware
   let tasks = {};
   let unread = '';
   try { tasks = await get(`hardware/${encodeURIComponent(hw.id)}/actions`); } catch (e) { unread = e.message; }
   const recorders = lastStatus()?.recorders || [];
   const path = `hardware/${encodeURIComponent(hw.id)}`;
   return [
-    toOpen,
+    toDevices,
     manyEntry(hw.cameraIds || hardwareById(hw.id)?.cameraIds || []),
     // What Milestone offers for this hardware could not be asked: said in the menu, with the reason behind it.
     unread && { label: 'Update, move and replace could not be asked for', icon: 'info', run: () => toast(unread, { kind: 'bad' }) },
@@ -993,11 +993,39 @@ export async function hardwareActions(hw, { open = true } = {}) {
   ];
 }
 
+/** "Devices…" of a hardware: all its devices by kind, each a row that opens the device. "Hide disabled" starts ticked. */
+async function hardwareDevices(hw) {
+  let devices;
+  try { devices = (await get(`hardware/${encodeURIComponent(hw.id)}/devices`)).devices || {}; } catch (e) { toast(e.message, { kind: 'bad' }); return; }
+  const hide = h('ak-check', { checked: true }, 'Hide disabled');
+  let shown = []; // headings and lists stand in the dialog itself, where its spacing is
+  const d = h('ak-dialog', { label: `Devices of ${hw.name}`, class: 'hw-devices' }, hide, h('button', { slot: 'foot', class: 'pill', type: 'button', 'data-close': true }, 'Close'));
+  const paint = () => {
+    const groups = DEVICE_KINDS.map((k) => {
+      const rows = [...(devices[k.kind] || [])].filter((dev) => !hide.checked || dev.enabled).sort((a, b) => (a.channel ?? 0) - (b.channel ?? 0) || byNameOf(a, b));
+      if (!rows.length) return null;
+      return [h('div', { class: 'cap' }, k.title), h('div', { class: 'group' }, rows.map((dev) => {
+        const inner = [h('span', { class: 'cut start' }, icon(k.icon, 'go')), h('span', { class: 'grow' }, h('span', { class: 'title' }, dev.name || '')), enabledWord(dev.enabled)];
+        const key = `status/recorder:${hw.recorderId}/hw:${hw.id}/${k.kind === 'cameras' ? 'cam' : `dev:${k.kind}`}:${dev.id}`;
+        return hw.recorderId ? h('button', { class: 'row', type: 'button', onclick: () => { d.close(); go(key); } }, inner, arrow()) : h('div', { class: 'row' }, inner);
+      }))];
+    }).filter(Boolean).flat();
+    for (const el of shown) el.remove();
+    shown = groups.length ? groups : [h('ak-empty', { heading: hide.checked && DEVICE_KINDS.some((k) => devices[k.kind]?.length) ? 'No enabled devices' : 'No devices' })];
+    hide.after(...shown);
+  };
+  hide.addEventListener('change', paint);
+  d.addEventListener('close', (e) => { if (e.target !== d || d.querySelector('dialog')?.open) return; setTimeout(() => d.remove(), 400); });
+  document.body.append(d);
+  paint();
+  d.open();
+}
+
 /** The menu of the page of a hardware, opened under its button. */
 export async function hardwareMenu(id, button) {
   let hw = hardwareById(id);
   if (!hw) { try { const cfg = await get(`hardware/${encodeURIComponent(id)}`); hw = { id, name: cfg.hardware?.name || '', enabled: !!cfg.hardware?.enabled, recorderId: cfg.recorder?.id || '' }; } catch (e) { toast(e.message, { kind: 'bad' }); return; } }
-  const items = await hardwareActions(hw, { open: false });
+  const items = await hardwareActions(hw);
   const r = button.getBoundingClientRect();
   menuAt(r.left, r.top - 8 - 34 * items.filter(Boolean).length, items);
 }
@@ -1019,12 +1047,24 @@ async function addOneToGroup(kind, c) {
   if (g) await addToGroup(kind, g, [c]);
 }
 
+/** "Go to hardware": the page of the hardware a device is on. `find` answers [recording server id, hardware id]. */
+const toHardware = (find) => ({ label: 'Go to hardware', icon: 'chip', run: async () => {
+  try {
+    const [recorderId, id] = await find();
+    if (recorderId && id) go(`status/recorder:${recorderId}/hw:${id}`);
+    else toast('Milestone names no hardware for it.', { kind: 'warn' });
+  } catch (e) { toast(e.message, { kind: 'bad' }); }
+} });
+
 /** What the menu of a camera offers. `c`: { id, name, enabled or state }; `key` is where the tree has it. */
 export function cameraActions(c, key) {
   const on = c.enabled ?? (c.state ? c.state !== 'disabled' : true);
   const path = `cameras/${encodeURIComponent(c.id)}`;
+  const recorderId = cameraById(c.id)?.recorderId;
+  const hw = recorderId && hardwareIn(recorderId).find((x) => (x.cameraIds || []).includes(c.id));
   return [
-    { label: 'Open', icon: 'next', run: () => go(key) },
+    // Not on a row that stands under its hardware already.
+    hw && !String(key).includes(`hw:${hw.id}`) && toHardware(() => [recorderId, hw.id]),
     can('cameras') && { label: 'Rename…', icon: 'edit', run: () => renameItem(path, c, 'camera') },
     can('cameras') && { label: 'Enabled', icon: on ? 'check' : '', run: () => setEnabled(path, c, !on) },
     can('management') && { label: 'Add to group…', icon: 'folder', run: () => addOneToGroup('cameras', c) },
@@ -1038,13 +1078,14 @@ export const outputActions = (d) => (d.enabled && can('switchOutputs') ? SWITCHE
   if (await confirmDialog('', { title: `${word} “${d.name}”?`, ok: word, danger: true, run: () => post(`devices/outputs/${encodeURIComponent(d.id)}/switch`, { do: what }) })) toast(`${did} “${d.name}”`, { kind: 'ok' });
 } })) : []);
 
-/** What the menu of a microphone, speaker, metadata device, input or output offers. `d`: { id, name, enabled }; `key` is where it is opened from. */
-export function deviceActions(kind, d, key) {
+/** What the menu of a microphone, speaker, metadata device, input or output offers. `d`: { id, name, enabled }. */
+export function deviceActions(kind, d) {
   const path = `devices/${kind}/${encodeURIComponent(d.id)}`;
   const item = { ...d, devKind: kind };
   const switches = kind === 'outputs' ? outputActions(d) : [];
   return [
-    { label: 'Open', icon: 'next', run: () => go(key) },
+    // The tree knows the hardware of cameras only: of another device it is asked when pressed.
+    toHardware(async () => { const cfg = await get(path); return [cfg.recorder?.id, cfg.hardware?.id]; }),
     ...(switches.length ? [{ sep: true }, ...switches, { sep: true }] : []),
     can(kind) && { label: 'Rename…', icon: 'edit', run: () => renameItem(path, item, kindOf(kind).one) },
     can(kind) && { label: 'Enabled', icon: d.enabled ? 'check' : '', run: () => setEnabled(path, item, !d.enabled) },

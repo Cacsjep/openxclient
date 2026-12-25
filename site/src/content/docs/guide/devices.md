@@ -87,15 +87,15 @@ read 5000 cameras; when Milestone has more, a line at the end says how many are 
 
 ## Cameras
 
-The menu of a camera in the tree: **Open**, **Rename…**, **Enabled**, **Add to group…** and, under a group,
-**Remove from "…"** with the name of the group.
+The menu of a camera in the tree: **Go to hardware** (where the camera is not shown under its hardware
+already), **Rename…**, **Enabled**, **Add to group…** and, under a group, **Remove from "…"** with the name of the group.
 
 With several cameras chosen the menu has **[Settings of N cameras…](../camera-settings/#several-cameras-at-once)**, **Add N … to a group…**, **Enable N** and **Disable N**.
 
 ## Microphones, speakers, metadata, inputs and outputs
 
 Open one from the tree, from its group or from the tab **Devices** of its [hardware](../hardware/). The menu is that of
-a camera: **Open**, **Rename…** (or **F2**), **Enabled**, **Add to group…**.
+a camera: **Go to hardware**, **Rename…** (or **F2**), **Enabled**, **Add to group…**.
 
 The page has the tabs Milestone has something for:
 

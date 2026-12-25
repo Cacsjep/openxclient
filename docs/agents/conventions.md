@@ -261,6 +261,11 @@ Rules and alarm definitions in detail:
 - A microphone, speaker, metadata device, input or output opens like a camera: from its row in the tree, in its group
   and on the tab Devices of its hardware (the tree then marks the hardware, whose rows are cameras only). Its page is the
   property sheet alone (but for metadata); a tab Milestone has nothing for is not there. F2, Rename…, Enabled and Add to group… as for cameras.
+  **Go to hardware** is the first entry in the menu of a camera and of every other device (`toHardware`, `devadmin.js`) and opens the page of
+  the hardware it is on; a camera shown under its hardware has no such entry. The hardware of a camera is the tree's, of another device it is read when pressed.
+- **A hardware** shows live pictures of its enabled cameras only (owner, 2026-12-25); the disabled ones are on its tab Devices. Its menu has
+  **Devices…** first (`hardwareDevices`, `devadmin.js`): a dialog 840 px wide of all its devices by kind, a press opens one, the tick "Hide disabled" starts ticked.
+  **No menu has Open where a press on the row opens it** (owner, 2026-12-25); an alarm, which a press only chooses, keeps it.
 - **The page of a metadata device** has what it recorded where a camera has its picture (owner's design, 2026-12-20): a thin
   line of 24 hours or 3 days with a mark at the time (a click or the arrow keys go there), the packets newest first (time,
   classes with their number, "Object" where the device names none, "Event", size) with "Load older", and the XML of the

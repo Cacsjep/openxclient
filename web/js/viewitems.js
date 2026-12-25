@@ -93,7 +93,6 @@ export function viewItemActions(n) {
   return dashActions(n.dash);
 }
 const dashActions = (d) => [
-  { label: 'Open', icon: 'widgets', run: () => go(`dash:${d.id}`) },
   { label: 'Rename…', icon: 'edit', run: () => renameDashboard(d) },
   { label: 'Copy…', icon: 'copy', run: () => copyDashboard(d) },
   { label: 'Delete…', icon: 'trash', danger: true, run: () => deleteDashboard(d) },

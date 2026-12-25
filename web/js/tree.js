@@ -526,7 +526,7 @@ function actions(n) {
     case 'hardware': return devadmin.hardwareActions(n.hardware); // asks Milestone first what this hardware can do
     case 'devkind': return [can('management') && { label: 'New group…', icon: 'plus', run: () => devadmin.newGroup(n.devKind) }];
     case 'devgroup': return devadmin.groupActions(n.devKind, n.devGroup);
-    case 'camera': case 'device': return [...(n.kind === 'camera' ? devadmin.cameraActions(n.camera, n.key) : devadmin.deviceActions(n.devKind, n.device, n.key)), n.inDevGroup && can('management') && { label: `Remove from “${n.inDevGroup.name}”`, icon: 'minus', run: () => devadmin.removeFromGroup(n.devKind, n.inDevGroup, [n.device]) }];
+    case 'camera': case 'device': return [...(n.kind === 'camera' ? devadmin.cameraActions(n.camera, n.key) : devadmin.deviceActions(n.devKind, n.device)), n.inDevGroup && can('management') && { label: `Remove from “${n.inDevGroup.name}”`, icon: 'minus', run: () => devadmin.removeFromGroup(n.devKind, n.inDevGroup, [n.device]) }];
     case 'groups': return [own && newGroup];
     case 'roles': return [own && { label: 'New role…', icon: 'plus', run: () => dialogs.newRole() }];
     case 'works': return [own && { label: 'New work schedule…', icon: 'plus', run: () => dialogs.newWorkSchedule() }];
@@ -576,7 +576,7 @@ function actionsOfMany(list) {
 }
 
 /**
- * The keys of the tree beside the entries that do the same (the keys below: Enter opens, F2 renames, Delete as `removeChosen`).
+ * The keys of the tree beside the entries that do the same (the keys below: F2 renames, Delete as `removeChosen`).
  * Found by the words of the entry, so an entry the key does not do gets no key.
  */
 function keyed(list, items) {
@@ -587,7 +587,7 @@ function keyed(list, items) {
       : shownUnder ? (l) => l === `Remove from “${shownUnder.name}”` : (l) => /^Remove \d+ users from where they are shown$/.test(l))
     : one?.kind === 'hardware' ? (l) => l === 'Remove hardware…' : one?.kind === 'devgroup' || one?.kind === 'dash' || one?.kind === 'alarmview' || one?.kind === 'map' ? (l) => l === 'Delete…' : shownUnder ? (l) => l === `Remove from “${shownUnder.name}”` : () => false;
   const f2 = one && ['hardware', 'camera', 'device', 'devgroup', 'dash', 'alarmview', 'map'].includes(one.kind);
-  return items.map((it) => !it || it.sep ? it : f2 && it.label === 'Rename…' ? { ...it, key: 'F2' } : del(it.label) ? { ...it, key: 'Del' } : one && it.label === 'Open' ? { ...it, key: 'Enter' } : it);
+  return items.map((it) => !it || it.sep ? it : f2 && it.label === 'Rename…' ? { ...it, key: 'F2' } : del(it.label) ? { ...it, key: 'Del' } : it);
 }
 
 /** The Delete key: users out of the group or role they are shown under (in the list of basic users: deleted, after a question), devices out of their group, hardware and device groups after a question. With the other chosen rows when it is one of them. */

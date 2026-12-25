@@ -353,7 +353,6 @@ function userList(main, { chrome, param }) {
     const list = chosen(sid);
     const one = list.length === 1 ? list[0] : null;
     menuAt(x, y, [
-      one && { label: 'Open', icon: 'next', key: 'Enter', run: () => go(`users:${param}/user:${one.sid}`) },
       one && S.admin && { label: one.kind === 'Windows' ? 'Edit groups…' : 'Edit user…', icon: 'edit', run: () => dialogs.basicUser({ existing: one }) },
       S.admin && list.every((u) => warningsOf(u.sid).length) && { label: one ? 'Dismiss warning' : 'Dismiss warnings', icon: 'check', run: () => tree.dismissWarnings(list) },
       deletable(list) && { label: one ? 'Delete user…' : `Delete ${plural(list.length, 'user')}…`, icon: 'trash', danger: true, key: param === 'basic' ? 'Del' : null, run: () => tree.deleteUsers(list) },

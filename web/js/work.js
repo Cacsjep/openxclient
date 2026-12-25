@@ -82,7 +82,7 @@ export function workList(main, { chrome }) {
     const w = workOf(c);
     if (!w) return;
     choose(c);
-    menuAt(x, y, [{ label: 'Open', icon: 'next', key: 'Enter', run: () => go(`work:${w.id}`) }, S.admin && { label: 'Delete work schedule…', icon: 'trash', danger: true, key: 'Del', run: () => deleteWork(w) }], w.name);
+    menuAt(x, y, [S.admin && { label: 'Delete work schedule…', icon: 'trash', danger: true, key: 'Del', run: () => deleteWork(w) }], w.name);
   };
   box.addEventListener('click', (e) => { const c = e.target.closest('.lc-card'); if (!c) return; choose(c); go(`work:${c.dataset.id}`); });
   rowKeys(box, '.lc-card', { across: true, menu, moved: choose, del: (c) => { const w = workOf(c); if (w && S.admin) deleteWork(w); } });

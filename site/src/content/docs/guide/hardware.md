@@ -112,7 +112,7 @@ The dialog cannot be closed while it writes to Milestone; the wait for the first
 
 ## The page of a hardware
 
-Press a hardware in the tree. On the left are the live pictures of its cameras, on the right its tabs:
+Press a hardware in the tree. On the left are the live pictures of its enabled cameras, on the right its tabs:
 
 | Tab | |
 | --- | --- |
@@ -134,6 +134,11 @@ device does not know that user.
 ## Actions
 
 The menu of a hardware (right mouse button in the tree):
+
+### Devices
+
+**Devices…** lists the cameras, microphones, speakers, metadata, inputs and outputs of the hardware; a press on one
+opens it. What is switched off is left out until **Hide disabled** is unticked.
 
 ### Rename, enable
 

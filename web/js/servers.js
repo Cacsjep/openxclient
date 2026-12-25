@@ -555,12 +555,11 @@ export function serverFolderPage(main, { chrome, param }) {
     if (el.dataset.server) {
       const at = g ? g.servers.findIndex((x) => sameId(x.id, el.dataset.server)) : -1;
       const may = g && can('management');
-      return { el, key: `fo:server:${el.dataset.server}`, group: g, server: el.dataset.server, items: () => [{ label: 'Open', icon: 'next', run: () => go(`fo:server:${el.dataset.server}`) },
-        may && at > 0 && { label: 'Move up…', icon: 'up1', run: () => reorder(g, el.dataset.server, at - 1) }, may && at >= 0 && at < g.servers.length - 1 && { label: 'Move down…', icon: 'down1', run: () => reorder(g, el.dataset.server, at + 1) }] };
+      return { el, key: `fo:server:${el.dataset.server}`, group: g, server: el.dataset.server, items: () => [may && at > 0 && { label: 'Move up…', icon: 'up1', run: () => reorder(g, el.dataset.server, at - 1) }, may && at >= 0 && at < g.servers.length - 1 && { label: 'Move down…', icon: 'down1', run: () => reorder(g, el.dataset.server, at + 1) }] };
     }
     return g ? { el, key: `fo:group:${g.id}`, items: () => (can('management') ? groupItems(g) : []) } : null;
   };
-  const groupItems = (g) => [{ label: 'Open group', icon: 'next', run: () => go(`fo:group:${g.id}`) }, { label: 'New failover group…', icon: 'plus', run: newFailoverGroup }, { label: 'Delete group…', icon: 'trash', danger: true, run: () => deleteFailoverGroup(g) }];
+  const groupItems = (g) => [{ label: 'New failover group…', icon: 'plus', run: newFailoverGroup }, { label: 'Delete group…', icon: 'trash', danger: true, run: () => deleteFailoverGroup(g) }];
   const menu = async (t, x, y) => { const items = (await t.items()).filter(Boolean); if (items.length) menuAt(x, y, items); };
   box.addEventListener('click', (e) => {
     const move = e.target.closest('button[data-move]');

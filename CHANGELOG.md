@@ -10,6 +10,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Added
 
 - **Statistics rows**: A row of several cameras names each with its value in a tooltip at the pointer, every line has a colour of its own, and cameras are chosen by the folders of their device groups, all as one line or a line each.
+- **Go to hardware**: The menu of a camera, microphone, speaker, metadata device, input or output opens the hardware it is on.
+- **Devices of a hardware**: The menu of a hardware lists all its devices to jump to one, and its page shows pictures of enabled cameras only.
 - **Boxes in search results**: What fits a metadata search is boxed on the pictures, and the pointer on a box shows it enlarged at the size it was recorded; see the docs for the limits.
 
 ### Fixed

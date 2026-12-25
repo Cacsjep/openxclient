@@ -549,7 +549,7 @@
   .sched-row > .sec { padding-bottom: 12px; }
 
   /* dialogs */
-  dialog.ak-dialog.wide { width: min(640px, calc(100vw - 32px)); }
+  dialog.ak-dialog.wide { width: min(640px, calc(100vw - 32px)); } ak-dialog.hw-devices dialog.ak-dialog { width: min(840px, calc(100vw - 32px)); }
   .ak-dialog > footer .at-start { margin-right: auto; }
   .ak-dialog .cap, .ak-dialog .caprow { margin-left: 2px; margin-top: 4px; margin-bottom: -6px; }
   .picker { display: flex; flex-direction: column; gap: 8px; }
