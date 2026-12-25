@@ -169,6 +169,9 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     areas.sort((a, b) => byName(a.namespaceName, b.namespaceName));
     let term = '';
     let onlySet = false;
+    // An area with many permissions shows what is set (and what was changed here); the rest is behind one button.
+    const FOLD_ABOVE = 8;
+    const unfolded = new Set(); // ids of the areas shown whole
     const list = h('div', { class: 'areas' });
     const named = (a, k) => a.labels?.[k.toUpperCase()] || labelOf(k); // a plug-in names its permissions itself
     const isChanged = (a) => Object.keys(a.values).some((k) => a.values[k] !== a.before[k]);
@@ -190,16 +193,30 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       show('overall', true);
     };
     const mark = () => { const n = areas.filter(isChanged).length; changed(n ? { label: `Save (${plural(n, 'change')})`, run: save } : null); };
+    const chipsOf = (a) => {
+      const keys = Object.keys(a.values).sort((x, y) => byName(named(a, x), named(a, y)));
+      const one = (k) => h('button', { class: `tri ${a.values[k].toLowerCase()}${a.values[k] !== a.before[k] ? ' changed' : ''}`, type: 'button', dataset: { key: k }, 'aria-label': `${named(a, k)}: ${a.values[k]}` }, named(a, k));
+      const rest = keys.filter((k) => a.values[k] === 'None' && a.before[k] === 'None');
+      // Whole: a short area, one that was opened, and while a search is typed (what was found must show).
+      if (keys.length <= FOLD_ABOVE || !rest.length || term) return h('div', { class: 'chips' }, keys.map(one));
+      const whole = unfolded.has(a.namespaceId);
+      const more = h('button', { class: 'area-more', type: 'button', dataset: { more: '1' }, 'aria-expanded': String(whole) }, whole ? 'Only what is set' : `${rest.length} not set`);
+      return h('div', { class: `chips${whole ? ' whole' : ''}` }, keys.filter((k) => whole || !rest.includes(k)).map(one), more);
+    };
     const paint = () => {
       const rows = areas.filter((a) => (!onlySet || Object.values(a.values).some((v) => v !== 'None')) && matches(`${a.namespaceName} ${Object.keys(a.values).map((k) => named(a, k)).join(' ')}`, term));
       fill(list, ...(rows.length ? rows.map((a) => h('div', { class: 'area', dataset: { ns: a.namespaceId } },
         h('button', { class: 'area-name', type: 'button', 'data-tip': 'All: not set → allow → deny', dataset: { all: '1' } }, a.namespaceName),
-        h('div', { class: 'chips' }, Object.keys(a.values).sort((x, y) => byName(named(a, x), named(a, y))).map((k) => h('button', { class: `tri ${a.values[k].toLowerCase()}${a.values[k] !== a.before[k] ? ' changed' : ''}`, type: 'button', dataset: { key: k }, 'aria-label': `${named(a, k)}: ${a.values[k]}` }, named(a, k)))))) : [h('ak-empty', { heading: 'No area matches' })]));
+        chipsOf(a))) : [h('ak-empty', { heading: 'No area matches' })]));
     };
     list.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       const a = b && areas.find((x) => x.namespaceId === b.closest('.area').dataset.ns);
       if (!a) return;
+      if (b.dataset.more) {
+        if (!unfolded.delete(a.namespaceId)) unfolded.add(a.namespaceId);
+        return paint();
+      }
       if (b.dataset.all) {
         const keys = Object.keys(a.values);
         const to = NEXT[keys.every((k) => a.values[k] === a.values[keys[0]]) ? a.values[keys[0]] : 'None'];
@@ -214,7 +231,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     say();
     fill(body, trouble,
       h('div', { class: 'bar' }, chip('Only areas with settings', false, (on) => { onlySet = on; paint(); }), findToggle(h('ak-field', { type: 'search', placeholder: 'Search areas or permissions…', oninput: (e) => { term = e.currentTarget.value; paint(); } }), 'Search areas or permissions')),
-      h('p', { class: 'legend' }, h('span', { class: 'tri none' }, 'Not set'), h('span', { class: 'tri allow' }, 'Allow'), h('span', { class: 'tri deny' }, 'Deny')),
+      h('p', { class: 'hint tri-key' }, h('span', { class: 'none' }, 'Not set'), h('span', { class: 'allow' }, 'Allow'), h('span', { class: 'deny' }, 'Deny')),
       list, still);
     paint();
     // The areas of plug-ins may be many and come one after the other (the service paces them): meanwhile the others can be used.
@@ -506,11 +523,13 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     };
     let shown = [];
     let keys = [];
-    const head = (first) => h('thead', {}, h('tr', {}, h('th', {}, first), keys.map((k) => h('th', {}, h('button', { class: 'colhead', type: 'button', dataset: { col: k }, 'data-tip': 'Tick or untick for all shown' }, label(k))))));
+    const head = (first) => h('thead', {}, h('tr', {}, h('th', {}, first), keys.map((k) => h('th', {}, h('button', { class: 'colhead', type: 'button', dataset: { col: k }, 'data-tip': 'Tick or untick for all shown' }, label(k)))), h('th', { class: 'rest' })));
+    // Columns as wide as a tick needs stand beside the names; the last, empty one takes what is left of the width.
+    const cols = () => h('colgroup', {}, h('col'), keys.map(() => h('col')), h('col'));
     const paintDevices = () => {
       shown = rows.filter((d) => (!groupName || d.groups.some((p) => p === groupName || p.startsWith(`${groupName} / `))) && matches(`${d.deviceName} ${d.groups.join(' ')}`, term));
-      fill(table, shown.length ? h('table', { class: 'matrix' }, head(groupsAt ? 'Device' : 'Item'),
-        h('tbody', {}, shown.slice(0, 400).flatMap((d, i, all) => [i && all[i - 1].given && !d.given ? h('tr', { class: 'matrix-gap', 'aria-hidden': 'true' }, h('td', { colspan: keys.length + 1 })) : null, h('tr', { class: isChanged(d) ? 'changed' : '', dataset: { id: d.deviceId } },
+      fill(table, shown.length ? h('table', { class: 'matrix perm' }, cols(), head(groupsAt ? 'Device' : 'Item'),
+        h('tbody', {}, shown.slice(0, 400).flatMap((d, i, all) => [i && all[i - 1].given && !d.given ? h('tr', { class: 'matrix-gap', 'aria-hidden': 'true' }, h('td', { colspan: keys.length + 2 })) : null, h('tr', { class: isChanged(d) ? 'changed' : '', dataset: { id: d.deviceId } },
           h('th', { scope: 'row' }, h('button', { class: `rowname${d.own ? ' read' : ''}`, type: 'button', dataset: { own: '1' }, 'data-tip': [d.groups.join(', '), d.own ? `The row shows what is set on the ${thing} itself and what comes from elsewhere` : `Press to read what is set on this ${thing} itself`].filter(Boolean).join(' · ') }, d.deviceName)),
           keys.map((k) => {
             const o = origin(d, k);
@@ -520,15 +539,15 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
             return h('td', { class: `mid${o ? ` o-${o.replace('?', '')}` : ''}`, 'data-tip': o ? tips[o](d, k) : lost },
               o.startsWith('in') ? h('button', { class: 'inh', type: 'button', dataset: { key: k }, 'aria-label': `${d.deviceName}: ${label(k)}, ${tips[o](d, k)}` }, '✓')
                 : k in d.can || (d.own && k in d.own) ? h('ak-check', { checked: shows(d, k) || !!d.own?.[k], label: `${d.deviceName}: ${label(k)}`, dataset: { key: k } }) : null, k === 'PLAYBACK' && timed(d) ? limitButton(d, d.deviceName) : null);
-          }))].filter(Boolean)))) : h('ak-empty', { heading: rows.length ? `No ${thing} matches` : `No ${thing}s of this type` }),
+          }), h('td', { class: 'rest' }))].filter(Boolean)))) : h('ak-empty', { heading: rows.length ? `No ${thing} matches` : `No ${thing}s of this type` }),
         shown.length > 400 ? h('p', { class: 'hint' }, `${shown.length - 400} more. Narrow the search to see them. Column headers still apply to all.`) : null);
     };
     const paintGroups = () => {
       shown = groups.filter((g) => (!groupName || g.path === groupName || g.path.startsWith(`${groupName} / `)) && matches(g.path, term));
-      fill(table, shown.length ? h('table', { class: 'matrix' }, head('Group'),
+      fill(table, shown.length ? h('table', { class: 'matrix perm' }, cols(), head('Group'),
         h('tbody', {}, shown.map((g) => h('tr', { class: `${isChanged(g) ? 'changed' : ''}${g.id === focus ? ' focus' : ''}`, dataset: { group: g.id } },
           h('th', { scope: 'row', 'data-tip': `${g.path} · ${plural(g.devices.length, 'device')} directly in it` }, h('span', { style: `padding-left: ${g.depth * 18}px` }, g.name), h('span', { class: 'sub' }, ` ${g.devices.length}`)),
-          keys.map((k) => h('td', { class: 'mid', 'data-tip': g.failed || null }, g.values ? k in g.values && [h('ak-check', { checked: g.values[k], label: `Group ${g.path}: ${label(k)}`, dataset: { key: k } }), k === 'PLAYBACK' && timed(g) ? limitButton(g, `Group ${g.path}`) : null] : '–')))))) : h('ak-empty', { heading: groups.length ? 'No group matches' : 'No device groups of this type' }));
+          keys.map((k) => h('td', { class: 'mid', 'data-tip': g.failed || null }, g.values ? k in g.values && [h('ak-check', { checked: g.values[k], label: `Group ${g.path}: ${label(k)}`, dataset: { key: k } }), k === 'PLAYBACK' && timed(g) ? limitButton(g, `Group ${g.path}`) : null] : '–')), h('td', { class: 'rest' }))))) : h('ak-empty', { heading: groups.length ? 'No group matches' : 'No device groups of this type' }));
       const at = focus && table.querySelector('tr.focus');
       if (at) { at.scrollIntoView({ block: 'center' }); focus = ''; }
     };
@@ -538,6 +557,17 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       (view === 'groups' && groupsAt ? paintGroups : paintDevices)();
     };
     const toGroups = (id) => { view = 'groups'; focus = id; seg.value = view; groupName = ''; if (groupPick) groupPick.value = ''; paint(); };
+    // The column under the pointer is marked (the row marks itself): which box belongs to which permission.
+    const hot = (e) => {
+      const cell = e.type === 'pointerover' ? e.target.closest?.('td.mid, thead th:not(:first-child):not(.rest)') : null;
+      const at = cell ? cell.cellIndex : -1;
+      for (const x of table.querySelectorAll('.hot')) x.classList.remove('hot');
+      if (at < 1) return;
+      table.querySelector('colgroup')?.children[at]?.classList.add('hot');
+      table.querySelector('thead tr')?.children[at]?.classList.add('hot');
+    };
+    table.addEventListener('pointerover', hot);
+    table.addEventListener('pointerleave', hot);
     table.addEventListener('change', async (e) => {
       const c = e.target.closest('ak-check');
       if (!c) return;
@@ -615,7 +645,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     const find = groupsAt ? 'Search devices or groups' : 'Search items';
     fill(box,
       h('div', { class: 'bar' }, lead, groups.length ? seg : null, groupPick, groupsAt ? chip('All permissions', false, (on) => { every = on; paint(); }) : null, findToggle(h('ak-field', { type: 'search', placeholder: `${find}…`, oninput: (e) => { term = e.currentTarget.value; paint(); } }), find)),
-      h('p', { class: 'hint' }, h('span', { class: 'o-key o-in' }, '✓'), groupsAt ? ' From a group or the overall security  ' : ' From the overall security  ', h('span', { class: 'o-key o-both' }, '✓'), ` Also set on the ${thing}`),
+      h('p', { class: 'hint o-legend' }, h('span', {}, h('span', { class: 'o-key o-in' }, '✓'), groupsAt ? 'From a group or the overall security' : 'From the overall security'), h('span', {}, h('span', { class: 'o-key o-both' }, '✓'), `Also set on the ${thing}`)),
       table);
     paint();
   }

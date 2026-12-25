@@ -88,6 +88,8 @@ Groups, Rules or Alarms. An area your XProtect does not have is left out. The ar
 are there too, named with their plug-in.
 
 - Every permission is a chip with three states. Press it to go from **Not set** to **Allow** to **Deny**.
+- An area with more than eight permissions shows what is set; **… not set** opens the rest, each at its place by
+  name. A search opens every area.
 - Press the name of an area to set all its permissions at once.
 - The chip **Only areas with settings** and the search (the icon at the end of the row) narrow the list.
 
@@ -98,7 +100,7 @@ Milestone takes the areas one at a time, one a second, so saving many areas take
 ![The permissions of a role on every camera](../../../assets/screens/role-devices.png)
 
 Choose the **Device type**: Cameras, Microphones, Speakers, Metadata, Inputs or Outputs. The grid has one row per
-device and one column per permission. The list comes once everything is read; until then you see how many device groups
+device and one column per permission; the row and the column under the pointer are marked. The list comes once everything is read; until then you see how many device groups
 are read. It shows the **effective** permissions of the role and where each comes
 from:
 

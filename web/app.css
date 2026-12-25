@@ -535,6 +535,20 @@
   .matrix .inh { cursor: pointer; } .o-key { vertical-align: middle; } .o-key.o-both { border-style: solid; box-shadow: inset 0 -2px 0 var(--accent); }
   .matrix .rowname { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; } .matrix .rowname.read { text-decoration: underline dotted; text-underline-offset: 3px; }
   .matrix tbody th .sub { color: var(--sec); font-weight: 400; font-size: 12px; }
+  /* The permissions of a role (role.js): rows as low as a tick, columns of one width beside the names, the row and the column under the pointer marked. */
+  .matrix.perm :is(th, td) { height: 25px; padding: 2px 8px; }
+  .matrix.perm ak-check { min-height: 0; display: flex; } .matrix.perm .rowname { display: block; } .matrix.perm td > .inh { display: flex; margin: 0 auto; }
+  .matrix.perm thead th { height: 40px; white-space: normal; line-height: 1.15; vertical-align: bottom; padding-bottom: 5px; }
+  .matrix.perm :is(td.mid, thead th:not(:first-child):not(.rest)) { width: 84px; min-width: 84px; max-width: 84px; }
+  .matrix.perm .rest { width: 100%; min-width: 0; padding: 0; }
+  .matrix.perm tr.matrix-gap td { height: 0; padding: 0; }
+  .matrix.perm .colhead { padding: 2px 4px; }
+  .matrix.perm col.hot { background: color-mix(in srgb, var(--text) 6%, transparent); }
+  .matrix.perm thead th.hot, .matrix.perm tbody tr:hover th { color: var(--text); }
+  .matrix.perm tbody tr:not(.matrix-gap):hover td { background-color: color-mix(in srgb, var(--text) 6%, transparent); }
+  .matrix.perm tbody tr:hover th { background: color-mix(in srgb, var(--text) 6%, var(--group)); }
+  .o-legend { display: flex; flex-wrap: wrap; gap: 4px 22px; align-items: center; } .o-legend > span { display: inline-flex; align-items: center; gap: 7px; }
+  .o-legend .o-key { width: 14px; height: 14px; border-radius: 4px; font-size: 9px; border-width: 1px; }
   .matrix tr.focus :is(th, td) { background: color-mix(in srgb, var(--accent) 22%, var(--group)); }
   .clear-text { margin-top: 10px; min-height: 120px; } .clear-text p { margin: 0 0 8px; }
   .colhead { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; padding: 4px 6px; border-radius: 10px; }
@@ -549,8 +563,15 @@
   .tri.allow { background: color-mix(in srgb, var(--green) 22%, var(--panel)); color: color-mix(in srgb, var(--green) 86%, var(--text)); }
   .tri.deny { background: color-mix(in srgb, var(--red) 24%, var(--panel)); color: color-mix(in srgb, var(--red) 80%, var(--text)); text-decoration: line-through; }
   .tri.changed { box-shadow: inset 0 0 0 1.5px var(--accent); }
-  .legend { display: flex; gap: 6px; margin: 0 0 10px 14px; }
-  .legend .tri { cursor: default; }
+  /* An area unfolded: every permission at its place by name, in columns of one width. */
+  .chips.whole { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 4px 6px; flex: 1; min-width: 0; }
+  .chips.whole .tri { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 26px; text-align: left; }
+  .area-more { height: 26px; padding: 0 8px; border: 0; border-radius: 13px; background: none; color: var(--sec); font: inherit; font-size: 12px; cursor: pointer; text-align: left; }
+  .area-more:is(:hover, :focus-visible) { color: var(--text); background: var(--surface); }
+  /* What the three colours of a permission mean: words with a dot, not buttons. */
+  .tri-key { display: flex; gap: 18px; margin: 0 0 10px 14px; } .tri-key span { display: inline-flex; align-items: center; gap: 6px; }
+  .tri-key span::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--sec); opacity: .6; }
+  .tri-key .allow::before { background: var(--green); opacity: 1; } .tri-key .deny::before { background: var(--red); opacity: 1; }
   .tabbody { margin-top: 14px; }
   /* Role, tab Items: the kinds as a tree, the chosen one as a table. */
   .role-items { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 16px; align-items: start; }

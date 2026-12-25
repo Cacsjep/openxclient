@@ -37,7 +37,7 @@
   { "file": "roles-areas.png", "title": "Roles, areas", "shows": "The Roles page with Areas chosen: the overall security of each role by area, all allowed, some allowed, something denied or nothing set, while it is being read." },
   { "file": "role-devices.png", "title": "Device permissions of a role", "shows": "The role editor on the tab Devices: device type Cameras, the grid of effective permissions, the devices the role has permissions on first; dashed ticks come from a group or the overall security." },
   { "file": "role-items.png", "title": "Permissions on items", "shows": "The role editor on the tab Items: the kinds on the left, view groups chosen, and what the role may do with each of them." },
-  { "file": "role-overall.png", "title": "Overall security", "shows": "The role editor on the tab Overall security with the areas and chips Not set / Allow / Deny." },
+  { "file": "role-overall.png", "title": "Overall security", "shows": "The role editor on the tab Overall security with the areas, what is set in each, and the rest of a large area behind \"not set\"." },
   { "file": "user-groups.png", "title": "User groups", "shows": "The user groups as cards: members as faces, two that ask for a reason, the work schedules that name them as chips." },
   { "file": "work-schedule.png", "title": "Work schedules", "shows": "One work schedule: the month calendar with a user group on every day, today on shift." },
   { "file": "rules.png", "title": "Rules", "shows": "The list of rules as strips When, If, Then, Until: rules on an event and in a time interval, one switched off, the chips Event, Time interval and Off, Group by, the menu button and the search." },
