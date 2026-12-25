@@ -115,7 +115,7 @@ export function timeLapse({ camera, exports }) {
     const events = pick('A picture every', EVERY.events, set.every.events, (v) => { set.every.events = Number(v); anew(); });
     const most = seg('At most per event', MOST.map((n) => [n, String(n)]), set.most, (v) => { set.most = Number(v); anew(); });
     const clockOf = (key, label) => {
-      const el = h('ak-date', { type: 'time', value: set.daily[key], 'aria-label': label });
+      const el = h('ak-date', { type: 'time', value: set.daily[key], required: true, 'aria-label': label });
       el.addEventListener('change', (e) => { e.stopPropagation(); if (TIME.test(el.value) && el.value !== set.daily[key]) { set.daily[key] = el.value; anew(); } });
       return el;
     };
@@ -205,6 +205,7 @@ export function timeLapse({ camera, exports }) {
       fill(download);
       if (job) exports.discard(job);
       job = null;
+      exports.hold(null);
       seen = false;
     }
 
@@ -237,6 +238,7 @@ export function timeLapse({ camera, exports }) {
         const made = (await post('exports', order)).export;
         if (mine !== turn) { exports.discard(made.id); return; } // cancelled or closed meanwhile
         job = made.id;
+        exports.hold(job);
         exports.watch(follow);
       } catch (e) { if (mine === turn) back(e.message); }
     }

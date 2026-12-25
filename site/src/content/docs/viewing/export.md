@@ -27,8 +27,10 @@ in the time of the file: the player shows the last picture before it until the r
 ### Time-lapse
 
 A [time-lapse](../archive/#time-lapse) is made in its own dialog in the Archive: an MP4 of one camera without sound, of up
-to 31 days. It is not in the list of your exports, and closing its dialog removes it. Permission, reason, the download
-and the other limits are those of every export.
+to 31 days. It is not in the list of your exports while its dialog is open, and closing the dialog removes it; one that
+was left behind (the page was reloaded while it was written) is in the list, where you can stop or delete it. While a
+time-lapse is written no other export of yours starts. Permission, reason, the download and the other limits are those
+of every export.
 
 ### Sound
 

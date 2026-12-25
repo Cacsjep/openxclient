@@ -9185,7 +9185,7 @@ mod tests {
         assert_eq!(v["lines"][0], json!({ "camera": CAM1, "said": NO_PLAYBACK }));
         assert_eq!(ask(at, "GET", &lapse.replace("every=600", "every=7"), &sub, "").await.0, 400);
         assert_eq!(ask(at, "GET", &lapse.replace(&format!("to={now}"), "to=1"), &sub, "").await.0, 400);
-        for n in 1..6 {
+        for n in 1..30 {
             assert_eq!(ask(at, "GET", &lapse, &sub, "").await.0, 200, "request {n}");
         }
         assert_eq!(ask(at, "GET", &lapse, &sub, "").await.0, 429);

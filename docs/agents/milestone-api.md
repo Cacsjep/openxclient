@@ -1112,7 +1112,7 @@ every write answers at once, no task record):
   1, 2, 5, 10, 30 or 60 s from its begin, 5, 10 (default) or 20 at most. `daily` "<start>-<end>" (minutes of the day on the
   service's clock, over midnight when the end is not after the start) clips the stretches. At most 10,000 moments;
   the page's preview is `GET /api/archive/lapse?cameras&from&to&every&mode&most&daily` → `{times, cut, grain, lines}`
-  (31 days, the cells of the archive, 6 a minute, rights as `timelines`, no reason asked: it shows no picture).
+  (31 days, the cells of the archive, 30 a minute, rights as `timelines`, no reason asked: it shows no picture).
   *The export* (mp4 or mkv, no sound, 31 days): the moments once for all cameras, then per camera one `goto` a moment;
   the first key frame of the group answered goes into the file, not coded again, at `i × 1000 / fps` ms from the
   first. No new picture (the group taken before, or one that ends more than `grain` + 2 s before the moment: a gap)

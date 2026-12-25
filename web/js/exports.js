@@ -22,16 +22,16 @@ export function lengthText(ms) {
 /** What a row of the list says of an export: span, format, codec or pictures, size. */
 function aboutText(j) {
   const what = j.format === 'jpeg' ? (j.pictures ? j.pictures === 1 ? 'one picture' : `${j.pictures} pictures` : null) : j.codec || null;
-  return [spanText(j.from, j.to), [formatText(j.format), j.sound ? 'with sound' : ''].filter(Boolean).join(' ') || null, what, j.bytes ? bytes(j.bytes) : null].filter(Boolean).join(' · ');
+  return [spanText(j.from, j.to), [formatText(j.format), j.sound ? 'with sound' : '', j.lapse ? 'time-lapse' : ''].filter(Boolean).join(' ') || null, what, j.bytes ? bytes(j.bytes) : null].filter(Boolean).join(' · ');
 }
 
 const DOWNLOAD = svg('M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z');
 /**
  * The exports of who is signed in. `button` is the element that opens the list (hidden while
  * there is nothing in it). `ask(camera, from, to)` asks for the span and starts the export.
- * A time-lapse (`lapse` of an entry) belongs to its dialog (lapse.js): it is not in the list or in
- * the button's number; the dialog follows it with `watch`, downloads it with `downloadLink` and
- * takes it away with `discard`.
+ * A time-lapse (`lapse` of an entry) belongs to its dialog (lapse.js): while the dialog holds it (`hold`) it is
+ * not in the list or in the button's number; the dialog follows it with `watch`, downloads it with
+ * `downloadLink` and takes it away with `discard`. One left behind is in the list as any export.
  */
 export function exportsCenter() {
   let list = [];
@@ -41,7 +41,9 @@ export function exportsCenter() {
   let dialog = null; // the open list: { rows, paint }
   const fetching = new Map(); // exports whose download was begun here: id → name, until the service says that its whole file went out
   let watcher = null; // hears every reading of the list: the time-lapse dialog
-  const listed = () => list.filter((j) => !j.lapse);
+  let held = null; // the time-lapse the open dialog of lapse.js follows: it is not in the list; one left behind (a reload) is, so that it can be stopped
+  let reading = 0; // the readings begun: an older answer never follows a newer one
+  const listed = () => list.filter((j) => j.id !== held);
   const count = h('span', { class: 'vw-exp-n', hidden: true });
   const button = h('button', { class: 'pill icon vw-exp', type: 'button', hidden: true, 'aria-label': 'Exports', 'data-tip': 'Exports', onclick: () => open(),
     prop: { innerHTML: DOWNLOAD } });
@@ -61,9 +63,10 @@ export function exportsCenter() {
     if (dead) return;
     const before = new Map(list.map((j) => [j.id, j.state]));
     let fresh = false;
+    const mine = ++reading;
     try {
       const got = await get('exports');
-      if (dead) return; // signed out or left meanwhile: nothing is said any more
+      if (dead || mine !== reading) return; // signed out or left meanwhile, or a later reading is on its way: nothing is said any more
       list = got.exports;
       limits = got.limits || limits;
       fresh = true;
@@ -78,7 +81,7 @@ export function exportsCenter() {
       const j = list.find((x) => x.id === id);
       if (j && !j.downloaded) continue;
       fetching.delete(id);
-      if (j && !j.lapse) toast(`Downloaded the export of ${name}. It stays here for ${limits.keptMinutesAfterDownload} minutes, then it is deleted from the service.`, { kind: 'ok' });
+      if (j && j.id !== held) toast(`Downloaded the export of ${name}. It stays here for ${limits.keptMinutesAfterDownload} minutes, then it is deleted from the service.`, { kind: 'ok' });
     }
     paintButton();
     dialog?.paint();
@@ -256,5 +259,7 @@ export function exportsCenter() {
   }
 
   read();
-  return { button, ask, open, watch, downloadLink, discard, discardLapses, destroy() { dead = true; watcher = null; clearTimeout(timer); fetching.clear(); try { dialog?.close(); } catch { /* closed already */ } list = []; } };
+  /** The time-lapse the dialog made and follows (null: none). */
+  function hold(id) { held = id; paintButton(); dialog?.paint(); }
+  return { button, ask, open, watch, hold, downloadLink, discard, discardLapses, destroy() { dead = true; watcher = null; clearTimeout(timer); fetching.clear(); try { dialog?.close(); } catch { /* closed already */ } list = []; } };
 }

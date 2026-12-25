@@ -272,6 +272,8 @@ pub struct Mkv {
     /// The time of the last picture written, from the start.
     last: i64,
     step: i64,
+    /// The times given are those of the file, however far apart: a time-lapse, whose picture stays where no moment brought a new one.
+    given: bool,
     cues: Vec<(u64, u64)>,
     coded: Coded,
     sound: Option<Track>,
@@ -283,7 +285,7 @@ pub struct Mkv {
 
 impl Mkv {
     pub fn new(title: &str) -> Mkv {
-        Mkv { title: title.chars().take(200).collect(), app: format!("OpenXClient {}", env!("CARGO_PKG_VERSION")), pos: 0, segment: 0, start: None, last: -1, step: 40, cues: vec![], coded: Coded::default(), sound: None, pictures: 0, segment_size_at: 0, duration_at: 0, cues_seek_at: 0 }
+        Mkv { title: title.chars().take(200).collect(), app: format!("OpenXClient {}", env!("CARGO_PKG_VERSION")), pos: 0, segment: 0, start: None, last: -1, step: 40, given: false, cues: vec![], coded: Coded::default(), sound: None, pictures: 0, segment_size_at: 0, duration_at: 0, cues_seek_at: 0 }
     }
 
     /// How many bytes the end of the file takes at most.
@@ -332,7 +334,8 @@ impl Mkv {
         if pictures.is_empty() {
             return Ok(vec![]);
         }
-        let times = stamps(&pictures.iter().map(|p| p.0).collect::<Vec<_>>(), next);
+        let times: Vec<i64> = pictures.iter().map(|p| p.0).collect();
+        let times = if self.given { times } else { stamps(&times, next) };
         let mut out = vec![];
         if self.start.is_none() {
             let start = times[0];
@@ -477,6 +480,8 @@ pub struct Mp4 {
     last: i64,
     end: i64,
     step: i64,
+    /// The times given are those of the file, however far apart: a time-lapse, whose picture stays where no moment brought a new one.
+    given: bool,
     sequence: u32,
     pub pictures: u64,
     /// Each fragment: its time and where its `moof` begins in the file.
@@ -490,7 +495,7 @@ pub struct Mp4 {
 
 impl Default for Mp4 {
     fn default() -> Mp4 {
-        Mp4 { coded: Coded::default(), sound: None, pos: 0, start: None, last: -1, end: 0, step: 40, sequence: 0, pictures: 0, fragments: vec![], film_at: vec![], pictures_at: vec![], sound_at: vec![] }
+        Mp4 { coded: Coded::default(), sound: None, pos: 0, start: None, last: -1, end: 0, step: 40, given: false, sequence: 0, pictures: 0, fragments: vec![], film_at: vec![], pictures_at: vec![], sound_at: vec![] }
     }
 }
 
@@ -557,7 +562,8 @@ impl Mp4 {
         if pictures.is_empty() {
             return Ok(vec![]);
         }
-        let times = stamps(&pictures.iter().map(|p| p.0).collect::<Vec<_>>(), next);
+        let times: Vec<i64> = pictures.iter().map(|p| p.0).collect();
+        let times = if self.given { times } else { stamps(&times, next) };
         let mut out = vec![];
         if self.start.is_none() {
             let start = times[0];
@@ -714,11 +720,12 @@ impl Mux {
         }
     }
 
-    /// How long a picture lasts that no other follows within its group, as each of a time-lapse.
+    /// How long a picture lasts that no other follows within its group, as each of a time-lapse,
+    /// whose pictures keep the times they are given.
     fn paced(&mut self, step: i64) {
         match self {
-            Mux::Mkv(m) => m.step = step,
-            Mux::Mp4(m) => m.step = step,
+            Mux::Mkv(m) => (m.step, m.given) = (step, true),
+            Mux::Mp4(m) => (m.step, m.given) = (step, true),
         }
     }
 
@@ -4001,6 +4008,26 @@ pub(crate) mod tests {
         note["lapse"] = json!(timelapse);
         assert_eq!(Job::kept(&note).unwrap().lapse, timelapse);
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn the_pictures_of_a_time_lapse_keep_their_times_where_moments_brought_no_new_one() {
+        // Three key frames in one fragment, the third four moments after the second: a video's group would be spread evenly.
+        let shots: Vec<Shot> = [0, 100, 500].iter().map(|t| (*t, true, Bytes::from(h264_key(1280, 720, 400)))).collect();
+        for format in [Format::Mkv, Format::Mp4] {
+            let mut mux = format.mux("Gate");
+            mux.paced(100);
+            let mut bytes = mux.group(Codec::H264, &shots, Some(600)).unwrap();
+            mux.paced(100); // as `reel` does: a Matroska file ends one step after its last picture
+            if let Some((tail, patches)) = mux.finish() {
+                bytes.extend(tail);
+                for (at, patch) in patches {
+                    bytes[at as usize..at as usize + patch.len()].copy_from_slice(&patch);
+                }
+            }
+            let read = if format == Format::Mkv { read_back(&bytes) } else { read_mp4(&bytes) };
+            assert_eq!((read.blocks.iter().map(|b| b.0).collect::<Vec<_>>(), read.duration), (vec![0, 100, 500], 600.0), "{format:?}");
+        }
     }
 
     #[test]

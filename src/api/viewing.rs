@@ -30,8 +30,8 @@ const CELLS_AT_MOST: usize = 64;
 /// and for a recording with a press of a button: it stays far below both.
 const TIMELINES_A_MINUTE: u32 = 120;
 const SEQUENCES_A_MINUTE: u32 = 60;
-/// One time-lapse may ask six timelines of each of its cameras.
-const LAPSES_A_MINUTE: u32 = 6;
+/// One time-lapse may ask six timelines of each of its cameras; its dialog asks anew at every change of a choice.
+const LAPSES_A_MINUTE: u32 = 30;
 /// The page asks which cameras have a microphone once for the cameras it shows anew.
 const MICROPHONES_A_MINUTE: u32 = 120;
 /// Recordings are not asked for before 2000-01-01, nor for more than a day ahead of now.

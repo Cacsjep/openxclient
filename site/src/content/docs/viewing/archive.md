@@ -195,10 +195,12 @@ recording."
 A **time-lapse** is a video of a long span with one picture every so often. Show one camera in the Archive, alone or enlarged with a double click, and press the
 **Time-lapse** button (right of Play); it is there when you have the *Export* permission for the camera.
 
+![The dialog Time-lapse: span, mode, a picture every 10 seconds, output fps and the number of pictures](../../../assets/screens/time-lapse.png)
+
 - **Span**: the last 24 hours, 2 days, week or 4 weeks, or your own **From** and **To**, 31 days at most.
 - **Mode**: **Continuous** takes pictures from the whole recording, one every 5 seconds up to one a day.
   **Event-based** takes them from events only, one every second up to every minute, and 5, 10 or 20 at most per event.
-- **Only between** two times of the day, for example working hours. An end before the start goes over midnight.
+- **Only between** two times of the day, for example working hours, on the clock of the computer OpenXClient runs on. An end before the start goes over midnight.
 - **Output fps**: how many pictures a second the video shows, 5, 10 or 25, in both modes. The video is an MP4.
 
 The dialog says how many pictures that makes and how long they play. With more than 10,000, choose a longer interval or a
@@ -207,6 +209,8 @@ shorter span. When a [user group](../../guide/user-groups/#ask-for-a-reason) of 
 Press **Prepare**. The service writes the video, which the dialog shows with a progress bar; then you can watch it there
 and **Download** it (a ZIP, see [The files](../export/#the-files)). Where your browser cannot play the camera's video
 (H.265 in some browsers), download it and use a video player. **New** goes back to the choices.
+
+![The prepared time-lapse played in the dialog, with its size, New and Download](../../../assets/screens/time-lapse-ready.png)
 
 **The time-lapse is not kept.** Closing the dialog or pressing **New** removes it from the service, also while it is
 being written, and you can have one at a time. A download that has begun is finished.
