@@ -323,8 +323,8 @@ function marked(text, low) {
 /** A value as a row. An entry may bring its own control (`e.ctl()`). */
 const line = (e, x, low = '') => known(h('div', { class: 'row' }, h('span', { class: 'sec cam-key', 'data-tip': e.def?.tip || null }, marked(e.text, low)), e.ctl ? h('span', { class: 'grow cam-ctl' }, e.ctl()) : control(e.k, e.v, e.def, e.path, x.edit(e.part), e.text)), e, x);
 /**
- * A setting as a sentence: words with the field of a value among them (`parts`: texts and entries), and at the end the switch it
- * goes by (`lead`, an entry): "Keep the [3] seconds before" (4.5.1). Field and switch are those of `control`. While the switch is
+ * A setting as a sentence: the switch it goes by (`lead`, an entry), then words with the field of a value among them (`parts`:
+ * texts and entries): "[on] Keep the [3] seconds before" (4.5.1). Field and switch are those of `control`. While the switch is
  * off the value is dimmed and cannot be changed, and a field that shows no number does not hold the save up; the sentence stays
  * to read. Nothing without the entry of the switch; without the entry of a value the switch is a row like any other.
  */
@@ -332,8 +332,8 @@ export function sentence(parts, lead, x) {
   if (!lead) return null;
   if (parts.some((p) => !p)) return line(lead, x);
   const values = parts.filter((p) => typeof p !== 'string').map((e) => ({ e, el: h('span', { class: 'stc-val' }, control(e.k, e.v, e.def, e.path, x.edit(e.part), e.text)) }));
-  const row = h('div', { class: 'row stc' }, h('span', { class: 'stc-words' }, parts.map((p) => (typeof p === 'string' ? h('span', {}, p) : values.find((v) => v.e === p).el))),
-    control(lead.k, lead.v, lead.def, lead.path, x.edit(lead.part), lead.text));
+  const row = h('div', { class: 'row stc' }, control(lead.k, lead.v, lead.def, lead.path, x.edit(lead.part), lead.text),
+    h('span', { class: 'stc-words' }, parts.map((p) => (typeof p === 'string' ? h('span', {}, p) : values.find((v) => v.e === p).el))));
   const edit = x.edit(lead.part);
   const tell = () => {
     const off = /^(no|off|false|0)$/i.test(String(shown(edit.get(lead.path) ?? lead.v, lead.def)));

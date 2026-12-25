@@ -180,7 +180,7 @@ Rules and alarm definitions in detail:
   in `device.js`, the same on the page of a camera, of another device and of several cameras): its switch in the head, then
   "Keep the [3] seconds before", "Stop a manual recording after [5] minutes" and, for cameras, "Record on related devices too" and, for one camera whose driver says it
   records in itself (6.8), "Fetch recordings from the camera when the connection is back",
-  each with its switch at the end of the row (`sentence` in `sheet.js`). The value of a sentence is dimmed and cannot be changed
+  each with its switch in front of the words (`sentence` in `sheet.js`; owner, 2026-12-25), and all of them dimmed, still to change, while Recording itself is off (`rec-off`). The value of a sentence is dimmed and cannot be changed
   while its switch is off; it is not hidden. The storage is the last line of that card (owner's choice of a draft, 2026-12-24; `storageLine`):
   the word, how long the storage keeps and how large it gets ("3 days · up to 20.0 GB"; its path and what the device uses there as the tip), then
   its name, for a camera the choice. The Record tab has no card Storage and shows neither the edge storage nor the failover setting. Other cards keep their rows; a sentence row is for a switch with one value. **Camera › Settings is a table** (owner's choice): a column per stream in use, the rest of the

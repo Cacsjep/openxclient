@@ -304,16 +304,22 @@ export const CAMERA_FIELDS = [
   ['Record', 'Recording', 'prebufferEnabled', 'Pre-buffer'], ['Record', 'Recording', 'prebufferSeconds', 'Pre-buffer seconds', { MinValue: 0, MaxValue: 3600, whole: true }],
 ];
 /**
- * The card "Recording" of the Record tab, of one device and of several: its switch in the head, the rest as sentences (4.5.1).
+ * The card "Recording" of the Record tab, of one device and of several: its switch in the head, the rest as sentences (4.5.1),
+ * dimmed while that switch is off.
  * The recording frame rate, key frames only and where the pre-buffer is kept are not offered (9).
  */
 export function recordCard(entries, x, ...more) {
   const e = (k) => entries.find((o) => o.tab === 'Record' && o.k === k);
-  return section('Recording', rowsOf(entries.filter((o) => o.k === 'recordingEnabled'), 'Record', 'Recording', x),
+  const card = section('Recording', rowsOf(entries.filter((o) => o.k === 'recordingEnabled'), 'Record', 'Recording', x),
     sentence(['Keep the', e('prebufferSeconds'), 'seconds before'], e('prebufferEnabled'), x),
     sentence(['Stop a manual recording after', e('manualRecordingTimeoutMinutes'), 'minutes'], e('manualRecordingTimeoutEnabled'), x),
     sentence(['Record on related devices too'], e('recordOnRelatedDevices'), x),
     sentence(['Fetch recordings from the camera when the connection is back'], e('edgeStorageEnabled'), x), more);
+  // Recording off: its sentences are dimmed (they stay to read and to change), so that a switch that is on under it does not read as "active".
+  const head = card?.querySelector('.set-head ak-switch');
+  const tell = () => card.classList.toggle('rec-off', !head.checked);
+  if (head) { card.addEventListener('change', tell); tell(); }
+  return card;
 }
 /**
  * The storage of a device as the last line of that card (owner's choice of a draft, 2026-12-24): the word, how long the storage

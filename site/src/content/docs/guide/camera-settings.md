@@ -52,8 +52,9 @@ Client or on the camera.
 
 ![The Record tab of a camera: the card Recording as sentences, each with its switch, and the storage as its last line](../../../assets/screens/record-tab.png)
 
-One card **Recording**, with the switch for recording in its head and a sentence for each setting; the switch at
-the end of a sentence turns it on or off, and while it is off its number is dimmed:
+One card **Recording**, with the switch for recording in its head and a sentence for each setting; the switch in
+front of a sentence turns it on or off, and while it is off its number is dimmed. While recording itself is off,
+all the sentences are dimmed:
 
 - **Keep the … seconds before**: the pre-buffer, 0 to 3600 seconds.
 - **Stop a manual recording after … minutes**: 1 to 1440 minutes.

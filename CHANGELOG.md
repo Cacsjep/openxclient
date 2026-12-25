@@ -11,6 +11,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 - **Devices under their hardware**: In the tree a hardware shows its cameras and its other devices in use, and everything disabled in one row that opens on a press.
 - **Role permissions easier to read**: The device permissions of a role are a tighter grid that marks the row and column under the pointer, and the overall security shows what is set first, with the rest of a large area behind one button.
+- **Record tab clearer**: Each setting has its switch in front of its sentence, and the settings are dimmed while Recording is off.
 - **Quieter Cameras page**: A hardware whose cameras all work shows only a tick, so the ones with a problem stand out.
 - **General page**: The Connection page is called General, has two columns with wider fields, a Save button only where something was changed, and the settings of the statistics.
 
