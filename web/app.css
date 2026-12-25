@@ -1638,6 +1638,7 @@
   .dg-fold svg { width: 16px; height: 16px; transition: transform var(--t1) var(--ease); } .dg-fold.open svg { transform: rotate(90deg); } .dg-fold.none { visibility: hidden; }
   .dg-kind { display: inline-flex; vertical-align: middle; align-items: center; gap: 6px; white-space: nowrap; } .dg-kind > .i { display: grid; } .dg-kind svg { width: 16px; height: 16px; }
   .dg-st-cell { width: 1%; white-space: nowrap; }
+  .dv-fine { color: var(--sec); font-weight: 400; }
   .dg-state { display: inline-flex; align-items: center; gap: 10px; }
   .dg-state > .share-bar { width: 110px; flex: none; }
   .dg-words { display: inline-flex; gap: 10px; }

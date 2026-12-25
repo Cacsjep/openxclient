@@ -297,7 +297,7 @@ Rules and alarm definitions in detail:
 - An output that is on has Activate…, Deactivate… and Trigger… in its menu and on its page, each after a question that names
   it, with the focus on Cancel. **Not on a map in the Viewing mode** (owner's decision, 2026-12-21): there Activate, Deactivate and Trigger of an output and Trigger of a user-defined event act at once from the marker's menu (`thingActions`, `mapthings.js`): a map is the operator's tool, and marker plus menu entry are two deliberate presses. Shown by `can('switchOutputs')`, on the page also by the right on this output (`maySwitch`).
 - The Cameras page is a table that folds open, recording server › hardware › camera (address, state bar with words;
-  hardware folded, recording servers open); live pictures are on the page of a recording server. The recording
+  hardware folded, recording servers open; the row of a hardware says in words and colour only what is wrong, a tick where all its cameras in use are online, and nothing about disabled channels: `stateOfHardware`, owner, 2026-12-25); live pictures are on the page of a recording server. The recording
   servers are strips and the failover servers lanes per group in their order (up and down after a question); which
   recording servers a group stands in for is not shown.
 - **User groups** and **work schedules** are cards (`lc-card`): an icon or the shift's dial, name and one line, then

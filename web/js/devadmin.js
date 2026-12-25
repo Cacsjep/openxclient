@@ -397,6 +397,27 @@ export function stateOfDevices(kind, devices) {
 }
 
 /**
+ * How the cameras of one hardware are, for its row in the Cameras page: words and colour only for what is wrong, so that such a
+ * row stands out among the others. A tick where all in use are online (with how many, when several), and nothing about the
+ * channels that are disabled: they show when the row is opened.
+ */
+function stateOfHardware(cams) {
+  const t = { on: 0, bad: 0, nolic: 0, quiet: 0 };
+  for (const c of cams) {
+    if (c.state === 'disabled') continue;
+    if (c.state === 'online') t.on++;
+    else if (c.state === 'offline') t.bad++;
+    else if (c.state === 'unlicensed') t.nolic++;
+    else t.quiet++;
+  }
+  const wrong = [t.bad ? said('error', `${t.bad} offline`, 'bad') : null, t.nolic ? said('warn', `${t.nolic} not licensed`, 'warn') : null].filter(Boolean);
+  if (wrong.length) return h('span', { class: 'dg-words' }, wrong);
+  if (t.quiet) return null; // not known yet
+  if (!t.on) return cams.length ? said('minuscircle', 'No camera in use', 'off') : null;
+  return h('span', { class: 'said t-on dv-fine', role: 'img', 'aria-label': t.on > 1 ? `${t.on} online` : 'Online', 'data-tip': t.on > 1 ? null : 'Online' }, icon('done'), t.on > 1 ? `${t.on} online` : null);
+}
+
+/**
  * The groups as a table: a row per group, those below it when it is folded open. `tops()` gives [[kind, group]] of the top rows;
  * `kindColumn` adds the kind of device. A press opens the group, its menu is the tree's, devices dragged from the tree are added, Delete asks first.
  */
@@ -518,7 +539,7 @@ function cameraTable() {
       return [row({ key: hKey, kind: 'hardware', node: x, has: own.length > 0, open: hOpen, go: hKey }, `d1${x.enabled ? '' : ' is-off'}`,
         h('td', { role: 'gridcell', dataset: { value: x.name } }, name(1, hKey, own.length > 0, hOpen, 'chip', x.name, x.model)),
         h('td', { role: 'gridcell', class: 'sec dv-addr mono' }, where(x.address)),
-        h('td', { role: 'gridcell', class: 'dg-st-cell' }, !x.enabled ? said('minuscircle', 'Hardware disabled', 'off') : stateOfDevices('cameras', own.map((c) => ({ id: c.id, enabled: c.state !== 'disabled' }))))),
+        h('td', { role: 'gridcell', class: 'dg-st-cell' }, !x.enabled ? said('minuscircle', 'Hardware disabled', 'off') : stateOfHardware(own))),
       ...(hOpen ? shown.map((c) => {
         const cKey = `${hKey}/cam:${c.id}`;
         return row({ key: cKey, kind: 'camera', node: c, has: false, open: false, go: cKey }, `d2${c.state === 'disabled' ? ' is-off' : ''}`,
