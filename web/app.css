@@ -915,7 +915,8 @@
   .vw-arc .arc { stroke: color-mix(in srgb, var(--text) 22%, transparent); stroke-width: 2.5; } .vw-arc .on .arc { stroke: var(--sec); } .vw-dial.other .on .arc { stroke: var(--accent); } .vw-arc .at .arc { stroke: var(--text); stroke-width: 4; }
   .vw-arc .hit { stroke: transparent; stroke-width: 15; stroke-linecap: butt; pointer-events: stroke; cursor: pointer; touch-action: none; }
   .vw-play:focus-visible, .vw-dial-n:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; } .vw-arc:focus-visible { border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); }
-  .vw-dial-n { position: absolute; left: 50%; bottom: -5px; min-width: 30px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; transform: translateX(-50%); font-variant-numeric: tabular-nums; cursor: pointer; } .vw-dial.other .vw-dial-n { color: var(--accent); }
+  .vw-dial-n { position: absolute; left: 50%; bottom: -5px; min-width: 30px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; white-space: nowrap; transform: translateX(-50%); font-variant-numeric: tabular-nums; cursor: pointer; } .vw-dial.other .vw-dial-n { color: var(--accent); }
+  .vw-dial.fixed .vw-arc .hit { pointer-events: none; } .vw-dial.fixed .vw-dial-n { cursor: default; }
   /* How the cells look by the settings of this browser (client.js): classes on the grid, so that no player is touched. */
   :is(.vw-grid, .al-pics, .aw).fills .live-pic { object-fit: fill; } /* the alarm dialog's pictures and an alarm view's follow the same settings */
   :is(.vw-grid, .al-pics, .aw):not(.dots) :is(.live-rec, .live-motion) { display: none; }
@@ -1121,6 +1122,16 @@
   /* The span for an export: its two marks and the button, and the list of the exports. */
   .vw-export { display: flex; align-items: center; gap: 4px; flex: none; }
   .vw-export .pill.icon.on { color: var(--blue); }
+  /* Time-lapse (lapse.js): its button while the mode is on, and its card above it. */
+  .vw-ctl .pill.icon.on[aria-haspopup='dialog'] { background: var(--accent); color: var(--on-fg); }
+  .vw-lapse-card { box-sizing: border-box; width: min(380px, calc(100vw - 16px)); padding: 14px; overflow: auto; flex-direction: column; gap: 10px; font-size: 13px; }
+  .vw-lapse-card:popover-open, .vw-lapse-card.ak-pop-fixed:not([hidden]) { display: flex; }
+  .vw-lapse-head { display: flex; align-items: center; gap: 10px; } .vw-lapse-head h2 { flex: 1; margin: 0; font-size: 15px; color: var(--accent); }
+  .vw-lapse-body { display: flex; flex-direction: column; gap: 8px; } .vw-lapse-body[hidden], .vw-lapse-body [hidden] { display: none; }
+  .vw-lapse-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; min-height: 32px; } .vw-lapse-row > span:first-child { color: var(--sec); }
+  .vw-lapse-row > span:last-child { display: flex; align-items: center; gap: 6px; } .vw-lapse-row .vw-when { background: var(--field); }
+  .vw-lapse-est { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--sep); font-variant-numeric: tabular-nums; } .vw-lapse-est .bad { color: var(--red); }
+  .vw-lapse-foot { display: flex; justify-content: flex-end; }
   .vw-exp { position: relative; flex: none; }
   .vw-exp.busy::after { display: none; }
   .vw-exp.busy svg { animation: vw-exp-pulse 1.2s ease-in-out infinite; }

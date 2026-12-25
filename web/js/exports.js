@@ -10,6 +10,7 @@ import { clockText, dayText } from './archive.js';
 import { whenAsked, reasonOf } from './reasons.js';
 
 const FORMATS = [['mp4', 'MP4'], ['mkv', 'Matroska'], ['jpeg', 'Still images']];
+const LAPSE_DAYS = 31; // the span of a time-lapse, which the limit of an export's span does not apply to
 const formatText = (f) => (FORMATS.find(([v]) => v === f) || [null, ''])[1];
 const everyText = (s) => (s % 60 ? (s === 1 ? 'Every second' : `Every ${s} seconds`) : s === 60 ? 'Every minute' : `Every ${s / 60} minutes`);
 const spanText = (from, to) => `${dayText(from)} ${clockText(from)} to ${dayText(from) === dayText(to) ? '' : `${dayText(to)} `}${clockText(to)}`;
@@ -22,13 +23,14 @@ export function lengthText(ms) {
 /** What a row of the list says of an export: span, format, codec or pictures, size. */
 function aboutText(j) {
   const what = j.format === 'jpeg' ? (j.pictures ? j.pictures === 1 ? 'one picture' : `${j.pictures} pictures` : null) : j.codec || null;
-  return [spanText(j.from, j.to), [formatText(j.format), j.sound ? 'with sound' : ''].filter(Boolean).join(' ') || null, what, j.bytes ? bytes(j.bytes) : null].filter(Boolean).join(' · ');
+  return [spanText(j.from, j.to), [[formatText(j.format), j.sound ? 'with sound' : ''].filter(Boolean).join(' '), j.lapse ? 'time-lapse' : ''].filter(Boolean).join(', ') || null, what, j.bytes ? bytes(j.bytes) : null].filter(Boolean).join(' · ');
 }
 
 const DOWNLOAD = svg('M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z');
 /**
  * The exports of who is signed in. `button` is the element that opens the list (hidden while
- * there is nothing in it). `ask(camera, from, to)` asks for the span and starts the export.
+ * there is nothing in it). `ask(camera, from, to)` asks for the span and starts the export;
+ * with `lapse` (the choices of lapse.js) it is that of a time-lapse: video only, without sound.
  */
 export function exportsCenter() {
   let list = [];
@@ -154,12 +156,12 @@ export function exportsCenter() {
    * the further cameras that may be added (those shown with it). Answers whether one was started.
    */
   let asking = false; // a second press while the dialog is on its way (the reason is asked of the service first) opens no second one
-  async function ask(...args) {
+  async function ask(camera, from, to, others, lapse) {
     if (asking || dead) return false;
     asking = true;
-    try { return await askOnce(...args); } finally { asking = false; }
+    try { return await askOnce(camera, from, to, others, lapse); } finally { asking = false; }
   }
-  async function askOnce(camera, from, to, others = []) {
+  async function askOnce(camera, from, to, others = [], lapse = null) {
     const pool = [camera, ...others.filter((c) => c && c.id !== camera.id && c.export !== false)].filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i);
     // The parts of the dialog: each has its element and adds its share to the request (or says what is wrong).
     // A field every export needs is one more part, in the place it belongs.
@@ -174,7 +176,8 @@ export function exportsCenter() {
       },
     };
     const last = kept('oxc.export.format');
-    const format = h('ak-seg', { value: FORMATS.some(([v]) => v === last) ? last : 'mp4', label: 'Format' }, FORMATS.map(([v, text]) => h('option', { value: v }, text)));
+    const formats = lapse ? FORMATS.filter(([v]) => v !== 'jpeg') : FORMATS;
+    const format = h('ak-seg', { value: formats.some(([v]) => v === last) ? last : 'mp4', label: 'Format' }, formats.map(([v, text]) => h('option', { value: v }, text)));
     const every = h('ak-select', { value: '10', label: 'Interval' }, (limits.every || [10]).map((s) => h('option', { value: String(s) }, everyText(s))));
     const everyBox = h('div', { class: 'vw-exp-every' }, every);
     const formatPart = {
@@ -182,7 +185,7 @@ export function exportsCenter() {
       order: () => ({ format: format.value, ...(format.value === 'jpeg' ? { every: Number(every.value) } : {}) }),
     };
     // Sound goes with video only, and is offered when Milestone relates a microphone to one of the cameras.
-    const heard = Object.keys((await get(`viewing/sound?cameras=${pool.map((c) => encodeURIComponent(c.id)).join(',')}`).catch(() => null))?.microphones || {});
+    const heard = lapse ? [] : Object.keys((await get(`viewing/sound?cameras=${pool.map((c) => encodeURIComponent(c.id)).join(',')}`).catch(() => null))?.microphones || {});
     if (dead) return false;
     const sound = heard.length ? h('ak-check', { class: 'small', checked: kept('oxc.export.sound') !== 'no' || null }, 'With sound') : null;
     const soundPart = {
@@ -198,7 +201,8 @@ export function exportsCenter() {
         const [a, b] = times();
         if (!Number.isFinite(a) || !Number.isFinite(b)) throw new Error('Set both times.');
         if (b <= a) throw new Error('The end of the span must be after its begin.');
-        if (b - a > limits.minutes * 60000) throw new Error(`One export holds at most ${limits.minutes % 60 ? `${limits.minutes} minutes` : `${limits.minutes / 60} hours`}. Choose a shorter span.`);
+        if (lapse && b - a > LAPSE_DAYS * 86400000) throw new Error(`A time-lapse spans at most ${LAPSE_DAYS} days.`);
+        if (!lapse && b - a > limits.minutes * 60000) throw new Error(`One export holds at most ${limits.minutes % 60 ? `${limits.minutes} minutes` : `${limits.minutes / 60} hours`}. Choose a shorter span.`);
         return { from: a, to: b };
       },
     };
@@ -213,7 +217,7 @@ export function exportsCenter() {
     showEvery();
     const body = parts.map((p) => p.el).filter(Boolean);
     const outcome = await formDialog({ title: 'Export recordings', body, primary: { label: 'Export', run: async () => {
-      const order = Object.assign({}, ...parts.map((p) => p.order()));
+      const order = Object.assign({}, ...parts.map((p) => p.order()), lapse ? { lapse } : {});
       await post('exports', order);
       keep('oxc.export.format', order.format);
       if ('sound' in order) keep('oxc.export.sound', order.sound ? 'yes' : 'no');

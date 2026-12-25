@@ -64,6 +64,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   (never run against a real camera).
 - Patrolling profiles (6.13): made of presets, changed and deleted on the tab Presets of the camera page and in the dialog
   "Edit presets…"; started and stopped from the menu of the live cell.
+- Time-lapse in the Archive (4.5.5): one picture every so often over up to 31 days, continuous or event-based, a daily window; played in the cells and exported as MP4 or Matroska.
 - Snapshot of the shown picture; export of up to 24 hours of up to 16 cameras as MP4, Matroska or still
   images (JPEG), as one ZIP with `export.txt` and SHA-256 sums.
 - A reason before playback and export (5.7).

@@ -24,6 +24,12 @@ An export writes a span of the recordings of **one or more cameras** into files,
 For video nothing is encoded again, so an export is fast and loses nothing. A gap in the recordings stays a gap
 in the time of the file: the player shows the last picture before it until the recordings go on.
 
+### Export a time-lapse
+
+**Export…** in the card of a [time-lapse](../archive/#time-lapse) opens the same dialog with its span. The choices are
+**MP4** or **Matroska**; you get one video per camera, without sound, that plays at the pictures a second of the card. The
+span can be up to 31 days. Permission, reason, the list of your exports and the other limits are those of every export.
+
 ### Sound
 
 When a camera has a [microphone](../live/#sound), the dialog has **With sound**: the recorded sound goes into the same
@@ -82,7 +88,7 @@ away, the export stays in your list so you can delete it.
 
 | | |
 | --- | --- |
-| Length of one export | 24 hours |
+| Length of one export | 24 hours; a [time-lapse](#export-a-time-lapse) 31 days |
 | Cameras in one export | 16 |
 | Size of one file | 2 GB. A camera's video that is larger is split into parts of at most 2 GB. |
 | Still images in one export | 10,000 |

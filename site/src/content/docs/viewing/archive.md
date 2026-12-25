@@ -190,6 +190,27 @@ A gap in the recordings is skipped, also by a jump: where no camera shown has a 
 one, or back to the end of the one before. At the newest recording, **Next recording** says "There is no later
 recording."
 
+## Time-lapse
+
+A **time-lapse** shows a long span as one picture every so often. Press the **Time-lapse** button (right of Play) and
+switch it on in the card that opens. It works on the cameras of the view.
+
+- **Span**: the last 24 hours, 2 days, week or 4 weeks, or your own **From** and **To**, 31 days at most.
+- **Mode**: **Continuous** takes pictures from the whole recording, one every 10 seconds, 1 minute, 10 minutes or 1 hour.
+  **Event-based** takes them from events only, one every 2, 5, 10 or 30 seconds, and 5, 10 or 20 at most per event.
+- **Only between** two times of the day, for example working hours. An end before the start goes over midnight.
+- **Pictures a second**: 5, 10 or 25.
+
+The card says how many pictures that makes and how long they play. With more than 10,000, choose a longer interval or a
+shorter span.
+
+The span is tinted on the timeline. **Play** shows the pictures one after the other in the cells; a slow recording server
+makes it slower. A press on the timeline goes to the nearest of these pictures, and the buttons for one picture back and
+on go from one to the next. Switch the time-lapse off in its card to play as before; leaving the Archive switches it off
+too.
+
+**Export…** in the card writes it as a video, see [Export a time-lapse](../export/#export-a-time-lapse).
+
 ## Keyboard
 
 | Key | |
