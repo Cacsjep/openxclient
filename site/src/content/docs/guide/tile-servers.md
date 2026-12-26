@@ -52,7 +52,9 @@ geographic maps work without any way to the internet.
 
 1. Get a map of your region as an **MBTiles** file. Vector files must be in the **OpenMapTiles** layout, which most
    providers of OpenStreetMap extracts use; raster files (PNG, JPEG or WebP tiles, for example satellite pictures) are
-   taken as they are.
+   taken as they are. OpenXClient was tested with a vector file of one country from
+   [offlinetiles.com](https://offlinetiles.com/); it has no agreement with that site, and a file of another
+   provider in the same layout works the same way.
 2. Press **Upload…** on the row Local and choose the file. The page shows how far the upload is. OpenXClient then
    checks the file and says why if it cannot use it.
 3. Switch Local on to make it the base map of everybody, or press **Users can choose it** to offer it under **Base map**.
