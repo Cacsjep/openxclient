@@ -63,9 +63,12 @@ namespace OpenXClient.Mip
             switch (method)
             {
                 case "hello": return new JObject { ["protocol"] = Protocol, ["version"] = Version() };
-                case "connect": return Milestone.Connect(new Uri((string)with["server"]), (string)with["token"], (bool?)with["untrusted"] ?? false);
+                case "connect": return Milestone.Connect(new Uri((string)with["server"]), (string)with["token"], (bool?)with["untrusted"] ?? false, (string)with["use"] == "export");
                 case "token": Milestone.Renew((string)with["token"]); return new JObject();
                 case "online.list": return Online.List();
+                case "export.start": return Export.Start(with);
+                case "export.status": return Export.Status();
+                case "export.cancel": return Export.Cancel();
                 default: throw new ArgumentException("There is no such method.");
             }
         }

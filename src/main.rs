@@ -47,6 +47,7 @@ mod tls;
 mod wall;
 mod win;
 mod windows_login;
+mod xprotect;
 
 use std::collections::HashMap;
 use std::path::PathBuf;

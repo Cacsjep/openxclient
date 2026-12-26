@@ -1,5 +1,5 @@
 //! Export of recordings: a span of the recordings of one or more cameras, as video files (MP4 or
-//! Matroska) or as still images (JPEG).
+//! Matroska), as still images (JPEG) or in the XProtect format (xprotect.rs, which writes that one).
 //!
 //! A job has a connection for recordings of its own (imageserver.rs, `Client::playback`), one
 //! camera after the other. For video: `goto` the begin of the span, then `next` until its end.
@@ -45,6 +45,7 @@ use crate::live::{self, Live};
 use crate::ptz::UserToken;
 use crate::recorders::OwnToken;
 use crate::soundtrack::Track;
+use crate::xprotect::{self, XProtect};
 
 // ---------- limits
 
@@ -793,6 +794,8 @@ impl Mux {
 
 /// Said when a time-lapse is asked for as still images.
 pub const STILLS_NO_LAPSE: &str = "Still images have their own interval.";
+/// Said when one is asked for in the XProtect format, which holds what was recorded and nothing else.
+pub const XPROTECT_NO_LAPSE: &str = "A time-lapse is exported as MP4 or Matroska.";
 
 /// The intervals a still image can be taken at, in seconds.
 pub const EVERY_S: [i64; 5] = [1, 5, 10, 30, 60];
@@ -806,14 +809,17 @@ pub enum Format {
     Mkv,
     /// A JPEG picture every so often, converted by the recording server.
     Stills { every_ms: i64 },
+    /// Milestone's own database, written by its library (xprotect.rs).
+    XProtect,
 }
 
 impl Format {
-    /// The format a request names: "mp4", "mkv" or "jpeg" (with `every`, the seconds between two pictures).
+    /// The format a request names: "mp4", "mkv", "jpeg" (with `every`, the seconds between two pictures) or "xprotect".
     pub fn parse(word: &str, every_s: Option<f64>) -> Result<Format, String> {
         match word {
             "mp4" => Ok(Format::Mp4),
             "mkv" => Ok(Format::Mkv),
+            "xprotect" => Ok(Format::XProtect),
             "jpeg" => {
                 let every = every_s.unwrap_or(10.0);
                 if !(every.is_finite() && every.fract() == 0.0 && EVERY_S.contains(&(every as i64))) {
@@ -821,7 +827,7 @@ impl Format {
                 }
                 Ok(Format::Stills { every_ms: every as i64 * 1000 })
             }
-            _ => Err("An export is written as MP4, as Matroska or as still images (JPEG)".into()),
+            _ => Err("An export is written as MP4, as Matroska, as still images (JPEG) or in the XProtect format".into()),
         }
     }
 
@@ -830,6 +836,7 @@ impl Format {
             Format::Mp4 => "mp4",
             Format::Mkv => "mkv",
             Format::Stills { .. } => "jpeg",
+            Format::XProtect => "xprotect",
         }
     }
 
@@ -839,6 +846,7 @@ impl Format {
             Format::Mp4 => "MP4".into(),
             Format::Mkv => "Matroska".into(),
             Format::Stills { every_ms } => format!("still images (JPEG), one every {}", every_text(every_ms)),
+            Format::XProtect => "XProtect format".into(),
         }
     }
 
@@ -854,6 +862,7 @@ impl Format {
             Format::Mkv => "mkv",
             Format::Mp4 => "mp4",
             Format::Stills { .. } => "jpg",
+            Format::XProtect => "scp",
         }
     }
 }
@@ -876,6 +885,8 @@ pub struct Order {
     pub sound: Microphones,
     /// A time-lapse of the recordings instead of all of them: video only.
     pub lapse: Option<Timelapse>,
+    /// What an export in the XProtect format has besides.
+    pub xprotect: Option<XProtect>,
 }
 
 /// Camera → the microphone that is exported with it, or why none is, though sound was asked for.
@@ -966,11 +977,14 @@ pub struct Job {
     pub reason: Option<String>,
     pub sound: Microphones,
     pub lapse: Option<Timelapse>,
+    pub xprotect: Option<xprotect::Options>,
     pub created: DateTime<Utc>,
     pub status: Mutex<Status>,
     cancel: watch::Sender<bool>,
     /// The token of its owner for the recording servers, while it is written.
-    token: Mutex<Option<UserToken>>,
+    pub(crate) token: Mutex<Option<UserToken>>,
+    /// For the XProtect format: the owner's token for Milestone's library and the password, until the sub service has them.
+    pub(crate) login: Mutex<Option<xprotect::Login>>,
     /// Downloads of its files that are on their way, when the first of them took everything, and
     /// whether its owner deleted it meanwhile: all are read and written while the list of the
     /// exports is held. A restart forgets `fetched`: the export waits for a download again.
@@ -1033,7 +1047,7 @@ impl Job {
             [(_, first), more @ ..] => format!("{first} and {} more", more.len()),
             [] => String::new(),
         };
-        Job { id: Uuid::new_v4(), owner: who.to_string(), cameras: order.cameras.clone(), name, from: order.from, to: order.to, format: order.format, reason: order.reason.clone(), sound: if order.lapse.is_some() { Microphones::new() } else { order.sound.clone() }, lapse: order.lapse, created: Utc::now(), status: Mutex::new(Status::new(order.from)), token: Mutex::new(None), cancel: watch::channel(false).0, readers: AtomicUsize::new(0), fetched: Mutex::new(None), dropped: AtomicBool::new(false) }
+        Job { id: Uuid::new_v4(), owner: who.to_string(), cameras: order.cameras.clone(), name, from: order.from, to: order.to, format: order.format, reason: order.reason.clone(), sound: if order.lapse.is_some() { Microphones::new() } else { order.sound.clone() }, lapse: order.lapse, xprotect: order.xprotect.as_ref().map(|x| x.options), created: Utc::now(), status: Mutex::new(Status::new(order.from)), token: Mutex::new(None), login: Mutex::new(order.xprotect.as_ref().and_then(|x| x.login.clone())), cancel: watch::channel(false).0, readers: AtomicUsize::new(0), fetched: Mutex::new(None), dropped: AtomicBool::new(false) }
     }
 
     fn running(&self) -> bool {
@@ -1052,6 +1066,9 @@ impl Job {
 
     /// The format as Activity and the note of the export say it, with what a time-lapse takes.
     fn said(&self) -> String {
+        if let Some(options) = &self.xprotect {
+            return format!("{}{}", self.format.said(), options.said(true));
+        }
         match &self.lapse {
             Some(lapse) => format!("{}, {}", self.format.said(), lapse.said()),
             None => self.format.said(),
@@ -1085,7 +1102,8 @@ impl Job {
 
     pub fn json(&self) -> Value {
         let s = self.status.lock().unwrap().clone();
-        let n = self.cameras.len().max(1) as f64;
+        // One run of Milestone's library writes all cameras: it says how far it is as a whole.
+        let n = if self.format == Format::XProtect { 1.0 } else { self.cameras.len().max(1) as f64 };
         let within = ((s.at - self.from) as f64 / (self.to - self.from).max(1) as f64).clamp(0.0, 1.0);
         let done = if s.state == "done" { 1.0 } else { ((s.camera as f64 + within) / n).clamp(0.0, 1.0) };
         let cameras: Vec<Value> = self.cameras.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
@@ -1096,7 +1114,7 @@ impl Job {
         let s = self.status.lock().unwrap().clone();
         let every = if let Format::Stills { every_ms } = self.format { Some(every_ms) } else { None };
         let cameras: Vec<Value> = self.cameras.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
-        json!({ "id": self.id, "owner": self.owner, "cameras": cameras, "from": self.from, "to": self.to, "format": self.format.word(), "everyMs": every, "lapse": self.lapse, "reason": self.reason, "created": self.created, "text": s.text, "bytes": s.bytes, "pictures": s.pictures, "codec": s.codec, "ended": s.ended, "files": s.files, "missed": s.missed, "sound": self.sound, "heard": s.heard })
+        json!({ "id": self.id, "owner": self.owner, "cameras": cameras, "from": self.from, "to": self.to, "format": self.format.word(), "everyMs": every, "lapse": self.lapse, "reason": self.reason, "created": self.created, "text": s.text, "bytes": s.bytes, "pictures": s.pictures, "codec": s.codec, "ended": s.ended, "files": s.files, "missed": s.missed, "sound": self.sound, "heard": s.heard, "xprotect": self.xprotect })
     }
 
     /// A job of an earlier run of the service, from its note.
@@ -1107,7 +1125,7 @@ impl Job {
             word => Format::parse(word, None).ok()?,
         };
         let files: Vec<Made> = serde_json::from_value(v["files"].clone()).ok()?;
-        let order = Order { cameras, from: v["from"].as_i64()?, to: v["to"].as_i64()?, format, reason: v["reason"].as_str().map(str::to_string), sound: serde_json::from_value(v["sound"].clone()).unwrap_or_default(), lapse: serde_json::from_value(v["lapse"].clone()).unwrap_or_default() };
+        let order = Order { cameras, from: v["from"].as_i64()?, to: v["to"].as_i64()?, format, reason: v["reason"].as_str().map(str::to_string), sound: serde_json::from_value(v["sound"].clone()).unwrap_or_default(), lapse: serde_json::from_value(v["lapse"].clone()).unwrap_or_default(), xprotect: serde_json::from_value::<Option<xprotect::Options>>(v["xprotect"].clone()).unwrap_or_default().map(|options| XProtect { options, login: None }) };
         let mut job = Job::new(v["owner"].as_str()?, &order);
         job.id = serde_json::from_value(v["id"].clone()).ok()?;
         job.created = serde_json::from_value(v["created"].clone()).ok()?;
@@ -1121,17 +1139,26 @@ impl Job {
     }
 
     /// `export.txt` of a ZIP: what was exported, by whom, and the SHA-256 of every file, in the
-    /// form `sha256sum -c` reads.
-    pub fn note(&self) -> String {
+    /// form `sha256sum -c` reads. `player`: whether the ZIP has the Smart Client Player in it.
+    pub fn note(&self, player: bool) -> String {
         let s = self.status.lock().unwrap().clone();
         let mut lines = vec![format!("Recordings exported with OpenXClient {}", env!("CARGO_PKG_VERSION")), String::new()];
         lines.push(format!("Cameras: {}", self.exported().iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", ")));
         lines.push(format!("Span: {}", self.span()));
         let how = match self.format {
             Format::Stills { .. } => format!("{}, converted by the recording server", self.format.said()),
+            Format::XProtect => format!("{} (Milestone's database), written by Milestone's library{}", self.format.said(), self.xprotect.unwrap_or_default().said(false)),
             _ => format!("{}, the cameras' own video ({}), not coded again", self.said(), if s.codec.is_empty() { "H.264 or H.265" } else { &s.codec }),
         };
         lines.push(format!("Format: {how}"));
+        if let Some(options) = &self.xprotect {
+            lines.push("Open it with XProtect Smart Client \u{2013} Player.".into());
+            if player {
+                lines.push("The Smart Client Player is in this download: start SmartClient-Player.exe.".into());
+            } else if options.player {
+                lines.push("The Smart Client Player is not in this download: OpenXClient found no XProtect Smart Client it could take it from.".into());
+            }
+        }
         let heard: Vec<&str> = s.heard.iter().filter_map(|i| self.cameras.get(*i)).map(|(_, n)| n.as_str()).collect();
         if !heard.is_empty() {
             lines.push(format!("Sound: of the microphones of {}", heard.join(", ")));
@@ -1155,7 +1182,7 @@ impl Job {
 /// The exports that run and those that wait for their download: a finished one is kept for
 /// `Limits::after_download` after it was downloaded once, and for `Limits::keep` at most.
 pub struct Exports {
-    live: Arc<Live>,
+    pub(crate) live: Arc<Live>,
     folder: PathBuf,
     pub limits: Limits,
     jobs: Mutex<HashMap<Uuid, Arc<Job>>>,
@@ -1165,6 +1192,8 @@ pub struct Exports {
     /// work is not stopped with them and may land later than `SETTLE`. Every tidy deletes what it
     /// left, for `WATCH_STOPPED`.
     stopped: Mutex<Vec<(Uuid, std::time::Instant)>>,
+    /// The files of the Smart Client Player as they go into a download.
+    player: xprotect::Player,
 }
 
 /// What became of an export when a download of it ended.
@@ -1289,7 +1318,7 @@ pub struct Refused {
 }
 
 /// Why a camera of an export was not exported, or why the export ends.
-enum Fault {
+pub(crate) enum Fault {
     /// This camera: the others of the export go on.
     Camera(String),
     /// The whole export fails (the disk of the service, a file that cannot be written).
@@ -1300,7 +1329,7 @@ enum Fault {
 type Ended = Result<Option<String>, Fault>;
 
 /// How often a running export looks whether its owner's token was renewed.
-const TOKEN_EVERY: Duration = Duration::from_secs(20);
+pub(crate) const TOKEN_EVERY: Duration = Duration::from_secs(20);
 
 /// A connection for recordings of one camera, with the token it was opened with.
 struct Opened {
@@ -1360,7 +1389,7 @@ impl Opened {
 }
 
 /// The SHA-256 (in hex) and the CRC-32 of a file, read back from the disk as it is.
-async fn digest(path: &Path) -> std::io::Result<(String, u32, u64)> {
+pub(crate) async fn digest(path: &Path) -> std::io::Result<(String, u32, u64)> {
     use tokio::io::AsyncReadExt;
     let mut file = tokio::fs::File::open(path).await?;
     let mut sha = ring::digest::Context::new(&ring::digest::SHA256);
@@ -1416,7 +1445,7 @@ impl Exports {
                 let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
             }
         }
-        let exports = Arc::new(Exports { live, folder, limits, jobs: Mutex::new(jobs), left: Mutex::new(vec![]), stopped: Mutex::new(vec![]) });
+        let exports = Arc::new(Exports { live, folder, limits, jobs: Mutex::new(jobs), left: Mutex::new(vec![]), stopped: Mutex::new(vec![]), player: Default::default() });
         // At the start, before anything else runs: deleted here and now.
         let still: Vec<Uuid> = exports.due(Utc::now()).into_iter().filter(|id| !exports.forget_files(*id)).collect();
         exports.left.lock().unwrap().extend(still);
@@ -1452,6 +1481,9 @@ impl Exports {
         if order.lapse.is_some() {
             if matches!(order.format, Format::Stills { .. }) {
                 return Err(wrong(STILLS_NO_LAPSE.into()));
+            }
+            if order.format == Format::XProtect {
+                return Err(wrong(XPROTECT_NO_LAPSE.into()));
             }
             if to.saturating_sub(from) > lapse::SPAN_AT_MOST_MS {
                 return Err(wrong("A time-lapse holds at most 31 days. Choose a shorter span.".into()));
@@ -1490,6 +1522,7 @@ impl Exports {
             exports.run(running.clone()).await;
             // The login of its owner is not held longer than it is needed.
             *running.token.lock().unwrap() = None;
+            *running.login.lock().unwrap() = None;
         });
         Ok(job)
     }
@@ -1526,7 +1559,7 @@ impl Exports {
         let kind = match job.format {
             Format::Mp4 => "video/mp4",
             Format::Mkv => "video/x-matroska",
-            Format::Stills { .. } => return None,
+            Format::Stills { .. } | Format::XProtect => return None,
         };
         let size = job.status.lock().unwrap().files.first()?.size;
         Some((self.files_of(job.id).join("0"), size, kind))
@@ -1555,20 +1588,29 @@ impl Exports {
         if files.is_empty() {
             return None;
         }
-        let note = Bytes::from(job.note());
+        // The Player is taken from the Smart Client as it is now; without one the export is handed out all the same.
+        let player = job.xprotect.filter(|x| x.player).and_then(|_| {
+            let found = xprotect::smart_client(&self.live.store).ok_or_else(|| "no XProtect Smart Client was found".to_string());
+            found.and_then(|client| self.player.files(&client)).map_err(|why| crate::warn!("export handed out without the Player id={} {}", job.id, crate::log::kv("said", &why))).ok()
+        });
+        let note = Bytes::from(job.note(player.is_some()));
         let mut crc = flate2::Crc::new();
         crc.update(&note);
         let mut entries = vec![crate::api::support::Stored { name: "export.txt".into(), size: note.len() as u64, crc: crc.sum() }];
-        entries.extend(files.iter().map(|f| crate::api::support::Stored { name: f.name.clone(), size: f.size, crc: f.crc }));
-        let (heads, end) = crate::api::support::stored_layout(&entries, crate::api::support::dos_stamp(job.created.with_timezone(&chrono::Local).naive_local()));
-        let mut sources = vec![];
-        let mut heads = heads.into_iter();
-        sources.push(Source::Bytes(Bytes::from(heads.next().unwrap_or_default())));
-        sources.push(Source::Bytes(note));
-        for ((head, f), path) in heads.zip(files.iter()).zip(paths) {
-            sources.push(Source::Bytes(Bytes::from(head)));
-            sources.push(Source::File(path, f.size));
+        let mut bodies = vec![Source::Bytes(note)];
+        for (f, path) in files.iter().zip(paths) {
+            entries.push(crate::api::support::Stored { name: f.name.clone(), size: f.size, crc: f.crc });
+            bodies.push(Source::File(path, f.size));
         }
+        for added in player.iter().flat_map(|p| p.iter()) {
+            entries.push(crate::api::support::Stored { name: added.name.clone(), size: added.size, crc: added.crc });
+            bodies.push(match &added.source {
+                xprotect::AddedSource::File(path) => Source::File(path.clone(), added.size),
+                xprotect::AddedSource::Bytes(bytes) => Source::Bytes(bytes.clone()),
+            });
+        }
+        let (heads, end) = crate::api::support::stored_layout(&entries, crate::api::support::dos_stamp(job.created.with_timezone(&chrono::Local).naive_local()));
+        let mut sources: Vec<Source> = heads.into_iter().zip(bodies).flat_map(|(head, body)| [Source::Bytes(Bytes::from(head)), body]).collect();
         sources.push(Source::Bytes(Bytes::from(end)));
         let length = sources.iter().map(|s| match s { Source::Bytes(b) => b.len() as u64, Source::File(_, n) => *n }).sum();
         Some(Package { sources, length, kind: "application/zip", name: job.file_name() })
@@ -1585,6 +1627,35 @@ impl Exports {
         Some(Reading { exports: self.clone(), job: job.clone(), sources: package.sources.into(), file: None, length: package.length, kind: package.kind, name: package.name, out: 0, who: who.to_string(), rid: crate::log::rid() })
     }
 
+    /// A job that is in no list, for a test of what writes it.
+    #[cfg(test)]
+    pub(crate) fn planted(&self, who: &str, order: &Order) -> Job {
+        Job::new(who, order)
+    }
+
+    /// A finished export of these files in the XProtect format, for a test of its download.
+    #[cfg(test)]
+    pub(crate) fn plant_xprotect(&self, who: &str, options: xprotect::Options, files: &[(&str, &[u8])]) -> Arc<Job> {
+        let order = Order { cameras: vec![("cccccccc-0000-4000-8000-000000000001".into(), "Gate".into())], from: 10_000, to: 20_000, format: Format::XProtect, reason: None, lapse: None, sound: Default::default(), xprotect: Some(XProtect { options, login: None }) };
+        let job = Job::new(who, &order);
+        std::fs::create_dir_all(self.files_of(job.id)).unwrap();
+        let made: Vec<Made> = files
+            .iter()
+            .enumerate()
+            .map(|(n, (name, bytes))| {
+                std::fs::write(self.files_of(job.id).join(n.to_string()), bytes).unwrap();
+                let mut crc = flate2::Crc::new();
+                crc.update(bytes);
+                Made { name: name.to_string(), size: bytes.len() as u64, sha256: String::new(), crc: crc.sum() }
+            })
+            .collect();
+        *job.status.lock().unwrap() = Status { state: "done", text: String::new(), bytes: made.iter().map(|f| f.size).sum(), at: 20_000, pictures: 0, codec: String::new(), ended: Some(Utc::now()), camera: 0, files: made, missed: vec![], heard: vec![], notes: vec![] };
+        std::fs::write(self.path(job.id, "json"), job.sidecar().to_string()).unwrap();
+        let job = Arc::new(job);
+        self.jobs.lock().unwrap().insert(job.id, job.clone());
+        job
+    }
+
     /// A finished export of one video file with these bytes, for a test of its download.
     #[cfg(test)]
     pub(crate) fn plant(&self, who: &str, camera: &str, name: &str, bytes: &[u8]) -> Arc<Job> {
@@ -1594,7 +1665,7 @@ impl Exports {
     /// The same, with the sound of a microphone in it.
     #[cfg(test)]
     pub(crate) fn plant_with_sound(&self, who: &str, camera: &str, name: &str, bytes: &[u8], microphone: Option<&str>) -> Arc<Job> {
-        let order = Order { cameras: vec![(camera.into(), name.into())], from: 10_000, to: 20_000, format: Format::Mkv, reason: None, lapse: None, sound: microphone.iter().map(|id| (camera.to_string(), Ok(id.to_string()))).collect() };
+        let order = Order { cameras: vec![(camera.into(), name.into())], from: 10_000, to: 20_000, format: Format::Mkv, reason: None, lapse: None, sound: microphone.iter().map(|id| (camera.to_string(), Ok(id.to_string()))).collect(), xprotect: None };
         let job = Job::new(who, &order);
         let mut crc = flate2::Crc::new();
         crc.update(bytes);
@@ -1794,7 +1865,8 @@ impl Exports {
                     // The export goes with its download, the entry stays: a video file is found by its checksum later.
                     // Without the names of the files: the server report anonymises a camera's name, not the form `clean` gives it.
                     // Not for still images, of which there are up to 10,000.
-                    let sha = if matches!(job.format, Format::Stills { .. }) { String::new() } else { format!("; SHA-256: {}", status.files.iter().map(|f| f.sha256.as_str()).collect::<Vec<_>>().join(", ")) };
+                    // Nor for the XProtect format, whose database has thousands.
+                    let sha = if matches!(job.format, Format::Stills { .. } | Format::XProtect) { String::new() } else { format!("; SHA-256: {}", status.files.iter().map(|f| f.sha256.as_str()).collect::<Vec<_>>().join(", ")) };
                     (status.bytes, status.pictures, status.files.len(), status.missed.clone(), sha)
                 };
                 // The cameras that were exported, and those that were not, with why.
@@ -1818,10 +1890,15 @@ impl Exports {
         }
     }
 
+    /// Said when what the library writes does not fit: nothing of a database is of use in part.
+    pub(crate) fn full(&self) -> String {
+        format!("Nothing was exported: the exports of everyone together hold at most {}.", size_text(self.limits.total_bytes))
+    }
+
     /// Books what the files of a job take now, unless the exports of everyone together would
     /// then take more than they may. Looked up and booked in one go, so two jobs that write at
     /// once cannot both take the last of the room.
-    fn book(&self, job: &Job, bytes: u64) -> bool {
+    pub(crate) fn book(&self, job: &Job, bytes: u64) -> bool {
         let jobs = self.jobs.lock().unwrap();
         let others: u64 = jobs.values().filter(|j| j.id != job.id).map(|j| j.takes()).sum();
         let fits = others.saturating_add(bytes) <= self.limits.total_bytes;
@@ -1835,6 +1912,9 @@ impl Exports {
     /// files that are complete (nothing, as a rule), or why there are none. With one camera what
     /// keeps it from being exported ends the export; with more, the others go on and it is said.
     async fn write(&self, job: &Job, dir: &Path) -> Result<String, String> {
+        if job.format == Format::XProtect {
+            return xprotect::write(self, job, dir).await;
+        }
         tokio::fs::create_dir_all(dir).await.map_err(|e| format!("The files could not be made: {e}"))?;
         let single = job.cameras.len() == 1;
         let names = labels(&job.cameras);
@@ -2156,7 +2236,7 @@ impl Exports {
     }
 
     /// Whether the disk of the exports has too little room left, looked at once a second.
-    fn disk_low(&self, looked: &mut std::time::Instant) -> Result<(), Fault> {
+    pub(crate) fn disk_low(&self, looked: &mut std::time::Instant) -> Result<(), Fault> {
         if looked.elapsed() >= Duration::from_secs(1) {
             *looked = std::time::Instant::now();
             if free_space(&self.folder).is_some_and(|free| free < self.limits.free_bytes) {
@@ -2648,7 +2728,7 @@ pub(crate) mod tests {
 
     /// One camera's recordings as Matroska, as an export was before there were more ways.
     pub(crate) fn one(camera: &str, name: &str, from: i64, to: i64) -> Order {
-        Order { cameras: vec![(camera.into(), name.into())], from, to, format: Format::Mkv, reason: None, sound: Default::default(), lapse: None }
+        Order { cameras: vec![(camera.into(), name.into())], from, to, format: Format::Mkv, reason: None, sound: Default::default(), lapse: None, xprotect: None }
     }
 
     /// The bytes of the nth file of a finished export.
@@ -3449,6 +3529,66 @@ pub(crate) mod tests {
         Read { codec, private: b[config.body.clone()].to_vec(), size, duration: duration as f64, date_ms, cues: fragments.iter().map(|f| f.0).collect(), blocks }
     }
 
+    #[tokio::test]
+    async fn an_export_in_the_xprotect_format_is_downloaded_with_the_player_when_one_is_there() {
+        assert_eq!(Format::parse("xprotect", None), Ok(Format::XProtect));
+        assert_eq!((Format::XProtect.word(), Format::XProtect.said()), ("xprotect", "XProtect format".to_string()));
+        let b = bench(Default::default()).await;
+        let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
+        let exports = Exports::with(b.live.clone(), folder.clone(), Limits::default());
+        let client = crate::xprotect::tests::smart_client_stand_in();
+        b.store.set_setting(xprotect::SETTING, &client.to_string_lossy());
+        let files: [(&str, &[u8]); 2] = [("Client Files/Data/a/1.blk", b"block"), ("Client Files/Exported Project.scp", b"project")];
+        let options = xprotect::Options { sign: true, protected: true, no_re_export: true, player: true };
+        let job = exports.plant_xprotect("ann", options, &files);
+        assert_eq!(job.said(), "XProtect format, signed, with a password, re-export prevented, with the Smart Client Player");
+        assert!(exports.video_file(&job).is_none());
+        let kept = job.sidecar();
+        assert_eq!(kept["xprotect"], json!({ "sign": true, "noReExport": true, "player": true, "protected": true }));
+        assert_eq!(Job::kept(&kept).unwrap().xprotect, Some(options));
+
+        let zip = |exports: &Arc<Exports>, job: &Arc<Job>| {
+            let (exports, job) = (exports.clone(), job.clone());
+            async move {
+                let mut reading = exports.read("ann", &job).await.unwrap();
+                let (mut all, length) = (vec![], reading.length());
+                while let Some(piece) = reading.piece().await {
+                    all.extend_from_slice(&piece.unwrap());
+                }
+                assert_eq!(all.len() as u64, length);
+                unzip(&all)
+            }
+        };
+        let with = zip(&exports, &job).await;
+        let names: Vec<&str> = with.iter().map(|f| f.0.as_str()).collect();
+        assert_eq!(names, ["export.txt", "Client Files/Data/a/1.blk", "Client Files/Exported Project.scp", "SmartClient-Player.exe", "Client Files/Client/Client.exe", "Client Files/Client/Player/SmartClient-Player.exe", "Client Files/Client/Resources/a b.txt", "Client Files/Client/Resources/plugin/z.dll", "autorun.inf"]);
+        assert!(with[1].1 == b"block" && with[3].1 == b"player" && with[8].1.starts_with(b"[autorun]\r\nopen=SmartClient-Player.exe\r\n"));
+        let note = String::from_utf8(with[0].1.clone()).unwrap();
+        assert!(note.contains("Format: XProtect format (Milestone's database), written by Milestone's library, signed, with a password, re-export prevented\r\n") && note.contains("The Smart Client Player is in this download"), "{note}");
+
+        // A password is in nothing that is kept, said or printed of an order or its job.
+        let token: UserToken = Arc::new(|_| Box::pin(async { Ok("user-token".to_string()) }));
+        let order = Order { format: Format::XProtect, xprotect: Some(XProtect { options, login: Some(xprotect::Login { token, password: Some(zeroize::Zeroizing::new("Kept-Nowhere-7731".to_string())) }) }), ..one(CAMERA, "Gate", 10_000, 12_500) };
+        let secret = exports.planted("ann", &order);
+        for text in [secret.sidecar().to_string(), secret.note(true), secret.said(), secret.json().to_string(), format!("{order:?}")] {
+            assert!(!text.contains("Kept-Nowhere-7731"), "{text}");
+        }
+        // A time-lapse is not written in this format.
+        let lapse = Some(Timelapse { sampling: crate::lapse::Lapse { every_ms: 60_000, mode: crate::lapse::Mode::Continuous, daily: None }, fps: 10 });
+        let refused = exports.start("ann", own(&b.live.recorders), Order { lapse, ..order }).err().unwrap();
+        assert_eq!(refused.sentence, XPROTECT_NO_LAPSE);
+
+        // The Smart Client is gone: the export is handed out without the Player, and says so.
+        std::fs::remove_dir_all(&client).unwrap();
+        let without = zip(&exports, &job).await;
+        assert_eq!(without.len(), 3);
+        assert!(String::from_utf8(without[0].1.clone()).unwrap().contains("The Smart Client Player is not in this download"));
+        // Asked without the Player: nothing of it is said.
+        let plain = exports.plant_xprotect("ann", xprotect::Options::default(), &files);
+        assert!(plain.note(false).contains("Open it with XProtect Smart Client") && !plain.note(false).contains("is not in this download"), "{}", plain.note(false));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     /// The files of a ZIP, each checked: the local header matches the central list, the CRC
     /// matches the data, and the list ends where the end record says (ZIP64 included).
     pub fn unzip(b: &[u8]) -> Vec<(String, Vec<u8>)> {
@@ -3661,7 +3801,7 @@ pub(crate) mod tests {
         let (kind, frames) = sound_of_mp4(&file_of(&exports, &job, 0));
         // Two samples at every one of the four times, made whole to the least a frame has, and silence between them.
         assert_eq!((kind.as_str(), frames.iter().map(|f| f.0).filter(|at| at % 8000 == 0).collect::<Vec<_>>()), ("fLaC", vec![0, 8000, 16_000, 24_000]));
-        assert!(job.note().contains("Sound: of the microphones of Front door\r\n"), "{}", job.note());
+        assert!(job.note(false).contains("Sound: of the microphones of Front door\r\n"), "{}", job.note(false));
         assert_eq!(job.microphones(), [(crate::live::tests::MICROPHONE.to_string(), "Front door".to_string())]);
         until("the entry is written", || b.store.audit_page("Export created", 0, 10).1 > 0).await;
         assert!(b.store.audit_page("Export created", 0, 10).0[0].detail.starts_with("Front door: MP4 with sound, recordings from "));
@@ -3726,7 +3866,7 @@ pub(crate) mod tests {
         let job = exports.start("ann", own(&b.live.recorders), order(Format::Mp4, 10_000, 100_500)).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!((status.state, status.heard.clone()), ("done", vec![]));
-        assert!(status.text.contains("recorded nothing while the camera recorded pictures") && job.microphones().is_empty() && !job.note().contains("Sound: of"), "{}", status.text);
+        assert!(status.text.contains("recorded nothing while the camera recorded pictures") && job.microphones().is_empty() && !job.note(false).contains("Sound: of"), "{}", status.text);
         let _ = std::fs::remove_dir_all(folder);
     }
 
@@ -3754,7 +3894,7 @@ pub(crate) mod tests {
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { answer: Duration::from_millis(500), ..Limits::default() });
         // The camera of the far recording server cannot be reached; the other two are the same camera under two names that clash.
         let cameras = vec![(CAMERA.to_string(), "Front door".to_string()), (crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "front door".to_string())];
-        let job = exports.start("ann", own(&b.live.recorders), Order { cameras, from: 10_000, to: 13_500, format: Format::Mp4, reason: Some("Incident 42".into()), sound: Default::default(), lapse: None }).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), Order { cameras, from: 10_000, to: 13_500, format: Format::Mp4, reason: Some("Incident 42".into()), sound: Default::default(), lapse: None, xprotect: None }).map_err(|r| r.sentence).unwrap();
         assert_eq!(job.name, "Front door and 2 more");
         let status = finished(&job).await;
         assert_eq!(status.state, "done", "{status:?}");
@@ -3786,7 +3926,7 @@ pub(crate) mod tests {
         assert!(created.detail.starts_with("Front door, front door: MP4, recordings from ") && created.detail.contains("; not exported: Far camera (Far recorder ") && created.detail.ends_with(&format!("on this port); SHA-256: {}, {}; reason: \"Incident 42\"", sha(&inside[1].1), sha(&inside[2].1))), "{}", created.detail);
 
         // Of two cameras one is left: the ZIP is named by its camera and says which one is missing; after a restart too.
-        let alone = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 10_000, to: 13_500, format: Format::Mp4, reason: None, sound: Default::default(), lapse: None }).map_err(|r| r.sentence).unwrap();
+        let alone = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 10_000, to: 13_500, format: Format::Mp4, reason: None, sound: Default::default(), lapse: None, xprotect: None }).map_err(|r| r.sentence).unwrap();
         assert_eq!(finished(&alone).await.state, "done");
         let note = folder.join(format!("{}.json", alone.id));
         until("the note of the export is written", || std::fs::read_to_string(&note).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| Job::kept(&v)).is_some()).await;
@@ -3802,7 +3942,7 @@ pub(crate) mod tests {
         assert!(note.contains("Cameras: Front door\r\n") && note.contains("Note: Far camera: ") && note.contains(&format!("{}  Front door.mp4\r\n", sha(&inside[1].1))), "{note}");
 
         // Nothing of any camera: the export fails and says why for each.
-        let none = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 30_000, to: 40_000, format: Format::Mp4, reason: None, sound: Default::default(), lapse: None }).map_err(|r| r.sentence).unwrap();
+        let none = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 30_000, to: 40_000, format: Format::Mp4, reason: None, sound: Default::default(), lapse: None, xprotect: None }).map_err(|r| r.sentence).unwrap();
         let status = finished(&none).await;
         assert!(status.state == "failed" && status.text.starts_with("Nothing was exported. Far camera: ") && status.text.contains("Front door: This camera has no recordings between "), "{}", status.text);
         let _ = std::fs::remove_dir_all(folder);
@@ -3817,7 +3957,7 @@ pub(crate) mod tests {
         // A file of at most 4000 bytes: about four of the stand-in's groups, so both cameras are split into parts.
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { bytes: 4000, answer: Duration::from_millis(300), ..Limits::default() });
         let cameras = vec![(CAMERA.to_string(), "Front door".to_string()), (CAMERA.to_string(), "Back door".to_string())];
-        let job = exports.start("ann", own(&b.live.recorders), Order { cameras, from: 10_000, to: 39_000, format: Format::Mkv, reason: None, sound: Default::default(), lapse: None }).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), Order { cameras, from: 10_000, to: 39_000, format: Format::Mkv, reason: None, sound: Default::default(), lapse: None, xprotect: None }).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!(status.state, "done", "{status:?}");
         assert!(status.files.len() >= 5);
@@ -3877,7 +4017,7 @@ pub(crate) mod tests {
         b.fake.set(|s| s.recorded = vec![10_000, 11_000, 12_000, 13_000, 14_000, 15_000, 60_000, 61_000]);
         let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { answer: Duration::from_millis(500), ..Limits::default() });
-        let job = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None, sound: Default::default(), lapse: None }).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None, sound: Default::default(), lapse: None, xprotect: None }).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!((status.state, status.text.as_str(), status.codec.as_str(), status.pictures), ("done", "", "JPEG", 8));
         // The size of the camera's pictures is read first (one group of its video), then a JPEG connection of that size, one `goto` a picture;
@@ -3897,7 +4037,7 @@ pub(crate) mod tests {
 
         // So many still images in an export, and no more.
         let few = Exports::with(b.live.clone(), folder.join("few"), Limits { stills: 3, ..Limits::default() });
-        let job = few.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None, sound: Default::default(), lapse: None }).map_err(|r| r.sentence).unwrap();
+        let job = few.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None, sound: Default::default(), lapse: None, xprotect: None }).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!((status.state, status.text.as_str(), status.files.len()), ("done", "The export stopped at 3 still images: an export holds at most 3 still images.", 3));
         let _ = std::fs::remove_dir_all(folder);
@@ -3940,7 +4080,7 @@ pub(crate) mod tests {
             if format == Format::Mp4 {
                 assert_eq!(bytes.windows(4).filter(|w| w == b"moof").count(), 1);
             }
-            let note = job.note();
+            let note = job.note(false);
             assert!(note.contains("time-lapse: a picture every 2 seconds, 10 pictures a second") && !note.contains("Sound") && !note.contains("no microphone"), "{note}");
             assert_eq!(job.json()["lapse"], json!({ "every": 2, "mode": "continuous", "most": null, "daily": null, "fps": 10 }));
         }

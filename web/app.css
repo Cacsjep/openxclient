@@ -1178,14 +1178,14 @@
   .vw-exports { max-height: min(52vh, 420px); overflow-y: auto; }
   .vw-exp-row { gap: 8px; } .vw-exp-row .grow { display: flex; flex-direction: column; gap: 3px; min-width: 0; } .vw-exp-row ak-progress { margin-top: 3px; }
   .vw-exp-row .sub.warn { color: var(--orange); } .vw-exp-row a.pill { text-decoration: none; }
-  .cam-ticks, .vw-exp-format, .vw-exp-sound { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; } .cam-ticks > .cap, .vw-exp-format > .cap, .vw-exp-sound > .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; }
+  .cam-ticks, .vw-exp-format, .vw-exp-sound, .vw-exp-protect { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; } .cam-ticks > .cap, .vw-exp-format > .cap, .vw-exp-sound > .cap, .vw-exp-protect > .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; }
   .bm-form > .cam-ticks { margin-bottom: 0; } .bm-form > ak-check { align-self: flex-start; margin-left: 10px; }
   .cam-ticks-in { display: flex; flex-direction: column; max-height: 170px; overflow: auto; padding: 4px 10px; border-radius: var(--r); background: var(--strip); }
   .cam-ticks-in > ak-check.small { flex: none; min-height: 28px; min-width: 0; } .cam-ticks-in > ak-check > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A row of tabs is as wide as its tabs, also inside a column that stretches its children (owner's wish). */
   ak-seg { width: fit-content; }
-  .vw-exp-sound[hidden] { display: none; }
-  .vw-exp-sound > ak-check { align-self: flex-start; margin-left: 10px; }
+  .vw-exp-sound[hidden], .vw-exp-protect[hidden] { display: none; }
+  .vw-exp-sound > ak-check, .vw-exp-protect > ak-check { align-self: flex-start; margin-left: 10px; } .vw-exp-protect > ak-field { max-width: 240px; }
   /* A tick in a dialog, as small as that of a picker. */
   ak-check.small { min-height: 22px; gap: 8px; font-size: 13px; } ak-check.small .ak-mark { width: 16px; height: 16px; border-width: 1.5px; border-radius: 4px; } ak-check.small .ak-mark svg { width: 12px; height: 12px; }
   .vw-exp-format ak-seg { align-self: flex-start; } .vw-exp-every { max-width: 240px; } .vw-exp-every .ak-fl { padding-left: 10px; }

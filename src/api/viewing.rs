@@ -16,11 +16,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::{bad, conflict, cookie, done, fail, not_found, ApiError, App, Me, Who, NO_PLAYBACK, R};
+use super::{bad, conflict, cookie, done, fail, kept, not_found, note, ApiError, App, AppState, Me, Who, NO_PLAYBACK, R};
 use crate::lapse::{self, MARKS_AT_MOST};
 use crate::milestone::Visible;
 use crate::models::Grid;
 use crate::report::natural;
+use crate::xprotect::XProtect;
 
 const VIEW_NAME_AT_MOST: usize = 80;
 /// The most cells a layout has (`Grid::check`), and so the most cameras of a view or of one request.
@@ -1177,7 +1178,7 @@ pub struct ExportAsked {
     /// Why the recordings are exported: asked of the members of a user group with the switch on.
     #[serde(default)]
     reason: Option<String>,
-    /// "mp4" (when not given), "mkv" or "jpeg".
+    /// "mp4" (when not given), "mkv", "jpeg" or "xprotect".
     #[serde(default)]
     format: Option<String>,
     /// For "jpeg": the seconds between two still images.
@@ -1189,6 +1190,47 @@ pub struct ExportAsked {
     /// For video: a time-lapse of the recordings instead of all of them.
     #[serde(default)]
     lapse: Option<lapse::Asked>,
+    /// For "xprotect": protected by this password, signed, not to be exported again, with the Smart Client Player.
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    sign: bool,
+    #[serde(default, rename = "noReExport")]
+    no_re_export: bool,
+    #[serde(default)]
+    player: bool,
+}
+
+/// The longest password of an export in the XProtect format.
+const EXPORT_PASSWORD_AT_MOST: usize = 64;
+
+/// What a request says of an export in the XProtect format; none for the other formats, which take none of it.
+fn xprotect_of(app: &AppState, me: &Me, format: crate::export::Format, ask: &mut ExportAsked) -> Result<Option<XProtect>, ApiError> {
+    // Out of the request at once: what is left of it is overwritten when it is dropped.
+    let password = ask.password.take().map(zeroize::Zeroizing::new);
+    if format != crate::export::Format::XProtect {
+        if password.is_some() || ask.sign || ask.no_re_export || ask.player {
+            return Err(bad("A password, a signature, preventing re-export and the Smart Client Player are only for an export in the XProtect format."));
+        }
+        return Ok(None);
+    }
+    if password.as_ref().is_some_and(|p| !(1..=EXPORT_PASSWORD_AT_MOST).contains(&p.chars().count()) || p.chars().any(char::is_control)) {
+        return Err(bad(format!("A password has 1 to {EXPORT_PASSWORD_AT_MOST} characters, none of them a line break or another control character.")));
+    }
+    if ask.player && crate::xprotect::smart_client(&app.store).is_none() {
+        return Err(bad("No XProtect Smart Client was found on the computer of OpenXClient. An administrator sets its folder under System, General."));
+    }
+    let options = crate::xprotect::Options { sign: ask.sign, no_re_export: ask.no_re_export, player: ask.player, protected: password.is_some() };
+    Ok(Some(XProtect { options, login: Some(crate::xprotect::Login { token: library_token_of(me), password }) }))
+}
+
+/// The user's own token of the identity server, for Milestone's library in the sub service: asked anew while it writes.
+fn library_token_of(me: &Me) -> crate::ptz::UserToken {
+    let client = me.client.clone();
+    std::sync::Arc::new(move |fresh| {
+        let client = client.clone();
+        Box::pin(async move { client.token(fresh).await.map_err(|e| e.message) })
+    })
 }
 
 pub(crate) const NO_EXPORT: &str = "Milestone does not allow you to export the recordings of this camera";
@@ -1196,13 +1238,15 @@ pub(crate) const NO_EXPORT: &str = "Milestone does not allow you to export the r
 /// `GET /api/exports`: the user's own exports, running and finished, and what an export may hold.
 pub async fn exports(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     let l = &app.exports.limits;
-    Ok(Json(json!({ "exports": app.exports.list(&me.user), "limits": { "minutes": l.span_ms / 60_000, "bytes": l.bytes, "cameras": l.cameras, "stills": l.stills, "every": crate::export::EVERY_S, "running": l.running, "runningPerUser": l.running_per_user, "totalBytes": l.total_bytes, "keptHours": l.keep.as_secs() / 3600, "keptMinutesAfterDownload": l.after_download.as_secs() / 60 } })))
+    let helper = crate::mip::helper("export in the XProtect format");
+    let xprotect = json!({ "ready": helper.is_ok(), "why": helper.err(), "player": crate::xprotect::smart_client(&app.store).is_some() });
+    Ok(Json(json!({ "exports": app.exports.list(&me.user), "limits": { "xprotect": xprotect, "minutes": l.span_ms / 60_000, "bytes": l.bytes, "cameras": l.cameras, "stills": l.stills, "every": crate::export::EVERY_S, "running": l.running, "runningPerUser": l.running_per_user, "totalBytes": l.total_bytes, "keptHours": l.keep.as_secs() / 3600, "keptMinutesAfterDownload": l.after_download.as_secs() / 60 } })))
 }
 
-/// `POST /api/exports` `{cameras, from, to, format, every, sound, lapse}`: writes the recordings of the cameras
+/// `POST /api/exports` `{cameras, from, to, format, every, sound, lapse, password, sign, noReExport, player}`: writes the recordings of the cameras
 /// in this span to files, for who may export every one of these cameras in Milestone. Answers at
 /// once; the list tells how far it is.
-pub async fn start_export(State(app): State<App>, Extension(me): Extension<Me>, Json(ask): Json<ExportAsked>) -> R {
+pub async fn start_export(State(app): State<App>, Extension(me): Extension<Me>, Json(mut ask): Json<ExportAsked>) -> R {
     let reason = super::reasons::given(ask.reason.as_deref());
     if reason.is_none() && super::reasons::asked(&app, &me) {
         return Err(fail(StatusCode::FORBIDDEN, super::reasons::EXPORT_FIRST));
@@ -1225,6 +1269,10 @@ pub async fn start_export(State(app): State<App>, Extension(me): Extension<Me>, 
     if ask.lapse.is_some() && matches!(format, crate::export::Format::Stills { .. }) {
         return Err(bad(crate::export::STILLS_NO_LAPSE));
     }
+    if ask.lapse.is_some() && format == crate::export::Format::XProtect {
+        return Err(bad(crate::export::XPROTECT_NO_LAPSE));
+    }
+    let xprotect = xprotect_of(&app, &me, format, &mut ask)?;
     let lapse = ask.lapse.as_ref().map(lapse::Asked::timelapse).transpose().map_err(bad)?;
     if !(ask.from.is_finite() && ask.to.is_finite() && ask.from > 0.0 && ask.to < 1e14) {
         return Err(bad("These are not the times of a span"));
@@ -1243,7 +1291,7 @@ pub async fn start_export(State(app): State<App>, Extension(me): Extension<Me>, 
         cameras.push((id, name));
     }
     let sound = if ask.sound && lapse.is_none() && !matches!(format, crate::export::Format::Stills { .. }) { microphones_to_export(&app, &me, &cameras).await } else { Default::default() };
-    let order = crate::export::Order { cameras, from: ask.from as i64, to: ask.to as i64, format, reason, sound, lapse };
+    let order = crate::export::Order { cameras, from: ask.from as i64, to: ask.to as i64, format, reason, sound, lapse, xprotect };
     let job = app.exports.start(&me.user, super::presets::token_of(&me), order).map_err(|r| if r.conflict { conflict(r.sentence) } else { bad(r.sentence) })?;
     Ok(Json(json!({ "ok": true, "export": job.json() })))
 }
@@ -1340,6 +1388,43 @@ fn one_range(asked: Option<&str>, length: u64) -> Result<Option<(u64, u64)>, ()>
     }
 }
 
+/// `GET /api/settings/exports`: the folder of the Smart Client whose Player goes with an export: the one set
+/// (empty: none) and the one that is used, when there is a Smart Client there.
+pub async fn export_settings(State(app): State<App>) -> Json<Value> {
+    let set = app.store.setting(crate::xprotect::SETTING).unwrap_or_default();
+    Json(json!({ "smartClientFolder": set, "inUse": crate::xprotect::smart_client(&app.store) }))
+}
+
+#[derive(Deserialize)]
+pub struct ExportSettings {
+    #[serde(rename = "smartClientFolder")]
+    smart_client_folder: String,
+}
+
+/// `PUT /api/settings/exports` `{smartClientFolder}`: empty looks in the usual place. A folder is taken only with a
+/// drive of this computer and a Smart Client in it: its files are sent to whoever exports with the Player.
+pub async fn put_export_settings(State(app): State<App>, Extension(Who(who)): Extension<Who>, Json(ask): Json<ExportSettings>) -> R {
+    let folder = ask.smart_client_folder.trim();
+    if !folder.is_empty() {
+        let path = std::path::Path::new(folder);
+        let on_a_drive = matches!(path.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_)));
+        if folder.chars().count() > crate::xprotect::FOLDER_AT_MOST || folder.chars().any(char::is_control) || !path.is_absolute() || !on_a_drive {
+            return Err(bad(format!("The folder is a full path on a drive of the computer of OpenXClient, of at most {} characters.", crate::xprotect::FOLDER_AT_MOST)));
+        }
+        if !crate::xprotect::is_smart_client(path) {
+            return Err(bad("This folder does not hold the XProtect Smart Client: it needs Client.exe and Player\\SmartClient-Player.exe."));
+        }
+    }
+    let was = app.store.setting(crate::xprotect::SETTING).unwrap_or_default();
+    if folder != was {
+        let written = kept(if folder.is_empty() { app.store.try_forget_setting(crate::xprotect::SETTING) } else { app.store.try_set_setting(crate::xprotect::SETTING, folder) });
+        let shown = |f: &str| if f.is_empty() { "the usual place".to_string() } else { f.to_string() };
+        note(&app, &who, "Settings", &format!("Smart Client folder: {} -> {}", shown(&was), shown(folder)), &written);
+        written?;
+    }
+    Ok(export_settings(State(app)).await)
+}
+
 /// `GET /api/exports/{id}/video`: the first video file of a finished export of the user, to be played in the page, whole
 /// or one range of it. Who may have it is as for `export_file`; it is no download: the export stays as long as before and
 /// nothing is written to Activity.
@@ -1347,7 +1432,8 @@ pub async fn export_video(State(app): State<App>, Extension(me): Extension<Me>, 
     use axum::http::header;
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
     let job = handed_out(&app, &me, &id).await?;
-    let (path, length, kind) = app.exports.video_file(&job).ok_or_else(|| bad("This export holds still images, not a video"))?;
+    let none = if job.format == crate::export::Format::XProtect { "This export holds a database of Milestone, not a video" } else { "This export holds still images, not a video" };
+    let (path, length, kind) = app.exports.video_file(&job).ok_or_else(|| bad(none))?;
     let gone = || not_found("This export");
     let mut file = tokio::fs::File::open(&path).await.map_err(|_| gone())?;
     if file.metadata().await.map_err(|_| gone())?.len() != length {

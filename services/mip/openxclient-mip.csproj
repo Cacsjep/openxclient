@@ -22,7 +22,7 @@
     <MSBuildWarningsAsMessages>MSB3277</MSBuildWarningsAsMessages>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Without its build part, which would copy 270 MB of video libraries nothing here uses. -->
+    <!-- Without its build part, which would copy the language folders too; MipParts takes the libraries. -->
     <PackageReference Include="MilestoneSystems.VideoOS.Platform.SDK" Version="[26.2.1]" ExcludeAssets="build" GeneratePathProperty="true" />
     <!-- Milestone's package asks for 9.0.0 and, through another one, for 10.0.0. -->
     <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="[10.0.16]" />
@@ -30,7 +30,7 @@
   <!-- The parts of the package that build leaves out: the library in lib needs some of them. files.txt says which are shipped. -->
   <Target Name="MipParts" AfterTargets="Build">
     <ItemGroup>
-      <MipPart Include="$(PkgMilestoneSystems_VideoOS_Platform_SDK)\dependencies\VideoOS.*.dll" />
+      <MipPart Include="$(PkgMilestoneSystems_VideoOS_Platform_SDK)\dependencies\*.dll" />
       <MipPart Include="$(PkgMilestoneSystems_VideoOS_Platform_SDK)\MIPSDK_EULA.txt" />
       <MipPart Include="$(MSBuildProjectDirectory)\microsoft-libraries-license.txt" />
       <MipPart Include="$(PkgMilestoneSystems_VideoOS_Platform_SDK)\content\3rd_party_software_terms_and_conditions.txt" />

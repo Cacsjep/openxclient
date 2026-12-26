@@ -3894,6 +3894,7 @@ pub fn routes() -> Router<App> {
         .route("/api/tour/shown", post(tour_shown))
         .route("/api/settings/port", get(port::get).put(port::put))
         .route("/api/settings/terms", get(terms::get).post(terms::put))
+        .route("/api/settings/exports", get(viewing::export_settings).put(viewing::put_export_settings))
         .route("/api/settings/updates", get(updates::get).put(updates::put))
         .route("/api/settings/updates/check", post(updates::check_now))
         .route("/api/settings/report", post(support::build))
@@ -6574,7 +6575,7 @@ mod tests {
         const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
         const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
         const DRIVER: &str = "9b7c3a52-4b1e-4c57-9a35-2f6f3c1f7a11";
-        let secrets = ["Disk-Secret-8824", "Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823", "Assistant-Secret-8825", "Check-Secret-8826"];
+        let secrets = ["Disk-Secret-8824", "Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823", "Assistant-Secret-8825", "Check-Secret-8826", "Export-Secret-8827"];
         // A device that asks for a login and says back whatever it is sent, the login included.
         let echoing = crate::rtspcheck::fake::device(|request| {
             let said = if request.starts_with("POST ") {
@@ -6622,6 +6623,9 @@ mod tests {
             ("POST", "/api/settings/certificate".into(), json!({ "certificate": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----", "key": "-----BEGIN PRIVATE KEY-----\nKEYMATERIAL8810\n-----END PRIVATE KEY-----" }).to_string()),
             ("POST", "/api/settings/certificate".into(), json!({ "pfx": "S0VZTUFURVJJQUw4ODEw", "password": "Pfx-Secret-8809" }).to_string()),
             ("GET", "/api/licenses".into(), String::new()),
+            // Refused before a camera is looked at: nothing is exported by this test, and the password is in no line.
+            ("POST", "/api/exports".into(), json!({ "camera": "cccccccc-0000-4000-8000-000000000001", "from": 1000, "to": 2000, "format": "xprotect", "password": "Export-Secret-8827", "lapse": { "every": 60, "mode": "continuous" } }).to_string()),
+            ("POST", "/api/exports".into(), json!({ "camera": "cccccccc-0000-4000-8000-000000000001", "from": 1000, "to": 2000, "format": "mp4", "password": "Export-Secret-8827" }).to_string()),
             ("POST", "/api/privacy/approve".into(), json!({ "camera": "cccccccc-0000-4000-8000-000000000001", "username": "approver", "password": "Approve-Secret-8823" }).to_string()),
             ("POST", format!("/api/storages/{HW}/encryption"), json!({ "do": "encrypt", "method": "Light", "password": "Disk-Secret-8824", "confirm": true }).to_string()),
             ("POST", "/api/licenses/activate".into(), json!({ "userName": "owner@mail.example", "password": "Licence-Secret-8822", "automatic": true }).to_string()),
@@ -9287,18 +9291,51 @@ mod tests {
         assert_eq!(post(sub.clone(), json!({ "camera": CAM2, "from": now - 120_000, "to": now - 60_000 })).await, (403, viewing::NO_EXPORT.into()));
         // What is no export is refused before anything is asked of Milestone.
         assert_eq!(post(boss.clone(), json!({ "cameras": [], "from": now - 120_000, "to": now - 60_000 })).await, (400, "Choose at least one camera".into()));
-        assert_eq!(post(boss.clone(), json!({ "cameras": [CAM1], "from": now - 120_000, "to": now - 60_000, "format": "avi" })).await, (400, "An export is written as MP4, as Matroska or as still images (JPEG)".into()));
+        assert_eq!(post(boss.clone(), json!({ "cameras": [CAM1], "from": now - 120_000, "to": now - 60_000, "format": "avi" })).await, (400, "An export is written as MP4, as Matroska, as still images (JPEG) or in the XProtect format".into()));
         assert_eq!(post(boss.clone(), json!({ "cameras": [CAM1], "from": now - 120_000, "to": now - 60_000, "format": "jpeg", "every": 2 })).await, (400, "A still image can be taken every 1, 5, 10, 30 or 60 seconds".into()));
         let many: Vec<String> = (0..17).map(|i| format!("cccccccc-0000-4000-8000-{i:012}")).collect();
         assert_eq!(post(boss.clone(), json!({ "cameras": many, "from": now - 120_000, "to": now - 60_000 })).await, (400, "One export holds at most 16 cameras".into()));
         // Counted as asked, before they are looked at: the same camera seventeen times is no smaller export.
         let same = vec![CAM1; 16];
         assert_eq!(post(boss.clone(), json!({ "camera": CAM1, "cameras": same, "from": now - 120_000, "to": now - 60_000 })).await, (400, "One export holds at most 16 cameras".into()));
+        // The XProtect format: its options only there, a password of 1 to 64 characters, no time-lapse, the Player only where a Smart Client is.
+        app.store.set_setting(crate::xprotect::SETTING, "C:\\no\\smart client here");
+        let with = |more: Value| {
+            let mut body = json!({ "cameras": [CAM1], "from": now - 120_000, "to": now - 60_000, "format": "xprotect" });
+            body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            post(boss.clone(), body)
+        };
+        let only = "A password, a signature, preventing re-export and the Smart Client Player are only for an export in the XProtect format.";
+        for more in [json!({ "format": "mp4", "password": "x" }), json!({ "format": "mkv", "sign": true }), json!({ "format": "jpeg", "noReExport": true }), json!({ "format": "mp4", "player": true })] {
+            assert_eq!(with(more).await, (400, only.to_string()));
+        }
+        let long = "p".repeat(65);
+        for password in ["", long.as_str(), "a\nb"] {
+            assert_eq!(with(json!({ "password": password })).await, (400, "A password has 1 to 64 characters, none of them a line break or another control character.".into()), "{password:?}");
+        }
+        assert_eq!(with(json!({ "lapse": { "every": 60, "mode": "continuous" } })).await, (400, crate::export::XPROTECT_NO_LAPSE.into()));
+        assert_eq!(with(json!({ "player": true })).await, (400, "No XProtect Smart Client was found on the computer of OpenXClient. An administrator sets its folder under System, General.".into()));
         assert!(app.exports.list("boss").is_empty() && app.exports.list("sub").is_empty());
+        // The folder of the Smart Client: taken only with one in it, and said in Activity.
+        let origin = format!("http://{at}");
+        let set = |folder: &str| {
+            let (cookie, origin, body) = (boss.clone(), origin.clone(), json!({ "smartClientFolder": folder }).to_string());
+            async move { ask(at, "PUT", "/api/settings/exports", &[("Cookie", &cookie), ("Content-Type", "application/json"), ("Origin", &origin)], &body).await }
+        };
+        assert_eq!(set("relative\\folder").await.0, 400);
+        assert_eq!(set("\\\\server\\share").await.0, 400);
+        assert_eq!(set("C:\\no\\other").await, (400, "This folder does not hold the XProtect Smart Client: it needs Client.exe and Player\\SmartClient-Player.exe.".into()));
+        let client = crate::xprotect::tests::smart_client_stand_in();
+        let folder = client.to_string_lossy().into_owned();
+        let (status, said) = set(&folder).await;
+        assert_eq!((status, serde_json::from_str::<Value>(&said).unwrap()), (200, json!({ "smartClientFolder": folder, "inUse": folder })));
+        assert_eq!((set(&folder).await.0, app.store.audit_page("Settings", 0, 10).1), (200, 1));
+        let _ = std::fs::remove_dir_all(client);
         // The limits the page goes by.
         let (status, body) = ask(at, "GET", "/api/exports", &[("Cookie", &boss)], "").await;
         let limits = &serde_json::from_str::<Value>(&body).unwrap()["limits"];
         assert_eq!((status, &limits["minutes"], &limits["cameras"], &limits["every"]), (200, &json!(1440), &json!(16), &json!([1, 5, 10, 30, 60])));
+        assert!(limits["xprotect"]["ready"].is_boolean() && limits["xprotect"]["player"].is_boolean(), "{limits}");
     }
 
     #[tokio::test]

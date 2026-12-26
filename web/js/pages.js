@@ -648,7 +648,7 @@ export function settingsPage(main, { chrome }) {
   const body = h('div', {});
   // Each part is a card that is filled by itself.
   const part = () => h('div', { class: 'set-part' });
-  const [logging, support, web, version] = [part(), part(), part(), part()];
+  const [logging, support, web, version, exporting] = [part(), part(), part(), part(), part()];
   fill(main, body);
 
   // ---- the certificate of the page: which one is in use, an own one in its place, back to a self-signed one
@@ -759,7 +759,7 @@ export function settingsPage(main, { chrome }) {
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Check Milestone every'), every),
         outcome, h('div', { class: 'bar end' }, save)], { icon: 'user' }),
       web, cert, version),
-      column(logging, statistics.el, support)));
+      column(logging, statistics.el, support, exporting)));
   };
   // ---- the port of the page: the service listens on another one at once, and this page goes there
   const loadPort = async () => {
@@ -785,6 +785,19 @@ export function settingsPage(main, { chrome }) {
       }
     });
     fill(web, card('Web page', [h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Port'), port), h('div', { class: 'bar end' }, whenChanged(save, port))]));
+  };
+
+  // ---- exports: the Smart Client whose Player goes with an export in the XProtect format; empty looks in the usual place
+  const loadExports = async () => {
+    const now = await get('settings/exports');
+    const folder = h('ak-field', { 'aria-label': 'Smart Client folder', value: now.smartClientFolder, placeholder: now.smartClientFolder ? '' : now.inUse || 'No Smart Client found', maxlength: 260 });
+    const save = h('button', { class: 'pill primary', type: 'button' }, 'Save');
+    save.addEventListener('click', async () => {
+      let done = null;
+      await run(async () => { done = await put('settings/exports', { smartClientFolder: folder.value.trim() }); }, 'Smart Client folder saved');
+      if (done) await loadExports();
+    });
+    fill(exporting, card('Export', [h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Smart Client folder'), folder), h('div', { class: 'bar end' }, whenChanged(save, folder))]));
   };
 
   // ---- the log: how much it says and how large it gets
@@ -857,5 +870,6 @@ export function settingsPage(main, { chrome }) {
   run(loadPort);
   run(() => loadUpdates(version));
   run(loadLogging);
+  run(loadExports);
   return { update: () => true, stop: () => statistics.stop() };
 }

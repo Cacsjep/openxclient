@@ -435,6 +435,8 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("GET", "/api/settings/terms", "a person accepts terms"),
     ("POST", "/api/settings/terms", "a person accepts terms"),
     ("PUT", "/api/settings/updates", CHANGE),
+    ("GET", "/api/settings/exports", "a folder of the computer of the service"),
+    ("PUT", "/api/settings/exports", CHANGE),
     ("POST", "/api/settings/updates/check", ACTION),
     ("POST", "/api/settings/report", "a bundle of logs and configuration: a person makes it in the page"),
     ("GET", "/api/settings/report/{id}", FILE),

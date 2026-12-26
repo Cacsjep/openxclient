@@ -13,7 +13,12 @@ library, font or other work that is bundled later too.
   `MIPSDK_EULA.txt`, those of third parties in `3rd_party_software_terms_and_conditions.txt` and
   `microsoft-libraries-license.txt`, all in the same folder. They may be
   used with Milestone XProtect only.
-- Used for: who is connected to the Event Server. Without the folder everything else of OpenXClient works.
+- Used for: who is connected to the Event Server and exports in the XProtect format. Without the folder everything else of
+  OpenXClient works.
+- Among the files of Milestone's package are libraries of others, unchanged as Milestone ships them; their notices and
+  licence texts are in `3rd_party_software_terms_and_conditions.txt`:
+  - **FFmpeg** (`avcodec`, `avutil`, `swresample`; Milestone's build), LGPL 2.1. Source: https://github.com/FFmpeg/FFmpeg
+  - **Xerces-C++** and **XQilla**, Apache-2.0.
 
 ## MapLibre GL JS 5.24.1
 
