@@ -27,6 +27,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **One look for settings**: Rows and fields of settings have the same height and widths on every page.
 - **Forms as cards**: The pages of an identity provider, a rule, a time or notification profile, an event, an alarm definition and a role show their settings as cards in two columns instead of rows as wide as the page.
 
+### Fixed
+
+- **Download of an export**: The Download button stays readable under the pointer and shows that it is working.
+
 ## [1.4.0] - 2026-12-25
 
 ### Added

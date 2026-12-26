@@ -1401,13 +1401,22 @@ pub struct ExportSettings {
     smart_client_folder: String,
 }
 
+/// Whether a path begins with a drive letter that is no network drive: programs that go into a download are not read
+/// from a share somebody else may write to.
+fn on_own_drive(path: &std::path::Path, remote: impl Fn(char) -> bool) -> bool {
+    match path.components().next() {
+        Some(std::path::Component::Prefix(p)) => matches!(p.kind(), std::path::Prefix::Disk(letter) if !remote(letter as char)),
+        _ => false,
+    }
+}
+
 /// `PUT /api/settings/exports` `{smartClientFolder}`: empty looks in the usual place. A folder is taken only with a
 /// drive of this computer and a Smart Client in it: its files are sent to whoever exports with the Player.
 pub async fn put_export_settings(State(app): State<App>, Extension(Who(who)): Extension<Who>, Json(ask): Json<ExportSettings>) -> R {
     let folder = ask.smart_client_folder.trim();
     if !folder.is_empty() {
         let path = std::path::Path::new(folder);
-        let on_a_drive = matches!(path.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_)));
+        let on_a_drive = on_own_drive(path, crate::win::drive_is_remote);
         if folder.chars().count() > crate::xprotect::FOLDER_AT_MOST || folder.chars().any(char::is_control) || !path.is_absolute() || !on_a_drive {
             return Err(bad(format!("The folder is a full path on a drive of the computer of OpenXClient, of at most {} characters.", crate::xprotect::FOLDER_AT_MOST)));
         }
@@ -1523,6 +1532,15 @@ mod tests {
     use super::*;
 
     const CAM: &str = "11111111-2222-4333-8444-555555555555";
+
+    #[test]
+    fn the_folder_of_the_smart_client_is_on_a_drive_of_this_computer() {
+        let network = |letter: char| letter == 'Z';
+        assert!(on_own_drive(std::path::Path::new("C:\\Program Files\\Milestone\\XProtect Smart Client"), network));
+        for out in ["Z:\\Smart Client", "\\\\server\\share\\Smart Client", "\\\\?\\UNC\\server\\share", "relative\\folder", "\\rooted", ""] {
+            assert!(!on_own_drive(std::path::Path::new(out), network), "{out:?}");
+        }
+    }
 
     #[test]
     fn a_view_of_recordings_ends_for_who_may_no_longer_play_a_camera_back_also_for_who_was_an_administrator() {

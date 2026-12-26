@@ -99,10 +99,13 @@ export function exportsCenter() {
       if (e.currentTarget.dataset.ok) { delete e.currentTarget.dataset.ok; return; }
       e.preventDefault();
       const a = e.currentTarget;
+      // Putting the file together can take a moment (the Smart Client Player is read): the link says that it works.
+      if (a.classList.contains('busy')) return;
+      a.classList.add('busy');
       try {
         const r = await fetch(a.href, { method: 'HEAD', credentials: 'same-origin' });
         if (!r.ok) { toast(r.status === 403 ? `Milestone does not let you export ${j.name} any more: the file is not handed out.` : r.status === 404 ? 'This export is gone.' : `The file could not be fetched (${r.status}).`, { kind: 'bad' }); read(); return; }
-      } catch { toast('The service did not answer.', { kind: 'bad' }); return; }
+      } catch { toast('The service did not answer.', { kind: 'bad' }); return; } finally { a.classList.remove('busy'); }
       a.dataset.ok = '1';
       a.click();
       // The browser does not say when it has the file: the list does, by the export being gone. Looked at for an hour at most (a download given up leaves the export).

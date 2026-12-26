@@ -1519,10 +1519,11 @@ impl Exports {
         drop(jobs);
         let (exports, running) = (self.clone(), job.clone());
         crate::log::spawn(async move {
-            exports.run(running.clone()).await;
+            exports.clone().run(running.clone()).await;
             // The login of its owner is not held longer than it is needed.
             *running.token.lock().unwrap() = None;
             *running.login.lock().unwrap() = None;
+            let _ = tokio::task::spawn_blocking(move || exports.warm(&running)).await;
         });
         Ok(job)
     }
@@ -1803,6 +1804,16 @@ impl Exports {
     async fn run(self: Arc<Self>, job: Arc<Job>) {
         let part = self.path(job.id, "part");
         self.ended(&job, &part, self.write(&job, &part)).await;
+    }
+
+    /// Blocking. Reads the files of the Smart Client Player for a finished export that goes out with it: their checksums
+    /// take the reading of some hundred megabytes, which the first download would otherwise wait for before it begins.
+    fn warm(&self, job: &Job) {
+        if job.xprotect.is_some_and(|x| x.player) && job.status.lock().unwrap().state == "done" {
+            if let Some(client) = xprotect::smart_client(&self.live.store) {
+                let _ = self.player.files(&client); // a download says what is wrong with the folder
+            }
+        }
     }
 
     /// Follows the work of a job to its end and writes down the one thing that came of it: the
@@ -3542,6 +3553,10 @@ pub(crate) mod tests {
         let options = xprotect::Options { sign: true, protected: true, no_re_export: true, player: true };
         let job = exports.plant_xprotect("ann", options, &files);
         assert_eq!(job.said(), "XProtect format, signed, with a password, re-export prevented, with the Smart Client Player");
+        // The Player's files are read when the export is ready, not when the first download asks for it.
+        assert!(!exports.player.read());
+        exports.warm(&job);
+        assert!(exports.player.read());
         assert!(exports.video_file(&job).is_none());
         let kept = job.sidecar();
         assert_eq!(kept["xprotect"], json!({ "sign": true, "noReExport": true, "player": true, "protected": true }));

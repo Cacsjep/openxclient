@@ -150,7 +150,9 @@ async function accountPicker() {
   const long = new Set(); // places whose list was cut
   const asItems = (r, where) => { if (r.more) long.add(where); return r.accounts.map((a) => ({ id: a.account, name: a.name, sub: a.about, icon: a.group ? 'group' : 'windows', off: a.off })); };
   const listed = new Set((first?.accounts || []).map((a) => a.account.toLowerCase()));
-  const items = async (where, term) => {
+  // Without a choice of places (one place, or none because Windows refused) the picker names none: it is the computer.
+  const items = async (place, term) => {
+    const where = place || 'computer';
     if (where === 'computer' && !term) return first ? asItems(first, where) : [];
     const r = await get(`windows/accounts?where=${encodeURIComponent(where)}&q=${encodeURIComponent(term)}`);
     for (const a of r.accounts) listed.add(a.account.toLowerCase());
@@ -165,7 +167,7 @@ async function accountPicker() {
     const offer = /[\\@]/.test(name) && name.length <= 256 && !listed.has(name.toLowerCase()) && !typed.has(name);
     return [...[...typed].map(asTyped), ...(offer ? [{ ...asTyped(name), sub: 'Look up this name' }] : [])];
   };
-  const p = picker({ items, again: (where) => long.has(where), kinds: places.length > 1 ? places : null, picked, top, tickAll: false, sort: false, placeholder: 'Search, or type DOMAIN\\user…', empty: 'No account begins with this. Type it whole, like CONTOSO\\anna.',
+  const p = picker({ items, again: (where) => long.has(where || 'computer'), kinds: places.length > 1 ? places : null, picked, top, tickAll: false, sort: false, placeholder: 'Search, or type DOMAIN\\user…', empty: 'No account begins with this. Type it whole, like CONTOSO\\anna.',
     none: 'Type an account, like CONTOSO\\anna.', label: 'Windows accounts', change: () => { for (const id of picked) if (/[\\@]/.test(id) && !listed.has(id.toLowerCase())) typed.add(id); } });
   return {
     el: p.el,

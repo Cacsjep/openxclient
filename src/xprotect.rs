@@ -458,6 +458,12 @@ struct Key {
 pub struct Player(Mutex<Option<(Key, Arc<Vec<Added>>)>>);
 
 impl Player {
+    /// Whether the files of a folder were read.
+    #[cfg(test)]
+    pub(crate) fn read(&self) -> bool {
+        self.0.lock().unwrap().is_some()
+    }
+
     /// Blocking. The lock is held while the files are read: a second download waits instead of reading them too.
     pub fn files(&self, folder: &Path) -> Result<Arc<Vec<Added>>, String> {
         let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());

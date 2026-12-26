@@ -47,6 +47,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
   const known = new Map(); // id -> item, of everything shown so far
   let asked = 0;
   let found = { kind: null, term: '', list: [] }; // what the last search of a kind that is read anew brought
+  let searching = Promise.resolve(); // the search of a list read anew that is on its way
   let gone = false;
   let seen = false; // the first picked row was brought into sight
   const base = `pk${(ids += 1)}`;
@@ -167,6 +168,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
   async function paint() {
     const mine = (asked += 1);
     let all;
+    let failed = '';
     if (typeof items === 'function') {
       if (!read.has(kind)) {
         fill(list, h('ak-spinner', { label: 'Reading' }));
@@ -177,9 +179,16 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
       // A list that was cut: what the search finds is asked for, and shown in the place of the list.
       if (term && again(kind)) {
         if (found.kind !== kind || found.term !== term) {
-          try { const got = await items(kind, term); if (mine !== asked) return; found = { kind, term, list: got }; } catch (e) { if (mine === asked) { rows = []; fill(list, h('p', { class: 'form-error' }, e.message)); } return; }
+          // One search at a time (the service may refuse a second one while the first runs): the one in flight ends
+          // first, and only the latest of those that waited asks.
+          await searching;
+          if (mine !== asked) return;
+          const run = items(kind, term);
+          searching = run.then(() => {}, () => {});
+          // A search that failed leaves the rows on top (a name typed whole) and says why below them.
+          try { const got = await run; if (mine !== asked) return; found = { kind, term, list: got }; } catch (e) { if (mine !== asked) return; failed = e.message; }
         }
-        all = found.list;
+        all = failed ? [] : found.list;
       }
     } else all = items;
     const head0 = top(kind, term) || [];
@@ -226,8 +235,8 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
       kids.push(r.el);
       if (divide && r === rows[head.length - 1] && rows.length > head.length) kids.push(h('div', { class: 'pk-sep', role: 'presentation' }));
     }
-    const nothing = !rows.length && !(term && reading.size);
-    fill(list, kids, notes,
+    const nothing = !rows.length && !(term && reading.size) && !failed;
+    fill(list, kids, notes, failed ? h('p', { class: 'form-error' }, failed) : null,
       moreLine(more),
       nothing ? h('p', { class: 'pk-note' }, all.length || head.length || term ? empty : none) : null);
     cur = was ? rows.findIndex((r) => r.item.id === was) : -1;

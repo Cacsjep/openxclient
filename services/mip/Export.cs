@@ -61,7 +61,8 @@ namespace OpenXClient.Mip
         {
             if (_running == null) return _ended ?? throw new InvalidOperationException("No export was started.");
             var progress = _running.Progress;
-            var status = new JObject { ["progress"] = progress, ["ended"] = progress >= 100 || progress < 0 };
+            // An error ends it whatever the progress says, as in Milestone's own export sample (ExportSample, `lastError > 0`).
+            var status = new JObject { ["progress"] = progress, ["ended"] = progress >= 100 || progress < 0 || _running.LastError > 0 };
             if (!(bool)status["ended"]) return status;
             status["error"] = _running.LastError;
             status["said"] = _running.LastErrorString;

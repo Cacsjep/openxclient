@@ -1133,7 +1133,7 @@ every write answers at once, no task record):
   servers say which cameras have recordings in the span (the library leaves one without out in silence); a sub service of
   its own (2.10) signs in with the user's access token and `export.start`s into `<id>.part\x`; it is asked every 500 ms how
   far it is, what it takes on the disk is booked every 2 s, a new token of the user is handed over every 20 s when there is
-  one; ten minutes without getting further or larger ends it. Its files are moved beside those of the other formats, each
+  one; ten minutes without getting further or larger ends it. The helper says it has ended at progress 100, below 0, or with `LastError` above 0 ([D] Milestone's ExportSample ends on that; [U] what `Progress` does after an error). Its files are moved beside those of the other formats, each
   with its name in the ZIP, laid out as a Smart Client's own export: `Client Files/Exported Project.scp` (its `Project.scp`)
   and `Client Files/Data/…`. Nothing is taken when anything fails: a part of a database is of no use. Sound: the
   microphones as for video go along; a camera is said to have sound when its microphone was handed to the library ([U]
@@ -1145,7 +1145,7 @@ every write answers at once, no task record):
   `Client.exe` and `Player\SmartClient-Player.exe`): every file of that folder but its two top-level folders `MIPPlugins`
   and `plugin` (no list of single plug-ins: owner's decision) as `Client Files/Client/…`, `SmartClient-Player.exe` at the
   top and an `autorun.inf` of ours. Links and junctions are not followed; at most 20,000 files and 4 GiB. A download whose
-  Smart Client is gone or unreadable has no Player, and its `export.txt` says so. Its files are not counted in the room of
+  Smart Client is gone or unreadable has no Player, and its `export.txt` says so. They are read once when such an export is ready (their checksums take the reading of the whole folder), so its first download begins at once. Its files are not counted in the room of
   the exports. [D] That is how a Smart Client's own export with the Player is laid out. [U] **The Player opening an export
   made this way was never seen** (the Player 2026 R2 needs .NET Framework 4.8.1, which the test computer cannot have), so
   neither whether the Player asks for more files than these.

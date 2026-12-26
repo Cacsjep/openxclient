@@ -1178,6 +1178,8 @@
   .vw-exports { max-height: min(52vh, 420px); overflow-y: auto; }
   .vw-exp-row { gap: 8px; } .vw-exp-row .grow { display: flex; flex-direction: column; gap: 3px; min-width: 0; } .vw-exp-row ak-progress { margin-top: 3px; }
   .vw-exp-row .sub.warn { color: var(--orange); } .vw-exp-row a.pill { text-decoration: none; }
+  /* The kit greys the last button of a row on hover, also a filled one, whose text is then dark on dark. */
+  .row > .pill.primary:last-child:hover:not(:disabled) { background: var(--fill-hover); }
   .cam-ticks, .vw-exp-format, .vw-exp-sound, .vw-exp-protect { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; } .cam-ticks > .cap, .vw-exp-format > .cap, .vw-exp-sound > .cap, .vw-exp-protect > .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; }
   .bm-form > .cam-ticks { margin-bottom: 0; } .bm-form > ak-check { align-self: flex-start; margin-left: 10px; }
   .cam-ticks-in { display: flex; flex-direction: column; max-height: 170px; overflow: auto; padding: 4px 10px; border-radius: var(--r); background: var(--strip); }

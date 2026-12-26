@@ -570,10 +570,11 @@ pub fn domain_controller(domain: &str) -> Result<String, String> {
     // SAFETY: the domain's name ends with a zero; Windows allocates the answer, which is read and freed here.
     unsafe {
         let said = DsGetDcNameW(null(), wanted.as_ptr(), null(), null(), 0, &mut info);
-        if said != 0 || info.is_null() {
+        // Read only through a reference that exists: an answer of success without one is an error too.
+        let Some(found) = (if said == 0 { info.as_ref() } else { None }) else {
             return Err(std::io::Error::from_raw_os_error(said as i32).to_string());
-        }
-        let name = text_at((*info).name);
+        };
+        let name = text_at(found.name);
         NetApiBufferFree(info as *mut c_void);
         let name = name.trim_start_matches('\\').to_string();
         if name.is_empty() { Err("Windows named no domain controller".to_string()) } else { Ok(name) }

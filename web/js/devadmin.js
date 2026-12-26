@@ -94,11 +94,16 @@ async function loadHardwareDevices(id) {
 }
 /** Reads them unless that was done, is being done or has failed; again after a change (`reloadGroups`). The tree calls this for each open hardware whenever it is painted. */
 export function needDevicesOfHardware(id) {
+  const now = Date.now();
   if (!onHardware.has(id)) {
-    if (onHardware.size >= HARDWARE_KEPT) onHardware.delete(onHardware.keys().next().value);
-    onHardware.set(id, { devices: null, error: '', refused: false, stale: true, asked: 0, busy: 0 });
+    // Room is made by one the tree did not ask about for a minute. One that is open is asked about at every painting and
+    // stays: dropping it would read it again, and that answer paints the tree, without end. So more than HARDWARE_KEPT
+    // are kept only while that many are open.
+    if (onHardware.size >= HARDWARE_KEPT) { const old = [...onHardware].find(([, c]) => !c.busy && now - c.needed > 60000); if (old) onHardware.delete(old[0]); }
+    onHardware.set(id, { devices: null, error: '', refused: false, stale: true, asked: 0, busy: 0, needed: now });
   }
   const c = onHardware.get(id);
+  c.needed = now;
   if (c.stale && !c.busy) loadHardwareDevices(id);
 }
 function staleHardware() { for (const c of onHardware.values()) c.stale = true; }
