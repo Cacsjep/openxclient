@@ -65,7 +65,27 @@ export function fits(f, c = chosen) {
   return (c.kinds.has(f.kind) || (!!f.has.face && c.kinds.has('face'))) && (f.sure === null || Math.round(f.sure * 100) >= c.sure) && passes(f, c.by, c.kinds);
 }
 
-const lengthOf = (ms) => { const s = Math.max(1, Math.round(ms / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`; };
+export const lengthOf = (ms) => { const s = Math.max(1, Math.round(ms / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`; };
+
+/** A small picture and, on it, the box of what was found (fractions of the picture), or none. */
+export function framed(img, box) {
+  const at = (v) => `${(v * 100).toFixed(2)}%`;
+  const [l, t, r, b] = box || [];
+  return [img, box ? h('i', { style: `left:${at(l)};top:${at(t)};width:${at(r - l)};height:${at(b - t)}` }) : null];
+}
+
+/**
+ * The find to go to from `time`: the next one (1) or the one before (-1) of a list ordered by `at`; `hopped` is the one gone to
+ * last, `playing` whether the time went on since. Says so when there is none, and answers nothing.
+ */
+export function nextFind(list, hopped, dir, time, playing) {
+  // From the find gone to last to the one beside it, however close: two cameras see one person at the same moment.
+  const i = hopped && time >= hopped.at - 300 && time - hopped.at < (playing ? 2000 : 300) ? list.indexOf(hopped) : -1;
+  // While it plays on, what went by on the same camera was seen.
+  const f = i >= 0 ? (dir > 0 && playing ? list.find((x, n) => n > i && (x.at > time || x.camera !== hopped.camera)) : list[i + dir]) : dir > 0 ? list.find((x) => x.at > time + 300) : list.findLast((x) => x.at < time - (playing ? 2000 : 300));
+  if (!f) toast(dir > 0 ? 'There is no later find in the time searched.' : 'There is no earlier find in the time searched.', { kind: 'warn' });
+  return f;
+}
 
 /** The card of a find under the pointer: its picture with the place of the object, what it is, when, what it has. */
 export function findCard(f, camera) {
@@ -75,9 +95,7 @@ export function findCard(f, camera) {
   const reason = heldReason();
   const url = `/api/archive/search/picture?camera=${encodeURIComponent(f.camera)}&time=${Math.round(f.at)}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`;
   const show = (img) => {
-    const at = (v) => `${(v * 100).toFixed(2)}%`;
-    const [l, t, r, b] = f.box || [];
-    fill(box, img, f.box ? h('i', { style: `left:${at(l)};top:${at(t)};width:${at(r - l)};height:${at(b - t)}` }) : null);
+    fill(box, ...framed(img, f.box));
     box.hidden = false;
   };
   const had = pictures.get(url);
@@ -109,9 +127,10 @@ const NOBODY = {
  * and goes to a time, `changed()` is told when the jump buttons may mean something else. `button` and `stop` stand in the row of
  * the controls, `here` over the timeline; `of(line)` is called with the timeline of an Archive that opens, `follow()` with every frame.
  */
-export function metadataSearch({ cameras, goTo, changed }) {
+export function metadataSearch({ cameras, goTo, changed, starting = () => {} }) {
   let line = null;
   let on = false; // a search is shown
+  let drew = false; // the timeline shows our finds: its one place for them is Object search's too (objectsearch.js)
   let job = null; // the one that runs: { ws, to, at: camera → searched down to, whole: camera → every find after this came }
   let searched = new Map(); // camera → spans searched
   let finds = new Map(); // camera → its finds
@@ -142,7 +161,8 @@ export function metadataSearch({ cameras, goTo, changed }) {
     seen = on ? [...finds.values()].flat().filter((f) => fits(f)).sort((a, b) => a.at - b.at) : [];
     const spans = new Map(searched);
     if (job) for (const [id, at] of job.at) if (at < job.to) spans.set(id, addSpan(spans.get(id) || [], at, job.to));
-    line?.searched(on ? { spans, finds: seen, not: barred } : null);
+    if (on || drew) line?.searched(on ? { spans, finds: seen, not: barred } : null);
+    drew = on;
     const kinds = KINDS.filter(([id]) => chosen.kinds.has(id)).map(([, many]) => many);
     const text = !on ? '' : job ? 'Searching…' : seen.length ? kinds.join(', ') : 'Nothing found';
     // Short on the button: with every kind named it pushed the row of the controls into two.
@@ -164,6 +184,7 @@ export function metadataSearch({ cameras, goTo, changed }) {
     halt(true);
     const ids = playable();
     if (!ids.length || !(to > from)) return;
+    starting();
     on = true;
     const reason = heldReason();
     const ws = new WebSocket(socketUrl(`archive/search?cameras=${ids.join(',')}&from=${Math.ceil(from)}&to=${Math.floor(to)}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`));
@@ -336,7 +357,7 @@ export function metadataSearch({ cameras, goTo, changed }) {
   }
 
   return {
-    button, stop, here,
+    button, stop, here, end,
     get on() { return on; },
     get any() { return seen.length > 0; },
     /** The finds that fit of a camera whose best picture is within `near` ms of `time`, with their box (metaboxes.js). */
@@ -358,12 +379,10 @@ export function metadataSearch({ cameras, goTo, changed }) {
     hop(dir, time, playing) {
       const ids = new Set(playable());
       const list = seen.filter((f) => ids.has(f.camera));
-      // From the find gone to last to the one beside it, however close: two cameras see one person at the same moment.
-      const i = hopped && time >= hopped.at - 300 && time - hopped.at < (playing ? 2000 : 300) ? list.indexOf(hopped) : -1;
-      // While it plays on, what went by on the same camera was seen.
-      const f = i >= 0 ? (dir > 0 && playing ? list.find((x, n) => n > i && (x.at > time || x.camera !== hopped.camera)) : list[i + dir]) : dir > 0 ? list.find((x) => x.at > time + 300) : list.findLast((x) => x.at < time - (playing ? 2000 : 300));
-      if (f) hopped = f;
-      if (f) goTo([f.camera], f.at); else toast(dir > 0 ? 'There is no later find in the time searched.' : 'There is no earlier find in the time searched.', { kind: 'warn' });
+      const f = nextFind(list, hopped, dir, time, playing);
+      if (!f) return;
+      hopped = f;
+      goTo([f.camera], f.at);
     },
     follow() {
       if (!line) return;
@@ -381,6 +400,7 @@ export function metadataSearch({ cameras, goTo, changed }) {
       cancelAnimationFrame(frame);
       frame = 0;
       line = next;
+      drew = false;
       not = new Map();
       checked = '';
       here.hidden = true;

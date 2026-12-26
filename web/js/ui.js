@@ -1,7 +1,7 @@
 // Pieces several views share: a dialog with a form, a menu at the pointer, tables that are comfortable to read.
 import { openPopup } from '../kit/kit.js';
-import { h, fill, ic, icon, toast, byName, kept, keep } from './util.js';
-import { download } from './api.js';
+import { h, fill, ic, icon, toast, byName, bytes, kept, keep } from './util.js';
+import { download, putFileWatched } from './api.js';
 import { isAdminUser, ADMIN_WHY } from './state.js';
 
 /** "AB" of "Anna Berg", "AN" of "anna": the initials a face shows. */
@@ -490,6 +490,41 @@ export function delta(now, before) {
   const added = [...now].filter((x) => !before.has(x)).length;
   const removed = [...before].filter((x) => !now.has(x)).length;
   return added || removed ? `+${added} / −${removed}` : '';
+}
+
+/**
+ * Sends a large file to `path` (putFileWatched) in a dialog that says how far it is; Cancel ends it through `end` (an
+ * AbortController, as leaving the page does). Once all is out the dialog says `checking`, and stays while `then(answer)` reads
+ * or stores what belongs to the file (`say(text)` in it). Answers what the service answered; a failure is thrown.
+ */
+export async function uploadDialog({ title, path, file, end, checking, then = null }) {
+  const bar = h('ak-progress', { label: title, value: 0 });
+  const line = h('p', { class: 'form-busy', role: 'status' }, `0 B of ${bytes(file.size)}`);
+  const cancel = h('button', { slot: 'foot', class: 'pill', type: 'button', onclick: () => end.abort() }, 'Cancel');
+  const d = h('ak-dialog', { label: title, fixed: true, class: 'working' }, bar, line, cancel);
+  let over = false;
+  d.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.preventDefault(); });
+  d.addEventListener('close', (e) => { if (e.target === d && !over && !d.dataset.gone) d.open(); }); // Escape twice closes it all the same
+  document.body.append(d);
+  d.open();
+  setTimeout(() => cancel.focus(), 50);
+  try {
+    const answer = await putFileWatched(path, file, {
+      signal: end.signal,
+      onProgress: (sent) => {
+        bar.value = Math.floor((Math.min(sent, file.size) / file.size) * 100) || 0;
+        line.textContent = `${bytes(Math.min(sent, file.size))} of ${bytes(file.size)}`;
+      },
+      // All of it is there: the service checks the file now, and ending the request would not stop that.
+      onSent: () => { bar.value = null; line.textContent = checking; cancel.disabled = true; },
+    });
+    if (then) await then(answer, (text) => { line.textContent = text; });
+    return answer;
+  } finally {
+    over = true;
+    d.close();
+    setTimeout(() => d.remove(), 400);
+  }
 }
 
 /** A place that says something is being read, with how far it is when that is known. */

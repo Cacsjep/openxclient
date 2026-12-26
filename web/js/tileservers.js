@@ -6,9 +6,9 @@
 // not offer it yet. A geographic map draws from the entry its user chose (geomap.js). A new entry is made in a wizard, which has the service
 // test it.
 import { h, fill, icon, toast, byNameOf, bytes } from './util.js';
-import { get, post, put, del, putFileWatched } from './api.js';
+import { get, post, put, del } from './api.js';
 import { onReset } from './state.js';
-import { chip, confirmDialog, formDialog, keepFocus, loading, said, tag, tags, unfilled } from './ui.js';
+import { chip, confirmDialog, formDialog, keepFocus, loading, said, tag, tags, unfilled, uploadDialog } from './ui.js';
 import { wizard } from './fields.js';
 
 let list = null;
@@ -237,37 +237,15 @@ const LOCAL = 'viewitems/tileservers/local';
 /** "Vector · Austria · zoom 0 to 12 · 111 MB"; the name is the uploaded file's own. */
 const fileWords = (f) => [f.kind === 'vector' ? 'Vector' : 'Raster', f.name, `zoom ${f.minZoom} to ${f.maxZoom}`, bytes(f.bytes)].filter(Boolean).join(' · ');
 
-/** Sends the file, in a dialog that stays until the service has answered; `end` cancels it, as Cancel and leaving the page do. */
+/** Sends the file; `end` cancels it, as Cancel and leaving the page do. */
 async function uploadFile(file, end, shows) {
-  const bar = h('ak-progress', { label: 'Uploading the map file', value: 0 });
-  const line = h('p', { class: 'form-busy', role: 'status' }, `0 B of ${bytes(file.size)}`);
-  const cancel = h('button', { slot: 'foot', class: 'pill', type: 'button', onclick: () => end.abort() }, 'Cancel');
-  const d = h('ak-dialog', { label: 'Uploading the map file', fixed: true, class: 'working' }, bar, line, cancel);
-  let over = false;
-  d.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.preventDefault(); });
-  d.addEventListener('close', (e) => { if (e.target === d && !over && !d.dataset.gone) d.open(); }); // Escape twice closes it all the same
-  document.body.append(d);
-  d.open();
-  setTimeout(() => cancel.focus(), 50);
   try {
-    const answer = await putFileWatched(`${LOCAL}/file`, file, {
-      signal: end.signal,
-      onProgress: (sent) => {
-        bar.value = Math.floor((Math.min(sent, file.size) / file.size) * 100) || 0;
-        line.textContent = `${bytes(Math.min(sent, file.size))} of ${bytes(file.size)}`;
-      },
-      // All of it is there: the service checks the file now, and ending the request would not stop that.
-      onSent: () => { bar.value = null; line.textContent = 'Checking the file…'; cancel.disabled = true; },
-    });
+    const answer = await uploadDialog({ title: 'Uploading the map file', path: `${LOCAL}/file`, file, end, checking: 'Checking the file…' });
     take(answer);
     if (shows()) toast('Map file uploaded', { kind: 'ok' });
   } catch (e) {
     if (!end.signal.aborted) toast(e.message, { kind: 'bad' });
     if (shows()) loadTileServers();
-  } finally {
-    over = true;
-    d.close();
-    setTimeout(() => d.remove(), 400);
   }
 }
 

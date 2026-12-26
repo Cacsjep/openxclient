@@ -83,7 +83,7 @@ pub const SPEEDS: [f64; 8] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
 
 const NO_LONGER: &str = "The view has ended: you are signed out, or Milestone no longer allows you to play back one of its cameras.";
 const BLANK: &str = "No recording at this time";
-const LOCKED: &str = "Your role in Milestone does not allow you to play this time.";
+pub(crate) const LOCKED: &str = "Your role in Milestone does not allow you to play this time.";
 
 // ---------- the clock
 
@@ -355,11 +355,11 @@ pub fn wire(shot: &Shot, hidden: bool, cell: u16) -> Bytes {
 }
 
 /// Takes what `Feed` makes of an answer: pictures with the decoder set-up they belong to.
-struct Collector<'a> {
-    pictures_only: bool,
-    generation: &'a mut u32,
-    configs: &'a mut Vec<Arc<Config>>,
-    out: &'a mut Vec<Shot>,
+pub(crate) struct Collector<'a> {
+    pub(crate) pictures_only: bool,
+    pub(crate) generation: &'a mut u32,
+    pub(crate) configs: &'a mut Vec<Arc<Config>>,
+    pub(crate) out: &'a mut Vec<Shot>,
 }
 
 impl Sink for &mut Collector<'_> {

@@ -150,7 +150,7 @@ export const postFile = (path, file) => ask('POST', path, file);
 
 /**
  * `putFile` for a large file, which says how far it is: `fetch` reports nothing of what it sends. `onProgress(bytes sent)`,
- * `onSent()` once all of it is out; `signal` ends it. `path` is a fixed one of the caller, never built from data.
+ * `onSent()` once all of it is out; `signal` ends it. `path` is a fixed one of the caller, data only encoded in its query.
  */
 export function putFileWatched(path, file, { onProgress, onSent, signal }) {
   return new Promise((resolve, reject) => {

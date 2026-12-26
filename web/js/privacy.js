@@ -11,7 +11,9 @@ export const LIFT_FOR = 30 * 60 * 1000;
 /** How strongly a blurring of a level blurs, in pixels of a picture whose shorter side is `side`. The one place this is decided. */
 export const blurRadius = (level, side) => Math.max(1, (side * Math.min(10, Math.max(1, level))) / 200);
 
-const FILTERS = typeof CanvasRenderingContext2D !== 'undefined' && 'filter' in CanvasRenderingContext2D.prototype;
+// A worker (objects-worker.js) has neither the page's canvas nor its context, only the offscreen ones.
+const CONTEXT = typeof CanvasRenderingContext2D !== 'undefined' ? CanvasRenderingContext2D : typeof OffscreenCanvasRenderingContext2D !== 'undefined' ? OffscreenCanvasRenderingContext2D : null;
+const FILTERS = !!CONTEXT && 'filter' in CONTEXT.prototype;
 let small = null; // the canvas of a picture made small, where the browser cannot blur on a canvas
 
 /** The cells of one method as runs of a row: [x from, x to (behind), y]. */
@@ -56,7 +58,7 @@ export function paintMask(ctx, image, mask, lifted, w, h) {
     } else {
       // Made small and drawn large again: as strong as the blur would be.
       const k = Math.max(2, blurRadius(m.level, Math.min(w, h)) * 2);
-      small ||= document.createElement('canvas');
+      small ||= typeof document === 'undefined' ? new OffscreenCanvas(1, 1) : document.createElement('canvas');
       small.width = Math.max(1, Math.round(w / k));
       small.height = Math.max(1, Math.round(h / k));
       const sx = small.getContext('2d');

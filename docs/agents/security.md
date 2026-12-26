@@ -94,6 +94,7 @@
 | Sound of a microphone, live and recorded (`sound.rs`) | the user's own recorder token; View live or Playback of the camera, and Read with Listen or Playback of the microphone itself (`may_hear`), are asked first and again every 20 s; when Milestone does not answer about the microphone, the recording server decides by the token. Which microphone is related to a camera: service account; its name: the user's own login. In an export: the user's *Export* permission on the microphone (`may_export_sound`), at the start and again at every download |
 | Recorded metadata of a metadata device (`metadata.rs`) | the user's own recorder token; Read and Playback of the device (and Read sequences for the line of the times) are asked first; when Milestone does not answer about them, the recording server decides by the token |
 | Metadata search, the picture of a find, boxes over the pictures (`metasearch.rs`) | the user's own recorder token; Playback of the camera, and Read and Playback of its metadata device, are asked first; the session and Playback of the camera again while it runs. Which metadata device is related to a camera: service account; whether it is enabled, and where it recorded: the user's own login and token. A camera with a privacy mask gives no picture of a find. Boxes are given whole, as who may play the metadata may read it all; the page draws none over a mask, and no name of what is whole behind one. Finds carry what a camera said of people and vehicles (age, gender, licence plates): nothing of it is kept, logged or written to Activity |
+| Object search (`objectsearch.rs`): the recorded key frames of a camera | the user's own recorder token; Playback of the camera is asked first and at every ping, the reason where one is owed (5.7); refused while Object Tools is off; the mask before the first picture, always painted (no lift in a search); 4 connections a user and 16 in all, 60 starts a minute a user (a search of the page is two), each asked and checked like the others |
 | PTZ, where a camera stands | the user's own VMS token (6.13) |
 | PTZ presets: list, make, change, default, delete | the user's own login; the right is asked first (`Visible.preset`, `preset_edit`, `preset_lock`) |
 | Patrolling profiles: list, make, change, delete; start and stop | the user's own login, and their own VMS token for start, stop and what runs; `Visible.preset` to start and stop, `preset_edit` to change (Milestone has one right for presets and patrolling profiles) |
@@ -131,6 +132,12 @@ under `settings`).
 `reason` of `/api/session` and of the sign-in answer, never the groups. **A new route with own data
 must be added to `admin_only`**, because Milestone cannot guard it. Licence codes: the software licence
 code is shown in full to administrators and as dots plus the last four characters to others.
+
+**Object Tools** (`api\objecttools.rs`): settings and the model file are changed by administrators (`settings`); every
+signed-in user reads `viewing/objecttools` and, while it is on, the model. The file is hostile input the service never
+reads as a model: it is served as `application/octet-stream` with `nosniff` and `default-src 'none'; sandbox`, so a browser
+opens nothing of it as a page, and its name is shown and never a path. The model runs in the browser, in the one worker
+whose policy allows WebAssembly (`js/objects-worker.js`, 2.5); the page's policy stays without it.
 
 **The port of the page** (`settings/port`): 1 to 65535 and none a browser refuses to open (the list of the Fetch standard).
 The address of `--listen` cannot be changed in the page, so nobody opens a service bound to loopback to the network there.

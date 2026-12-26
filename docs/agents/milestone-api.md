@@ -910,6 +910,10 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   second) with a 36-byte header (codec, length, start, end, width, height, picture count) and the times
   `Prev`, `Current`, `Next`. `next` / `previous` answer the group after / before; `begin` / `end` the
   first / last (only `goto` and `next` are used). **At the end of the recordings `Next == Current`.**
+- [M] 2026 R2: `goto` is answered as fast as `next` (2 to 6 ms for a Full HD group on the same computer), with the
+  group that holds the time: `goto Next + 1` gives the group at `Next`, `goto` of the start of the group after it
+  gives that one. So groups are left out by going to the time of the one wanted (Object search with every second key
+  frame, `objectsearch.rs`): half the groups took half the time.
 - [D] Motion search in a part of the picture: `RecorderCommandService` has `SmartSearchStart`, `SmartSearchGetStatus`,
   `SmartSearchGetResult` and `SmartSearchCancel` (camera, period, sensitivity, interval, mask of the area; the result is a time and the
   areas with motion). Not tried. Milestone's forum: the mask names the area to leave out, and the areas of the result are in a grid of 64 × 64.
@@ -936,7 +940,16 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   generation (u32, changes only when the decoder is set up anew; a seek is told by `epoch` in the JSON
   clock, and the page drops frames of an older one), time in ms (u64).
 - [M] A WebCodecs decoder **holds its last frames**: when nothing follows (pause, one step) the page
-  calls `flush()` and feeds the group again before the next picture.
+  calls `flush()` and feeds the group again before the next picture. A stream of key frames alone (`objects-worker.js`)
+  needs no `flush()` between them: later chunks bring the earlier pictures out, and `flush()` is asked only when nothing
+  more comes (the next chunk must then be a key frame). [M] Edge headless: whether a single key frame comes out
+  without it depends on the stream (those of an x264 clip did not, those of the browser's own encoder did). [M] Edge headless, H.264 key frames: **a decoder
+  gives out only a few pictures while their `VideoFrame`s are open** (20 chunks in, 2 frames out), so a frame that is not
+  used at once is copied or made small and closed. [M] Edge headless, one graphics card, H.264: a compute shader that
+  samples such a frame as an external texture (linear) gives the numbers `createImageBitmap` (`resizeQuality: 'low'`)
+  and a canvas give, to within one level of 255 (rounded with `floor(v * 255 + 0.47)`; `round` lies one level higher on more
+  of them), for the whole picture and a rectangle of it. One level on a few values in a hundred can move a faint detection
+  across the sureness (YOLOX Tiny: 0.38 became less than 0.1; D-FINE: up to 0.07).
 - Limits: `archiveMaxSessions` 16, `archiveMaxPerUser` 4, `archiveMaxCells` 16 cameras per session. A
   layout may have 64 cells; cameras beyond the limit say "Not played: recordings are played for N
   cameras at once". Needs the user's Playback permission per camera; outside the time limits of their role

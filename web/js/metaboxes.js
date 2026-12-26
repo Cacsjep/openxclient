@@ -35,6 +35,47 @@ export function lastBefore(list, time) {
   return a ? list[a - 1] : null;
 }
 
+/** Makes a canvas over a picture as large as it is shown and empties it; drawing is in CSS pixels. */
+export function cleared(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const [w, ht] = [canvas.clientWidth, canvas.clientHeight];
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(ht * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(ht * dpr); }
+  const g = canvas.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, ht);
+  return g;
+}
+
+/**
+ * One box over a picture that lies at `at` ([x, y, width, height]): green and named `text`, or thin and white where `text` is
+ * null. `words` holds where names stand already; `privacy` is the player's. Object search draws with it too (objectsearch.js).
+ * Answers where the box is: [x, y, width, height].
+ */
+export function drawBox(g, [x, y, pw, ph], [l, t, right, bottom], text, words, privacy) {
+  const green = text !== null;
+  const [bx, by, bw, bh] = [x + l * pw, y + t * ph, (right - l) * pw, (bottom - t) * ph];
+  const at = [bx, by, bw, bh];
+  g.strokeStyle = green ? '#5ee08f' : 'rgba(255, 255, 255, .75)';
+  g.lineWidth = green ? 2 : 1;
+  g.strokeRect(bx, by, bw, bh);
+  // No room for words in a small picture; and no name beside a mask for what is whole behind it.
+  if (!green || pw < 240 || covered(privacy.mask, privacy.lifted, l, t, right, bottom)) return at;
+  g.font = '600 12px system-ui, sans-serif';
+  g.textBaseline = 'middle';
+  const wide = g.measureText(text).width + 10;
+  const tx = Math.max(x, Math.min(bx - 1, x + pw - wide));
+  // Above the box, else below or inside it: a face and its person are named beside each other, not one over the other.
+  const free = (ty) => ty >= y && ty + 18 <= y + ph && !words.some(([a, z, v]) => tx < z && tx + wide > a && Math.abs(ty - v) < 18);
+  const ty = [by - 19, by + 1, by + bh + 1, by + bh - 19].find(free);
+  if (ty === undefined) return at;
+  words.push([tx, tx + wide, ty]);
+  g.fillStyle = '#5ee08f';
+  g.fillRect(tx, ty, wide, 18);
+  g.fillStyle = '#06210f';
+  g.fillText(text, tx + 5, ty + 9.5);
+  return at;
+}
+
 /**
  * `cells()` are the cells that play recordings (`{ id, el, player }`, `el` its `.live`), `clock()` is the time of the session
  * and its speed (0: it stands), `search` the metadata search (metasearch.js: `on`, `shows`). `draw()` is called with every frame.
@@ -264,12 +305,7 @@ export function metadataBoxes({ cells, clock, search }) {
     const { canvas } = layer;
     const { privacy, shownAt } = cell.player;
     if (!boxes.length && !layer.drawn) return;
-    const dpr = window.devicePixelRatio || 1;
-    const [w, ht] = [canvas.clientWidth, canvas.clientHeight];
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(ht * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(ht * dpr); }
-    const g = canvas.getContext('2d');
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.clearRect(0, 0, w, ht);
+    const g = cleared(canvas);
     layer.drawn = boxes.length > 0;
     layer.rects = [];
     if (!boxes.length) return;
@@ -280,8 +316,6 @@ export function metadataBoxes({ cells, clock, search }) {
     const fills = getComputedStyle(pic).objectFit === 'fill';
     const [pw, ph] = fills ? [r.width, r.height] : [pic.width * k, pic.height * k];
     const [x, y] = [r.left - own.left + (r.width - pw) / 2, r.top - own.top + (r.height - ph) / 2];
-    g.font = '600 12px system-ui, sans-serif';
-    g.textBaseline = 'middle';
     const words = []; // where names stand already
     // What is named of it, or null. A position alone says nothing of what it is.
     const named = ([who]) => (search.on ? search.shows(cell.id, who, shownAt) : who.kind && who.kind !== 'place' ? who : null);
@@ -291,25 +325,9 @@ export function metadataBoxes({ cells, clock, search }) {
       const green = !!who;
       if (fitting && !green) continue;
       const [object, l, t, right, bottom] = b;
-      const [bx, by, bw, bh] = [x + l * pw, y + t * ph, (right - l) * pw, (bottom - t) * ph];
-      g.strokeStyle = green ? '#5ee08f' : 'rgba(255, 255, 255, .75)';
-      g.lineWidth = green ? 2 : 1;
-      g.strokeRect(bx, by, bw, bh);
-      const text = green ? `${KINDS.find(([id]) => id === who.kind)?.[2] || ''}${who.sure === null ? '' : ` ${Math.round(who.sure * 100)} %`}` : '';
-      layer.rects.push({ x: bx, y: by, w: bw, h: bh, box: [l, t, right, bottom], who: object, label: text });
-      // No room for words in a small picture; and no name beside a mask for what is whole behind it.
-      if (!green || pw < 240 || covered(privacy.mask, privacy.lifted, l, t, right, bottom)) continue;
-      const wide = g.measureText(text).width + 10;
-      const tx = Math.max(x, Math.min(bx - 1, x + pw - wide));
-      // Above the box, else below or inside it: a face and its person are named beside each other, not one over the other.
-      const free = (ty) => ty >= y && ty + 18 <= y + ph && !words.some(([a, z, v]) => tx < z && tx + wide > a && Math.abs(ty - v) < 18);
-      const ty = [by - 19, by + 1, by + bh + 1, by + bh - 19].find(free);
-      if (ty === undefined) continue;
-      words.push([tx, tx + wide, ty]);
-      g.fillStyle = '#5ee08f';
-      g.fillRect(tx, ty, wide, 18);
-      g.fillStyle = '#06210f';
-      g.fillText(text, tx + 5, ty + 9.5);
+      const text = green ? `${KINDS.find(([id]) => id === who.kind)?.[2] || ''}${who.sure === null ? '' : ` ${Math.round(who.sure * 100)} %`}` : null;
+      const [bx, by, bw, bh] = drawBox(g, [x, y, pw, ph], [l, t, right, bottom], text, words, privacy);
+      layer.rects.push({ x: bx, y: by, w: bw, h: bh, box: [l, t, right, bottom], who: object, label: text || '' });
     }
     cutMask(g, privacy.mask, privacy.lifted, x, y, pw, ph);
   }

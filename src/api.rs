@@ -57,6 +57,8 @@ mod tileservers;
 pub(crate) use tileservers::encoded;
 mod localtiles;
 pub use localtiles::LocalTiles;
+mod objecttools;
+pub use objecttools::ObjectModel;
 mod tiles;
 pub(crate) mod updates;
 mod timeprofiles;
@@ -443,6 +445,7 @@ pub struct AppState {
     /// The microphones that are listened to.
     pub sounds: Arc<crate::sound::Sounds>,
     pub searches: Arc<crate::metasearch::Searches>,
+    pub object_searches: Arc<crate::objectsearch::ObjectSearches>,
     /// Recordings that are written to files, and the files that wait for their download.
     pub exports: Arc<crate::export::Exports>,
     /// Moving PTZ cameras.
@@ -464,6 +467,8 @@ pub struct AppState {
     pub statistics: Arc<crate::statistics::Statistics>,
     /// The uploaded map file of the Local tile server.
     pub local_tiles: LocalTiles,
+    /// The uploaded model of Object Tools.
+    pub object_model: ObjectModel,
 }
 
 impl AppState {
@@ -1161,8 +1166,8 @@ pub async fn to_the_end(State(app): State<App>, request: Request, next: Next) ->
     let (parts, body) = request.into_parts();
     let picture = parts.method == Method::PUT && parts.uri.path().starts_with("/api/viewitems/maps/") && parts.uri.path().ends_with("/picture") || parts.method == Method::POST && parts.uri.path() == "/api/viewitems/maps/drawing";
     let (at_most, within) = if who.is_empty() { (UNKNOWN_BODY_AT_MOST, UNKNOWN_BODY_WITHIN) } else if picture { (maps::DRAWING_AT_MOST, BODY_WITHIN) } else { (BODY_AT_MOST, BODY_WITHIN) };
-    // A map file is not read into memory: its route streams it to disk, with limits of its own (`localtiles`).
-    let streamed = !who.is_empty() && parts.method == Method::PUT && parts.uri.path() == localtiles::UPLOAD;
+    // A map file and a model are not read into memory: their routes stream them to disk, with limits of their own (`localtiles`, `objecttools`).
+    let streamed = !who.is_empty() && parts.method == Method::PUT && [localtiles::UPLOAD, objecttools::UPLOAD].contains(&parts.uri.path());
     let body = if streamed {
         body
     } else {
@@ -3804,6 +3809,11 @@ pub fn routes() -> Router<App> {
         .route("/api/viewitems/tileservers/local/file", put(localtiles::upload).delete(localtiles::remove))
         .route("/api/viewitems/tileservers/local/limit", put(localtiles::limit))
         .route("/api/viewing/snapshot", post(viewing::snapshot))
+        .route("/api/settings/objecttools", get(objecttools::get).put(objecttools::put))
+        .route("/api/settings/objecttools/model", put(objecttools::upload).delete(objecttools::remove))
+        .route("/api/viewing/objecttools", get(objecttools::offered))
+        .route("/api/viewing/objecttools/model", get(objecttools::model))
+        .route("/api/archive/objects", get(objecttools::search))
         .route("/api/archive", get(viewing::archive))
         .route("/api/viewing/sound", get(viewing::microphones))
         .route("/api/sound/{camera}", get(viewing::sound))
@@ -4177,6 +4187,7 @@ mod tests {
             exports: crate::export::Exports::new(live.clone(), std::env::temp_dir().join(format!("oxc-test-exports-{name}"))),
             sounds: crate::sound::Sounds::new(live.clone()),
             searches: crate::metasearch::Searches::new(live.clone()),
+            object_searches: crate::objectsearch::ObjectSearches::new(live.clone()),
             ptz: crate::ptz::Ptz::new(live.clone()),
             wall: crate::wall::Wall::new(store.clone(), conn.clone()),
             live,
@@ -4193,6 +4204,7 @@ mod tests {
             place: Place::new(std::env::temp_dir().join(format!("oxc-test-data-{name}")), port),
             statistics: Arc::new(crate::statistics::Statistics::new(std::env::temp_dir().join(format!("oxc-test-statistics-{name}.db")))),
             local_tiles: LocalTiles::new(&std::env::temp_dir().join(format!("oxc-test-data-{name}"))),
+            object_model: ObjectModel::new(&std::env::temp_dir().join(format!("oxc-test-data-{name}"))),
         });
         if let Some(base) = milestone {
             let service = ConnectionSettings { server_url: base.into(), username: "service".into(), password: Some("x".into()), ..Default::default() };
@@ -4380,7 +4392,7 @@ mod tests {
             let licence = path.starts_with("/api/licenses") && method != "GET";
             let file = path.ends_with("/csv") || path.ends_with("/pdf") || path.ends_with("/file") || path.ends_with("/video") || path.ends_with("/picture") || path.ends_with("/export")
                 || ["/api/reports/{id}/{kind}", "/api/settings/report/{id}"].contains(&path) || path.starts_with("/api/viewing/maptiles/") || path.starts_with("/api/viewing/mapassets/");
-            let socket = ["/api/live/{camera}", "/api/archive", "/api/sound/{camera}", "/api/ptz/{camera}", "/api/archive/search", "/api/wall"].contains(&path);
+            let socket = ["/api/live/{camera}", "/api/archive", "/api/sound/{camera}", "/api/ptz/{camera}", "/api/archive/search", "/api/archive/objects", "/api/wall"].contains(&path);
             assert!(!(signs_in || guarded || licence || file || socket), "{}: {method} {path} is never a tool", tool.name);
         }
     }
@@ -12549,6 +12561,68 @@ mod tests {
         assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Local map file refused" && d.contains("SQLite database")), "{audit:?}");
         assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Local map file refused" && d.contains("larger than 1 GB")), "{audit:?}");
         assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Local map size limit changed" && d == "20 GB -> 1 GB"), "{audit:?}");
+    }
+
+    #[tokio::test]
+    async fn a_model_is_taken_served_as_data_only_and_offered_while_switched_on() {
+        let (app, at) = served_local("object-model", "object-model").await;
+        sign_in(&app, "anna", "anna-objects", false, "http://127.0.0.1:9");
+        let admin = [("Cookie", "oxc_session=maps"), ("Content-Type", "application/json")];
+        let anna = [("Cookie", "oxc_session=anna")];
+        let (settings, offered, model) = ("/api/settings/objecttools", "/api/viewing/objecttools", "/api/viewing/objecttools/model");
+        let upload = |name: &'static str, file: &'static [u8]| async move {
+            let (status, _, body) = ask_bytes(at, "PUT", &format!("/api/settings/objecttools/model?name={name}"), &[("Cookie", "oxc_session=maps"), ("Content-Type", "application/octet-stream")], file).await;
+            (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+        };
+        let nothing = json!({ "on": false, "kind": null, "size": null, "kinds": null, "file": null });
+        assert_eq!(ask_json(at, "GET", settings, &admin, "").await, (200, nothing.clone()));
+        assert_eq!(ask_json(at, "PUT", settings, &admin, "{\"on\":true}").await.0, 409);
+        assert_eq!(upload("..%2Fmodel.onnx", b"bytes").await.0, 400);
+        assert_eq!(upload("model.onnx", b"").await.0, 400);
+
+        let (status, taken) = upload("yolox%20s.onnx", b"not looked into").await;
+        assert_eq!((status, &taken["on"], &taken["kind"], &taken["file"]["name"], &taken["file"]["size"]), (200, &json!(false), &Value::Null, &json!("yolox s.onnx"), &json!(15)), "{taken}");
+        assert!(app.place.data.join("objecttools").join("model.onnx").is_file() && !app.place.data.join("objecttools").join("model.onnx.part").exists());
+        // Unknown until the page says what it is.
+        assert_eq!(ask_json(at, "PUT", settings, &admin, "{\"on\":true}").await.0, 409);
+        assert_eq!(ask(at, "GET", model, &anna, "").await.0, 404);
+        let (status, on) = ask_json(at, "PUT", settings, &admin, "{\"on\":true,\"kind\":\"yolox\",\"size\":416,\"kinds\":80}").await;
+        assert_eq!((status, &on["on"], &on["size"]), (200, &json!(true), &json!(416)), "{on}");
+
+        let (status, said) = ask_json(at, "GET", offered, &anna, "").await;
+        assert_eq!((status, &said["on"], &said["kind"], &said["kinds"]), (200, &json!(true), &json!("yolox"), &json!(80)), "{said}");
+        let (status, head, body) = ask_whole(at, "GET", model, &anna, "").await;
+        assert_eq!((status, body.as_slice()), (200, b"not looked into".as_slice()), "{head}");
+        assert_eq!((header(&head, "content-type"), header(&head, "x-content-type-options"), header(&head, "content-security-policy"), header(&head, "cache-control")), (Some("application/octet-stream"), Some("nosniff"), Some("default-src 'none'; sandbox"), Some("private, no-cache")), "{head}");
+        assert_eq!(header(&head, "etag"), said["etag"].as_str(), "{head}");
+        let etag = said["etag"].as_str().unwrap().to_string();
+        let (status, _, body) = ask_whole(at, "GET", model, &[anna[0], ("If-None-Match", &etag)], "").await;
+        assert_eq!((status, body.len()), (304, 0));
+
+        // Another file is another model: off, and unknown again.
+        let (status, again) = upload("other.onnx", b"another").await;
+        assert_eq!((status, &again["on"], &again["kind"]), (200, &json!(false), &Value::Null), "{again}");
+        assert_eq!(ask_json(at, "GET", offered, &anna, "").await.1["on"], json!(false));
+        assert_eq!(ask_json(at, "DELETE", "/api/settings/objecttools/model", &admin, "").await, (200, nothing));
+        assert_eq!(ask(at, "DELETE", "/api/settings/objecttools/model", &admin, "").await.0, 404);
+
+        // A user without Playback of the camera is told so through the socket.
+        use futures::StreamExt;
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://{at}/api/archive/objects?camera={CAM1}&from=1700000000000&to=1700000060000").into_client_request().unwrap();
+        request.headers_mut().insert("Origin", format!("http://{at}").parse().unwrap());
+        request.headers_mut().insert("Cookie", "oxc_session=anna".parse().unwrap());
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(10), socket.next()).await.ok().flatten().and_then(Result::ok);
+        let Some(tokio_tungstenite::tungstenite::Message::Text(text)) = first else { panic!("{first:?}") };
+        let word: Value = serde_json::from_str(text.as_str()).unwrap();
+        assert_eq!(word, json!({ "type": "session", "state": "denied", "text": NO_PLAYBACK }));
+        assert!(entries_come(&app, "Objects searched", 1).await.iter().any(|(_, ok)| !ok));
+
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("Object", 0, 50).0.into_iter().map(|a| (a.action, a.detail, a.success)).collect();
+        for (action, start, ok) in [("Object model uploaded", "yolox s.onnx, ", true), ("Object model uploaded", "model.onnx (", false), ("Object Tools changed", "on: off -> on, model: yolox, 416 px, 80 kinds", true), ("Object Tools changed", "switch on (", false), ("Object model uploaded", "other.onnx, ", true), ("Object model removed", "other.onnx", true), ("Object model removed", "model.onnx (", false)] {
+            assert!(audit.iter().any(|(a, d, fine)| a == action && d.starts_with(start) && *fine == ok), "{action} {start} {audit:?}");
+        }
     }
 
     #[tokio::test]

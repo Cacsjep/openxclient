@@ -499,7 +499,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     cardOf = b;
     if (!b) { card.hidden = true; card.replaceChildren(); card.remove(); return; }
     const row = rows.find((r) => String(r.id).toLowerCase() === b.camera);
-    card.replaceChildren((b.find ? findCard : b.kind === 'lock' ? lockCard : bookmarkCard)(b, rows.length > 1 ? row?.name : ''));
+    card.replaceChildren((b.find ? b.card || findCard : b.kind === 'lock' ? lockCard : bookmarkCard)(b, rows.length > 1 ? row?.name : ''));
     card.hidden = false;
     // On the page itself, above the timeline: the timeline cuts off what sticks out of it.
     document.body.append(card);
@@ -832,8 +832,16 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     bookmarkRights(id) { return books.may.get(String(id || '').toLowerCase()) || null; },
     /** What the user may do with the evidence locks of a camera ({add, delete}), or null while it is not known. */
     lockRights(id) { return locks.may.get(String(id || '').toLowerCase()) || null; },
-    /** What a metadata search draws (metasearch.js), or null. */
+    /** What a search draws (metasearch.js, objectsearch.js: a find with a `card` of its own brings it), or null. */
     searched(what) { search = what; if (cardOf?.find && !what?.finds.includes(cardOf)) showCard(null); paint(); },
+    /** Where a camera recorded, [[from, to], …] of the part that was read, or null while that is not known. */
+    recorded(id) {
+      const mine = marksOf(id);
+      if (!mine) return null;
+      const out = [];
+      for (let i = 0; i < mine.bars.length; i += 2) out.push([data.begin + mine.bars[i] * data.interval, data.begin + mine.bars[i + 1] * data.interval]);
+      return out;
+    },
     /** The time in sight that can have recordings (where they begin is known of one camera only), and how long all that is in sight is. */
     range() { const from = Math.max((rows.length === 1 && first) || 0, centre() - span / 2); return { from, to: Math.max(from, Math.min(Date.now(), centre() + span / 2)), span }; },
     /** Where a time lies from the left edge, with `room` kept to both sides and to the names. */

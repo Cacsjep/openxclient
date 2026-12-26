@@ -58,7 +58,8 @@ $runs = '^(\.claude|\.cursor|\.vscode|\.husky)/|(^|/)\.mcp\.json$'
 $hidden = '[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2069]|(?<!^)\uFEFF|\uDB40[\uDC00-\uDC7F]'
 # Addresses of private networks: examples use 192.0.2.x, 198.51.100.x and 203.0.113.x.
 $private = '(?<![\d.])(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?![\d.])'
-$binary = '\.(png|ico|jpe?g|gif|webp|woff2?|ttf|pdf)$'
+# .wasm: compiled code (the vendored runtime in web\vendor\onnxruntime), read as text it "holds" any character there is.
+$binary = '\.(png|ico|jpe?g|gif|webp|woff2?|ttf|pdf|wasm)$'
 $texts = @{}
 foreach ($f in $files) {
   if ($f -match $never) { Add-Finding $f 1 'does not belong in the repository'; continue }

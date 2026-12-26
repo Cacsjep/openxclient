@@ -104,6 +104,9 @@ pub static NOT_TOOLS: &[NotTool] = &[
     // ---------- viewing
     ("POST", "/api/viewing/snapshot", "writes that a snapshot was taken; without a picture the entry would be false"),
     ("GET", "/api/archive", "a socket"),
+    ("GET", "/api/archive/objects", "a socket: recorded pictures for a model in the browser"),
+    ("GET", "/api/viewing/objecttools", "what the page needs to offer the object search"),
+    ("GET", "/api/viewing/objecttools/model", "a file"),
     ("GET", "/api/sound/{camera}", "a socket"),
     ("GET", "/api/live/{camera}", "a socket"),
     ("GET", "/api/wall", "a socket"),

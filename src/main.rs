@@ -18,6 +18,7 @@ mod iostatus;
 mod lapse;
 mod mip;
 mod mobilestatus;
+mod objectsearch;
 mod live;
 mod log;
 mod migrate;
@@ -84,13 +85,20 @@ async fn page(request: Request) -> Response {
             let headers = [
                 (header::ETAG, etag),
                 (header::CACHE_CONTROL, "no-cache".to_string()),
-                (header::CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'".to_string()),
+                (header::CONTENT_SECURITY_POLICY, policy(path)),
                 (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
             ];
             if same { (StatusCode::NOT_MODIFIED, headers).into_response() } else { (headers, [(header::CONTENT_TYPE, content_type(path))], file.data.into_owned()).into_response() }
         }
         None => (StatusCode::NOT_FOUND, "Not found").into_response(),
     }
+}
+
+/// The policy a file of the page is served with. A worker takes its policy from the answer of its own script, so the
+/// one that runs a model (WebAssembly) is the only file that may compile it; the page's own policy stays without.
+fn policy(path: &str) -> String {
+    let page = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+    if path == "js/objects-worker.js" { format!("{page}; script-src 'self' 'wasm-unsafe-eval'") } else { page.to_string() }
 }
 
 /// Whether an `If-None-Match` names the tag: any of its list does, a weak form of it too (the comparison for GET of
@@ -371,6 +379,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         exports: export::Exports::new(live.clone(), data.join("exports")),
         sounds: sound::Sounds::new(live.clone()),
         searches: metasearch::Searches::new(live.clone()),
+        object_searches: objectsearch::ObjectSearches::new(live.clone()),
         ptz: ptz::Ptz::new(live.clone()),
         wall: wall::Wall::new(store.clone(), conn.clone()),
         live,
@@ -387,6 +396,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         place: api::Place::new(data.clone(), page_port),
         statistics: Arc::new(statistics::Statistics::new(data.join("statistics.db"))),
         local_tiles: api::LocalTiles::new(&data),
+        object_model: api::ObjectModel::new(&data),
     });
     {
         let number = |key: &str, default: u64| store.setting(key).and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(default);
@@ -456,7 +466,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         // The sockets end by themselves now, each through its own closing (a moving camera is told
         // to stop, a view gets its entry in Activity), while the listener lets its connections go.
         let asked = std::time::Instant::now();
-        tokio::join!(running.ptz.close_all(SOCKETS_WAIT), running.archive.close_all(SOCKETS_WAIT), running.sounds.close_all(SOCKETS_WAIT), running.searches.close_all(SOCKETS_WAIT), running.live.close_all(SOCKETS_WAIT), running.wall.close_all(SOCKETS_WAIT), running.mobile.close_all(SOCKETS_WAIT), running.mip.close_all(SOCKETS_WAIT));
+        tokio::join!(running.ptz.close_all(SOCKETS_WAIT), running.archive.close_all(SOCKETS_WAIT), running.sounds.close_all(SOCKETS_WAIT), running.searches.close_all(SOCKETS_WAIT), running.object_searches.close_all(SOCKETS_WAIT), running.live.close_all(SOCKETS_WAIT), running.wall.close_all(SOCKETS_WAIT), running.mobile.close_all(SOCKETS_WAIT), running.mip.close_all(SOCKETS_WAIT));
         let _ = sockets_ended.send(asked);
     });
     crate::info!("listening {} encrypted={}", log::kv("address", &format!("{}://{address}", if plain { "http" } else { "https" })), !plain);
@@ -701,6 +711,12 @@ mod tests {
             assert_eq!(ask("/index.html", Some(has.clone())).await.0, 200, "{has}");
         }
         assert_ne!(ask("/app.css", None).await.1, etag);
+        // Only the worker that runs a model may compile WebAssembly; the page's own policy has no word of scripts.
+        assert!(!said[2].contains("script-src") && !said[2].contains("wasm"), "{}", said[2]);
+        assert_eq!(policy("js/objects-worker.js"), format!("{}; script-src 'self' 'wasm-unsafe-eval'", said[2]));
+        for other in ["index.html", "js/app.js", "js/objectsearch.js", "js/Objects-Worker.js"] {
+            assert_eq!(policy(other), said[2], "{other}");
+        }
         // What is not there is not there, whatever is asked.
         let none = ask("/no-such-file.js", Some("*".into())).await;
         assert_eq!((none.0, none.1.as_str()), (404, ""));

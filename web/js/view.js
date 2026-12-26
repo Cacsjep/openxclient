@@ -12,6 +12,7 @@ import { archiveSession, timeline, momentTimeline, pastGap, clockText, dayText }
 import { bookmarkDialog, bookmarkList } from './bookmarks.js';
 import { lockDialog, lockView, firstSpan, lockList } from './locks.js';
 import { metadataSearch } from './metasearch.js';
+import { objectSearch } from './objectsearch.js';
 import { metadataBoxes } from './metaboxes.js';
 import { mayRetrieve, retrieveDialog } from './retrieve.js';
 import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
@@ -265,18 +266,23 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const jumpIcon = (j, dir) => (j.id === 'picture' ? (dir > 0 ? I.stepOn : I.stepBack) : j.id === 'recording' ? (dir > 0 ? I.seqOn : I.seqBack) : dir > 0 ? I.jumpOn : I.jumpBack);
   const jumpKey = (j, dir) => (j.key === undefined ? '' : `${j.key}${dir > 0 ? '→' : '←'}`);
   const jumpBtns = [-1, 1].map((dir) => {
-    const goBtn = h('button', { class: 'vw-jump', type: 'button', onclick: () => (meta.on ? meta.hop(dir, session.now(), !!session.playing) : jump(jumpBy, dir)) });
+    const goBtn = h('button', { class: 'vw-jump', type: 'button', onclick: () => (found() ? found().hop(dir, session.now(), !!session.playing) : jump(jumpBy, dir)) });
     const moreBtn = h('button', { class: 'vw-jumps', type: 'button', 'aria-haspopup': 'menu', 'aria-label': dir > 0 ? 'Other jumps on' : 'Other jumps back', 'data-tip': dir > 0 ? 'Other jumps on' : 'Other jumps back, play backwards', onclick: () => jumpMenu(dir), prop: { innerHTML: I.chevron } });
     return { dir, goBtn, el: h('div', { class: 'vw-split', role: 'group' }, dir > 0 ? [goBtn, moreBtn] : [moreBtn, goBtn]) };
   });
   // The metadata search (metasearch.js): while one is shown these buttons go from find to find.
-  const meta = metadataSearch({ cameras: () => rowsShown(), goTo: (ids, time) => goTo(ids, time), changed: () => { const as = `${meta.on} ${meta.any}`; if (as !== jumpsAs) { jumpsAs = as; paintJumps(); } } });
+  const searched = () => { const as = `${meta.on} ${meta.any} ${objects.on} ${objects.any}`; if (as !== jumpsAs) { jumpsAs = as; paintJumps(); } };
+  const meta = metadataSearch({ cameras: () => rowsShown(), goTo: (ids, time) => goTo(ids, time), changed: searched, starting: () => objects.end() });
+  // Object search (objectsearch.js) shares the timeline's one place for finds with it: starting one ends the other.
+  const objects = objectSearch({ camera: () => oneCam('playback'), cell: (id) => cellOf(id), rows: () => rowsShown(), goTo: (ids, time) => goTo(ids, time), changed: searched, starting: () => { if (meta.on) meta.end(); } });
+  const found = () => (meta.on ? meta : objects.on ? objects : null);
   let jumpsAs = '';
   function paintJumps() {
     for (const { dir, goBtn } of jumpBtns) {
-      goBtn.classList.toggle('find', meta.on);
-      goBtn.disabled = meta.on && !meta.any;
-      if (meta.on) {
+      const search = found();
+      goBtn.classList.toggle('find', !!search);
+      goBtn.disabled = !!search && !search.any;
+      if (search) {
         const name = dir > 0 ? 'Next find' : 'Previous find';
         const way = h('i', { prop: { innerHTML: dir > 0 ? I.seqOn : I.seqBack } });
         goBtn.replaceChildren(...(dir > 0 ? [h('span', {}, name), way] : [way, h('span', {}, name)]));
@@ -295,12 +301,19 @@ export function mountViewing({ tools, target = '', configure = null }) {
     }
   }
   paintJumps();
-  // Time-lapse (lapse.js) is of one camera: the button is there while the Archive shows one the user may export,
-  // alone in the view or enlarged out of its grid.
-  const lapseCam = () => {
+  // Time-lapse (lapse.js) and Object search are of one camera: their buttons are there while the Archive shows one the user
+  // may export, or play, alone in the view or enlarged out of its grid.
+  const oneCam = (right) => {
     if (mode !== 'archive' || !session) return null;
     const id = big !== null ? (cells[big]?.player ? cells[big].cam?.id : null) : lineRows.length === 1 ? lineRows[0].id : null;
-    return id && cams.get(id)?.export ? cams.get(id) : null;
+    return id && cams.get(id)?.[right] ? cams.get(id) : null;
+  };
+  const lapseCam = () => oneCam('export');
+  /** The cell that shows a camera of the Archive: the enlarged one, or in the grid the first that plays it. */
+  const cellOf = (id) => {
+    const of = (c) => !!c?.player && String(c.cam?.id).toLowerCase() === String(id).toLowerCase();
+    if (big !== null) return of(cells[big]) ? cells[big] : null;
+    return cells.find(of) || null;
   };
   const lapse = timeLapse({ camera: lapseCam, exports: exportsOf });
   const said = h('span', { class: 'vw-said', role: 'status' });
@@ -338,7 +351,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     cells: () => cells.filter((c) => c.player).map((c) => ({ id: c.cam.id, el: c.mirror?.el || c.player.el, player: c.player })),
     clock: () => ({ time: session.now(), speed: session.clock.playing ? session.clock.speed : 0 }), search: meta });
   // What belongs to a time is on the left, Play under the time in the middle, what is taken out of the system on the right.
-  const leftCtl = h('div', { class: 'vw-ctl left' }, said, booksBtn, bookBtn, locksBtn, lockBtn, meta.button, meta.stop);
+  const leftCtl = h('div', { class: 'vw-ctl left' }, said, booksBtn, bookBtn, locksBtn, lockBtn, meta.button, meta.stop, objects.button, objects.progress, objects.stop);
   const midCtl = h('div', { class: 'vw-ctl mid' }, jumpBtns[0].el, dial.el, jumpBtns[1].el);
   const rightCtl = h('div', { class: 'vw-ctl right' }, retrieveBtn, lapse.button, exportBox, exportsOf.button);
   const lineBox = h('div', { class: 'vw-line' });
@@ -1196,6 +1209,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     session?.close();
     shutPick?.();
     meta.of(null);
+    objects.of(null);
     boxes.reset();
     line?.destroy();
     session = line = null;
@@ -1596,6 +1610,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       countLocks();
       fill(lineBox, line.el, meta.here);
       meta.of(line);
+      objects.of(line);
       const tick = () => { if (!session) return; paintClock(); frame = requestAnimationFrame(tick); };
       frame = requestAnimationFrame(tick);
     }
@@ -1603,7 +1618,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     for (const v of spare.values()) v.live.destroy();
     for (const c of withCam) {
       // While the PTZ layer is open the wheel and the pointer are the camera's own.
-      c.zoom = zoomer(c.box, { picture: () => c.box.querySelector(':scope > .live > .live-pic'), fills: () => client.fit === 'fill', allowed: () => !c.ptz, onChange: () => sharpen(c) });
+      c.zoom = zoomer(c.box, { picture: () => c.box.querySelector(':scope > .live > .live-pic'), fills: () => client.fit === 'fill', allowed: () => !c.ptz && !objects.drawing, onChange: () => sharpen(c) });
       const was = zoomed.find(([index, id]) => index === c.index && id === c.cam.id);
       if (was) c.zoom.set(was[2]);
       const tool = (icon, label, act, cls = '') => h('button', { class: `vw-tool${cls}`, type: 'button', 'aria-label': label, 'data-tip': label, prop: { innerHTML: icon }, onclick: (e) => { e.stopPropagation(); act(e.currentTarget); }, ondblclick: (e) => e.stopPropagation() });
@@ -1679,6 +1694,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (big !== null) select(big);
     if (mode === 'archive' && line) line.cameras(rowsShown());
     lapse.button.hidden = !lapseCam();
+    objects.paint();
     paintFigures();
   }
 
@@ -1917,6 +1933,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     paintDial();
     line.follow();
     meta.follow();
+    objects.follow();
     boxes.draw();
     const none = lineCam && cams.get(lineCam)?.sequences === false ? 'Milestone does not let you see where this camera has recordings: its row stays empty, the pictures are played.' : '';
     const text = clockNote || line.error || none;
@@ -1999,6 +2016,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const cam = mode === 'archive' && session ? exportCam() : null;
     exportBox.hidden = !cam;
     lapse.button.hidden = !lapseCam();
+    objects.paint();
     bookBtn.hidden = !(mode === 'archive' && session && lineCam && line?.bookmarkRights(lineCam)?.add);
     booksBtn.hidden = !bookCams().length;
     lockBtn.hidden = !(mode === 'archive' && session && lineCam && line?.lockRights(lineCam)?.add);
@@ -2488,6 +2506,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       window.removeEventListener('focus', readLists);
       document.removeEventListener('visibilitychange', onVisible);
       lapse.destroy();
+      objects.destroy();
       exportsOf.destroy();
       alarms.destroy();
       stats.destroy();

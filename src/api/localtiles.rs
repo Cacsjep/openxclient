@@ -466,7 +466,7 @@ pub async fn show(State(app): State<App>) -> R {
 }
 
 /// Why an upload did not arrive on the disk.
-enum Broke {
+pub(super) enum Broke {
     TooLarge,
     NoRoom,
     Cut,
@@ -476,7 +476,7 @@ enum Broke {
 }
 
 /// Writes the body to `to` as it comes: at most `cap` bytes, and no more than the disk has `room` for.
-async fn receive(body: Body, to: &Path, cap: u64, room: u64) -> Result<(), Broke> {
+pub(super) async fn receive(body: Body, to: &Path, cap: u64, room: u64) -> Result<(), Broke> {
     let mut file = tokio::fs::File::create(to).await.map_err(Broke::Disk)?;
     let mut pieces = body.into_data_stream();
     let mut got = 0u64;
