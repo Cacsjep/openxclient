@@ -12336,7 +12336,7 @@ mod tests {
             (png("maxzoom", "23"), "not numbers from 0 to 22"),
             (png("minzoom", "3"), "is above its highest"),
             (mbtiles(&[("format", "png"), ("minzoom", "0"), ("maxzoom", "4")], &[(2, 0, 0, PNG_WORLD)]), "no tile at its lowest zoom level"),
-            (mbtiles(&[("format", "png")], &[(0, 0, 0, &[&PNG_WORLD[..], &vec![0; 2 * 1024 * 1024]].concat())]), "larger than 2 MiB"),
+            (mbtiles(&[("format", "png")], &[(0, 0, 0, &[PNG_WORLD, &vec![0; 2 * 1024 * 1024]].concat())]), "larger than 2 MiB"),
             (mbtiles(&[("format", "pbf"), ("json", r#"{"vector_layers":[{"id":"water"},{"id":"roads"}]}"#)], &[(0, 0, 0, &[0x1a, 0x00])]), "no style for (OpenMapTiles is needed)"),
         ] {
             let (status, refused) = upload(at, &bad).await;
