@@ -24,7 +24,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use super::tileservers::{encoded, fill, loopback, may_be_called, own_address, Own};
-use super::{fail, not_found, not_too_often, ApiError, App, Me, R};
+use super::{fail, not_found, not_too_often, ApiError, App, LocalTiles, Me, R};
 use crate::models::TileServer;
 
 /// The deepest zoom of a tile, as maps of the web have it.
@@ -588,25 +588,25 @@ pub async fn tile(State(app): State<App>, Extension(me): Extension<Me>, uri: Uri
     let (z, x, y) = coordinates(&z, &x, &y).ok_or_else(invalid)?;
     let entry = in_use(&app, &server)?;
     if entry.local {
-        return from_file(&app, &me, (z, x, y), &headers).await;
+        return from_file(&app, &me, &headers, move |file, held| file.tile(z, x, y, held)).await;
     }
     let expect = if entry.kind == "vector" { Expect::Vector } else { Expect::Raster };
     let template = entry.url.clone();
     pass_through(&app, &me, entry, template, vec![("z", z.to_string()), ("x", x.to_string()), ("y", y.to_string())], (&uri, &headers), expect).await
 }
 
-/// A tile of the Local entry, out of its file: no call goes out, and a user has as many at once as of a provider.
-/// A vector tile is sent as it is stored.
-async fn from_file(app: &App, me: &Me, (z, x, y): (u32, u32, u32), headers: &HeaderMap) -> Result<Response, ApiError> {
+/// A tile or the style of the Local entry, out of its file: no call goes out, and a user has as many at once as of a
+/// provider. A vector tile is sent as it is stored.
+async fn from_file(app: &App, me: &Me, headers: &HeaderMap, read: impl FnOnce(&LocalTiles, Option<&str>) -> Result<Fetched, ApiError> + Send + 'static) -> Result<Response, ApiError> {
     let slot = Slot::wait_for(&me.user, SLOT_WAIT).await.ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, TOO_MANY))?;
     let held = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).and_then(validator).map(str::to_string);
     let app = app.clone();
     let got = tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        app.local_tiles.tile(z, x, y, held.as_deref())
+        read(&app.local_tiles, held.as_deref())
     })
     .await
-    .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The tile could not be read"))??;
+    .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The map file could not be read"))??;
     let packed = got.status == StatusCode::OK && got.body.starts_with(&[0x1f, 0x8b]);
     let mut response = respond(got);
     if packed {
@@ -617,14 +617,22 @@ async fn from_file(app: &App, me: &Me, (z, x, y): (u32, u32, u32), headers: &Hea
 
 /// `GET /api/viewing/mapassets/{server}/{*asset}`: the style, a sprite or a range of glyphs of a vector entry, by
 /// the names `style`, `sprite.json`, `sprite.png`, `sprite@2x.json`, `sprite@2x.png` and
-/// `glyphs/<fontstack>/<from>-<to>.pbf` (a space in the font's name is a `+`). Never an address.
-pub async fn asset(State(app): State<App>, Extension(me): Extension<Me>, uri: Uri, headers: HeaderMap, Path((server, asset)): Path<(String, String)>) -> Result<Response, ApiError> {
+/// `glyphs/<fontstack>/<from>-<to>.pbf` (a space in the font's name is a `+`). Never an address. The Local entry has
+/// only a style, our own: the light one for `?theme=light`, else the dark one.
+pub async fn asset(State(app): State<App>, Extension(me): Extension<Me>, uri: Uri, headers: HeaderMap, Path((server, asset)): Path<(String, String)>, Query(asked): Query<HashMap<String, String>>) -> Result<Response, ApiError> {
     not_too_often(&me.user, "map assets", ASSETS_A_MINUTE)?;
     let entry = in_use(&app, &server)?;
     if entry.kind != "vector" {
         return Err(fail(StatusCode::NOT_FOUND, "This tile server has no style."));
     }
     let unknown = || fail(StatusCode::NOT_FOUND, "There is no such part of the style.");
+    if entry.local {
+        if asset != "style" {
+            return Err(unknown());
+        }
+        let light = asked.get("theme").is_some_and(|t| t == "light");
+        return from_file(&app, &me, &headers, move |file, held| file.style(light, held)).await;
+    }
     let (template, values, expect) = if ASSETS.contains(&asset.as_str()) {
         let (base, expect) = match asset.as_str() {
             "style" => (&entry.style_url, Expect::Style),
@@ -658,8 +666,8 @@ pub async fn asset(State(app): State<App>, Extension(me): Extension<Me>, uri: Ur
 pub async fn base(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     not_too_often(&me.user, "map base", BASE_A_MINUTE)?;
     let mut all = app.store.tile_servers();
-    // Local is a base map to draw only with a file in, and not yet with a vector one.
-    all.retain(|t| !t.local || (app.local_tiles.file_in() && t.kind != "vector")); // phase 2 of docs\plans\local-tiles-plan.md takes the second away
+    // Local is a base map to draw only with a file in.
+    all.retain(|t| !t.local || app.local_tiles.file_in());
     let off = !all.is_empty() && !all.iter().any(|t| t.active);
     let all = base_maps(all);
     let items: Vec<Value> = all.iter().map(|t| json!({ "id": t.id, "name": t.name, "kind": t.kind, "attribution": t.attribution })).collect();

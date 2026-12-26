@@ -50,6 +50,10 @@ const ROW_AT_MOST: i32 = BYTES_AT_MOST as i32 + 64 * 1024;
 const NO_FILE: &str = "There is no map file.";
 const NOT_SQLITE: &str = "This is not an MBTiles file: it cannot be read as an SQLite database.";
 const BAD_TILE: &str = "A tile of this file cannot be read, or is larger than 2 MiB.";
+/// Our own styles for a vector file, drawn from the layers of OpenMapTiles. They name no address, no glyphs and no
+/// sprite: the browser writes the names with a font of the computer, as the product bundles none.
+const DARK: &str = include_str!("localstyle/dark.json");
+const LIGHT: &str = include_str!("localstyle/light.json");
 
 /// What the file says of itself, checked.
 #[derive(Clone, Serialize)]
@@ -131,8 +135,8 @@ impl LocalTiles {
         let open = self.opened(&mut file)?;
         // A new file has another tag, so the browser asks anew.
         let etag = format!("\"{}\"", open.info.uploaded.timestamp_micros());
-        let answer = |status, content_type, body| Fetched { status, content_type, body, cache_control: Some(format!("private, max-age={KEEP_AT_MOST}")), etag: Some(etag.clone()) };
-        if held.is_some_and(|h| h.split(',').any(|t| t.trim() == etag)) {
+        let answer = |status, content_type, body| out_of_file(&etag, status, content_type, body);
+        if holds(held, &etag) {
             return Ok(answer(StatusCode::NOT_MODIFIED, "application/octet-stream", vec![]));
         }
         // `y` is below 2^z (`tiles::coordinates`).
@@ -152,6 +156,40 @@ impl LocalTiles {
             _ => Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "This tile cannot be read from the map file.")),
         }
     }
+
+    /// The style of a vector file, the dark or the light one, or 304. Its source gets what the file says of itself:
+    /// the zooms (beyond the deepest, the map enlarges its tiles), the bounds and the attribution.
+    pub(super) fn style(&self, light: bool, held: Option<&str>) -> Result<Fetched, ApiError> {
+        let info = self.info().ok_or_else(|| fail(StatusCode::NOT_FOUND, NO_FILE))?;
+        // The version too: an update of the service may bring another style while the file stays.
+        let etag = format!("\"{}-{}-{}\"", info.uploaded.timestamp_micros(), if light { "light" } else { "dark" }, env!("CARGO_PKG_VERSION"));
+        if holds(held, &etag) {
+            return Ok(out_of_file(&etag, StatusCode::NOT_MODIFIED, "application/json", vec![]));
+        }
+        let broken = || fail(StatusCode::INTERNAL_SERVER_ERROR, "The style of the map cannot be read.");
+        let mut style: Value = serde_json::from_str(if light { LIGHT } else { DARK }).map_err(|_| broken())?;
+        let source = style.pointer_mut("/sources/openmaptiles").and_then(Value::as_object_mut).ok_or_else(broken)?;
+        source.insert("minzoom".into(), json!(info.min_zoom));
+        source.insert("maxzoom".into(), json!(info.max_zoom));
+        if let Some(bounds) = info.bounds {
+            source.insert("bounds".into(), json!(bounds));
+        }
+        if !info.attribution.is_empty() {
+            source.insert("attribution".into(), json!(info.attribution));
+        }
+        let body = serde_json::to_vec(&style).map_err(|_| broken())?;
+        Ok(out_of_file(&etag, StatusCode::OK, "application/json", body))
+    }
+}
+
+/// An answer made from the file: the browser may keep it, and asks again with its tag.
+fn out_of_file(etag: &str, status: StatusCode, content_type: &'static str, body: Vec<u8>) -> Fetched {
+    Fetched { status, content_type, body, cache_control: Some(format!("private, max-age={KEEP_AT_MOST}")), etag: Some(etag.to_string()) }
+}
+
+/// Whether the browser holds what has this tag (`If-None-Match`).
+fn holds(held: Option<&str>, etag: &str) -> bool {
+    held.is_some_and(|h| h.split(',').any(|t| t.trim() == etag))
 }
 
 // ---------- the file
@@ -422,8 +460,6 @@ fn install(app: &App, who: &str) -> Result<(), ApiError> {
     let mut entry = app.store.tile_server(LOCAL_TILES).ok_or_else(|| not_found("The Local entry"))?;
     entry.kind = info.kind.to_string();
     entry.attribution = info.attribution.clone();
-    // A vector file cannot be the ground of a map yet.
-    entry.active &= info.kind != "vector"; // phase 2 of docs\plans\local-tiles-plan.md takes this away
     let written = kept(app.store.try_change_tile_servers(None, &mut [(&mut entry, KeyChange::Keep)]));
     note(app, who, "Local map file uploaded", &format!("{}, zoom {} to {}", words(&info.name, info.bytes), info.min_zoom, info.max_zoom), &written);
     written

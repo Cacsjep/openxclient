@@ -12402,19 +12402,83 @@ mod tests {
         assert_eq!((status, body.as_slice()), (200, PNG_SOUTH), "{head}");
         assert_ne!(header(&head, "etag"), Some(tag.as_str()), "{head}");
 
-        // A vector file is not the ground of a map yet (phase 2 of docs\plans\local-tiles-plan.md).
+        // A vector file leaves Local as it was, on, and it is a base map like any vector entry.
         let (status, vector) = upload(at, &vector_file()).await;
-        assert_eq!((status, &vector["entry"]["active"]), (200, &json!(false)), "{vector}");
-        let (status, said) = change_local(&app, at, json!({ "active": true })).await;
-        assert_eq!((status, &said["error"]), (400, &json!("OpenXClient has no style for vector files yet.")));
-        let mut other = TileServer { name: "Streets".into(), url: "https://tiles.vms.example/{z}/{x}/{y}.png".into(), active: true, ..Default::default() };
-        app.store.try_save_tile_server(&mut other, crate::store::KeyChange::Keep).unwrap();
-        assert_eq!(change_local(&app, at, json!({ "offered": true })).await.0, 200);
+        assert_eq!((status, &vector["entry"]["active"]), (200, &json!(true)), "{vector}");
         let listed = ask_json(at, "GET", "/api/viewing/mapbase", &anna, "").await.1;
-        assert_eq!(listed["items"].as_array().unwrap().len(), 1, "no map is drawn of it: {listed}");
+        assert_eq!((&listed["items"][0]["id"], &listed["items"][0]["kind"]), (&json!(id), &json!("vector")), "{listed}");
         let (status, head, body) = ask_whole(at, "GET", &tile(0, 0, 0), &anna, "").await;
         assert_eq!((status, header(&head, "content-type"), header(&head, "content-encoding")), (200, Some("application/x-protobuf"), Some("gzip")), "{head}");
         assert!(body.starts_with(&[0x1f, 0x8b]), "sent as stored");
+    }
+
+    #[tokio::test]
+    async fn the_style_of_a_local_vector_file_follows_the_theme_and_says_the_zooms_bounds_and_attribution_of_the_file() {
+        let (app, at) = served_local("local-style", "local-style").await;
+        sign_in(&app, "anna", "anna-style", false, "http://127.0.0.1:9");
+        let anna = [("Cookie", "oxc_session=anna")];
+        let asset = |name: &str| format!("/api/viewing/mapassets/{}/{name}", crate::models::LOCAL_TILES);
+        let file = |more: &[(&str, &str)]| {
+            let said = [&[("format", "pbf"), ("json", OPEN_MAP_TILES)][..], more].concat();
+            mbtiles(&said, &[(2, 0, 0, &[0x1a, 0x00])])
+        };
+        assert_eq!(upload(at, &file(&[("maxzoom", "14"), ("bounds", "9.5,46.4,17.2,49.0"), ("attribution", "<b>\"OSM\"</b>")])).await.0, 200);
+        assert_eq!(ask(at, "GET", &asset("style"), &anna, "").await, (404, "This tile server is not in use.".into()));
+        assert_eq!(change_local(&app, at, json!({ "active": true })).await.0, 200);
+        assert_eq!(ask(at, "GET", &asset("style"), &[], "").await.0, 401);
+
+        let given = |text: &str| {
+            let mut style: Value = serde_json::from_str(text).unwrap();
+            let source = &mut style["sources"]["openmaptiles"];
+            (source["minzoom"], source["maxzoom"]) = (json!(2), json!(14));
+            (source["bounds"], source["attribution"]) = (json!([9.5, 46.4, 17.2, 49.0]), json!("<b>\"OSM\"</b>"));
+            style
+        };
+        let (dark, light) = (given(include_str!("api/localstyle/dark.json")), given(include_str!("api/localstyle/light.json")));
+        let mut tags = vec![];
+        for (query, expected) in [("?theme=dark", &dark), ("?theme=light", &light), ("?theme=sepia", &dark), ("", &dark)] {
+            let (status, head, body) = ask_whole(at, "GET", &asset(&format!("style{query}")), &anna, "").await;
+            assert_eq!((status, header(&head, "content-type"), header(&head, "cache-control")), (200, Some("application/json"), Some("private, max-age=3600")), "{query}: {head}");
+            assert_eq!(&serde_json::from_slice::<Value>(&body).unwrap(), expected, "{query}");
+            tags.push(header(&head, "etag").expect("a tag").to_string());
+        }
+        assert!(tags[0] != tags[1] && tags[0] == tags[2] && tags[0] == tags[3], "{tags:?}");
+        let held = [anna[0], ("If-None-Match", tags[0].as_str())];
+        let (status, _, body) = ask_whole(at, "GET", &asset("style?theme=dark"), &held, "").await;
+        assert_eq!((status, body.len()), (304, 0));
+        assert_eq!(ask_whole(at, "GET", &asset("style?theme=light"), &held, "").await.0, 200);
+        // Nothing else of a style is there, and there is no provider to call for it.
+        for name in ["sprite.json", "sprite.png", "sprite@2x.json", "sprite@2x.png", "glyphs/Noto+Sans+Regular/0-255.pbf"] {
+            assert_eq!(ask(at, "GET", &asset(name), &anna, "").await, (404, "There is no such part of the style.".into()), "{name}");
+        }
+        // A new file has a new tag; what it does not say is left out.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(upload(at, &file(&[])).await.0, 200);
+        let (status, head, body) = ask_whole(at, "GET", &asset("style"), &held, "").await;
+        assert_eq!(status, 200, "{head}");
+        let source = serde_json::from_slice::<Value>(&body).unwrap()["sources"]["openmaptiles"].take();
+        assert_eq!(source, json!({ "type": "vector", "minzoom": 2, "maxzoom": 2 }));
+        // A raster file has no style.
+        assert_eq!(upload(at, &raster_file(&[])).await.0, 200);
+        assert_eq!(ask(at, "GET", &asset("style"), &anna, "").await, (404, "This tile server has no style.".into()));
+    }
+
+    #[test]
+    fn the_styles_of_a_local_vector_file_name_no_address_no_font_and_no_picture() {
+        fn no_address(value: &Value) {
+            match value {
+                Value::String(s) => assert!(!s.to_ascii_lowercase().starts_with("http"), "{s}"),
+                Value::Array(all) => all.iter().for_each(no_address),
+                Value::Object(all) => all.values().for_each(no_address),
+                _ => {}
+            }
+        }
+        for text in [include_str!("api/localstyle/dark.json"), include_str!("api/localstyle/light.json")] {
+            let style: Value = serde_json::from_str(text).unwrap();
+            assert_eq!((&style["version"], &style["sources"]), (&json!(8), &json!({ "openmaptiles": { "type": "vector" } })));
+            assert!(style.get("glyphs").is_none() && style.get("sprite").is_none());
+            no_address(&style);
+        }
     }
 
     #[tokio::test]

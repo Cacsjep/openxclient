@@ -319,13 +319,8 @@ fn changes(before: &TileServer, after: &TileServer, key: &KeyChange) -> Vec<Stri
 fn write(app: &App, t: &mut TileServer, key: KeyChange, new: bool, seen: DateTime<Utc>) -> Result<(), ApiError> {
     let _editing = app.store.editing();
     let all = app.store.tile_servers();
-    if t.local && t.active {
-        if !app.local_tiles.file_in() {
-            return Err(bad("Upload a map file first."));
-        }
-        if t.kind == "vector" {
-            return Err(bad("OpenXClient has no style for vector files yet.")); // phase 2 of docs\plans\local-tiles-plan.md takes this away
-        }
+    if t.local && t.active && !app.local_tiles.file_in() {
+        return Err(bad("Upload a map file first."));
     }
     if new && all.iter().filter(|x| !x.local).count() >= ENTRIES_AT_MOST {
         return Err(conflict(format!("There are {ENTRIES_AT_MOST} tile servers already, the most there may be.")));
