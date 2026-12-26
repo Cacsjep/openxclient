@@ -1060,10 +1060,11 @@ every write answers at once, no task record):
   video, audio or both, timestamps and texts burnt in, lower frame rate; a combined MKV / MP4 of several
   cameras side by side, coded anew), still images, privacy masks applied, comments. The MIP SDK makes
   these with its .NET exporters (`AVIExporter`, `MKVExporter`, `DBExporter`). **Built here**: MP4,
-  Matroska, still images (JPEG), up to 16 cameras, 24 hours. **Not built**: the XProtect format and its
-  signature (only Milestone's .NET libraries write it), AVI, anything burnt in or side by side (that
-  means coding anew), sound on its own.
-- **Formats** (`Format`): `mp4` (default), `mkv`, `jpeg` with `every` 1, 5, 10, 30 or 60 s. A camera
+  Matroska, still images (JPEG), the XProtect format (by `DBExporter` in the sub service), up to 16 cameras,
+  24 hours. **Not built**: AVI ([M] 2026 R2, MIP SDK 26.2.1: `AVIExporter` offers only Windows' uncompressed
+  codecs, 30 s are 750 MB; owner's decision), anything burnt in or side by side by us (that means coding
+  anew), sound on its own.
+- **Formats** (`Format`): `mp4` (default), `mkv`, `jpeg` with `every` 1, 5, 10, 30 or 60 s, `xprotect`. A camera
   that records JPEG has no video for a file: "This camera records JPEG pictures. Export it as still
   images." The format chosen last is kept in the browser (`oxc.export.format`).
 - **A job** opens its own playback connection per camera: `goto(from)`, then `next` until the span
@@ -1127,6 +1128,27 @@ every write answers at once, no task record):
   say what it takes. A camera whose timeline cannot be read is named as not exported. [U] not run against a real
   recording server: what `goto` answers before a camera's first recording, and whether marks and groups line up as
   taken here.
+- **XProtect format** (`xprotect.rs`; `POST /api/exports` with `format: "xprotect"` and `password` (1 to 64 characters),
+  `sign`, `noReExport`, `player`, all refused for another format; no time-lapse). *Flow*: the timelines of the recording
+  servers say which cameras have recordings in the span (the library leaves one without out in silence); a sub service of
+  its own (2.10) signs in with the user's access token and `export.start`s into `<id>.part\x`; it is asked every 500 ms how
+  far it is, what it takes on the disk is booked every 2 s, a new token of the user is handed over every 20 s when there is
+  one; ten minutes without getting further or larger ends it. Its files are moved beside those of the other formats, each
+  with its name in the ZIP, laid out as a Smart Client's own export: `Client Files/Exported Project.scp` (its `Project.scp`)
+  and `Client Files/Data/…`. Nothing is taken when anything fails: a part of a database is of no use. Sound: the
+  microphones as for video go along; a camera is said to have sound when its microphone was handed to the library ([U]
+  whether that microphone recorded anything). No bookmarks. A camera the user does not see is named as not exported.
+  `export.txt` and Activity say signed, password, re-export prevented, Player; no SHA-256 list in Activity. **A password is
+  kept nowhere**: an export that lost its password cannot be opened.
+- **The Smart Client Player** is never shipped. It is taken, when a download is put together, from an XProtect Smart Client
+  on the computer of the service (`smartClientFolder`, else `%ProgramFiles%\Milestone\XProtect Smart Client`; it counts with
+  `Client.exe` and `Player\SmartClient-Player.exe`): every file of that folder but its two top-level folders `MIPPlugins`
+  and `plugin` (no list of single plug-ins: owner's decision) as `Client Files/Client/…`, `SmartClient-Player.exe` at the
+  top and an `autorun.inf` of ours. Links and junctions are not followed; at most 20,000 files and 4 GiB. A download whose
+  Smart Client is gone or unreadable has no Player, and its `export.txt` says so. Its files are not counted in the room of
+  the exports. [D] That is how a Smart Client's own export with the Player is laid out. [U] **The Player opening an export
+  made this way was never seen** (the Player 2026 R2 needs .NET Framework 4.8.1, which the test computer cannot have), so
+  neither whether the Player asks for more files than these.
 - **Playing a finished video**: `GET /api/exports/{id}/video` is the first video file of the caller's own finished
   export (`video/mp4` or `video/x-matroska`, `inline`), read from the disk in pieces, whole or one range (`bytes=a-b`,
   `a-`, `-n`; 206 with `Content-Range`, 416 outside the file, `Accept-Ranges: bytes`; several ranges or one not
@@ -1162,10 +1184,12 @@ every write answers at once, no task record):
 - Otherwise an export is deleted 24 hours after it was written (taken off the list while the list is
   held, as a download counts itself in: a download that begins then finds it gone) or by its owner;
   files that cannot be deleted then (held open) go with the next tidy (2.4).
-- **A camera with a privacy mask is not exported** ("This camera has a privacy mask. OpenXClient does not export masked
+- **A camera with a privacy mask is not exported as MP4, Matroska or still images** ("This camera has a privacy mask. OpenXClient does not export masked
   cameras."): Config REST is asked first, and a camera whose mask it cannot say is refused too; the connection of an export
-  declares no `privacymask` (6.12), so the recording server never sends it an unmasked picture. [D] Milestone's own export
-  with lifted masks leaves the liftable areas out; not built.
+  declares no `privacymask` (6.12), so the recording server never sends it an unmasked picture. **In the XProtect format it
+  is** (owner's decision): [M] 2026 R2, MIP SDK 26.2.1: the library burns the mask, permanent and liftable, into the video,
+  which is coded anew as JPEG, about nine times slower and 1.5 times the size, with `LastWarning` 0; `export.txt` says of
+  which cameras. [D] Milestone's own export with lifted masks leaves the liftable areas out; not built.
 - **Limits**: 24 hours (a time-lapse 31 days) and 16 cameras per export, 2 GiB per file (then the next part), 10,000 still
   images, 2 writing at once and one per user, 10 kept per user, kept 24 hours at most; all exports
   together at most `exportsMaxTotalGb` (20); nothing starts, and a running job fails, while the disk
@@ -1876,6 +1900,13 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
   indication comes for who leaves too.
 - Our own program is always in the list: an answer without any entry is a fault, not "nobody".
 - [D] The WebSocket Messages API (`/api/ws/messages/v1`) carries topics of one's own only and has no such list.
-- [M] Of the 180 files of the library 21 are used (10 MB); `services\mip\files.txt`. [U] the library under the service's virtual account.
+- [M] Of the 180 files of the library 21 are used for who is connected (10 MB); `services\mip\files.txt`. [U] the library under the service's virtual account.
+- **The export library** (`MilestoneSystems.VideoOS.Platform.SDK` 26.2.1, `DBExporter`), all [M] against 2026 R2: it works
+  with a user's OAuth token; plain and with `SignExport`, AES-256 password, `PreventReExport`, `IncludeBookmarks`; 30 s of one
+  camera took about 2 s, six cameras at once 3.8 s. The process takes about 74 MB after its sign-in and about 360 MB while it
+  writes. A camera without recordings in the span is left out in silence when another has some; when none has:
+  `NoVideoInTimeSpanMIPException`. Without `avcodec-62.dll` or `IMV1.dll` it says "Recorder offline". With them 37 files and
+  129 MB are shipped, about 40 MB of an installer of about 57 MB. [M] through the product (a dev instance run by hand): three cameras asked, the one with recordings exported, signed and with a password; a masked camera with the Player: a ZIP of 988 files and 436 MB, sent in 18 s, unpacked without a fault. [U] the export under the service's virtual account, a long
+  span, and what the role's time limits for playback do to it.
 
 End of the guide.

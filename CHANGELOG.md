@@ -9,6 +9,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
+- **XProtect format**: Recordings can be exported in Milestone's own format, signed and with a password, with the Smart Client Player; see the docs for the limits.
 - **Maps without a tile server**: Upload a map file (MBTiles) under Tile Servers and OpenXClient draws geographic maps from it, with no way to the internet; see the docs for the limits.
 - **Rule log**: Read what your rules wrote into Milestone's rule log under System > Milestone, like the audit log and the system log.
 - **Levels as icons**: The logs show the level of a line as a coloured icon instead of a word.

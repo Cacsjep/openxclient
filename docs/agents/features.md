@@ -211,8 +211,9 @@ hardware to another recording server and of hot standby.
 - Exports: one per user at a time; video with the sound of the cameras' microphones, or still images, of at most 16 cameras and 24
   hours, files of at most 2 GiB; kept until ten minutes after its first whole download, 24 hours at most; a
   download given up at its very end (or of a small file) counts as taken; an export whose camera
-  permission was withdrawn stays listed but is not downloaded; no XProtect format, signature, password,
-  AVI, burnt-in timestamps or cameras side by side (6.13).
+  permission was withdrawn stays listed but is not downloaded; signature, password and a masked camera only in
+  the XProtect format, which needs .NET Framework 4.7.2 and, for the Player, an XProtect Smart Client on the
+  computer of OpenXClient; no AVI, burnt-in timestamps or cameras side by side (6.13).
 - Permissions of a role on single items (6.5): built, read and saved against a real system (2026-12-19), but for access control and Matrix, where only reading or nothing was there. None for recording
   servers, alarms, rules and LPR lists, as Milestone has no such task: those only as a whole area. The number of a PTZ priority cannot be set.
 - With more than eight cameras the rows of the Archive timeline have no names beside them (4.5).

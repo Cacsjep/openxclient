@@ -1,6 +1,6 @@
 //! What Milestone offers only through its .NET library (MIP SDK), through the sub service `openxclient-mip.exe`
-//! (`services\mip`, 2.10). For now one thing: who is connected to the Event Server (`GET /api/status/online`,
-//! administrators only, 6.20).
+//! (`services\mip`, 2.10). Here: who is connected to the Event Server (`GET /api/status/online`, administrators
+//! only, 6.20). An export in the XProtect format runs the same program for itself (xprotect.rs).
 //!
 //! The sub service is started when somebody looks and ended when nobody did for ten minutes, when the connection changes and
 //! at the stop. It gets the access token of the service account, never the login, and a new one before the old one ends. While
@@ -8,6 +8,7 @@
 //!
 //! What is kept: the last list, for everybody, while it is looked at. Names never go into the log.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -247,13 +248,19 @@ struct Held {
     token: String,
 }
 
-/// Started, signed in and registered for the messages it needs.
-async fn start(app: &AppState, key: &str) -> Result<Held, String> {
-    let program = program("mip", "openxclient-mip.exe").ok_or("The part of OpenXClient that asks for it is missing: run the installer again to repair the installation.")?;
+/// The program of the sub service, when it is there and this computer can run it. `what`: what it is needed for.
+pub(crate) fn helper(what: &str) -> Result<PathBuf, String> {
+    let program = program("mip", "openxclient-mip.exe").ok_or_else(|| format!("The part of OpenXClient that is needed to {what} is missing: run the installer again to repair the installation."))?;
     // Without it Windows would show a message nobody sees, and the program would hang.
     if crate::win::dotnet_framework().is_none_or(|release| release < FRAMEWORK) {
-        return Err("The computer of OpenXClient needs .NET Framework 4.7.2 or newer to tell who is connected. Everything else works without it.".into());
+        return Err(format!("The computer of OpenXClient needs .NET Framework 4.7.2 or newer to {what}. Everything else works without it."));
     }
+    Ok(program)
+}
+
+/// Started, signed in and registered for the messages it needs.
+async fn start(app: &AppState, key: &str) -> Result<Held, String> {
+    let program = helper("tell who is connected")?;
     let settings = app.conn.settings().ok_or("OpenXClient is not connected to Milestone.")?;
     let token = app.conn.need().map_err(|e| e.message)?.token(false).await.map_err(|e| e.message)?;
     let mut sub = Sub::start(&program, PART, env!("CARGO_PKG_VERSION")).await.map_err(|e| format!("The part of OpenXClient that asks for it does not run. {e}"))?;

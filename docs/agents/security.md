@@ -90,6 +90,7 @@
 | States of inputs and outputs (`status/io`, a dashboard widget) | service account and its recorder token, kept 10 s for everybody; then filtered to the inputs and outputs the user's own login may read (`Me::sees`) |
 | Recorder token for live view | SOAP login of the service, as one connection serves every viewer of a camera; the user's right is checked first and again every 20 s |
 | Archive, playback in a live cell, timeline and sequences, export | the user's own recorder token (`Me::vms_token`, `recorders::OwnToken`), so the recording server refuses what the user may not play; our own check stays |
+| Export in the XProtect format (`xprotect.rs`) | the user's own access token of the identity server, handed to the sub service (2.10): Milestone's library reads what that user may; never the service account. The *Export* permission of every camera is checked as for any export |
 | Sound of a microphone, live and recorded (`sound.rs`) | the user's own recorder token; View live or Playback of the camera, and Read with Listen or Playback of the microphone itself (`may_hear`), are asked first and again every 20 s; when Milestone does not answer about the microphone, the recording server decides by the token. Which microphone is related to a camera: service account; its name: the user's own login. In an export: the user's *Export* permission on the microphone (`may_export_sound`), at the start and again at every download |
 | Recorded metadata of a metadata device (`metadata.rs`) | the user's own recorder token; Read and Playback of the device (and Read sequences for the line of the times) are asked first; when Milestone does not answer about them, the recording server decides by the token |
 | Metadata search, the picture of a find, boxes over the pictures (`metasearch.rs`) | the user's own recorder token; Playback of the camera, and Read and Playback of its metadata device, are asked first; the session and Playback of the camera again while it runs. Which metadata device is related to a camera: service account; whether it is enabled, and where it recorded: the user's own login and token. A camera with a privacy mask gives no picture of a find. Boxes are given whole, as who may play the metadata may read it all; the page draws none over a mask, and no name of what is whole behind one. Finds carry what a camera said of people and vehicles (age, gender, licence plates): nothing of it is kept, logged or written to Activity |
@@ -170,6 +171,11 @@ as text. The service downloads and runs nothing.
   Milestone's answer is cleaned of it (none of these kinds has such a key on 2026 R2). A refusal by
   field (`{"field":["sentence"]}`) never names a field named like a secret (`milestone::validation`),
   and a SOAP fault says only its own sentence, cut before any markup and scrubbed (`remove_rule`).
+- **An export in the XProtect format** (6.13) runs as who exports: their access token of the identity server, and the
+  password of the export, go to the sub service over its stdin (2.10), are in memory only as long as it is written and are
+  in no log line, Activity entry, `export.txt` or note beside the files. **The Smart Client folder** (`settings/exports`,
+  administrators only): its files are read by the service and sent to whoever exports with the Player, so it is taken
+  only on a drive of the computer (no share) and with a Smart Client in it, and links and junctions in it are not followed.
 - **The key of a tile server** (5.9) is sealed like the service account's password (DPAPI for the account the service runs as) in a row of `settings` of its own, never in the entry, which is what every route and every answer is made of and says only `keySet`. No route returns it, the log and Activity never have it (an Activity entry says `key: (changed)` or `key: (removed)`, and of an address only its host), an address with a key written into a query is refused (the key has a field, `{key}` stands in the address), a style that repeats it is passed on without it, and the call that carries it never writes the address into a log line or an error.
 - **An uploaded map file** (`api\localtiles.rs`) is an SQLite file from outside: it is never opened for writing (read-only and as a file that never changes), its schema is not trusted, nothing is attached or loaded, a row and a statement have an upper end and a reading a time limit; texts of it (name, attribution) are cut and shown as text. It holds no secret and is not sealed.
 - Factory logins tried by a scan are kept in memory for about 30 minutes, then dropped.
@@ -193,7 +199,7 @@ organisation field until it is renewed. Outbound calls verify Milestone's certif
 the connection says "Accept untrusted certificates" (off by default, set by administrators; it holds for the
 management server, its events socket, the recording servers and the sign-in at a mobile server, which is asked at the
 address Milestone names, http or https, `communication_url`: over http there is no certificate to check and no TLS, the
-login is still encrypted with the key of the mobile server's own key exchange (6.10), which nobody vouches for; and for Milestone's .NET library in the sub service, 2.10, which gets the access token of the service account, never its login). The mobile-server reachability probe accepts any
+login is still encrypted with the key of the mobile server's own key exchange (6.10), which nobody vouches for; and for Milestone's .NET library in the sub service, 2.10, which gets an access token, never a login: the service account's, or for an export the user's). The mobile-server reachability probe accepts any
 certificate (it sends nothing and follows no redirect).
 
 ### 5.7 A reason before playback and export

@@ -1,6 +1,6 @@
 // Exports in the Viewing mode: a span of the recordings of one or more cameras written by the
-// service (src/export.rs) as MP4 or Matroska files with the cameras' own video, or as still
-// images, and the list of the user's exports with how far each is. An export runs in the
+// service (src/export.rs) as MP4 or Matroska files with the cameras' own video, as still
+// images, or in the XProtect format (written by Milestone's library, where the service has it), and the list of the user's exports with how far each is. An export runs in the
 // service: the list can be closed and the page left while it is written. A finished export waits
 // for its download (one ZIP with export.txt): the service deletes it ten minutes after all of it went out.
 import { h, fill, svg, keep, kept, toast, bytes, dated } from './util.js';
@@ -9,7 +9,7 @@ import { formDialog, confirmDialog, momentField, cameraTicks } from './ui.js';
 import { clockText, dayText } from './archive.js';
 import { whenAsked, reasonOf } from './reasons.js';
 
-const FORMATS = [['mp4', 'MP4'], ['mkv', 'Matroska'], ['jpeg', 'Still images']];
+const FORMATS = [['mp4', 'MP4'], ['mkv', 'Matroska'], ['jpeg', 'Still images'], ['xprotect', 'XProtect format']];
 const formatText = (f) => (FORMATS.find(([v]) => v === f) || [null, ''])[1];
 const everyText = (s) => (s % 60 ? (s === 1 ? 'Every second' : `Every ${s} seconds`) : s === 60 ? 'Every minute' : `Every ${s / 60} minutes`);
 const spanText = (from, to) => `${dayText(from)} ${clockText(from)} to ${dayText(from) === dayText(to) ? '' : `${dayText(to)} `}${clockText(to)}`;
@@ -192,7 +192,9 @@ export function exportsCenter() {
       },
     };
     const last = kept('oxc.export.format');
-    const format = h('ak-seg', { value: FORMATS.some(([v]) => v === last) ? last : 'mp4', label: 'Format' }, FORMATS.map(([v, text]) => h('option', { value: v }, text)));
+    // The XProtect format is offered where the service can write it (its sub service and .NET Framework are there).
+    const formats = FORMATS.filter(([v]) => v !== 'xprotect' || limits.xprotect?.ready);
+    const format = h('ak-seg', { value: formats.some(([v]) => v === last) ? last : 'mp4', label: 'Format' }, formats.map(([v, text]) => h('option', { value: v }, text)));
     const every = h('ak-select', { value: '10', label: 'Interval' }, (limits.every || [10]).map((s) => h('option', { value: String(s) }, everyText(s))));
     const everyBox = h('div', { class: 'vw-exp-every' }, every);
     const formatPart = {
@@ -206,6 +208,16 @@ export function exportsCenter() {
     const soundPart = {
       el: sound && h('div', { class: 'vw-exp-sound' }, h('span', { class: 'cap' }, 'Sound'), sound),
       order: () => (sound && format.value !== 'jpeg' ? { sound: sound.checked } : {}),
+    };
+    // What the XProtect format alone has: a password, a signature, no export out of the Player, and the Player itself
+    // where the service found a Smart Client to take it from.
+    const password = h('ak-field', { type: 'password', placeholder: 'Password (optional)', 'aria-label': 'Password', autocomplete: 'new-password', maxlength: 64 });
+    const sign = h('ak-check', { class: 'small', checked: kept('oxc.export.sign') === 'yes' || null }, 'Signature');
+    const noReExport = h('ak-check', { class: 'small', checked: kept('oxc.export.noReExport') === 'yes' || null }, 'Prevent re-export');
+    const player = limits.xprotect?.player ? h('ak-check', { class: 'small', checked: kept('oxc.export.player') === 'yes' || null }, 'Include the Smart Client Player') : null;
+    const protectPart = {
+      el: h('div', { class: 'vw-exp-protect' }, h('span', { class: 'cap' }, 'Protection'), password, sign, noReExport, player),
+      order: () => (format.value === 'xprotect' ? { ...(password.value ? { password: password.value } : {}), sign: sign.checked, noReExport: noReExport.checked, player: !!player?.checked } : {}),
     };
     const begin = momentField({ label: 'From', value: Math.floor(from / 1000) * 1000 });
     const end = momentField({ label: 'To', value: Math.ceil(to / 1000) * 1000 });
@@ -224,9 +236,9 @@ export function exportsCenter() {
     if (dead) return false; // the Viewing mode was left, or the user signed out, while the service was asked
     const reasonPart = { el: why, order: () => (why ? { reason: reasonOf(why) } : {}) };
     // What and when first, then which cameras, then how (owner's choice, 2026-12-18).
-    const parts = [spanPart, camerasPart, formatPart, soundPart, reasonPart];
+    const parts = [spanPart, camerasPart, formatPart, protectPart, soundPart, reasonPart];
     // The interval belongs to still images only. No sentence about what comes of it: the choices say it (owner's decision).
-    const showEvery = () => { everyBox.hidden = format.value !== 'jpeg'; if (sound) soundPart.el.hidden = format.value === 'jpeg'; };
+    const showEvery = () => { everyBox.hidden = format.value !== 'jpeg'; if (sound) soundPart.el.hidden = format.value === 'jpeg'; protectPart.el.hidden = format.value !== 'xprotect'; };
     format.addEventListener('change', (e) => { if (e.target === format) showEvery(); });
     showEvery();
     const body = parts.map((p) => p.el).filter(Boolean);
@@ -235,6 +247,8 @@ export function exportsCenter() {
       await post('exports', order);
       keep('oxc.export.format', order.format);
       if ('sound' in order) keep('oxc.export.sound', order.sound ? 'yes' : 'no');
+      // What was ticked is kept, never the password.
+      if (order.format === 'xprotect') for (const key of ['sign', 'noReExport', 'player']) keep(`oxc.export.${key}`, order[key] ? 'yes' : 'no');
       await read();
     } } });
     if (outcome !== 'saved') return false;
