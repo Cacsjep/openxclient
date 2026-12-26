@@ -50,6 +50,7 @@ const TILE_WITHIN: Duration = Duration::from_secs(5);
 /// A row of the file: the largest tile with its numbers.
 const ROW_AT_MOST: i32 = BYTES_AT_MOST as i32 + 64 * 1024;
 const NO_FILE: &str = "There is no map file.";
+const NO_TILE: &str = "The map file has no tile here.";
 const UNREADABLE: &str = "The map file cannot be read. Upload it again.";
 const NOT_SQLITE: &str = "This is not an MBTiles file: it cannot be read as an SQLite database.";
 const BAD_TILE: &str = "A tile of this file cannot be read, or is larger than 2 MiB.";
@@ -192,7 +193,9 @@ impl LocalTiles {
         self.opened().ok()?.open.as_ref().map(|o| o.info.clone())
     }
 
-    /// The tile `z/x/y` of the file, or 204 where it has none, or 304 when the browser holds it (`held`).
+    /// The tile `z/x/y` of the file, or 304 when the browser holds it (`held`). Where the file has none it is 410, not 204 or
+    /// 404: MapLibre takes those two for a tile with nothing in it, and after any other refusal draws the nearest coarser tile
+    /// it gets, enlarged (measured with 5.24.1; `geomap.js`).
     pub(super) fn tile(&self, z: u32, x: u32, y: u32, held: Option<&str>) -> Result<Fetched, ApiError> {
         let mut file = self.opened()?;
         let open = file.open.as_mut().ok_or_else(|| fail(StatusCode::NOT_FOUND, NO_FILE))?;
@@ -214,14 +217,15 @@ impl LocalTiles {
             open.db.query_row("SELECT tile_data FROM tiles WHERE zoom_level = ?1 AND tile_column = ?2 AND tile_row = ?3 LIMIT 1", params![z, x, row], |r| r.get::<_, Vec<u8>>(0)).optional()
         });
         match found {
-            Ok(None) => Ok(answer(StatusCode::NO_CONTENT, content_type, vec![])),
+            Ok(None) => Err(fail(StatusCode::GONE, NO_TILE)),
             Ok(Some(tile)) if tile.len() <= BYTES_AT_MOST => Ok(answer(StatusCode::OK, content_type, tile)),
             _ => Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "This tile cannot be read from the map file.")),
         }
     }
 
     /// The style of a vector file, the dark or the light one, or 304. Its source gets what the file says of itself:
-    /// the zooms (beyond the deepest, the map enlarges its tiles), the bounds and the attribution.
+    /// the zooms (beyond the deepest, the map enlarges its tiles) and the attribution. Not the bounds: a tile is asked
+    /// for outside of them too, so that the coarser one above it is found.
     pub(super) fn style(&self, light: bool, held: Option<&str>) -> Result<Fetched, ApiError> {
         let info = self.info().ok_or_else(|| fail(StatusCode::NOT_FOUND, NO_FILE))?;
         // The version too: an update of the service may bring another style while the file stays.
@@ -234,9 +238,6 @@ impl LocalTiles {
         let source = style.pointer_mut("/sources/openmaptiles").and_then(Value::as_object_mut).ok_or_else(broken)?;
         source.insert("minzoom".into(), json!(info.min_zoom));
         source.insert("maxzoom".into(), json!(info.max_zoom));
-        if let Some(bounds) = info.bounds {
-            source.insert("bounds".into(), json!(bounds));
-        }
         if !info.attribution.is_empty() {
             source.insert("attribution".into(), json!(info.attribution));
         }

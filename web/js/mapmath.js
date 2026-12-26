@@ -89,14 +89,79 @@ export function boundsOf(places) {
 
 /**
  * The style of a raster entry: its tiles, as the service passes them on (`tiles` is an absolute address with {z}, {x}, {y}). `file` is
- * { minZoom, maxZoom, bounds } of what has tiles only there (the local file): deeper the map enlarges its deepest ones, and nothing is
- * asked for outside of it.
+ * { minZoom, maxZoom } of what has tiles only there (the local file): deeper the map enlarges its deepest ones.
  */
 export function rasterStyle(tiles, file = {}) {
   const base = { type: 'raster', tiles: [tiles], tileSize: 256, maxzoom: number(file.maxZoom) ?? RASTER_TILES_TO };
   if (number(file.minZoom) !== undefined) base.minzoom = file.minZoom;
-  if (isBounds(file.bounds)) base.bounds = [...file.bounds];
   return { version: 8, sources: { base }, layers: [{ id: 'base', type: 'raster', source: 'base' }] };
+}
+
+/** The picture of the hatch that says "no map here" (`hatch`), by the name the styles of the local file use. */
+export const NO_MAP = 'oxc-nomap';
+
+/** The hatch as a picture for MapLibre: thin grey lines that rise to the right, to be seen on a dark and on a light ground. */
+export function hatch() {
+  const size = 16;
+  const data = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const off = (x + y) % 8; // a line every 8 pixels, soft at its two sides
+      const alpha = off === 0 ? 56 : off === 1 || off === 7 ? 20 : 0;
+      data.set([128, 128, 128, alpha], (y * size + x) * 4);
+    }
+  }
+  return { width: size, height: size, data };
+}
+
+/**
+ * How many levels above a tile that is not there MapLibre looks for one that is (its `maxUnderzooming`): the local file answers 404
+ * for a tile it does not have, and the map then draws the nearest coarser tile it has, enlarged.
+ */
+const LEVELS_ABOVE = 10;
+
+/** The tiles of one level that touch `bounds` ([west, south, east, north]), as their own [west, south, east, north]. */
+function tilesAround(bounds, level) {
+  const n = 2 ** level;
+  const column = (lon) => Math.max(0, Math.min(n - 1, Math.floor(((lon + 180) / 360) * n)));
+  const row = (lat) => {
+    const r = (Math.max(-LATITUDE_AT_MOST, Math.min(LATITUDE_AT_MOST, lat)) * Math.PI) / 180;
+    return Math.max(0, Math.min(n - 1, Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n)));
+  };
+  const lon = (x) => (x / n) * 360 - 180;
+  const lat = (y) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
+  return [lon(column(bounds[0])), lat(row(bounds[1]) + 1), lon(column(bounds[2]) + 1), lat(row(bounds[3]))];
+}
+
+/**
+ * The style of the local file (`file`: { minZoom, maxZoom, bounds } as `viewing/mapbase` says them) with a hatch where it has nothing
+ * to draw. A raster file: the hatch lies under its pictures. A vector file has no ground of its own, so the hatch lies over the ground
+ * colour of the style, and the ground is drawn again as a box where the file has tiles: around its bounds at its lowest level, and
+ * further in, where that level is more than `LEVELS_ABOVE` above the tiles asked for, at the lowest level MapLibre still reaches.
+ * Without bounds a vector file gets no hatch: where it has tiles is not known. Answers a new object.
+ */
+export function withNoMap(style, file = {}) {
+  const hatched = { id: 'nomap', type: 'background', paint: { 'background-pattern': NO_MAP } };
+  const ground = style.layers.findIndex((l) => l.type === 'background');
+  const vector = Object.values(style.sources).some((s) => s.type === 'vector');
+  if (!vector) return { ...style, layers: [hatched, ...style.layers] };
+  const [low, deep] = [number(file.minZoom), number(file.maxZoom)];
+  if (ground < 0 || !isBounds(file.bounds) || low === undefined || deep === undefined) return style;
+  const colour = style.layers[ground].paint?.['background-color'] ?? '#000';
+  const last = Math.max(low, deep - LEVELS_ABOVE);
+  const boxes = [];
+  const fills = [];
+  for (let level = low; level <= last; level += 1) {
+    const [w, s, e, n] = tilesAround(file.bounds, level);
+    boxes.push({ type: 'Feature', properties: { level }, geometry: { type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] } });
+    // A vector tile of 512 pixels is asked for at the whole number of the map's zoom: this level is the lowest reached while that is `level + LEVELS_ABOVE`.
+    const fill = { id: `nomap-not-${level}`, type: 'fill', source: 'nomap', filter: ['==', ['get', 'level'], level], paint: { 'fill-color': colour, 'fill-antialias': false } };
+    if (level > low) fill.minzoom = level + LEVELS_ABOVE;
+    else if (low > 0) fill.minzoom = low;
+    if (level < last) fill.maxzoom = level + LEVELS_ABOVE + 1;
+    fills.push(fill);
+  }
+  return { ...style, sources: { ...style.sources, nomap: { type: 'geojson', data: { type: 'FeatureCollection', features: boxes } } }, layers: [...style.layers.slice(0, ground + 1), hatched, ...fills, ...style.layers.slice(ground + 1)] };
 }
 
 /** A style with nothing in it but a flat colour: where no entry is set, so that cameras and links can still be placed. */
@@ -130,8 +195,6 @@ export function restyle(style, where) {
     if (s.type === 'vector') {
       out.sources[id] = { type: 'vector', tiles: [where.tiles], maxzoom: VECTOR_ZOOM };
       for (const key of ['minzoom', 'maxzoom']) if (number(s[key]) !== undefined) out.sources[id][key] = s[key];
-      // Where the source has tiles at all (a local file of one region): nothing is asked for outside of it.
-      if (isBounds(s.bounds)) out.sources[id].bounds = [...s.bounds];
     } else if (s.type === 'geojson' && s.data && typeof s.data === 'object') {
       out.sources[id] = { type: 'geojson', data: JSON.parse(JSON.stringify(s.data)) };
     } else continue;

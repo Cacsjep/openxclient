@@ -916,7 +916,8 @@ fn polled(method: &Method, path: &str) -> bool {
     *method == Method::GET && (matches!(path, "/api/status" | "/api/session" | "/api/log" | "/api/log/settings" | "/api/reports" | "/api/exports" | "/api/licenses/devices" | "/api/servers" | "/api/alarms/changes" | "/api/roleeditor/overall" | "/api/tasks") || path.starts_with("/api/status/"))
 }
 
-/// A tile or a part of a style: a map asks for tens of them at every move, and a place without a tile is a 404.
+/// A tile or a part of a style: a map asks for tens of them at every move, and a place without a tile is a 404, in the
+/// local file a 410 (`localtiles.rs`).
 fn of_a_map(method: &Method, path: &str) -> bool {
     *method == Method::GET && (path.starts_with("/api/viewing/maptiles/") || path.starts_with("/api/viewing/mapassets/"))
 }
@@ -965,7 +966,7 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     }
     let level = if status >= 500 {
         crate::log::Level::Error
-    } else if (status == 429 && path == "/api/clientlog") || ((status < 400 || status == 404) && of_a_map(&method, &path)) {
+    } else if (status == 429 && path == "/api/clientlog") || ((status < 400 || matches!(status, 404 | 410)) && of_a_map(&method, &path)) {
         crate::log::Level::Debug
     } else if status >= 400 || ms >= 5000 {
         crate::log::Level::Warn
@@ -2740,7 +2741,6 @@ async fn resolve_windows(Json(names): Json<Vec<String>>) -> R {
     Ok(Json(json!({ "found": found, "errors": errors })))
 }
 
-// ---------- groups
 /// The most accounts one answer lists: what the picker of the page shows at once.
 const ACCOUNTS_AT_MOST: usize = 300;
 /// How long Windows has to list accounts: a domain controller that does not answer must not hold a request.
@@ -2808,6 +2808,7 @@ async fn windows_accounts(Extension(me): Extension<Me>, Query(asked): Query<Acco
     Ok(Json(json!({ "places": places, "accounts": accounts, "more": more })))
 }
 
+// ---------- groups
 
 /// The SIDs (capitals) of the members of administrator roles. They cannot be put into user groups
 /// or onto work schedules. Empty while Milestone is away: the worker never deactivates them anyway.
@@ -3676,8 +3677,8 @@ pub fn routes() -> Router<App> {
         .route("/api/roles/{id}/members", post(roles::add_role_members))
         .route("/api/roles/{id}/members/{sid}", delete(roles::remove_role_member))
         .route("/api/windows/resolve", post(resolve_windows))
-        .route("/api/groups", post(save_group))
         .route("/api/windows/accounts", get(windows_accounts))
+        .route("/api/groups", post(save_group))
         .route("/api/groups/{id}", delete(delete_group))
         .route("/api/groups/{id}/members", post(add_group_members))
         .route("/api/groups/{id}/members/remove", post(remove_group_members))
@@ -6822,7 +6823,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[tokio::test]
     async fn a_windows_account_no_role_had_is_named_in_activity_as_milestone_names_it() {
         let added = Arc::new(Mutex::new(false));
         let a = added.clone();
@@ -6891,6 +6891,7 @@ mod tests {
         assert_eq!(status, 400);
     }
 
+    #[tokio::test]
     async fn a_hardware_is_removed_only_with_the_name_it_has_now() {
         const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
         let deleted = Arc::new(Mutex::new(0));
@@ -12528,7 +12529,11 @@ mod tests {
         assert_eq!((status, body.as_slice()), (200, PNG_SOUTH), "{head}");
         assert_eq!((header(&head, "content-type"), header(&head, "cache-control"), header(&head, "content-encoding")), (Some("image/png"), Some("private, no-cache"), None), "{head}");
         let tag = header(&head, "etag").expect("a tag").to_string();
-        assert_eq!(ask_whole(at, "GET", &tile(1, 0, 0), &anna, "").await.0, 204, "no tile there");
+        // No tile there: said so that the map draws the coarser one above it, never as an empty tile.
+        assert_eq!(ask(at, "GET", &tile(1, 0, 0), &anna, "").await, (410, "The map file has no tile here.".into()));
+        // A map asks for many such: none of them is a warning in the log.
+        assert_eq!(ask(at, "GET", &tile(1, 0, 0), &[anna[0], ("X-Request-Id", "rid0notile01")], "").await.0, 410);
+        assert!(lines_of("rid0notile01").iter().all(|l| l.0 != "WARN"), "{:?}", lines_of("rid0notile01"));
         let held = [anna[0], ("If-None-Match", tag.as_str())];
         let (status, head, body) = ask_whole(at, "GET", &tile(1, 0, 1), &held, "").await;
         assert_eq!((status, body.len(), header(&head, "cache-control")), (304, 0, Some("private, no-cache")), "{head}");
@@ -12558,7 +12563,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_style_of_a_local_vector_file_follows_the_theme_and_says_the_zooms_bounds_and_attribution_of_the_file() {
+    async fn the_style_of_a_local_vector_file_follows_the_theme_and_says_the_zooms_and_attribution_of_the_file() {
         let (app, at) = served_local("local-style", "local-style").await;
         sign_in(&app, "anna", "anna-style", false, "http://127.0.0.1:9");
         let anna = [("Cookie", "oxc_session=anna")];
@@ -12576,7 +12581,7 @@ mod tests {
             let mut style: Value = serde_json::from_str(text).unwrap();
             let source = &mut style["sources"]["openmaptiles"];
             (source["minzoom"], source["maxzoom"]) = (json!(2), json!(14));
-            (source["bounds"], source["attribution"]) = (json!([9.5, 46.4, 17.2, 49.0]), json!("<b>\"OSM\"</b>"));
+            source["attribution"] = json!("<b>\"OSM\"</b>");
             style
         };
         let (dark, light) = (given(include_str!("api/localstyle/dark.json")), given(include_str!("api/localstyle/light.json")));

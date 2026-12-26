@@ -7,7 +7,7 @@ import { get } from './api.js';
 import { S } from './state.js';
 import { theme } from './client.js';
 import { go } from './nav.js';
-import { emptyStyle, rasterStyle, restyle, glyphAddress, metresPerPixel, niceLength, wheelSlides, ZOOM_AT_MOST, LATITUDE_AT_MOST, wrapLongitude } from './mapmath.js';
+import { emptyStyle, rasterStyle, restyle, withNoMap, hatch, NO_MAP, glyphAddress, metresPerPixel, niceLength, wheelSlides, ZOOM_AT_MOST, LATITUDE_AT_MOST, wrapLongitude } from './mapmath.js';
 
 const FLAT = { dark: '#1d1d22', light: '#e4e4ea' };
 let loading = null;
@@ -48,9 +48,10 @@ async function styleOf(entry) {
   const own = entry.local === true;
   // The browser may keep a tile of the local file for an hour: the tag in the address keeps those of an earlier file out.
   const tiles = `${root()}maptiles/${id}/{z}/{x}/{y}${own ? `?v=${encodeURIComponent(entry.tag)}` : ''}`;
-  if (entry.kind !== 'vector') return rasterStyle(tiles, own ? entry : undefined);
+  if (entry.kind !== 'vector') return own ? withNoMap(rasterStyle(tiles, entry), entry) : rasterStyle(tiles);
   const given = await get(`viewing/mapassets/${id}/style${own ? `?theme=${theme()}` : ''}`);
-  return restyle(given, { tiles, glyphs: `${root()}mapassets/${id}/glyphs/{fontstack}/{range}.pbf`, sprite: `${root()}mapassets/${id}/sprite` });
+  const style = restyle(given, { tiles, glyphs: `${root()}mapassets/${id}/glyphs/{fontstack}/{range}.pbf`, sprite: `${root()}mapassets/${id}/sprite` });
+  return own ? withNoMap(style, entry) : style;
 }
 
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -71,6 +72,7 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
   let usedKey = null; // what the style of the map was made from (keyOf)
   let base = null;
   let frame = 0;
+  let climbing = 0; // the frame in which the map looks for coarser tiles of the local file
   let asked = 0;
   let panned = 0;
   let failed = 0; // requests of the tile server that failed since a tile last came (a missing tile, 404, is no failure)
@@ -163,11 +165,15 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
     map.touchZoomRotate.disableRotation();
     map.keyboard.disableRotation();
     map.on('move', tell);
-    map.on('style.load', () => { project(); tell(); }); // another style starts flat again
+    // Another style starts flat again, and without pictures: the hatch of the local file's styles (a background asks for none by itself).
+    map.on('style.load', () => { project(); if (!map.hasImage(NO_MAP)) map.addImage(NO_MAP, hatch()); tell(); });
     map.on('dragend', () => { panned = performance.now(); });
     map.on('resize', tell);
     // A tile that is not there is a hole in the map, not a reason to stop; several requests that fail are said once.
     map.on('error', (e) => {
+      // The local file has no such tile: the coarser one above it is asked for when the sources are looked at again, which a tile
+      // that failed does not cause (MapLibre 5.24.1). Setting what is set does, once a frame, level by level until a tile is there.
+      if (e?.error?.status === 410 && entryNow()?.local === true && !climbing) climbing = requestAnimationFrame(() => { climbing = 0; if (!dead) map.setRenderWorldCopies(false); });
       if ([404, 410].includes(e?.error?.status) || !entryNow() || failing || ++failed < 3) return;
       failing = true;
       say(h('b', {}, 'The tile server did not answer. Check it under Tile Servers.'));
@@ -276,6 +282,7 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
       themed.disconnect();
       drawn.delete(restyleFor);
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(climbing);
       clearTimeout(doublesTimer);
       try { map?.remove(); } catch { /* the map was gone with its page */ }
       map = null;

@@ -73,6 +73,9 @@ geographic maps work without any way to the internet.
   can look slightly different from one computer to another.
 - **Deeper than the file.** A file has tiles down to a zoom level its provider chose. Zoomed in further, the map
   shows the deepest tiles larger: a file that ends at zoom 12 shows roads and names but no single buildings.
+- **Outside the region of the file.** A file of one region holds the whole world only coarsely. Outside its region the
+  map shows the coarsest tiles larger, so it gets less detailed the further you zoom in, and a hatch where the file has
+  nothing to show.
 - **No search.** A map file holds no index of places, so the search box of a map finds nothing in it. With another
   entry that has a search address the search works as before.
 - The file is kept as `tiles\local.mbtiles` in the data folder of the service. The text its provider wrote into it as
