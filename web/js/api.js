@@ -46,12 +46,23 @@ export function socketUrl(path) {
   return url;
 }
 
+/** The headers every request carries. */
+const carrying = (id, data) => {
+  const headers = { Accept: 'application/json', 'X-Request-Id': id };
+  if (data !== undefined) headers['Content-Type'] = data instanceof Blob ? 'application/octet-stream' : 'application/json';
+  return headers;
+};
+
+/** What every answer carries: which page the service has now. */
+const taken = (carried) => { if (carried) { if (!build) build = carried; else if (carried !== build) outdated = true; } };
+
+const noAnswer = (id) => Object.assign(new Error('The service does not answer. Is it running?'), { ref: id });
+
 /** Sends a request with what every one carries, and takes what every answer carries. */
 async function send(method, path, data, cache, signal) {
   const id = newId();
-  const headers = { Accept: 'application/json', 'X-Request-Id': id };
+  const headers = carrying(id, data);
   const bytes = data instanceof Blob; // a file goes as its bytes, never as a form
-  if (data !== undefined) headers['Content-Type'] = bytes ? 'application/octet-stream' : 'application/json';
   // A path stays below api/ of this service: nothing that steps out of it ("..", a leading slash, a backslash)
   // is sent, whatever a caller put into it.
   if (/^[/\\]|\\|(^|\/)\.\.?(\/|$)/.test(String(path).split(/[?#]/)[0].replace(/%2e/gi, '.'))) throw new Error('This address is not one of the service.');
@@ -60,12 +71,9 @@ async function send(method, path, data, cache, signal) {
     res = await fetch(`api/${path}`, { method, cache, credentials: 'same-origin', headers, body: data === undefined ? undefined : bytes ? data : JSON.stringify(data), signal });
   } catch (e) {
     if (signal?.aborted) throw e;
-    const err = new Error('The service does not answer. Is it running?');
-    err.ref = id;
-    throw err;
+    throw noAnswer(id);
   }
-  const carried = res.headers.get('X-Page-Build');
-  if (carried) { if (!build) build = carried; else if (carried !== build) outdated = true; }
+  taken(res.headers.get('X-Page-Build'));
   return { res, id };
 }
 
@@ -139,6 +147,32 @@ export const del = (path, data) => ask('DELETE', path, data);
 /** Sends a file (a Blob) as the bytes of the body. */
 export const putFile = (path, file) => ask('PUT', path, file);
 export const postFile = (path, file) => ask('POST', path, file);
+
+/**
+ * `putFile` for a large file, which says how far it is: `fetch` reports nothing of what it sends. `onProgress(bytes sent)`,
+ * `onSent()` once all of it is out; `signal` ends it. `path` is a fixed one of the caller, never built from data.
+ */
+export function putFileWatched(path, file, { onProgress, onSent, signal }) {
+  return new Promise((resolve, reject) => {
+    const id = newId();
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', `api/${path}`);
+    for (const [name, value] of Object.entries(carrying(id, file))) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (e) => onProgress(e.loaded);
+    xhr.upload.onload = () => onSent();
+    xhr.onload = () => {
+      taken(xhr.getResponseHeader('X-Page-Build'));
+      let body = null;
+      try { body = JSON.parse(xhr.responseText); } catch { /* an answer without JSON */ }
+      if (xhr.status >= 200 && xhr.status < 300 && body) resolve(body);
+      else reject(failure({ status: xhr.status, headers: { get: (name) => xhr.getResponseHeader(name) } }, body, id, path));
+    };
+    xhr.onerror = () => reject(noAnswer(id));
+    xhr.onabort = () => reject(new DOMException('Cancelled', 'AbortError'));
+    signal.addEventListener('abort', () => xhr.abort(), { once: true });
+    xhr.send(file);
+  });
+}
 
 /** A file of the service as a Blob (a still picture): a refusal is an error with its status, as everywhere. */
 export const getFile = (path) => ask('GET', path, undefined, (res) => res.blob());

@@ -265,16 +265,18 @@ export function mapsFolderPage(main, { chrome }) {
       const plans = maps.filter((m) => m.kind !== 'geo').length;
       const shared = maps.filter((m) => m.roles.length).length;
       const active = servers?.find((t) => t.active);
+      const set = servers?.filter((t) => !t.local || t.fileSet); // Local without a file is no tile server yet
+      const added = servers?.filter((t) => !t.local).length; // Local does not count towards the 20
       const NONE = 'No tile server set. Add one to draw a map.';
       return h('div', { class: 'ov' },
         band(figure('go:maplist', 'floorplan', 'Maps', n(maps.length), 'of 200', shareBar([[plans, 'fill', 'Floor plans'], [maps.length - plans, 'ok', 'Geographic maps'], [200 - maps.length, '', 'Free']]), 'idle', maps.length ? [plural(plans, 'floor plan'), maps.length - plans ? plural(maps.length - plans, 'geographic map') : ''].filter(Boolean).join(' · ') : 'None yet'),
           figure('go:maplist', 'shield', 'Shared', n(shared), `of ${n(maps.length)} with roles`, shareBar([[shared, 'ok', 'With roles'], [maps.length - shared, 'off', 'Administrators only']]), 'idle',
             maps.length - shared ? `${n(maps.length - shared)} for administrators only` : maps.length ? 'All shared with roles' : 'None yet'),
-          figure('go:tiles', 'tiles', 'Tile servers', servers ? n(servers.length) : '–', 'of 20', shareBar(servers ? [[servers.length, 'fill', 'Entries'], [20 - servers.length, '', 'Free']] : []), active ? 'ok' : !servers && tileServersError() ? 'bad' : 'idle', servers ? (active ? `Active: ${active.name}` : servers.length ? 'None is active' : NONE) : tileServersError() || 'Reading')),
+          figure('go:tiles', 'tiles', 'Tile servers', servers ? n(added) : '–', 'of 20', shareBar(servers ? [[added, 'fill', 'Entries'], [20 - added, '', 'Free']] : []), active ? 'ok' : !servers && tileServersError() ? 'bad' : 'idle', servers ? (active ? `Active: ${active.name}` : set.length ? 'None is active' : NONE) : tileServersError() || 'Reading')),
         card('Maps', ['go:maplist', 'All maps'], maps.length ? h('div', { class: 'lc-cards ov-cards' }, maps.map((m) => h('button', { class: 'lc-card', type: 'button', dataset: { act: `go:map:${m.id}` } },
           h('span', { class: 'lc-head' }, mark(m.kind === 'geo' ? 'map' : 'floorplan', 'idle'), h('span', { class: 'grow' }, h('span', { class: 'title' }, m.name), h('span', { class: 'sub' }, kindWord(m)))),
           m.roles.length ? tags(...m.roles.map((r) => tag('shield', mapRoleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off'))))) : calm('No maps yet.')),
-        card('Tile servers', ['go:tiles', 'Tile Servers'], servers?.length ? rows(servers.map((t) => line('go:tiles', mark('tiles', t.active ? 'ok' : 'idle'), two(t.name, [t.kind === 'vector' ? 'Vector style' : 'Raster address', t.keySet ? 'key set' : ''].filter(Boolean).join(' · ')), t.active ? 'Active' : '', 'ov-plain'))) : calm(servers ? NONE : tileServersError() || 'Reading')));
+        card('Tile servers', ['go:tiles', 'Tile Servers'], set?.length ? rows(set.map((t) => line('go:tiles', mark('tiles', t.active ? 'ok' : 'idle'), two(t.name, [t.local ? 'Map file' : t.kind === 'vector' ? 'Vector style' : 'Raster address', t.keySet ? 'key set' : ''].filter(Boolean).join(' · ')), t.active ? 'Active' : '', 'ov-plain'))) : calm(servers ? NONE : tileServersError() || 'Reading')));
     },
     start: (paint) => {
       loadMaps(); // whoever opens the page sees them as they are now

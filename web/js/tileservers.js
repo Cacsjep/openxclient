@@ -1,18 +1,22 @@
 // Tile Servers under Visuals > Maps, for administrators: where the maps get their pictures from (api\tileservers.rs). An entry is a raster
 // address (with {z}/{x}/{y}) or a vector style; one is active, the base map everybody starts with, and those users may choose are the others. The service
 // calls the addresses, never the browser. The key of an entry is written here and never read back: the page only learns that there
-// is one. The search address of an entry (`geocoder`) has no field: the service can do it, the product does not offer it yet. A geographic map draws from the entry its user chose (geomap.js). A new entry is made in a wizard, which has the service test it.
-import { h, fill, icon, toast, byNameOf } from './util.js';
-import { get, post, put, del } from './api.js';
+// is one. The first entry, Local, is the service itself: it serves one MBTiles file that is uploaded here (api\localtiles.rs); it has no
+// address and no Edit, and cannot be deleted. The search address of an entry (`geocoder`) has no field: the service can do it, the product does
+// not offer it yet. A geographic map draws from the entry its user chose (geomap.js). A new entry is made in a wizard, which has the service
+// test it.
+import { h, fill, icon, toast, byNameOf, bytes } from './util.js';
+import { get, post, put, del, putFileWatched } from './api.js';
 import { onReset } from './state.js';
-import { confirmDialog, formDialog, loading, said, tag, tags, unfilled } from './ui.js';
+import { chip, confirmDialog, formDialog, keepFocus, loading, said, tag, tags, unfilled } from './ui.js';
 import { wizard } from './fields.js';
 
 let list = null;
+let local = null; // what the service says of the Local file: { entry, file, maxGb, freeBytes }
 let error = '';
 let asked = 0;
 const listeners = new Set();
-onReset(() => { asked++; list = null; error = ''; });
+onReset(() => { asked++; list = null; local = null; error = ''; });
 export const whenTileServersChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 const tell = () => { for (const fn of [...listeners]) fn(); };
 export const tileServers = () => list;
@@ -22,15 +26,26 @@ export const tileServersError = () => error;
 export async function loadTileServers() {
   const mine = ++asked;
   try {
-    const r = await get('viewitems/tileservers');
+    const [r, own] = await Promise.all([get('viewitems/tileservers'), get('viewitems/tileservers/local')]);
     if (mine !== asked) return;
-    list = (r.items || []).sort(byNameOf);
+    local = own;
+    list = (r.items || []).sort((a, b) => !!b.local - !!a.local || byNameOf(a, b));
     error = '';
   } catch (e) {
     if (mine === asked) error = e.message;
   } finally {
     if (mine === asked) tell();
   }
+}
+
+/** Shows what a change of the Local file answered, without reading again. */
+function take(answer) {
+  if (!list) return; // signed out meanwhile
+  asked++; // a reading started before the change is older than this
+  local = answer;
+  list = list.map((t) => (t.local ? answer.entry : t));
+  error = '';
+  tell();
 }
 
 const KIND = { raster: 'Raster address', vector: 'Vector style' };
@@ -215,35 +230,126 @@ async function removeEntry(t) {
   if (done) toast(`Deleted “${t.name}”`, { kind: 'ok' });
 }
 
+// ---------- the Local file
+
+const LOCAL = 'viewitems/tileservers/local';
+
+/** "Vector · Austria · zoom 0 to 12 · 111 MB"; the name is the uploaded file's own. */
+const fileWords = (f) => [f.kind === 'vector' ? 'Vector' : 'Raster', f.name, `zoom ${f.minZoom} to ${f.maxZoom}`, bytes(f.bytes)].filter(Boolean).join(' · ');
+
+/** Sends the file, in a dialog that stays until the service has answered; `end` cancels it, as Cancel and leaving the page do. */
+async function uploadFile(file, end, shows) {
+  const bar = h('ak-progress', { label: 'Uploading the map file', value: 0 });
+  const line = h('p', { class: 'form-busy', role: 'status' }, `0 B of ${bytes(file.size)}`);
+  const cancel = h('button', { slot: 'foot', class: 'pill', type: 'button', onclick: () => end.abort() }, 'Cancel');
+  const d = h('ak-dialog', { label: 'Uploading the map file', fixed: true, class: 'working' }, bar, line, cancel);
+  let over = false;
+  d.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.preventDefault(); });
+  d.addEventListener('close', (e) => { if (e.target === d && !over && !d.dataset.gone) d.open(); }); // Escape twice closes it all the same
+  document.body.append(d);
+  d.open();
+  setTimeout(() => cancel.focus(), 50);
+  try {
+    const answer = await putFileWatched(`${LOCAL}/file`, file, {
+      signal: end.signal,
+      onProgress: (sent) => {
+        bar.value = Math.floor((Math.min(sent, file.size) / file.size) * 100) || 0;
+        line.textContent = `${bytes(Math.min(sent, file.size))} of ${bytes(file.size)}`;
+      },
+      // All of it is there: the service checks the file now, and ending the request would not stop that.
+      onSent: () => { bar.value = null; line.textContent = 'Checking the file…'; cancel.disabled = true; },
+    });
+    take(answer);
+    if (shows()) toast('Map file uploaded', { kind: 'ok' });
+  } catch (e) {
+    if (!end.signal.aborted) toast(e.message, { kind: 'bad' });
+    if (shows()) loadTileServers();
+  } finally {
+    over = true;
+    d.close();
+    setTimeout(() => d.remove(), 400);
+  }
+}
+
+async function sizeLimit() {
+  const gb = h('ak-number', { label: 'Largest map file', value: local.maxGb, min: 1, max: 1000, step: 1, unit: 'GB' });
+  // `enter: false`: the number is taken when the field is left, which Enter does not do.
+  const saved = await formDialog({ title: 'Size limit', enter: false, body: [gb, h('p', { class: 'mp-note' }, `Free on the disk: ${bytes(local.freeBytes)}`)],
+    primary: { label: 'Save', run: async () => take(await put(`${LOCAL}/limit`, { maxGb: gb.value })) } });
+  if (saved === 'saved') toast('Size limit saved', { kind: 'ok' });
+  return saved === 'saved';
+}
+
+async function deleteFile(t) {
+  const lost = t.active ? 'Local is the base map of all geographic maps. They show no background until a file is uploaded again.'
+    : t.offered ? 'Users who chose Local as their base map get the active one instead.'
+      : 'The file is deleted from the computer of the service.';
+  const done = await confirmDialog(lost, { title: 'Delete the map file?', ok: 'Delete file', danger: true, run: async () => take(await del(`${LOCAL}/file`)) });
+  if (done) toast('Map file deleted', { kind: 'ok' });
+  return done;
+}
+
 // ---------- the page
 
 /** The page of the node Tile Servers: the entries, who is active, and the way to add one. */
 export function tileServersPage(main, { chrome }) {
   chrome({ title: 'Tile Servers', icon: 'tiles', actions: [h('button', { class: 'pill primary', type: 'button', onclick: newTileServer }, 'New tile server')] });
   const box = h('div', { class: 'mp-tile' });
+  let sending = null; // ends the upload that runs
+  // Every painting makes the rows anew: the focus goes back to the control with the same `data-at`.
+  const control = (at) => (at ? box.querySelector(`[data-at="${CSS.escape(at)}"]`) : null);
+  const back = (at) => { const el = control(at); if (el) keepFocus(el); };
+  const change = async (t, patch) => {
+    try { await put(`viewitems/tileservers/${t.id}`, { ...patch, modified: t.modified }); } catch (e) { toast(e.message, { kind: 'bad' }); }
+    loadTileServers();
+  };
+  const upload = async (t, file) => {
+    if (file.size > local.maxGb * 1024 ** 3) return toast(`This file has ${bytes(file.size)}; the limit is ${local.maxGb} GB. Change the size limit first.`, { kind: 'bad' });
+    sending = new AbortController();
+    await uploadFile(file, sending, () => box.isConnected);
+    sending = null;
+    return back(`${t.id}:upload`);
+  };
+  const choose = (t) => {
+    const input = h('input', { type: 'file', accept: '.mbtiles' });
+    input.addEventListener('change', () => { const file = input.files[0]; if (file && box.isConnected && !sending) upload(t, file); });
+    input.click();
+  };
+  const button = (t, at, label, run, cls = '') => h('button', { class: `pill small ${cls}`, type: 'button', dataset: { at: `${t.id}:${at}` }, onclick: run }, label);
   const entry = (t) => {
-    const on = h('ak-switch', { checked: t.active || null, 'aria-label': `${t.name}: active` });
-    on.addEventListener('change', async () => {
-      try { await put(`viewitems/tileservers/${t.id}`, { active: !!on.checked, modified: t.modified }); } catch (e) { toast(e.message, { kind: 'bad' }); }
-      loadTileServers();
-    });
+    const file = t.local ? local?.file : null;
+    const on = h('ak-switch', { checked: t.active || null, disabled: !!t.local && !file, label: `${t.name}: active`, dataset: { at: `${t.id}:on` } });
+    on.addEventListener('change', () => change(t, { active: !!on.checked }));
+    // Local has no Edit: whether users can choose it is set by its chip.
+    const offer = file ? chip('Users can choose it', t.offered, (offered) => change(t, { offered })) : null;
+    if (offer) offer.dataset.at = `${t.id}:offered`;
+    const words = t.local ? (file ? fileWords(file) : 'No map file yet') : [KIND[t.kind] || t.kind, hostOf(t.url)].filter(Boolean).join(' · ');
     return h('div', { class: 'row' },
-      icon('tiles', 'go'),
-      h('span', { class: 'grow' }, h('span', { class: 'title' }, t.name), h('span', { class: 'sub' }, [KIND[t.kind] || t.kind, hostOf(t.url)].filter(Boolean).join(' · '))),
-      tags(...[t.allowUntrusted ? tag('warn', 'Untrusted certificate allowed') : null, t.keySet ? tag('lock', 'Key set') : null, t.offered ? tag('user', 'Users can choose it') : null].filter(Boolean)),
+      icon(t.local ? 'server' : 'tiles', 'go'),
+      h('span', { class: 'grow' }, h('span', { class: 'title' }, t.name), h('span', { class: 'sub' }, words)),
+      t.local ? offer : tags(...[t.allowUntrusted ? tag('warn', 'Untrusted certificate allowed') : null, t.keySet ? tag('lock', 'Key set') : null, t.offered ? tag('user', 'Users can choose it') : null].filter(Boolean)),
       on,
-      h('button', { class: 'pill small', type: 'button', onclick: () => tileServerDialog(t) }, 'Edit'),
-      h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete ${t.name}`, onclick: () => removeEntry(t) }, icon('trash')));
+      t.local ? [
+        button(t, 'limit', 'Size limit…', async () => { if (await sizeLimit()) back(`${t.id}:limit`); }),
+        button(t, 'upload', file ? 'Replace…' : 'Upload…', () => choose(t)),
+        file ? button(t, 'delete', 'Delete file…', async () => { if (await deleteFile(t)) back(`${t.id}:upload`); }, 'danger') : null,
+      ] : [
+        button(t, 'edit', 'Edit', () => tileServerDialog(t)),
+        h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete ${t.name}`, onclick: () => removeEntry(t) }, icon('trash')),
+      ]);
   };
   const paint = () => {
     if (!list) return fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' }));
-    return fill(box,
-      list.length ? h('div', { class: 'group' }, list.map(entry)) : h('ak-empty', { heading: 'No tile server set. Add one to draw a map.' }),
-      list.length && !list.some((t) => t.active) ? h('div', { class: 'mp-note' }, said('warn', 'No entry is active: geographic maps have no ground.', 'warn')) : null);
+    const had = box.contains(document.activeElement) ? document.activeElement.closest('[data-at]')?.dataset.at : null;
+    fill(box,
+      h('div', { class: 'group' }, list.map(entry)),
+      list.some((t) => t.active) ? null : h('div', { class: 'mp-note' }, said('warn', 'No entry is active: geographic maps have no ground.', 'warn')));
+    return control(had)?.focus();
   };
   const off = whenTileServersChange(paint);
   fill(main, box);
   paint();
   loadTileServers();
-  return { update: () => true, stop: off };
+  // An upload counts as unsaved: Back, and closing the tab, ask before they end it.
+  return { update: () => true, dirty: () => !!sending, stop: () => { off(); sending?.abort(); } };
 }
