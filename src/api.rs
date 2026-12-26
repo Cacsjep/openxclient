@@ -55,6 +55,8 @@ mod smartmap;
 pub(crate) mod terms;
 mod tileservers;
 pub(crate) use tileservers::encoded;
+mod localtiles;
+pub use localtiles::LocalTiles;
 mod tiles;
 pub(crate) mod updates;
 mod timeprofiles;
@@ -460,6 +462,8 @@ pub struct AppState {
     pub place: Place,
     /// Statistics over time, in a database of their own.
     pub statistics: Arc<crate::statistics::Statistics>,
+    /// The uploaded map file of the Local tile server.
+    pub local_tiles: LocalTiles,
 }
 
 impl AppState {
@@ -1156,11 +1160,17 @@ pub async fn to_the_end(State(app): State<App>, request: Request, next: Next) ->
     let (parts, body) = request.into_parts();
     let picture = parts.method == Method::PUT && parts.uri.path().starts_with("/api/viewitems/maps/") && parts.uri.path().ends_with("/picture") || parts.method == Method::POST && parts.uri.path() == "/api/viewitems/maps/drawing";
     let (at_most, within) = if who.is_empty() { (UNKNOWN_BODY_AT_MOST, UNKNOWN_BODY_WITHIN) } else if picture { (maps::DRAWING_AT_MOST, BODY_WITHIN) } else { (BODY_AT_MOST, BODY_WITHIN) };
-    let body = match whole_body(body, at_most, within).await {
-        Ok(bytes) => bytes,
-        Err(refused) => return refused,
+    // A map file is not read into memory: its route streams it to disk, with limits of its own (`localtiles`).
+    let streamed = !who.is_empty() && parts.method == Method::PUT && parts.uri.path() == localtiles::UPLOAD;
+    let body = if streamed {
+        body
+    } else {
+        match whole_body(body, at_most, within).await {
+            Ok(bytes) => axum::body::Body::from(bytes),
+            Err(refused) => return refused,
+        }
     };
-    let request = Request::from_parts(parts, axum::body::Body::from(body));
+    let request = Request::from_parts(parts, body);
     let job = Job::new(line.clone());
     let left = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let _leaves = Leaves(left.clone());
@@ -3721,6 +3731,9 @@ pub fn routes() -> Router<App> {
         .route("/api/viewitems/tileservers", get(tileservers::list).post(tileservers::create))
         .route("/api/viewitems/tileservers/test", post(tileservers::test))
         .route("/api/viewitems/tileservers/{id}", put(tileservers::change).delete(tileservers::remove))
+        .route("/api/viewitems/tileservers/local", get(localtiles::show))
+        .route("/api/viewitems/tileservers/local/file", put(localtiles::upload).delete(localtiles::remove))
+        .route("/api/viewitems/tileservers/local/limit", put(localtiles::limit))
         .route("/api/viewing/snapshot", post(viewing::snapshot))
         .route("/api/archive", get(viewing::archive))
         .route("/api/viewing/sound", get(viewing::microphones))
@@ -4109,6 +4122,7 @@ mod tests {
             tls: None,
             place: Place::new(std::env::temp_dir().join(format!("oxc-test-data-{name}")), port),
             statistics: Arc::new(crate::statistics::Statistics::new(std::env::temp_dir().join(format!("oxc-test-statistics-{name}.db")))),
+            local_tiles: LocalTiles::new(&std::env::temp_dir().join(format!("oxc-test-data-{name}"))),
         });
         if let Some(base) = milestone {
             let service = ConnectionSettings { server_url: base.into(), username: "service".into(), password: Some("x".into()), ..Default::default() };
@@ -12228,6 +12242,239 @@ mod tests {
         (port, heads)
     }
 
+    /// A small MBTiles file as an administrator's is: its metadata, and tiles as (zoom, column, row counted from the south, bytes).
+    fn mbtiles(metadata: &[(&str, &str)], tiles: &[(u32, u32, u32, &[u8])]) -> Vec<u8> {
+        let path = std::env::temp_dir().join(format!("oxc-mbtiles-{}.db", Uuid::new_v4().simple()));
+        {
+            let db = rusqlite::Connection::open(&path).unwrap();
+            db.execute_batch("CREATE TABLE metadata(name TEXT, value TEXT); CREATE TABLE tiles(zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);").unwrap();
+            for (name, value) in metadata {
+                db.execute("INSERT INTO metadata VALUES(?1, ?2)", rusqlite::params![name, value]).unwrap();
+            }
+            for (z, x, row, data) in tiles {
+                db.execute("INSERT INTO tiles VALUES(?1, ?2, ?3, ?4)", rusqlite::params![z, x, row, data]).unwrap();
+            }
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(path);
+        bytes
+    }
+
+    const PNG_SOUTH: &[u8] = b"\x89PNG\r\n\x1a\nsouth";
+    const PNG_WORLD: &[u8] = b"\x89PNG\r\n\x1a\nworld";
+    const OPEN_MAP_TILES: &str = r#"{"vector_layers":[{"id":"water"},{"id":"transportation"},{"id":"place"}]}"#;
+    const LOCAL_FILE: &str = "/api/viewitems/tileservers/local/file";
+
+    fn raster_file(more: &[(&str, &str)]) -> Vec<u8> {
+        let said = [&[("name", "Alps"), ("format", "png"), ("minzoom", "0"), ("maxzoom", "1"), ("bounds", "9.5,46.4,17.2,49.0"), ("attribution", "Alps <b>\"contributors\"</b>")][..], more].concat();
+        mbtiles(&said, &[(0, 0, 0, PNG_WORLD), (1, 0, 0, PNG_SOUTH)])
+    }
+
+    fn vector_file() -> Vec<u8> {
+        let mut packed = flate2::write::GzEncoder::new(vec![], flate2::Compression::default());
+        std::io::Write::write_all(&mut packed, &[0x1a, 0x00]).unwrap();
+        mbtiles(&[("name", "Vienna"), ("format", "pbf"), ("json", OPEN_MAP_TILES)], &[(0, 0, 0, &packed.finish().unwrap())])
+    }
+
+    /// The service with a data folder of its own that holds nothing of an earlier run, and an administrator `user`
+    /// (a user of its own: the limits of a minute are counted by name).
+    async fn served_local(name: &str, user: &str) -> (App, std::net::SocketAddr) {
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("oxc-test-data-{name}")));
+        let (app, at) = served(name, None, true).await;
+        sign_in(&app, "maps", user, true, "http://127.0.0.1:9");
+        (app, at)
+    }
+
+    /// Uploads a file; the status and the answer.
+    async fn upload(at: std::net::SocketAddr, file: &[u8]) -> (u16, Value) {
+        let (status, _, body) = ask_bytes(at, "PUT", LOCAL_FILE, &[("Cookie", "oxc_session=maps"), ("Content-Type", "application/octet-stream")], file).await;
+        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    }
+
+    async fn change_local(app: &App, at: std::net::SocketAddr, mut asked: Value) -> (u16, Value) {
+        asked["modified"] = json!(app.store.tile_server(crate::models::LOCAL_TILES).unwrap().modified);
+        ask_json(at, "PUT", &format!("/api/viewitems/tileservers/{}", crate::models::LOCAL_TILES), &[("Cookie", "oxc_session=maps"), ("Content-Type", "application/json")], &asked.to_string()).await
+    }
+
+    #[tokio::test]
+    async fn a_map_file_is_taken_by_what_it_holds_and_a_refused_one_leaves_the_earlier_one_in_use() {
+        let (app, at) = served_local("local-upload", "local-upload").await;
+        sign_in(&app, "anna", "anna", false, "http://127.0.0.1:9");
+        let (admin, anna) = ([("Cookie", "oxc_session=maps"), ("Content-Type", "application/json")], [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")]);
+        let local = "/api/viewitems/tileservers/local";
+        let (status, empty) = ask_json(at, "GET", local, &admin, "").await;
+        assert_eq!((status, &empty["file"], &empty["maxGb"], &empty["entry"]["local"], &empty["entry"]["fileSet"], &empty["entry"]["name"]), (200, &Value::Null, &json!(20), &json!(true), &json!(false), &json!("Local")), "{empty}");
+        assert!(empty["freeBytes"].as_u64().is_some_and(|n| n > 0), "{empty}");
+        assert_eq!(ask(at, "GET", local, &anna, "").await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask_bytes(at, "PUT", LOCAL_FILE, &anna, &raster_file(&[])).await.0, 403);
+        assert_eq!(ask_bytes(at, "PUT", LOCAL_FILE, &[], &raster_file(&[])).await.0, 401);
+        assert_eq!(ask(at, "DELETE", LOCAL_FILE, &anna, "").await.0, 403);
+        assert!(!app.local_tiles.file_in());
+
+        let file = raster_file(&[]);
+        let (status, taken) = upload(at, &file).await;
+        assert_eq!(status, 200, "{taken}");
+        let mut said = taken["file"].clone();
+        assert!(said.as_object_mut().unwrap().remove("uploaded").is_some_and(|t| DateTime::parse_from_rfc3339(t.as_str().unwrap()).is_ok()), "{taken}");
+        assert_eq!(said, json!({ "name": "Alps", "bytes": file.len(), "kind": "raster", "format": "png", "minZoom": 0, "maxZoom": 1, "bounds": [9.5, 46.4, 17.2, 49.0] }));
+        assert_eq!((&taken["entry"]["fileSet"], &taken["entry"]["kind"], &taken["entry"]["attribution"]), (&json!(true), &json!("raster"), &json!("Alps <b>\"contributors\"</b>")), "{taken}");
+
+        // The first tile is read from the lowest zoom the file names.
+        let png = |name: &str, value: &str| mbtiles(&[("format", "png"), (name, value)], &[(0, 0, 0, PNG_WORLD)]);
+        let no_tiles = {
+            let path = std::env::temp_dir().join(format!("oxc-mbtiles-{}.db", Uuid::new_v4().simple()));
+            rusqlite::Connection::open(&path).unwrap().execute_batch("CREATE TABLE metadata(name TEXT, value TEXT);").unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            let _ = std::fs::remove_file(path);
+            bytes
+        };
+        for (bad, why) in [
+            (b"this is no database at all, only words".to_vec(), "cannot be read as an SQLite database"),
+            (no_tiles, "needs the tables metadata and tiles"),
+            (png("format", "gif"), "Only files with pbf, png, jpg or webp tiles"),
+            (mbtiles(&[("format", "jpg")], &[(0, 0, 0, PNG_WORLD)]), "not what its format says"),
+            (png("maxzoom", "23"), "not numbers from 0 to 22"),
+            (png("minzoom", "3"), "is above its highest"),
+            (mbtiles(&[("format", "png"), ("minzoom", "0"), ("maxzoom", "4")], &[(2, 0, 0, PNG_WORLD)]), "no tile at its lowest zoom level"),
+            (mbtiles(&[("format", "png")], &[(0, 0, 0, &[&PNG_WORLD[..], &vec![0; 2 * 1024 * 1024]].concat())]), "larger than 2 MiB"),
+            (mbtiles(&[("format", "pbf"), ("json", r#"{"vector_layers":[{"id":"water"},{"id":"roads"}]}"#)], &[(0, 0, 0, &[0x1a, 0x00])]), "no style for (OpenMapTiles is needed)"),
+        ] {
+            let (status, refused) = upload(at, &bad).await;
+            assert!(status == 400 && refused["error"].as_str().is_some_and(|e| e.contains(why)), "{why}: {status} {refused}");
+            assert!(!app.place.data.join("tiles").join("local.mbtiles.part").exists(), "{why}");
+        }
+        assert_eq!(std::fs::read(app.place.data.join("tiles").join("local.mbtiles")).unwrap(), file, "the earlier file stays");
+        assert_eq!(ask_json(at, "GET", local, &admin, "").await.1["file"], taken["file"]);
+
+        // One upload at a time.
+        app.local_tiles.uploading.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (status, busy) = upload(at, &file).await;
+        assert!(status == 409 && busy["error"].as_str().is_some_and(|e| e.contains("being uploaded")), "{status} {busy}");
+        app.local_tiles.uploading.store(false, std::sync::atomic::Ordering::SeqCst);
+
+        // The limit, and a body that says it is larger: refused before it is read.
+        let limit = "/api/viewitems/tileservers/local/limit";
+        for bad in ["0", "1001", "1.5"] {
+            let status = ask(at, "PUT", limit, &admin, &format!("{{\"maxGb\":{bad}}}")).await.0;
+            assert!(status == 400 || status == 422, "{bad}: {status}");
+        }
+        let (status, set) = ask_json(at, "PUT", limit, &admin, "{\"maxGb\":1}").await;
+        assert_eq!((status, &set["maxGb"]), (200, &json!(1)), "{set}");
+        let mut stream = tokio::net::TcpStream::connect(at).await.unwrap();
+        stream.write_all(format!("PUT {LOCAL_FILE} HTTP/1.1\r\nHost: {at}\r\nCookie: oxc_session=maps\r\nContent-Length: 2147483648\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+        let mut answer = [0u8; 512];
+        let n = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut answer)).await.expect("answered without the body").unwrap();
+        assert!(String::from_utf8_lossy(&answer[..n]).starts_with("HTTP/1.1 413"), "{}", String::from_utf8_lossy(&answer[..n]));
+
+        let (status, vector) = upload(at, &vector_file()).await;
+        assert_eq!((status, &vector["file"]["kind"], &vector["file"]["format"], &vector["file"]["bounds"], &vector["entry"]["kind"]), (200, &json!("vector"), &json!("pbf"), &Value::Null, &json!("vector")), "{vector}");
+
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("Local map", 0, 50).0.into_iter().map(|a| (a.action, a.detail, a.success)).collect();
+        assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Local map file uploaded" && d.starts_with("Alps, ") && d.ends_with(", zoom 0 to 1")), "{audit:?}");
+        assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Local map file refused" && d.contains("SQLite database")), "{audit:?}");
+        assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Local map file refused" && d.contains("larger than 1 GB")), "{audit:?}");
+        assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Local map size limit changed" && d == "20 GB -> 1 GB"), "{audit:?}");
+    }
+
+    #[tokio::test]
+    async fn the_local_tile_server_gives_the_tiles_of_its_file_with_the_row_counted_as_the_file_counts() {
+        let (app, at) = served_local("local-tiles", "local-tiles").await;
+        sign_in(&app, "anna", "anna-local", false, "http://127.0.0.1:9");
+        let anna = [("Cookie", "oxc_session=anna")];
+        let id = crate::models::LOCAL_TILES;
+        let tile = |z: u32, x: u32, y: u32| format!("/api/viewing/maptiles/{id}/{z}/{x}/{y}");
+        assert_eq!(upload(at, &raster_file(&[])).await.0, 200);
+        assert_eq!(ask(at, "GET", &tile(0, 0, 0), &anna, "").await, (404, "This tile server is not in use.".into()));
+        assert_eq!(change_local(&app, at, json!({ "active": true })).await.0, 200);
+        // MBTiles counts the rows from the south: the southern row of zoom 1 is y = 1.
+        let (status, head, body) = ask_whole(at, "GET", &tile(1, 0, 1), &anna, "").await;
+        assert_eq!((status, body.as_slice()), (200, PNG_SOUTH), "{head}");
+        assert_eq!((header(&head, "content-type"), header(&head, "cache-control"), header(&head, "content-encoding")), (Some("image/png"), Some("private, max-age=3600"), None), "{head}");
+        let tag = header(&head, "etag").expect("a tag").to_string();
+        assert_eq!(ask_whole(at, "GET", &tile(1, 0, 0), &anna, "").await.0, 204, "no tile there");
+        let held = [anna[0], ("If-None-Match", tag.as_str())];
+        let (status, _, body) = ask_whole(at, "GET", &tile(1, 0, 1), &held, "").await;
+        assert_eq!((status, body.len()), (304, 0));
+        // A file that counts from the north, and a new file has a new tag.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(upload(at, &raster_file(&[("scheme", "xyz")])).await.0, 200);
+        let (status, head, body) = ask_whole(at, "GET", &tile(1, 0, 0), &held, "").await;
+        assert_eq!((status, body.as_slice()), (200, PNG_SOUTH), "{head}");
+        assert_ne!(header(&head, "etag"), Some(tag.as_str()), "{head}");
+
+        // A vector file is not the ground of a map yet (phase 2 of docs\plans\local-tiles-plan.md).
+        let (status, vector) = upload(at, &vector_file()).await;
+        assert_eq!((status, &vector["entry"]["active"]), (200, &json!(false)), "{vector}");
+        let (status, said) = change_local(&app, at, json!({ "active": true })).await;
+        assert_eq!((status, &said["error"]), (400, &json!("OpenXClient has no style for vector files yet.")));
+        let mut other = TileServer { name: "Streets".into(), url: "https://tiles.vms.example/{z}/{x}/{y}.png".into(), active: true, ..Default::default() };
+        app.store.try_save_tile_server(&mut other, crate::store::KeyChange::Keep).unwrap();
+        assert_eq!(change_local(&app, at, json!({ "offered": true })).await.0, 200);
+        let listed = ask_json(at, "GET", "/api/viewing/mapbase", &anna, "").await.1;
+        assert_eq!(listed["items"].as_array().unwrap().len(), 1, "no map is drawn of it: {listed}");
+        let (status, head, body) = ask_whole(at, "GET", &tile(0, 0, 0), &anna, "").await;
+        assert_eq!((status, header(&head, "content-type"), header(&head, "content-encoding")), (200, Some("application/x-protobuf"), Some("gzip")), "{head}");
+        assert!(body.starts_with(&[0x1f, 0x8b]), "sent as stored");
+    }
+
+    #[tokio::test]
+    async fn the_local_entry_is_always_first_cannot_be_deleted_or_given_an_address_and_does_not_count() {
+        let (app, at) = served_local("local-entry", "local-entry").await;
+        let admin = [("Cookie", "oxc_session=maps"), ("Content-Type", "application/json")];
+        let all = "/api/viewitems/tileservers";
+        let id = crate::models::LOCAL_TILES;
+        for asked in [json!({ "name": "Mine" }), json!({ "url": "https://tiles.vms.example/{z}/{x}/{y}" }), json!({ "key": "Some-Key-9" }), json!({ "clearKey": true }), json!({ "allowUntrusted": true }), json!({ "geocoder": "" }), json!({ "kind": "raster" })] {
+            let (status, said) = change_local(&app, at, asked.clone()).await;
+            assert!(status == 400 && said["error"].as_str().is_some_and(|e| e.starts_with("Of Local only")), "{asked}: {status} {said}");
+        }
+        assert_eq!(change_local(&app, at, json!({ "active": true })).await, (400, json!({ "error": "Upload a map file first." })));
+        assert_eq!(ask(at, "DELETE", &format!("{all}/{id}"), &admin, "").await, (400, "The Local entry stays. Delete its map file instead.".into()));
+        assert!(app.store.tile_server(id).is_some_and(|t| !t.active));
+        // An entry of that name made before there was the Local one can still be changed.
+        let mut old = TileServer { name: "local".into(), url: "https://tiles.vms.example/{z}/{x}/{y}".into(), ..Default::default() };
+        app.store.try_save_tile_server(&mut old, crate::store::KeyChange::Keep).unwrap();
+        let changed = json!({ "offered": true, "modified": app.store.tile_server(old.id).unwrap().modified });
+        assert_eq!(ask(at, "PUT", &format!("{all}/{}", old.id), &admin, &changed.to_string()).await.0, 200);
+        // Twenty entries besides it; nobody can make a second one.
+        for n in 0..18 {
+            let mut t = TileServer { name: format!("Entry {n}"), url: "https://tiles.vms.example/{z}/{x}/{y}".into(), ..Default::default() };
+            app.store.try_save_tile_server(&mut t, crate::store::KeyChange::Keep).unwrap();
+        }
+        let (port, _) = tile_stand_in(|_| (200, vec![("Content-Type", "image/png".into())], b"tile".to_vec(), 0)).await;
+        let new = |name: &str| json!({ "name": name, "url": format!("http://localhost:{port}/{{z}}/{{x}}/{{y}}.png"), "local": true }).to_string();
+        assert_eq!(ask(at, "POST", all, &admin, &new("Local")).await.0, 409);
+        let (status, made) = ask_json(at, "POST", all, &admin, &new("Twentieth")).await;
+        assert_eq!((status, &made["local"]), (200, &json!(false)), "{made}");
+        assert_eq!(ask(at, "POST", all, &admin, &new("One more")).await.0, 409);
+        let listed = ask_json(at, "GET", all, &admin, "").await.1;
+        let items = listed["items"].as_array().unwrap();
+        assert_eq!((items.len(), &items[0]["id"], &items[0]["local"], &items[0]["fileSet"], items[1].get("fileSet")), (21, &json!(id), &json!(true), &json!(false), None), "{listed}");
+        assert_eq!(items.iter().filter(|t| t["local"] == true).count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_map_file_is_gone_and_local_is_off_and_an_unfinished_upload_goes_at_the_start() {
+        let data = std::env::temp_dir().join("oxc-test-data-local-delete").join("tiles");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("local.mbtiles.part"), "half").unwrap();
+        // Not `served_local`, which empties the folder.
+        let (app, at) = served("local-delete", None, true).await;
+        assert!(!data.join("local.mbtiles.part").exists());
+        sign_in(&app, "maps", "local-delete", true, "http://127.0.0.1:9");
+        let admin = [("Cookie", "oxc_session=maps"), ("Content-Type", "application/json")];
+        assert_eq!(upload(at, &raster_file(&[])).await.0, 200);
+        assert_eq!(change_local(&app, at, json!({ "active": true, "offered": true })).await.0, 200);
+        let tile = format!("/api/viewing/maptiles/{}/0/0/0", crate::models::LOCAL_TILES);
+        assert_eq!(ask_whole(at, "GET", &tile, &admin, "").await.0, 200);
+        let (status, gone) = ask_json(at, "DELETE", LOCAL_FILE, &admin, "").await;
+        assert_eq!((status, &gone["file"], &gone["entry"]["active"], &gone["entry"]["offered"], &gone["entry"]["fileSet"]), (200, &Value::Null, &json!(false), &json!(false), &json!(false)), "{gone}");
+        assert!(!data.join("local.mbtiles").exists());
+        assert_eq!(ask(at, "GET", &tile, &admin, "").await.0, 404);
+        assert_eq!(ask(at, "DELETE", LOCAL_FILE, &admin, "").await, (404, "There is no map file.".into()));
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("Local map file deleted", 0, 10).0.into_iter().map(|a| (a.action, a.detail, a.success)).collect();
+        assert!(audit.iter().any(|(_, d, ok)| *ok && d.starts_with("Alps, ")) && audit.iter().any(|(_, d, ok)| !ok && d.contains("There is no map file")), "{audit:?}");
+    }
+
     const TILE_KEY: &str = "Tile-Key-7731-Secret";
 
     #[tokio::test]
@@ -12260,7 +12507,7 @@ mod tests {
         assert!(status == 400 && said.contains("not a map style"), "{status} {said}");
         let (status, said) = ask(at, "POST", all, &admin, &vector("style.json", &format!("{site}/find.json?q={{q}}"))).await;
         assert!(status == 400 && said.contains("search address failed"), "{status} {said}");
-        assert!(app.store.tile_servers().is_empty());
+        assert!(app.store.tile_servers().iter().all(|t| t.local));
         let (status, report) = ask_json(at, "POST", "/api/viewitems/tileservers/test", &admin, &good.to_string()).await;
         assert_eq!((status, &report["ok"]), (200, &json!(true)), "{report}");
         assert!(heads.lock().unwrap().last().unwrap().starts_with(&format!("GET /0/0/0.png?subscription-key={TILE_KEY} ")), "the wizard's test has the key too");
@@ -12379,7 +12626,7 @@ mod tests {
         let asked = heads.lock().unwrap().len();
         of(raster("svg/{z}/{x}/{y}")).await;
         assert_eq!(heads.lock().unwrap().len(), asked + 1);
-        assert!(app.store.tile_servers().is_empty() && app.store.audit_page("Tile server", 0, 30).0.is_empty(), "a test keeps nothing");
+        assert!(app.store.tile_servers().iter().all(|t| t.local) && app.store.audit_page("Tile server", 0, 30).0.is_empty(), "a test keeps nothing");
         assert!(!crate::log::seen().iter().any(|l| l.contains("a tile server gave no tile") && l.contains("New tile server")), "the log has the failure of an entry that is not kept");
         let all = "/api/viewitems/tileservers";
         region["name"] = json!("Region");

@@ -385,6 +385,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         tls,
         place: api::Place::new(data.clone(), page_port),
         statistics: Arc::new(statistics::Statistics::new(data.join("statistics.db"))),
+        local_tiles: api::LocalTiles::new(&data),
     });
     {
         let number = |key: &str, default: u64| store.setting(key).and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(default);

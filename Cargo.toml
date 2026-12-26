@@ -13,7 +13,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] } # the order of Milestone's settings is the order Management Client shows them in
-rusqlite = { version = "0.44", features = ["bundled"] } # 0.39 or newer: the bundled SQLite without RUSTSEC-2026-0459
+rusqlite = { version = "0.44", features = ["bundled", "hooks", "limits"] } # 0.39 or newer: the bundled SQLite without RUSTSEC-2026-0459; hooks and limits bound the reading of an uploaded map file
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 rust-embed = "8"

@@ -5,6 +5,9 @@
 //! and again before each call: http or https, no login in it, and never a link-local address or the service
 //! itself. A server in the customer's own network may be named (owner's decision, 2026-12-19): an
 //! administrator sets it, and the service passes on nothing but tiles.
+//!
+//! The Local entry is always there; its tiles come out of an uploaded file (`localtiles.rs`), so it has no address,
+//! and of it only whether it is active and whether users can choose it are changed.
 
 use std::net::IpAddr;
 
@@ -13,7 +16,7 @@ use axum::http::{HeaderMap, Uri};
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::{bad, conflict, host_port, kept, name_of, not_found, not_too_often, note, note_refused, opened_at, ApiError, App, Who, NAME_AT_MOST, OPEN_AGAIN, R};
@@ -23,10 +26,10 @@ use crate::store::KeyChange;
 const KINDS: [&str; 2] = ["raster", "vector"];
 const ENTRIES_AT_MOST: usize = 20;
 const ADDRESS_AT_MOST: usize = 2000;
-const ATTRIBUTION_AT_MOST: usize = 300;
+pub(super) const ATTRIBUTION_AT_MOST: usize = 300;
 const KEY_AT_MOST: usize = 500;
 /// Entries made, changed and deleted by one user in a minute; tests of one in the wizard are counted apart.
-const CHANGES_A_MINUTE: u32 = 30;
+pub(super) const CHANGES_A_MINUTE: u32 = 30;
 const WHAT: &str = "This tile server";
 /// Where the service puts the key: in the address, never in a header or a body of the page.
 pub const KEY_HERE: &str = "{key}";
@@ -254,11 +257,21 @@ fn shaped(asked: Asked, before: &TileServer, others: &[TileServer], own: Option<
     if key_set && !uses_key {
         return Err(bad(format!("The key is sent where an address has {KEY_HERE}. Write it into the address, or remove the key.")));
     }
-    if others.iter().any(|o| o.name.eq_ignore_ascii_case(&name) && o.id != before.id) {
+    // A name that stays is not asked about: an entry named "Local" may be older than the Local entry.
+    if name != before.name && others.iter().any(|o| o.name.eq_ignore_ascii_case(&name) && o.id != before.id) {
         return Err(conflict(format!("A tile server named “{name}” exists already.")));
     }
     let active = asked.active.unwrap_or(before.active);
-    Ok((TileServer { id: before.id, name, kind, url, style_url, glyphs_url, sprite_url, attribution, allow_untrusted: asked.allow_untrusted.unwrap_or(before.allow_untrusted), key_set, offered: asked.offered.unwrap_or(before.offered), geocoder, active, modified: before.modified }, key))
+    Ok((TileServer { id: before.id, name, kind, url, style_url, glyphs_url, sprite_url, attribution, allow_untrusted: asked.allow_untrusted.unwrap_or(before.allow_untrusted), key_set, offered: asked.offered.unwrap_or(before.offered), geocoder, active, modified: before.modified, local: false }, key))
+}
+
+/// The Local entry changed: whether it is active and whether users can choose it, nothing else.
+fn shaped_local(asked: Asked, before: &TileServer) -> Result<TileServer, ApiError> {
+    let Asked { name, kind, url, style_url, glyphs_url, sprite_url, attribution, allow_untrusted, key, clear_key, offered, geocoder, active, modified: _ } = asked;
+    if [name, kind, url, style_url, glyphs_url, sprite_url, attribution, key, geocoder].iter().any(Option::is_some) || allow_untrusted.is_some() || clear_key {
+        return Err(bad("Of Local only whether it is active and whether users can choose it are changed."));
+    }
+    Ok(TileServer { offered: offered.unwrap_or(before.offered), active: active.unwrap_or(before.active), ..before.clone() })
 }
 
 /// An entry in words, for Activity: its kind, the host (never the whole address, never the key).
@@ -306,7 +319,15 @@ fn changes(before: &TileServer, after: &TileServer, key: &KeyChange) -> Vec<Stri
 fn write(app: &App, t: &mut TileServer, key: KeyChange, new: bool, seen: DateTime<Utc>) -> Result<(), ApiError> {
     let _editing = app.store.editing();
     let all = app.store.tile_servers();
-    if new && all.len() >= ENTRIES_AT_MOST {
+    if t.local && t.active {
+        if !app.local_tiles.file_in() {
+            return Err(bad("Upload a map file first."));
+        }
+        if t.kind == "vector" {
+            return Err(bad("OpenXClient has no style for vector files yet.")); // phase 2 of docs\plans\local-tiles-plan.md takes this away
+        }
+    }
+    if new && all.iter().filter(|x| !x.local).count() >= ENTRIES_AT_MOST {
         return Err(conflict(format!("There are {ENTRIES_AT_MOST} tile servers already, the most there may be.")));
     }
     if !new {
@@ -316,7 +337,8 @@ fn write(app: &App, t: &mut TileServer, key: KeyChange, new: bool, seen: DateTim
             _ => {}
         }
     }
-    if all.iter().any(|x| x.id != t.id && x.name.eq_ignore_ascii_case(&t.name)) {
+    let renamed = all.iter().find(|x| x.id == t.id).is_none_or(|x| x.name != t.name);
+    if renamed && all.iter().any(|x| x.id != t.id && x.name.eq_ignore_ascii_case(&t.name)) {
         return Err(conflict(format!("A tile server named “{}” exists already.", t.name)));
     }
     // The entry and the end of the earlier active one are written together: never two are the active one.
@@ -327,9 +349,18 @@ fn write(app: &App, t: &mut TileServer, key: KeyChange, new: bool, seen: DateTim
     kept(app.store.try_change_tile_servers(None, &mut save))
 }
 
-/// `GET /api/viewitems/tileservers`: every entry. A key is never in it, only whether there is one.
+/// An entry as the page gets it: the Local one says whether its file is in.
+pub(super) fn shown(app: &App, t: &TileServer) -> Value {
+    let mut entry = json!(t);
+    if t.local {
+        entry["fileSet"] = json!(app.local_tiles.file_in());
+    }
+    entry
+}
+
+/// `GET /api/viewitems/tileservers`: every entry, the Local one first. A key is never in it, only whether there is one.
 pub async fn list(State(app): State<App>) -> R {
-    Ok(Json(json!({ "items": app.store.tile_servers() })))
+    Ok(Json(json!({ "items": app.store.tile_servers().iter().map(|t| shown(&app, t)).collect::<Vec<_>>() })))
 }
 
 /// `POST /api/viewitems/tileservers`: a new entry.
@@ -377,10 +408,10 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     super::unchanged_since(Some(super::must_name_modified(asked.modified).map_err(refused)?), before.modified, WHAT, OPEN_AGAIN).map_err(refused)?;
     let others = app.store.tile_servers();
     let own = own_address(&app, &uri, &headers);
-    let (mut t, key) = shaped(asked, &before, &others, Some(&own)).map_err(refused)?;
+    let (mut t, key) = if before.local { (shaped_local(asked, &before).map_err(refused)?, KeyChange::Keep) } else { shaped(asked, &before, &others, Some(&own)).map_err(refused)? };
     let parts = changes(&before, &t, &key);
     if parts.is_empty() {
-        return Ok(Json(json!(before)));
+        return Ok(Json(shown(&app, &before)));
     }
     // A name, who may choose it or who is active changes while the server is away too.
     let called = |t: &TileServer| (t.kind.clone(), t.url.clone(), t.style_url.clone(), t.glyphs_url.clone(), t.sprite_url.clone(), t.geocoder.clone(), t.allow_untrusted);
@@ -390,13 +421,18 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let written = write(&app, &mut t, key, false, before.modified);
     note(&app, &who, "Tile server changed", &format!("{}: {}", before.name, cut(&parts.join("; "), 600)), &written);
     written?;
-    Ok(Json(json!(t)))
+    Ok(Json(shown(&app, &t)))
 }
 
 /// `DELETE /api/viewitems/tileservers/{id}`. Its key goes with it.
 pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<super::Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "tile server changes", CHANGES_A_MINUTE)?;
     let t = app.store.tile_server(id).ok_or_else(|| not_found(WHAT))?;
+    if t.local {
+        let e = bad("The Local entry stays. Delete its map file instead.");
+        note_refused(&app, &who, "Tile server deleted", &t.name, &e);
+        return Err(e);
+    }
     let written = {
         let _editing = app.store.editing();
         kept(app.store.try_change_tile_servers(Some(id), &mut []))
@@ -415,7 +451,6 @@ mod tests {
     fn opened(at: &str) -> Own {
         Own { opened: Some(at.into()), port: Some(5290) }
     }
-    use serde_json::Value;
 
     fn ok(raw: &str) -> Result<String, String> {
         template(raw, &["z", "x", "y", "key"], &["z", "x", "y"], Some(&opened("vms.example")))

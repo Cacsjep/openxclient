@@ -121,6 +121,10 @@ impl Store {
                 db.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"), []).map_err(|e| format!("Cannot set up the database: {e}"))?;
             }
         }
+        // The Local entry of the tile servers is always there.
+        let local = crate::models::TileServer { id: crate::models::LOCAL_TILES, name: "Local".into(), local: true, ..Default::default() };
+        let json = serde_json::to_string(&local).map_err(|e| format!("Cannot set up the database: {e}"))?;
+        db.execute("INSERT OR IGNORE INTO tile_servers(id, json) VALUES(?1, ?2)", params![local.id.to_string(), json]).map_err(|e| format!("Cannot set up the database: {e}"))?;
         let long = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
         let audit_rows = db.query_row("SELECT count(*) FROM audit", [], |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as u64);
         Ok(Store { db: Mutex::new(db), long: Mutex::new(long), audit_rows: audit_rows.into(), edit: Mutex::new(()), changes: Default::default(), has_connection: Default::default(), unreadable_said: std::sync::atomic::AtomicBool::new(false) })
@@ -545,7 +549,7 @@ impl Store {
 
     pub fn tile_servers(&self) -> Vec<crate::models::TileServer> {
         let mut all: Vec<crate::models::TileServer> = self.read("tile_servers");
-        all.sort_by_key(|t| t.name.to_lowercase());
+        all.sort_by_key(|t| (!t.local, t.name.to_lowercase()));
         all
     }
 

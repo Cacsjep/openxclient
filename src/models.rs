@@ -165,6 +165,9 @@ impl Default for Map {
     }
 }
 
+/// The id of the Local entry of the tile servers, which is always there (`api\localtiles.rs`).
+pub const LOCAL_TILES: Uuid = Uuid::from_u128(0x00000000_0000_4000_8000_00006c6f6361);
+
 /// An entry of the tile servers (`api\tileservers.rs`). It holds no key: a key is kept sealed apart (`Store::tile_key`),
 /// so that no answer made of this value can carry it; `key_set` only says that there is one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -190,11 +193,13 @@ pub struct TileServer {
     pub geocoder: String,
     pub active: bool,
     pub modified: DateTime<Utc>,
+    /// The Local entry: its tiles come out of an uploaded file, and it has no address and no key.
+    pub local: bool,
 }
 
 impl Default for TileServer {
     fn default() -> Self {
-        TileServer { id: Uuid::new_v4(), name: String::new(), kind: "raster".into(), url: String::new(), style_url: String::new(), glyphs_url: String::new(), sprite_url: String::new(), attribution: String::new(), allow_untrusted: false, key_set: false, offered: false, geocoder: String::new(), active: false, modified: Utc::now() }
+        TileServer { id: Uuid::new_v4(), name: String::new(), kind: "raster".into(), url: String::new(), style_url: String::new(), glyphs_url: String::new(), sprite_url: String::new(), attribution: String::new(), allow_untrusted: false, key_set: false, offered: false, geocoder: String::new(), active: false, modified: Utc::now(), local: false }
     }
 }
 

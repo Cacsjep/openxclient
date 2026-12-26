@@ -28,9 +28,9 @@ use super::{fail, not_found, not_too_often, ApiError, App, Me, R};
 use crate::models::TileServer;
 
 /// The deepest zoom of a tile, as maps of the web have it.
-const ZOOM_AT_MOST: u32 = 22;
+pub(super) const ZOOM_AT_MOST: u32 = 22;
 /// The largest answer of a provider that is passed on.
-const BYTES_AT_MOST: usize = 2 * 1024 * 1024;
+pub(super) const BYTES_AT_MOST: usize = 2 * 1024 * 1024;
 const CALL_WITHIN: Duration = Duration::from_secs(10);
 const CONNECT_WITHIN: Duration = Duration::from_secs(5);
 const RESOLVE_WITHIN: Duration = Duration::from_secs(5);
@@ -45,13 +45,14 @@ const AT_ONCE_ALL: usize = 64;
 const SLOT_WAIT: Duration = Duration::from_secs(5);
 /// The longest a tile may be kept by the browser, whatever the provider says: an entry changed or deleted by an
 /// administrator, or another user of the same browser, must not be served old tiles for long.
-const KEEP_AT_MOST: u64 = 3600;
+pub(super) const KEEP_AT_MOST: u64 = 3600;
 /// What a search may ask: characters of the text, results passed on, searches a minute for one user.
 const SEARCH_AT_MOST: usize = 200;
 const RESULTS_AT_MOST: usize = 8;
 const SEARCHES_A_MINUTE: u32 = 30;
 const BASE_A_MINUTE: u32 = 120;
 const NOT_IN_USE: &str = "This tile server is not in use.";
+const TOO_MANY: &str = "Too many tiles are being fetched at once. Wait a moment";
 const ASSETS: [&str; 5] = ["style", "sprite.json", "sprite.png", "sprite@2x.json", "sprite@2x.png"];
 
 /// Marks an answer whose `Cache-Control` is the provider's: the guard leaves it as it is (otherwise it says `no-store`).
@@ -244,12 +245,12 @@ fn in_use(app: &App, id: &str) -> Result<TileServer, ApiError> {
 
 // ---------- the call
 
-struct Fetched {
-    status: StatusCode,
-    content_type: &'static str,
-    body: Vec<u8>,
-    cache_control: Option<String>,
-    etag: Option<String>,
+pub(super) struct Fetched {
+    pub(super) status: StatusCode,
+    pub(super) content_type: &'static str,
+    pub(super) body: Vec<u8>,
+    pub(super) cache_control: Option<String>,
+    pub(super) etag: Option<String>,
 }
 
 /// A provider's 204 is a tile with nothing in it (an empty vector tile has no content type): passed on empty.
@@ -439,7 +440,7 @@ async fn call_with(me: &Me, entry: TileServer, key: Option<String>, template: St
     // Checked again: what the settings hold is not trusted just because it was checked when it was saved.
     let url = reqwest::Url::parse(&fill(&template, &pairs)).map_err(|_| fail(StatusCode::BAD_GATEWAY, "The address of this tile server is not valid. An administrator can correct it."))?;
     may_be_called(&url, Some(&own)).map_err(|e| fail(StatusCode::BAD_GATEWAY, format!("The address of this tile server cannot be used: {e}")))?;
-    let slot = Slot::wait_for(&me.user, SLOT_WAIT).await.ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, "Too many tiles are being fetched at once. Wait a moment"))?;
+    let slot = Slot::wait_for(&me.user, SLOT_WAIT).await.ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, TOO_MANY))?;
     let mut done = EndsWithRequest(crate::log::spawn(async move {
         let _slot = slot;
         fetch(entry, url, tag, expect, key, kept).await
@@ -586,9 +587,32 @@ pub async fn tile(State(app): State<App>, Extension(me): Extension<Me>, uri: Uri
     not_too_often(&me.user, "map tiles", TILES_A_MINUTE)?;
     let (z, x, y) = coordinates(&z, &x, &y).ok_or_else(invalid)?;
     let entry = in_use(&app, &server)?;
+    if entry.local {
+        return from_file(&app, &me, (z, x, y), &headers).await;
+    }
     let expect = if entry.kind == "vector" { Expect::Vector } else { Expect::Raster };
     let template = entry.url.clone();
     pass_through(&app, &me, entry, template, vec![("z", z.to_string()), ("x", x.to_string()), ("y", y.to_string())], (&uri, &headers), expect).await
+}
+
+/// A tile of the Local entry, out of its file: no call goes out, and a user has as many at once as of a provider.
+/// A vector tile is sent as it is stored.
+async fn from_file(app: &App, me: &Me, (z, x, y): (u32, u32, u32), headers: &HeaderMap) -> Result<Response, ApiError> {
+    let slot = Slot::wait_for(&me.user, SLOT_WAIT).await.ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, TOO_MANY))?;
+    let held = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).and_then(validator).map(str::to_string);
+    let app = app.clone();
+    let got = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        app.local_tiles.tile(z, x, y, held.as_deref())
+    })
+    .await
+    .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The tile could not be read"))??;
+    let packed = got.status == StatusCode::OK && got.body.starts_with(&[0x1f, 0x8b]);
+    let mut response = respond(got);
+    if packed {
+        response.headers_mut().insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+    Ok(response)
 }
 
 /// `GET /api/viewing/mapassets/{server}/{*asset}`: the style, a sprite or a range of glyphs of a vector entry, by
@@ -633,7 +657,9 @@ pub async fn asset(State(app): State<App>, Extension(me): Extension<Me>, uri: Ur
 /// turned off. Never an address or a key.
 pub async fn base(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     not_too_often(&me.user, "map base", BASE_A_MINUTE)?;
-    let all = app.store.tile_servers();
+    let mut all = app.store.tile_servers();
+    // Local is a base map to draw only with a file in, and not yet with a vector one.
+    all.retain(|t| !t.local || (app.local_tiles.file_in() && t.kind != "vector")); // phase 2 of docs\plans\local-tiles-plan.md takes the second away
     let off = !all.is_empty() && !all.iter().any(|t| t.active);
     let all = base_maps(all);
     let items: Vec<Value> = all.iter().map(|t| json!({ "id": t.id, "name": t.name, "kind": t.kind, "attribution": t.attribution })).collect();
