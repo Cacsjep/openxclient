@@ -1,6 +1,6 @@
 ---
 title: Tile servers
-description: Where the pictures of a geographic map come from in OpenXClient, what to enter for OpenStreetMap, a server of your own or another provider, and what the service does and does not keep.
+description: Where the pictures of a geographic map come from in OpenXClient, what to enter for OpenStreetMap, a server of your own or another provider, how to use a map file without any server, and what the service does and does not keep.
 ---
 
 A **geographic map** in OpenXClient draws its ground from a **tile server** that an administrator sets under
@@ -40,10 +40,41 @@ calls the provider with the address and the key you entered. The key is stored s
 Addresses begin with `https://` or `http://`. With `http://` nothing is encrypted between the service and the tile
 server, a key included: use it in your own network only. The server may be on the internet or in your own network; on
 the computer of OpenXClient itself write `localhost` with the port of the
-tile server. Redirects are not followed. PMTiles files are not supported.
+tile server. Redirects are not followed. PMTiles files are not supported; an MBTiles file is used through the entry [Local](#local-a-map-file-instead-of-a-server).
 
 An entry is saved only when the server answers: OpenXClient asks for a tile of the whole world, or of Austria if
 there is none, and for the style and the sprite if you gave them. If that fails, the dialog says why and nothing is saved.
+
+## Local: a map file instead of a server
+
+The entry **Local** is always in the list. With it OpenXClient is its own tile server: you upload one map file, and
+geographic maps work without any way to the internet.
+
+1. Get a map of your region as an **MBTiles** file. Vector files must be in the **OpenMapTiles** layout, which most
+   providers of OpenStreetMap extracts use; raster files (PNG, JPEG or WebP tiles, for example satellite pictures) are
+   taken as they are.
+2. Press **Upload…** on the row Local and choose the file. The page shows how far the upload is. OpenXClient then
+   checks the file and says why if it cannot use it.
+3. Switch Local on to make it the base map of everybody, or press **Users can choose it** to offer it under **Base map**.
+
+| | |
+| --- | --- |
+| **Replace…** | Uploads another file in place of the one in use. If the new file is refused, the old one stays. |
+| **Delete file…** | Deletes the file from the computer of the service and switches Local off. |
+| **Size limit…** | How large a file may be: 20 GB at first, 1 to 1000 GB. An upload is also refused when it would leave less than 2 GB free on the disk. |
+
+- **One file.** A new upload takes the place of the earlier one. A larger region comes as one file from its provider.
+- **Vector files are drawn in a dark and a light style of OpenXClient**, which follows the theme of the page: land,
+  water, green, roads, railways, borders, buildings and the names of places, roads and waters. There are no icons of
+  shops and the like.
+- **Names are written with a font of your computer** (Segoe UI on Windows). OpenXClient brings no font, so the names
+  can look slightly different from one computer to another.
+- **Deeper than the file.** A file has tiles down to a zoom level its provider chose. Zoomed in further, the map
+  shows the deepest tiles larger: a file that ends at zoom 12 shows roads and names but no single buildings.
+- **No search.** A map file holds no index of places, so the search box of a map finds nothing in it. With another
+  entry that has a search address the search works as before.
+- The file is kept as `tiles\local.mbtiles` in the data folder of the service. The text its provider wrote into it as
+  attribution is shown in the corner of the map.
 
 ## Several base maps
 
@@ -101,8 +132,8 @@ written here, with `{z}`, `{x}` and `{y}`.
 
 ## What the service keeps
 
-Nothing. Each tile is fetched when your browser asks for it and passed on; the service stores no tile and fetches no
-neighbouring tile or zoom level ahead. The provider's own caching headers are passed on, so your browser may keep a tile
+Of a tile server, nothing. Each tile is fetched when your browser asks for it and passed on; the service stores no tile and fetches no
+neighbouring tile or zoom level ahead. The one thing it keeps is the map file you upload for **Local**. The provider's own caching headers are passed on, so your browser may keep a tile
 as long as the provider allows.
 
 Providers' terms differ, and some do not allow tiles to pass through a server. Whether yours does, and whether your use

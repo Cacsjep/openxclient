@@ -7,6 +7,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Added
+
+- **Maps without a tile server**: Upload a map file (MBTiles) under Tile Servers and OpenXClient draws geographic maps from it, with no way to the internet; see the docs for the limits.
+
 ### Changed
 
 - **Devices under their hardware**: In the tree a hardware shows its cameras and its other devices in use, and everything disabled in one row that opens on a press.

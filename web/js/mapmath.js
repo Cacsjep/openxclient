@@ -124,6 +124,8 @@ export function restyle(style, where) {
     if (s.type === 'vector') {
       out.sources[id] = { type: 'vector', tiles: [where.tiles], maxzoom: VECTOR_ZOOM };
       for (const key of ['minzoom', 'maxzoom']) if (number(s[key]) !== undefined) out.sources[id][key] = s[key];
+      // Where the source has tiles at all (a local file of one region): nothing is asked for outside of it.
+      if (Array.isArray(s.bounds) && s.bounds.length === 4 && s.bounds.every((n) => number(n) !== undefined)) out.sources[id].bounds = [...s.bounds];
     } else if (s.type === 'geojson' && s.data && typeof s.data === 'object') {
       out.sources[id] = { type: 'geojson', data: JSON.parse(JSON.stringify(s.data)) };
     } else continue;
