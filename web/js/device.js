@@ -9,7 +9,7 @@ import { can as allowed, sameId } from './state.js';
 import { formDialog, confirmDialog, divider, enabledWord, keepFocus } from './ui.js';
 import { pickDialog, topicOf } from './picker.js';
 import { go, view as openViewing } from './nav.js';
-import { HIDDEN, LEFT, label, yes, day, plain, pair, facts, copyId, shownId, control, chosen, walked, rowsOf, sentence, found, section, cards, grouped, groupCards, groupTables } from './sheet.js';
+import { HIDDEN, LEFT, label, yes, day, plain, pair, facts, copyId, shownId, control, chosen, walked, rowsOf, sentence, found, section, cards, grouped, groupRows, groupCard, groupCards, groupTables } from './sheet.js';
 import { streamTable, streamEntries, streamChanges } from './streams.js';
 import { liveView, liveTiles, stateWord, figures } from './live.js';
 import { EVERY, poll, tell, keeps, lastStatus, rereadTree, hardwareById, starting, startingHardware, notStarting } from './status.js';
@@ -294,7 +294,7 @@ export const forgetChanges = (hardwareId) => openOn(hardwareId)?.discard();
 
 /** The longest name of a hardware or a device: Milestone cuts a longer one off without a word. The service refuses more. */
 export const NAME_AT_MOST = 256;
-const CAMERA_TABS = [['info', 'Info'], ['settings', 'Settings'], ['record', 'Record'], ['motion', 'Motion'], ['events', 'Events'], ['client', 'Client'], ['privacy', 'Privacy'], ['presets', 'Presets', (cfg) => cfg.camera?.ptzEnabled === true]];
+const CAMERA_TABS = [['info', 'General'], ['settings', 'Streams'], ['record', 'Recording'], ['motion', 'Motion'], ['events', 'Events'], ['client', 'Client'], ['privacy', 'Privacy'], ['presets', 'Presets', (cfg) => cfg.camera?.ptzEnabled === true]];
 // [tab, group, key, text, what to add to Milestone's definition]: the camera's own properties, as fields.
 export const CAMERA_FIELDS = [
   ['Info', 'General', 'name', 'Name', { maxLength: NAME_AT_MOST }], ['Info', 'General', 'shortName', 'Short name', { maxLength: 400 }], ['Info', 'General', 'description', 'Description', { maxLength: 400 }], ['Info', 'General', 'enabled', 'Enabled'],
@@ -325,8 +325,10 @@ export function recordCard(entries, x, ...more) {
  * The storage of a device as the last line of that card (owner's choice of a draft, 2026-12-24): the word, how long the storage
  * keeps and how large it gets, then `el`, its name or the choice. Its path and what the device uses there are the tip.
  */
+/** How long a storage keeps and how large it gets: "3 days · up to 20.0 GB". */
+const keptWords = (st) => [st?.retainMinutes ? keeps(st.retainMinutes) : '', st?.maxSize ? `up to ${bytes(st.maxSize * 1048576)}` : ''].filter(Boolean).join(' · ');
 export function storageLine(st, used, el) {
-  const words = [st?.retainMinutes ? keeps(st.retainMinutes) : '', st?.maxSize ? `up to ${bytes(st.maxSize * 1048576)}` : ''].filter(Boolean).join(' · ');
+  const words = keptWords(st);
   const tip = [st?.diskPath, used ? `${bytes(used)} used by this device` : ''].filter(Boolean).join(' · ');
   return h('div', { class: 'row sto-line' }, h('span', { class: 'sec cam-key' }, 'Storage'), words ? h('span', { class: 'sto-info', 'data-tip': tip || null }, words) : h('span', { class: 'grow' }), el);
 }
@@ -348,7 +350,9 @@ export const CLIENT_FIELDS = [['Client', 'Client settings', 'shortcut', 'Shortcu
 const KINDS = { cameras: 'Cameras', microphones: 'Microphones', speakers: 'Speakers', metadata: 'Metadata', inputEvents: 'Inputs', outputs: 'Outputs' };
 
 // How the settings of a driver are put together: by what their keys are like. The rest stays under the name Milestone gives.
-export const CAMERA_GROUPS = [['Recording in the camera', 'database', /^(recorder|edgeStorage)/i], ['Connection', 'repeat', /^(rtsp|transport|delivery|keepAlive|retrieval|connection)/i], ['Pan, tilt, zoom', 'search', /ptz/i]];
+const IN_CAMERA = 'Recording in the camera';
+const PTZ_GROUP = 'Pan, tilt, zoom';
+export const CAMERA_GROUPS = [[IN_CAMERA, 'database', /^edgeStorage/i], ['Connection', 'repeat', /^(rtsp|transport|delivery|keepAlive|retrieval|connection)/i], [PTZ_GROUP, 'search', /ptz/i]];
 const HARDWARE_GROUPS = [['Edge recordings', 'database', /^edge/i], ['Sound', 'mic', /^audio/i], ['Metadata', 'tag', /metadata/i], ['Video', 'cctv', /^(video|syncFirstStream|rotation|fps$)/i], ['Inputs', 'input', /^input/i], ['HTTPS', 'lock', /^(https|authentication)/i], ['Management', 'shield', /^(user|network|firmwareUpgrade)/i]];
 /** The settings that are not those of a stream: these are in the table of the streams. */
 export const cameraSettings = (cfg) => walked('Settings', 'settings', cfg.settings, cfg.definitions?.settings, LEFT.camera).filter((e) => e.path[1] !== 'stream');
@@ -471,6 +475,29 @@ function storagePicker(cfg, x, used) {
   return [to ? storageLine(list.find((s) => sameId(s.id, to.storage)), 0, h('span', { class: 'cam-ctl' }, pick)) : storageLine(cfg.storage, used, h('span', { class: 'cam-ctl' }, pick)), to ? h('p', { class: 'hint' }, `What was recorded so far stays in “${cfg.storage?.name || 'the old storage'}”, as long as that keeps it.`) : null];
 }
 
+// The tab a value is on, as the search over all tabs says it.
+const TAB_OF = { Info: 'General', Settings: 'Streams', Record: 'Recording' };
+/** Whether the camera has PTZ: the settings of PTZ are shown only then (it is switched on on the tab PTZ of its hardware). */
+const hasPtz = (cfg) => cfg.camera?.ptzEnabled === true || cameraSettings(cfg).some((e) => /^ptzenabled$/i.test(e.k) && String(e.v).toLowerCase() === 'true');
+/**
+ * The driver's settings that are not of a stream, by where the page of one camera shows them: its group General in the card General of the
+ * first tab, what the camera records in itself on Recording, PTZ only with a PTZ camera, the rest under the streams.
+ */
+function driverGroups(cfg) {
+  const groups = grouped(cameraSettings(cfg), CAMERA_GROUPS).filter((g) => g.title !== PTZ_GROUP || hasPtz(cfg));
+  const of = (title) => groups.find((g) => g.title === title);
+  return { general: of('General'), inCamera: of(IN_CAMERA), rest: groups.filter((g) => g.title !== 'General' && g.title !== IN_CAMERA) };
+}
+/** Every value of a camera as the search shows it: under the tab and the card it stands in, without what the page does not show. */
+function searched(cfg, x) {
+  const ptz = hasPtz(cfg);
+  return cameraEntries(cfg, x).flatMap((e) => {
+    if (e.tab !== 'Settings' || e.path[1] === 'stream') return [{ ...e, tab: TAB_OF[e.tab] || e.tab }];
+    const group = CAMERA_GROUPS.find(([, , like]) => like.test(e.k))?.[0] || e.group || 'General';
+    if (group === PTZ_GROUP && !ptz) return [];
+    return [{ ...e, group, tab: group === 'General' ? 'General' : group === IN_CAMERA ? 'Recording' : 'Streams' }];
+  });
+}
 export function cameraPage(main, { chrome, param }) {
   const id = param;
   // Recordings, the timeline, snapshots and PTZ of this camera are in the Viewing mode.
@@ -486,6 +513,7 @@ export function cameraPage(main, { chrome, param }) {
   const stage = h('div', { class: 'cam-view' }, holder, easel);
   const figuresLine = h('div', { class: 'live-facts cam-line' });
   const toolsLine = h('div', { class: 'live-facts cam-line area-bar', hidden: true });
+  const under = h('div', { class: 'cam-under' }); // what is only read, under the picture on every tab
   const failed = h('ak-banner', { kind: 'bad', class: 'status-box', hidden: true });
   const paintOn = (a) => { fill(easel, a.canvas); fill(toolsLine, a.bar); easel.hidden = toolsLine.hidden = false; figuresLine.hidden = true; stage.classList.add('painting'); return a; };
   const paintOff = () => { if (easel.hidden) return; fill(easel); fill(toolsLine); easel.hidden = toolsLine.hidden = true; figuresLine.hidden = false; stage.classList.remove('painting'); };
@@ -500,14 +528,26 @@ export function cameraPage(main, { chrome, param }) {
     const entries = cameraEntries(cfg, x);
     const recorderId = hw?.relations?.parent?.type === 'recordingServers' ? hw.relations.parent.id : row?.recorderId || '';
     const recorderName = lastStatus()?.recorders?.find((r) => r.id === recorderId)?.name || row?.recorderName || '';
-    if (tab === 'info') {
-      return cards(section('General', rowsOf(entries, 'Info', 'General', x), copyId(c.id || id)),
-        section('Hardware', facts(pair('Hardware', hw?.name || row?.hardwareName, { to: hw?.id && recorderId ? `status/recorder:${recorderId}/hw:${hw.id}` : '' }),
-          pair('Recording server', recorderName, { to: recorderId ? `status/recorder:${recorderId}` : '' }),
-          pair('Model', hw?.model), pair('Address', hw?.address || row?.address), pair('Enabled', hw ? yes(hw.enabled) : ''), shownId(c.id || id))));
-    }
-    if (tab === 'record') {
-      return cards(recordCard(entries, x, storagePicker(cfg, x, row?.usedBytes)));
+    // The storage is said by its line in the card Recording while that tab shows.
+    fill(under, section('Hardware', facts(pair('Hardware', hw?.name || row?.hardwareName, { to: hw?.id && recorderId ? `status/recorder:${recorderId}/hw:${hw.id}` : '' }),
+      pair('Recording server', recorderName, { to: recorderId ? `status/recorder:${recorderId}` : '' }),
+      pair('Model', hw?.model), pair('Address', hw?.address || row?.address), hw?.enabled === false ? pair('Enabled', yes(false)) : null,
+      tab === 'record' ? null : [pair('Storage', cfg.storage?.name), pair('Kept for', keptWords(cfg.storage))], shownId(c.id || id))));
+    const driver = driverGroups(cfg);
+    if (tab === 'info') return cards(section('General', rowsOf(entries, 'Info', 'General', x), groupRows(driver.general, x), copyId(c.id || id)));
+    if (tab === 'settings') return [streamTable(cfg, x, LEFT.camera), groupTables(driver.rest, x)];
+    if (tab === 'record') return cards(recordCard(entries, x, storagePicker(cfg, x, row?.usedBytes)), groupCard(driver.inCamera, x));
+    if (tab === 'motion') {
+      const m = cfg.motionDetections?.[0];
+      if (!m) return h('ak-empty', { heading: 'Not available', text: 'Milestone did not give the motion detection to the service.' });
+      // While motion detection is off only its card with the switch stands there: the rest, and the grid over the picture, come with it.
+      const lead = rowsOf(entries, 'Motion', 'Motion detection', x);
+      const on = lead.find((r) => r.dataset.k === 'enabled')?.isOn() !== false;
+      const areas = on && typeof m.excludeRegions === 'string' ? paintOn(motionAreas(m, x, mem, picture)) : null;
+      const motion = section('Motion detection', on ? lead : lead.filter((r) => r.dataset.k === 'enabled'));
+      motion?.querySelector('.set-head ak-switch')?.addEventListener('change', () => { x.redraw(); side.el.querySelector('.cam-conf .set-card.motion-lead .set-head ak-switch')?.focus(); });
+      motion?.classList.add('motion-lead');
+      return cards(motion, on ? [['Sensitivity', 'Detection'].map((g) => section(g, rowsOf(entries, 'Motion', g, x))), section('Exclude regions', rowsOf(entries, 'Motion', 'Exclude regions', x), areas?.rows)] : null);
     }
     if (tab === 'events') return eventsTab('hardwareDeviceEvents', cfg.hardwareDeviceEvents, d.hardwareDeviceEvents, x);
     if (tab === 'client') {
@@ -516,13 +556,6 @@ export function cameraPage(main, { chrome, param }) {
       return [section('Client settings', rowsOf(entries, 'Client', 'Client settings', x)), relatedDevices(cs, cfg, x, d.clientSettings?.[0]?.related)];
     }
     if (tab === 'presets') return (mem.presets ||= presetsPane({ id, name: c.name || '' }));
-    if (tab === 'settings') return [streamTable(cfg, x, LEFT.camera), groupTables(grouped(cameraSettings(cfg), CAMERA_GROUPS), x)];
-    if (tab === 'motion') {
-      const m = cfg.motionDetections?.[0];
-      if (!m) return h('ak-empty', { heading: 'Not available', text: 'Milestone did not give the motion detection to the service.' });
-      const areas = typeof m.excludeRegions === 'string' ? paintOn(motionAreas(m, x, mem, picture)) : null;
-      return cards(['Motion detection', 'Sensitivity', 'Detection'].map((g) => section(g, rowsOf(entries, 'Motion', g, x))), section('Exclude regions', rowsOf(entries, 'Motion', 'Exclude regions', x), areas?.rows));
-    }
     const pp = cfg.privacyProtections?.[0];
     if (!pp) return h('ak-empty', { heading: 'Not available', text: 'Milestone did not give the privacy masking to the service.' });
     const masks = paintOn(privacyAreas(pp, x, mem, picture));
@@ -530,7 +563,7 @@ export function cameraPage(main, { chrome, param }) {
   }
 
   const side = pane({ tabs: CAMERA_TABS, store: 'oxc.camera.tab', base: `cameras/${encodeURIComponent(id)}`, own: 'camera', parts: new Set(['settings', 'streams', 'clientSettings', 'hardwareDeviceEvents', 'motionDetections', 'privacyProtections', 'storage']),
-    locked: !allowed('cameras'), read: () => get(`cameras/${encodeURIComponent(id)}`), draw, entries: cameraEntries, many: (d) => (d.part === 'streams' ? streamChanges(d.value, d.original) : 1), clear: paintOff, changed: () => loop?.now(),
+    locked: !allowed('cameras'), read: () => get(`cameras/${encodeURIComponent(id)}`), draw, entries: searched, many: (d) => (d.part === 'streams' ? streamChanges(d.value, d.original) : 1), clear: paintOff, changed: () => loop?.now(),
     switched: (on) => (on ? starting([{ id, name: named, hardware: side.cfg()?.hardware?.id || '' }]) : notStarting([id])) });
 
   const show = (r) => {
@@ -545,7 +578,7 @@ export function cameraPage(main, { chrome, param }) {
     fill(figuresLine, stateWord(r), h('span', { class: 'live-fig' }, r.state === 'online' ? figures(r) || 'No figures yet' : r.reason || ''));
   };
   openPage = { main, side, covers: (hid) => sameId(side.cfg()?.hardware?.id ?? '', hid) || (hardwareById(hid)?.cameraIds || []).includes(id) };
-  fill(main, failed, split(h('div', { class: 'cam-stage' }, stage, figuresLine, toolsLine), side.el));
+  fill(main, failed, split(h('div', { class: 'cam-stage' }, stage, figuresLine, toolsLine, under), side.el));
   fill(holder, h('ak-empty', { kind: 'loading', heading: 'Reading the camera' }));
   side.reload();
   const loop = poll(main, async () => {
@@ -609,6 +642,7 @@ export function hardwarePage(main, { chrome, param }) {
   const grid = h('div', { class: 'live-grid hw-grid' });
   const stage = h('div', { class: 'cam-view' });
   const summary = h('div', { class: 'live-facts cam-line' });
+  const under = h('div', { class: 'cam-under' }); // what is only read, under the pictures on every tab
   const failed = h('ak-banner', { kind: 'bad', class: 'status-box', hidden: true });
   let rows = null; // its cameras as the status has them
 
@@ -618,6 +652,9 @@ export function hardwarePage(main, { chrome, param }) {
     const entries = hardwareEntries(cfg, x);
     const general = cfg.hardwareDriverSettings?.[0]?.hardwareDriverSettings || {};
     const driver = cfg.driver || null;
+    fill(under, section('Device', facts(pair('Model', hw.model), pair('MAC address', plain(general.macAddress)), pair('Firmware version', plain(general.firmwareVersion)), pair('Driver', driver?.name),
+      pair('Recording server', cfg.recorder?.id ? cfg.recorder.name || lastStatus()?.recorders?.find((r) => r.id === cfg.recorder.id)?.name || '' : '', { to: `status/recorder:${cfg.recorder?.id}` }),
+      pair('Password last changed', day(hw.passwordLastModified)), pair('Changed', day(hw.lastModified)), shownId(hw.id || id))));
     if (tab === 'info') {
       const network = rowsOf(entries, 'Info', 'Network', x);
       // A button at the end of the row of a value, where its field stands, so the fields of the card end in one line; without that row a row of its own.
@@ -628,11 +665,8 @@ export function hardwarePage(main, { chrome, param }) {
       };
       const web = /^https?:\/\//i.test(hw.address || '') ? h('a', { class: 'pill tiny icon', href: hw.address, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Open the web page of the device', 'data-tip': 'Open the web page of the device' }, icon('open')) : null;
       const password = allowed('hardware') ? h('button', { class: 'pill tiny', type: 'button', onclick: async () => { if (await changePassword(id, hw.name)) { toast(`Changed the password of “${hw.name}”`, { kind: 'ok' }); x.reload(); } } }, 'Change password…') : null;
-      return cards(section('General', rowsOf(entries, 'Info', 'General', x), copyId(hw.id || id),
-        facts(pair('Model', hw.model), pair('MAC address', plain(general.macAddress)), pair('Firmware version', plain(general.firmwareVersion)), pair('Driver', driver?.name),
-          pair('Recording server', cfg.recorder?.id ? cfg.recorder.name || lastStatus()?.recorders?.find((r) => r.id === cfg.recorder.id)?.name || '' : '', { to: `status/recorder:${cfg.recorder?.id}` }), shownId(hw.id || id))),
-        section('Network', network, beside('address', 'Web page of the device', web), beside('userName', 'Password', password),
-          facts(pair('Password last changed', day(hw.passwordLastModified)), pair('Changed', day(hw.lastModified)))));
+      return cards(section('General', rowsOf(entries, 'Info', 'General', x), copyId(hw.id || id)),
+        section('Network', network, beside('address', 'Web page of the device', web), beside('userName', 'Password', password)));
     }
     if (tab === 'settings' || tab === 'ptz') {
       const list = entries.filter((e) => e.tab === (tab === 'ptz' ? 'PTZ' : 'Settings'));
@@ -665,7 +699,7 @@ export function hardwarePage(main, { chrome, param }) {
   }
 
   openPage = { main, side, covers: (hid) => sameId(hid, id) };
-  fill(main, failed, split(h('div', { class: 'cam-stage' }, stage, summary), side.el));
+  fill(main, failed, split(h('div', { class: 'cam-stage' }, stage, summary, under), side.el));
   fill(stage, h('ak-empty', { kind: 'loading', heading: 'Reading the hardware' }));
   side.reload();
   const loop = poll(main, async () => {

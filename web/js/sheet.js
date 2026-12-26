@@ -39,7 +39,7 @@ export const shownId = (id) => (navigator.clipboard ? null : pair('Id', id, { cl
 // ---------- cards: what belongs together, with an icon and a name; the switch it is about stands in its head
 
 // The icon of a card by its title (of Milestone or ours); a title that is not here has the plain one.
-const CARD_ICONS = { General: 'tune', Hardware: 'chip', Recording: 'play', Storage: 'database', Network: 'repeat',
+const CARD_ICONS = { General: 'tune', Hardware: 'chip', Device: 'chip', Recording: 'play', Storage: 'database', Network: 'repeat',
   'Motion detection': 'pulse', Sensitivity: 'tune', Detection: 'search', 'Exclude regions': 'square', 'Privacy masking': 'lock', 'Client settings': 'camera', 'Related cameras': 'cctv',
   'Public address': 'shapes', Multicast: 'repeat', 'Address range': 'repeat', 'Port range': 'repeat', Datagrams: 'repeat', 'Failover groups': 'serverswap', 'Hot standby': 'serverswap', Port: 'repeat', Failover: 'serverswap',
   'Mobile server': 'server', Features: 'dashboard', 'Internet access': 'shapes', 'Video streaming': 'play', Logging: 'comment', Investigations: 'search', 'Export formats': 'output', 'Video Push': 'cctv', Notifications: 'bell',
@@ -111,8 +111,11 @@ export function grouped(entries, rules = []) {
   }
   return [...groups.values()].sort((a, b) => place(a) - place(b) || byName(a.title, b.title));
 }
+/** The values of a group as rows, and a group as a card of them. */
+export const groupRows = (g, x) => (g?.list || []).map((e) => line(e, x));
+export const groupCard = (g, x) => (g ? rowCard(g.title, groupRows(g, x), g.icon) : null);
 /** Groups as cards. */
-export const groupCards = (groups, x) => cards(groups.map((g) => rowCard(g.title, g.list.map((e) => line(e, x)), g.icon)));
+export const groupCards = (groups, x) => cards(groups.map((g) => groupCard(g, x)));
 
 // ---------- a table to read: a value is pressed to become a field
 
@@ -288,7 +291,7 @@ const PTZ_CAN = [/^ptzcenteronpositioninview$/, /^ptzcenterandzoomtorectangle$/,
 export const LEFT = {
   hardware: among([...PTZ_CAN, /multicast/, 'Absolute time', 'Zipstream Supported Type', 'OSD Metadata Type', 'Bandwidth', 'Serial number', 'Detected Model Name']),
   device: among([/multicast/]),
-  camera: among([/^brightness$/, /^sharpness$/, /^contrast$/, /^saturation$/, /^white ?balance/, /^black ?and ?white ?mode$/, /^osd/, /multicast/, ...PTZ_CAN]),
+  camera: among([/^brightness$/, /^sharpness$/, /^contrast$/, /^saturation$/, /^white ?balance/, /^black ?and ?white ?mode$/, /^osd/, /multicast/, /^recorder/, /^camera ?name$/, ...PTZ_CAN]), // recorder…: the camera's own recorder; the name the driver keeps beside Milestone's (owner, 2026-12-26)
 };
 const NONE_LEFT = () => false;
 

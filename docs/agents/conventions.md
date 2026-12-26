@@ -169,13 +169,30 @@ Rules and alarm definitions in detail:
   the External identity provider (General and Redirect addresses left, Claims right), a rule (General over its drawing), a time profile,
   a notification profile (General left, Pictures from "Include images" on right), a user-defined, analytics and generic event (General left,
   "Named by" right), an alarm definition (Trigger left, When and Handling right) and the tab General of a role (General and Client left,
-  Sign in right). A card is half the page, its title in its head, thin lines between its rows, a field with its border, a text field at
+  Sign in right). A card is half the page, its title in its head, thin lines between its rows, a large text field at
   most two thirds of the card; what is as wide as the page (the drawing of a rule, the appointments) stays below. No form row is as
   wide as the page. The lists Tile Servers and AI Assistant keep their width (owner, 2026-12-26).
-- **Settings are cards side by side** (owner's choice): camera (all tabs but Settings), hardware, the other devices, recording,
+- **One row of a setting on every page** (owner's choice of drafts, 2026-12-26; `.set-rows > .row` in `app.css`): 38 px high, with a switch
+  or with a field; a field is 28 px high (`--ctl-s`) and has its border; a text field is up to 330 px wide (at most 62 % of its card), a
+  choice 190 px, a number 140 px. A sentence row (`.stc`), a large text field (`rows`), a field with a button beside it and the rows of a
+  list keep their own size. A new page takes these rows (`card`, `section` of `sheet.js`) and sets no height or width of its own.
+- **What is only read about a camera or a hardware stands under its picture, on every tab** (owner's choice of drafts, 2026-12-26;
+  `.cam-under` in `device.js`): for a camera the card Hardware (hardware and recording server as links, model, address, "Enabled: No" only
+  while the hardware is off, the storage and how long it keeps, which the tab Recording leaves to the line of its card); for a hardware
+  the card Device (model, MAC address, firmware, driver, recording server, when the password and the hardware were changed).
+  **A camera has the tabs General, Streams, Recording, Motion, Events, Client, Privacy and, with PTZ, Presets** (owner, 2026-12-26): General is
+  one card General: the camera's own values, then what the driver has in its group General (`driverGroups` in `device.js`). Streams is
+  the table of streams and the rest of the driver's settings; the group "Pan, tilt, zoom" is there only for a camera with PTZ (`hasPtz`;
+  PTZ is switched on on the tab PTZ of the hardware). Recording is the card Recording, the card "Recording in the camera" (the driver's
+  settings of the edge storage of the camera, which Management Client lists under General; those of the camera's own recorder, "Recorder …", and the driver's "Camera name"
+  are not shown at all: `LEFT.camera` in `sheet.js`, owner, 2026-12-26). Motion is the card Motion
+  detection with its switch, and only while that is on its other settings, the cards Sensitivity, Detection and Exclude regions and the
+  grid over the picture. The search over all tabs names these tabs and cards and leaves out what the page does not show (`searched`). Several cameras at once keep the
+  tabs Settings, Record, Motion and Client (`many.js`).
+- **Settings are cards side by side** (owner's choice): camera (all tabs but Streams), hardware, the other devices, recording,
   failover and mobile server, Connection. The switch a card is about stands in its head; what counts only while a switch is on
   is hidden while it is off. **What is only read stands in two columns, the name small above the value** (owner's choice of
-  drafts, 2026-12-25; `facts` of `pair` in `sheet.js`): on the Info tab of a hardware, a camera, the other devices, a recording server, a failover server
+  drafts, 2026-12-25; `facts` of `pair` in `sheet.js`): under the picture of a hardware and a camera, on the Info tab of the other devices, a recording server, a failover server
   and a failover group, in the first card of a mobile server and in the card Management server of the Licences page, under a line
   where rows of settings stand above; a value that leads to a page is a link with an arrow. **An id is not shown: "Copy Id" in
   the head of the card General copies it** (`copyId`; a page without a clipboard shows it among the facts, `shownId`). The group a
@@ -183,14 +200,14 @@ Rules and alarm definitions in detail:
   of a draft, 2026-12-25): the cards General, Failover and Network; Network has "Enable public access" as its first line (a row marked
   `set-line` does not go into the head of its card), the public address and port under it while it is on, then "Multicast source IP address". The Info
   tab of a hardware has the cards General and Network: the web page of the device opens from the button at the end of the address,
-  the password is changed beside the user name, and the driver is its name alone. **The Record tab is one card "Recording" of sentences** (owner's choice of drafts, 2026-12-24; `recordCard`
+  the password is changed beside the user name, and the driver is its name alone. **The first card of the tab Recording (Record on the other pages) is "Recording", of sentences** (owner's choice of drafts, 2026-12-24; `recordCard`
   in `device.js`, the same on the page of a camera, of another device and of several cameras): its switch in the head, then
   "Keep the [3] seconds before", "Stop a manual recording after [5] minutes" and, for cameras, "Record on related devices too" and, for one camera whose driver says it
   records in itself (6.8), "Fetch recordings from the camera when the connection is back",
   each with its switch in front of the words (`sentence` in `sheet.js`; owner, 2026-12-25), and all of them dimmed, still to change, while Recording itself is off (`rec-off`). The value of a sentence is dimmed and cannot be changed
   while its switch is off; it is not hidden. The storage is the last line of that card (owner's choice of a draft, 2026-12-24; `storageLine`):
   the word, how long the storage keeps and how large it gets ("3 days · up to 20.0 GB"; its path and what the device uses there as the tip), then
-  its name, for a camera the choice. The Record tab has no card Storage and shows neither the edge storage nor the failover setting. Other cards keep their rows; a sentence row is for a switch with one value. **Camera › Settings is a table** (owner's choice): a column per stream in use, the rest of the
+  its name, for a camera the choice. There is no card Storage, and the tab shows neither the edge storage nor the failover setting. Other cards keep their rows; a sentence row is for a switch with one value. **Camera › Streams is a table** (owner's choice): a column per stream in use, the rest of the
   settings as small tables; a value is pressed to become a field (Enter, a choice or leaving it closes it, Escape puts it
   back). Of several streams only what differs is shown until asked for all. There is no tab Streams: what a stream is used
   for stands on it, streams are added and removed like any change, with Save.

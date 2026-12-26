@@ -112,11 +112,13 @@ The dialog cannot be closed while it writes to Milestone; the wait for the first
 
 ## The page of a hardware
 
-Press a hardware in the tree. On the left are the live pictures of its enabled cameras, on the right its tabs:
+Press a hardware in the tree. On the left are the live pictures of its enabled cameras and, under them, what is only read: model, MAC address,
+firmware, driver, the recording server (a link), when the password was last changed and when the hardware was
+changed. On the right are its tabs:
 
 | Tab | |
 | --- | --- |
-| **Info** | Name, description, enabled, address, user name. Model, MAC address, firmware, driver and the recording server (a link) to read, and when the password was last changed. **Change password…** beside the user name, the web page of the device from the button at the end of the address, **Copy Id** for the id. |
+| **Info** | Name, description, enabled, address, user name. **Change password…** beside the user name, the web page of the device from the button at the end of the address, **Copy Id** for the id. |
 | **Settings** | The settings of the driver, every value Milestone lets be set |
 | **PTZ** | The PTZ settings of the hardware |
 | **Events** | The events of the hardware: add, remove, enable, change |

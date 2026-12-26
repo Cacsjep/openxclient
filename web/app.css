@@ -212,10 +212,19 @@
   .set-head > .cam-ctl { flex: none; }
   /* What is only read (sheet.js `facts`): two columns, the name small above the value; under a line where rows stand above. A button beside a field stands where the field does. */
   .set-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin: 6px 0 0; padding: 9px 0 2px; border-top: 1px solid var(--sep); } .set-facts:first-child { margin-top: 0; padding-top: 2px; border-top: 0; }
+  .cam-under { margin-top: 14px; } .cam-under > .set-card { margin: 0; }
   .set-facts > div { min-width: 0; } .set-facts dt { color: var(--sec); font-size: 11px; } .set-facts dd { margin: 1px 0 0; overflow-wrap: anywhere; } .set-facts dd.mono { font-family: var(--mono, monospace); font-size: 11px; }
   .set-facts .link { overflow-wrap: anywhere; } .set-facts .link::after { content: '\a0›'; color: var(--sec); } /* the arrow stays with the last word, also of a value on two lines */
   .cam-ctl:has(> .cam-in + .pill) { gap: 8px; align-items: center; } .cam-ctl > .cam-in.text:has(+ .pill) { flex: 1; min-width: 0; } .cam-ctl > .cam-in + .pill { flex: none; }
   .set-rows > .row { min-height: 38px; padding: 0; background: none; border-radius: 0; overflow: visible; } .set-rows > .row[hidden] { display: none; }
+  /* One row of a setting on every page (owner, 2026-12-26): 38 px high with a switch or a field, the field 28 px high with its border,
+     a text field up to 330 px, a choice 190 px, a number 140 px. A sentence (.stc), a large text field and a row of a list keep their height. */
+  .set-rows > .row:not(.stc) .cam-ctl { padding-top: 0; padding-bottom: 0; min-height: 0; align-items: center; }
+  .set-rows .row :is(ak-field:not([rows]), ak-select, ak-number) .ak-fb { height: var(--ctl-s); border-radius: calc(var(--ctl-s) / 2); box-shadow: inset 0 0 0 1px var(--sep); }
+  .set-rows .row :is(ak-field, ak-select, ak-number) .ak-fb:focus-within { box-shadow: inset 0 0 0 2px var(--accent); } .set-rows .row :is(ak-field, ak-number) .ak-fb:has([aria-invalid]) { box-shadow: inset 0 0 0 2px var(--red); }
+  .set-rows > .row .cam-ctl:has(> .cam-in.text):not(:has(.pill)), .set-rows > .row > ak-field:last-child:not([rows]) { flex: 0 1 330px; width: auto; max-width: 62%; margin-left: auto; }
+  .set-rows > .row > ak-select:last-child, .set-rows > .row:not(.stc) .cam-ctl > ak-select, .set-rows > .row:not(.stc) .cam-ctl > .cam-in:not(.text) { flex: 0 0 190px; width: 190px; }
+  .set-rows > .row > ak-number:last-child, .set-rows > .row:not(.stc) .cam-ctl > .cam-in:is(ak-number, ak-field[type='number']) { flex: 0 0 140px; width: 140px; }
   .set-rows > button.row:hover:not(:disabled), .set-rows > a.row:hover { background: none; } .set-rows > :is(button, a).row:hover .cam-value { text-decoration: underline; }
   .set-rows > .row .cam-value { color: var(--text); } .set-rows > .row.is-under > .cam-key { padding-left: 14px; }
   /* A setting as a sentence (`sentence` in sheet.js): the words wrap, the field is as wide as its largest number, the switch stays at the top right. */
@@ -226,7 +235,7 @@
   /* The storage as the last line of the card Recording: what it keeps, quiet, before its name or choice. */
   .set-rows > .row.sto-line { margin-top: 6px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--sep) 60%, transparent); gap: 12px; } .sto-line > .cam-ctl { flex: none; }
   .sto-info { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--sec); } .sto-line > .cam-value { flex: none; }
-  .set-rows > .bar { margin: 8px 0 2px; } .set-rows > .hint { margin: 4px 0; } .set-rows > .hint:empty { display: none; } .set-rows .row > ak-field { width: min(220px, 60%); } .set-rows .row > :is(.pill, .badge) { flex: none; }
+  .set-rows > .bar { margin: 8px 0 2px; } .set-rows > .hint { margin: 4px 0; } .set-rows > .hint:empty { display: none; } .set-rows .row > :is(.pill, .badge) { flex: none; }
   /* Settings as a table to read: a value is pressed to become a field. */
   .set-scroll { margin-top: 12px; padding: 2px 0 6px; border-radius: var(--r); background: var(--strip); overflow-x: auto; }
   .set-table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -303,16 +312,12 @@
   /* The Connection page: two columns (what connects, what is kept); fields wide enough for an address, with an edge, and numbers typed, not stepped (owner, 2026-12-25). */
   .conn-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; margin-top: 12px; max-width: 1160px; align-items: start; }
   @media (max-width: 1100px) { .conn-cols { grid-template-columns: minmax(0, 1fr); } }
-  .conn-cols .row > :is(ak-field, ak-select):last-child { flex: 0 1 320px; }
-  .conn-cols .row > :is(ak-field, ak-select, ak-number):last-child .ak-fb { box-shadow: inset 0 0 0 1px var(--sep); }
-  .conn-cols .row > :is(ak-field, ak-select, ak-number):last-child .ak-fb:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
-  .conn-cols .row > ak-number:last-child { width: 130px; } .conn-cols ak-number button.ak-in { display: none; } .conn-cols ak-number input { text-align: left; padding-left: 8px; }
+  .conn-cols ak-number button.ak-in { display: none; } .conn-cols ak-number input { text-align: left; padding-left: 8px; }
   .conn-cols .bar.end:not(:has(> :not([hidden]))) { display: none; }
-  /* The cards of a form (`columns` of sheet.js): thin lines between the rows, a field with its border, a text field at most two thirds of the card. */
+  /* The cards of a form (`columns` of sheet.js): thin lines between the rows, a large text field at most two thirds of the card. */
   .form-cols .set-rows > .row { gap: 12px; } .form-cols .set-rows > .row + .row { border-top: 1px solid color-mix(in srgb, var(--sep) 55%, transparent); }
   .form-cols .set-rows > .row:has(.title) { padding: 6px 0; text-align: left; }
-  .form-cols .cam-ctl :is(ak-field, ak-select, ak-number) .ak-fb { box-shadow: inset 0 0 0 1px var(--sep); } .form-cols .cam-ctl :is(ak-field, ak-select, ak-number) .ak-fb:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
-  .form-cols .cam-ctl:has(.text), .form-cols .cam-ctl:has(ak-field[rows]) { flex: 1; max-width: 68%; margin-left: auto; }
+  .form-cols .cam-ctl:has(ak-field[rows]) { flex: 1; max-width: 68%; margin-left: auto; }
   .form-cols .set-rows > .row > .pill:last-child { box-shadow: none; margin-right: 0; }
   .form-cols .set-head > .pill { flex: none; }
   .cert-key { flex: none; width: 150px; font-size: 13px; } .cert-value { overflow-wrap: anywhere; } .cert-print { font-family: var(--mono, monospace); font-size: 11px; }
@@ -611,7 +616,7 @@
   .stos { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px 28px; padding: 4px 18px 14px calc(var(--row) + 12px); }
   .matrix.lic :is(thead th, td) { text-align: left; } .matrix.lic td { font-variant-numeric: tabular-nums; } .lic-bad { color: var(--red); font-weight: 600; } .lic-v { font-variant-numeric: tabular-nums; user-select: text; }
   .lic-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; margin-bottom: 12px; } .lic-top > .set-card { margin: 0; }
-  .lic-top .set-rows > .row > :is(ak-field, .cam-ctl) { flex: 0 1 250px; width: 250px; max-width: 60%; margin-left: auto; } .lic-top .cam-ctl > ak-field { width: 100%; }
+  .lic-top .cam-ctl > ak-field { width: 100%; }
   .lic-box > .set-card { margin: 0 0 12px; } .lic-box .matrix-wrap { margin: 6px 0 2px; }
   .lic-note { margin: 10px 0 0; } .lic-note.warn { color: var(--text); } .lic-warn { display: inline-grid; vertical-align: -3px; margin-right: 6px; color: var(--orange); } .lic-warn svg { width: 16px; height: 16px; }
   .status-cams { margin-top: 22px; scroll-margin-top: 60px; }

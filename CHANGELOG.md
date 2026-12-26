@@ -22,6 +22,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Quieter Cameras page**: A hardware whose cameras all work shows only a tick, so the ones with a problem stand out.
 - **Windows accounts into a role**: Add a Windows account straight to a role, from the tree or the Members dialog of the role, without a user group, and choose it from a list of the accounts of the computer and its domain.
 - **General page**: The Connection page is called General, has two columns with wider fields, a Save button only where something was changed, and the settings of the statistics.
+- **Device pages fuller**: On the page of a camera the settings of motion detection show while it is on and the tab Settings is called Streams, and what is only read about a camera or a hardware stands under its picture on every tab.
+- **One look for settings**: Rows and fields of settings have the same height and widths on every page.
 - **Forms as cards**: The pages of an identity provider, a rule, a time or notification profile, an event, an alarm definition and a role show their settings as cards in two columns instead of rows as wide as the page.
 
 ## [1.4.0] - 2026-12-25

@@ -6,7 +6,7 @@ import { h, fill, icon, ic, when, toast } from './util.js';
 import { get, post } from './api.js';
 import { sortable, formDialog, confirmDialog, menuAt, field } from './ui.js';
 import { S } from './state.js';
-import { chosen, rowsOf, section, card, fact, pair, facts } from './sheet.js';
+import { chosen, rowsOf, section, card, pair, facts } from './sheet.js';
 import { pane, NAME_AT_MOST } from './device.js';
 
 const EVERY = 60000;
@@ -152,10 +152,10 @@ export function licensePage(main, { chrome }) {
 /** The licences as the page shows them: warnings into `head`, the tables into `box`; answers the card Licence, which stands beside those of the site. */
 function licences(head, box, l) {
   const p = l.product;
-  const code = fact('Software license code', p.slc, 'lic-v');
+  const code = pair('Software license code', p.slc);
   if (code && l.slcMasked) code.dataset.tip = 'Only administrators see the whole code.';
-  const rows = [fact('Product', p.name), code, fact('Milestone Care', [p.careLevel, p.careId && `ID ${p.careId}`].filter(Boolean).join(' · ')),
-    fact('Activation', [p.activationAutomatic === true ? 'Automatic' : p.activationAutomatic === false ? 'Manual' : '', l.activatedAs?.user].filter(Boolean).join(' · '))];
+  const rows = facts(pair('Product', p.name), code, pair('Milestone Care', [p.careLevel, p.careId && `ID ${p.careId}`].filter(Boolean).join(' · ')),
+    pair('Activation', [p.activationAutomatic === true ? 'Automatic' : p.activationAutomatic === false ? 'Manual' : '', l.activatedAs?.user].filter(Boolean).join(' · ')));
   fill(head, l.warnings.map((w) => h('ak-banner', { kind: w.level === 'bad' ? 'bad' : 'warn' }, w.text)));
   const note = l.details.some((x) => x.note) ? h('p', { class: 'hint' }, l.details.filter((x) => x.note).map((x) => `${x.type}: ${x.note}`).join(' · ')) : null;
   fill(box,

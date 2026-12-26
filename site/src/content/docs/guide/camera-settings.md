@@ -1,10 +1,11 @@
 ---
 title: Camera settings
-description: The page of a camera in OpenXClient, tab by tab. Info, settings with the video streams, record, motion, events, client and privacy masks.
+description: The page of a camera in OpenXClient, tab by tab. General, the video streams, recording, motion detection, events, client and privacy masks.
 ---
 
-Press a camera in the tree. On the left is its live picture with resolution, codec, frame rate and bitrate; on
-the right are the tabs of Management Client. Drag the line between the two to change the widths.
+Press a camera in the tree. On the left is its live picture with resolution, codec, frame rate and bitrate, and
+under it what is only read: the hardware (a link), the recording server (a link), model, address, the storage
+and how long it keeps. On the right are the tabs. Drag the line between the two to change the widths.
 
 ![A camera with its tabs](../../../assets/screens/camera-settings.png)
 
@@ -20,14 +21,15 @@ the right are the tabs of Management Client. Drag the line between the two to ch
 To change a camera your role needs *Edit* for cameras under overall security; see
 [Signing in](../../start/signing-in/#everyone-else).
 
-## Info
+## General
 
-**Name**, **Short name**, **Description** and **Enabled**. To read: the hardware (a link), the recording
-server (a link), model and address. **Copy Id** copies the id of the camera.
+**Name**, **Short name**, **Description** and **Enabled**, then what the driver of the camera lists under General
+(for example a mirrored picture). **Copy Id** copies the id of the camera.
 
-## Settings
+## Streams
 
-A table with one column per **video stream** in use, and below it the other settings of the driver in small tables.
+A table with one column per **video stream** in use, and below it the other settings of the driver in small tables
+(the settings of pan, tilt and zoom only for a camera with PTZ; PTZ is switched on on the tab PTZ of its hardware).
 Press a value to change it; Enter or leaving the field keeps it, Escape puts it back.
 
 Above the settings of a stream stands what it is used for:
@@ -45,12 +47,12 @@ one stream is the primary recording, a recording belongs to one stream only, and
 A stream that takes over a default or a recording takes it from the one that had it.
 
 Left out on purpose, because they change the picture on the device itself: brightness, sharpness, contrast,
-saturation, white balance, black and white mode, the on-screen display and multicast. Set those in Management
-Client or on the camera.
+saturation, white balance, black and white mode, the on-screen display and multicast. The settings of the camera's
+own recorder (Recorder mode and the like) and the driver's **Camera name** are left out too. Set those in Management Client or on the camera.
 
-## Record
+## Recording
 
-![The Record tab of a camera: the card Recording as sentences, each with its switch, and the storage as its last line](../../../assets/screens/record-tab.png)
+![The Recording tab of a camera: the card Recording as sentences, each with its switch, and the storage as its last line](../../../assets/screens/record-tab.png)
 
 One card **Recording**, with the switch for recording in its head and a sentence for each setting; the switch in
 front of a sentence turns it on or off, and while it is off its number is dimmed. While recording itself is off,
@@ -73,9 +75,12 @@ What was recorded so far stays in the old storage and can be played as long as t
 programs no way to move it along.
 :::
 
+A second card, **Recording in the camera**, has what the driver offers for
+fetching from the camera's storage. Management Client lists these under General on its Settings tab.
+
 ## Motion
 
-Motion detection on or off, hardware acceleration, manual sensitivity with **Sensitivity** and **Threshold**,
+While **Motion detection** is off only its switch is shown; turned on, the rest appears: motion detection on or off, hardware acceleration, manual sensitivity with **Sensitivity** and **Threshold**,
 key frames only, **Process image every**, **Detection resolution** (12 %, 25 %, 100 %), **Generate motion data
 for smart search** and **Use exclude regions**.
 

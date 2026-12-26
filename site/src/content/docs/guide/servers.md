@@ -101,7 +101,7 @@ storage to the archive with the shortest retention time, then to the next, and a
 OpenXClient asks first before a smaller size, a shorter retention time, a lower frame rate and a deletion. The path
 of an archive cannot be changed afterwards.
 
-Which storage a single camera records to is chosen on the camera's [Record tab](../camera-settings/#record).
+Which storage a single camera records to is chosen on the camera's [Recording tab](../camera-settings/#recording).
 
 ### Failover
 
