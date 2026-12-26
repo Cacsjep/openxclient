@@ -28,14 +28,14 @@ Download page of the website leads there).
   anyway**.
 - The question of the User Account Control names the publisher as **Unknown**.
 
-Because nothing vouches for the file but its source, check your download against `SHA256SUMS.txt` of the same
-release before you run it:
+Nothing vouches for the file but its source. If you want to be sure it is the one that was released, you can
+compare your download with `SHA256SUMS.txt` of the same release:
 
 ```powershell
 Get-FileHash .\OpenXClient-<version>-win-x64.msi -Algorithm SHA256
 ```
 
-The value must be the one in `SHA256SUMS.txt`.
+The value is the same as in `SHA256SUMS.txt`.
 
 ## Install
 

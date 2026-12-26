@@ -1,6 +1,6 @@
 ---
 title: Download
-description: Download the OpenXClient installer for Windows from the GitHub releases, check it against its SHA-256 sum, and install it. The installer is not signed.
+description: Download the OpenXClient installer for Windows from the GitHub releases, optionally check it against its SHA-256 sum, and install it. The installer is not signed.
 template: splash
 tableOfContents: false
 ---
@@ -21,13 +21,14 @@ import { repoUrl } from '../../site.mjs';
 :::caution[The installer is not signed]
 No certificate vouches for the MSI, so Windows says so: after a download it may show "Windows protected your PC"
 (press **More info**, then **Run anyway**), and the question of the User Account Control names the publisher as
-**Unknown**. Check the file against `SHA256SUMS.txt` of the same release before you run it:
+**Unknown**. If you want to be sure the file is the one that was released, you can compare it with `SHA256SUMS.txt`
+of the same release:
 
 ```powershell
 Get-FileHash .\OpenXClient-<version>-win-x64.msi -Algorithm SHA256
 ```
 
-The value must be the one in `SHA256SUMS.txt`.
+The value is the same as in `SHA256SUMS.txt`.
 :::
 
 ## What you need
