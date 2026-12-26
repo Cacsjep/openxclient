@@ -76,6 +76,8 @@ const known = (row, e, x) => {
 export function card(title, body, { icon: name = CARD_ICONS[title] || 'tune', side = null, cls = '' } = {}) {
   return h('section', { class: `set-card ${cls}` }, h('div', { class: 'set-head' }, icon(name), h('span', { class: 'cap' }, title), h('span', { class: 'grow' }), side), h('div', { class: 'set-rows' }, body));
 }
+/** The cards of a form in two columns, each half the page, with thin lines between the rows (4.5.1): every argument is a column. */
+export const columns = (...cols) => h('div', { class: 'conn-cols form-cols' }, cols.map((c) => h('div', {}, c)));
 /** Cards beside each other, as many as there is room for. */
 export const cards = (...list) => h('div', { class: 'set-cards' }, list);
 /** A card of rows, or nothing without rows. The switch the rest goes by is in its head (not one marked `set-line`: that card is about more), and so is what is marked `set-side`. */

@@ -6,6 +6,7 @@ import { confirmDialog, field, formDialog, menuAt, rowKeys, said, tag, tags } fr
 import { rows } from './fields.js';
 import { go } from './nav.js';
 import { pageEdits } from './rules.js';
+import { card, columns } from './sheet.js';
 
 const text = { canSet: true, valueType: 'string' };
 const bool = { canSet: true, valueType: 'bool' };
@@ -50,18 +51,16 @@ export function mount(box, { chrome }) {
   }
 
   // ---- the addresses
-  const addresses = h('div', { class: 'conn-sect' });
+  const addresses = h('div', {});
   const address = (name, value, sub, state = null) => h('div', { class: 'row' },
     h('span', { class: 'grow' }, h('span', { class: 'title' }, name), h('span', { class: 'sub mono idp-address' }, value), sub ? h('span', { class: 'sub' }, sub) : null), state,
     navigator.clipboard ? h('button', { class: 'pill tiny', type: 'button', 'aria-label': `Copy: ${name}`, onclick: () => navigator.clipboard.writeText(value).then(() => toast('Copied', { kind: 'ok' }), (e) => toast(e.message, { kind: 'bad' })) }, 'Copy') : null);
   function paintAddresses() {
     if (!where) return fill(addresses);
     const state = where.taken === true ? said('done', 'Entered', 'on') : where.taken === false ? said('warn', 'Not entered', 'warn') : null;
-    return fill(addresses, h('div', { class: 'cap' }, 'Redirect addresses'),
-      where.page ? h('div', { class: 'group' },
-        address('At the identity provider', `${where.callback}${item?.callbackPath || CALLBACK}`, ''),
-        address('At Milestone', where.page, PLACE, state)) : null,
-      where.said ? h('ak-banner', { kind: 'warn' }, where.said) : null);
+    return fill(addresses, card('Redirect addresses', [
+      where.page ? [address('At the identity provider', `${where.callback}${item?.callbackPath || CALLBACK}`, ''), address('At Milestone', where.page, PLACE, state)] : null,
+      where.said ? h('ak-banner', { kind: 'warn' }, where.said) : null], { icon: 'link' }));
   }
 
   // ---- the claims
@@ -86,7 +85,8 @@ export function mount(box, { chrome }) {
     if (c.roles?.length) return toast(`“${c.name}” is used by ${names(c.roles.map((r) => `“${r.name}”`))}. Remove it there first.`, { kind: 'warn' });
     if (await confirmDialog('A role can no longer go by it.', { title: `Remove claim “${c.name}”?`, ok: 'Remove', danger: true, run: async () => { await del(`loginproviders/${item.id}/claims/${encodeURIComponent(c.id)}`); await loadClaims(); } })) toast(`Removed claim “${c.name}”`, { kind: 'ok' });
   };
-  const claims = h('div', { class: 'group' });
+  const claimsCard = card('Claims', [], { icon: 'tag', side: h('button', { class: 'pill tiny', type: 'button', onclick: () => addClaim() }, 'Add claim…') });
+  const claims = claimsCard.querySelector('.set-rows');
   const claimOf = (el) => item.claims.find((c) => c.id === el.dataset.id);
   const claimMenu = (el, x, y) => { const c = claimOf(el); menuAt(x, y, [...(c.roles || []).map((r) => ({ label: `Open role “${r.name}”`, icon: 'shield', run: () => go(`role:${r.id}`, { tab: 'claims' }) })), c.roles?.length ? { sep: true } : null, { label: 'Remove…', icon: 'trash', danger: true, key: 'Del', run: () => removeClaim(c) }], c.name); };
   rowKeys(claims, '.row', { menu: claimMenu, del: (el) => removeClaim(claimOf(el)) });
@@ -120,16 +120,15 @@ export function mount(box, { chrome }) {
 
   function paint() {
     chrome({ ...title, actions: item ? [h('button', { class: 'pill', type: 'button', onclick: remove }, 'Delete')] : [h('button', { class: 'pill primary', type: 'button', onclick: add }, 'Add identity provider')] });
-    if (!item) { fill(body, h('ak-empty', { heading: 'No identity provider' }), addresses); edits.mark(); return paintAddresses(); }
+    if (!item) { fill(body, h('ak-empty', { heading: 'No identity provider' }), columns(addresses)); edits.mark(); return paintAddresses(); }
     const values = { ...item, ...edits.changes };
     const secret = h('ak-field', { type: 'password', autocomplete: 'new-password', class: 'cam-in text', 'aria-label': label('clientSecret'), maxlength: 1024, placeholder: item.hasSecret ? 'Leave empty to keep' : null, value: values.clientSecret || '' });
     secret.addEventListener('input', () => edits.set('clientSecret', String(secret.value ?? '')));
     const row = (...keys) => rows(keys, values, DEFS, edits.set, { label });
     paintClaims();
-    fill(body, h('div', { class: 'cap' }, 'General'),
-      h('div', { class: 'group' }, row('name', 'enabled', 'authority', 'clientId'), h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, label('clientSecret')), h('span', { class: 'grow cam-ctl' }, secret)), row('callbackPath', 'promptForLogin', 'userNameClaimType', 'scopes')),
-      h('div', { class: 'caprow' }, h('span', { class: 'cap' }, 'Claims'), h('button', { class: 'pill tiny', type: 'button', onclick: addClaim }, 'Add claim…')), claims,
-      addresses, edits.bar);
+    fill(body, columns(
+      [card('General', [row('name', 'enabled', 'authority', 'clientId'), h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, label('clientSecret')), h('span', { class: 'grow cam-ctl' }, secret)), row('callbackPath', 'promptForLogin', 'userNameClaimType', 'scopes')]), addresses],
+      claimsCard), edits.bar);
     edits.mark();
     return paintAddresses();
   }

@@ -10,6 +10,7 @@ import { confirmDialog, formDialog, progressDialog, menuAt, said, tag, tags, wor
 import { pickEvent, pickDialog, topicOf } from './picker.js';
 import { control, learn, learnWhy, tipOf, nameOf, shown, label, wizard, filler, linkTypes, choiceWords, pickLinks, EVENT_DEVICE, ALL_GROUPS } from './fields.js';
 import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf, whyOf, namingTrouble, pageEdits, offMark, rowMenu, exportRules } from './rules.js';
+import { card as formCard, columns } from './sheet.js';
 import './rxlists.js'; // the lists of the plain kinds, which draw rules with `hooks.strip`
 
 const KIND = 'rules';
@@ -706,7 +707,8 @@ function rulePage(main, { chrome }, id) {
     await reload();
   } });
   const editable = () => can('rules');
-  const general = h('div', { class: 'group' });
+  const top = columns(formCard('General', []));
+  const general = top.querySelector('.set-rows');
   const cap = h('div', { class: 'cap' });
   const words = h('div', { class: 'group' });
   // The title of the page before stays not a moment longer: the name as the list read it, no actions until it is read.
@@ -790,7 +792,7 @@ function rulePage(main, { chrome }, id) {
     const row = (k, words, def) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, words), h('span', { class: 'grow cam-ctl' }, control(k, { ...def, canSet: ed }, v[k], (x, ok) => edits.set(k, x, ok), { label: words })));
     fill(general, row('name', 'Name', { valueType: 'string' }), row('description', 'Description', { valueType: 'string' }), row('enabled', 'Enabled', { valueType: 'bool' }));
     paintWords();
-    if (body.firstChild !== general) fill(body, general, cap, words, edits.bar);
+    if (body.firstChild !== top) fill(body, top, cap, words, edits.bar);
     edits.mark();
   }
   /** The rule as a card, each block a button that opens its step of the wizard. */

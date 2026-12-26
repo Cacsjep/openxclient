@@ -9,6 +9,7 @@ import { go } from './nav.js';
 import { confirmDialog, formDialog, keepFocus, menuAt, said, working } from './ui.js';
 import { rows, label, choiceWords, names as linkNames, forgetThings, rereadThings, learnWhy } from './fields.js';
 import { calendarPart, ONE, SERIES } from './timeprofiles.js';
+import { card, columns } from './sheet.js';
 
 /** The kinds, in the order of the tree. `api` is where the service lists them; `may` the right that lets one change them. */
 export const KINDS = [
@@ -336,13 +337,19 @@ function thingPage(main, { chrome }, k, id) {
     const keys = Object.keys(item).filter((key) => !SKIP.has(key) && defs[key] && !defs[key].hidden);
     const values = { ...item, ...edits.changes };
     const set = editable ? defs : Object.fromEntries(keys.map((key) => [key, { ...defs[key], canSet: false }]));
-    const lines = rows(keys, values, set, edits.set);
+    // What a notification profile sends as pictures is a card of its own, beside what the e-mail says.
+    const cut = keys.indexOf('includeImages');
+    const lines = (list) => rows(list, values, set, edits.set);
     fill(body,
-      h('div', { class: 'cap' }, 'General'), h('div', { class: 'group' }, lines,
-        item.lastModified ? h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, 'Last changed'), h('span', { class: 'grow cam-value' }, when(item.lastModified))) : null),
+      columns([
+        card('General', [lines(cut > 0 ? keys.slice(0, cut) : keys),
+          item.lastModified ? h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, 'Last changed'), h('span', { class: 'grow cam-value' }, when(item.lastModified))) : null]),
+      ], [
+        cut > 0 ? card('Pictures', lines(keys.slice(cut)), { icon: 'image' }) : null,
+        used && used.length ? card('Named by', used.map((u) => h('button', { class: 'row', type: 'button', onclick: () => go(`rx:${u.kind === 'rule' ? 'rules' : 'alarmdefs'}/${u.id}`) },
+          h('span', { class: 'grow' }, h('span', { class: 'title' }, u.name), h('span', { class: 'sub' }, u.kind === 'rule' ? 'Rule' : 'Alarm definition')))), { icon: 'bolt' }) : null,
+      ]),
       calendar?.el,
-      used && used.length ? [h('div', { class: 'cap' }, 'Named by'), h('div', { class: 'group' }, used.map((u) => h('button', { class: 'row', type: 'button', onclick: () => go(`rx:${u.kind === 'rule' ? 'rules' : 'alarmdefs'}/${u.id}`) },
-        h('span', { class: 'grow' }, h('span', { class: 'title' }, u.name), h('span', { class: 'sub' }, u.kind === 'rule' ? 'Rule' : 'Alarm definition')))))] : null,
       edits.bar);
     edits.mark();
   }

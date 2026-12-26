@@ -165,6 +165,13 @@ Rules and alarm definitions in detail:
 - **No Refresh buttons** (F5 on the tree reloads a node; pages reload themselves; the one exception is "Sync views" of the smart bar, 4.5.8), **no in-app help** (the one
   exception is the first-start tour, below and section 9), **no "Advanced" section**: rows that are not useful are hidden by a list (`LEFT.hardware`,
   `LEFT.camera`, `HIDDEN` in `sheet.js`).
+- **A form is cards in two columns** (owner's choice of before and after pictures, 2026-12-26; `columns` and `card` of `sheet.js`, `.form-cols`):
+  the External identity provider (General and Redirect addresses left, Claims right), a rule (General over its drawing), a time profile,
+  a notification profile (General left, Pictures from "Include images" on right), a user-defined, analytics and generic event (General left,
+  "Named by" right), an alarm definition (Trigger left, When and Handling right) and the tab General of a role (General and Client left,
+  Sign in right). A card is half the page, its title in its head, thin lines between its rows, a field with its border, a text field at
+  most two thirds of the card; what is as wide as the page (the drawing of a rule, the appointments) stays below. No form row is as
+  wide as the page. The lists Tile Servers and AI Assistant keep their width (owner, 2026-12-26).
 - **Settings are cards side by side** (owner's choice): camera (all tabs but Settings), hardware, the other devices, recording,
   failover and mobile server, Connection. The switch a card is about stands in its head; what counts only while a switch is on
   is hidden while it is off. **What is only read stands in two columns, the name small above the value** (owner's choice of

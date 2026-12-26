@@ -4,7 +4,7 @@ import { get, post, put } from './api.js';
 import { S, role as roleOf, reloadAll, sameId, onReset } from './state.js';
 import { chip, loading, about, formDialog, confirmDialog, working, progressDialog, field, menuAt, rowKeys } from './ui.js';
 import { go } from './nav.js';
-import { numberError } from './sheet.js';
+import { numberError, card, columns } from './sheet.js';
 import * as dialogs from './dialogs.js';
 
 let lookups = null;
@@ -135,11 +135,10 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     };
     const el = h('div', {},
       d.isAdministrators ? h('ak-banner', { kind: 'info' }, 'Built-in administrators role: full access, read-only') : null,
-      h('div', { class: 'group' }, row('Name', name), row('Description', about)),
-      h('div', { class: 'cap' }, 'Sign in'),
-      h('div', { class: 'group' }, row('Smart Client', smart), row('Web Client', web), row('Mobile', mobile), row('Allowed during', login), row('Dual authorization', dual)),
-      h('div', { class: 'cap' }, 'Client'),
-      h('div', { class: 'group' }, row('Smart Client profile', profile), row('Default time profile', deflt), row('Anonymous during PTZ sessions', anon)),
+      columns(
+        [card('General', [row('Name', name), row('Description', about)]),
+          card('Client', [row('Smart Client profile', profile), row('Default time profile', deflt), row('Anonymous during PTZ sessions', anon)], { icon: 'eye' })],
+        card('Sign in', [row('Smart Client', smart), row('Web Client', web), row('Mobile', mobile), row('Allowed during', login), row('Dual authorization', dual)], { icon: 'login' })),
     );
     const edited = () => { if (!off) changed({ label: 'Save', run: save }); };
     el.addEventListener('input', edited);

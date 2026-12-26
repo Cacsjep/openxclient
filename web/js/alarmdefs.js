@@ -10,6 +10,7 @@ import { pickDialog, pickEvent } from './picker.js';
 import { control, learn, learnWhy, tipOf, wizard, filler, choiceWords, names, nameOf } from './fields.js';
 import { hooks, loadKind, isOpen, itemsOf, pageEdits, offMark, rowMenu } from './rules.js';
 import { masterList } from './rxlists.js';
+import { card, columns } from './sheet.js';
 
 const KIND = 'alarmdefs';
 const ZERO = '00000000-0000-0000-0000-000000000000';
@@ -248,9 +249,9 @@ function defPage(main, { chrome }, id) {
     const v = values();
     const p = parts(v, defs, ch, set, ed, limits);
     fill(body,
-      h('div', { class: 'cap' }, 'Trigger'), h('div', { class: 'group' }, h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, 'Enabled'), h('span', { class: 'grow cam-ctl' }, control('enabled', { canSet: ed, valueType: 'bool' }, v.enabled, (x) => set('enabled', x, true)))), p.trigger),
-      h('div', { class: 'cap' }, 'When'), h('div', { class: 'group' }, p.when),
-      h('div', { class: 'cap' }, 'Handling'), h('div', { class: 'group' }, p.handling),
+      columns(
+        card('Trigger', [h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, 'Enabled'), h('span', { class: 'grow cam-ctl' }, control('enabled', { canSet: ed, valueType: 'bool' }, v.enabled, (x) => set('enabled', x, true)))), p.trigger], { icon: 'siren' }),
+        [card('When', p.when, { icon: 'clock' }), card('Handling', p.handling, { icon: 'user' })]),
       edits.bar);
     edits.mark();
   }
