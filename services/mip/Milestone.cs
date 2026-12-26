@@ -8,7 +8,7 @@ using Sdk = VideoOS.Platform.SDK.Environment;
 
 namespace OpenXClient.Mip
 {
-    /// <summary>The login at the management server, with the token openxclient.exe hands over, and the message channel to its Event Server.</summary>
+    /// <summary>The login at the management server, with the token openxclient.exe hands over, and the message channel to its Event Server (not for an export).</summary>
     internal static class Milestone
     {
         private static readonly TimeSpan RegisterWithin = TimeSpan.FromSeconds(20);
@@ -17,12 +17,14 @@ namespace OpenXClient.Mip
 
         internal static MessageCommunication Messages { get; private set; }
 
-        internal static JObject Connect(Uri server, string token, bool untrusted)
+        internal static JObject Connect(Uri server, string token, bool untrusted, bool export)
         {
             if (_token != null) throw new InvalidOperationException("Connected already.");
             // As the connection of OpenXClient says ("Accept untrusted certificates"); else Windows decides.
             if (untrusted) ServicePointManager.ServerCertificateValidationCallback = (sender, certificate, chain, errors) => true;
             Sdk.Initialize();
+            // An export is written by a process of its own, as its user: it needs the export part and no messages.
+            if (export) VideoOS.Platform.SDK.Export.Environment.Initialize();
             _token = new ManualMipTokenCache(token);
             var encrypted = server.Scheme == Uri.UriSchemeHttps;
             Sdk.AddServerOAuth(encrypted, server, _token, true);
@@ -30,6 +32,7 @@ namespace OpenXClient.Mip
             Sdk.Login(server, true);
 #pragma warning restore 618
             if (!Sdk.IsLoggedIn(server)) throw new InvalidOperationException("The management server did not take the login.");
+            if (export) return new JObject();
             _server = EnvironmentManager.Instance.MasterSite.ServerId;
             MessageCommunicationManager.Start(_server);
             Messages = MessageCommunicationManager.Get(_server);

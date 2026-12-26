@@ -10,6 +10,7 @@ Microsoft.IdentityModel.Logging.dll
 Microsoft.IdentityModel.Tokens.dll
 Newtonsoft.Json.dll
 System.Buffers.dll
+System.Net.Http.Formatting.dll
 System.IdentityModel.Tokens.Jwt.dll
 System.Memory.dll
 System.Numerics.Vectors.dll
@@ -18,11 +19,24 @@ System.Text.Json.dll
 VideoOS.Common.EnvironmentServices.dll
 VideoOS.IdentityServer.Common.Abstractions.dll
 VideoOS.IdentityServer.Common.dll
+VideoOS.Common.Crypto.dll
 VideoOS.Platform.Common.dll
+VideoOS.Platform.Primitives.dll
+VideoOS.Platform.SDK.Export.dll
+VideoOS.Platform.SDK.Media.dll
 VideoOS.Platform.SDK.dll
 VideoOS.Platform.dll
 VideoOS.Telemetry.dll
+VideoOS.Toolkit.dll
 VideoOS.Utilities.Xml.dll
+# The XProtect format (Export.cs): without any one of these the library says "Recorder offline".
+CoreToolkits.dll
+IMV1.dll
+avcodec-62.dll
+avutil-60.dll
+swresample-6.dll
+xerces-c-vc143_3_3_0.dll
+xqilla-vc143_234_330.dll
 MIPSDK_EULA.txt
 3rd_party_software_terms_and_conditions.txt
 microsoft-libraries-license.txt
