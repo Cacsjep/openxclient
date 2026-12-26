@@ -35,17 +35,22 @@ function loadMapLibre() {
 /** The address of the service for a part of a map, absolute (the worker that reads tiles has no page to resolve it against). */
 const root = () => new URL('api/viewing/', document.baseURI).href;
 
-/** What a drawn style depends on: the entry, and the theme for a vector style (the service may have one per theme) and for the flat colour. */
-const keyOf = (entry) => (!entry ? `none:${theme()}` : entry.kind === 'vector' ? `${entry.id}:${theme()}` : entry.id);
+/**
+ * What a drawn style depends on: the entry, and the theme for the flat colour. Of the Local entry also its file (`tag`: a new file is
+ * another ground) and, for a vector file, the theme, for which the service has styles of its own.
+ */
+const keyOf = (entry) => (!entry ? `none:${theme()}` : entry.local !== true ? entry.id : `${entry.id}:${entry.tag}${entry.kind === 'vector' ? `:${theme()}` : ''}`);
 
 /** The style of one entry of `viewing/mapbase`: the entry's id and kind say all that is needed, never an address. */
 async function styleOf(entry) {
   if (!entry) return emptyStyle(FLAT[theme()]);
   const id = encodeURIComponent(entry.id);
-  if (entry.kind !== 'vector') return rasterStyle(`${root()}maptiles/${id}/{z}/{x}/{y}`);
-  // The theme is always said: the service answers by it where it has a style of its own (Local) and ignores it for a provider's.
-  const given = await get(`viewing/mapassets/${id}/style?theme=${theme()}`);
-  return restyle(given, { tiles: `${root()}maptiles/${id}/{z}/{x}/{y}`, glyphs: `${root()}mapassets/${id}/glyphs/{fontstack}/{range}.pbf`, sprite: `${root()}mapassets/${id}/sprite` });
+  const own = entry.local === true;
+  // The browser may keep a tile of the local file for an hour: the tag in the address keeps those of an earlier file out.
+  const tiles = `${root()}maptiles/${id}/{z}/{x}/{y}${own ? `?v=${encodeURIComponent(entry.tag)}` : ''}`;
+  if (entry.kind !== 'vector') return rasterStyle(tiles, own ? entry : undefined);
+  const given = await get(`viewing/mapassets/${id}/style${own ? `?theme=${theme()}` : ''}`);
+  return restyle(given, { tiles, glyphs: `${root()}mapassets/${id}/glyphs/{fontstack}/{range}.pbf`, sprite: `${root()}mapassets/${id}/sprite` });
 }
 
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;

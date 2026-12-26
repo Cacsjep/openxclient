@@ -281,10 +281,13 @@ async function sizeLimit() {
 }
 
 async function deleteFile(t) {
+  const gone = 'The file is deleted from the computer of the service.';
   const lost = t.active ? 'Local is the base map of all geographic maps. They show no background until a file is uploaded again.'
     : t.offered ? 'Users who chose Local as their base map get the active one instead.'
-      : 'The file is deleted from the computer of the service.';
-  const done = await confirmDialog(lost, { title: 'Delete the map file?', ok: 'Delete file', danger: true, run: async () => take(await del(`${LOCAL}/file`)) });
+      : '';
+  // A file that cannot be read gives no map that could be lost: that it is deleted is said first.
+  const asked = local.file ? lost || gone : [gone, lost].filter(Boolean).join(' ');
+  const done = await confirmDialog(asked, { title: 'Delete the map file?', ok: 'Delete file', danger: true, run: async () => take(await del(`${LOCAL}/file`)) });
   if (done) toast('Map file deleted', { kind: 'ok' });
   return done;
 }
@@ -318,21 +321,23 @@ export function tileServersPage(main, { chrome }) {
   const button = (t, at, label, run, cls = '') => h('button', { class: `pill small ${cls}`, type: 'button', dataset: { at: `${t.id}:${at}` }, onclick: run }, label);
   const entry = (t) => {
     const file = t.local ? local?.file : null;
-    const on = h('ak-switch', { checked: t.active || null, disabled: !!t.local && !file, label: `${t.name}: active`, dataset: { at: `${t.id}:on` } });
+    const unread = !!t.local && !file && !!t.fileSet; // the file is on the disk and cannot be read
+    // Such a file can still be switched off, never on.
+    const on = h('ak-switch', { checked: t.active || null, disabled: !!t.local && !file && !(unread && t.active), label: `${t.name}: active`, dataset: { at: `${t.id}:on` } });
     on.addEventListener('change', () => change(t, { active: !!on.checked }));
     // Local has no Edit: whether users can choose it is set by its chip.
-    const offer = file ? chip('Users can choose it', t.offered, (offered) => change(t, { offered })) : null;
+    const offer = file || (unread && t.offered) ? chip('Users can choose it', t.offered, (offered) => change(t, { offered })) : null;
     if (offer) offer.dataset.at = `${t.id}:offered`;
     const words = t.local ? (file ? fileWords(file) : 'No map file yet') : [KIND[t.kind] || t.kind, hostOf(t.url)].filter(Boolean).join(' · ');
     return h('div', { class: 'row' },
       icon(t.local ? 'server' : 'tiles', 'go'),
-      h('span', { class: 'grow' }, h('span', { class: 'title' }, t.name), h('span', { class: 'sub' }, words)),
+      h('span', { class: 'grow' }, h('span', { class: 'title' }, t.name), unread ? h('span', { class: 'sub bad' }, 'The map file cannot be read') : h('span', { class: 'sub' }, words)),
       t.local ? offer : tags(...[t.allowUntrusted ? tag('warn', 'Untrusted certificate allowed') : null, t.keySet ? tag('lock', 'Key set') : null, t.offered ? tag('user', 'Users can choose it') : null].filter(Boolean)),
       on,
       t.local ? [
         button(t, 'limit', 'Size limit…', async () => { if (await sizeLimit()) back(`${t.id}:limit`); }),
-        button(t, 'upload', file ? 'Replace…' : 'Upload…', () => choose(t)),
-        file ? button(t, 'delete', 'Delete file…', async () => { if (await deleteFile(t)) back(`${t.id}:upload`); }, 'danger') : null,
+        button(t, 'upload', file || unread ? 'Replace…' : 'Upload…', () => choose(t)),
+        file || unread ? button(t, 'delete', 'Delete file…', async () => { if (await deleteFile(t)) back(`${t.id}:upload`); }, 'danger') : null,
       ] : [
         button(t, 'edit', 'Edit', () => tileServerDialog(t)),
         h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete ${t.name}`, onclick: () => removeEntry(t) }, icon('trash')),

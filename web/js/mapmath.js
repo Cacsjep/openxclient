@@ -87,17 +87,23 @@ export function boundsOf(places) {
   return [[Math.min(...ok.map((p) => p.x)), Math.min(...ok.map((p) => p.y))], [Math.max(...ok.map((p) => p.x)), Math.max(...ok.map((p) => p.y))]];
 }
 
-/** The style of a raster entry: its tiles, as the service passes them on (`tiles` is an absolute address with {z}, {x}, {y}). */
-export const rasterStyle = (tiles) => ({
-  version: 8,
-  sources: { base: { type: 'raster', tiles: [tiles], tileSize: 256, maxzoom: RASTER_TILES_TO } },
-  layers: [{ id: 'base', type: 'raster', source: 'base' }],
-});
+/**
+ * The style of a raster entry: its tiles, as the service passes them on (`tiles` is an absolute address with {z}, {x}, {y}). `file` is
+ * { minZoom, maxZoom, bounds } of what has tiles only there (the local file): deeper the map enlarges its deepest ones, and nothing is
+ * asked for outside of it.
+ */
+export function rasterStyle(tiles, file = {}) {
+  const base = { type: 'raster', tiles: [tiles], tileSize: 256, maxzoom: number(file.maxZoom) ?? RASTER_TILES_TO };
+  if (number(file.minZoom) !== undefined) base.minzoom = file.minZoom;
+  if (isBounds(file.bounds)) base.bounds = [...file.bounds];
+  return { version: 8, sources: { base }, layers: [{ id: 'base', type: 'raster', source: 'base' }] };
+}
 
 /** A style with nothing in it but a flat colour: where no entry is set, so that cameras and links can still be placed. */
 export const emptyStyle = (colour) => ({ version: 8, sources: {}, layers: [{ id: 'flat', type: 'background', paint: { 'background-color': colour } }] });
 
 const number = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+const isBounds = (v) => Array.isArray(v) && v.length === 4 && v.every((n) => number(n) !== undefined);
 
 /**
  * The largest zoom of a vector source whose style does not say one: it stands in a file of the provider (TileJSON) that is not read (5.9).
@@ -125,7 +131,7 @@ export function restyle(style, where) {
       out.sources[id] = { type: 'vector', tiles: [where.tiles], maxzoom: VECTOR_ZOOM };
       for (const key of ['minzoom', 'maxzoom']) if (number(s[key]) !== undefined) out.sources[id][key] = s[key];
       // Where the source has tiles at all (a local file of one region): nothing is asked for outside of it.
-      if (Array.isArray(s.bounds) && s.bounds.length === 4 && s.bounds.every((n) => number(n) !== undefined)) out.sources[id].bounds = [...s.bounds];
+      if (isBounds(s.bounds)) out.sources[id].bounds = [...s.bounds];
     } else if (s.type === 'geojson' && s.data && typeof s.data === 'object') {
       out.sources[id] = { type: 'geojson', data: JSON.parse(JSON.stringify(s.data)) };
     } else continue;
