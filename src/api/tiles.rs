@@ -662,15 +662,26 @@ pub async fn asset(State(app): State<App>, Extension(me): Extension<Me>, uri: Ur
 
 /// `GET /api/viewing/mapbase`: the base maps to choose from, for every signed-in user: the id, the name, the kind and the
 /// attribution of each, the active one first, whether a search address is set, and whether there are entries and all are
-/// turned off. Never an address or a key.
+/// turned off. Of the Local one also what its file says (`localtiles::base_item`). Never an address or a key.
 pub async fn base(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     not_too_often(&me.user, "map base", BASE_A_MINUTE)?;
     let mut all = app.store.tile_servers();
-    // Local is a base map to draw only with a file in.
-    all.retain(|t| !t.local || app.local_tiles.file_in());
+    // Local is a base map to draw only with a file that can be read.
+    let local = super::localtiles::base_item(&app).await?;
+    all.retain(|t| !t.local || local.is_some());
     let off = !all.is_empty() && !all.iter().any(|t| t.active);
     let all = base_maps(all);
-    let items: Vec<Value> = all.iter().map(|t| json!({ "id": t.id, "name": t.name, "kind": t.kind, "attribution": t.attribution })).collect();
+    let items: Vec<Value> = all
+        .iter()
+        .map(|t| {
+            let mut item = match &local {
+                Some(of_file) if t.local => of_file.clone(),
+                _ => json!({}),
+            };
+            (item["id"], item["name"], item["kind"], item["attribution"]) = (json!(t.id), json!(t.name), json!(t.kind), json!(t.attribution));
+            item
+        })
+        .collect();
     Ok(Json(json!({ "items": items, "search": searcher(all).is_some(), "off": off })))
 }
 

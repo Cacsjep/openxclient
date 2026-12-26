@@ -688,6 +688,12 @@ impl Store {
         self.db().execute_batch("CREATE TRIGGER refuse_settings BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, 'refused'); END;").unwrap();
     }
 
+    /// Every write of a tile server fails from now on.
+    #[cfg(test)]
+    pub(crate) fn refuse_tile_servers(&self) {
+        self.db().execute_batch("CREATE TRIGGER refuse_tile_servers BEFORE INSERT ON tile_servers BEGIN SELECT RAISE(ABORT, 'refused'); END;").unwrap();
+    }
+
     // ---------- plain settings
 
     pub fn setting(&self, key: &str) -> Option<String> {

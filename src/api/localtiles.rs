@@ -1,13 +1,13 @@
 //! The Local tile server: one MBTiles file (an SQLite file) an administrator uploads, kept as
 //! `<data folder>\tiles\local.mbtiles`; the only map tiles the service keeps. The file is hostile input: it is
 //! opened read-only with SQLite's defences, with a bound on what a row and a statement may be and on how long a
-//! reading may take. An upload goes to `local.mbtiles.part`, is checked there and then renamed over the file.
+//! reading may take. An upload goes to `local.mbtiles.part`, is checked there and then takes the place of the file.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use axum::body::Body;
 use axum::extract::State;
@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 
-use super::tiles::{Fetched, BYTES_AT_MOST, KEEP_AT_MOST, ZOOM_AT_MOST};
+use super::tiles::{Fetched, BYTES_AT_MOST, ZOOM_AT_MOST};
 use super::tileservers::{shown, ATTRIBUTION_AT_MOST, CHANGES_A_MINUTE};
 use super::{bad, conflict, fail, kept, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, R};
 use crate::export::{free_space, size_text};
@@ -34,6 +34,8 @@ use crate::store::KeyChange;
 pub const UPLOAD: &str = "/api/viewitems/tileservers/local/file";
 const FILE: &str = "local.mbtiles";
 const PART: &str = "local.mbtiles.part";
+/// The earlier file while a new one takes its place.
+const ASIDE: &str = "local.mbtiles.old";
 const LIMIT_KEY: &str = "tilesLocalMaxGb";
 const MAX_GB: u64 = 20;
 const MAX_GB_AT_MOST: u64 = 1000;
@@ -48,6 +50,7 @@ const TILE_WITHIN: Duration = Duration::from_secs(5);
 /// A row of the file: the largest tile with its numbers.
 const ROW_AT_MOST: i32 = BYTES_AT_MOST as i32 + 64 * 1024;
 const NO_FILE: &str = "There is no map file.";
+const UNREADABLE: &str = "The map file cannot be read. Upload it again.";
 const NOT_SQLITE: &str = "This is not an MBTiles file: it cannot be read as an SQLite database.";
 const BAD_TILE: &str = "A tile of this file cannot be read, or is larger than 2 MiB.";
 /// Our own styles for a vector file, drawn from the layers of OpenMapTiles. They name no address, no glyphs and no
@@ -83,9 +86,23 @@ pub struct LocalTiles {
     folder: PathBuf,
     /// Set while an upload runs: there is one at a time.
     pub(super) uploading: AtomicBool,
-    /// The connection to the file, opened at the first need and closed before the file is replaced or deleted
-    /// (Windows does not let an open file go). Taken after `Store::editing`, never before.
-    file: Mutex<Option<Opened>>,
+    /// Held while the file is opened and checked, which takes up to `CHECK_WITHIN`, and while it is replaced or
+    /// deleted: one check at a time, and no handle on the file when it is moved (Windows does not let an open file
+    /// go). Taken before `Store::editing` and `file`.
+    checking: Mutex<()>,
+    /// Taken after `Store::editing`, never before; never held while a file is checked.
+    file: Mutex<Kept>,
+    #[cfg(test)]
+    checks: std::sync::atomic::AtomicUsize,
+}
+
+/// What is known of the file.
+#[derive(Default)]
+struct Kept {
+    /// The connection to it, opened at the first need and closed before the file is replaced or deleted.
+    open: Option<Opened>,
+    /// Length and time of change of a file that failed its check: it is not checked again until it is another.
+    failed: Option<(u64, SystemTime)>,
 }
 
 impl LocalTiles {
@@ -95,44 +112,90 @@ impl LocalTiles {
         if let Err(e) = std::fs::create_dir_all(&folder) {
             crate::warn!("the folder of the local map file could not be made {}", crate::log::kv("said", &e.to_string()));
         }
-        if std::fs::remove_file(folder.join(PART)).is_ok() {
+        let part = folder.join(PART);
+        if std::fs::remove_file(&part).is_ok() {
             crate::info!("a map file whose upload did not end was removed");
         }
-        LocalTiles { folder, uploading: AtomicBool::new(false), file: Mutex::new(None) }
+        drop_side_files(&part);
+        // A replacement that was cut off: without a new file the earlier one comes back, else it is done with.
+        let (file, aside) = (folder.join(FILE), folder.join(ASIDE));
+        if file.is_file() {
+            let _ = std::fs::remove_file(aside); // usually there is none
+        } else if std::fs::rename(aside, file).is_ok() {
+            crate::info!("the earlier map file, whose replacement did not end, is in use again");
+        }
+        LocalTiles {
+            folder,
+            uploading: AtomicBool::new(false),
+            checking: Mutex::new(()),
+            file: Mutex::new(Kept::default()),
+            #[cfg(test)]
+            checks: Default::default(),
+        }
     }
 
     pub fn file_in(&self) -> bool {
         self.folder.join(FILE).is_file()
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<Opened>> {
+    fn lock(&self) -> MutexGuard<'_, Kept> {
         self.file.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn opened<'a>(&self, file: &'a mut Option<Opened>) -> Result<&'a mut Opened, ApiError> {
-        if file.is_none() {
-            if !self.file_in() {
+    fn checking(&self) -> MutexGuard<'_, ()> {
+        self.checking.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The lock of the file with the file open in it, opened and checked first where it is not.
+    fn opened(&self) -> Result<MutexGuard<'_, Kept>, ApiError> {
+        let file = self.lock();
+        if file.open.is_some() {
+            return Ok(file);
+        }
+        drop(file);
+        let _checking = self.checking();
+        let path = self.folder.join(FILE);
+        let now = std::fs::metadata(&path).ok().filter(|m| m.is_file()).and_then(|m| Some((m.len(), m.modified().ok()?)));
+        {
+            let file = self.lock();
+            // Another may have opened it, or found it unreadable, while this one waited.
+            if file.open.is_some() {
+                return Ok(file);
+            }
+            if now.is_none() {
                 return Err(fail(StatusCode::NOT_FOUND, NO_FILE));
             }
-            let opened = open(&self.folder.join(FILE)).map_err(|why| {
-                crate::log::trouble("maps", "local tiles", &format!("the local map file cannot be read {}", crate::log::kv("why", why)));
-                fail(StatusCode::INTERNAL_SERVER_ERROR, "The map file cannot be read. Upload it again.")
-            })?;
-            crate::log::recovered("maps", "local tiles", "the local map file");
-            *file = Some(opened);
+            if file.failed == now {
+                return Err(fail(StatusCode::INTERNAL_SERVER_ERROR, UNREADABLE));
+            }
         }
-        file.as_mut().ok_or_else(|| fail(StatusCode::NOT_FOUND, NO_FILE))
+        #[cfg(test)]
+        self.checks.fetch_add(1, Ordering::SeqCst);
+        let checked = open(&path);
+        let mut file = self.lock();
+        match checked {
+            Ok(opened) => {
+                crate::log::recovered("maps", "local tiles", "the local map file");
+                file.open = Some(opened);
+                Ok(file)
+            }
+            Err(why) => {
+                crate::log::trouble("maps", "local tiles", &format!("the local map file cannot be read {}", crate::log::kv("why", why)));
+                file.failed = now;
+                Err(fail(StatusCode::INTERNAL_SERVER_ERROR, UNREADABLE))
+            }
+        }
     }
 
     /// What is in the file, when there is one that can be read.
     fn info(&self) -> Option<Info> {
-        self.opened(&mut self.lock()).ok().map(|o| o.info.clone())
+        self.opened().ok()?.open.as_ref().map(|o| o.info.clone())
     }
 
     /// The tile `z/x/y` of the file, or 204 where it has none, or 304 when the browser holds it (`held`).
     pub(super) fn tile(&self, z: u32, x: u32, y: u32, held: Option<&str>) -> Result<Fetched, ApiError> {
-        let mut file = self.lock();
-        let open = self.opened(&mut file)?;
+        let mut file = self.opened()?;
+        let open = file.open.as_mut().ok_or_else(|| fail(StatusCode::NOT_FOUND, NO_FILE))?;
         // A new file has another tag, so the browser asks anew.
         let etag = format!("\"{}\"", open.info.uploaded.timestamp_micros());
         let answer = |status, content_type, body| out_of_file(&etag, status, content_type, body);
@@ -182,9 +245,10 @@ impl LocalTiles {
     }
 }
 
-/// An answer made from the file: the browser may keep it, and asks again with its tag.
+/// An answer made from the file: the browser may keep it, and asks each time with its tag whether it still holds, so
+/// that nothing of a replaced file is shown.
 fn out_of_file(etag: &str, status: StatusCode, content_type: &'static str, body: Vec<u8>) -> Fetched {
-    Fetched { status, content_type, body, cache_control: Some(format!("private, max-age={KEEP_AT_MOST}")), etag: Some(etag.to_string()) }
+    Fetched { status, content_type, body, cache_control: Some("private, no-cache".to_string()), etag: Some(etag.to_string()) }
 }
 
 /// Whether the browser holds what has this tag (`If-None-Match`).
@@ -193,6 +257,27 @@ fn holds(held: Option<&str>, etag: &str) -> bool {
 }
 
 // ---------- the file
+
+/// Removes what SQLite may have left beside a file.
+fn drop_side_files(path: &Path) {
+    for end in ["-wal", "-shm", "-journal"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(end);
+        let _ = std::fs::remove_file(name); // usually there is none
+    }
+}
+
+/// `path` as a URI of SQLite that says the file never changes (`immutable=1`), as https://www.sqlite.org/uri.html
+/// writes one. A file in WAL mode is then read without `-wal` and `-shm` beside it (https://www.sqlite.org/wal.html,
+/// read-only databases). The word holds: the service moves or deletes the file only after its connection is dropped
+/// (`LocalTiles::checking`, `file`) and never writes into it.
+fn immutable_uri(path: &Path) -> Option<String> {
+    let path = std::path::absolute(path).ok()?;
+    let path = path.to_str()?.replace('%', "%25").replace('?', "%3F").replace('#', "%23").replace(' ', "%20").replace('\\', "/");
+    // A network path begins with its two slashes, behind an empty authority; a drive letter gets one slash before it.
+    let scheme = if path.starts_with('/') { "file://" } else { "file:///" };
+    Some(format!("{scheme}{path}?immutable=1"))
+}
 
 /// Ends a statement of the connection that runs longer than `limit` from now.
 fn within(db: &mut Connection, limit: Duration) -> rusqlite::Result<()> {
@@ -268,7 +353,8 @@ fn open_map_tiles(json: Option<&String>) -> bool {
 /// Opens a file and checks that it is one the service can serve; the sentence why it is not.
 fn open(path: &Path) -> Result<Opened, &'static str> {
     let at = std::fs::metadata(path).map_err(|_| NOT_SQLITE)?;
-    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|_| NOT_SQLITE)?;
+    let uri = immutable_uri(path).ok_or(NOT_SQLITE)?;
+    let mut db = Connection::open_with_flags(uri, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI).map_err(|_| NOT_SQLITE)?;
     defend(&mut db).map_err(|_| NOT_SQLITE)?;
     db.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get::<_, i64>(0)).map_err(|_| NOT_SQLITE)?;
     const NO_TABLES: &str = "This is not an MBTiles file: it needs the tables metadata and tiles.";
@@ -337,6 +423,32 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, ApiError> 
     tokio::task::spawn_blocking(work).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The map file could not be worked on"))?
 }
 
+/// What `viewing/mapbase` says of the Local entry beyond what it says of every other: `tag` changes with every upload.
+/// None when there is no file that can be read.
+pub(super) async fn base_item(app: &App) -> Result<Option<Value>, ApiError> {
+    let app = app.clone();
+    blocking(move || {
+        Ok(app.local_tiles.info().map(|info| {
+            let mut item = json!({ "local": true, "tag": info.uploaded.timestamp_micros().to_string(), "minZoom": info.min_zoom, "maxZoom": info.max_zoom });
+            if let Some(bounds) = info.bounds {
+                item["bounds"] = json!(bounds);
+            }
+            item
+        }))
+    })
+    .await
+}
+
+/// Refuses when the file that is there cannot be read.
+pub(super) async fn must_be_readable(app: &App) -> Result<(), ApiError> {
+    let app = app.clone();
+    blocking(move || match app.local_tiles.info() {
+        None if app.local_tiles.file_in() => Err(bad(UNREADABLE)),
+        _ => Ok(()),
+    })
+    .await
+}
+
 /// The entry, the file and the limit, as every route here answers.
 async fn answer(app: App) -> R {
     blocking(move || {
@@ -393,7 +505,9 @@ struct Uploading(App);
 
 impl Drop for Uploading {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(self.0.local_tiles.folder.join(PART)); // renamed already when it was taken
+        let part = self.0.local_tiles.folder.join(PART);
+        let _ = std::fs::remove_file(&part); // renamed already when it was taken
+        drop_side_files(&part);
         self.0.local_tiles.uploading.store(false, Ordering::SeqCst);
     }
 }
@@ -448,21 +562,50 @@ pub async fn upload(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     answer(app).await
 }
 
-/// Checks the part that arrived and puts it in the place of the file.
+/// Checks the part that arrived and puts it in the place of the file. The earlier file stays aside until the entry
+/// is written: where that fails, it is back in use.
 fn install(app: &App, who: &str) -> Result<(), ApiError> {
     let tiles = &app.local_tiles;
     let part = tiles.folder.join(PART);
     let info = open(&part).map(|o| o.info).map_err(|why| upload_refused(app, who, bad(why)))?;
+    let _checking = tiles.checking();
     let _editing = app.store.editing();
     let mut file = tiles.lock();
-    *file = None;
-    std::fs::rename(&part, tiles.folder.join(FILE)).map_err(|e| upload_refused(app, who, fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be put in place: {e}"))))?;
-    let mut entry = app.store.tile_server(LOCAL_TILES).ok_or_else(|| not_found("The Local entry"))?;
-    entry.kind = info.kind.to_string();
-    entry.attribution = info.attribution.clone();
-    let written = kept(app.store.try_change_tile_servers(None, &mut [(&mut entry, KeyChange::Keep)]));
+    *file = Kept::default();
+    let (path, aside) = (tiles.folder.join(FILE), tiles.folder.join(ASIDE));
+    let not_placed = |e: std::io::Error| upload_refused(app, who, fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be put in place: {e}")));
+    let had = path.is_file();
+    if had {
+        std::fs::rename(&path, &aside).map_err(not_placed)?;
+    }
+    drop_side_files(&path);
+    let placed = std::fs::rename(&part, &path);
+    drop_side_files(&part);
+    if let Err(e) = placed {
+        put_back(&path, &aside, had);
+        return Err(not_placed(e));
+    }
+    let written = app.store.tile_server(LOCAL_TILES).ok_or_else(|| not_found("The Local entry")).and_then(|mut entry| {
+        entry.kind = info.kind.to_string();
+        entry.attribution = info.attribution.clone();
+        kept(app.store.try_change_tile_servers(None, &mut [(&mut entry, KeyChange::Keep)]))
+    });
+    if written.is_err() {
+        put_back(&path, &aside, had);
+    } else {
+        let _ = std::fs::remove_file(&aside); // there is none after a first upload; one that stays goes at the start
+    }
     note(app, who, "Local map file uploaded", &format!("{}, zoom {} to {}", words(&info.name, info.bytes), info.min_zoom, info.max_zoom), &written);
     written
+}
+
+/// The earlier file back in its place; where there was none, the new one goes.
+fn put_back(path: &Path, aside: &Path, had: bool) {
+    let done = if had { std::fs::rename(aside, path) } else { std::fs::remove_file(path) };
+    match done {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => crate::warn!("the local map file could not be put back {}", crate::log::kv("said", &e.to_string())),
+        _ => {}
+    }
 }
 
 /// `DELETE /api/viewitems/tileservers/local/file`: the file goes, and Local is off.
@@ -477,14 +620,17 @@ fn delete(app: &App, who: &str) -> Result<(), ApiError> {
     const DELETED: &str = "Local map file deleted";
     let tiles = &app.local_tiles;
     let path = tiles.folder.join(FILE);
+    // Read before the locks, as it may take the check of the file. One that cannot be read is deleted all the same.
+    let name = tiles.info().map(|i| i.name).unwrap_or_default();
+    let _checking = tiles.checking();
     let _editing = app.store.editing();
     let mut file = tiles.lock();
     let refused = |e: ApiError| { note_refused(app, who, DELETED, "Local", &e); e };
     let bytes = std::fs::metadata(&path).map_err(|_| refused(fail(StatusCode::NOT_FOUND, NO_FILE)))?.len();
-    // A file that cannot be read is deleted all the same.
-    let name = tiles.opened(&mut file).map(|o| o.info.name.clone()).unwrap_or_default();
-    *file = None;
+    *file = Kept::default();
     std::fs::remove_file(&path).map_err(|e| refused(fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be deleted: {e}"))))?;
+    drop_side_files(&path);
+    let _ = std::fs::remove_file(tiles.folder.join(ASIDE)); // so that the start cannot bring one back
     let mut entry = app.store.tile_server(LOCAL_TILES).ok_or_else(|| not_found("The Local entry"))?;
     (entry.active, entry.offered) = (false, false);
     entry.kind = "raster".into();
@@ -539,6 +685,43 @@ mod tests {
         db.execute_batch("CREATE VIEW tiles AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i AS zoom_level FROM n WHERE i < 0").unwrap();
         within(&mut db, Duration::from_millis(100)).unwrap();
         assert!(db.query_row("SELECT zoom_level FROM tiles", [], |r| r.get::<_, i64>(0)).is_err());
+    }
+
+    #[test]
+    fn a_file_that_fails_its_check_is_checked_once_until_it_is_another() {
+        let data = std::env::temp_dir().join(format!("oxc-local-check-{}", uuid::Uuid::new_v4().simple()));
+        let tiles = LocalTiles::new(&data);
+        std::fs::write(data.join("tiles").join(FILE), "no database").unwrap();
+        for _ in 0..3 {
+            assert_eq!(tiles.tile(0, 0, 0, None).err().map(|e| e.1["error"].clone()), Some(json!(UNREADABLE)));
+            assert!(tiles.info().is_none());
+        }
+        assert_eq!(tiles.checks.load(Ordering::SeqCst), 1);
+        std::fs::write(data.join("tiles").join(FILE), "another that is no database").unwrap();
+        assert!(tiles.info().is_none() && tiles.info().is_none());
+        assert_eq!(tiles.checks.load(Ordering::SeqCst), 2);
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_cut_off_replacement_leaves_one_file_at_the_start() {
+        let data = std::env::temp_dir().join(format!("oxc-local-aside-{}", uuid::Uuid::new_v4().simple()));
+        let folder = data.join("tiles");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(ASIDE), "earlier").unwrap();
+        LocalTiles::new(&data);
+        assert_eq!(std::fs::read_to_string(folder.join(FILE)).unwrap(), "earlier", "there was no new file yet");
+        std::fs::write(folder.join(ASIDE), "older").unwrap();
+        LocalTiles::new(&data);
+        assert!(!folder.join(ASIDE).exists());
+        assert_eq!(std::fs::read_to_string(folder.join(FILE)).unwrap(), "earlier");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn the_uri_of_a_file_keeps_the_marks_of_its_path_out_of_the_query() {
+        assert_eq!(immutable_uri(Path::new(r"C:\Map data\50% #1\local.mbtiles")).as_deref(), Some("file:///C:/Map%20data/50%25%20%231/local.mbtiles?immutable=1"));
+        assert_eq!(immutable_uri(Path::new(r"\\server\share\local.mbtiles")).as_deref(), Some("file:////server/share/local.mbtiles?immutable=1"));
     }
 
     #[test]

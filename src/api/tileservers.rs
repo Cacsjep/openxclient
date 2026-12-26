@@ -413,6 +413,10 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     if called(&before) != called(&t) || !matches!(key, KeyChange::Keep) {
         tested(&app, &me, &t, &key, &own).await.map_err(refused)?;
     }
+    // Only turning it on: switching off, and everything else, stays possible with a file that cannot be read.
+    if t.local && t.active && !before.active {
+        super::localtiles::must_be_readable(&app).await.map_err(refused)?;
+    }
     let written = write(&app, &mut t, key, false, before.modified);
     note(&app, &who, "Tile server changed", &format!("{}: {}", before.name, cut(&parts.join("; "), 600)), &written);
     written?;

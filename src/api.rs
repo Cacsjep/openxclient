@@ -12389,12 +12389,19 @@ mod tests {
         // MBTiles counts the rows from the south: the southern row of zoom 1 is y = 1.
         let (status, head, body) = ask_whole(at, "GET", &tile(1, 0, 1), &anna, "").await;
         assert_eq!((status, body.as_slice()), (200, PNG_SOUTH), "{head}");
-        assert_eq!((header(&head, "content-type"), header(&head, "cache-control"), header(&head, "content-encoding")), (Some("image/png"), Some("private, max-age=3600"), None), "{head}");
+        assert_eq!((header(&head, "content-type"), header(&head, "cache-control"), header(&head, "content-encoding")), (Some("image/png"), Some("private, no-cache"), None), "{head}");
         let tag = header(&head, "etag").expect("a tag").to_string();
         assert_eq!(ask_whole(at, "GET", &tile(1, 0, 0), &anna, "").await.0, 204, "no tile there");
         let held = [anna[0], ("If-None-Match", tag.as_str())];
-        let (status, _, body) = ask_whole(at, "GET", &tile(1, 0, 1), &held, "").await;
-        assert_eq!((status, body.len()), (304, 0));
+        let (status, head, body) = ask_whole(at, "GET", &tile(1, 0, 1), &held, "").await;
+        assert_eq!((status, body.len(), header(&head, "cache-control")), (304, 0, Some("private, no-cache")), "{head}");
+        // The list of base maps says of Local what its file holds; of another entry nothing of the kind.
+        let mut other = TileServer { name: "Other".into(), url: "https://tiles.vms.example/{z}/{x}/{y}".into(), offered: true, ..Default::default() };
+        app.store.try_save_tile_server(&mut other, crate::store::KeyChange::Keep).unwrap();
+        let mut listed = ask_json(at, "GET", "/api/viewing/mapbase", &anna, "").await.1["items"].take();
+        let first_tag = listed[0].as_object_mut().unwrap().remove("tag").expect("a tag of the file");
+        assert_eq!(listed[0], json!({ "id": id, "name": "Local", "kind": "raster", "attribution": "Alps <b>\"contributors\"</b>", "local": true, "minZoom": 0, "maxZoom": 1, "bounds": [9.5, 46.4, 17.2, 49.0] }));
+        assert_eq!(listed[1], json!({ "id": other.id, "name": "Other", "kind": "raster", "attribution": "" }));
         // A file that counts from the north, and a new file has a new tag.
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert_eq!(upload(at, &raster_file(&[("scheme", "xyz")])).await.0, 200);
@@ -12407,6 +12414,7 @@ mod tests {
         assert_eq!((status, &vector["entry"]["active"]), (200, &json!(true)), "{vector}");
         let listed = ask_json(at, "GET", "/api/viewing/mapbase", &anna, "").await.1;
         assert_eq!((&listed["items"][0]["id"], &listed["items"][0]["kind"]), (&json!(id), &json!("vector")), "{listed}");
+        assert!(listed["items"][0]["tag"].is_string() && listed["items"][0]["tag"] != first_tag && listed["items"][0].get("bounds").is_none(), "{listed}");
         let (status, head, body) = ask_whole(at, "GET", &tile(0, 0, 0), &anna, "").await;
         assert_eq!((status, header(&head, "content-type"), header(&head, "content-encoding")), (200, Some("application/x-protobuf"), Some("gzip")), "{head}");
         assert!(body.starts_with(&[0x1f, 0x8b]), "sent as stored");
@@ -12438,7 +12446,7 @@ mod tests {
         let mut tags = vec![];
         for (query, expected) in [("?theme=dark", &dark), ("?theme=light", &light), ("?theme=sepia", &dark), ("", &dark)] {
             let (status, head, body) = ask_whole(at, "GET", &asset(&format!("style{query}")), &anna, "").await;
-            assert_eq!((status, header(&head, "content-type"), header(&head, "cache-control")), (200, Some("application/json"), Some("private, max-age=3600")), "{query}: {head}");
+            assert_eq!((status, header(&head, "content-type"), header(&head, "cache-control")), (200, Some("application/json"), Some("private, no-cache")), "{query}: {head}");
             assert_eq!(&serde_json::from_slice::<Value>(&body).unwrap(), expected, "{query}");
             tags.push(header(&head, "etag").expect("a tag").to_string());
         }
@@ -12537,6 +12545,78 @@ mod tests {
         assert_eq!(ask(at, "DELETE", LOCAL_FILE, &admin, "").await, (404, "There is no map file.".into()));
         let audit: Vec<(String, String, bool)> = app.store.audit_page("Local map file deleted", 0, 10).0.into_iter().map(|a| (a.action, a.detail, a.success)).collect();
         assert!(audit.iter().any(|(_, d, ok)| *ok && d.starts_with("Alps, ")) && audit.iter().any(|(_, d, ok)| !ok && d.contains("There is no map file")), "{audit:?}");
+    }
+
+    /// The names in the folder of the local map file.
+    fn tile_folder(app: &App) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(app.place.data.join("tiles")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[tokio::test]
+    async fn a_map_file_that_cannot_be_read_is_no_base_map_and_can_be_switched_off_and_deleted_but_not_switched_on() {
+        let (app, at) = served_local("local-broken", "local-broken").await;
+        let admin = [("Cookie", "oxc_session=maps"), ("Content-Type", "application/json")];
+        let local = "/api/viewitems/tileservers/local";
+        std::fs::write(app.place.data.join("tiles").join("local.mbtiles"), "no database, only words").unwrap();
+        let mut entry = app.store.tile_server(crate::models::LOCAL_TILES).unwrap();
+        (entry.active, entry.offered) = (true, true);
+        app.store.try_save_tile_server(&mut entry, crate::store::KeyChange::Keep).unwrap();
+
+        let (status, shown) = ask_json(at, "GET", local, &admin, "").await;
+        assert_eq!((status, &shown["file"], &shown["entry"]["fileSet"]), (200, &Value::Null, &json!(true)), "{shown}");
+        assert_eq!(ask_json(at, "GET", "/api/viewing/mapbase", &admin, "").await.1["items"], json!([]));
+        assert_eq!(change_local(&app, at, json!({ "active": false, "offered": false })).await.0, 200);
+        assert_eq!(change_local(&app, at, json!({ "active": true })).await, (400, json!({ "error": "The map file cannot be read. Upload it again." })));
+        assert!(app.store.tile_server(crate::models::LOCAL_TILES).is_some_and(|t| !t.active));
+        let (status, gone) = ask_json(at, "DELETE", LOCAL_FILE, &admin, "").await;
+        assert_eq!((status, &gone["entry"]["fileSet"]), (200, &json!(false)), "{gone}");
+        assert_eq!(tile_folder(&app), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_new_map_file_whose_entry_cannot_be_written_leaves_the_earlier_one_in_use() {
+        let (app, at) = served_local("local-rollback", "local-rollback").await;
+        let file = raster_file(&[]);
+        assert_eq!(upload(at, &file).await.0, 200);
+        app.store.refuse_tile_servers();
+        let (status, refused) = upload(at, &vector_file()).await;
+        assert!(status >= 400, "{status} {refused}");
+        assert_eq!(std::fs::read(app.place.data.join("tiles").join("local.mbtiles")).unwrap(), file);
+        assert_eq!(tile_folder(&app), ["local.mbtiles"]);
+        let shown = ask_json(at, "GET", "/api/viewitems/tileservers/local", &[("Cookie", "oxc_session=maps")], "").await.1;
+        assert_eq!((&shown["file"]["kind"], &shown["entry"]["kind"]), (&json!("raster"), &json!("raster")), "{shown}");
+        assert!(app.store.audit_page("Local map file uploaded", 0, 10).0.iter().any(|a| !a.success));
+    }
+
+    #[tokio::test]
+    async fn a_map_file_in_wal_mode_is_taken_and_nothing_is_made_beside_it() {
+        let (app, at) = served_local("local-wal", "local-wal").await;
+        let admin = [("Cookie", "oxc_session=maps"), ("Content-Type", "application/json")];
+        // The bytes of the main file alone, as an upload carries them.
+        let path = std::env::temp_dir().join(format!("oxc-mbtiles-{}.db", Uuid::new_v4().simple()));
+        std::fs::write(&path, raster_file(&[])).unwrap();
+        {
+            let db = rusqlite::Connection::open(&path).unwrap();
+            assert_eq!(db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0)).unwrap(), "wal");
+        }
+        let file = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(path);
+        assert_eq!(file[18..20], [2, 2], "the header says WAL");
+
+        let (status, taken) = upload(at, &file).await;
+        assert_eq!(status, 200, "{taken}");
+        assert_eq!(change_local(&app, at, json!({ "active": true })).await.0, 200);
+        let (status, _, body) = ask_whole(at, "GET", &format!("/api/viewing/maptiles/{}/0/0/0", crate::models::LOCAL_TILES), &admin, "").await;
+        assert_eq!((status, body.as_slice()), (200, PNG_WORLD));
+        assert_eq!(tile_folder(&app), ["local.mbtiles"]);
+        // What another reader may have left there goes with the file.
+        for end in ["-wal", "-shm", "-journal"] {
+            std::fs::write(app.place.data.join("tiles").join(format!("local.mbtiles{end}")), "left").unwrap();
+        }
+        assert_eq!(ask_json(at, "DELETE", LOCAL_FILE, &admin, "").await.0, 200);
+        assert_eq!(tile_folder(&app), Vec::<String>::new());
     }
 
     const TILE_KEY: &str = "Tile-Key-7731-Secret";
