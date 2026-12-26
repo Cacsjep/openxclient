@@ -1,6 +1,6 @@
 {
   "basedOn": "1.4.0",
-  "updated": "2026-12-25",
+  "updated": "2026-12-26",
   "statuses": {
     "built": { "label": "Built", "weight": 1, "meaning": "In OpenXClient. If something does not work on your system, open an issue on GitHub." },
     "differ": { "label": "Built differently", "weight": 1, "meaning": "The same need is met in OpenXClient's own way; the row says how." },
@@ -81,7 +81,6 @@
         { "name": "Delete hardware", "client": "mc", "status": "built", "text": "With all its devices, after a question that says what is lost; one or several.", "where": "devadmin.rs: remove_hardware", "docs": "guide/hardware/#remove" },
         { "name": "Update firmware", "client": "mc", "status": "missing", "plan": "left out", "effort": "medium", "text": "Milestone has the task; left out as too risky for what it gives." },
         { "name": "Device groups (all six kinds)", "client": "mc", "status": "built", "text": "New group and subgroup, rename, delete, add and remove many devices at once, drag cameras, a selection or a whole hardware onto a group.", "where": "devadmin.rs: /api/devicegroups/{kind}", "docs": "guide/devices/" },
-        { "name": "Move a device group into another device group", "client": "mc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "Not possible yet: Config REST refuses it.", "source": "AGENTS.md 6.3" },
         { "name": "Cameras: rename, enable, disable, put into groups, several at once", "client": "mc", "status": "built", "text": "In the tree and on the Cameras page; a settings page with the tabs below.", "where": "devadmin.js, device.js; /api/cameras/{id}", "docs": "guide/camera-settings/" },
         { "name": "One setting changed on several cameras at once", "client": "mc", "status": "differ", "text": "For any cameras chosen in the tree, a hardware, a device group or a whole recording server, not for groups only: driver settings and streams by model, recording, motion detection, live multicast.", "where": "many.js; /api/cameras/{id}?many", "docs": "guide/camera-settings/#several-cameras-at-once" },
         { "name": "Microphones, speakers, metadata, inputs, outputs: list, rename, enable and disable", "client": "mc", "status": "built", "text": "Listed with their state in device groups and on their hardware; named and enabled while adding hardware and later; enabled or disabled several at once from the tree; permissions per role.", "where": "devadmin.rs: /api/devices/{kind}/{id}", "docs": "guide/devices/" },
@@ -119,8 +118,7 @@
         { "name": "Who is connected now", "client": "sc", "status": "built", "text": "The Overview: who uses the Smart Client or the Management Client now, with the address, for administrators. Read every minute through Milestone's .NET library in a process of its own that comes with the installer.", "where": "mip.rs, services/mip; /api/status/online", "docs": "guide/overview/#smart-and-management-client-users" },
         { "name": "Mobile server: 2-step method of each user", "client": "mc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "The general settings of 2-step verification are there; who gets a code, and at which address, is set in Management Client. Its form is not documented." },
         { "name": "Mobile server passwords", "client": "mc", "status": "missing", "plan": "left out", "effort": "low", "text": "Never shown or changed here: stripped by name.", "source": "AGENTS.md 5.5" },
-        { "name": "Video Push channels", "client": "mc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "The switch and the number of channels only. One write of the mobile server item takes the keys of a channel, but whether the mobile server then works with it was not seen (owner's decision: channels stay in Management Client).", "source": "AGENTS.md 6.10" },
-        { "name": "Mobile server certificate", "client": "mc", "status": "missing", "plan": "not planned", "effort": "impossible", "text": "Probably impossible: it is set with Milestone's Server Configurator on the mobile server's own computer; no interface for it was found." }
+        { "name": "Video Push channels", "client": "mc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "The switch and the number of channels only. One write of the mobile server item takes the keys of a channel, but whether the mobile server then works with it was not seen (owner's decision: channels stay in Management Client).", "source": "AGENTS.md 6.10" }
       ]
     },
     {
@@ -183,7 +181,7 @@
         { "name": "System Monitor: servers, storage and cameras", "client": "mc", "status": "built", "text": "The Overview: cameras online, recording servers connected, the fullest storage, device licences; each recording server with its storages, retention and bit rates; failover and mobile servers with their state; cameras by state. Collected while somebody looks.", "where": "sysstatus.rs, status.js; /api/status/system", "docs": "guide/overview/" },
         { "name": "System Monitor: CPU, memory, network and their history", "client": "mc", "status": "missing", "plan": "check", "effort": "unknown", "text": "Whether Milestone's Status API gives them is to be checked." },
         { "name": "System Monitor thresholds", "client": "mc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "Fixed levels instead: a storage warns from 90 % full and is critical from 95 %." },
-        { "name": "Milestone's configuration report", "client": "mc", "status": "missing", "plan": "not planned", "effort": "impossible", "text": "Management Client writes this report itself; no interface hands it out. OpenXClient may get an export of the configuration of its own." },
+        { "name": "Milestone's configuration report", "client": "mc", "status": "differ", "text": "Reports of OpenXClient's own instead: roles and users, camera permissions, the device inventory and the recordings, as PDF, Excel or CSV. Management Client writes its report itself; no interface hands it out.", "where": "report.rs, report/devices.rs", "docs": "guide/reports/" },
         { "name": "Evidence lock", "client": "sc", "status": "built", "text": "On the timelines of the Archive: a mark per evidence lock with its card under the pointer; set for the span of the export marks on one or more cameras, kept until lifted or until a day, and lifted from its dialog, each by the right of the user's role on the camera; a button with their number lists the locks of the cameras played and goes to one.", "where": "api/locks.rs, locks.js, view.js", "docs": "viewing/archive/#evidence-locks" },
         { "name": "Evidence lock: extend or shorten", "client": "sc", "status": "missing", "plan": "not planned", "effort": "low", "text": "A lock is set and lifted here. Milestone's interface has MarkedDataUpdate for a change of its span or how long it is kept.", "source": "agents" }
       ]
