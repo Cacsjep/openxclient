@@ -369,6 +369,217 @@ pub fn resolve_account(account: &str) -> Result<(String, String, String), String
     }
 }
 
+// ---------- the users and groups Windows lists (learn.microsoft.com: lmaccess.h, lmjoin.h, dsgetdc.h, lmapibuf.h)
+
+#[link(name = "netapi32")]
+extern "system" {
+    fn NetQueryDisplayInformation(server: *const u16, level: u32, index: u32, entries: u32, preferred: u32, returned: *mut u32, buffer: *mut *mut c_void) -> u32;
+    fn NetGetDisplayInformationIndex(server: *const u16, level: u32, prefix: *const u16, index: *mut u32) -> u32;
+    fn NetLocalGroupEnum(server: *const u16, level: u32, buffer: *mut *mut c_void, preferred: u32, read: *mut u32, total: *mut u32, resume: *mut usize) -> u32;
+    fn NetGetJoinInformation(server: *const u16, name: *mut *mut u16, status: *mut u32) -> u32;
+    fn DsGetDcNameW(computer: *const u16, domain: *const u16, guid: *const c_void, site: *const u16, flags: u32, info: *mut *mut DcInfo) -> u32;
+    fn NetApiBufferFree(buffer: *mut c_void) -> u32;
+}
+
+/// NET_DISPLAY_USER.
+#[repr(C)]
+struct DisplayUser {
+    name: *const u16,
+    comment: *const u16,
+    flags: u32,
+    full_name: *const u16,
+    user_id: u32,
+    next_index: u32,
+}
+
+/// NET_DISPLAY_GROUP.
+#[repr(C)]
+struct DisplayGroup {
+    name: *const u16,
+    comment: *const u16,
+    group_id: u32,
+    attributes: u32,
+    next_index: u32,
+}
+
+/// LOCALGROUP_INFO_1.
+#[repr(C)]
+struct LocalGroup {
+    name: *const u16,
+    comment: *const u16,
+}
+
+/// DOMAIN_CONTROLLER_INFOW: only the name is read.
+#[repr(C)]
+struct DcInfo {
+    name: *const u16,
+    address: *const u16,
+    address_type: u32,
+    guid: [u32; 4],
+    domain: *const u16,
+    forest: *const u16,
+    flags: u32,
+    site: *const u16,
+    client_site: *const u16,
+}
+
+const ERROR_MORE_DATA: u32 = 234;
+const MAX_PREFERRED_LENGTH: u32 = u32::MAX;
+/// lmaccess.h: the account is disabled.
+const UF_ACCOUNTDISABLE: u32 = 0x2;
+/// NETSETUP_JOIN_STATUS, the fourth of its values: joined to a domain.
+const NET_SETUP_DOMAIN_NAME: u32 = 3;
+
+/// A user or a group as Windows lists it.
+pub struct Listed {
+    pub name: String,
+    pub about: String,
+    pub group: bool,
+    pub off: bool,
+}
+
+/// The users (level 1) or global groups (level 3) of a server whose names begin with `prefix`, in the order Windows keeps
+/// them, into `out` until it holds more than `most`. Windows gives at most 100 a call.
+fn displayed(server: *const u16, level: u32, prefix: &str, most: usize, out: &mut Vec<Listed>) -> Result<(), String> {
+    let begins = prefix.to_lowercase();
+    let mut index = 0u32;
+    if !prefix.is_empty() {
+        let wanted = wide(prefix);
+        // SAFETY: both texts end with a zero and live through the call; the index is written into a number of ours.
+        if unsafe { NetGetDisplayInformationIndex(server, level, wanted.as_ptr(), &mut index) } != 0 {
+            return Ok(()); // nothing begins with it, or follows it
+        }
+    }
+    // Each call brings up to 100: the number of calls has an end even if Windows never said "no more".
+    for _ in 0..=most / 100 + 1 {
+        let mut count = 0u32;
+        let mut buffer: *mut c_void = null_mut();
+        // SAFETY: Windows allocates the buffer and says how many entries it holds; it is freed below, also after "more data".
+        let said = unsafe { NetQueryDisplayInformation(server, level, index, 100, MAX_PREFERRED_LENGTH, &mut count, &mut buffer) };
+        if buffer.is_null() {
+            return if said == 0 || said == ERROR_MORE_DATA { Ok(()) } else { Err(std::io::Error::from_raw_os_error(said as i32).to_string()) };
+        }
+        let mut over = said != ERROR_MORE_DATA || count == 0;
+        if said == 0 || said == ERROR_MORE_DATA {
+            for i in 0..count as usize {
+                // SAFETY: the buffer holds `count` entries of the structure of this level, and their texts live until it is freed.
+                let (one, next) = unsafe {
+                    if level == 1 {
+                        let e = &*(buffer as *const DisplayUser).add(i);
+                        let full = text_at(e.full_name);
+                        (Listed { name: text_at(e.name), about: if full.is_empty() { text_at(e.comment) } else { full }, group: false, off: e.flags & UF_ACCOUNTDISABLE != 0 }, e.next_index)
+                    } else {
+                        let e = &*(buffer as *const DisplayGroup).add(i);
+                        (Listed { name: text_at(e.name), about: text_at(e.comment), group: true, off: false }, e.next_index)
+                    }
+                };
+                index = next;
+                if !one.name.to_lowercase().starts_with(&begins) || out.len() > most {
+                    over = true;
+                    break;
+                }
+                out.push(one);
+            }
+        }
+        // SAFETY: the buffer came from the call above and is not used after this.
+        unsafe { NetApiBufferFree(buffer) };
+        if said != 0 && said != ERROR_MORE_DATA {
+            return Err(std::io::Error::from_raw_os_error(said as i32).to_string());
+        }
+        if over {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// The local groups of this computer whose names begin with `prefix`, into `out` until it holds more than `most`.
+fn local_groups(prefix: &str, most: usize, out: &mut Vec<Listed>) -> Result<(), String> {
+    let begins = prefix.to_lowercase();
+    let mut resume = 0usize;
+    for _ in 0..64 {
+        let (mut count, mut total) = (0u32, 0u32);
+        let mut buffer: *mut c_void = null_mut();
+        // SAFETY: Windows allocates the buffer and says how many entries it holds; it is freed below, also after "more data".
+        let said = unsafe { NetLocalGroupEnum(null(), 1, &mut buffer, MAX_PREFERRED_LENGTH, &mut count, &mut total, &mut resume) };
+        if !buffer.is_null() {
+            if said == 0 || said == ERROR_MORE_DATA {
+                for i in 0..count as usize {
+                    // SAFETY: the buffer holds `count` entries of LOCALGROUP_INFO_1, and their texts live until it is freed.
+                    let one = unsafe {
+                        let e = &*(buffer as *const LocalGroup).add(i);
+                        Listed { name: text_at(e.name), about: text_at(e.comment), group: true, off: false }
+                    };
+                    if one.name.to_lowercase().starts_with(&begins) && out.len() <= most {
+                        out.push(one);
+                    }
+                }
+            }
+            // SAFETY: the buffer came from the call above and is not used after this.
+            unsafe { NetApiBufferFree(buffer) };
+        }
+        if said != ERROR_MORE_DATA {
+            return if said == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(said as i32).to_string()) };
+        }
+    }
+    Ok(())
+}
+
+/// The users and groups whose names begin with `prefix` (all, for an empty one), by name, at most `most` of them, and
+/// whether there are more. Without a `server`: of this computer, with its local groups. Of a server (a domain
+/// controller, as `domain_controller` names it): its users and global groups; the calls go over the network and have
+/// no time limit of their own, so whoever calls this sets one.
+pub fn list_accounts(server: Option<&str>, prefix: &str, most: usize) -> Result<(Vec<Listed>, bool), String> {
+    let name = server.map(wide);
+    let at = name.as_ref().map_or(null(), |n| n.as_ptr());
+    let mut found = vec![];
+    displayed(at, 1, prefix, most, &mut found)?;
+    let mut groups = vec![];
+    if server.is_some() {
+        displayed(at, 3, prefix, most, &mut groups)?;
+    } else {
+        local_groups(prefix, most, &mut groups)?;
+    }
+    found.append(&mut groups);
+    found.retain(|a| !a.name.is_empty());
+    found.sort_by_key(|a| a.name.to_lowercase());
+    let more = found.len() > most;
+    found.truncate(most);
+    Ok((found, more))
+}
+
+/// The domain this computer is joined to, by its short name; none for a computer of a workgroup.
+pub fn joined_domain() -> Option<String> {
+    let mut name: *mut u16 = null_mut();
+    let mut status = 0u32;
+    // SAFETY: Windows allocates the name, which is read and freed here.
+    unsafe {
+        if NetGetJoinInformation(null(), &mut name, &mut status) != 0 || name.is_null() {
+            return None;
+        }
+        let domain = text_at(name);
+        NetApiBufferFree(name as *mut c_void);
+        (status == NET_SETUP_DOMAIN_NAME && !domain.is_empty()).then_some(domain)
+    }
+}
+
+/// A domain controller of a domain, by the name Windows finds it under, without the backslashes in front.
+pub fn domain_controller(domain: &str) -> Result<String, String> {
+    let wanted = wide(domain);
+    let mut info: *mut DcInfo = null_mut();
+    // SAFETY: the domain's name ends with a zero; Windows allocates the answer, which is read and freed here.
+    unsafe {
+        let said = DsGetDcNameW(null(), wanted.as_ptr(), null(), null(), 0, &mut info);
+        if said != 0 || info.is_null() {
+            return Err(std::io::Error::from_raw_os_error(said as i32).to_string());
+        }
+        let name = text_at((*info).name);
+        NetApiBufferFree(info as *mut c_void);
+        let name = name.trim_start_matches('\\').to_string();
+        if name.is_empty() { Err("Windows named no domain controller".to_string()) } else { Ok(name) }
+    }
+}
+
 // ---------- signing in with a Windows account (SSPI)
 
 /// What SSPI gives for credentials and for a context: two numbers, freed by `Handshake`.
@@ -596,11 +807,14 @@ impl Drop for AcceptSide {
 
 // ---------- who may read a file or folder
 
-/// The text Windows left at an address.
+/// The text Windows left at an address; empty where it left none.
 ///
 /// # Safety
-/// `at` points at a text that ends with a zero.
+/// `at` is null or points at a text that ends with a zero.
 unsafe fn text_at(at: *const u16) -> String {
+    if at.is_null() {
+        return String::new();
+    }
     let mut len = 0;
     while *at.add(len) != 0 {
         len += 1;
@@ -910,6 +1124,27 @@ pub fn drive_is_remote(letter: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_accounts_of_this_computer_are_listed_by_name_and_a_search_gives_those_that_begin_with_it() {
+        let (all, more) = list_accounts(None, "", 300).unwrap();
+        assert!(!all.is_empty() && !more, "a computer has users and groups, and not hundreds");
+        assert!(all.iter().any(|a| a.group) && all.iter().any(|a| !a.group));
+        assert!(all.windows(2).all(|w| w[0].name.to_lowercase() <= w[1].name.to_lowercase()));
+        // Every name is one Windows finds: what the dialog asks next.
+        for a in all.iter().take(5) {
+            assert!(resolve_account(&a.name).is_ok(), "{}", a.name);
+        }
+        let user = all.iter().find(|a| !a.group).unwrap();
+        let begins: String = user.name.chars().take(2).collect::<String>().to_uppercase();
+        let (found, _) = list_accounts(None, &begins, 300).unwrap();
+        assert!(found.iter().any(|a| a.name == user.name) && found.iter().all(|a| a.name.to_uppercase().starts_with(&begins)), "{begins}");
+        assert!(found.len() < all.len());
+        // More than may be listed: cut, and said so.
+        let (some, more) = list_accounts(None, "", 2).unwrap();
+        assert!(some.len() == 2 && more);
+        assert!(list_accounts(None, "\u{1}no such account", 300).unwrap().0.is_empty());
+    }
 
     #[test]
     fn md5_is_that_of_the_known_vectors() {

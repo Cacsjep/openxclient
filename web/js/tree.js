@@ -520,14 +520,9 @@ const OURS = 'application/x-openxclient';
 document.addEventListener('dragenter', (e) => { if (drag && !e.dataTransfer?.types?.includes(OURS)) drag = null; }, true);
 document.addEventListener('drop', () => setTimeout(() => { drag = null; }, 0));
 
-function addWindows() {
-  if (!S.data.groups.length) return toast('Create a user group first. Windows accounts are added to a group.', { kind: 'bad' });
-  return dialogs.windowsAccounts();
-}
-
 function actions(n) {
   const newUser = { label: 'New basic user…', icon: 'plus', run: () => dialogs.basicUser({}) };
-  const newWindows = { label: 'Add Windows accounts…', icon: 'windows', run: addWindows };
+  const newWindows = { label: 'Add Windows accounts…', icon: 'windows', run: () => dialogs.windowsAccounts() };
   const newGroup = { label: 'New user group…', icon: 'plus', run: () => dialogs.userGroup({}) };
   // User groups, work schedules and Windows accounts are OpenXClient's own, and Milestone lets only administrators
   // change users and roles: all of that is offered to administrators only. What Milestone may allow somebody else

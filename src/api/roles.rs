@@ -28,7 +28,12 @@ pub(super) async fn add_role_members(State(app): State<App>, Extension(Who(who))
             note_refused(&app, &who, "Added to role", &format!("{} → '{}'", names.get(&sid).unwrap_or(&sid), role.name), &e);
             return Err(e);
         }
-        app.store.audit(&who, "Added to role", &format!("{} → '{}'", names.get(&sid).unwrap_or(&sid), role.name), true);
+        // A Windows account no role had is not among the users: Milestone names it once it is a member.
+        let name = match names.get(&sid) {
+            Some(name) => name.clone(),
+            None => client.role_members(&role_id).await.ok().and_then(|all| all.into_iter().find(|m| m.sid.eq_ignore_ascii_case(&sid))).map(|m| m.display_name).filter(|n| !n.is_empty()).unwrap_or_else(|| sid.clone()),
+        };
+        app.store.audit(&who, "Added to role", &format!("{name} → '{}'", role.name), true);
         seen.push(sid);
         added += 1;
     }

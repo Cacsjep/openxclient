@@ -4,7 +4,7 @@ import { h, plural, toast, when } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, groupsOf, membersOf, isAdminRole, isAdminUser, isDisabled, isControlled, withoutAdmins, reloadAll, reloadLocal } from './state.js';
 import { formDialog, confirmDialog, field, chip, adminsLocked, delta } from './ui.js';
-import { userPicker } from './picker.js';
+import { picker, userPicker } from './picker.js';
 import { go } from './nav.js';
 
 const stop = (sentence) => { throw new Error(sentence); };
@@ -137,27 +137,86 @@ export async function basicUser({ existing = null }) {
 
 // ---------- Windows accounts
 
-export function windowsAccounts() {
-  const accounts = field('Accounts', { rows: 5, placeholder: 'DOMAIN\\user or user@domain, one per line' });
-  const into = h('ak-select', { label: 'Add to group', value: S.data.groups[0]?.id }, S.data.groups.map((g) => h('option', { value: g.id }, g.name)));
+/**
+ * Windows accounts to tick: the users and groups Windows lists on the computer of the service and, where it is in a domain,
+ * of the domain, and any name typed into the search that has a "\\" or an "@" (a row of its own on top, which stays while it is
+ * ticked). A list that was cut is asked again with what is typed. `found()` looks the ticked names up and answers
+ * { found, failed }: what Windows knows as { sid, account, displayName, kind }, and the names it does not, which stay ticked.
+ */
+async function accountPicker() {
+  // What the service cannot list (a refusal of Windows) leaves the search for a typed name.
+  const first = await get('windows/accounts?where=computer').catch(() => null);
+  const places = first?.places || [];
+  const long = new Set(); // places whose list was cut
+  const asItems = (r, where) => { if (r.more) long.add(where); return r.accounts.map((a) => ({ id: a.account, name: a.name, sub: a.about, icon: a.group ? 'group' : 'windows', off: a.off })); };
+  const listed = new Set((first?.accounts || []).map((a) => a.account.toLowerCase()));
+  const items = async (where, term) => {
+    if (where === 'computer' && !term) return first ? asItems(first, where) : [];
+    const r = await get(`windows/accounts?where=${encodeURIComponent(where)}&q=${encodeURIComponent(term)}`);
+    for (const a of r.accounts) listed.add(a.account.toLowerCase());
+    return asItems(r, where);
+  };
+  const picked = new Set();
+  const typed = new Set(); // names typed and ticked, as they were typed
+  const asTyped = (name) => ({ id: name, name, sub: 'Typed', icon: 'windows', keep: true });
+  const top = (where, term) => {
+    for (const id of typed) if (!picked.has(id)) typed.delete(id);
+    const name = term.trim();
+    const offer = /[\\@]/.test(name) && name.length <= 256 && !listed.has(name.toLowerCase()) && !typed.has(name);
+    return [...[...typed].map(asTyped), ...(offer ? [{ ...asTyped(name), sub: 'Look up this name' }] : [])];
+  };
+  const p = picker({ items, again: (where) => long.has(where), kinds: places.length > 1 ? places : null, picked, top, tickAll: false, sort: false, placeholder: 'Search, or type DOMAIN\\user…', empty: 'No account begins with this. Type it whole, like CONTOSO\\anna.',
+    none: 'Type an account, like CONTOSO\\anna.', label: 'Windows accounts', change: () => { for (const id of picked) if (/[\\@]/.test(id) && !listed.has(id.toLowerCase())) typed.add(id); } });
+  return {
+    el: p.el,
+    async found() {
+      if (!picked.size) stop('Tick at least one account, or type one like CONTOSO\\anna.');
+      const { found, errors } = await post('windows/resolve', [...picked]);
+      const failed = errors.map((e) => e.split(':')[0]);
+      // What Windows does not know stays ticked, to be corrected; the rest is done with.
+      if (failed.length) { for (const id of [...picked]) if (!failed.includes(id)) picked.delete(id); p.repaint(); }
+      return { found, failed };
+    },
+  };
+}
+
+/** Windows accounts into a role, as Milestone has them, or into a user group. */
+export async function windowsAccounts() {
+  const accounts = await accountPicker();
+  const places = [...S.data.roles.map((r) => ({ value: `role:${r.id}`, label: `Role: ${r.name}`, name: r.name, add: (found) => post(`roles/${r.id}/members`, { sids: found.map((u) => u.sid) }) })),
+    ...S.data.groups.map((g) => ({ value: `group:${g.id}`, label: `User group: ${g.name}`, name: g.name, add: (found) => post(`groups/${g.id}/members`, { members: found }) }))];
+  const into = h('ak-select', { label: 'Add to', placeholder: 'Role or user group' }, places.map((p) => h('option', { value: p.value }, p.label)));
   return formDialog({
     title: 'Add Windows accounts',
-    body: [accounts, into],
+    wide: true,
+    body: [accounts.el, into],
     primary: {
-      label: 'Find and add',
+      label: 'Add',
       async run() {
-        const typed = accounts.value.split(/[\n,;]/).map((s) => s.trim()).filter(Boolean);
-        if (!typed.length) stop('Type at least one account, like CONTOSO\\anna');
-        const target = S.data.groups.find((g) => g.id === into.value) || stop('Pick the group the accounts go into.');
-        const { found, errors } = await post('windows/resolve', typed);
-        if (found.length) await post(`groups/${target.id}/members`, { members: found });
+        const target = places.find((p) => p.value === into.value) || stop('Pick the role or user group the accounts go into.');
+        const { found, failed } = await accounts.found();
+        if (found.length) await target.add(found);
         await reloadAll(true);
-        if (errors.length) {
-          const failed = errors.map((e) => e.split(':')[0]);
-          accounts.value = failed.join('\n');
-          stop(`Added ${found.length}. Not found (still listed above): ${failed.join(', ')}`);
-        }
+        if (failed.length) stop(`Added ${found.length}. Windows does not know: ${failed.join(', ')}`);
         toast(`Added ${plural(found.length, 'Windows account')} to “${target.name}”`, { kind: 'ok' });
+      },
+    },
+  });
+}
+
+/** Windows accounts looked up for a list of users to tick: `take(found)` gets them, nothing is written here. */
+async function findWindowsDialog(take) {
+  const accounts = await accountPicker();
+  return formDialog({
+    title: 'Add Windows accounts',
+    wide: true,
+    body: [accounts.el],
+    primary: {
+      label: 'Choose',
+      async run() {
+        const { found, failed } = await accounts.found();
+        if (found.length) take(found);
+        if (failed.length) stop(`Windows does not know: ${failed.join(', ')}`);
       },
     },
   });
@@ -228,7 +287,9 @@ export function roleMembers(role) {
   const picked = new Set(before);
   const count = h('span', { class: 'sec' });
   const paintCount = () => { count.textContent = delta(picked, before); };
-  const picker = userPicker({ users: S.data.users, picked, onlyPickedFirst: true, change: paintCount });
+  // A Windows account Milestone has in no role yet is typed: it is in the list, ticked, and joins the role with Save.
+  const windows = h('button', { class: 'pill tiny', type: 'button', onclick: () => findWindowsDialog((found) => picker.add(found)) }, 'Add Windows accounts…');
+  const picker = userPicker({ users: S.data.users, picked, onlyPickedFirst: true, foot: windows, change: paintCount });
   paintCount();
   return formDialog({
     title: `Members of “${role.name}”`,

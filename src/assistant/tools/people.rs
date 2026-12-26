@@ -466,6 +466,7 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("POST", "/api/roles/{id}/members", "a change: stage 3"),
     ("DELETE", "/api/roles/{id}/members/{sid}", "a change: stage 3"),
     ("POST", "/api/windows/resolve", "a POST that only reads, asked by the dialog that adds accounts: stage 3"),
+    ("GET", "/api/windows/accounts", "the names of the Windows accounts of the computer and its domain, for the dialog that adds accounts: no question of a user needs the whole list"),
     ("POST", "/api/groups", "a change: stage 3"),
     ("DELETE", "/api/groups/{id}", "an action: stage 3"),
     ("POST", "/api/groups/{id}/members", "a change: stage 3"),

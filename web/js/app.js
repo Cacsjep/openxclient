@@ -300,7 +300,7 @@ function userList(main, { chrome, param }) {
   // The list has no row of its own for the search: its icon stands with the buttons of the page.
   const search = h('ak-field', { type: 'search', placeholder: 'Search users…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
   const find = findToggle(search, 'Search users');
-  chrome({ title, icon: iconName, actions: param === 'warnings' && S.admin ? [find, h('button', { class: 'pill', type: 'button', onclick: tree.dismissAllWarnings }, 'Dismiss all…')] : param === 'windows' ? (S.admin ? [find, h('button', { class: 'pill primary', type: 'button', onclick: () => (S.data.groups.length ? dialogs.windowsAccounts() : toast('Create a user group first', { kind: 'bad' })) }, 'Add Windows accounts')] : [find]) : (S.admin ? [find, h('button', { class: 'pill primary', type: 'button', onclick: () => dialogs.basicUser({}) }, 'New basic user')] : [find]) });
+  chrome({ title, icon: iconName, actions: param === 'warnings' && S.admin ? [find, h('button', { class: 'pill', type: 'button', onclick: tree.dismissAllWarnings }, 'Dismiss all…')] : param === 'windows' ? (S.admin ? [find, h('button', { class: 'pill primary', type: 'button', onclick: () => dialogs.windowsAccounts() }, 'Add Windows accounts')] : [find]) : (S.admin ? [find, h('button', { class: 'pill primary', type: 'button', onclick: () => dialogs.basicUser({}) }, 'New basic user')] : [find]) });
   let all = sortedUsers(S.data.users.filter(test));
   let term = '';
   let shown = [];

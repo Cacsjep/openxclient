@@ -130,6 +130,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - The status of a mobile server read by the service and its users with connections (6.10; the protocol tested with a stand-in, the answer
   without connections measured with the probe).
 - Export and import of a file of rules (6.17; tested with stand-ins only).
+- The Windows accounts of a domain listed in the dialog "Add Windows accounts" (the test computer is in no domain: only the list of the computer ran, and the dialog was seen with invented accounts on a stand-in page, not in the product).
 - Sign-in with an account of a real Active Directory domain, through Kerberos, or with the role held through a Windows
   group only (6.1).
 - The last part of an external sign-in, from the provider back to a session (6.1; tested with stand-ins).

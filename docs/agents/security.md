@@ -110,6 +110,8 @@
 
 ### 5.4 Administrators only
 
+`windows/accounts` lists the users and groups of the service's computer and of the domain it is joined to, names and descriptions only, with the rights of the service account. The server asked is the domain controller Windows names for that domain, never a name from the request (`where` is `computer` or `domain`, anything else 400). A call to a domain controller cannot be ended, so one listing runs at a time: one that hangs keeps one thread.
+
 Everything that is OpenXClient's own (not Milestone's) is for administrators only, **reads included**.
 Decided by path in `admin_only(method, path)`, whatever the method: `settings` (server report and
 certificate included), `statistics`, `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,

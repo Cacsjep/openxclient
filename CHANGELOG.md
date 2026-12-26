@@ -20,6 +20,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Role permissions easier to read**: The device permissions of a role are a tighter grid that marks the row and column under the pointer, and the overall security shows what is set first, with the rest of a large area behind one button.
 - **Record tab clearer**: Each setting has its switch in front of its sentence, and the settings are dimmed while Recording is off.
 - **Quieter Cameras page**: A hardware whose cameras all work shows only a tick, so the ones with a problem stand out.
+- **Windows accounts into a role**: Add a Windows account straight to a role, from the tree or the Members dialog of the role, without a user group, and choose it from a list of the accounts of the computer and its domain.
 - **General page**: The Connection page is called General, has two columns with wider fields, a Save button only where something was changed, and the settings of the statistics.
 
 ## [1.4.0] - 2026-12-25

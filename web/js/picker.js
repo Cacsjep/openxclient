@@ -1,7 +1,7 @@
 // The one picker of the page: a search, a list of things to tick (or to choose one of), and the keys of the trees. Users of a
 // group or role, cameras and devices of a group, events of a device, what a link of a rule names, the event of a rule or an alarm
 // definition (a folder per event group), drivers, groups and owners are all chosen in it, so they look and behave the same.
-import { h, fill, icon, matches, byName, byNameOf, moreLine } from './util.js';
+import { h, fill, icon, matches, byName, byNameOf, moreLine, debounce } from './util.js';
 import { formDialog, chip } from './ui.js';
 import { sortedUsers } from './state.js';
 
@@ -9,12 +9,15 @@ let ids = 0;
 const text = (it) => `${it.name} ${it.sub || ''} ${it.search || ''}`;
 
 /**
- * A list to choose from. `items` is a list, or `(kind) => list | Promise` read when the kind is first shown. An item:
+ * A list to choose from. `items` is a list, or `(kind, term) => list | Promise` read when the kind is first shown; of a kind
+ * `again(kind)` says yes to (a list too long to hold: Windows accounts of a domain), it is read anew for every search, a moment
+ * after the typing stops. An item:
  * { id (a string), name, sub?, icon?, tone? ('ok' | 'bad' | 'off'), locked? (true, or the sentence said instead of `sub`),
  * search? (more text the search finds), tip?, group? (a heading above it), kids? (a folder: a list, or `() => Promise` read
  * when it is opened or when a search needs it, one folder at a time) }. A folder is opened, never chosen; the ids of what is
  * in it are its own.
- * `top(kind)` gives items above the rest (an "All cameras", "Nobody"): never ticked by "Tick all shown". One of them ticked
+ * `top(kind, term)` gives items above the rest (an "All cameras", "Nobody", a name typed into the search): never ticked by "Tick all shown",
+ * and one with `keep: true` stays while something else is searched. One of them ticked
  * with `all: true` stands for the whole kind: the other rows are dimmed and cannot be ticked, and what was ticked of them is let go.
  * An item with `off: true` (switched off in Milestone) is hidden until the switch "Show disabled" is on; the switch is
  * there only while the kind has such items.
@@ -25,7 +28,7 @@ const text = (it) => `${it.name} ${it.sub || ''} ${it.search || ''}`;
  * `tickFolders` (with `many`): a folder whose `kids` are a list has a tick of its own, which ticks or unticks all it holds
  * (a press on the tick, or Space; while searching only what of it is shown); the rest of its row still opens it. `divide` draws a line under the rows of `top`.
  */
-export function picker({ items, kinds = null, many = true, picked = new Set(), open = [], top = () => [], pickedFirst = false, onlyPicked = false, tickAll = many,
+export function picker({ items, kinds = null, many = true, picked = new Set(), open = [], top = () => [], again = () => false, pickedFirst = false, onlyPicked = false, tickAll = many,
   placeholder = 'Search…', empty = 'Nothing matches.', none = empty, most = 300, label = '', foot = null, sort = true, tickFolders = false, divide = false, change = () => {}, confirm = () => {} }) {
   const first = new Set(picked);
   let kind = kinds?.[0]?.value ?? '';
@@ -43,6 +46,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
   const reading = new Set(); // folders being read
   const known = new Map(); // id -> item, of everything shown so far
   let asked = 0;
+  let found = { kind: null, term: '', list: [] }; // what the last search of a kind that is read anew brought
   let gone = false;
   let seen = false; // the first picked row was brought into sight
   const base = `pk${(ids += 1)}`;
@@ -61,8 +65,8 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
     else if (top < list.scrollTop) list.scrollTop = top - 4;
     else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight + 4;
   };
-  const fixedIds = () => new Set((top(kind) || []).map((x) => x.id));
-  const allIds = () => new Set((top(kind) || []).filter((x) => x.all).map((x) => x.id)); // the rows that stand for the whole kind
+  const fixedIds = () => new Set((top(kind, term) || []).map((x) => x.id));
+  const allIds = () => new Set((top(kind, term) || []).filter((x) => x.all).map((x) => x.id)); // the rows that stand for the whole kind
   const free = (it) => !it.locked && !isFolder(it) && !(covered && !fixedIds().has(it.id));
 
   /** What of a folder can be ticked, where it has a tick of its own. */
@@ -166,18 +170,25 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
     if (typeof items === 'function') {
       if (!read.has(kind)) {
         fill(list, h('ak-spinner', { label: 'Reading' }));
-        try { read.set(kind, await items(kind)); } catch (e) { if (mine === asked) { rows = []; fill(list, h('p', { class: 'form-error' }, e.message)); } return; }
+        try { read.set(kind, await items(kind, '')); } catch (e) { if (mine === asked) { rows = []; fill(list, h('p', { class: 'form-error' }, e.message)); } return; }
         if (mine !== asked) return;
       }
       all = read.get(kind);
+      // A list that was cut: what the search finds is asked for, and shown in the place of the list.
+      if (term && again(kind)) {
+        if (found.kind !== kind || found.term !== term) {
+          try { const got = await items(kind, term); if (mine !== asked) return; found = { kind, term, list: got }; } catch (e) { if (mine === asked) { rows = []; fill(list, h('p', { class: 'form-error' }, e.message)); } return; }
+        }
+        all = found.list;
+      }
     } else all = items;
-    const head0 = top(kind) || [];
+    const head0 = top(kind, term) || [];
     covered = many && head0.some((x) => x.all && picked.has(x.id));
     // The switch "Show disabled" is offered while the kind has switched-off items (also in folders read so far).
     const anyOff = (l) => l.some((x) => x.off || (isFolder(x) && Array.isArray(kidsOf.get(x.id)) && anyOff(kidsOf.get(x.id))) || (Array.isArray(x.kids) && anyOff(x.kids)));
     offChip.hidden = !anyOff(all);
     const fits = (it) => (showOff || !it.off || picked.has(it.id)) && (!only || picked.has(it.id) || first.has(it.id)) && matches(text(it), term);
-    const head = head0.filter(fits);
+    const head = head0.filter((x) => x.keep || fits(x));
     const shown = []; // [item, depth, parent]
     const notes = [];
     let more = 0;
@@ -269,7 +280,8 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
     e.stopPropagation();
   });
   list.addEventListener('focus', () => { if (cur < 0 && rows.length) { cur = many ? 0 : Math.max(0, rows.findIndex((r) => picked.has(r.item.id))); mark(); } });
-  search.addEventListener('input', () => { term = (search.value || '').trim(); cur = -1; paint(); });
+  const paintSoon = debounce(() => { if (!gone) paint(); }, 300);
+  search.addEventListener('input', () => { term = (search.value || '').trim(); cur = -1; if (term && again(kind)) paintSoon(); else paint(); });
   search.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); list.focus(); if (cur < 0) goTo(0, { choose: false }); }
     else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (!many && rows.length && !rows.some((r) => picked.has(r.item.id))) { const i = rows.findIndex((r) => free(r.item)); if (i >= 0) goTo(i); } confirm(); }
@@ -280,7 +292,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
 
   /** Ticks or unticks every row shown (not the fixed ones above, not the locked, not folders). */
   function tick(on) {
-    const fixed = new Set((top(kind) || []).map((x) => x.id));
+    const fixed = new Set((top(kind, term) || []).map((x) => x.id));
     for (const { item } of rows) if (!fixed.has(item.id)) set(item, on);
     tell();
     mark();
@@ -298,7 +310,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
     repaint: () => paint(),
     /** The chosen items, in the order they were picked; one never shown (of a kind not opened) is `{ id }`. */
     chosen: () => {
-      const pool = [...(typeof items === 'function' ? [...read.values()].flat() : items), ...(kinds || [{ value: kind }]).flatMap((k) => top(k.value) || []), ...known.values()];
+      const pool = [...(typeof items === 'function' ? [...read.values()].flat() : items), ...(kinds || [{ value: kind }]).flatMap((k) => top(k.value, term) || []), ...known.values()];
       const by = new Map(pool.map((x) => [x.id, x]));
       return [...picked].map((id) => by.get(id) || { id });
     },
@@ -371,8 +383,17 @@ export const userItems = (users, locked = new Map()) => sortedUsers(users).map((
 
 /**
  * Users to tick, inside another dialog. `picked` is a Set of SIDs (capitals) that it changes; `locked` maps a SID to the
- * reason it cannot be changed.
+ * reason it cannot be changed. `add(users)` puts users the list does not have (Windows accounts just looked up) on top, ticked.
  */
-export function userPicker({ users, picked, locked = new Map(), onlyPickedFirst = false, placeholder = 'Search users…', change = () => {} }) {
-  return picker({ items: userItems(users, locked), picked, many: true, sort: false, pickedFirst: true, onlyPicked: onlyPickedFirst, placeholder, empty: 'Nobody matches.', label: 'Users', change });
+export function userPicker({ users, picked, locked = new Map(), onlyPickedFirst = false, placeholder = 'Search users…', foot = null, change = () => {} }) {
+  const items = userItems(users, locked);
+  const p = picker({ items, picked, many: true, sort: false, pickedFirst: true, onlyPicked: onlyPickedFirst, placeholder, empty: 'Nobody matches.', label: 'Users', foot, change });
+  p.add = (more) => {
+    const have = new Set(items.map((x) => x.id));
+    items.unshift(...userItems(more.filter((u) => !have.has(u.sid.toUpperCase()))));
+    for (const u of more) picked.add(u.sid.toUpperCase());
+    p.repaint();
+    change(picked);
+  };
+  return p;
 }

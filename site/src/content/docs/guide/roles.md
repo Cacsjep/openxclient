@@ -61,7 +61,8 @@ Press a role. The buttons at the bottom:
 
 - **Members** opens a dialog with the users of the role: add and remove (see
   [Choosing from a list](../rules-events/#choosing-from-a-list)), then **Save**. Basic users and Windows
-  users can be members.
+  users can be members; **Add Windows accounts…** finds accounts that are in no role yet (see
+  [Windows users](../users/#windows-users)).
 - **Copy** makes a new role with the same device permissions, overall security and Smart Client profile.
 - **Delete**, see [below](#delete).
 

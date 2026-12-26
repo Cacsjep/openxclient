@@ -86,9 +86,15 @@ the first sign-in on. Milestone makes it; its password and login belong to the p
 Windows (Active Directory) accounts are not read from Milestone as a list. A Windows user shows here when it is
 a member of a role or of a user group.
 
-**Add Windows accounts…** (administrators): type the accounts one on a line, as `DOMAIN\user` or `user@domain`,
-choose the group and press **Find and add**. The names are looked up on the computer of the service; names that
-are not found stay in the box.
+**Add Windows accounts…** (administrators) lists the users and groups of the computer the service runs on and,
+where that computer is in a domain, of the domain, each on a tab. Type to search and tick the accounts. An
+account that is not listed (of another domain, for example) is typed whole, as `DOMAIN\user` or `user@domain`: it
+shows as a row of its own to tick. Then choose the role or the user group they go into and press **Add**. A name
+Windows does not know stays ticked. The same button stands in the **Members** dialog of a role: the accounts chosen
+there are in the list, ticked, and join the role with **Save**.
+
+The list is what Windows shows the account of the service; of a domain it holds users and global groups. Listing
+the accounts of a domain has not been tested against a real domain yet.
 
 A Windows user
 

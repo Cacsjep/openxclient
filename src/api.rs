@@ -2741,6 +2741,73 @@ async fn resolve_windows(Json(names): Json<Vec<String>>) -> R {
 }
 
 // ---------- groups
+/// The most accounts one answer lists: what the picker of the page shows at once.
+const ACCOUNTS_AT_MOST: usize = 300;
+/// How long Windows has to list accounts: a domain controller that does not answer must not hold a request.
+const ACCOUNTS_WITHIN: Duration = Duration::from_secs(15);
+/// One listing at a time: a call to a domain controller cannot be ended, so one that hangs keeps one thread and no more.
+static LISTING_ACCOUNTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct ListingAccounts;
+
+impl Drop for ListingAccounts {
+    fn drop(&mut self) {
+        LISTING_ACCOUNTS.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct AccountsAsked {
+    r#where: String,
+    q: String,
+}
+
+/// `GET /api/windows/accounts?where=computer|domain&q=<begins with>`: the users and groups Windows lists on the computer
+/// of the service, or in the domain it is joined to (its users and global groups, asked of a domain controller), for the
+/// dialog that adds Windows accounts. `places` names where can be looked; `more` says the list was cut, and a search
+/// then asks again. Names only: the SID of a chosen one is found by `windows/resolve`.
+async fn windows_accounts(Extension(me): Extension<Me>, Query(asked): Query<AccountsAsked>) -> R {
+    not_too_often(&me.user, "Windows accounts", 60)?;
+    let q = asked.q.trim().to_string();
+    if q.chars().count() > 100 || q.chars().any(char::is_control) {
+        return Err(bad("The search is at most 100 characters."));
+    }
+    let of_domain = match asked.r#where.as_str() {
+        "" | "computer" => false,
+        "domain" => true,
+        _ => return Err(bad("Accounts are listed of the computer or of the domain.")),
+    };
+    if LISTING_ACCOUNTS.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Err(fail(StatusCode::TOO_MANY_REQUESTS, "Windows is still being asked for accounts. Wait a moment."));
+    }
+    let listing = tokio::task::spawn_blocking(move || {
+        let _one = ListingAccounts;
+        let domain = win::joined_domain();
+        let listed = match (of_domain, &domain) {
+            (false, _) => win::list_accounts(None, &q, ACCOUNTS_AT_MOST).map(|l| (l, String::new())),
+            (true, Some(d)) => win::domain_controller(d).and_then(|dc| win::list_accounts(Some(&dc), &q, ACCOUNTS_AT_MOST)).map(|l| (l, format!("{d}\\"))),
+            (true, None) => Err("this computer is in no domain".to_string()),
+        };
+        (domain, listed)
+    });
+    let (domain, listed) = match tokio::time::timeout(ACCOUNTS_WITHIN, listing).await {
+        Ok(Ok(done)) => done,
+        Ok(Err(_)) => return Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "The accounts could not be listed")),
+        Err(_) => return Err(fail(StatusCode::GATEWAY_TIMEOUT, "Windows did not list the accounts in time. Type the account instead.")),
+    };
+    let ((accounts, more), before) = listed.map_err(|why| {
+        crate::log::trouble("windows", "accounts", &format!("Windows did not list accounts {} {}", crate::log::kv("where", if of_domain { "domain" } else { "computer" }), crate::log::kv("said", &why)));
+        fail(StatusCode::BAD_GATEWAY, format!("Windows did not list the accounts: {why}"))
+    })?;
+    let mut places = vec![json!({ "value": "computer", "label": std::env::var("COMPUTERNAME").ok().filter(|n| !n.is_empty()).unwrap_or_else(|| "This computer".into()) })];
+    if let Some(domain) = domain {
+        places.push(json!({ "value": "domain", "label": domain }));
+    }
+    let accounts: Vec<Value> = accounts.into_iter().map(|a| json!({ "account": format!("{before}{}", a.name), "name": a.name, "about": a.about, "group": a.group, "off": a.off })).collect();
+    Ok(Json(json!({ "places": places, "accounts": accounts, "more": more })))
+}
+
 
 /// The SIDs (capitals) of the members of administrator roles. They cannot be put into user groups
 /// or onto work schedules. Empty while Milestone is away: the worker never deactivates them anyway.
@@ -3610,6 +3677,7 @@ pub fn routes() -> Router<App> {
         .route("/api/roles/{id}/members/{sid}", delete(roles::remove_role_member))
         .route("/api/windows/resolve", post(resolve_windows))
         .route("/api/groups", post(save_group))
+        .route("/api/windows/accounts", get(windows_accounts))
         .route("/api/groups/{id}", delete(delete_group))
         .route("/api/groups/{id}/members", post(add_group_members))
         .route("/api/groups/{id}/members/remove", post(remove_group_members))
@@ -5143,7 +5211,7 @@ mod tests {
         // What is OpenXClient's own is for administrators only, reading included, whatever the page shows.
         let admins = "Only members of the Administrators role in Milestone may do this";
         for (method, path, body) in [("POST", "/api/groups", "{\"name\":\"Night\"}"), ("DELETE", "/api/groups/c11c11cc-111c-cccc-1111-11c111111111", ""), ("POST", "/api/workschedules", "{}"), ("PUT", "/api/reports/settings", "{}"), ("POST", "/api/reports/run", "{}"),
-            ("GET", "/api/settings/connection", ""), ("PUT", "/api/settings/connection", "{}"), ("GET", "/api/log/settings", ""), ("PUT", "/api/log/settings", "{\"level\":\"debug\"}"), ("POST", "/api/settings/report", "{\"days\":1}"), ("GET", "/api/settings/report/0123456789abcdef", ""), ("GET", "/api/log", ""), ("GET", "/api/folders", ""), ("GET", "/api/milestone/recorders", ""), ("POST", "/api/windows/resolve", "[]"),
+            ("GET", "/api/settings/connection", ""), ("PUT", "/api/settings/connection", "{}"), ("GET", "/api/log/settings", ""), ("PUT", "/api/log/settings", "{\"level\":\"debug\"}"), ("POST", "/api/settings/report", "{\"days\":1}"), ("GET", "/api/settings/report/0123456789abcdef", ""), ("GET", "/api/log", ""), ("GET", "/api/folders", ""), ("GET", "/api/milestone/recorders", ""), ("POST", "/api/windows/resolve", "[]"), ("GET", "/api/windows/accounts", ""),
             ("GET", "/api/audit", ""), ("GET", "/api/audit?q=boss", ""), ("GET", "/api/reports", ""), ("GET", "/api/reports/20261210-060000/pdf", ""), ("GET", "/api/reports/20261210-060000/csv", ""), ("GET", "/api/settings/certificate", "")] {
             assert_eq!(ask(at, method, path, &[("Cookie", &sub), json], body).await, (403, admins.into()), "{method} {path}");
         }
@@ -6754,6 +6822,75 @@ mod tests {
     }
 
     #[tokio::test]
+    #[tokio::test]
+    async fn a_windows_account_no_role_had_is_named_in_activity_as_milestone_names_it() {
+        let added = Arc::new(Mutex::new(false));
+        let a = added.clone();
+        let milestone = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            if line.starts_with("POST ") && line.contains("task=AddRoleMember") {
+                *a.lock().unwrap() = true;
+                return (200, json!({ "result": { "state": "Success" } }).to_string());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            // Milestone knows the account only once it is a member of a role.
+            let members = if *a.lock().unwrap() { json!([{ "sid": "S-1-5-21-1-2-3-1007", "name": "VMS\\gate", "displayName": "Gate Keeper", "identityType": "WindowsUser", "relations": { "self": { "id": "m7" } } }]) } else { json!([]) };
+            match path.as_str() {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                "roles" | "roles?includeChildren=users" => (200, json!({ "array": [{ "id": GUARDS, "name": "Guards", "roleType": "UserDefined", "users": members }] }).to_string()),
+                p if p.starts_with("effectivePermissions/") => (200, json!({ "data": { "isAdministrator": true, "objectPermissions": [] } }).to_string()),
+                p if p.ends_with("/users") => (200, json!({ "array": members }).to_string()),
+                _ => (200, json!({ "array": [] }).to_string()),
+            }
+        });
+        let (app, at) = served("windows-into-role", Some(&milestone), true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let (status, said) = ask(at, "POST", &format!("/api/roles/{GUARDS}/members"), &me, &json!({ "sids": ["s-1-5-21-1-2-3-1007"] }).to_string()).await;
+        assert_eq!(status, 200, "{said}");
+        let entry = app.store.audit_page("", 0, 1).0.remove(0);
+        assert_eq!((entry.action.as_str(), entry.detail.as_str(), entry.success), ("Added to role", "Gate Keeper → 'Guards'", true));
+    }
+
+    #[tokio::test]
+    async fn the_windows_accounts_of_the_computer_are_listed_for_the_dialog_and_another_place_is_refused() {
+        let milestone = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            match path.as_str() {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                p if p.starts_with("effectivePermissions/") => (200, json!({ "data": { "isAdministrator": true, "objectPermissions": [] } }).to_string()),
+                _ => (200, json!({ "array": [] }).to_string()),
+            }
+        });
+        let (_app, at) = served("windows-accounts", Some(&milestone), true).await;
+        let me = [("Cookie", "oxc_session=tok")];
+        let (status, said) = ask(at, "GET", "/api/windows/accounts?where=computer", &me, "").await;
+        assert_eq!(status, 200, "{said}");
+        let all: Value = serde_json::from_str(&said).unwrap();
+        assert_eq!(all["places"][0]["value"], "computer");
+        let accounts = all["accounts"].as_array().unwrap();
+        assert!(!accounts.is_empty() && accounts.iter().all(|a| a["account"] == a["name"] && a["group"].is_boolean() && a["off"].is_boolean()), "{said}");
+        // A search gives what begins with it, and no more.
+        let name = accounts[0]["name"].as_str().unwrap().to_string();
+        let begins: String = name.chars().take(3).filter(|c| c.is_ascii_alphanumeric()).collect();
+        let (status, said) = ask(at, "GET", &format!("/api/windows/accounts?q={begins}"), &me, "").await;
+        assert_eq!(status, 200, "{said}");
+        let found: Value = serde_json::from_str(&said).unwrap();
+        assert!(found["accounts"].as_array().unwrap().iter().all(|a| a["name"].as_str().unwrap().to_lowercase().starts_with(&begins.to_lowercase())), "{said}");
+        assert!(found["accounts"].as_array().unwrap().iter().any(|a| a["name"] == name.as_str()));
+        // Only the computer and its domain: no name of a server is taken from a request.
+        let (status, said) = ask(at, "GET", "/api/windows/accounts?where=vms.example", &me, "").await;
+        assert_eq!((status, said.contains("of the computer or of the domain")), (400, true), "{said}");
+        let (status, _) = ask(at, "GET", &format!("/api/windows/accounts?q={}", "a".repeat(101)), &me, "").await;
+        assert_eq!(status, 400);
+    }
+
     async fn a_hardware_is_removed_only_with_the_name_it_has_now() {
         const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
         let deleted = Arc::new(Mutex::new(0));
