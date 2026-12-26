@@ -326,8 +326,7 @@
       { "name": "Patience with a Milestone that does not answer", "status": "built", "text": "After five requests without an answer OpenXClient waits 5 to 60 seconds with a countdown.", "docs": "help/troubleshooting/#milestone-is-not-answering" },
       { "name": "Fair share of Milestone", "status": "built", "text": "At most six requests at once for everybody, four per person; permission changes one a second.", "docs": "help/limits/" },
       { "name": "Installer and a Windows account of its own", "status": "built", "text": "A virtual service account, the data folder restricted to it, a firewall rule for the program in the Domain and Private profiles. Installed, upgraded, repaired and removed by the release workflow on a clean Windows, and set up with a real Milestone system.", "docs": "start/installation/#firewall-and-port" },
-      { "name": "Installer signed with a certificate", "status": "missing", "plan": "planned", "text": "The installer of this release is not signed; check it against its checksum." },
-      { "name": "Service for Linux or macOS", "status": "missing", "plan": "not planned", "text": "The service is a Windows service." }
+      { "name": "Installer signed with a certificate", "status": "missing", "plan": "planned", "text": "The installer of this release is not signed; check it against its checksum." }
     ]
   },
   "limitations": [
