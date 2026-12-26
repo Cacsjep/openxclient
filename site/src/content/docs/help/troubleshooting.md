@@ -126,7 +126,6 @@ else is kept.
 The service talks to every recording server directly, on its port (7563 unless changed). Without that there is
 no status, no picture, no recording and no PTZ for its cameras.
 
-- **System > OpenXClient > General**, **Recording servers**, **Check** says which servers are reached.
 - The service uses the address Milestone has for the recording server. From the computer of the service that
   name must resolve and the port must be open.
 - A server that answered before is shown **Not connected** only after three failures in a row, so that one

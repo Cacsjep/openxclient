@@ -631,7 +631,7 @@ export function reportsPage(main, { chrome }) {
 
 // ---------- connection
 
-export function settingsPage(main, { chrome, signOut }) {
+export function settingsPage(main, { chrome }) {
   chrome({ title: 'General', icon: 'cog' });
   const statistics = statisticsCard();
   const outcome = h('p', { class: 'hint' });
@@ -640,33 +640,6 @@ export function settingsPage(main, { chrome, signOut }) {
   const part = () => h('div', { class: 'set-part' });
   const [logging, support, web, version] = [part(), part(), part(), part()];
   fill(main, body);
-
-  // The recording servers are asked only when "Check" is pressed: opening this page costs Milestone nothing.
-  const recorders = h('div', {});
-  const check = h('button', { class: 'pill', type: 'button' }, 'Check');
-  const recorderRow = (r) => {
-    const where = [r.uri || 'No address', r.via ? `reached through ${r.via}` : null, r.version ? `version ${r.version}` : null, r.tls ? 'encrypted' : null].filter(Boolean).join(' · ');
-    const st = !r.enabled ? ['minuscircle', 'Disabled', 'off'] : r.ok ? ['done', 'Connected', 'on'] : r.error ? ['error', 'Failed', 'bad'] : r.attach ? ['warn', `${r.attach} / ${r.connection}`, 'warn'] : ['infofill', 'Not checked', 'off'];
-    return h('div', { class: 'row' }, disc('server'),
-      h('span', { class: 'grow' }, h('span', { class: 'title' }, r.name), h('span', { class: 'sub' }, where), r.error ? h('span', { class: 'sub bad' }, r.error) : null),
-      said(...st));
-  };
-  check.addEventListener('click', async () => {
-    check.disabled = true;
-    fill(recorders, h('ak-empty', { kind: 'loading', heading: 'Asking the recording servers' }));
-    try {
-      const r = await get('milestone/recorders');
-      if (!main.isConnected) return;
-      fill(recorders,
-        r.token.ok ? null : h('ak-banner', { kind: 'bad' }, r.token.error),
-        r.recorders.length ? h('div', { class: 'group' }, [...r.recorders].sort((a, b) => byName(a.name, b.name)).map(recorderRow)) : empty('Milestone lists no recording servers'));
-    } catch (e) {
-      fill(recorders, h('ak-banner', { kind: 'bad' }, e.message));
-    } finally {
-      check.disabled = false;
-      keepFocus(check);
-    }
-  });
 
   // ---- the certificate of the page: which one is in use, an own one in its place, back to a self-signed one
   const cert = part();
@@ -775,9 +748,8 @@ export function settingsPage(main, { chrome, signOut }) {
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Accept untrusted certificates'), untrusted),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Check Milestone every'), every),
         outcome, h('div', { class: 'bar end' }, save)], { icon: 'user' }),
-      card('Recording servers', recorders, { icon: 'server', side: check }), web, cert, version),
-      column(logging, statistics.el, support,
-      card('Signed in', h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, S.user || '')), h('button', { class: 'pill', type: 'button', onclick: signOut }, 'Sign out')), { icon: 'shield' }))));
+      web, cert, version),
+      column(logging, statistics.el, support)));
   };
   // ---- the port of the page: the service listens on another one at once, and this page goes there
   const loadPort = async () => {
@@ -809,7 +781,6 @@ export function settingsPage(main, { chrome, signOut }) {
   const loadLogging = async () => {
     const now = await get('log/settings');
     const level = h('ak-select', { 'aria-label': 'Level', value: now.level }, [['error', 'Errors only'], ['warn', 'Warnings and errors'], ['info', 'Normal'], ['debug', 'Detailed']].map(([v, t]) => h('option', { value: v }, t)));
-    const detail = h('ak-field', { value: now.parts.join(', '), placeholder: 'for example: milestone, live' });
     const fileMb = h('ak-number', { value: now.fileMb, min: 1, max: 200, step: 1, unit: 'MB' });
     const keepDays = h('ak-number', { value: now.keepDays, min: 1, max: 365, step: 1, unit: 'days' });
     const totalMb = h('ak-number', { value: now.totalMb, min: 10, max: 10000, step: 10, unit: 'MB' });
@@ -818,7 +789,7 @@ export function settingsPage(main, { chrome, signOut }) {
       if (save.classList.contains('busy')) return;
       save.classList.add('busy');
       await run(async () => {
-        await put('log/settings', { level: level.value, parts: detail.value.split(/[\s,]+/).filter(Boolean), fileMb: Number(fileMb.value), keepDays: Number(keepDays.value), totalMb: Number(totalMb.value) });
+        await put('log/settings', { level: level.value, parts: now.parts, fileMb: Number(fileMb.value), keepDays: Number(keepDays.value), totalMb: Number(totalMb.value) });
         await loadLogging();
       }, 'Log settings saved');
       save.classList.remove('busy');
@@ -840,11 +811,10 @@ export function settingsPage(main, { chrome, signOut }) {
     if (detailed) count();
     fill(logging, card('Logging', [
         h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', {}, 'Level'), back), level),
-        h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Detail of these parts'), detail),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'A new file after'), fileMb),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Keep files for'), keepDays),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'All files together at most'), totalMb),
-        h('div', { class: 'bar end' }, whenChanged(save, level, detail, fileMb, keepDays, totalMb))]));
+        h('div', { class: 'bar end' }, whenChanged(save, level, fileMb, keepDays, totalMb))]));
   };
 
   // ---- the server report: one file with everything that helps to find a fault

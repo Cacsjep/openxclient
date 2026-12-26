@@ -115,12 +115,6 @@ or Disabled.
 **Multicast**: on or off, the address range, the port range, MTU and TTL, the source address.
 **Network**: public access on or off, the public address and port.
 
-### Check the connection
-
-**System > OpenXClient > General** (administrators) lists the recording servers with a **Check** button. It
-tries the direct connection from the service to each recording server and says **Connected**, **Failed** or
-**Disabled**. Status, live pictures, recordings and PTZ need this connection.
-
 ### Delete a recording server
 
 **Delete recording server…** in the menu of a recording server (right-click it in the tree or on its strip) deletes it

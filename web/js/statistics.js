@@ -1204,8 +1204,7 @@ export function statisticsCard() {
   let over = false;
   const keepOn = h('ak-switch', { 'aria-label': 'Keep statistics' });
   const size = h('ak-number', { min: 0.1, max: 100, step: 0.5, unit: 'GB', 'aria-label': 'At most' });
-  const sub = h('span', { class: 'sub' });
-  const used = h('span', { class: 'grow st-used' });
+  const used = h('span', { class: 'st-used' });
   const remove = h('button', { class: 'pill', type: 'button' }, icon('trash'), 'Delete all statistics…');
   const box = h('div', { class: 'set-part' });
   let now = null; // what the service said last: the stored size and the bytes in use
@@ -1217,11 +1216,13 @@ export function statisticsCard() {
       keepOn.checked = u.keep;
       size.value = Math.round((u.maxMb / 1024) * 10) / 10;
     }
-    sub.textContent = `${num(u.defaultMb / 1024)} GB by default; the oldest go first`;
     const cap = u.maxMb * 1048576;
     const days = u.since && u.bytes > 0 ? ((Date.now() - u.since) / DAY) * (cap / u.bytes) : null;
-    fill(used, shareBar([[u.bytes, null, 'In use', bytes(u.bytes)], [Math.max(0, cap - u.bytes), 'off', 'Free', bytes(Math.max(0, cap - u.bytes))]]),
-      h('span', { class: 'sec' }, [bytes(u.bytes), u.since ? `since ${when(u.since, 'date')}` : null, days && days > 1 && (Date.now() - u.since) > DAY ? `about ${plural(Math.round(days), 'day')} fit` : null].filter(Boolean).join(' · ')));
+    // One line: the figure, then a short bar. Since when and how many days fit are its tip.
+    const tip = [u.since ? `Since ${when(u.since, 'date')}` : null, days && days > 1 && (Date.now() - u.since) > DAY ? `about ${plural(Math.round(days), 'day')} fit` : null].filter(Boolean).join(' · ');
+    if (tip) used.dataset.tip = tip; else delete used.dataset.tip;
+    fill(used, h('span', { class: 'sec' }, bytes(u.bytes)),
+      shareBar([[u.bytes, null, 'In use', bytes(u.bytes)], [Math.max(0, cap - u.bytes), 'off', 'Free', bytes(Math.max(0, cap - u.bytes))]]));
     remove.disabled = !u.bytes;
   };
   const load = async () => { try { show(await get('statistics/settings')); } catch (e) { fill(box, h('ak-banner', { kind: 'bad' }, e.message)); } };
@@ -1247,9 +1248,8 @@ export function statisticsCard() {
   });
   // The switch the card is about stands in its head.
   fill(box, settingsCard('Statistics', [
-    h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', {}, 'At most'), sub), size),
-    h('div', { class: 'row' }, h('span', { class: 'st-key' }, 'In use'), used),
-    h('div', { class: 'row' }, h('span', { class: 'st-key' }, 'How fine'), h('span', { class: 'grow sec' }, 'every 30 s for 7 days (single cameras every 5 minutes), 5-minute averages for 30 days, then hourly ones, each with its lowest and highest')),
+    h('div', { class: 'row' }, h('span', { class: 'grow' }, 'At most'), size),
+    h('div', { class: 'row' }, h('span', { class: 'grow' }, 'In use'), used),
     h('div', { class: 'bar end' }, remove)], { icon: 'chart', side: keepOn, cls: 'st-set' }));
   load();
   return { el: box, stop() { over = true; } };

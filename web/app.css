@@ -1772,7 +1772,7 @@
   :root { --st-1: #338ced; --st-2: #e76624; --st-3: #00a888; --st-4: #9887ef; }
   :root[data-theme='light'] { --st-1: #257de0; --st-2: #f47230; --st-3: #00b894; --st-4: #6a4ce2; }
   .page.st-page { max-width: none; } .st { container-type: inline-size; } /* the whole width of the page (owner) */
-  .st-set .st-key { width: 120px; flex: none; color: var(--sec); } .st-used { display: grid; gap: 6px; } .st-used .share-bar { max-width: 320px; }
+  .st-used { display: flex; align-items: center; gap: 10px; } .st-used .share-bar { flex: none; width: 120px; }
   /* The one card of the page: zoom, the strip, the header of the time shown, the chips and a row per source. */
   .st-timeline { min-width: 0; padding: 14px 16px 12px; border-radius: 14px; background: var(--group); }
   .st-zoom { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }

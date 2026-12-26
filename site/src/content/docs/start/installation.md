@@ -240,7 +240,7 @@ OpenXClient looks once a day whether there is a new version. Administrators see 
 - **Maybe later** hides the notice for a week.
 - **Don't notify me** switches the daily check off for all administrators.
 
-The switch and **Check now** are under **System > OpenXClient > General**, card **Version**. The service asks
+The switch is under **System > OpenXClient > General**, card **Version**. The service asks
 GitHub for this and sends nothing about your system. Without a way to the internet nobody is notified.
 
 After an update from a version without terms of use, the first administrator who signs in is asked to accept them.

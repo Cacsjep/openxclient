@@ -1,7 +1,7 @@
 // What is asked and told of the program itself: the terms of use (accepted in the first setup, or once by an administrator of an
 // installation from before there were terms), and a newer release, for administrators: a small notice after the sign-in, what is
 // new in it, the link to its installer, and the card of the settings with the daily check. Nothing is installed from here.
-import { h, fill, icon, kept, keep, toast, when as whenText } from './util.js';
+import { h, fill, icon, kept, keep, toast } from './util.js';
 import { get, post, put } from './api.js';
 import { S } from './state.js';
 import { formDialog } from './ui.js';
@@ -71,15 +71,10 @@ export async function loadUpdates(box) {
   const show = (s) => {
     const daily = h('ak-switch', { checked: s.daily || null, label: 'Check for a new version every day' });
     daily.addEventListener('change', async () => { try { show(await put('settings/updates', { daily: !!daily.checked })); if (!daily.checked) closeNotice(); } catch (e) { toast(e.message, { kind: 'bad' }); show(s); } });
-    const now = h('button', { type: 'button', class: 'pill', onclick: async () => {
-      now.disabled = true;
-      now.classList.add('busy');
-      try { show(await post('settings/updates/check')); } catch (e) { toast(e.message, { kind: 'bad' }); show(s); }
-    } }, 'Check now');
-    const said = s.release ? `Version ${s.release.version} is available` : s.error || (s.time ? 'This is the latest version' : 'Not checked yet');
+    // A line of its own only while a newer release is known: this is where it is found again after "Maybe later".
     fill(box, card('Version', [
-      h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, `OpenXClient ${s.current}`), h('span', { class: `sub${s.error && !s.release ? ' bad' : ''}`, 'data-tip': s.time ? `Checked ${whenText(s.time)}` : null }, said)),
-        s.release ? h('button', { type: 'button', class: 'pill primary', onclick: () => showRelease(s.release) }, "See what's new") : null, now),
+      s.release ? h('div', { class: 'row' }, h('span', { class: 'grow' }, `Version ${s.release.version} is available`),
+        h('button', { type: 'button', class: 'pill primary', onclick: () => showRelease(s.release) }, "See what's new")) : null,
       h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Check for a new version every day'), daily)], { icon: 'sync' }));
   };
   show(await get('settings/updates'));

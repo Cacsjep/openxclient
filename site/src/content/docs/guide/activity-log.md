@@ -97,13 +97,12 @@ and at the end of an error message in the page: "(reference 1a2b3c4d5e6f)". On t
 | | |
 | --- | --- |
 | **Level** | **Errors only**, **Warnings and errors**, **Normal** (at first) or **Detailed** |
-| **Detail of these parts** | Parts of the service that write their detail whatever the level is |
 | **A new file after** | 1 to 200 MB, 20 at first. A new file also starts with every day. |
 | **Keep files for** | 1 to 365 days, 30 at first |
 | **All files together at most** | 10 to 10000 MB, 500 at first. The oldest files go first. |
 
-The level changes at once, without a restart. **Detailed**, and the detail of single parts, always switch
-themselves off after an hour and are not kept over a restart: they are meant for catching one thing.
+The level changes at once, without a restart. **Detailed** always switches
+itself off after an hour and is not kept over a restart: it is meant for catching one thing.
 
 Older files are named `openxclient-<day>-<time>.log`.
 
