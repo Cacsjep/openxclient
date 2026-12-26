@@ -35,12 +35,16 @@ function loadMapLibre() {
 /** The address of the service for a part of a map, absolute (the worker that reads tiles has no page to resolve it against). */
 const root = () => new URL('api/viewing/', document.baseURI).href;
 
+/** What a drawn style depends on: the entry, and the theme for a vector style (the service may have one per theme) and for the flat colour. */
+const keyOf = (entry) => (!entry ? `none:${theme()}` : entry.kind === 'vector' ? `${entry.id}:${theme()}` : entry.id);
+
 /** The style of one entry of `viewing/mapbase`: the entry's id and kind say all that is needed, never an address. */
 async function styleOf(entry) {
   if (!entry) return emptyStyle(FLAT[theme()]);
   const id = encodeURIComponent(entry.id);
   if (entry.kind !== 'vector') return rasterStyle(`${root()}maptiles/${id}/{z}/{x}/{y}`);
-  const given = await get(`viewing/mapassets/${id}/style`);
+  // The theme is always said: the service answers by it where it has a style of its own (Local) and ignores it for a provider's.
+  const given = await get(`viewing/mapassets/${id}/style?theme=${theme()}`);
   return restyle(given, { tiles: `${root()}maptiles/${id}/{z}/{x}/{y}`, glyphs: `${root()}mapassets/${id}/glyphs/{fontstack}/{range}.pbf`, sprite: `${root()}mapassets/${id}/sprite` });
 }
 
@@ -59,7 +63,7 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
   let dead = false;
   let round = false; // drawn as a globe: only where nothing is edited, the editor reckons with a flat map
   const project = () => { try { map?.setProjection({ type: round ? 'globe' : 'mercator' }); } catch { /* a style that is not there yet: `style.load` sets it */ } };
-  let usedId = null; // what the style of the map was made from: the entry, or the theme where there is none (the flat colour follows it)
+  let usedKey = null; // what the style of the map was made from (keyOf)
   let base = null;
   let frame = 0;
   let asked = 0;
@@ -81,10 +85,10 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
   /** Draws the style of the entry now, when it is another than the one drawn. */
   async function restyleFor() {
     const entry = entryNow();
-    const wanted = entry ? entry.id : `none:${theme()}`;
+    const wanted = keyOf(entry);
     if (!map) return;
     const mine = ++asked; // before the way out: the style of an entry that was left again is not drawn when it comes late
-    if (wanted === usedId) {
+    if (wanted === usedKey) {
       failed = 0;
       failing = false;
       if (entry) say(); else noEntry();
@@ -93,7 +97,7 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
     try {
       const style = await styleOf(entry);
       if (dead || mine !== asked) return;
-      usedId = wanted;
+      usedKey = wanted;
       failed = 0;
       failing = false;
       map.setStyle(style, { diff: false });
@@ -118,7 +122,7 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
     base = learned;
     based();
     if (JSON.stringify(entryNow()) === before) return;
-    usedId = null;
+    usedKey = null;
     restyleFor();
   }
   drawn.add(restyleFor);
@@ -134,9 +138,10 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
     const entry = entryNow();
     // A style that cannot be read leaves a map without ground: its cameras are there, and another base map can be chosen.
     let unread = null;
+    const key = keyOf(entry); // taken before the wait: the theme may change while the style is read
     const style = await styleOf(entry).catch((e) => { unread = e; return emptyStyle(FLAT[theme()]); });
     if (dead) return false;
-    usedId = unread ? null : entry ? entry.id : `none:${theme()}`;
+    usedKey = unread ? null : key;
     try {
       map = new ml.Map({
         container: el, style, center: [10, 30], zoom: 1.5, maxZoom: ZOOM_AT_MOST, attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false,
@@ -174,7 +179,7 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
     attribution.hidden = !entry?.attribution;
     attribution.replaceChildren(h('span', {}, entry?.attribution || ''));
     if (unread) noStyle(unread); else if (entry) say(); else noEntry();
-    if (entryNow()?.id !== entry?.id) restyleFor(); // chosen on another map while this one was made
+    if (keyOf(entryNow()) !== key) restyleFor(); // another base map was chosen, or the theme changed, while this one was made
     based();
     moved();
     return true;
