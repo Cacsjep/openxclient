@@ -169,6 +169,7 @@ as text. The service downloads and runs nothing.
   field (`{"field":["sentence"]}`) never names a field named like a secret (`milestone::validation`),
   and a SOAP fault says only its own sentence, cut before any markup and scrubbed (`remove_rule`).
 - **The key of a tile server** (5.9) is sealed like the service account's password (DPAPI for the account the service runs as) in a row of `settings` of its own, never in the entry, which is what every route and every answer is made of and says only `keySet`. No route returns it, the log and Activity never have it (an Activity entry says `key: (changed)` or `key: (removed)`, and of an address only its host), an address with a key written into a query is refused (the key has a field, `{key}` stands in the address), a style that repeats it is passed on without it, and the call that carries it never writes the address into a log line or an error.
+- **An uploaded map file** (`api\localtiles.rs`) is an SQLite file from outside: it is never opened for writing, its schema is not trusted, nothing is attached or loaded, a row and a statement have an upper end and a reading a time limit; texts of it (name, attribution) are cut and shown as text. It holds no secret and is not sealed.
 - Factory logins tried by a scan are kept in memory for about 30 minutes, then dropped.
 - The login of My Milestone for licence activation (6.9) goes to Milestone once. Its password is never kept, logged or
   written to Activity. Its **user name** is kept after an online activation that worked (setting `licenceLogin`, owner's
