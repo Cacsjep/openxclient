@@ -830,6 +830,7 @@ function search(job) {
   /** A part is through: its connection goes, and the search ends with the last. */
   async function through(lane) {
     lane.done = true;
+    lane.inbox.length = 0; // its socket may have closed behind the end word: that is no break
     lane.reached = lane.end;
     changed = true;
     closeDecoder(lane);

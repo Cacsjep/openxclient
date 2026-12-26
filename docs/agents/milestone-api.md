@@ -914,6 +914,18 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   group that holds the time: `goto Next + 1` gives the group at `Next`, `goto` of the start of the group after it
   gives that one. So groups are left out by going to the time of the one wanted (Object search with every second key
   frame, `objectsearch.rs`): half the groups took half the time.
+- [M] 2026 R2, what a recording server gives for a search over key frames (same computer, Full HD H.264, 30 pictures a group, the
+  key frame 64 % of the group's bytes): 740 groups a second on one connection and 1,850 over four at once. `<keyframesonly>yes</keyframesonly>`
+  in `goto` (documented) changes nothing on a connection with `multipartdata`: the whole group comes. A connection with `alwaysstdjpeg`
+  and `transcode` 416 wide gave 30 pictures a second, 17 each over four connections: the recording server is no place to make pictures small.
+- [M] Edge headless, one current graphics card, what limits a search in the browser (`objects-worker.js`): the hardware decoder's speed
+  falls with the weight of a key frame (Full HD: about 2,400 a second at 1 KB, 650 at 300 KB, 535 at 400 KB, 430 at 540 KB), more
+  decoders at once give no more, and decoders on the processor gave 29 a second however many there were. YOLOX Tiny alone ran 750 to
+  890 pictures a second in runs of 16 to 64, 1,100 with an input of 416 × 256 in place of the padded square, 1,600 with that in half
+  precision; YOLOX Nano 2,000. Together they give less than each alone: decoder, cut and model go through the browser's one graphics
+  process. Without the network, cut straight into the input of a run: about 500 a second with 400 KB key frames whatever the model,
+  and 650 (Tiny) to 970 (Nano) with 1 KB ones. So the 86,400 key frames of a day take a browser 1.5 minutes at the very best and 3
+  with heavy ones: a faster search has to look at fewer pictures, or to have looked before.
 - [D] Motion search in a part of the picture: `RecorderCommandService` has `SmartSearchStart`, `SmartSearchGetStatus`,
   `SmartSearchGetResult` and `SmartSearchCancel` (camera, period, sensitivity, interval, mask of the area; the result is a time and the
   areas with motion). Not tried. Milestone's forum: the mask names the area to leave out, and the areas of the result are in a grid of 64 × 64.
