@@ -50,7 +50,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Licence and system (System › Milestone): one page with the licence and the management server (the site's name changed; 6.10).
 - Licence activation online and offline, another licence file, automatic activation stopped (6.9).
 - Licence pages, system status, live view (tiles, WebCodecs, JPEG fallback), Activity, own log (2.7),
-  server report for administrators (2.8), Milestone audit and system logs, Milestone's event log for administrators (6.14), own
+  server report for administrators (2.8), Milestone audit and system logs, the rule log (6.14), Milestone's event log for administrators (6.14), own
   certificate, installer.
 - Viewing mode: tree of cameras, camera groups and the views of XProtect in their folders (views changed, made, moved and deleted,
   folders made, renamed and deleted where the user may: 6.13); grid with a layout editor, drag from the tree; tabs and a sequence through them; Live

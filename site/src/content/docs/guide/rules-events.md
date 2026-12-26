@@ -85,8 +85,9 @@ writes the whole rule at once.
 4. **Conditions**: within or outside a time profile, a time of day, days of the week, a time window, while
    failover is active or not. **Always** is on while none of them is; switching it on switches the others off.
 5. **Actions**: what Milestone offers for this rule, as a tree to tick with a folder per kind of action, each
-   with its settings.
-6. **Stop**: whether and how the rule stops (on an event, after a number of seconds, at the end of the interval)
+   with its settings. Under the text of **Make new &lt;log entry&gt;**, **Add to the text** puts in the device name, the
+   event name, the triggering time or the rule name: Milestone fills them in when the rule runs.
+6. **Stop**: **No actions when it ends**, or how the rule stops (on an event, after a number of seconds, at the end of the interval)
    and what is done then: Milestone's own actions and those of the plug-ins installed on the system, each with the
    settings Milestone asks for it.
 7. **Finish**: the whole rule as the same card. When an action acts on the world (switches outputs, moves PTZ
@@ -221,7 +222,7 @@ triggered but not changed or deleted.
 
 **Trigger** sends the event to Milestone as if it had happened. A new event is not known to Milestone's event
 service at once (measured: one was still unknown more than an hour after it was made); until then a trigger is
-refused with "Milestone does not know this event yet…".
+refused with "Milestone is still adding this event to its event server. Try again in a few minutes." The Management Client says the same of such an event.
 
 ## Time profiles
 

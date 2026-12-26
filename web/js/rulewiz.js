@@ -28,7 +28,7 @@ const PART_WORDS = { rule: 'the name', event: 'the event', schedule: 'the schedu
 const andList = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}` : a[0] || '');
 const STEPS = { rule: 0, event: 1, schedule: 2, conditions: 3, actions: 4, stop: 5, finish: 6 };
 const KIND_WORDS = { Event: 'On an event', TimeInterval: 'In a time interval', RecurringTime: 'On a recurring time' };
-const STOP_WORDS = { None: 'It does not stop', Event: 'On an event', Timer: 'After a time', TimeInterval: 'At the end of the interval' };
+const STOP_WORDS = { None: 'No actions when it ends', Event: 'On an event', Timer: 'After a time', TimeInterval: 'At the end of the interval' };
 const COND_WORDS = { withinTimeProfile: 'Within a time profile', outsideTimeProfile: 'Outside a time profile', timeOfDayBetween: 'Within a time of day', daysOfWeek: 'On days of the week',
   withinWindow: 'Within a time window', failoverActive: 'While failover is active', failoverInactive: 'While failover is inactive' };
 const WORDS = { name: 'Name', description: 'Description', startRuleType: 'It starts', startEventGroup: 'Event group', startEventType: 'Event', startEventSources: 'Sources', stopEventGroup: 'Event group', stopEventType: 'Event',
@@ -265,6 +265,25 @@ function fieldRow(st, k, redraw, o = {}) {
   return h('div', { class: 'row', 'data-key': k }, h('span', { class: 'sec cam-key' }, wordOf(k)), h('span', { class: 'grow cam-ctl' }, fieldControl(st, k, redraw, o)));
 }
 
+/** What Milestone writes in place of these when the rule runs: the Management Client's "Add system information" of a log entry's text (seen there, 2026 R2). */
+const LOG_VARS = [['Device name', '$DeviceName$'], ['Event name', '$EventName$'], ['Triggering time', '$TriggerTime$'], ['Rule name', '$RuleName$']];
+const isLogText = (k) => /\.CreateLogEntry\.Text$/.test(k);
+/** The row of a field, and under the text of a log entry the names to put into it: one goes where the cursor is. */
+function actionRow(st, k, redraw, o) {
+  const row = fieldRow(st, k, redraw, o);
+  if (!isLogText(k)) return row;
+  const add = (text) => {
+    const i = row.querySelector('input, textarea');
+    if (!i) return;
+    i.setRangeText(text, i.selectionStart ?? i.value.length, i.selectionEnd ?? i.value.length, 'end');
+    i.dispatchEvent(new Event('input', { bubbles: true }));
+    i.focus();
+  };
+  return [row, h('div', { class: 'row', 'data-vars': k }, h('span', { class: 'sec cam-key' }, 'Add to the text'),
+    h('span', { class: 'grow cam-ctl' }, h('div', { class: 'chips', role: 'group', 'aria-label': 'Add to the text' },
+      LOG_VARS.map(([word, text]) => h('button', { class: 'pill tiny', type: 'button', title: text, onclick: () => add(text) }, word)))))];
+}
+
 /** A step panel that is drawn anew after each answer of Milestone, keeping the focus where it was. */
 function panel(st, draw) {
   const box = h('div', { class: 'group' });
@@ -478,7 +497,7 @@ function actionsStep(st) {
         const keys = st.order.filter((k) => k.startsWith(`start.${a}.`));
         if (!keys.length) return null;
         return [h('div', { class: 'row rule-act' }, h('span', { class: 'sec' }, strip(actionName(st, 'start', a)))),
-          keys.map((k) => fieldRow(st, k, redraw, { quiet: TYPED.has(st.defs[k]?.valueType),
+          keys.map((k) => actionRow(st, k, redraw, { quiet: TYPED.has(st.defs[k]?.valueType),
             of: () => ownerOf(st, k),
             extra: event && linkTypes(st.defs[k]).some((t) => ['cameras', 'microphones', 'speakers', 'metadata', 'outputs', 'hardware'].includes(t)) ? [{ type: linkTypes(st.defs[k])[0], id: EVENT_DEVICE }] : [] }))];
       }),
@@ -523,7 +542,7 @@ function stopStep(st) {
           const params = Object.entries(stopEntry(st, a)?.params || {});
           if (!params.length) continue;
           rows.push(h('div', { class: 'row rule-act' }, h('span', { class: 'sec' }, strip(stopEntry(st, a).display))));
-          for (const [k, p] of params) rows.push(fieldRow(st, k, paint, { def: p.def, quiet: TYPED.has(p.def?.valueType), of: () => ownerOf(st, k) }));
+          for (const [k, p] of params) rows.push(actionRow(st, k, paint, { def: p.def, quiet: TYPED.has(p.def?.valueType), of: () => ownerOf(st, k) }));
         }
       }
       put(rows);
@@ -858,7 +877,7 @@ function ruleCard(st, { open = null, held = null, title = '', sub = '' } = {}) {
   const then = block('then', 'Then', 'actions', acts.length ? acts : noLine('No action'));
   const stop = v.stopRuleType;
   let until;
-  if (!stop || stop === 'None') until = [noLine('It does not stop')];
+  if (!stop || stop === 'None') until = [noLine('No actions when it ends')];
   else {
     const e = stop === 'Event' ? eventOf(st, 'stop') : null;
     const how = stop === 'Timer' ? lineOf('hourglass', `After ${span(v.timerTime)}`) : e ? lineOf('square', e.name, e.sub, [linkChips(v.stopEventSources)], e.tip) : lineOf('square', 'The interval ends');

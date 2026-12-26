@@ -60,7 +60,8 @@ not only the rows in sight, and every column, also those you hid.
 The log of the service is the file `openxclient.log` in the
 [data folder](../../start/installation/#the-data-folder-backup-and-move), and the page **Log** shows it:
 
-- the columns **Time**, **Level**, **Part**, **Reference** and **What**,
+- the columns **Time**, **Level** (an icon: red for an error, orange for a warning, blue for normal, grey for detail;
+  point at it for the word), **Part**, **Reference** and **What**,
 - a search and the levels **All / Normal / Warnings / Errors**,
 - **Filter** adds a field to filter by: **User**, **Reference** or **Part**. The small button beside it takes
   it away again,

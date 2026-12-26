@@ -3264,7 +3264,7 @@ fn log_look(kind: crate::mslogs::Kind, ask: &crate::mslogs::Ask) -> String {
     detail
 }
 
-/// One page of the audit log or the system log of Milestone, read now. With `count=true` the
+/// One page of the audit log, the system log or the rule log of Milestone, read now. With `count=true` the
 /// total is asked for too, and the look is written into the activity. Read with the login of who
 /// looks: Milestone decides whether they may, and records the look under their name. The page
 /// sends `count` when the range, the search or the filters change, not for the next page.
@@ -9863,7 +9863,7 @@ mod tests {
         // Triggered: one entry per outcome; an event Milestone's event service does not know yet is said plainly.
         assert_eq!(ask(at, "POST", &format!("/api/events/userevents/{EV1}/trigger"), &me, "").await.0, 200);
         let (status, said) = ask(at, "POST", &format!("/api/events/userevents/{EV2}/trigger"), &me, "").await;
-        assert!(status == 400 && said.starts_with("Milestone does not know this event yet"), "{status} {said}");
+        assert!(status == 400 && said.starts_with("Milestone is still adding this event to its event server"), "{status} {said}");
         assert_eq!(entries("User-defined event triggered").iter().map(|e| e.1).collect::<Vec<_>>(), [false, true]);
         assert_eq!(ask(at, "POST", "/api/events/userevents/../../rules/trigger", &me, "").await.0, 400);
         // Deleted: the entry names the rule that named it.

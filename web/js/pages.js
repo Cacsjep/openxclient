@@ -103,6 +103,14 @@ export function activityPage(main, { chrome }) {
 
 const size = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} kB`);
 
+/** The levels as the logs write them (own: ERROR, WARN, INFO, DEBUG; Milestone: Error, Warning, Information): the icon and the class of its colour. */
+const LEVELS = [[/^(err|fatal|crit)/i, 'error', 'bad'], [/^warn/i, 'warn', 'warned'], [/^info/i, 'info', 'noted'], [/^(debug|trace|verbose)/i, 'tune', 'sec']];
+/** The level of a log line as an icon in its colour, the word as its name and tip; a level not known here (another language) stays a word. */
+function levelMark(word) {
+  const m = LEVELS.find(([re]) => re.test(word || ''));
+  return m ? h('span', { class: `lvl ${m[2]}`, role: 'img', 'aria-label': word, 'data-tip': word }, icon(m[1])) : h('span', {}, word || '');
+}
+
 export function logPage(main, { chrome, options }) {
   let term = '';
   let level = '';
@@ -118,7 +126,7 @@ export function logPage(main, { chrome, options }) {
   const comfort = tableComfort(table, { hidden: 'oxc.log.hidden', widths: 'oxc.log.widths', fixed: ['time'], message: 'text' });
   comfort.show([
     { key: 'time', label: 'Time', width: '200px' },
-    { key: 'level', label: 'Level', width: '70px', render: (row) => h('span', { class: tone(row) }, row.level) },
+    { key: 'level', label: 'Level', width: '64px', narrow: 64, render: (row) => levelMark(row.level) },
     { key: 'part', label: 'Part', width: '90px' },
     // The reference of a request: pressing it shows everything that belongs to the request.
     { key: 'rid', label: 'Reference', width: '120px', render: (row) => (row.rid && row.rid !== '-' ? h('button', { class: 'link mono', type: 'button', 'data-tip': 'Show every line of this request', onclick: () => { by.rid = row.rid; typed.rid.value = row.rid; filters.add('rid', true); page = 0; run(load); } }, row.rid) : h('span', { class: 'sub' }, '')) },
@@ -154,7 +162,7 @@ export function logPage(main, { chrome, options }) {
   return { update: () => true, stop: () => { follow = false; clearTimeout(timer); } };
 }
 
-// ---------- the audit log and the system log of Milestone, read live
+// ---------- the audit log, the system log and the rule log of Milestone, read live
 // Milestone writes every request for them into its own audit log. So this page never asks by
 // itself: nothing follows, the search waits for Enter or a pause, and the total and the values
 // to filter by are only asked for again when the range, the search or a filter changes.
@@ -184,6 +192,8 @@ function logRange(again) {
   return { choice, typed, span };
 }
 const LOG_LABELS = { _time: 'Time', severity: 'Level', 'service.name': 'Component', 'Service name': 'Component' };
+/** The head of a field among `keys`. A record with both a "Service name" and a `service.name` (the rule log) keeps the first under its own name: two columns never share a head (`milestone_head` of the CSV file). */
+const logLabel = (k, keys) => (k === 'Service name' && keys.includes('service.name') ? k : LOG_LABELS[k] || k);
 const logTone = (row) => (/^(err|fatal)/i.test(row.severity || '') || row['Access granted'] === 'Denied' ? 'bad' : /^warn/i.test(row.severity || '') ? 'warned' : '');
 const logTime = (v, whole) => {
   const d = new Date(v);
@@ -195,7 +205,7 @@ const logTime = (v, whole) => {
 function logRecord(title, row, columns) {
   const keys = [...columns.filter((k) => k in row), ...Object.keys(row).filter((k) => !columns.includes(k)).sort(byName)];
   const d = h('ak-dialog', { label: `${title} · ${logTime(row._time, true)}`, class: 'record' },
-    h('div', { class: 'record-fields' }, keys.map((k) => [h('b', {}, LOG_LABELS[k] || k), h('span', {}, k === '_time' ? logTime(row[k], true) : row[k])])),
+    h('div', { class: 'record-fields' }, keys.map((k) => [h('b', {}, logLabel(k, keys)), h('span', {}, k === '_time' ? logTime(row[k], true) : row[k])])),
     h('button', { slot: 'foot', class: 'pill', type: 'button', 'data-close': true }, 'Close'));
   d.addEventListener('close', (e) => { if (e.target === d) setTimeout(() => d.remove(), 400); });
   document.body.append(d);
@@ -203,8 +213,7 @@ function logRecord(title, row, columns) {
 }
 
 export function milestoneLogPage(main, { chrome, param }) {
-  const kind = param === 'audit' ? 'audit' : 'system';
-  const title = kind === 'audit' ? 'Audit log' : 'System log';
+  const [kind, title, icon] = param === 'audit' ? ['audit', 'Audit log', 'history'] : param === 'rule' ? ['rule', 'Rule log', 'bolt'] : ['system', 'System log', 'info'];
   let term = '';
   let order = 'new';
   let page = 0;
@@ -230,16 +239,17 @@ export function milestoneLogPage(main, { chrome, param }) {
   // A filter is a field that the entries of this range have (the service leaves out the technical
   // ones and the message), added to the bar from "Filter": a list of its values with how often each
   // occurs. A field that is filtered by keeps its list whatever the range has.
+  const fieldLabel = (field) => logLabel(field, (facets || []).map((f) => f.field));
   const valuesOf = (field) => (facets?.find((f) => f.field === field)?.values || []).filter((v) => v.value !== '');
   const filters = filterMenu({
     store: `oxc.mslog.filters.${kind}`,
-    offer: () => (facets || []).filter((f) => valuesOf(f.field).length).map((f) => ({ key: f.field, label: LOG_LABELS[f.field] || f.field })),
-    label: (field) => LOG_LABELS[field] || field,
+    offer: () => (facets || []).filter((f) => valuesOf(f.field).length).map((f) => ({ key: f.field, label: fieldLabel(f.field) })),
+    label: (field) => fieldLabel(field),
     build: (field) => {
       const values = valuesOf(field);
       if (picked[field] && !values.some((v) => v.value === picked[field])) values.unshift({ value: picked[field], hits: 0 });
       if (!values.length) return null; // nothing of this range has it: it is back when something has
-      const list = h('ak-select', { label: LOG_LABELS[field] || field, value: picked[field] || '', placeholder: 'All', class: 'log-filter' });
+      const list = h('ak-select', { label: fieldLabel(field), value: picked[field] || '', placeholder: 'All', class: 'log-filter' });
       list.options = values.map((v) => ({ value: v.value, label: v.hits ? `${v.value} (${v.hits.toLocaleString()})` : v.value }));
       list.addEventListener('change', (e) => { if (e.target === list && e.detail) { picked[field] = e.detail; load(true); } });
       return list;
@@ -268,8 +278,8 @@ export function milestoneLogPage(main, { chrome, param }) {
       columns = r.columns;
       if (!table.isConnected) fill(body, table);
       comfort.show(columns.map((key) => ({
-        key, label: LOG_LABELS[key] || key, width: key === '_time' ? '170px' : null,
-        render: (row) => { const text = key === '_time' ? logTime(row[key]) : row[key] || ''; return h('span', { class: logTone(row), 'data-tip': text.length > 60 ? text : null }, text); },
+        key, label: logLabel(key, columns), width: key === '_time' ? '170px' : key === 'severity' ? '64px' : null, narrow: key === 'severity' ? 64 : 0,
+        render: (row) => { if (key === 'severity') return levelMark(row[key]); const text = key === '_time' ? logTime(row[key]) : row[key] || ''; return h('span', { class: logTone(row), 'data-tip': text.length > 60 ? text : null }, text); },
       })));
       table.rows = r.rows;
       shown = r.page;
@@ -300,7 +310,7 @@ export function milestoneLogPage(main, { chrome, param }) {
   search.addEventListener('keydown', (e) => { if (e.key === 'Enter') find(); });
 
   // What is typed and not looked for yet is looked for first: the file is what the page shows.
-  chrome({ title, icon: kind === 'audit' ? 'history' : 'info', actions: [csvButton(title.toLowerCase(), () => { find(); return `milestone/logs/${kind}/csv?${query()}&order=${order}`; })] });
+  chrome({ title, icon, actions: [csvButton(title.toLowerCase(), () => { find(); return `milestone/logs/${kind}/csv?${query()}&order=${order}`; })] });
   fill(main,
     h('div', { class: 'bar' }, range.choice, range.typed, search, filters.button, filters.el, orders, comfort.button, pages.el),
     body);

@@ -30,7 +30,7 @@ const TAKE: Param = param("take", Query, Whole, false, "Rows of a page, at most 
 const PAGE_NO: Param = param("page", Query, Whole, false, "Which page, from 0");
 const FROM: Param = param("from", Query, Moment, false, "Start of the range; 24 hours before the end when left out; the range is at most 31 days");
 const TO: Param = param("to", Query, Moment, false, "End of the range; now when left out");
-const LOG_KIND: Param = param("kind", Path, OneOf(&["audit", "system"]), true, "Which log of Milestone: who did what (audit) or what the system reported (system)");
+const LOG_KIND: Param = param("kind", Path, OneOf(&["audit", "system", "rule"]), true, "Which log of Milestone: who did what (audit), what the system reported (system) or what rules wrote with the action that makes a log entry (rule)");
 const DISABLED: Param = param("disabled", Query, OneOf(&["yes", "no"]), false, "Whether devices that are switched off are in the answer; say yes only when the question is about disabled devices");
 const DEVICE_KINDS: &[&str] = &["cameras", "microphones", "speakers", "metadata", "inputs", "outputs"];
 
@@ -338,7 +338,7 @@ pub static TOOLS: &[Tool] = &[
             param("count", Query, OneOf(&["true"]), true, "Always true: the total is counted and the look is written into Activity"),
         ],
         &[],
-        "Records of Milestone's own audit or system log, at most 31 days at a time. Milestone records that the person looked.",
+        "Records of Milestone's own audit, system or rule log, at most 31 days at a time. Milestone records that the person looked.",
     ),
     read(
         "milestone_log_values_list", "system", "Log filter values read", "/api/milestone/logs/{kind}/facets",

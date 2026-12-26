@@ -1307,7 +1307,7 @@ or two of their recordings each, one of two cameras, every one lifted again and 
 ### 6.14 Milestone logs
 
 - [C] Through the API Gateway (2026 R1 or newer): `POST` form to
-  `/API/logs/v1/{audit|system}/select/logsql/{query|facets}` (VictoriaLogs, LogsQL). Rows have
+  `/API/logs/v1/{audit|system|rule}/select/logsql/{query|facets}` (VictoriaLogs, LogsQL). Rows have
   `_time`, `_msg`, `severity` and named fields in the **server's language**; `mslog_names.rs` maps 13
   languages back to English.
 - Limits of the product: 31 days, 500 rows, offset up to 50,000, two requests at a time. Filter field
@@ -1329,7 +1329,16 @@ or two of their recordings each, one of two cameras, every one lifted again and 
   two thirds), alarms changed, recordings deleted before their retention time, communication started and stopped, and no
   motion event of any of the ten motion types. [U] which types are kept by default. With the user's own login it names only
   sources the user may see [D]; the product reads it as an administrator.
-- The rule log and the legacy log API are not used. A refusal by Milestone comes back as 502 with the
+- **The rule log** (`rule`, `Kind::Rule`): [D] 2026 R2 names `rule` as the third log type of the same path, kept 7 days
+  by default (audit 30, system 7; `LogRetentionPeriod`), and the rule action "Make new <log entry>" writes into it. [M] 2026 R2,
+  2026-12-26 (the owner, in the page): a rule on a user-defined event with that action wrote one record per trigger, read
+  with an administrator's login: `severity` "Information", Description (the text, `$TriggerTime$` and `$RuleName$` filled in,
+  `$DeviceName$` as "(?)" for an external event), Event type (the event's name), Source type and Resource name "External",
+  Rule name, Service name and `service.name` (both shown as "Component"), Log entry ID "GenericRule", Generator ID. [U]
+  the names of its fields in the other languages (`mslog_names.rs` knows those of the audit and system log), `facets` for
+  it, which right a role needs, and whether 2026 R1 has it. The page and the routes treat it as the other two: fields the
+  service does not know are shown under the name Milestone wrote.
+- The legacy log API is not used. A refusal by Milestone comes back as 502 with the
   reason (`log_failed`).
 
 ### 6.15 Legacy, labelled as such
@@ -1694,7 +1703,7 @@ only.
 **User-defined events** [M]: `POST events {"type":"<id>"}` without a source triggers one (202). A new
 event is refused with 400 "Unknown source…" for a long time: one made through REST was still refused 72
 minutes after it was made (another after 25 minutes), while one made through the product on 2026-12-16 was taken 51 s
-after it was made; [U] when the event service learns of it (perhaps when its configuration is read again). The product says "Milestone does not know this event yet: …".
+after it was made; [U] when the event service learns of it (perhaps when its configuration is read again). The Management Client refuses the same event meanwhile ("The management server is adding the event to the event server database. Please try again in a few minutes", seen 2026 R2), so the wait is Milestone's own. The product says "Milestone is still adding this event to its event server. Try again in a few minutes."
 Built-in ones (`subtype` other than `UserDefined`, such as `RequestPlayAudioMessage`) are listed and can
 be triggered, not changed or deleted.
 

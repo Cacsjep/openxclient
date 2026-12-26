@@ -206,6 +206,7 @@ function build() {
       { key: 'milestone', kind: 'category', title: 'Milestone', icon: 'folder', kids: [
         { key: 'mslog:audit', kind: 'page', title: 'Audit log', icon: 'history' },
         { key: 'mslog:system', kind: 'page', title: 'System log', icon: 'info' },
+        { key: 'mslog:rule', kind: 'page', title: 'Rule log', icon: 'bolt' },
         ...(S.admin ? [{ key: 'mslog:events', kind: 'page', title: 'Event log', icon: 'pulse' }] : []),
         { key: 'licenses', kind: 'page', title: 'Licence and system', icon: 'info' },
       ] },

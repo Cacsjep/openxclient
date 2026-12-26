@@ -245,7 +245,7 @@ Rules and alarm definitions in detail:
 - **A list as a table sorts by a press on a column head** (owner's wish, 2026-12-17): `ak-table` by its columns' `sort`, a plain
   table by `sortable(table, key)` of `ui.js` (a page that shows only a part of its rows chooses them by `sortChoice` first; a cell's `data-value` before its text, natural order, empty last; rows of a tree among
   their siblings; the choice kept in `oxc.sort.<key>`). Not sorted: tables whose rows are settings or permissions to tick (sheets,
-  streams, the role editor, the Roles matrix) and the four logs, which the service orders and pages.
+  streams, the role editor, the Roles matrix) and the five logs, which the service orders and pages.
 - **One look each** (owner's decision) for a state with its icon and word (`said`), a chip that names a thing (`tag`, no button; a
   chip to press is `choiceChips`) and a fill bar (`shareBar`, 6 px). How full a storage is stays grey while nothing is wrong; orange
   and red always have the warning icon and words or the figure beside them.
@@ -403,10 +403,15 @@ Rules and alarm definitions in detail:
 - **A search of a page is an icon at the end of its row** (`findToggle(field, label)`): a press shows
   the field with the focus, another press or Escape empties and hides it; a field with text stays open.
   Where the row holds nothing else the icon goes into the page actions (lists of users). Not for the
-  tree search, a picker inside a dialog, "Search settings…" of a property sheet, and the four logs.
-- **The four logs** (Activity, Log, Milestone's audit and system log; `pages.js`) share two helpers, and so does
+  tree search, a picker inside a dialog, "Search settings…" of a property sheet, and the five logs.
+- **The level of a log line** (Log, Milestone's audit, system and rule log) is an icon in its colour (`levelMark`: error red,
+  warning orange, information blue, detail grey), the word its name and tip; a level not known (another language) stays a word.
+  The CSV file has the word. Its column is 64 px until dragged (`narrow` of `tableComfort`). A record with both a "Service name" and a
+  `service.name` (the rule log) shows the first under its own name and the other as "Component", in the table, the
+  record and the CSV file (`logLabel`, `milestone_head`).
+- **The five logs** (Activity, Log, Milestone's audit, system and rule log; `pages.js`) share two helpers, and so does
   Milestone's event log (`eventLogPage`: its filters are Event and Device, its search the message; Milestone gives no total, so
-  its pages say only where they are, `pager` without `total`). The three logs of Milestone take their range from
+  its pages say only where they are, `pager` without `total`). The four logs of Milestone take their range from
   `logRange`: the spans back from now, or "From … to …" with two `momentField`s (a half typed moment or an end
   not after the start asks nothing; the service's limit of 31 days is said by the service).
   **`filterMenu`**: one button "Filter" opens a menu of the filterable fields; a chosen field is added
@@ -426,7 +431,7 @@ Rules and alarm definitions in detail:
   the others at least 88 px, and the first line scrolls sideways when they do not fit, the message
   staying in sight); the message breaks in Activity and Log and stays one line in the Milestone logs.
   A wider table is as above.
-- **The four logs as CSV**: the page action "CSV" (`csvButton`) downloads everything that matches what is set at the
+- **The five logs as CSV**: the page action "CSV" (`csvButton`) downloads everything that matches what is set at the
   press (search, level, filters, range, order), not the rows in sight, and whatever columns are hidden. UTF-8 with the
   mark for Excel, times ISO with the offset of the service's clock. At most 50,000 rows of Activity and of the log (its
   newest 16 MB, as on the page), 20,000 of a log of Milestone; when something is left out, the last line of the file
@@ -932,7 +937,11 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   often pressed; a field a step no longer asks holds no step up. "Switch the rule on" starts ticked
   (owner's decision); Finish shows the card (blocks only read: the steps stand above; the name heads it for a new
   rule) and one line of what the actions do, each thing once ("When it runs and when it stops, this rule changes
-  what is recorded."), naming a plug-in action as one.
+  what is recorded."), naming a plug-in action as one. A rule without a stop says "No actions when it ends", in the
+  step Stop and on the card (the Management Client's "No actions performed on rule end"). Under the text of a log entry
+  (`CreateLogEntry`, start and stop) "Add to the text" puts a name where the cursor is (`LOG_VARS`: `$DeviceName$`,
+  `$EventName$`, `$TriggerTime$`, `$RuleName$`, as the Management Client's "Add system information" 2026 R2 writes them;
+  [U] the one of "Recording server name", so it is not offered).
 - The event of a rule and of an alarm definition is chosen in one tree, a folder per event group
   (plug-in groups too); a folder's events are one look-ahead of that group, read when it is opened or
   when a search reaches it, one group at a time and once while the wizard or page lives; an ONVIF event

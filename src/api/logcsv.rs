@@ -121,9 +121,31 @@ pub(super) async fn log(State(app): State<App>, Extension(Who(who)): Extension<W
     Ok(file("log", &["Time", "Level", "Part", "Reference", "What"], in_pieces(lines, row), (!said.is_empty()).then(|| said.join(" "))))
 }
 
+/// The heads of a log of Milestone in the words the page has for them (`logLabel` in pages.js). A record with both a
+/// "Service name" and a `service.name` (the rule log, 6.14) keeps the first under its own name: two columns never share one.
+fn milestone_head(columns: &[String]) -> Vec<&str> {
+    let both = columns.iter().any(|c| c == "service.name") && columns.iter().any(|c| c == "Service name");
+    columns.iter().map(|c| match c.as_str() {
+        crate::mslogs::TIME => "Time",
+        "severity" => "Level",
+        "Service name" if both => "Service name",
+        "service.name" | "Service name" => "Component",
+        c => c,
+    }).collect()
+}
+
+fn milestone_name(kind: crate::mslogs::Kind) -> &'static str {
+    use crate::mslogs::Kind;
+    match kind {
+        Kind::Audit => "milestone-audit-log",
+        Kind::System => "milestone-system-log",
+        Kind::Rule => "milestone-rule-log",
+    }
+}
+
 /// `GET /api/milestone/logs/{kind}/csv`: the records of the range with the search and the filters, in the order of the page.
 pub(super) async fn milestone(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(kind): Path<String>, Query(q): Query<HashMap<String, String>>) -> Result<Response, ApiError> {
-    use crate::mslogs::{Ask, Kind, Page, Row, TIME};
+    use crate::mslogs::{Ask, Page, Row, TIME};
     let kind = log_kind(&kind)?;
     let ask = Ask::parse(&q, chrono::Utc::now()).map_err(bad)?;
     not_too_often(&who, "logs as CSV", A_MINUTE)?;
@@ -137,9 +159,8 @@ pub(super) async fn milestone(State(app): State<App>, Extension(Who(who)): Exten
     };
     app.store.audit(&who, "Milestone log downloaded", &format!("{looked}; {} entries as CSV", thousands(rows.len() as u64)), true);
     let said = left_out(rows.len() as u64, total.unwrap_or(0), if ask.oldest_first { "oldest" } else { "newest" }, "Narrow the time range, the search or the filters");
-    // The words the page has for them (`LOG_LABELS` in pages.js).
-    let head: Vec<&str> = columns.iter().map(|c| match c.as_str() { TIME => "Time", "severity" => "Level", "service.name" | "Service name" => "Component", c => c }).collect();
-    let name = if kind == Kind::Audit { "milestone-audit-log" } else { "milestone-system-log" };
+    let head = milestone_head(&columns);
+    let name = milestone_name(kind);
     let cells = columns.clone();
     let row = move |mut row: Row| cells.iter().map(|c| row.remove(c).map(|v| if c == TIME { local(&v) } else { v }).unwrap_or_default()).collect();
     Ok(file(name, &head, in_pieces(rows, row), said))
@@ -148,6 +169,16 @@ pub(super) async fn milestone(State(app): State<App>, Extension(Who(who)): Exten
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_columns_of_a_log_of_milestone_never_share_a_head_and_each_log_has_its_file() {
+        let columns = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(milestone_head(&columns(&["_time", "severity", "Rule name", "Service name", "service.name"])), ["Time", "Level", "Rule name", "Service name", "Component"]);
+        assert_eq!(milestone_head(&columns(&["_time", "Service name"])), ["Time", "Component"]);
+        assert_eq!(milestone_head(&columns(&["service.name"])), ["Component"]);
+        assert_eq!(milestone_name(crate::mslogs::Kind::Rule), "milestone-rule-log");
+        assert_eq!(milestone_name(crate::mslogs::Kind::Audit), "milestone-audit-log");
+    }
 
     #[tokio::test]
     async fn a_csv_file_says_in_its_last_line_and_to_the_page_what_was_left_out() {

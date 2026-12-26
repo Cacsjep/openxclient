@@ -435,7 +435,7 @@ pub async fn trigger(State(app): State<App>, Extension(me): Extension<Me>, Path(
     let result = me.client.change_once(Method::POST, "events", json!({ "type": id })).await;
     note(&app, &me.user, "User-defined event triggered", &name, &result);
     result.map_err(|e| match e.status {
-        Some(400) if e.message.to_lowercase().contains("unknown source") => bad("Milestone does not know this event yet: a new user-defined event is known to its event service only some time after it was made."),
+        Some(400) if e.message.to_lowercase().contains("unknown source") => bad("Milestone is still adding this event to its event server. Try again in a few minutes."),
         _ => refused(e),
     })?;
     Ok(Json(json!({ "ok": true, "name": name })))

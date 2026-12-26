@@ -1,5 +1,5 @@
-//! Reads the audit log and the system log of XProtect, live, through the API Gateway of the
-//! management server: {server}/API/logs/v1/{audit|system}/select/logsql/... (VictoriaLogs behind
+//! Reads the audit log, the system log and the rule log of XProtect, live, through the API Gateway of the
+//! management server: {server}/API/logs/v1/{audit|system|rule}/select/logsql/... (VictoriaLogs behind
 //! it, from XProtect 2026 R1 on), with the same token as the configuration API.
 //!
 //! Milestone writes every request that comes this way into its own audit log ("User accessed
@@ -44,6 +44,7 @@ pub type Row = BTreeMap<String, String>;
 pub enum Kind {
     Audit,
     System,
+    Rule,
 }
 
 impl Kind {
@@ -51,21 +52,34 @@ impl Kind {
         match text {
             "audit" => Some(Kind::Audit),
             "system" => Some(Kind::System),
+            "rule" => Some(Kind::Rule),
             _ => None,
         }
     }
 
     fn path(self) -> &'static str {
-        if self == Kind::Audit { "audit" } else { "system" }
+        match self {
+            Kind::Audit => "audit",
+            Kind::System => "system",
+            Kind::Rule => "rule",
+        }
     }
 
     /// "Audit log", as the page calls it.
     pub fn title(self) -> &'static str {
-        if self == Kind::Audit { "Audit log" } else { "System log" }
+        match self {
+            Kind::Audit => "Audit log",
+            Kind::System => "System log",
+            Kind::Rule => "Rule log",
+        }
     }
 
     fn name(self) -> &'static str {
-        if self == Kind::Audit { "audit log" } else { "system log" }
+        match self {
+            Kind::Audit => "audit log",
+            Kind::System => "system log",
+            Kind::Rule => "rule log",
+        }
     }
 }
 
@@ -764,6 +778,8 @@ mod tests {
         assert_eq!(describe(Kind::Audit, 400, " bad query ").message, "Milestone could not read the audit log (400): bad query");
         assert_eq!(describe(Kind::Audit, 418, "").status, Some(418));
         assert_eq!(Kind::parse("audit"), Some(Kind::Audit));
-        assert_eq!(Kind::parse("rule"), None);
+        assert_eq!(Kind::parse("rule"), Some(Kind::Rule));
+        assert_eq!(Kind::parse("rules"), None);
+        assert!(describe(Kind::Rule, 403, "").message.contains("does not allow you to read the rule log"));
     }
 }

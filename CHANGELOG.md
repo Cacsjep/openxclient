@@ -10,6 +10,9 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Added
 
 - **Maps without a tile server**: Upload a map file (MBTiles) under Tile Servers and OpenXClient draws geographic maps from it, with no way to the internet; see the docs for the limits.
+- **Rule log**: Read what your rules wrote into Milestone's rule log under System > Milestone, like the audit log and the system log.
+- **Levels as icons**: The logs show the level of a line as a coloured icon instead of a word.
+- **Names in a log entry**: The rule wizard puts the device name, event name, triggering time or rule name into the text of a log entry.
 
 ### Changed
 

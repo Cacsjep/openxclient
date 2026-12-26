@@ -630,7 +630,8 @@ export function sortable(table, key, changed = null) {
  * column is dragged at the right edge of its head (a double click gives it back to the table).
  * The choice and the widths are kept in this browser under the keys `hidden` and `widths`.
  * `show(columns)` is how the page gives the table its columns from then on; `button` goes into its bar.
- * `fixed`: keys of columns that are always shown.
+ * `fixed`: keys of columns that are always shown. A column with `narrow` (px) is that wide until its width is dragged: the
+ * table gives it no share of the room that is left (an icon).
  * `message`: the key of the column that holds the message of a row. While the table is narrower
  * than 1000 px (a container query in app.css) every row puts it on a second line across the whole
  * width; the other columns share the first line by their widths, and the message's own width is not used.
@@ -650,6 +651,8 @@ export function tableComfort(table, { hidden: hiddenKey, widths: widthsKey, fixe
     [...table.querySelectorAll('thead th')].forEach((th, i) => {
       const key = byLabel.get((th.firstChild?.textContent || '').trim());
       if (!key) return;
+      const narrow = all.find((c) => c.key === key)?.narrow || 0;
+      const px = widths[key] || narrow;
       if (!th.querySelector('.col-grip')) {
         const grip = h('span', { class: 'col-grip', 'aria-hidden': 'true' });
         grip.addEventListener('click', (e) => e.stopPropagation());
@@ -658,12 +661,12 @@ export function tableComfort(table, { hidden: hiddenKey, widths: widthsKey, fixe
           begin: (e) => { e.stopPropagation(); from = e.clientX; was = th.getBoundingClientRect().width; },
           move: (e) => { widths[key] = Math.round(Math.max(48, was + e.clientX - from)); setColumn(i, widths[key]); lay(); },
           end: () => keepJson(widthsKey, widths),
-          reset: (e) => { e.stopPropagation(); delete widths[key]; keepJson(widthsKey, widths); setColumn(i, 0); lay(); },
+          reset: (e) => { e.stopPropagation(); delete widths[key]; keepJson(widthsKey, widths); setColumn(i, narrow); lay(); },
         });
         th.append(grip);
       }
-      if (widths[key] && th.style.maxWidth !== `${widths[key]}px`) setColumn(i, widths[key]);
-      else if (widths[key]) for (const tr of table.querySelectorAll('tbody tr')) { const c = tr.children[i]; if (c && c.colSpan === 1 && !c.style.maxWidth) { setColumn(i, widths[key]); break; } }
+      if (px && th.style.maxWidth !== `${px}px`) setColumn(i, px);
+      else if (px) for (const tr of table.querySelectorAll('tbody tr')) { const c = tr.children[i]; if (c && c.colSpan === 1 && !c.style.maxWidth) { setColumn(i, px); break; } }
     });
   };
   // The message cells are marked and the first line laid out as soon as the table is painted (a
@@ -681,7 +684,7 @@ export function tableComfort(table, { hidden: hiddenKey, widths: widthsKey, fixe
       if (i === at) return '';
       if (th.classList.contains('ak-tcut')) return 'var(--row)';
       const c = byLabel.get((th.firstChild?.textContent || '').trim());
-      const w = widths[c?.key] || parseInt(c?.width, 10) || 160;
+      const w = widths[c?.key] || c?.narrow || parseInt(c?.width, 10) || 160;
       const floor = fixed.includes(c?.key) ? w : Math.min(w, 88);
       least += floor;
       return `minmax(${floor}px, ${w}fr)`;

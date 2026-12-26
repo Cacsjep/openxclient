@@ -124,7 +124,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `onvifcheck.rs` | The check of an ONVIF device before it is added (5.11): SOAP calls (`Device`), the login by HTTP digest and user token, what is read of each answer by local name, the report. |
 | `av1.rs` | AV1: its units (OBUs), key frames, the sequence header (size, codec string, the `av1C` record), a picture as a file holds it (`sample`). |
 | `live.rs` | Live relay: one upstream per camera, mode and size, many viewers over WebSocket; `Recheck` of the viewer's right; `places` (a lock per camera); `Browser`, the sending end of the live, archive and PTZ sockets. |
-| `mslogs.rs` | Milestone audit and system logs through the API Gateway (LogsQL). |
+| `mslogs.rs` | Milestone audit, system and rule logs through the API Gateway (LogsQL). |
 | `mslog_names.rs` | Translation of localised Milestone log field names back to English. |
 | `log.rs` | Own log (`openxclient.log`): line format, request id carried through tasks (`with`, `spawn`, `rid`; `with_now` where nothing can be awaited, a `Drop`), levels at run time, rotation and retention (`Limits`), `scrub`, `trouble` / `recovered` / `forget`, panics, tail for the Log page (section 2.7). |
 | `tls.rs` | Certificates: self-signed creation and renewal (also while running, `renew_if_due`), PEM and PFX checking, the all-or-nothing `swap` and `recover`, a PFX dropped into `tls\`. |

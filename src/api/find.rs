@@ -78,6 +78,7 @@ const PAGES: &[(&str, &str, &str, bool)] = &[
     ("assistants", "AI Assistant", "System › OpenXClient", true),
     ("mslog:audit", "Audit log", "System › Milestone", false),
     ("mslog:system", "System log", "System › Milestone", false),
+    ("mslog:rule", "Rule log", "System › Milestone", false),
     ("mslog:events", "Event log", "System › Milestone", true),
     ("licenses", "Licence and system", "System › Milestone", false),
 ];

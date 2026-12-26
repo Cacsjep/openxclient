@@ -431,7 +431,7 @@
   /* pages of a long list */
   .pager { display: flex; align-items: center; gap: 6px; flex: none; }
   .pager-text { font-size: 13px; color: var(--sec); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 120px; text-align: center; }
-  .warned { color: var(--orange); }
+  .warned { color: var(--orange); } .noted { color: var(--blue); } .lvl { display: inline-grid; vertical-align: middle; } .lvl .i, .lvl svg { width: 16px; height: 16px; }
   .page.wide { max-width: none; }
 
   /* filters added from the "Filter" menu: each with the button that takes it away */
@@ -783,7 +783,7 @@
   .rcard-body .ak-fl { display: none; } .rcard-field ak-date[type='time'] { width: 120px; } .rcard-field .cam-in { width: 160px; } .rcard-field .cam-in[type='number'] { width: 96px; }
   .rcard-body .pill:not([aria-pressed='true']) { background: color-mix(in srgb, var(--text) 9%, var(--label)); } .rcard-body .pill:not([aria-pressed='true']):hover { background: color-mix(in srgb, var(--text) 15%, var(--label)); }
   .chips.days { gap: 4px; } .chips.days .chip { min-width: 40px; justify-content: center; }
-  .wiz-steps b { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .wiz-steps b { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); font-size: 11px; line-height: 1; text-box: trim-both cap alphabetic; }
   .wiz-steps li.now { background: var(--fill); color: var(--on-fill); font-weight: 600; } .wiz-steps li.now b { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
   .wiz-steps li.done { color: var(--text); } .wiz-steps li.done b { background: var(--green); color: var(--panel); }
   .wiz-panel, .wiz-part { display: flex; flex-direction: column; gap: 14px; } .wiz-panel > *, .wiz-part > * { margin: 0; }

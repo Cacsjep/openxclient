@@ -91,7 +91,7 @@ What a role needs, measured on XProtect 2026 R2:
 | Create and change device groups | Management Server: *Edit* |
 | Add hardware | Recording Servers: *Read* and *Manage hardware* |
 | Create or change basic users, roles, role members, permissions | The Administrators role |
-| Audit log and system log of Milestone | The permission to read logs in Milestone |
+| Audit log, system log and rule log of Milestone | The permission to read logs in Milestone |
 
 ### When your rights change
 

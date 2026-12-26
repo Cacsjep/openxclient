@@ -1,12 +1,15 @@
 ---
 title: Milestone logs
-description: Read the audit log and the system log of Milestone XProtect in OpenXClient, with time ranges, search and filters.
+description: Read the audit log, the system log and the rule log of Milestone XProtect in OpenXClient, with time ranges, search and filters.
 ---
 
-**System > Milestone** shows the two logs that XProtect keeps itself:
+**System > Milestone** shows the three logs that XProtect keeps itself:
 
 - **Audit log**: who did what in XProtect.
 - **System log**: what the servers report.
+- **Rule log**: what your rules wrote. A rule writes here only when it has the action **Make new &lt;log entry&gt;**.
+  Milestone keeps these entries 7 days unless that was changed on the management server, and documents this log for
+  XProtect 2026 R2.
 
 They are read live from the management server with **your** login. You need the permission to read logs in
 Milestone; without it the page says "Milestone does not allow you to read the audit log."
@@ -27,6 +30,7 @@ This needs XProtect 2026 R1 or newer with the API Gateway.
 - **Order**: newest first or oldest first.
 - **Columns**: which columns the table shows. Drag the right edge of a column's head to change its width;
   a double click gives the width back. Both are remembered in this browser, per log.
+- **Level** is an icon in its colour (error red, warning orange, information blue); point at it for the word.
 - Press a row to see all its fields.
 - **CSV**, at the bottom of the page: downloads every record of the range that matches the search and the filters.
   [What is in the file](../activity-log/#as-a-csv-file) is the same for all logs.
@@ -63,5 +67,4 @@ and Events**. A kind that is kept 0 days never shows here.
 
 ## Not built
 
-- Rule-triggered logs.
 - Export of what you see.
