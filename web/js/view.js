@@ -1992,7 +1992,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function jumpMenu(dir) {
     const [back, on] = jumpBtns;
     const b = (dir > 0 ? on : back).el.getBoundingClientRect();
-    const items = JUMPS.filter((j) => !j.of || bookCams().length).map((j) => ({ label: `${jumpLabel(j, dir)}${j === jumpBy ? '  ✓' : ''}`, key: jumpKey(j, dir), run: () => { jumpBy = j; keep('oxc.jump', j.id); paintJumps(); jump(j, dir); } }));
+    // Always all of them: who may see bookmarks is known only with the rows, which a slow recording server holds up (`hopBookmark` says it).
+    const items = JUMPS.map((j) => ({ label: `${jumpLabel(j, dir)}${j === jumpBy ? '  ✓' : ''}`, key: jumpKey(j, dir), run: () => { jumpBy = j; keep('oxc.jump', j.id); paintJumps(); jump(j, dir); } }));
     if (dir > 0) items.push({ sep: true }, { label: 'The newest recordings', key: 'End', run: () => toLatest() });
     else items.push({ sep: true }, { label: 'Play backwards (key frames)', run: () => session?.play(-speed) }, { label: 'The first recording', key: 'Home', run: () => sequence(1, 0) });
     // Away from the middle, so that the time above Play stays in sight.

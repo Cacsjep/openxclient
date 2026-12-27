@@ -198,7 +198,8 @@ recording."
 
 **Next bookmark in camera** and **Previous bookmark in camera** go to the nearest bookmark of the selected camera (with
 none selected: the last one that was, at first the first camera). **In view** they go to the nearest bookmark of all
-cameras on the timeline, and select the camera it belongs to. Bookmarks are looked for at most a year away. They are listed when your role lets you see the bookmarks of a camera shown.
+cameras on the timeline, and select the camera it belongs to. Bookmarks are looked for at most a year away. Where your role does not let you see
+bookmarks, a message says so.
 
 ## Time-lapse
 
