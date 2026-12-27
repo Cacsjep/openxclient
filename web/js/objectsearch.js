@@ -17,7 +17,7 @@ import { AREA_COLOURS } from './mapmath.js';
 import { framed, lengthOf, nextFind } from './metasearch.js';
 
 /** A magnifier in the corners of a picture. */
-const SEARCH = svg('M17,22V20H20V17H22V20.5C22,21.3 21.3,22 20.5,22H17M7,22H3.5C2.7,22 2,21.3 2,20.5V17H4V20H7V22M17,2H20.5C21.3,2 22,2.7 22,3.5V7H20V4H17V2M7,2V4H4V7H2V3.5C2,2.7 2.7,2 3.5,2H7M10.5,6C13,6 15,8 15,10.5C15,11.4 14.8,12.2 14.3,12.9L17.6,16.2L16.2,17.6L12.9,14.3C12.2,14.8 11.4,15 10.5,15C8,15 6,13 6,10.5C6,8 8,6 10.5,6M10.5,8A2.5,2.5 0 0,0 8,10.5A2.5,2.5 0 0,0 10.5,13A2.5,2.5 0 0,0 13,10.5A2.5,2.5 0 0,0 10.5,8Z');
+export const SEARCH = svg('M17,22V20H20V17H22V20.5C22,21.3 21.3,22 20.5,22H17M7,22H3.5C2.7,22 2,21.3 2,20.5V17H4V20H7V22M17,2H20.5C21.3,2 22,2.7 22,3.5V7H20V4H17V2M7,2V4H4V7H2V3.5C2,2.7 2.7,2 3.5,2H7M10.5,6C13,6 15,8 15,10.5C15,11.4 14.8,12.2 14.3,12.9L17.6,16.2L16.2,17.6L12.9,14.3C12.2,14.8 11.4,15 10.5,15C8,15 6,13 6,10.5C6,8 8,6 10.5,6M10.5,8A2.5,2.5 0 0,0 8,10.5A2.5,2.5 0 0,0 10.5,13A2.5,2.5 0 0,0 13,10.5A2.5,2.5 0 0,0 10.5,8Z');
 const SPEED = 'oxc.objects.speed'; // what this browser measured in its last search: { perSecond, engine }
 const chosenKey = () => `oxc.objects.chosen.${String(S.user || '').toLowerCase()}`; // the kinds looked for, per user
 const LONGEST = 7 * 86400000;
@@ -29,9 +29,12 @@ const USUAL = ['person', 'car', 'truck', 'bus', 'bicycle']; // of the COCO kinds
 export const objectsWorker = () => new Worker('/js/objects-worker.js', { type: 'module' });
 
 let asking = null; // what the service says of Object Tools: asked once per sign-in
+const watchers = new Set(); // told when the settings page changed Object Tools
+export const onObjectTools = (fn) => { watchers.add(fn); };
 /** Reads `viewing/objecttools` again the next time: the settings page changed it. */
-export const forgetObjectTools = () => { asking = null; };
-function about(again = false) {
+export const forgetObjectTools = () => { asking = null; for (const fn of watchers) fn(); };
+/** What the service says of Object Tools: { on, etag, kind, size, kinds }. */
+export function objectTools(again = false) {
   if (again || !asking) {
     const mine = get('viewing/objecttools');
     asking = mine;
@@ -40,23 +43,52 @@ function about(again = false) {
   return asking;
 }
 
+/** The model as the worker is told of it, of an answer of `objectTools`. */
+export const modelWord = ({ etag, kind, size, kinds }) => ({ url: '/api/viewing/objecttools/model', etag, kind, size, kinds });
+
 const searches = new Set();
 onReset(() => { asking = null; for (const one of searches) one.reset(); });
 
 /** The name of a kind of a model with `count` kinds: the COCO list's where it has as many. */
-const kindName = (i, count) => {
+export const kindName = (i, count) => {
   const name = count === COCO.length ? COCO[i] : '';
   return name ? name[0].toUpperCase() + name.slice(1) : `Kind ${i + 1}`;
 };
 
-function chosenKinds(count) {
+export function chosenKinds(count) {
   let list = null;
   try { list = JSON.parse(kept(chosenKey(), 'null')); } catch { /* not ours */ }
   return new Set(Array.isArray(list) ? list.filter((i) => Number.isInteger(i) && i >= 0 && i < count) : [0]);
 }
+export const keepKinds = (wanted) => keep(chosenKey(), JSON.stringify([...wanted]));
+
+/** How sure the model has to be, in per cent: `changed(number)` while it is moved. */
+export function sureSlider(value, changed) {
+  const slider = h('ak-slider', { label: 'The model is at least this sure', min: '10', max: '95', step: '5', unit: '%', value: String(value) });
+  slider.addEventListener('input', (e) => changed(Number(e.target.value)));
+  return slider;
+}
+
+/**
+ * A card with a field of the kinds (`kinds()` answers it, or null) as a popup: Escape closes the open list alone. Answers
+ * how to close it.
+ */
+export function popWithKinds(el, anchor, kinds, { onClose, ...options }) {
+  // Added before the card's popup, whose own Escape would close the card with the list.
+  const escape = (e) => {
+    if (e.key !== 'Escape' || !kinds()?.open) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    kinds().shut(true);
+  };
+  const done = () => removeEventListener('keydown', escape, true);
+  addEventListener('keydown', escape, true);
+  const hide = openPopup(el, anchor, { ...options, onClose: () => { done(); onClose(); } });
+  return () => { done(); hide(); };
+}
 
 /** The field the kinds are chosen in: it looks as a select and opens the one picker. `wanted` (numbers) is changed in place. */
-function kindSelect(count, wanted, changed) {
+export function kindSelect(count, wanted, changed) {
   const all = Array.from({ length: count }, (_, i) => ({ id: String(i), name: kindName(i, count) }));
   const usual = count === COCO.length ? USUAL.map((name) => all[COCO.indexOf(name)]) : [];
   const rest = all.filter((k) => !usual.includes(k));
@@ -128,6 +160,79 @@ function roughly(seconds) {
 /** The time within `from` to `to` that a list of spans covers. */
 const within = (spans, from, to) => spans.reduce((sum, [a, z]) => sum + Math.max(0, Math.min(to, z) - Math.max(from, a)), 0);
 
+/** The whole picture of a cell within its box (or `within`), or null while there is none; the digital zoom is in the canvas's own rectangle. */
+export function pictureIn(c, within = c?.box) {
+  const live = c?.box.querySelector(':scope > .live');
+  const canvas = live?.querySelector(':scope > .live-pic');
+  if (!canvas || live.dataset.shows !== 'pic' || !canvas.width || !canvas.height) return null;
+  const r = canvas.getBoundingClientRect();
+  const b = within.getBoundingClientRect();
+  const k = Math.min(r.width / canvas.width, r.height / canvas.height);
+  const [w, ht] = client.fit === 'fill' ? [r.width, r.height] : [canvas.width * k, canvas.height * k];
+  if (!w || !ht) return null;
+  return { x: r.left - b.left + (r.width - w) / 2, y: r.top - b.top + (r.height - ht) / 2, w, h: ht };
+}
+
+/** The place of a pointer in cell `c` as fractions of its picture, with whether it is near a corner `q`; null without a picture. */
+export function placeIn(c, e) {
+  const p = pictureIn(c);
+  if (!p) return null;
+  const b = c.box.getBoundingClientRect();
+  const [x, y] = [e.clientX - b.left, e.clientY - b.top];
+  const one = (v) => Math.min(1, Math.max(0, v));
+  return { at: [one((x - p.x) / p.w), one((y - p.y) / p.h)], near: (q) => Math.hypot(p.x + q[0] * p.w - x, p.y + q[1] * p.h - y) <= CLOSE };
+}
+
+/**
+ * Corners put down on a picture, taken by the element `on` that lies over it: a press puts one down; a press on the first, Enter
+ * or the last one allowed finishes; Backspace takes one back; Escape cancels. `at(e, draft)` answers `placeIn`, `changed()` is
+ * called after a corner or the pointer moved, `done(draft, kept, ...more)` when it ended. `start({ least, most, … })` begins:
+ * the draft holds what it was given, with `points` and `cur`. `end(keep, ...more)` ends it from outside.
+ */
+export function pointDrawing(on, { at, changed, done }) {
+  let draft = null;
+  const end = (keepIt, ...more) => {
+    if (!draft) return;
+    const d = draft;
+    draft = null;
+    document.removeEventListener('keydown', key, true);
+    done(d, keepIt && d.points.length >= d.least, ...more);
+  };
+  // Before the keys of the page: Escape would leave the enlarged picture, Enter would do so too.
+  function key(e) {
+    if (!on.getClientRects().length) { end(false, false); return; } // out of sight
+    if (!['Escape', 'Enter', 'Backspace'].includes(e.key) || e.target.closest?.('input, textarea, dialog, [role="menu"]')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') end(false);
+    else if (e.key === 'Enter') { if (draft.points.length >= draft.least) end(true); } else { draft.points = draft.points.slice(0, -1); changed(); }
+  }
+  on.addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); // neither the cell nor its zoom has this press
+    if (!draft || e.button !== 0) return;
+    e.preventDefault();
+    on.focus();
+    const p = at(e, draft);
+    if (!p) return;
+    if (draft.points.length > 2 && p.near(draft.points[0])) { end(true); return; }
+    if (draft.points.length && p.near(draft.points[draft.points.length - 1])) return;
+    draft.points = [...draft.points, p.at];
+    if (draft.points.length >= draft.most) end(true); else changed();
+  });
+  on.addEventListener('pointermove', (e) => { if (!draft) return; draft.cur = at(e, draft)?.at || null; changed(); });
+  for (const kind of ['click', 'dblclick']) on.addEventListener(kind, (e) => { e.stopPropagation(); e.preventDefault(); });
+  return {
+    get draft() { return draft; },
+    start(what) {
+      draft = { least: 3, most: CORNERS, ...what, points: [], cur: null };
+      document.addEventListener('keydown', key, true);
+      changed();
+      on.focus();
+    },
+    end,
+  };
+}
+
 /**
  * `camera()` is the one camera the Archive shows ({id, name}) when the user may play it, else null; `cell(id)` the cell that shows
  * it; `rows()` the rows of the timeline; `goTo(ids, time)` as in Metadata search, `changed()` as there, `starting()` ends the
@@ -145,7 +250,6 @@ export function objectSearch({ camera, cell, rows, goTo, changed, starting }) {
   let step = 1; // 2: every other key frame is looked at
   const areas = new Map(); // camera → the corners drawn
   const every = new Map(); // camera → ms between its key frames, as a search found them
-  let draft = null; // the area being drawn: { camera, points, cur }
   let card = null; // the open card: { camera, follow, close }
   let broken = ''; // why the model could not be loaded, shown by the card instead of the form
   let hopped = null;
@@ -164,6 +268,16 @@ export function objectSearch({ camera, cell, rows, goTo, changed, starting }) {
   const progress = h('div', { class: 'os-run', hidden: true }, bar, said);
   const stop = h('button', { class: 'pill icon', type: 'button', hidden: true, onclick: () => (run?.running ? ask() : end()), prop: { innerHTML: ic('close') } });
   const drawing = sv('svg', { class: 'os-draw', tabindex: '-1', role: 'application', 'aria-label': 'Draw an area: click its corners; Enter finishes, Backspace takes a corner back, Escape cancels' });
+  // The area being drawn is its draft: { camera, points, cur }. When it ends the card comes back, unless the camera is gone.
+  const draw = pointDrawing(drawing, {
+    at: (e, d) => placeIn(cell(d.camera), e),
+    changed: () => lay(),
+    done: (d, kept, again = true) => {
+      if (kept) areas.set(low(d.camera), d.points);
+      lay();
+      if (again && low(camera()?.id || '') === low(d.camera)) open();
+    },
+  });
 
   // ---------- the button, the progress, the timeline
 
@@ -296,7 +410,7 @@ export function objectSearch({ camera, cell, rows, goTo, changed, starting }) {
     run = mine;
     paint();
     let now;
-    try { now = await about(true); } catch (e) {
+    try { now = await objectTools(true); } catch (e) {
       if (run === mine) { toast(e.message, { kind: 'bad' }); end(); }
       return;
     }
@@ -319,7 +433,7 @@ export function objectSearch({ camera, cell, rows, goTo, changed, starting }) {
     mine.worker.postMessage({
       type: 'start', camera: cam.id, from, to, recorded: mine.recorded, step: mine.step,
       reason: heldReason(),
-      model: { url: '/api/viewing/objecttools/model', etag: now.etag, kind: now.kind, size: now.size, kinds: now.kinds },
+      model: modelWord(now),
       wanted: mine.wanted, sure: sure / 100, area: mine.area,
     });
   }
@@ -425,19 +539,6 @@ export function objectSearch({ camera, cell, rows, goTo, changed, starting }) {
 
   // ---------- the area, over the picture
 
-  /** The whole picture within its cell (or `within`), or null while there is none; the digital zoom is in the canvas's own rectangle. */
-  function pictureIn(c, within = c?.box) {
-    const live = c?.box.querySelector(':scope > .live');
-    const canvas = live?.querySelector(':scope > .live-pic');
-    if (!canvas || live.dataset.shows !== 'pic' || !canvas.width || !canvas.height) return null;
-    const r = canvas.getBoundingClientRect();
-    const b = within.getBoundingClientRect();
-    const k = Math.min(r.width / canvas.width, r.height / canvas.height);
-    const [w, ht] = client.fit === 'fill' ? [r.width, r.height] : [canvas.width * k, canvas.height * k];
-    if (!w || !ht) return null;
-    return { x: r.left - b.left + (r.width - w) / 2, y: r.top - b.top + (r.height - ht) / 2, w, h: ht };
-  }
-
   /**
    * Over the playing picture of the searched camera: what was seen in the looked-at picture nearest to the time shown, when
    * that is within half a key-frame interval.
@@ -463,6 +564,7 @@ export function objectSearch({ camera, cell, rows, goTo, changed, starting }) {
   /** Draws the area being drawn, that of the search shown, or that of the open card; and the boxes of what was seen. */
   function lay() {
     laySeen();
+    const { draft } = draw;
     const of = draft?.camera ?? run?.camera ?? card?.camera;
     const points = draft ? draft.points : run ? run.area : card ? areas.get(low(card.camera)) : null;
     const c = of && (draft || points) ? cell(of) : null;
@@ -477,63 +579,13 @@ export function objectSearch({ camera, cell, rows, goTo, changed, starting }) {
     fill(drawing, draft ? draftNode({ shape: 'polygon', points: draft.points, cur: draft.cur }, ctx) : areaNode({ id: 'objects', shape: 'polygon', points, name: '', colour: AREA_COLOURS[0] }, ctx));
   }
 
-  /** The place of a pointer as fractions of the picture, or null. */
-  function placeOf(e) {
-    const c = cell(draft.camera);
-    const p = pictureIn(c);
-    if (!p) return null;
-    const b = c.box.getBoundingClientRect();
-    const [x, y] = [e.clientX - b.left, e.clientY - b.top];
-    const one = (v) => Math.min(1, Math.max(0, v));
-    return { at: [one((x - p.x) / p.w), one((y - p.y) / p.h)], near: (q) => Math.hypot(p.x + q[0] * p.w - x, p.y + q[1] * p.h - y) <= CLOSE };
-  }
-
   function drawStart(cam) {
     const c = cell(cam.id);
     if (!pictureIn(c)) { toast('There is no picture of this camera to draw on right now.', { kind: 'warn' }); return; }
     card?.close();
     c.zoom?.reset();
-    draft = { camera: cam.id, points: [], cur: null };
-    document.addEventListener('keydown', drawKey, true);
-    lay();
-    drawing.focus();
+    draw.start({ camera: cam.id });
   }
-
-  /** Ends the drawing; `keepIt`: the corners put down are the area. The card comes back unless the camera is gone. */
-  function drawEnd(keepIt, again = true) {
-    if (!draft) return;
-    const d = draft;
-    draft = null;
-    document.removeEventListener('keydown', drawKey, true);
-    if (keepIt && d.points.length > 2) areas.set(low(d.camera), d.points);
-    lay();
-    if (again && low(camera()?.id || '') === low(d.camera)) open();
-  }
-
-  // Before the keys of the page: Escape would leave the enlarged picture, Enter would do so too.
-  function drawKey(e) {
-    if (!drawing.getClientRects().length) { drawEnd(false, false); return; } // the Viewing mode is out of sight
-    if (!['Escape', 'Enter', 'Backspace'].includes(e.key) || e.target.closest?.('input, textarea, dialog, [role="menu"]')) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.key === 'Escape') drawEnd(false);
-    else if (e.key === 'Enter') { if (draft.points.length > 2) drawEnd(true); } else { draft.points = draft.points.slice(0, -1); lay(); }
-  }
-
-  drawing.addEventListener('pointerdown', (e) => {
-    e.stopPropagation(); // neither the cell nor its zoom has this press
-    if (!draft || e.button !== 0) return;
-    e.preventDefault();
-    drawing.focus();
-    const p = placeOf(e);
-    if (!p) return;
-    if (draft.points.length > 2 && p.near(draft.points[0])) { drawEnd(true); return; }
-    if (draft.points.length && p.near(draft.points[draft.points.length - 1])) return;
-    draft.points = [...draft.points, p.at];
-    if (draft.points.length >= CORNERS) drawEnd(true); else lay();
-  });
-  drawing.addEventListener('pointermove', (e) => { if (!draft) return; draft.cur = placeOf(e)?.at || null; lay(); });
-  for (const kind of ['click', 'dblclick']) drawing.addEventListener(kind, (e) => { e.stopPropagation(); e.preventDefault(); });
 
   // ---------- the card
 
@@ -544,9 +596,8 @@ export function objectSearch({ camera, cell, rows, goTo, changed, starting }) {
     const wanted = chosenKinds(info.kinds);
     const id = low(cam.id);
     const start = h('button', { class: 'pill primary', type: 'button', onclick: () => { card.close(); search(cam, [...wanted].sort((a, b) => a - b)); } });
-    const kinds = kindSelect(info.kinds, wanted, () => { keep(chosenKey(), JSON.stringify([...wanted])); draw(); });
-    const slider = h('ak-slider', { label: 'The model is at least this sure', min: '10', max: '95', step: '5', unit: '%', value: String(sure) });
-    slider.addEventListener('input', (e) => { sure = Number(e.target.value); });
+    const kinds = kindSelect(info.kinds, wanted, () => { keepKinds(wanted); draw(); });
+    const slider = sureSlider(sure, (v) => { sure = v; });
     const areaBtn = h('button', { class: 'pill', type: 'button', onclick: () => {
       if (!areas.has(id)) { drawStart(cam); return; }
       areas.delete(id);
@@ -595,7 +646,6 @@ export function objectSearch({ camera, cell, rows, goTo, changed, starting }) {
     const gone = () => {
       if (!card) return;
       card = null;
-      removeEventListener('keydown', escape, true);
       broken = ''; // the next opening may try again
       button.setAttribute('aria-expanded', 'false');
       const back = el.contains(document.activeElement) || document.activeElement === document.body;
@@ -606,15 +656,7 @@ export function objectSearch({ camera, cell, rows, goTo, changed, starting }) {
     };
     document.body.append(el);
     if (!broken) draw();
-    // Escape closes the open list alone. Added before the card's popup, whose own Escape would close the card with it.
-    const escape = (e) => {
-      if (e.key !== 'Escape' || !kinds.open) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      kinds.shut(true);
-    };
-    addEventListener('keydown', escape, true);
-    const hide = openPopup(el, button, { side: 'top', align: 'center', gap: 10, onClose: gone });
+    const hide = popWithKinds(el, button, () => kinds, { side: 'top', align: 'center', gap: 10, onClose: gone });
     // So does its button, when its words or the others of the row change.
     let stood = '';
     const follow = () => {
@@ -634,7 +676,7 @@ export function objectSearch({ camera, cell, rows, goTo, changed, starting }) {
   // ---------- with the Archive
 
   function reset() {
-    drawEnd(false, false);
+    draw.end(false, false);
     card?.close();
     end();
     cancelAnimationFrame(frame);
@@ -653,7 +695,7 @@ export function objectSearch({ camera, cell, rows, goTo, changed, starting }) {
     get on() { return !!run; },
     get any() { return seen.length > 0; },
     /** An area is being drawn: the wheel and the pointer are not the zoom's. */
-    get drawing() { return !!draft; },
+    get drawing() { return !!draw.draft; },
     paint: show,
     reset,
     end,
@@ -667,14 +709,14 @@ export function objectSearch({ camera, cell, rows, goTo, changed, starting }) {
     follow() {
       if (!line) return;
       const now = low(camera()?.id || '');
-      if (draft && now !== low(draft.camera)) drawEnd(false, false);
+      if (draw.draft && now !== low(draw.draft.camera)) draw.end(false, false);
       if (card && now !== low(card.camera)) card.close();
       card?.follow();
       lay();
     },
     /** The timeline of an Archive that opened, or null when it is left: what was searched is gone with it. */
     of(next) {
-      drawEnd(false, false);
+      draw.end(false, false);
       card?.close();
       end();
       cancelAnimationFrame(frame);
@@ -682,7 +724,7 @@ export function objectSearch({ camera, cell, rows, goTo, changed, starting }) {
       line = next;
       drew = false;
       show();
-      if (next) about().then((now) => { if (line !== next) return; info = now; show(); }, () => {});
+      if (next) objectTools().then((now) => { if (line !== next) return; info = now; show(); }, () => {});
     },
     destroy() {
       api.of(null);

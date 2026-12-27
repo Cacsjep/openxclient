@@ -2,6 +2,8 @@
 // the reading of what changed every 5 s (for the strip at the foot of the side and the toast of a new
 // alarm), the dialog of one alarm, and what is done to one or several of them. What a user sees
 // and may change is Milestone's decision: the service asks with the user's own login.
+// The alerts of Object watch (objectalerts.js) are listed, counted and opened among them; they are this browser's own, so
+// nothing of them goes to the service, to `watch` or to the statistics.
 //
 //   alarmCenter({ cameras, onCount, onPanel, onStats, onGiven, onChanged, onArchive })
 //     .el            the panel (search, state filter, list)
@@ -29,6 +31,7 @@ import { client, onClient } from './client.js';
 import { chimeFor } from './chime.js';
 import { pickDialog } from './picker.js';
 import { confirmDialog, formDialog, menuAt, isMenuKey, keepFocus, working } from './ui.js';
+import { EYE, isAlertId, objectAlerts, onObjectAlerts, closeAlerts } from './objectalerts.js';
 
 // Milestone writes a person as "name ([basic]\\name)" or "name (DOMAIN\\name)"; the name alone is enough.
 export const person = (v) => (v || '').replace(/ \((\[[^\]]*\]|[^\\()]+)\\[^()]*\)$/, '');
@@ -51,8 +54,17 @@ function personItem(who) {
   const basic = /^\[basic\]/i.test(account);
   return { id: who, name: person(who), sub: basic ? 'Basic user' : account, icon: basic ? 'user' : 'windows' };
 }
-/** What an action may be done to: not to what it would leave as it is. */
-const fits = (act, a) => (act === 'acknowledge' ? ![4, 11].includes(a.state.level) : act === 'hold' ? ![9, 11].includes(a.state.level) : act === 'close' ? a.state.level !== 11 : true);
+/** An alert of Object watch as a line of the panel: what an alarm has, and `alert` with what it says of itself. */
+function alertRow(x) {
+  const name = x.use === 'count' ? `${x.count} in ${x.name || 'the area'}` : `${x.kindName} in ${x.name || 'the area'}`;
+  const state = x.state === 'new' ? { level: 1, name: 'New' } : { level: 11, name: 'Closed' };
+  return { id: x.id, alert: x, name, message: '', source: x.cameraName, localId: '', time: new Date(x.time).toISOString(), state, priority: null, assignedTo: '', cameras: [x.camera] };
+}
+const alertRows = () => objectAlerts().map(alertRow);
+const newer = (a, b) => (Date.parse(a.time) || 0) - (Date.parse(b.time) || 0);
+/** What an action may be done to: not to what it would leave as it is. An alert is only closed, which Acknowledge does too. */
+const fits = (act, a) => (a.alert ? (act === 'acknowledge' || act === 'close') && a.state.level === 1
+  : act === 'acknowledge' ? ![4, 11].includes(a.state.level) : act === 'hold' ? ![9, 11].includes(a.state.level) : act === 'close' ? a.state.level !== 11 : true);
 
 export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onPanel = () => {}, onStats = () => {}, onGiven = () => {}, onChanged = () => {}, onArchive = () => {}, quiet = () => false } = {}) {
   let dead = false;
@@ -94,18 +106,20 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   const list = h('div', { class: 'tree al-list', role: 'listbox', 'aria-label': 'Alarms', 'aria-multiselectable': 'true', tabindex: '-1' });
   const el = h('div', { class: 'al-panel' }, h('div', { class: 'al-head' }, search, state, stats), chip, allBar, list);
 
-  const all = () => (given ? given.alarms : filter === 'closed' ? closed || [] : [...open.values()].filter((a) => filter === 'open' || a.state.level === LEVEL[filter]));
+  // What a bar of the statistics gives is Milestone's alone; the other lists have the alerts of their state.
+  const all = () => (given ? given.alarms : filter === 'closed' ? [...(closed || []), ...alertRows().filter((a) => a.state.level === 11)]
+    : [...open.values(), ...alertRows().filter((a) => a.state.level === 1)].filter((a) => filter === 'open' || a.state.level === LEVEL[filter]));
   const cut = () => !given && (filter === 'closed' ? cutClosed : cutOpen);
   const hit = (a) => !term || matches(`${a.name} ${a.message} ${a.source} ${a.localId}`, term);
-  const rows = () => all().filter(hit).sort((x, y) => String(y.time).localeCompare(String(x.time)));
-  const byId = (id) => open.get(id) || closed?.find((a) => a.id === id) || given?.alarms.find((a) => a.id === id) || null;
+  const rows = () => all().filter(hit).sort((x, y) => newer(y, x));
+  const byId = (id) => (isAlertId(id) ? alertRows().find((a) => a.id === id) : open.get(id) || closed?.find((a) => a.id === id) || given?.alarms.find((a) => a.id === id)) || null;
 
   function row(a) {
     const level = PRIORITY[a.priority?.level] || 'low';
     // One line: the icon says the state in the colour of the priority; the words are in the tip and for a screen reader.
-    const words = [a.priority?.name ? `${a.priority.name} priority` : '', a.state?.name, a.source].filter(Boolean).join(' · ');
-    const r = h('div', { class: `tn al-row${picked.has(a.id) ? ' sel' : ''}${a.state?.level === 1 ? ' fresh' : ''}`, role: 'option', tabindex: '-1', 'aria-selected': String(picked.has(a.id)), 'aria-label': `${a.name || ''}, ${words}`, 'data-tip': words, dataset: { id: a.id } },
-      icon(STATE_ICON[a.state?.level] || 'bell', `al-i ${level}`), h('span', { class: 'al-name' }, a.name || ''), h('span', { class: 'al-time' }, rowTime(a.time)));
+    const words = a.alert ? ['Object watch', a.source, a.alert.name].filter(Boolean).join(' · ') : [a.priority?.name ? `${a.priority.name} priority` : '', a.state?.name, a.source].filter(Boolean).join(' · ');
+    const r = h('div', { class: `tn al-row${picked.has(a.id) ? ' sel' : ''}${a.state?.level === 1 ? ' fresh' : ''}`, role: 'option', tabindex: '-1', 'aria-selected': String(picked.has(a.id)), 'aria-label': `${a.name || ''}, ${words}${a.alert ? ` · ${a.state.name}` : ''}`, 'data-tip': words, dataset: { id: a.id } },
+      a.alert ? h('span', { class: 'al-i low', prop: { innerHTML: EYE } }) : icon(STATE_ICON[a.state?.level] || 'bell', `al-i ${level}`), h('span', { class: 'al-name' }, a.name || ''), h('span', { class: 'al-time' }, rowTime(a.time)));
     r.style.setProperty('--d', 0);
     return r;
   }
@@ -129,9 +143,10 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     const had = list.contains(document.activeElement) ? document.activeElement.dataset?.id : null;
     const top = list.scrollTop;
     if (given) fill(list, ...(shown.length ? shown.slice(0, ROWS).map(row) : [h('ak-empty', { heading: 'No alarm matches the search' })]), moreLine(shown.length - ROWS));
-    else if (error) fill(list, h('ak-empty', { kind: 'error', heading: error }));
-    else if (filter === 'closed' && closed === null) fill(list, h('ak-empty', { kind: 'loading', heading: 'Reading the closed alarms' }));
-    else if (first && !cursor) fill(list, h('ak-empty', { kind: 'loading', heading: 'Reading the alarms' }));
+    // The alerts are listed also while Milestone's alarms are not there.
+    else if (error) fill(list, h('ak-empty', { kind: 'error', heading: error }), ...shown.filter((a) => a.alert).map(row));
+    else if (filter === 'closed' && closed === null) fill(list, h('ak-empty', { kind: 'loading', heading: 'Reading the closed alarms' }), ...shown.map(row));
+    else if (first && !cursor) fill(list, h('ak-empty', { kind: 'loading', heading: 'Reading the alarms' }), ...shown.map(row));
     else if (!shown.length) fill(list, h('ak-empty', { heading: term ? 'No alarm matches the search' : filter === 'open' ? 'No open alarms' : `No alarms ${FILTERS.find(([v]) => v === filter)[1].toLowerCase()}` }), rest);
     else fill(list, ...shown.map(row), rest);
     list.scrollTop = top;
@@ -216,10 +231,13 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     const chosen = pickedList();
     if (!chosen.length) return;
     const one = chosen.length === 1 ? chosen[0] : null;
-    const item = (act) => (chosen.some((a) => fits(act, a)) ? { label: ACTS[act], run: () => (act === 'close' ? closeAsk(chosen) : act_(chosen, act)) } : null);
+    const theirs = chosen.filter((a) => !a.alert); // Milestone's: only they are assigned and have a priority
+    const item = (act) => (!chosen.some((a) => fits(act, a)) ? null
+      : act === 'close' && !theirs.length ? { label: 'Close', run: () => closeAlerts(chosen.map((a) => a.id)) } // no reason, no comment: nothing to ask
+        : { label: ACTS[act], run: () => (act === 'close' ? closeAsk(chosen) : act_(chosen, act)) });
     menuAt(x, y, [one ? { label: 'Open', key: 'Enter', run: () => openAlarm(one.id) } : null, { sep: true }, item('acknowledge'), item('hold'), item('close'), item('assign'),
-      { label: 'Assign to…', run: () => assignAsk(chosen).catch((e) => toast(e.message, { kind: 'bad' })) },
-      priorities.length ? { label: 'Priority', items: priorityItems(chosen, (p) => act_(chosen, 'priority', { priority: p.id })) } : null], one ? one.name : plural(chosen.length, 'alarm'));
+      theirs.length ? { label: 'Assign to…', run: () => assignAsk(theirs).catch((e) => toast(e.message, { kind: 'bad' })) } : null,
+      priorities.length && theirs.length ? { label: 'Priority', items: priorityItems(theirs, (p) => act_(theirs, 'priority', { priority: p.id })) } : null], one ? one.name : plural(chosen.length, 'alarm'));
   }
 
   /** The priorities as entries of a menu; what all of the alarms have already cannot be chosen. */
@@ -229,6 +247,9 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
 
   /** Sends one action for some alarms, and reads what changed before it is over. Throws the sentence of a failure. */
   async function send(alarms, action, extra = {}) {
+    // An alert is closed here and never named to the service.
+    if (action === 'acknowledge' || action === 'close') closeAlerts(alarms.filter((a) => a.alert).map((a) => a.id));
+    alarms = alarms.filter((a) => !a.alert);
     const ids = alarms.filter((a) => (action === 'priority' ? a.priority?.id !== extra.priority : action === 'comment' || fits(action, a))).map((a) => a.id);
     if (!ids.length) return;
     const r = { done: 0, errors: [] };
@@ -254,7 +275,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   }
   /** From the menu: nothing else is started while it runs, a small dialog says what is being done, and what went wrong is said. */
   const DOING = { acknowledge: 'Acknowledging', hold: 'Putting on hold', assign: 'Assigning', priority: 'Changing the priority of' };
-  const act_ = (alarms, action, extra = {}) => working(`${DOING[action]} ${alarms.length === 1 ? `“${alarms[0].name}”` : plural(alarms.length, 'alarm')}…`, () => send(alarms, action, extra), '', 'alarms');
+  const act_ = (alarms, action, extra = {}) => alarms.every((a) => a.alert) ? send(alarms, action, extra) : working(`${DOING[action]} ${alarms.length === 1 ? `“${alarms[0].name}”` : plural(alarms.length, 'alarm')}…`, () => send(alarms, action, extra), '', 'alarms');
 
   /** Whom the alarms are assigned to: somebody who may see all of them, or nobody. True once it is done. */
   async function assignAsk(alarms, comment = null) {
@@ -271,13 +292,22 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   }
 
   /** `listed`: the list is cut, so these are the alarms listed here, not all there are. */
-  const ackAsk = (alarms, listed = false) => confirmDialog(`${alarms.length === 1 ? `“${alarms[0].name}” is` : `${listed ? 'The ' : ''}${plural(alarms.length, 'alarm')}${listed ? ' listed here' : ''} are`} set to In progress.${listed ? ' There are further ones.' : ''}`, { title: listed ? 'Acknowledge the alarms listed' : 'Acknowledge all', ok: 'Acknowledge', run: () => send(alarms, 'acknowledge') });
+  function ackSays(alarms, listed) {
+    const own = alarms.filter((a) => a.alert).length;
+    const what = alarms.length === 1 ? `“${alarms[0].name}” is` : `${listed ? 'The ' : ''}${plural(alarms.length, own === alarms.length ? 'alert' : 'alarm')}${listed ? ' listed here' : ''} are`;
+    const done = own === alarms.length ? 'closed.' : own ? 'set to In progress. The alerts of Object watch among them are closed.' : 'set to In progress.';
+    return `${what} ${done}${listed ? ' There are further ones.' : ''}`;
+  }
+  const ackAsk = (alarms, listed = false) => confirmDialog(ackSays(alarms, listed), { title: listed ? 'Acknowledge the alarms listed' : 'Acknowledge all', ok: 'Acknowledge', run: () => send(alarms, 'acknowledge') });
 
   /** The question before alarms are closed: a reason (when Milestone has reasons for closing) and a comment. */
   async function closeAsk(alarms, { comment = '', after = null, listed = false } = {}) {
     const one = alarms.length === 1 ? alarms[0] : null;
+    const theirs = alarms.filter((a) => !a.alert);
+    // Alerts alone: Milestone has no reason and no comment for them.
+    if (!theirs.length) return confirmDialog(one ? `“${one.name}” is closed.` : `${listed ? 'The ' : ''}${plural(alarms.length, 'alert')}${listed ? ' listed here' : ''} are closed.`, { title: one ? 'Close the alert' : 'Close all', ok: 'Close', run: () => send(alarms, 'close') });
     let about = null;
-    try { about = await get(`alarms/${alarms[0].id}`); } catch { /* asked for by Milestone, if at all, when it is sent */ }
+    try { about = await get(`alarms/${theirs[0].id}`); } catch { /* asked for by Milestone, if at all, when it is sent */ }
     const reasons = about?.reasons || [];
     const reason = reasons.length ? h('ak-select', { label: 'Reason for closing', value: '' }, h('option', { value: '' }, about.reasonRequired ? 'Choose a reason…' : 'No reason'), reasons.map((r) => h('option', { value: r }, r))) : null;
     const note = h('ak-field', { label: 'Comment', rows: '3', maxlength: '1000', value: comment });
@@ -286,7 +316,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       body: [reason, note],
       primary: { label: one ? 'Close alarm' : 'Close alarms', run: async () => {
         if (reason && about.reasonRequired && !reason.value) throw new Error('Choose the reason for closing first.');
-        if (one && about?.commentRequired && !note.value.trim()) throw new Error('Write a comment first: Milestone asks for one when this alarm is closed.');
+        if (theirs.length === 1 && about?.commentRequired && !note.value.trim()) throw new Error('Write a comment first: Milestone asks for one when this alarm is closed.');
         await send(alarms, 'close', { comment: note.value.trim() || null, reason: reason?.value || null });
         await after?.();
       } },
@@ -309,9 +339,78 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     dialog.close();
     end?.(); // also when no close event comes (closed already, or taken out of the page)
   }
+  /** Puts a dialog up with its pictures. While `busy` it stays, unless it is taken down. */
+  function standDialog(d, pics, busy = () => false) {
+    // While an action is on its way the dialog stays, unless it is taken down (another alarm, closeDialogs, the end of the mode): then its pictures end with it.
+    const gone = () => { pics?.destroy(); if (dialog === d) { dialog = null; picsOf = null; } setTimeout(() => d.remove(), 400); };
+    d.addEventListener('close', (e) => { if (e.target !== d) return; if (busy() && !dead && !d.dataset.gone) { d.open(); return; } gone(); });
+    d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && busy()) e.preventDefault(); });
+    dialog = d;
+    picsOf = gone;
+    document.body.append(d);
+    d.open();
+  }
+  function archiveButton(a, busy = () => false) {
+    const b = h('button', { class: 'pill al-go', type: 'button' }, 'Open in the Archive');
+    b.addEventListener('click', () => {
+      const ids = playable(a);
+      if (busy() || !ids.length) return;
+      shutDialog(); // its players stop before those of the Archive start
+      onArchive(ids, Date.parse(a.time)); // where "At the alarm" begins
+    });
+    return b;
+  }
+  const factOf = (label, value, cls = '', tool = null) => [h('dt', {}, label), h('dd', { class: cls }, value || '–', tool)];
+  /** The next New line below `a` in the list as it is filtered and searched now. */
+  const nextNew = (a) => rows().find((x) => x.id !== a.id && x.state.level === 1 && newer(x, a) <= 0);
+  function noFurther() {
+    shutDialog();
+    toast('There is no further new alarm.');
+  }
+
+  /** The dialog of an alert of Object watch: the camera as an alarm's dialog has it, the picture of the hit, Close. */
+  function openAlert(id) {
+    let a = byId(id);
+    if (!a) { toast('This alert is gone.', { kind: 'warn' }); return false; }
+    shutDialog();
+    const x = a.alert;
+    const facts = h('dl', { class: 'al-facts' });
+    let hitPic = h('p', { class: 'sec' }, x.read ? 'The picture of the hit is gone since the page was loaded again.' : 'There is no picture of this hit.');
+    if (x.picture) {
+      const box = x.box ? h('span', { class: 'al-box' }) : null;
+      if (box) Object.assign(box.style, { left: `${(x.box[0] / x.w) * 100}%`, top: `${(x.box[1] / x.h) * 100}%`, width: `${((x.box[2] - x.box[0]) / x.w) * 100}%`, height: `${((x.box[3] - x.box[1]) / x.h) * 100}%` });
+      hitPic = h('div', { class: 'al-hit' }, h('img', { src: x.picture, alt: 'The picture of the hit' }), box);
+    }
+    const close = h('button', { slot: 'foot', class: 'pill', type: 'button', onclick: () => { closeAlerts([id]); paintOne(); } }, 'Close');
+    const onward = h('button', { slot: 'foot', class: 'pill', type: 'button', onclick: async () => {
+      closeAlerts([id]);
+      paintOne();
+      const next = nextNew(a);
+      if (next) await openAlarm(next.id, d); else noFurther();
+    } }, 'Close and next');
+    const pics = alarmPictures(a, playable(a).length ? archiveButton(a) : null);
+    const d = h('ak-dialog', { label: a.name, class: `wide al-dialog${pics ? ' with-cams' : ''}` }, pics?.el, hitPic, facts, close, onward);
+    function paintOne() {
+      a = byId(id) || a;
+      fill(facts, ...[
+        factOf('Camera', a.source),
+        factOf('Watch', x.name || 'An area'),
+        factOf('Seen', x.use === 'count' ? `${x.count} in the area` : x.kindName),
+        factOf('Time', when(a.time)),
+        x.use === 'count' ? [] : factOf('How sure', `${Math.round(x.sure * 100)} %`),
+        factOf('State', a.state.name),
+      ].flat());
+      close.disabled = onward.disabled = a.state.level !== 1;
+    }
+    paintOne();
+    standDialog(d, pics);
+    return true;
+  }
+
   /** `from`: the dialog that moves on to this alarm; taken down meanwhile, nothing is opened. Answers true once it is shown. */
   async function openAlarm(id, from = null) {
     const turnOf = ++asked;
+    if (isAlertId(id)) return (!from || dialog === from) && openAlert(id); // ours: the service is not asked
     let a;
     try { a = await get(`alarms/${encodeURIComponent(id)}`); } catch (e) { if (!dead) toast(e.message, { kind: 'bad' }); return; }
     if (dead || turnOf !== asked || (from && dialog !== from)) return;
@@ -330,10 +429,9 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     const onward = button('Close and next…', async () => {
       const turnOf = asked;
       if (!await closeHere() || dead || dialog !== d || turnOf !== asked) return;
-      const next = rows().find((x) => x.id !== a.id && x.state.level === 1 && String(x.time).localeCompare(String(a.time)) <= 0);
+      const next = nextNew(a);
       if (next) return await openAlarm(next.id, d) ? 'gone' : undefined; // not read: this one stays, as it is now
-      shutDialog();
-      toast('There is no further new alarm.');
+      noFurther();
       return 'gone';
     });
     const mine = button('Assign to me', () => send([a], 'assign', { comment: typed() }));
@@ -342,13 +440,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     const other = inline('Assign to…', (b) => doing(b, async () => { if (await assignAsk([a], typed())) note.value = ''; }));
     const level = inline('Change…', (b) => { const r = b.getBoundingClientRect(); menuAt(r.left, r.bottom, priorityItems([a], (p) => doing(b, () => send([a], 'priority', { priority: p.id, comment: typed() }))), 'Priority'); });
     const typed = () => note.value.trim() || null;
-    const toArchive = h('button', { class: 'pill al-go', type: 'button' }, 'Open in the Archive');
-    toArchive.addEventListener('click', () => {
-      const ids = playable(a);
-      if (working || !ids.length) return;
-      shutDialog(); // its players stop before those of the Archive start
-      onArchive(ids, Date.parse(a.time)); // where "At the alarm" begins
-    });
+    const toArchive = archiveButton(a, () => working);
     const pics = alarmPictures(a, Number.isFinite(Date.parse(a.time)) && playable(a).length ? toArchive : null);
     const d = h('ak-dialog', { label: a.name || 'Alarm', class: `wide al-dialog${pics ? ' with-cams' : ''}` }, pics?.el, facts, h('div', { class: 'cap' }, 'History'), history, note, far, error, ack, hold, end, onward, mine, say);
     let working = false;
@@ -377,7 +469,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       }
     }
     const cams = () => { const known = cameras(); return a.cameras.filter((c) => known.has(c)).map((c) => known.get(c).name); };
-    const fact = (label, value, cls = '', tool = null) => [h('dt', {}, label), h('dd', { class: cls }, value || '–', tool)];
+    const fact = factOf;
     function paintButtons() {
       ack.disabled = !fits('acknowledge', a);
       hold.disabled = !fits('hold', a);
@@ -404,15 +496,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       paintButtons();
     }
     note.addEventListener('input', () => { say.disabled = working || !note.value.trim(); });
-    // While an action is on its way the dialog stays, unless it is taken down (another alarm, closeDialogs, the end of the mode): then its pictures end with it.
-    const gone = () => { pics?.destroy(); if (dialog === d) { dialog = null; picsOf = null; } setTimeout(() => d.remove(), 400); };
-    d.addEventListener('close', (e) => { if (e.target !== d) return; if (working && !dead && !d.dataset.gone) { d.open(); return; } gone(); });
-    d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && working) e.preventDefault(); });
     paintOne();
-    dialog = d;
-    picsOf = gone;
-    document.body.append(d);
-    d.open();
+    standDialog(d, pics, () => working);
     return true;
   }
 
@@ -524,10 +609,10 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     let n = 0;
     let newest = null;
     let top = null;
-    for (const a of open.values()) {
+    for (const a of [...open.values(), ...alertRows()]) {
       if (a.state.level !== 1) continue;
       n++;
-      if (!newest || String(a.time).localeCompare(String(newest.time)) > 0) newest = a;
+      if (!newest || newer(a, newest) > 0) newest = a;
       const level = a.priority?.level;
       if (PRIORITY[level] && (!top || level < top.priority.level)) top = a;
     }
@@ -642,6 +727,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   }
   const onVisible = () => { if (!document.hidden) turn(); };
   document.addEventListener('visibilitychange', onVisible);
+  const unalert = onObjectAlerts(() => { count(); paint(); });
   turn();
 
   return {
@@ -661,6 +747,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     get inSight() { return inSight; },
     destroy() {
       dead = true;
+      unalert();
       watchers.clear();
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);

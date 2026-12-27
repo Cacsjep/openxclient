@@ -117,6 +117,10 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   **not** tried: a newer release on GitHub as it will be, as there is none yet.
 - First-start tour of five pages, once per installation (4.5).
 - UI consistency pass (2026-12): section headers, wording, sentence case.
+- Object Tools (`docs/plans/object-tools-plan.md`, `object-watch-plan.md`): a model an administrator uploads (YOLOX or
+  DETR, ONNX) runs in the browser. Object search in the Archive over the key frames of one camera (4.5.5); Object watch on
+  live cells (area alert, line counter, count in an area) with our own alerts in the alarm panel (4.5.5, 4.5.11). Seen in
+  the page. **Not** tried: a watch in a hidden or minimised tab, H.265 and 4K key frames, an integrated graphics chip.
 
 **Not exercised (built, but never run against a real system; for whoever looks into a report about one of them)**
 

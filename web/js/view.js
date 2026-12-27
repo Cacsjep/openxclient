@@ -13,6 +13,7 @@ import { bookmarkDialog, bookmarkList } from './bookmarks.js';
 import { lockDialog, lockView, firstSpan, lockList } from './locks.js';
 import { metadataSearch } from './metasearch.js';
 import { objectSearch } from './objectsearch.js';
+import { watchCell } from './objectwatch.js';
 import { metadataBoxes } from './metaboxes.js';
 import { mayRetrieve, retrieveDialog } from './retrieve.js';
 import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
@@ -1205,7 +1206,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     wallBoard = null;
     mapHost?.destroy();
     mapHost = null;
-    for (const c of cells) { clearTimeout(c.resize); c.dash?.destroy(); c.map?.destroy(); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
+    for (const c of cells) { clearTimeout(c.resize); c.dash?.destroy(); c.map?.destroy(); c.own?.destroy(); c.zoom?.destroy(); c.watch?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
     session?.close();
     shutPick?.();
     meta.of(null);
@@ -1618,13 +1619,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
     for (const v of spare.values()) v.live.destroy();
     for (const c of withCam) {
       // While the PTZ layer is open the wheel and the pointer are the camera's own.
-      c.zoom = zoomer(c.box, { picture: () => c.box.querySelector(':scope > .live > .live-pic'), fills: () => client.fit === 'fill', allowed: () => !c.ptz && !objects.drawing, onChange: () => sharpen(c) });
+      c.zoom = zoomer(c.box, { picture: () => c.box.querySelector(':scope > .live > .live-pic'), fills: () => client.fit === 'fill', allowed: () => !c.ptz && !objects.drawing && !c.watch?.drawing, onChange: () => sharpen(c) });
       const was = zoomed.find(([index, id]) => index === c.index && id === c.cam.id);
       if (was) c.zoom.set(was[2]);
       const tool = (icon, label, act, cls = '') => h('button', { class: `vw-tool${cls}`, type: 'button', 'aria-label': label, 'data-tip': label, prop: { innerHTML: icon }, onclick: (e) => { e.stopPropagation(); act(e.currentTarget); }, ondblclick: (e) => e.stopPropagation() });
       c.box.append(h('div', { class: 'vw-tools' },
         c.hot ? tool(I.out, 'Clear the hotspot', () => { shown.hot = {}; hotOf.delete(shown.key); render(); }) : null,
         tool(I.snapshot, 'Save this picture as a file', () => snapshot(c), ' shot'),
+        mode === 'live' && c.cam.live ? (c.watch = watchCell(c, tool)).button : null,
         tool(I.mute, 'Switch the sound on', () => { if (hear?.camera === c.cam.id) hearNo(); else hearCell(c); paintSound(); }, ' sound'),
         liftTool(c, tool),
         mode === 'live' && c.cam.playback ? tool(I.replay, 'Play the recordings of this camera', () => replay(c), ' replay') : null,

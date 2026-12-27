@@ -80,6 +80,7 @@ export default defineConfig({
 						{ label: 'Alarm views', slug: 'viewing/alarm-views' },
 						{ label: 'Dashboards', slug: 'viewing/dashboards' },
 						{ label: 'Maps', slug: 'viewing/maps' },
+						{ label: 'Object Tools', slug: 'viewing/object-tools' },
 					],
 				},
 				{

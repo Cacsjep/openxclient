@@ -97,7 +97,7 @@ export function objectToolsPage(main, { chrome }) {
     input.click();
   };
   const remove = async () => {
-    const done = await confirmDialog('The file is deleted from the computer of the service, and Object search is switched off.', { title: 'Remove the model?', ok: 'Remove', danger: true, run: () => del(`${ROUTE}/model`) });
+    const done = await confirmDialog('The file is deleted from the computer of the service, and Object search and Object watch are switched off.', { title: 'Remove the model?', ok: 'Remove', danger: true, run: () => del(`${ROUTE}/model`) });
     if (!done) return;
     toast('Model removed', { kind: 'ok' });
     await changed();
@@ -118,10 +118,10 @@ export function objectToolsPage(main, { chrome }) {
     ], { icon: 'image' });
   };
   const use = () => {
-    const sw = h('ak-switch', { checked: data.on || null, disabled: !data.on && !(data.file && data.kind), 'aria-label': 'Object search in the Archive' });
+    const sw = h('ak-switch', { checked: data.on || null, disabled: !data.on && !(data.file && data.kind), 'aria-label': 'Object search in the Archive and Object watch on live cameras' });
     // Read again either way: the switch stands as the service has it.
     sw.addEventListener('change', async () => { await run(() => put(ROUTE, { on: !!sw.checked })); await changed(); });
-    return card('Use', h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Object search in the Archive'), sw), { icon: 'tune' });
+    return card('Use', h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Object search in the Archive and Object watch on live cameras'), sw), { icon: 'tune' });
   };
 
   const paint = () => {

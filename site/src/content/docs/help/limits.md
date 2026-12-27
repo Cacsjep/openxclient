@@ -65,6 +65,24 @@ settings in the database of the service, and the defaults suit a system of a few
 | All exports together | 20 GB at first (can be set, 1 to 10000) |
 | Free space that must remain on the disk | 2 GB |
 
+## Object Tools
+
+| | |
+| --- | --- |
+| Model file | 128 MB |
+| Period of one Object search | 7 days, 4 hours of searching at most |
+| Object searches at once | 2 per person, 8 for everybody together |
+| Finds of one search | 5000, with small pictures for the newest 500; then the search stops and says so |
+| Corners of an area | 64 in a search, 16 in a watch |
+| Watches running at once, in one browser | 8 |
+| Drawn things kept, in one browser | 20 |
+| Looks of a watch | 1, 5 or 10 a second, as its **Speed** says (Low, Middle, High) |
+| Alert of an area again | After it was empty for 10 seconds |
+| Alerts kept, in one browser | 200 |
+
+A watch uses a live stream of its camera and counts among the streams and viewers [above](#video). What
+[Object watch](../../viewing/object-tools/#limits-of-object-watch) does not do is on its page.
+
 ## Recordings from the camera
 
 | | |

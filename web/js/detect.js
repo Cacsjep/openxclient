@@ -148,12 +148,127 @@ export function detrLabels(labels, boxes, scores, { fit, sure }) {
 /** Whether a box stands in the area: the middle of its lower edge, the feet of a person, is in it. No area takes all. */
 export const inside = (box, area) => !area || inPolygon((box[0] + box[2]) / 2, box[3], area);
 
+/** A watch alerts again only after its area was empty this long. */
+const EMPTY_AGAIN = 10_000;
+
+/**
+ * The alert of "object in an area". `found` are the detections of the chosen kinds in the area at a look, `time` the
+ * moment of the look in ms, `state` what the call before gave ({ row, alerted, empty }; nothing at the start). An alert
+ * when something is there in two looks in a row, then none until the area was empty for 10 seconds. { state, hit }:
+ * `hit` the surest detection of the second look, or null.
+ */
+export function areaAlert(state = { row: 0, alerted: false, empty: null }, found, time) {
+  const alerted = state.alerted && !(state.empty !== null && time - state.empty >= EMPTY_AGAIN);
+  if (!found.length) return { state: { row: 0, alerted, empty: state.empty ?? time }, hit: null };
+  const row = state.row + 1;
+  const hit = !alerted && row >= 2 ? found.reduce((best, one) => (one.sure > best.sure ? one : best)) : null;
+  return { state: { row, alerted: alerted || !!hit, empty: null }, hit };
+}
+
+/** What `areaAlert` is given by a watch that alerts from a number on: what was found, once that many are there. */
+export const enough = (found, atLeast) => (found.length >= atLeast ? found : []);
+
+/** A track that was not seen this long is over. */
+const TRACK_FOR = 1000;
+const TRACKS_AT_MOST = 100;
+/** From this overlap on, two boxes of successive looks are matched by it rather than by the distance of their feet. */
+const OVERLAP = 0.1;
+/** Where an object stands: the middle of the lower edge of its box, as `inside` takes it. */
+const foot = (box) => [(box[0] + box[2]) / 2, box[3]];
+
+/**
+ * Which object of this look is which of the looks before: of the same kind and near, the best match first. `found` are the
+ * detections of a look, `time` its moment in ms, `state` what the call before gave ({ next, list }; nothing at the start).
+ * A track is { id, kind, sure, box, foot, time }: `sure` the highest it had, `time` when it was last seen. An id is never
+ * given twice, so a caller that drops the list keeps `next`.
+ */
+export function track(state = { next: 1, list: [] }, found, time) {
+  const alive = state.list.filter((t) => time >= t.time && time - t.time <= TRACK_FOR);
+  const pairs = []; // [how good, track, detection]
+  alive.forEach((t, i) => found.forEach((d, j) => {
+    if (d.kind !== t.kind) return;
+    const over = iou(t.box, d.box);
+    if (over >= OVERLAP) { pairs.push([1 + over, i, j]); return; }
+    // Something small and quick leaves its own box between two looks: it may be as far away as the box is long.
+    const [x, y] = foot(d.box);
+    const far = Math.hypot(x - t.foot[0], y - t.foot[1]) / Math.max(t.box[2] - t.box[0], t.box[3] - t.box[1]);
+    if (far < 1) pairs.push([1 - far, i, j]);
+  }));
+  const before = new Map(); // detection → its track
+  const taken = new Set();
+  for (const [, i, j] of pairs.sort((a, b) => b[0] - a[0])) {
+    if (taken.has(i) || before.has(j)) continue;
+    before.set(j, alive[i]);
+    taken.add(i);
+  }
+  let next = state.next;
+  const seen = found.map((d, j) => {
+    const old = before.get(j);
+    return { id: old ? old.id : next++, kind: d.kind, sure: Math.max(d.sure, old?.sure ?? 0), box: d.box, foot: foot(d.box), time };
+  });
+  return { next, list: [...seen, ...alive.filter((t, i) => !taken.has(i))].slice(0, TRACKS_AT_MOST) };
+}
+
+/** A track counts again only once it was this far from the line, as a part of the height of its box. */
+const CLEAR = 0.15;
+/** On which side of the way from `p` to `q` the point `r` is, y running down: 1 right of it, -1 left of it, 0 on it. */
+const turn = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+/** How far `p` is from the piece between `a` and `b`. */
+function distance(p, a, b) {
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const k = clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy));
+  return Math.hypot(p[0] - a[0] - k * dx, p[1] - a[1] - k * dy);
+}
+
+/**
+ * Which tracks crossed the line [a, b] since the look before. The sign: seen from a towards b on the picture, an object
+ * whose foot goes from the LEFT of the line to its RIGHT counts as `in`, the other way as `out` (a at the bottom, b at the
+ * top: from the left half of the picture to the right half is in). Only the piece between a and b counts, and a track
+ * counts again only after it was clearly away from it. `memory` is what the call before gave for this line, `aspect` the
+ * picture's width over its height, so that distances are the same both ways. { memory, in, out, counted }: `counted` the
+ * ids of the tracks that crossed.
+ */
+export function crossing(memory = new Map(), tracks, line, aspect = 1) {
+  const wide = ([x, y]) => [x * aspect, y];
+  const [a, b] = line.map(wide);
+  const next = new Map(); // id → { at: the last foot that was not on the line, wait: counted and not away yet }
+  let into = 0;
+  let out = 0;
+  const counted = [];
+  for (const t of tracks) {
+    const old = memory.get(t.id);
+    const at = wide(t.foot);
+    const side = turn(a, b, at);
+    if (!side) { if (old) next.set(t.id, old); continue; }
+    let wait = old?.wait ?? false;
+    if (old && !wait && turn(a, b, old.at) !== side && turn(old.at, at, a) * turn(old.at, at, b) <= 0) {
+      if (side > 0) into += 1; else out += 1;
+      counted.push(t.id);
+      wait = true;
+    }
+    if (wait && distance(at, a, b) >= CLEAR * (t.box[3] - t.box[1])) wait = false;
+    next.set(t.id, { at, wait });
+  }
+  return { memory: next, in: into, out, counted };
+}
+
 /** The rectangle around an area, which is what the model is shown; the whole picture without one. */
 export function around(area) {
   if (!area || !area.length) return [0, 0, 1, 1];
   const xs = area.map((p) => p[0]);
   const ys = area.map((p) => p[1]);
   return [clamp(Math.min(...xs)), clamp(Math.min(...ys)), clamp(Math.max(...xs)), clamp(Math.max(...ys))];
+}
+
+/**
+ * The rectangle around an area with room for what stands in it: an object is in an area by its foot point, so the model
+ * must also see what is above the area (a person on a flat piece of floor) and a little beside and below it.
+ */
+export function roomAround(area) {
+  const [x1, y1, x2, y2] = around(area);
+  const w = x2 - x1;
+  const h = y2 - y1;
+  return [clamp(x1 - Math.max(0.25 * w, 0.05)), clamp(y1 - Math.max(1.5 * h, 0.3)), clamp(x2 + Math.max(0.25 * w, 0.05)), clamp(y2 + Math.max(0.1 * h, 0.03))];
 }
 
 /**
@@ -184,8 +299,38 @@ export function intoPicture(box, part) {
   return [part[0] + box[0] * w, part[1] + box[1] * h, part[0] + box[2] * w, part[1] + box[3] * h];
 }
 
-/** What the page draws of one picture: its surest `most` detections, each as [kind, sure, left, top, right, bottom]. */
-export const sightings = (found, most = 50) => [...found].sort((a, b) => b.sure - a.sure).slice(0, most).map((d) => [d.kind, d.sure, ...d.box]);
+/**
+ * What the page draws of one picture: its surest `most` detections, each as [kind, sure, left, top, right, bottom], and
+ * behind that, where it has either, the number of its track (`id`, else 0) and what a watch made of it (`mark`: 1 it is in
+ * an area, 2 a line has just counted it, else 0).
+ */
+export const sightings = (found, most = 50) => [...found].sort((a, b) => b.sure - a.sure).slice(0, most).map((d) => [d.kind, d.sure, ...d.box, ...(d.id || d.mark ? [d.id || 0, d.mark || 0] : [])]);
+
+/** How long the way of a followed object is kept, and how many of its points. */
+const PATH_FOR = 5000;
+const PATH_AT_MOST = 100;
+/**
+ * What is drawn of the followed objects after a look. `boxes` are its sightings with a number ([kind, sure, left, top,
+ * right, bottom, id], in parts of the picture), `time` its moment in ms, `memory` what the call before gave (nothing at the
+ * start): a Map id → { kind, sure, box, mark, path: [[time, x, y]], seen }. `path` is where the object stood (the middle of the
+ * lower edge of its box) in the last 5 seconds. An object the look does not have stays as it was for `hold` ms, so that
+ * one missed look does not make its box blink.
+ */
+export function trails(memory = new Map(), boxes, time, hold = 0) {
+  const next = new Map();
+  for (const [kind, sure, l, t, r, b, id, mark] of boxes) {
+    if (!id) continue;
+    const path = [...(memory.get(id)?.path ?? []), [time, (l + r) / 2, b]].filter(([at]) => at <= time && time - at <= PATH_FOR).slice(-PATH_AT_MOST);
+    next.set(id, { kind, sure, box: [l, t, r, b], mark, path, seen: time });
+  }
+  for (const [id, old] of memory) if (!next.has(id) && time >= old.seen && time - old.seen <= hold) next.set(id, old);
+  return next;
+}
+
+/** In how many ms a drawn box has gone about two thirds of the way to where the object is. */
+const GLIDE = 90;
+/** The box that is drawn `passed` ms later, on its way from `from` to `to`: only what is shown glides, never what is counted. */
+export const glide = (from, to, passed) => { const k = 1 - Math.exp(-Math.max(0, passed) / GLIDE); return from.map((v, i) => v + (to[i] - v) * k); };
 
 /** How many entries of a list of [time, …] ordered by time are before `time`. */
 function earlier(list, time) {

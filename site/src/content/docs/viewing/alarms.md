@@ -112,6 +112,11 @@ loading it.
 
 Alarms that were there when the page was opened are not announced.
 
+## Alerts of Object watch
+
+Lines with an eye instead of a bell are your own alerts of [Object watch](../object-tools/#object-watch). They are not
+Milestone alarms: only you see them, in this browser. They can be acknowledged and closed, not assigned or put on hold.
+
 ## What is written down
 
 Every change is an entry in Activity, also when Milestone refused it: "Alarm acknowledged", "Alarm put on hold",

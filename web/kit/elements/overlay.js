@@ -234,7 +234,11 @@ function watchTips() {
     target = el;
     tip.textContent = el.getAttribute('data-tip');
     el.setAttribute('aria-describedby', tip.id);
-    shut = openPopup(tip, el, { side: 'top', align: 'center', gap: 8, onClose: hide });
+    // `data-tip-side="right"` on the element or around it (a bar that stands upright): the tip stands beside it, not over its neighbour.
+    if (el.closest('[data-tip-side]')?.getAttribute('data-tip-side') === 'right') {
+      const beside = { getBoundingClientRect() { const r = el.getBoundingClientRect(); const top = r.top + (r.height - tip.offsetHeight) / 2; return { left: r.right + 8, right: r.right + 8, width: 0, top, bottom: top, height: 0 }; } };
+      shut = openPopup(tip, beside, { gap: 0, onClose: hide });
+    } else shut = openPopup(tip, el, { side: 'top', align: 'center', gap: 8, onClose: hide });
   };
   document.addEventListener('pointerover', (e) => {
     const el = e.target.closest?.('[data-tip]');

@@ -1,7 +1,7 @@
 // Self-check of what Object Tools reckons about a model's output (web\js\detect.js): node tools\objects-check.mjs
 // All numbers are invented: no model, no picture, no browser.
 import assert from 'node:assert/strict';
-import { COCO, iou, suppress, rows, ofBatch, yolox, cutOf, cutNumbers, KEPT, keptRows, yoloxKept, detrLogits, detrLabels, inside, around, intoPicture, sightings, keepSeen, nearest, joiner, parts, joinAt, pictureInput, probe } from '../web/js/detect.js';
+import { COCO, iou, suppress, rows, ofBatch, yolox, cutOf, cutNumbers, KEPT, keptRows, yoloxKept, detrLogits, detrLabels, inside, roomAround, areaAlert, enough, track, crossing, around, intoPicture, sightings, keepSeen, nearest, joiner, parts, joinAt, pictureInput, probe, trails, glide } from '../web/js/detect.js';
 
 const near = (got, want, what) => assert.ok(got.length === want.length && got.every((v, i) => Math.abs(v - want[i]) < 1e-5), `${what}: ${got} is not ${want}`);
 const one = (kind, sure, box) => ({ kind, sure, box });
@@ -147,6 +147,93 @@ assert.equal(joinAt(early, { ...late, kind: 2 }, 10_000, 2000), null);
 assert.equal(joinAt({ ...early, to: 7999 }, late, 10_000, 2000), null);
 assert.equal(joinAt(early, { ...late, from: 12_001 }, 10_000, 2000), null);
 assert.equal(joinAt(late, early, 10_000, 2000), null);
+
+// The alert of a watch: two looks in a row, then not again until the area was empty for 10 seconds.
+const there = [one(0, 0.6, box), one(0, 0.9, box)];
+const alerts = (looks) => {
+  let state;
+  return looks.map(([time, found]) => {
+    const got = areaAlert(state, found, time);
+    state = got.state;
+    return got.hit?.sure ?? 0;
+  });
+};
+assert.deepEqual(alerts([[0, there], [500, []]]), [0, 0], 'one look alone');
+assert.deepEqual(alerts([[0, [one(0, 0.95, box)]], [500, there]]), [0, 0.9], 'two in a row, the surest of the second');
+assert.deepEqual(alerts([[0, there], [500, there], [1000, there], [60_000, there]]), [0, 0.9, 0, 0], 'staying gives no second');
+assert.deepEqual(alerts([[0, there], [500, there], [1000, []], [10_000, there], [10_500, there]]), [0, 0.9, 0, 0, 0], '9 s empty');
+assert.deepEqual(alerts([[0, there], [500, there], [1000, []], [6000, []], [11_000, there], [11_500, there]]), [0, 0.9, 0, 0, 0, 0.9], '10 s empty');
+assert.deepEqual(alerts([[0, there], [500, []], [1000, there], [1500, there]]), [0, 0, 0, 0.9], 'an empty look between resets the row');
+
+// A count that alerts from a number on follows the same rule.
+const over = (n) => alerts([0, 500, 1000].map((time) => [time, enough(there, n)]));
+assert.deepEqual(over(2), [0, 0.9, 0], 'two there, alert at two');
+assert.deepEqual(over(3), [0, 0, 0], 'never three');
+
+// The tracker: the same object keeps its number.
+const person = (x, y = 0.8, kind = 0, sure = 0.8) => one(kind, sure, [x - 0.05, y - 0.4, x + 0.05, y]);
+const ids = (state) => state.list.map((t) => t.id);
+let tracks = track(undefined, [person(0.2), person(0.7)], 0);
+assert.deepEqual(ids(tracks), [1, 2]);
+tracks = track(tracks, [person(0.72), person(0.23, 0.8, 0, 0.5)], 200);
+assert.deepEqual(ids(tracks), [2, 1], 'by overlap, in whatever order they come');
+assert.deepEqual([tracks.list[1].sure, tracks.list[1].foot[1]], [0.8, 0.8], 'the surest it was');
+tracks = track(tracks, [person(0.31)], 400);
+assert.deepEqual(ids(tracks), [1, 2], 'by the feet where the boxes hardly overlap; the unseen one is kept');
+assert.deepEqual(ids(track(tracks, [person(0.31, 0.8, 2)], 600)), [3, 1, 2], 'another kind is another object');
+assert.deepEqual(ids(track(tracks, [person(0.31)], 1400)), [1], 'the one not seen for a second is dropped');
+assert.deepEqual(ids(track(tracks, [person(0.31)], 1401)), [3], 'a gap of more than a second');
+assert.equal(track(undefined, Array.from({ length: 150 }, () => person(0.5)), 0).list.length, 100);
+
+// What is drawn of the followed objects: the way of each, and a box over one missed look.
+assert.deepEqual(sightings([{ ...one(0, 0.9, [0.1, 0.2, 0.3, 0.4]), id: 7 }]), [[0, 0.9, 0.1, 0.2, 0.3, 0.4, 7, 0]], 'the number of its track behind a sighting');
+assert.deepEqual(sightings([{ ...one(0, 0.9, [0.1, 0.2, 0.3, 0.4]), mark: 2 }])[0].slice(6), [0, 2], 'and what a watch made of it');
+let trail = trails(undefined, [[0, 0.8, 0.1, 0.2, 0.3, 0.6, 1], [2, 0.5, 0, 0, 1, 1]], 1000, 300);
+assert.deepEqual([...trail.keys()], [1], 'only what has a number');
+assert.deepEqual(trail.get(1).path, [[1000, 0.2, 0.6]], 'where it stands: the middle of the lower edge');
+trail = trails(trail, [[0, 0.7, 0.2, 0.2, 0.4, 0.6, 1], [0, 0.6, 0.5, 0.5, 0.6, 0.9, 2]], 1200, 300);
+assert.deepEqual(trail.get(1).path.map(([, x]) => Math.round(x * 10)), [2, 3]);
+assert.deepEqual([trail.get(1).sure, trail.get(1).box[0]], [0.7, 0.2], 'as the last look had it');
+trail = trails(trail, [[0, 0.7, 0.3, 0.2, 0.5, 0.6, 1]], 1400, 300);
+assert.equal(trail.get(2).seen, 1200, 'kept over one missed look');
+assert.equal(trails(trail, [], 1600, 300).size, 1, 'gone after `hold`');
+assert.equal(trails(trail, [[0, 0.7, 0.3, 0.2, 0.5, 0.6, 1]], 6100, 300).get(1).path.length, 3, 'the way is the last 5 seconds');
+assert.equal(trails(trail, [[0, 0.7, 0.3, 0.2, 0.5, 0.6, 1]], 6300, 300).get(1).path.length, 2);
+assert.equal(Array.from({ length: 150 }).reduce((m, _, i) => trails(m, [[0, 0.7, 0.3, 0.2, 0.5, 0.6, 1]], i * 10), undefined).get(1).path.length, 100);
+assert.deepEqual(glide([0, 0], [1, 2], 0), [0, 0]);
+assert.ok(glide([0], [1], 90)[0] > 0.6 && glide([0], [1], 90)[0] < 0.7 && glide([0], [1], 2000)[0] > 0.999, 'on its way, never past it');
+
+// Crossing a line from the bottom to the top of the picture: from its left to its right is in.
+const line = [[0.5, 1], [0.5, 0]];
+const walk = (looks, across = line) => {
+  let state;
+  let memory;
+  const sum = [0, 0];
+  looks.forEach((found, i) => {
+    state = track(state, found, i * 200);
+    const got = crossing(memory, state.list, across, 16 / 9);
+    memory = got.memory;
+    assert.equal(got.counted.length, got.in + got.out, 'which tracks were counted');
+    sum[0] += got.in;
+    sum[1] += got.out;
+  });
+  return sum;
+};
+const path = (...xs) => xs.map((x) => [person(x)]);
+assert.deepEqual(walk(path(0.44, 0.48, 0.52, 0.56)), [1, 0], 'left to right is in');
+assert.deepEqual(walk(path(0.56, 0.52, 0.48, 0.44)), [0, 1], 'right to left is out');
+assert.deepEqual(walk(path(0.44, 0.52), [line[1], line[0]]), [0, 1], 'the line the other way round');
+assert.deepEqual(walk(path(0.48, 0.5, 0.52)), [1, 0], 'a look right on the line');
+assert.deepEqual(walk(path(0.44, 0.52), [[0.5, 0.5], [0.5, 0]]), [0, 0], 'beyond the end of the piece');
+assert.deepEqual(walk(path(0.48, 0.51, 0.49, 0.51, 0.49, 0.51)), [1, 0], 'wobbling on the line counts once');
+assert.deepEqual(walk(path(0.48, 0.52, 0.56, 0.52, 0.48)), [1, 1], 'clearly away, then back');
+assert.deepEqual(walk([[person(0.48), person(0.52, 0.4)], [person(0.52), person(0.56, 0.4)]]), [1, 0], 'one crosses beside one that stays');
+assert.deepEqual(walk([[person(0.48), person(0.48, 0.4)], [person(0.52), person(0.52, 0.4)]]), [2, 0], 'two at once');
+assert.deepEqual(walk([...path(0.48), [], [], [], [], [], [], ...path(0.52)]), [0, 0], 'lost and found again on the other side');
+
+// A watched area has room above it for who stands in it, and stays inside the picture.
+near(roomAround([[0.4, 0.6], [0.6, 0.6], [0.6, 0.7], [0.4, 0.7]]), [0.35, 0.3, 0.65, 0.73], 'room around a floor');
+near(roomAround([[0, 0], [1, 0], [1, 1]]), [0, 0, 1, 1], 'room around all');
 
 // What a model is.
 const model = (inputs, outputs) => ({

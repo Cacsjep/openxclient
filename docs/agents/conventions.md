@@ -679,6 +679,21 @@ see: Visuals and System are for administrators only, and Security shows others t
   out of the system (retrieve, export). **It takes the first layout in which every button is seen** (`fitBar`): one row, closer together (`tight`), the two sides
   in a row below Play (`two`), each in a row of its own (`stack`). Measured, never a fixed width: locks, marks, exports and rights change the buttons. A new button
   in `leftCtl` or `rightCtl` is watched by itself. An icon whose drawing is not in the middle of its box gets it there with `svgAt`.
+- **Object watch** (`objectwatch.js`; `docs/plans/object-watch-plan.md`): a live cell of a camera has the tool "Object watch" (the sign of Object search in the
+  Archive, so that Object Tools look the same in both; the eye is for what watches: the round button, the chip, an alert) beside the snapshot tool while Object Tools is on with a model. It switches the bar of that cell on and
+  off (pressed while on; shown as active also while a watch of the camera runs). The bar is the map editor's, at the top left of the picture (in
+  a row when the picture is low): Select, Area, Line, Remove (while a thing is chosen) and the switch Boxes (on at first, kept per
+  user; owner 2026-12-27: each box has the number of its track ("Person 83 % · #12"; the worker follows what it shows with `track`, apart from the tracks of the lines; a number ends when its object was not seen for a second) and behind it the way the object went in the last 5 seconds, the older the paler (where it stood: the middle of the lower edge of its box, the point a line counts by). Only the drawing is smoothed (`trails`, `glide` of `detect.js`): a box glides to where the object is, and one that a look missed stays, paler, for half a look more; nothing that is counted is smoothed. A box says what its watch made of it: blue while the object is in an area, amber for a second after a line counted it, else green; the worker marks the boxes, `sightings` of `detect.js`); while it stands upright its tips stand to its right (`data-tip-side="right"` on the bar, read by the kit's tips), not over the button above. There is no watch of the whole picture (owner, 2026-12-27): something is always drawn, and a kept thing without a line or an area is dropped when it is read. **"Show detections"** (owner, 2026-12-27; the last button of the bar, `showDetections`) is for trying a model before anything is drawn: the model looks at the whole picture of that one camera, every kind, at the sureness chosen last, which a small card beside the bar changes while it is on ("Sure from", the slider of a thing's card; it is the same value), with its "Speed" under it (Middle at first, kept until sign-out), and the cell draws the boxes whatever the switch Boxes says; no alert, no counter. Its boxes have their numbers and ways as those of Boxes, and no colour of a watch. It is a mode of its own (owner, 2026-12-27): while it is on the bar has its button alone and the picture shows neither the drawn things nor their labels; the watches go on. It costs what a watch costs and is not to be forgotten: a small dialog asks before it starts ("Show detections?", with "Do not forget to switch it off when you are done."; Cancel leaves it off), the chip of the picture says "Showing detections" in the warning colour, the round button of the corner stays in the warning colour with a first line "Showing detections" in its card (a press opens the camera, its button stops it). It is never kept: it ends with its button, with "Stop all", when Object Tools are switched off, at sign-out and at a reload; one camera at a time, and not while 8 watches run. An area is drawn as in Object search (16 corners at most), a line with two clicks; an arrow across it points where a crossing counts as
+  "in" (right of the way from the first click to the second). Drawn things stay with the camera, started or not; one not started shows only while
+  the bar is on. A thing is chosen by a press on it or its label, its corners are pulled, Delete or Remove takes it away and stops its watch. Its
+  card stands beside it, of the rows of a setting (4.5.1; owner's choice of a draft, 2026-12-27): "Name" ("Area 1", "Line 1" at first), "Looks for" (the field of Object search, at first the last choice),
+  "Sure from" (the sureness), "Speed" (owner, 2026-12-27: how often the model looks, "Low · 1 a second", "Middle · 5 a second", "High · 10 a second"; Low at first for an area, Middle for a line, which has no Low: the tracker loses an object between two looks a second apart; under it one line, "Low is mostly enough for an area." or "A line counts what moves: High follows quick objects better."; one look serves all watches of a camera, at the highest of their speeds), for an area "Used for" (Alert or Count) and for a count "Alert from" (1 to 99, empty: none), "State" (a badge with one word: Watching, Slow, Paused, No picture, Interrupted, Starting…, Elsewhere, Stopped; what the word does not say as a line under the rows), "Counted" or "Alerts" with
+  "Reset" in that row, and one button "Start" / "Stop"; a change holds at once for a running watch. While a watch runs and the cell is in sight: its shape with its
+  name and counter ("In 12 · Out 9 · 3 inside", left out below 0; "4 now · most 7"), a flash at a hit, the boxes of what the model sees (never
+  over a mask; gone 1.5 s after the last look) and a chip "Watching · Person" or "Watching · 2 watches". A hit is a toast "Person in Gate:
+  <camera>", "5 in Yard: <camera>" for a count, with the small picture and "Show" (hits within a
+  second: one toast), with the sound of "Sound for a new alarm". Watches run again after a reload or a new sign-in, in one tab of the browser
+  only ("The watches run in another window." in the others); 8 at once, 20 things kept. Nothing goes to Milestone.
 - **Object search** (`objectsearch.js`, the settings page `objecttools.js`; the worker does the search): its button stands
   beside Metadata search while Object Tools is on with a model and the Archive shows one camera the user may play, alone or
   enlarged. The card (that of Metadata search) holds one field "What to look for" (owner: as a
@@ -726,7 +741,16 @@ keeps it open. New corner things go into this menu; what shows a state or progre
 working on (owner's wish, 2026-12-18; `tasks.js`) have a round button of their own left of it, in the same cut-out, there
 only while there is one: a turning arrow with their number; hover or press shows a card of them below it (name, progress
 or state, and under it what it is about when this user started it here; an icon button "Stop…" with a question, only on a task whose `stop` the service says true: one of a type known to stop cleanly (6.4), `POST /api/tasks/{id}/stop`, which refuses the others too: Milestone decides who may). Read every 10 s while the tab is in sight (`GET /api/tasks`, the user's own login); after a 403 not again
-until the next sign-in. Escape
+until the next sign-in. The watches of Object watch (`objectwatch.js`)
+have a round button of their own left of that one, there only while a watch runs or has failed: an eye in outline with their number, in the warning
+colour while one needs attention (slow, no picture, a failure, paused, or a number out of order). Its card comes as that of the tasks, stays
+while somebody works on it, and is updated in place: a list, one line a watch (owner's choice of drafts, 2026-12-27): the camera's name in the badge of the
+state (`on` while it looks, `warn` while it needs attention, neutral else) with the sign of a line or an area in front of it, what was counted (the number that
+matters bold: "10 inside", "most 6", "2 alerts"), and the icons "Reset the counters" and "Stop this watch"; the tip of the line says the watch, its kinds
+and the state in words ("Gate · Person · Slow: 0.8 of 2 looks a second"), a press on it opens the camera live. A watch is slow under 70 % of the wanted looks or with a
+picture over 1000 ms old. At the foot what runs the model, how busy it is, the cameras, "Details" (under every line the looks a second of the wanted, the age of a
+picture and what was left out; at the foot the time of a run) and "Stop all". By keyboard
+it takes the focus into the first row; Tab past an end and Escape give it back to the button. Escape
 closes the menu, then stops a running sequence, then the zoom, then the enlarged camera.
 
 #### 4.5.7 Tabs of the Viewing mode
@@ -962,6 +986,15 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   (nothing was pressed in the page since it was loaded) nothing is played, then or later, and nothing is said. Read every 5 s while the mode shows and the tab is in sight, once a minute while
   Milestone refuses. An answer overtaken by that of a later reading is dropped (it would undo a change on the screen). A full reading of changes (`more`) reads the open list again and takes it in like
   changes (one toast for new ones, alarms that left go, the closed list re-read while shown).
+- **Alerts of Object watch** (`objectalerts.js`; owner: our own, nothing goes to Milestone) are lines of the same list, by time:
+  an eye where an alarm has its bell, "Person in Gate" (in an area) or "4 in Yard" (count), bold
+  while New; tip "Object watch", camera, watch. They count in the strip with the New alarms (the colour of the pill stays that
+  of the alarms). An alert is New or Closed: Acknowledge, Close, "Acknowledge all" and "Close all…" close it, with no reason
+  and no comment; assign, priority and hold are not offered. Open and New list the new ones, Closed the closed ones; a list
+  of the statistics and alarm views have none. They are listed also while Milestone's alarms cannot be read. Opening one shows
+  a dialog: the camera inside it as for an alarm, the small picture of the hit with its box (held until the page is loaded
+  again, then a sentence), Camera, Watch, Seen, Time, How sure, State, "Open in the Archive", "Close" and "Close and next"
+  (no question, so no "…"). The last 200 are kept per user and browser. The panel adds no toast and no sound for them.
 
 #### 4.5.12 Rules and events
 

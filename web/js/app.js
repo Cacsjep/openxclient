@@ -12,6 +12,8 @@ import { offerTour } from './tour.js';
 import { closeNotice, tellUpdate, termsAccepted, termsText } from './updates.js';
 import { startWall, stopWall, wallViewing } from './wall.js';
 import { startTasks, stopTasks, taskButton } from './tasks.js';
+import { startWatches, stopWatches, watchButton } from './objectwatch.js';
+import { startAlerts, stopAlerts } from './objectalerts.js';
 import * as tree from './tree.js';
 import * as pages from './pages.js';
 import { rolesPage } from './roles.js';
@@ -66,6 +68,8 @@ function leave() {
   viewing = null;
   stopWall();
   stopTasks();
+  stopWatches();
+  stopAlerts();
   stopTree();
   stopServers();
   closeDialogs();
@@ -421,6 +425,8 @@ async function shell({ fresh = false } = {}) {
   const linked = location.hash.length > 1 && location.hash !== '#viewing';
   startWall();
   startTasks();
+  startWatches();
+  startAlerts();
   const search = h('ak-field', { type: 'search', placeholder: 'Search users, groups, roles… (Ctrl+F)' });
   const treeBox = h('div', { class: 'tree' });
   const railBox = h('div', { class: 'rail' }); // the areas; the tree beside it shows the chosen one
@@ -520,7 +526,7 @@ async function shell({ fresh = false } = {}) {
     // The other mode first: the one that shows needs no entry. The Client Settings are offered in the Viewing mode only.
     // The documentation is the copy of the website that came with the service, when this build carries it. The settings
     // offer "Install as app" when the browser says the page can be installed (a secure address, and not installed yet).
-    return [taskButton(), dial(() => [
+    return [watchButton(), taskButton(), dial(() => [
       mode === 'viewing' ? { label: 'Configuration', icon: 'cog', run: () => setMode('config') } : { label: 'Viewing', icon: 'camera', run: () => setMode('viewing') },
       { label: `Smart bar (${client.keys})`, icon: 'search', run: openSmartBar },
       mode === 'viewing' ? { label: 'Client Settings', icon: 'tune', run: () => openSettings({ install: installPrompt ? installApp : null }) } : null,

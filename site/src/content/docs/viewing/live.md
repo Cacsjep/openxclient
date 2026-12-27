@@ -48,6 +48,12 @@ comes into the cell or you pick something else in the tree.
 
 While **PTZ control** is on, the wheel and the pointer move the camera, and the picture is shown whole.
 
+## Object watch
+
+Where an administrator has set up [Object Tools](../object-tools/), the eye button of a cell watches the live picture:
+it alerts you when an object is in an area, counts what crosses a line or how many are in an area. A watch runs only in
+your own browser. See [Object watch](../object-tools/#object-watch).
+
 ## One camera back in time
 
 Something happened a moment ago and the other cameras should stay live: move over the picture and press

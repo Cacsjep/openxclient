@@ -120,6 +120,12 @@ People, faces and vehicles can be filtered by location too, where a camera sends
 
 These are the fields of Milestone's own metadata search. How well they work is up to the camera that sends them.
 
+## Object search
+
+Where an administrator has set up [Object Tools](../object-tools/), the **Object search** button looks through the
+recordings of one camera for people, cars and other objects with a model that runs in your browser. It needs no
+analytics on the camera. See [Object search](../object-tools/#object-search).
+
 ## Evidence locks
 
 An **evidence lock** keeps recordings of one or more cameras from being deleted when their retention time is over, as

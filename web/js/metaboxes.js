@@ -48,14 +48,15 @@ export function cleared(canvas) {
 
 /**
  * One box over a picture that lies at `at` ([x, y, width, height]): green and named `text`, or thin and white where `text` is
- * null. `words` holds where names stand already; `privacy` is the player's. Object search draws with it too (objectsearch.js).
+ * null. `words` holds where names stand already; `privacy` is the player's. Object search draws with it too (objectsearch.js),
+ * and Object watch, which gives a box that a watch made something of a `colour` of its own.
  * Answers where the box is: [x, y, width, height].
  */
-export function drawBox(g, [x, y, pw, ph], [l, t, right, bottom], text, words, privacy) {
+export function drawBox(g, [x, y, pw, ph], [l, t, right, bottom], text, words, privacy, colour = '#5ee08f') {
   const green = text !== null;
   const [bx, by, bw, bh] = [x + l * pw, y + t * ph, (right - l) * pw, (bottom - t) * ph];
   const at = [bx, by, bw, bh];
-  g.strokeStyle = green ? '#5ee08f' : 'rgba(255, 255, 255, .75)';
+  g.strokeStyle = green ? colour : 'rgba(255, 255, 255, .75)';
   g.lineWidth = green ? 2 : 1;
   g.strokeRect(bx, by, bw, bh);
   // No room for words in a small picture; and no name beside a mask for what is whole behind it.
@@ -69,7 +70,7 @@ export function drawBox(g, [x, y, pw, ph], [l, t, right, bottom], text, words, p
   const ty = [by - 19, by + 1, by + bh + 1, by + bh - 19].find(free);
   if (ty === undefined) return at;
   words.push([tx, tx + wide, ty]);
-  g.fillStyle = '#5ee08f';
+  g.fillStyle = colour;
   g.fillRect(tx, ty, wide, 18);
   g.fillStyle = '#06210f';
   g.fillText(text, tx + 5, ty + 9.5);

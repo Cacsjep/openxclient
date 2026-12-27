@@ -1,4 +1,5 @@
-// Object Tools: the whole search off the page's thread. The service sends the recorded key frames of a span
+// Object Tools: everything with a model, off the page's thread. A worker is used for searches or for watches (below,
+// "watching"), never both. For a search the service sends the recorded key frames of a span
 // (/api/archive/objects), in two halves over two connections; here each is decoded, its privacy mask painted, the model run and the finds joined.
 // The page only ever hears words. This file is served with a policy of its own that lets WebAssembly be
 // compiled, the page is not: so the runtime is loaded here and nowhere else.
@@ -6,6 +7,14 @@
 //        { type: 'start', camera, from, to, recorded, step, reason, model, wanted, sure, area }: `step` 2 looks at every other key frame
 //   out: probed, ready ({ engine, parts: [[from, to], …] }), progress ({ reached: a time per part, looked, perSecond, every }),
 //        find, forget, seen, end ({ why, text, spent }: spent is ms and counts, for whoever measures)
+//   watching live cameras:
+//   in:  { type: 'watch', model, watches: [{ id, camera, kinds, sure, rate, use, area, line, atLeast, counts }] }: always all
+//        that shall run, [] stops; `use` 'alert' (also when missing), 'count' or 'line'; `counts` { in, out, most } is where
+//        the counters of a new id start
+//        { type: 'show', cameras }: whose pictures are in sight, the only ones 'seen' is told of
+//        { type: 'reset', id }: the counters of that watch to zero
+//   out: watching ({ engine }), states (each second), hit (with `count` of a counting watch), seen ({ camera, time, w, h,
+//        boxes }), end ({ why: 'error', text })
 //
 // The video goes through the decoder as a stream and a model that takes several pictures gets them in one run. Where it
 // can, a picture stays on the graphics card from the decoder to the model, and only what was found comes back: what
@@ -13,7 +22,7 @@
 import * as ort from '../vendor/onnxruntime/ort.webgpu.min.mjs';
 import { decodable, lengthPrefixed } from './live.js';
 import { paintMask } from './privacy.js';
-import { pictureInput, probe, rows, parts, ofBatch, yolox, KEPT, keptRows, yoloxKept, detrLogits, detrLabels, inside as inArea, around, cutOf, cutNumbers, intoPicture, sightings, joiner } from './detect.js';
+import { pictureInput, probe, rows, parts, ofBatch, yolox, KEPT, keptRows, yoloxKept, detrLogits, detrLabels, inside as inArea, around, roomAround, cutOf, cutNumbers, intoPicture, sightings, joiner, areaAlert, enough, track, crossing } from './detect.js';
 
 const CONNECTIONS = 2; // one connection of the service gives at most about 285 pictures a second, two 509; one model session takes what both bring, as a second would wait for the first at the graphics card
 const FINDS_AT_MOST = 5000;
@@ -336,11 +345,67 @@ async function cardOf(device, size, most) {
   };
 }
 
+// ---------- a picture in memory, for a search and for watches
+
+const sized = (c, w, h) => { if (c.canvas.width !== w || c.canvas.height !== h) { c.canvas.width = w; c.canvas.height = h; } };
+
+/** The picture on `whole` ({ canvas, ctx }) with its mask painted, which is done before anything is cut from it. It stays: no lift here. */
+function painted(whole, picture, over_it, w, h) {
+  sized(whole, w, h);
+  whole.ctx.drawImage(picture, 0, 0, w, h);
+  paintMask(whole.ctx, picture, over_it, false, w, h);
+  return whole.canvas;
+}
+
+/** The part of a picture the model is shown, in the size it takes in the model's square. */
+const cutSmall = (source, cut) => createImageBitmap(source, cut.left, cut.top, cut.width, cut.height, { resizeWidth: cut.fit[0], resizeHeight: cut.fit[1], resizeQuality: 'low' });
+
+/** Draws the small pictures of `items` one under the other, reads them back in one go and fills `input` with their numbers. */
+async function fill(ctx, input, items, size, isYolox) {
+  for (const [i, one] of items.entries()) {
+    // YOLOX: the picture fitted into the top left of a grey square, blue-green-red, 0 to 255.
+    if (isYolox) {
+      ctx.fillStyle = 'rgb(114, 114, 114)';
+      ctx.fillRect(0, i * size, size, size);
+    }
+    ctx.drawImage(await within(one.small, DECODE_FOR, 'The picture could not be made smaller.'), 0, i * size);
+  }
+  const px = ctx.getImageData(0, 0, size, size * items.length).data;
+  const n = size * size;
+  // D-FINE and RT-DETR: the picture stretched to the square, red-green-blue, 0 to 1.
+  const [first, last, scale] = isYolox ? [2, 0, 1] : [0, 2, 1 / 255];
+  for (let item = 0, p = 0; item < items.length; item += 1) {
+    for (let i = 3 * n * item, end = i + n; i < end; i += 1, p += 4) {
+      input[i] = px[p + first] * scale;
+      input[n + i] = px[p + 1] * scale;
+      input[2 * n + i] = px[p + last] * scale;
+    }
+  }
+}
+
+/** A YOLOX model answers about every place of its grids: an answer of another shape is not read. */
+function asYolox(answer, size, kinds) {
+  const [, each, step] = answer.dims;
+  if (each !== rows(size) || step !== 5 + kinds) throw new Said('The model does not answer as a YOLOX model does.');
+}
+
+/** What the model found in picture `i` of `n` that were run together. `spec`: { kind, kinds } of the model. */
+function detections(model, spec, out, i, n, fit, sure) {
+  const { size } = model.input;
+  const one = (name) => ofBatch(out[name].data, i, n);
+  if (spec.kind === 'yolox') return yolox(one(model.session.outputNames[0]), { size, kinds: spec.kinds, fit, sure });
+  if (model.input.sizes) return detrLabels(one('labels'), one('boxes'), one('scores'), { fit: [size, size], sure });
+  return detrLogits(one('logits'), one('pred_boxes'), { kinds: out.logits.dims.at(-1), sure });
+}
+
 // ---------- a search
 
 /** A mask word as the service sends it: none, or cells and methods. */
 const isMask = (m) => m === null || (Number.isInteger(m?.size) && m.size > 0 && typeof m.cells === 'string' && m.cells.length === m.size * m.size && Array.isArray(m.methods));
-const isArea = (a) => a === null || (Array.isArray(a) && a.length >= 3 && a.length <= CORNERS_AT_MOST && a.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)));
+const isPoint = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
+const isArea = (a) => a === null || (Array.isArray(a) && a.length >= 3 && a.length <= CORNERS_AT_MOST && a.every(isPoint));
+/** A line of a watch: two points that are not the same. */
+const isLine = (l) => Array.isArray(l) && l.length === 2 && l.every(isPoint) && (l[0][0] !== l[1][0] || l[0][1] !== l[1][1]);
 const median = (list) => (list.length ? [...list].sort((a, b) => a - b)[list.length >> 1] : null);
 
 function search(job) {
@@ -410,8 +475,6 @@ function search(job) {
   let device = null; // the runtime's own graphics card
   let card = null; // what this search holds on it
   let carded = null; // null until the first picture tried it, then whether pictures stay on the card
-
-  const sized = (c, w, h) => { if (c.canvas.width !== w || c.canvas.height !== h) { c.canvas.width = w; c.canvas.height = h; } };
 
   const wake = () => woken?.();
   /** Until something happens (true) or, with `ms`, that long has passed without (false). */
@@ -602,16 +665,6 @@ function search(job) {
 
   // ----- a picture
 
-  /** The picture with its mask painted, which is done before anything is cut from it. It stays: no lift in a search. */
-  function painted(picture, over_it, w, h) {
-    if (!over_it) return picture;
-    whole ||= canvas(w, h);
-    sized(whole, w, h);
-    whole.ctx.drawImage(picture, 0, 0, w, h);
-    paintMask(whole.ctx, picture, over_it, false, w, h);
-    return whole.canvas;
-  }
-
   /**
    * Whether this browser and this model take a picture that stays on the card, tried with the first one, which goes the
    * other way meanwhile: the picture is cut there and the model run on it once.
@@ -664,8 +717,8 @@ function search(job) {
         }
       }
       if (!one.held) {
-        const source = painted(picture, over_it, w, h);
-        one.small = createImageBitmap(source, cut.left, cut.top, cut.width, cut.height, { resizeWidth: cut.fit[0], resizeHeight: cut.fit[1], resizeQuality: 'low' });
+        const source = over_it ? painted(whole ||= canvas(w, h), picture, over_it, w, h) : picture;
+        one.small = cutSmall(source, cut);
         // The small picture of a find shows the whole picture: what the model is shown will do for it without an area.
         one.thumb = all ? null : createImageBitmap(source, { resizeWidth: still[0], resizeHeight: still[1] });
       }
@@ -685,33 +738,12 @@ function search(job) {
     for (const made of [small, thumb]) made?.then((bitmap) => bitmap.close(), () => {});
   }
 
-  /** Draws the small pictures one under the other, reads them back in one go and fills the input with their numbers. */
+  /** The numbers of a run from the small pictures: on the graphics card those are there, and all are read back in one go. */
   async function prepare(items) {
     const { size } = model.input;
-    const isYolox = job.model.kind === 'yolox';
-    // On the graphics card: the small pictures are there, and all of a run are read back in one go.
     squares ||= canvas(size, size * most, { willReadFrequently: false });
     input ||= new Float32Array(3 * size * size * most);
-    const { ctx } = squares;
-    for (const [i, one] of items.entries()) {
-      // YOLOX: the picture fitted into the top left of a grey square, blue-green-red, 0 to 255.
-      if (isYolox) {
-        ctx.fillStyle = 'rgb(114, 114, 114)';
-        ctx.fillRect(0, i * size, size, size);
-      }
-      ctx.drawImage(await within(one.small, DECODE_FOR, 'The picture could not be made smaller.'), 0, i * size);
-    }
-    const px = ctx.getImageData(0, 0, size, size * items.length).data;
-    const n = size * size;
-    // D-FINE and RT-DETR: the picture stretched to the square, red-green-blue, 0 to 1.
-    const [first, last, scale] = isYolox ? [2, 0, 1] : [0, 2, 1 / 255];
-    for (let item = 0, p = 0; item < items.length; item += 1) {
-      for (let i = 3 * n * item, end = i + n; i < end; i += 1, p += 4) {
-        input[i] = px[p + first] * scale;
-        input[n + i] = px[p + 1] * scale;
-        input[2 * n + i] = px[p + last] * scale;
-      }
-    }
+    await fill(squares.ctx, input, items, size, job.model.kind === 'yolox');
   }
 
   /** What the model found in each of the pictures run together, from a run's outputs. */
@@ -720,24 +752,13 @@ function search(job) {
     const n = items.length;
     const answer = out[model.session.outputNames[0]];
     if (job.model.kind === 'yolox') {
-      const [, each, step] = answer.dims;
-      if (each !== rows(size) || step !== 5 + job.model.kinds) throw new Said('The model does not answer as a YOLOX model does.');
+      asYolox(answer, size, job.model.kinds);
       // Pictures that stayed on the card: their answers do too, and only what may count is brought down.
       const sifted = items[0].held && answer.location === 'gpu-buffer' ? await card.sift(answer, job.sure) : null;
       if (sifted) return keptRows(sifted.data, sifted.count, { size, n }).map((list, i) => yoloxKept(list, { size, fit: items[i].fit, sure: job.sure }));
     }
     const all = await fetched(out);
-    return items.map((one, i) => detections(all, i, n, one.fit));
-  }
-
-  /** What the model found in picture `i` of `n` that were run together. */
-  function detections(out, i, n, fit) {
-    const { size } = model.input;
-    const { sure } = job;
-    const one = (name) => ofBatch(out[name].data, i, n);
-    if (job.model.kind === 'yolox') return yolox(one(model.session.outputNames[0]), { size, kinds: job.model.kinds, fit, sure });
-    if (model.input.sizes) return detrLabels(one('labels'), one('boxes'), one('scores'), { fit: [size, size], sure });
-    return detrLogits(one('logits'), one('pred_boxes'), { kinds: out.logits.dims.at(-1), sure });
+    return items.map((one, i) => detections(model, job.model, all, i, n, one.fit, job.sure));
   }
 
   /** The finds of one picture; those of one connection come in the order of time. */
@@ -1031,10 +1052,619 @@ function search(job) {
   };
 }
 
+// ---------- watching
+
+const WATCHES_AT_MOST = 20;
+const CAMERAS_AT_MOST = 8;
+const RATE = 2; // looks a second when a watch names none
+const RATE_AT_MOST = 10; // the speed High of the page
+const TICK = 50; // ms between two questions which camera is due
+const RATE_OVER = 3000; // ms the looks a second are counted over
+const SLOW = 0.7; // of the looks wanted
+const COUNTED_FOR = 1000; // ms the box of an object a line counted is marked
+const STALE = 10_000; // ms without a picture: the watch says so
+const SILENT = 20_000; // ms without a word or a picture: the camera is connected again
+const AGAIN = [10_000, 30_000]; // ms until a lost camera is tried again: the first time, then each time
+const BEHIND = 30; // pictures a decoder may be behind before those up to the next key frame are dropped
+const HELD_AT_MOST = 150; // pictures kept while the browser is asked how to decode them
+const HIT_SIDE = 320; // the longer side of the small picture of a hit
+const STEPS = [480, 640, 960, 1280, 1920, 3840]; // the longer side of a stream the service takes (STEPS of live.rs)
+const WAITING = new Set(['offline', 'unlicensed', 'disabled', 'unavailable']); // the service keeps the socket and checks
+
+const NO_PICTURE = 'No picture comes from this camera.';
+const NO_MASK = 'The privacy mask of this camera cannot be read here, so the camera is not watched.';
+const NO_DECODE = 'This browser cannot decode the video of this camera.';
+const TOO_MANY_CAMERAS = `No more than ${CAMERAS_AT_MOST} cameras can be watched at once.`;
+const TOO_MANY_WATCHES = `No more than ${WATCHES_AT_MOST} watches can run at once.`;
+const USES = new Set(['alert', 'count', 'line', 'see']); // 'see': the whole picture, only to show what the model finds: no alert, no counter
+const AT_LEAST_AT_MOST = 99;
+
+/** The counters a watch starts with, as the page kept them: whole numbers, else zero. */
+function counted(counts) {
+  const whole = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
+  return { in: whole(counts?.in), out: whole(counts?.out), most: whole(counts?.most) };
+}
+
+/** The smallest stream of a camera that covers the model's square. */
+function sizeFor(side) {
+  const step = STEPS.find((s) => s >= side) ?? STEPS.at(-1);
+  return `${step}x${(step / 16) * 9}`;
+}
+
+const dataUrl = (blob) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(blob);
+});
+
+/**
+ * The watches of this worker: one live connection and one decoder for each camera, and at each look one run of the model
+ * over the newest pictures of the cameras that are due, which every watch of a camera reads in its own way.
+ */
+function watcher() {
+  // { id, camera: key of its camera or null, error, use, in, out, most, rate, left } and, of one that runs,
+  // { sign, kinds, sure, area, line, enough: from how many on it alerts or null, alert, crossed, looks, since, inside }
+  let watches = [];
+  const cameras = new Map(); // id in small letters → camera
+  let shown = new Set();
+  let model = null; // loaded and ready
+  let spec = null; // what the page said of the model
+  let etag = null; // of the model that is loading or loaded
+  let loads = 0;
+  let most = 1;
+  let single = false; // the model failed with several pictures
+  let running = false;
+  let queue = []; // the looks that wait for a run: one of a camera at most
+  let squares = null;
+  let input = null;
+  let whole = null;
+  let runs = []; // { at, ms } of the last runs
+  let readyAt = 0;
+  let ticker = 0;
+  let toldAt = 0;
+
+  const canvas = (w, h, options) => {
+    const made = new OffscreenCanvas(w, h);
+    return { canvas: made, ctx: made.getContext('2d', { alpha: false, ...options }) };
+  };
+  const of = (cam) => watches.filter((w) => w.camera === cam.key);
+
+  // ----- a camera
+
+  function dropLatest(cam) {
+    cam.latest?.picture.close();
+    cam.latest = null;
+  }
+
+  /** No object is followed over a stretch without pictures; the numbers of the tracks go on. */
+  const untrack = (cam) => { for (const key of ['tracks', 'shows']) if (cam[key]) cam[key] = { next: cam[key].next, list: [] }; };
+
+  /** What was seen in a row ends where no picture comes. */
+  function broken(cam) {
+    untrack(cam);
+    for (const w of of(cam)) {
+      if (w.alert) w.alert = { ...w.alert, row: 0 };
+      w.looks = [];
+      w.since = 0;
+      w.inside = 0;
+    }
+  }
+
+  function closeDecoder(cam) {
+    try { if (cam.decoder && cam.decoder.state !== 'closed') cam.decoder.close(); } catch { /* closed already */ }
+    cam.decoder = null;
+    cam.inside.clear();
+    cam.needKey = true;
+  }
+
+  function closeSocket(cam) {
+    const old = cam.socket;
+    cam.socket = null;
+    if (old) {
+      old.onopen = old.onmessage = old.onclose = null;
+      try { old.close(); } catch { /* gone already */ }
+    }
+    closeDecoder(cam);
+    dropLatest(cam);
+    untrack(cam);
+    cam.held = [];
+  }
+
+  /** The camera goes, and is tried again after a while. */
+  function lost(cam, text) {
+    closeSocket(cam);
+    cam.problem = text;
+    cam.retryAt = performance.now() + AGAIN[Math.min(cam.tries, AGAIN.length - 1)];
+    cam.tries += 1;
+    broken(cam);
+  }
+
+  const send = (cam, message) => { if (cam.socket?.readyState === 1) cam.socket.send(JSON.stringify(message)); };
+
+  function askJpeg(cam) {
+    closeDecoder(cam);
+    cam.held = [];
+    cam.onlyJpeg = true;
+    cam.failures = 0;
+    send(cam, { type: 'mode', want: 'jpeg' });
+  }
+
+  /** A newer picture: the one before it is let go at once, as a hardware decoder gives out only a few (6.12). */
+  function keep(cam, picture, time, came) {
+    dropLatest(cam);
+    cam.latest = { picture, time, came };
+    cam.came = performance.now();
+    cam.problem = '';
+    cam.failures = 0;
+    cam.tries = 0;
+  }
+
+  /** The decoder failed: the next key frame starts another, with the other form of the stream if there is one. */
+  function broke(cam, why) {
+    console.warn('decode:', why);
+    closeDecoder(cam);
+    cam.failures += 1;
+    if (cam.ways?.length) cam.way = (cam.way + 1) % cam.ways.length;
+    if (cam.failures >= FAILURES_AT_MOST) askJpeg(cam);
+  }
+
+  function decode(cam, { data, key, time, came }) {
+    if (cam.needKey && !key) return;
+    const { config, prefixed } = cam.ways[cam.way];
+    try {
+      if (!cam.decoder) {
+        const made = new VideoDecoder({
+          output: (frame) => {
+            const one = made === cam.decoder ? cam.inside.get(frame.timestamp) : null;
+            if (!one || cam.mask === undefined) { frame.close(); return; }
+            cam.inside.delete(frame.timestamp);
+            keep(cam, frame, one.time, one.came);
+          },
+          error: (e) => { if (made === cam.decoder) broke(cam, e); },
+        });
+        cam.decoder = made;
+        made.configure(config);
+      } else if (cam.decoder.decodeQueueSize > BEHIND) {
+        // The decoder is behind: nothing until the next key frame, and that one starts afresh.
+        if (!key) { cam.needKey = true; return; }
+        cam.decoder.reset();
+        cam.decoder.configure(config);
+        cam.inside.clear();
+      }
+      cam.needKey = false;
+      cam.number += 1;
+      cam.inside.set(cam.number, { time, came });
+      if (cam.inside.size > HELD_AT_MOST) cam.inside.delete(cam.inside.keys().next().value); // nothing came of it
+      cam.decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: cam.number, data: prefixed ? lengthPrefixed(data) : data }));
+    } catch (e) {
+      broke(cam, e);
+    }
+  }
+
+  async function jpeg(cam, data, time, came) {
+    if (cam.drawing) return; // one at a time: the next one is newer
+    cam.drawing = true;
+    const socket = cam.socket;
+    let picture = null;
+    try { picture = await within(createImageBitmap(new Blob([data], { type: 'image/jpeg' })), DECODE_FOR, 'no picture'); } catch { /* counted below */ }
+    cam.drawing = false;
+    if (socket !== cam.socket || cam.mask === undefined) { picture?.close(); return; }
+    if (picture) keep(cam, picture, time, came);
+    else if ((cam.failures += 1) >= FAILURES_AT_MOST) lost(cam, NO_DECODE);
+  }
+
+  function packet(cam, buffer) {
+    cam.heard = performance.now();
+    // Nothing of a camera is decoded before the service said its mask (AGENTS.md 6.12).
+    if (buffer.byteLength <= 16 || !cam.config || cam.mask === undefined || cam.waiting) return;
+    const dv = new DataView(buffer);
+    if (dv.getUint32(4) !== cam.config.generation) return; // of a stream that is over
+    const kind = dv.getUint8(0);
+    const data = new Uint8Array(buffer, 16);
+    const time = dv.getUint32(8) * 4294967296 + dv.getUint32(12);
+    if (kind === 2) { jpeg(cam, data, time, cam.heard); return; }
+    if (kind !== 1 || cam.config.kind === 'jpeg' || cam.onlyJpeg) return;
+    const one = { data, key: (dv.getUint8(1) & 1) === 1, time, came: cam.heard };
+    if (cam.ways) { decode(cam, one); return; }
+    // Kept from the newest key frame on while the browser is asked.
+    if (one.key) cam.held = [];
+    else if (!cam.held.length) return;
+    if (cam.held.length >= HELD_AT_MOST) cam.held = [];
+    else cam.held.push(one);
+  }
+
+  async function setUp(cam, config) {
+    closeDecoder(cam);
+    cam.config = config;
+    cam.ways = null;
+    cam.way = 0;
+    cam.held = [];
+    if (config.kind === 'jpeg') return;
+    const ways = 'VideoDecoder' in self ? await decodable(config) : [];
+    if (cam.config !== config || !cam.socket) return; // another stream or another connection by now
+    if (!ways.length) { askJpeg(cam); return; }
+    cam.ways = ways;
+    cam.held.splice(0).forEach((one) => decode(cam, one));
+  }
+
+  function word(cam, m) {
+    cam.heard = performance.now();
+    if (m.type === 'config') setUp(cam, m);
+    else if (m.type === 'mask') {
+      dropLatest(cam); // it was decoded under the mask before
+      cam.mask = isMask(m.mask) ? m.mask : undefined;
+      if (cam.mask === undefined) { cam.problem = NO_MASK; broken(cam); }
+    } else if (m.type === 'state') {
+      if (m.state === 'connecting') return;
+      if (m.state === 'live') {
+        if (cam.waiting) { cam.waiting = false; cam.came = 0; cam.opened = cam.heard; cam.problem = ''; }
+      } else if (WAITING.has(m.state)) {
+        cam.waiting = true;
+        cam.problem = m.text || NO_PICTURE;
+        cam.needKey = true;
+        dropLatest(cam);
+        broken(cam);
+      } else lost(cam, m.state === 'masked' ? NO_MASK : m.text || NO_PICTURE); // limit, error and whatever a newer service may say
+    }
+  }
+
+  function connect(cam) {
+    closeSocket(cam);
+    Object.assign(cam, { retryAt: 0, mask: undefined, config: null, ways: null, way: 0, waiting: false, onlyJpeg: false, failures: 0, came: 0 });
+    cam.opened = cam.heard = performance.now();
+    const url = new URL(`../api/live/${encodeURIComponent(cam.id)}?size=${sizeFor(model.input.size)}`, import.meta.url);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    let socket;
+    try { socket = new WebSocket(url); } catch { lost(cam, NO_PICTURE); return; }
+    cam.socket = socket;
+    socket.binaryType = 'arraybuffer';
+    socket.onmessage = (e) => {
+      if (cam.socket !== socket) return;
+      if (typeof e.data !== 'string') { packet(cam, e.data); return; }
+      let m = null;
+      try { m = JSON.parse(e.data); } catch { return; }
+      if (m) word(cam, m);
+    };
+    socket.onclose = () => { if (cam.socket === socket) lost(cam, 'The connection to the service broke.'); };
+  }
+
+  // ----- a look
+
+  /** Takes the newest picture of a camera that is due: cut for the model and small for a hit, then let go. */
+  function take(cam) {
+    if (!cam.came || cam.problem) return; // no picture to leave out: the watch says why
+    if (cam.busy || !cam.latest) { of(cam).forEach((w) => { if (w.since) w.left += 1; }); return; }
+    const { picture, time, came } = cam.latest;
+    cam.latest = null;
+    try {
+      const w = picture.displayWidth || picture.width;
+      const h = picture.displayHeight || picture.height;
+      const cut = cutOf(cam.region, w, h, model.input.size, spec.kind === 'yolox');
+      const source = cam.mask ? painted(whole ||= canvas(w, h), picture, cam.mask, w, h) : picture;
+      const k = Math.min(1, HIT_SIDE / Math.max(w, h));
+      const small = cutSmall(source, cut);
+      const still = createImageBitmap(source, { resizeWidth: Math.max(1, Math.round(w * k)), resizeHeight: Math.max(1, Math.round(h * k)) });
+      for (const made of [small, still]) made.catch(() => {}); // said where it is waited for
+      cam.busy = true;
+      queue.push({ cam, small, still, fit: cut.fit, part: cut.part, w, h, time: time > 0 ? time : Date.now(), came });
+    } catch (e) {
+      console.warn('picture:', e);
+    } finally {
+      picture.close();
+    }
+  }
+
+  const inPixels = (box, { w, h }) => [box[0] * w, box[1] * h, box[2] * w, box[3] * h];
+  const asks = (watch, d) => (!watch.kinds.size || watch.kinds.has(d.kind)) && d.sure >= watch.sure;
+
+  async function tellHit(watch, look, hit, count) {
+    const head = { type: 'hit', id: watch.id, camera: look.cam.id, time: look.time, kind: hit.kind, sure: hit.sure, box: inPixels(hit.box, look), w: look.w, h: look.h };
+    if (watch.use === 'count') head.count = count;
+    let picture = null;
+    try {
+      const small = await look.still;
+      const made = new OffscreenCanvas(small.width, small.height);
+      made.getContext('2d', { alpha: false }).drawImage(small, 0, 0);
+      picture = await within(made.convertToBlob({ type: 'image/jpeg', quality: 0.75 }).then(dataUrl), DECODE_FOR, 'no picture');
+    } catch (e) {
+      console.warn('picture of a hit:', e); // the alert goes without one
+    }
+    if (watches.includes(watch)) postMessage({ ...head, picture });
+  }
+
+  /** What each watch of the camera makes of what the model found in its picture. */
+  function read(look, detected) {
+    const { cam } = look;
+    const mine = of(cam);
+    if (cameras.get(cam.key) !== cam || cam.problem || !mine.length) return null;
+    const now = performance.now();
+    const found = detected.map((d) => ({ ...d, box: intoPicture(d.box, look.part) }));
+    cam.ages.push(now - look.came);
+    if (cam.ages.length > 20) cam.ages.shift();
+    // One track for all lines of the camera: what any of them asks for, at the lowest sureness.
+    const lines = mine.filter((watch) => watch.use === 'line');
+    if (lines.length) {
+      const sure = Math.min(...lines.map((watch) => watch.sure));
+      cam.tracks = track(cam.tracks, found.filter((d) => d.sure >= sure && lines.some((watch) => !watch.kinds.size || watch.kinds.has(d.kind))), look.time);
+    }
+    // What is shown is followed too, apart from the lines' tracks, to give each box its number.
+    cam.shows = shown.has(cam.key) ? track(cam.shows, found.filter((d) => mine.some((watch) => asks(watch, d))), look.time) : undefined;
+    const told = [];
+    const marks = new Map(); // box → 1: in an area, 2: counted by a line a moment ago
+    for (const watch of mine) {
+      const there = found.filter((d) => asks(watch, d) && inArea(d.box, watch.area));
+      if (watch.area) for (const d of there) marks.set(d.box, 1);
+      watch.inside = there.length;
+      watch.since ||= now;
+      watch.looks.push(now);
+      while (now - watch.looks[0] > RATE_OVER) watch.looks.shift();
+      if (watch.use === 'count') watch.most = Math.max(watch.most, there.length);
+      if (watch.use === 'line') {
+        const got = crossing(watch.crossed, cam.tracks.list.filter((t) => asks(watch, t)), watch.line, look.w / look.h);
+        watch.crossed = got.memory;
+        for (const number of got.counted) (cam.counted ||= new Map()).set(number, look.time);
+        watch.in += got.in;
+        watch.out += got.out;
+      }
+      if (watch.enough === null) continue;
+      const { state, hit } = areaAlert(watch.alert, enough(there, watch.enough), now);
+      watch.alert = state;
+      if (hit) told.push(tellHit(watch, look, hit, there.length));
+    }
+    if (shown.has(cam.key)) {
+      for (const [number, at] of cam.counted || []) if (look.time < at || look.time - at > COUNTED_FOR) cam.counted.delete(number);
+      for (const t of cam.tracks?.list || []) if (t.time === look.time && cam.counted?.has(t.id)) marks.set(t.box, 2);
+      const ids = new Map(cam.shows.list.filter((t) => t.time === look.time).map((t) => [t.box, t.id]));
+      const boxes = sightings(found.filter((d) => mine.some((watch) => asks(watch, d))).map((d) => ({ ...d, id: ids.get(d.box), mark: marks.get(d.box) })))
+        .map(([kind, sure, l, t, r, b, ...more]) => [kind, sure, ...inPixels([l, t, r, b], look), ...more]);
+      postMessage({ type: 'seen', camera: cam.id, time: look.time, w: look.w, h: look.h, boxes });
+    }
+    return Promise.all(told);
+  }
+
+  async function lookAt(looks) {
+    const held = model;
+    const used = spec;
+    let told = [];
+    let running = false; // the model itself runs: only its failure says something about the model
+    try {
+      const { size } = held.input;
+      const n = looks.length;
+      squares ||= canvas(size, size, { willReadFrequently: false });
+      sized(squares, size, size * n);
+      input = input?.length >= 3 * size * size * n ? input : new Float32Array(3 * size * size * most);
+      await fill(squares.ctx, input, looks, size, used.kind === 'yolox');
+      let from = 0;
+      // Every watch leaves out what it is not sure enough of itself; the model's answer is read at the lowest.
+      const sure = looks.map((look) => Math.min(...of(look.cam).map((w) => w.sure), 1));
+      running = true;
+      const each = await inTurn(async () => {
+        from = performance.now();
+        const out = await run(held.session, held.input, input.subarray(0, 3 * size * size * n), n);
+        try {
+          if (used.kind === 'yolox') asYolox(out[held.session.outputNames[0]], size, used.kinds);
+          const all = await fetched(out);
+          return looks.map((look, i) => detections(held, used, all, i, n, look.fit, sure[i]));
+        } finally {
+          release(out);
+        }
+      });
+      running = false;
+      const now = performance.now();
+      runs.push({ at: now, ms: now - from });
+      while (runs.length > 100 || now - runs[0].at > 5000) runs.shift();
+      if (model === held) told = looks.map((look, i) => read(look, each[i]));
+    } catch (e) {
+      console.warn('watch:', e);
+      // A run on a model that was replaced meanwhile says nothing about the one that is there now. A picture that could
+      // not be prepared, or a look that could not be read, costs that look and nothing else.
+      if (model !== held) { /* over with its model */ }
+      else if (!running) looks.forEach((look) => of(look.cam).forEach((w) => { if (w.since) w.left += 1; }));
+      else if (looks.length > 1 && !(e instanceof Said)) single = true; // one at a time from here
+      else fail(e instanceof Said ? e.message : 'The watch failed in this browser.');
+    } finally {
+      // The small picture of a hit is read before it is let go.
+      looks.forEach((look, i) => {
+        look.cam.busy = false;
+        look.small.then((bitmap) => bitmap.close(), () => {});
+        Promise.resolve(told[i]).then(() => look.still).then((bitmap) => bitmap.close(), () => {});
+      });
+    }
+  }
+
+  function pump() {
+    if (running || !model || !queue.length) return;
+    running = true;
+    lookAt(queue.splice(0, single ? 1 : most)).finally(() => { running = false; pump(); });
+  }
+
+  // ----- what the page is told
+
+  function stateOf(watch, now) {
+    const base = { id: watch.id, state: 'error', text: watch.error, looks: 0, wanted: watch.rate, age: 0, left: watch.left, inside: 0, use: watch.use, in: watch.in, out: watch.out, most: watch.most };
+    if (watch.error) return base;
+    const cam = cameras.get(watch.camera);
+    base.wanted = cam.rate; // one look serves all watches of a camera, at the highest rate of them
+    const stale = cam.came ? now - cam.came > STALE : model && cam.socket && now - cam.opened > STALE;
+    base.text = cam.problem || (stale ? NO_PICTURE : '');
+    if (base.text) return { ...base, state: 'nopicture' };
+    if (!model || !cam.came || !watch.since) return { ...base, state: 'starting' };
+    const list = watch.looks.filter((at) => now - at < RATE_OVER);
+    const full = now - watch.since >= RATE_OVER;
+    const looks = full ? (list.length * 1000) / RATE_OVER : list.length > 1 ? ((list.length - 1) * 1000) / (list.at(-1) - list[0]) : 0;
+    return { ...base, state: full && looks < SLOW * cam.rate ? 'slow' : 'running', looks: Math.round(looks * 10) / 10, age: Math.round(median(cam.ages) ?? 0), inside: watch.inside };
+  }
+
+  function states(now) {
+    const spent = runs.filter((r) => now - r.at <= 5000);
+    const over = Math.max(1000, Math.min(5000, now - readyAt));
+    postMessage({
+      type: 'states',
+      watches: watches.map((w) => stateOf(w, now)),
+      total: {
+        engine: model?.engine ?? '',
+        run: Math.round(median(spent.map((r) => r.ms)) ?? 0),
+        busy: model ? Math.min(1, Math.round((spent.reduce((sum, r) => sum + r.ms, 0) / over) * 100) / 100) : 0,
+        cameras: [...cameras.values()].filter((cam) => cam.socket).length,
+      },
+    });
+  }
+
+  function tick() {
+    const now = performance.now();
+    if (model) {
+      for (const cam of cameras.values()) {
+        if (!cam.socket) {
+          if (now >= cam.retryAt) connect(cam);
+          continue;
+        }
+        if (!cam.waiting && now - cam.heard > SILENT) { lost(cam, NO_PICTURE); continue; }
+        // Cameras of one rate are due at the same moment, so that their pictures go into one run.
+        const slot = Math.floor((now * cam.rate) / 1000);
+        if (slot !== cam.slot) { cam.slot = slot; take(cam); }
+      }
+      pump();
+    }
+    if (now - toldAt >= 1000) { toldAt = now; states(now); }
+  }
+
+  // ----- the list
+
+  /** Lets go of the looks that wait for a run. */
+  function unqueue() {
+    for (const look of queue.splice(0)) {
+      look.cam.busy = false;
+      for (const made of [look.small, look.still]) made.then((bitmap) => bitmap.close(), () => {});
+    }
+  }
+
+  /** Nothing runs any more; the model stays loaded. */
+  function quiet() {
+    clearInterval(ticker);
+    ticker = 0;
+    cameras.forEach(closeSocket);
+    cameras.clear();
+    unqueue();
+    for (const c of [squares, whole]) if (c) c.canvas.width = c.canvas.height = 1;
+    runs = [];
+  }
+
+  function fail(text) {
+    loads += 1;
+    quiet();
+    watches = [];
+    model = etag = null;
+    postMessage({ type: 'end', why: 'error', text });
+  }
+
+  async function loadModel(wanted) {
+    const mine = ++loads;
+    model = null;
+    etag = wanted.etag;
+    try {
+      const made = await inTurn(() => modelOf(wanted));
+      if (mine !== loads) return;
+      model = made;
+      spec = wanted;
+      single = false;
+      input = null;
+      most = made.input.batch ? Math.max(1, Math.min(BATCH, CAMERAS_AT_MOST, Math.floor(TALLEST / made.input.size))) : 1;
+      readyAt = performance.now();
+      if (made.engine === 'webgpu') {
+        Promise.resolve(ort.env.webgpu.device).then((device) => device.lost.then(() => {
+          if (model !== made) return;
+          forgetModel();
+          fail('The graphics card stopped. Start the watch again.');
+        }), () => {});
+      }
+      if (watches.length) postMessage({ type: 'watching', engine: made.engine });
+    } catch (e) {
+      console.warn('watch:', e);
+      if (mine === loads) fail(e instanceof Said ? e.message : 'The watch failed in this browser.');
+    }
+  }
+
+  return {
+    set(job) {
+      const before = new Map(watches.map((w) => [w.id, w]));
+      const wanted = new Map(); // key → { id, rate, points }
+      const idle = !watches.length;
+      watches = (Array.isArray(job.watches) ? job.watches : []).map((one, i) => {
+        const id = String(one?.id);
+        const rate = one?.rate > 0 ? Math.min(RATE_AT_MOST, one.rate) : RATE;
+        const use = one?.use ?? 'alert';
+        const old = before.get(id);
+        // The counters live with the watch; another use counts something else.
+        const counts = !old ? counted(one?.counts) : old.use === use ? { in: old.in, out: old.out, most: old.most } : counted();
+        const refused = (error) => ({ id, camera: null, error, use, ...counts, rate, left: 0 });
+        if (i >= WATCHES_AT_MOST) return refused(TOO_MANY_WATCHES);
+        if (typeof one?.camera !== 'string' || !one.camera) return refused('This watch names no camera.');
+        if (!USES.has(use)) return refused('This kind of watch is not known.');
+        const line = use === 'line' ? one.line : null;
+        if (use === 'line' && !isLine(line)) return refused('The line cannot be used.');
+        const area = use === 'line' ? null : one.area ?? null; // a line needs the room around it
+        if (!isArea(area)) return refused('The area cannot be used.');
+        const atLeast = use === 'count' ? one.atLeast ?? null : null;
+        if (atLeast !== null && !(Number.isInteger(atLeast) && atLeast >= 1 && atLeast <= AT_LEAST_AT_MOST)) return refused('The number for the alert cannot be used.');
+        const key = one.camera.toLowerCase();
+        let cam = wanted.get(key);
+        if (!cam) {
+          if (wanted.size >= CAMERAS_AT_MOST) return refused(TOO_MANY_CAMERAS);
+          wanted.set(key, cam = { id: one.camera, rate, points: [], whole: false });
+        }
+        cam.rate = Math.max(cam.rate, rate);
+        if (area) cam.points.push(...area); else cam.whole = true;
+        const kinds = new Set(Array.isArray(one.kinds) ? one.kinds.filter(Number.isInteger) : []);
+        const sure = one.sure >= 0 && one.sure <= 1 ? one.sure : 0.5;
+        const sign = JSON.stringify([key, [...kinds].sort(), sure, use, area, line, atLeast]);
+        if (old?.sign === sign) return Object.assign(old, { rate });
+        return { id, camera: key, error: '', sign, use, ...counts, kinds, sure, area, line, enough: use === 'alert' ? 1 : atLeast, rate, alert: undefined, crossed: undefined, looks: [], since: 0, left: 0, inside: 0 };
+      });
+      for (const [key, cam] of cameras) {
+        if (wanted.has(key)) continue;
+        closeSocket(cam);
+        cameras.delete(key);
+      }
+      for (const [key, { id, rate, points, whole: all }] of wanted) {
+        let cam = cameras.get(key);
+        if (!cam) {
+          cam = { key, id, socket: null, retryAt: 0, tries: 0, problem: '', inside: new Map(), number: 0, held: [], latest: null, ages: [], slot: 0, busy: false, drawing: false, came: 0 };
+          cameras.set(key, cam);
+        }
+        cam.rate = rate;
+        cam.region = all ? [0, 0, 1, 1] : roomAround(points);
+      }
+      if (!watches.length) { quiet(); return; }
+      if (job.model?.etag !== etag) {
+        cameras.forEach(closeSocket); // another model may ask for another size
+        unqueue();
+        loadModel(job.model);
+      } else if (idle && model) {
+        readyAt = performance.now();
+        postMessage({ type: 'watching', engine: model.engine });
+      }
+      ticker ||= setInterval(tick, TICK);
+    },
+    show(ids) { shown = new Set((Array.isArray(ids) ? ids : []).map((id) => String(id).toLowerCase())); },
+    reset(id) {
+      for (const w of watches) {
+        if (w.id !== String(id)) continue;
+        w.in = w.out = 0;
+        w.most = w.use === 'count' ? w.inside ?? 0 : 0; // the most starts from what is there now
+      }
+    },
+  };
+}
+
 let current = null;
+let watching = null;
 self.onmessage = (e) => {
   const m = e.data;
   if (m?.type === 'probe') probeFile(m.file);
   else if (m?.type === 'start') { current?.drop(); current = search(m); }
   else if (m?.type === 'stop') current?.stop();
+  else if (m?.type === 'watch') (watching ||= watcher()).set(m);
+  else if (m?.type === 'show') (watching ||= watcher()).show(m.cameras);
+  else if (m?.type === 'reset') watching?.reset(m.id);
 };
