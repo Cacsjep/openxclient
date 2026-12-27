@@ -399,11 +399,29 @@ pub fn is_smart_client(folder: &Path) -> bool {
     folder.join("Client.exe").is_file() && folder.join("Player").join(PLAYER_EXE).is_file()
 }
 
+/// A folder somebody named, as Windows resolves it (links, junctions and `..` followed), when that lies on a drive of
+/// this computer and is a Smart Client with a Player: what was looked at is what is read afterwards, and a junction
+/// on an own drive does not lead to a share somebody else may write to.
+pub fn smart_client_at(folder: &Path, remote: impl Fn(char) -> bool) -> Option<PathBuf> {
+    use std::path::{Component, Prefix};
+    let real = folder.canonicalize().ok()?;
+    let own = match real.components().next() {
+        Some(Component::Prefix(p)) => matches!(p.kind(), Prefix::VerbatimDisk(letter) | Prefix::Disk(letter) if !remote(letter as char)),
+        _ => false,
+    };
+    if !own || !is_smart_client(&real) {
+        return None;
+    }
+    // Without the `\\?\` Windows puts in front: the folder is shown.
+    Some(real.to_str().and_then(|r| r.strip_prefix(r"\\?\")).map(PathBuf::from).unwrap_or(real))
+}
+
 /// The folder of the Smart Client whose Player goes with an export: the one set, else the usual one.
 pub fn smart_client(store: &Store) -> Option<PathBuf> {
-    let set = store.setting(SETTING).filter(|f| !f.trim().is_empty()).map(PathBuf::from);
-    let folder = set.or_else(|| std::env::var_os("ProgramFiles").map(|p| Path::new(&p).join("Milestone").join("XProtect Smart Client")))?;
-    is_smart_client(&folder).then_some(folder)
+    match store.setting(SETTING).filter(|f| !f.trim().is_empty()) {
+        Some(set) => smart_client_at(Path::new(&set), crate::win::drive_is_remote),
+        None => std::env::var_os("ProgramFiles").map(|p| Path::new(&p).join("Milestone").join("XProtect Smart Client")).filter(|f| is_smart_client(f)),
+    }
 }
 
 /// A file the Player adds to a download.
@@ -553,6 +571,25 @@ pub(crate) mod tests {
         assert!(walk(&root, &[], 3, u64::MAX).is_err() && walk(&root, &[], 100, 10).is_err());
         std::fs::remove_file(root.join("Client.exe")).unwrap();
         assert!(!is_smart_client(&root));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_named_folder_is_taken_as_windows_resolves_it_and_only_on_an_own_drive() {
+        let root = smart_client_stand_in();
+        let real = root.canonicalize().unwrap();
+        let shown = PathBuf::from(real.to_str().unwrap().strip_prefix(r"\\?\").unwrap());
+        assert_eq!(smart_client_at(&root, |_| false), Some(shown.clone()));
+        // A way with `..` in it, and a junction to it: the folder itself is answered, not the way there.
+        assert_eq!(smart_client_at(&root.join("Player").join(".."), |_| false), Some(shown.clone()));
+        let link = folder("client-link").join("to");
+        assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&root).output().unwrap().status.success());
+        assert_eq!(smart_client_at(&link, |_| false), Some(shown));
+        // What it resolves to decides about the drive, and a folder that is not there or no Smart Client is none.
+        assert_eq!(smart_client_at(&link, |_| true), None);
+        assert_eq!(smart_client_at(&root.join("Resources"), |_| false), None);
+        assert_eq!(smart_client_at(&root.join("not here"), |_| false), None);
+        std::fs::remove_dir(&link).unwrap();
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -1420,7 +1420,7 @@ pub async fn put_export_settings(State(app): State<App>, Extension(Who(who)): Ex
         if folder.chars().count() > crate::xprotect::FOLDER_AT_MOST || folder.chars().any(char::is_control) || !path.is_absolute() || !on_a_drive {
             return Err(bad(format!("The folder is a full path on a drive of the computer of OpenXClient, of at most {} characters.", crate::xprotect::FOLDER_AT_MOST)));
         }
-        if !crate::xprotect::is_smart_client(path) {
+        if crate::xprotect::smart_client_at(path, crate::win::drive_is_remote).is_none() {
             return Err(bad("This folder does not hold the XProtect Smart Client: it needs Client.exe and Player\\SmartClient-Player.exe."));
         }
     }
