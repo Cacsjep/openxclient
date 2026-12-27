@@ -56,7 +56,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   folders made, renamed and deleted where the user may: 6.13); grid with a layout editor, drag from the tree; tabs and a sequence through them; Live
   or Archive; links by hash; digital zoom (also by a rectangle); Smart Map and hotspot cells of XProtect views (6.19), a hotspot made by a right click, a map of ours or a dashboard in a cell of a view; stream statistics; settings of the browser.
 - Archive: playback of up to `archiveMaxCells` cameras on one clock with a timeline (recordings,
-  motion), speeds, reverse, single pictures, previous and next recording.
+  motion), speeds, reverse, single pictures, previous and next recording or bookmark.
 - PTZ: move, zoom, click to centre, presets, home; dead-man stop; back-off after a refusal.
 - Playback of one camera in its live cell, with a short timeline, while the others stay live (4.5).
 - PTZ presets (6.13): a menu on the live cell and in the PTZ layer, made, renamed, set to another position, made the

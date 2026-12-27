@@ -175,8 +175,8 @@ Under it:
 - **Play** / **Pause**, with the **speed** as an arc round it: ¼×, ½×, 1×, 2×, 4×, 8×, 16×, 32×. Press or drag on the
   arc, or turn the mouse wheel over it. The number below it, or the right mouse button, goes back to 1×.
 - A **jump button** on each side, back and on. It does the jump you used last and names it, for example **10 min**.
-  The small arrow beside it lists them all: one picture, 10 seconds, 1 minute, 10 minutes, 1 hour, 1 day and the
-  previous or next recording. The one you choose is done at once, and is on both buttons from then on.
+  The small arrow beside it lists them all: one picture, 10 seconds, 1 minute, 10 minutes, 1 hour, 1 day, the
+  previous or next recording and the previous or next bookmark, in the camera or in the view. The one you choose is done at once, and is on both buttons from then on.
 - The list on the left also has **Play backwards** and **The first recording**, the one on the right **The newest
   recordings**. While it plays backwards the number has a minus; a press on Play pauses.
 
@@ -195,6 +195,10 @@ steps of about a second.
 A gap in the recordings is skipped, also by a jump: where no camera shown has a recording it goes on to the next
 one, or back to the end of the one before. At the newest recording, **Next recording** says "There is no later
 recording."
+
+**Next bookmark in camera** and **Previous bookmark in camera** go to the nearest bookmark of the selected camera (with
+none selected: the last one that was, at first the first camera). **In view** they go to the nearest bookmark of all
+cameras on the timeline, and select the camera it belongs to. Bookmarks are looked for at most a year away. They are listed when your role lets you see the bookmarks of a camera shown.
 
 ## Time-lapse
 

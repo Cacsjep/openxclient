@@ -22,6 +22,30 @@ export async function readBookmarks(ids, from, to, quiet = false) {
   return { list: (got.bookmarks || []).map((b) => ({ ...b, camera: String(b.camera).toLowerCase() })), may, cut: !!got.cut };
 }
 
+/**
+ * The bookmark of these cameras whose moment is the next after `time` (`dir` 1) or the last before it (-1): { b, may }, `b` null
+ * when there is none within a year, `may` false when the user may see the bookmarks of none of them.
+ */
+export async function bookmarkBeside(ids, time, dir) {
+  // A day first, then further: most have one near, and at most 1000 come at once, the newest first.
+  for (const days of [1, 30, 365]) {
+    const from = dir > 0 ? time : time - days * 86400 * SECOND;
+    const end = dir > 0 ? time + days * 86400 * SECOND : time;
+    let best = null;
+    for (let to = end; ;) {
+      const got = await readBookmarks(ids, from, to, true);
+      if (!got.may.size) return { b: null, may: false };
+      for (const b of got.list) if (dir > 0 ? b.at > time && b.at <= end && (!best || b.at < best.at) : b.at < time && b.at >= from && (!best || b.at > best.at)) best = b;
+      // Cut: older ones are missing, and the next one after `time` is the oldest of them.
+      const on = Math.min(to, ...got.list.map((b) => b.end));
+      if (!got.cut || on >= to || on <= from || (dir < 0 && best)) break;
+      to = on;
+    }
+    if (best) return { b: best, may: true };
+  }
+  return { b: null, may: true };
+}
+
 const spanOf = (b) => {
   const day = when(b.begin, 'date');
   return `${day} ${when(b.begin, 'time')} – ${when(b.end, 'date') === day ? '' : `${when(b.end, 'date')} `}${when(b.end, 'time')}`;

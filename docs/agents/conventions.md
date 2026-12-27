@@ -625,6 +625,8 @@ see: Visuals and System are for administrators only, and Security shows others t
 - **Search of bookmarks** (owner's wish, 2026-12-19): a bookmark with a magnifier left of "Add a bookmark here", shown while the user may read
   the bookmarks of a camera played. Its dialog (`bookmarkList`) lists those of the cameras played, newest first: text (header, description,
   number, camera, user), a camera when there are several, a period (30 days at first; kept until sign-out). One pressed is gone to: its moment, a cell of its camera chosen.
+  **Next / Previous bookmark in camera** and **in view** in the lists of the jump buttons does the same (`hopBookmark` of `view.js`, `bookmarkBeside`): of the selected cell's camera (none selected: the last one), or of all cameras on the timeline, by the
+  moment, within a year; listed while the search button shows.
 - **Bookmarks on the Archive timeline** (owner's decisions 2026-12-17): a round badge in the accent
   colour (`--tl-book`) with a black bookmark in it (`badge` of `archive.js`; owner's choice 2026-12-18) on the camera's row at its moment, a 2 px line along its span above the row. The pointer on it
   shows a card on the page above the timeline (header, time, description, who made it; the timeline cuts off what sticks
@@ -672,7 +674,7 @@ see: Visuals and System are for administrators only, and Security shows others t
   always has the row below (the timeline is as wide as the pictures, the names lie over its left end). **Play is always play and pause**; the speed is an arc
   round it (`playdial.js`): a press or a drag, the mouse wheel, + and −, Up / Down on the arc; the number, or the right button, is 1× again; a minus
   before it while it plays backwards. **One jump button a side** (`JUMPS`, `jump` of `view.js`): a press does the jump used last on either side, which it names (`oxc.jump`, 10
-  minutes at first); the arrow beside it lists one picture, 10 s, 1 min, 10 min, 1 h, 1 day and the next or previous recording, on the left also "Play backwards" and the
+  minutes at first); the arrow beside it lists one picture, 10 s, 1 min, 10 min, 1 h, 1 day, the next or previous recording and the next or previous bookmark in the camera or in the view, on the left also "Play backwards" and the
   first recording, on the right the newest. One level, never deeper. A jump that ends where none of the cameras recorded goes on to the next recording, or back to the last 5 s of the one
   before (`pastGap` of `archive.js`, asked 200 ms after the last press); presses in a row count on from where the last one went. **The time in the middle is the date field** (`tl-now`, owner's idea): a press opens the calendar above it (`momentPopup` of `ui.js`: the month of the kit's `ak-date` and a
   `momentField`); a day goes there at once at the same time of day, Enter, Escape or a press elsewhere closes it. Left of Play bookmarks and locks, right what is taken
