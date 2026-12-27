@@ -23,6 +23,8 @@ An administrator does this once, under **System > OpenXClient > Object Tools** i
    how many kinds of object it knows. A file that cannot be used is removed again, and a message says why.
 3. In the card **Use**, switch on **Object search in the Archive and Object watch on live cameras**.
 
+![The page Object Tools: the card Model with the uploaded file, its family, picture size and kinds, and the card Use switched on](../../../assets/screens/object-tools.png)
+
 **Replace…** puts another model in its place. The bin removes the model and switches Object Tools off. These changes are
 written to Activity.
 
@@ -67,6 +69,8 @@ Play. You need *Playback* on the camera.
 6. The card says about how many pictures that is and how long it takes on this computer. Press the button
    **Search … to …**.
 
+![The card Object search over the Archive of one camera: the kind Person, how sure the model has to be, Draw an area, Only every other picture and the button Search](../../../assets/screens/object-search-card.png)
+
 The search reads the **key frames** of the recording, not every picture. A key frame often comes about once a second;
 the camera decides that. **Something that is in the picture for less time than lies between two looked-at pictures can
 be missed.** As an example: on one strong computer with a graphics card, a day of one Full HD camera took about 4
@@ -81,6 +85,8 @@ While it runs:
 - **Previous find** and **Next find** beside Play go from one to the next.
 - With **Bounding boxes in search results** in the [Client Settings](../views/#client-settings), what was seen is boxed
   on the picture that plays.
+
+![The Archive after an Object search for people: the finds as a green bar on the timeline, two boxes with Person and how sure the model was on the picture, Previous find and Next find](../../../assets/screens/object-search.png)
 
 The finds are not kept: they are gone when you leave the Archive. An Object search and a
 [Metadata search](../archive/#metadata-search) share the timeline, so starting one ends the other. A search is written
@@ -104,6 +110,8 @@ need to see the camera live.
 **Show detections** uses the computer as a watch does, the whole time it is on. A small dialog reminds you of that before it starts. Switch it off when you are done: while it
 is on, the picture says **Showing detections** and the round eye button at the top right stays in the warning colour.
 It ends by itself when you sign out or reload the page.
+
+![A live camera with the tool bar of Object watch, a drawn area that is watched, blue boxes round the people in it, the card of the area and its alert in the alarm bar](../../../assets/screens/object-watch.png)
 
 Each thing you draw has a card beside it: **Name** (such as "Gate" or "Yard"), **Looks for** (the kinds of object),
 **Sure from** (how sure the model has to be), **Speed** and, for an area, **Used for**. Under them are the **State** and what was
