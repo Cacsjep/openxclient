@@ -80,7 +80,8 @@ const href = (h: string) => (/^[a-z]+:/i.test(h) ? h : base + h.replace(/^\//, '
 		else
 			Promise.all([get(`https://api.github.com/repos/${repo}/releases?per_page=100`), get(`https://api.github.com/repos/${repo}`)])
 				.then(([releases, info]) => {
-					const published = (releases as { draft: boolean; prerelease: boolean; tag_name: string; assets?: { download_count?: number }[] }[]).filter((r) => !r.draft);
+					// Only the versions of the program (`v1.2.3`, `v1.2.3-rc.1`): a release of something else (the object models) is neither the version nor a download of it.
+					const published = (releases as { draft: boolean; prerelease: boolean; tag_name: string; assets?: { download_count?: number }[] }[]).filter((r) => !r.draft && /^v\d+\.\d+\.\d+/.test(r.tag_name));
 					const latest = published.find((r) => !r.prerelease);
 					const total = published.reduce((sum, r) => sum + (r.assets ?? []).reduce((a, b) => a + (b.download_count ?? 0), 0), 0);
 					const s: Stats = { total, version: (latest?.tag_name ?? '').replace(/^v/, ''), stars: info.stargazers_count ?? 0, t: Date.now() };
