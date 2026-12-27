@@ -1,6 +1,6 @@
 {
-  "basedOn": "1.4.0",
-  "updated": "2026-12-26",
+  "basedOn": "1.5.0",
+  "updated": "2026-12-27",
   "statuses": {
     "built": { "label": "Built", "weight": 1, "meaning": "In OpenXClient. If something does not work on your system, open an issue on GitHub." },
     "differ": { "label": "Built differently", "weight": 1, "meaning": "The same need is met in OpenXClient's own way; the row says how." },
@@ -293,6 +293,8 @@
       { "name": "A reason before playback and export", "status": "built", "text": "A user group can ask its members why they open recordings: before Archive opens, before an alarm plays from its moment, and with every export. The reason goes into Activity; the service refuses without one.", "milestone": "No such prompt was found in Milestone's documentation; Milestone has restrictions of recordings and dual authorization, which are other things.", "where": "api/reasons.rs, reasons.js", "docs": "guide/user-groups/#ask-for-a-reason" },
       { "name": "XVideo-Wall", "status": "built", "text": "Event-driven control of users' own Viewing mode, by users and user groups (row above, under Views).", "milestone": "Milestone sends video on an event to Smart Wall monitors and Matrix recipients.", "docs": "guide/video-wall/" },
       { "name": "Roles as one matrix", "status": "built", "text": "Every role with its members by user group, or with the overall security of every area, in one table.", "milestone": "Management Client shows one role at a time.", "docs": "guide/roles/#the-list" },
+      { "name": "Object search in recordings", "status": "built", "text": "In the Archive: a model you upload looks at the key frames of one camera over up to 7 days, in your browser, and marks on the timeline where people, cars or other objects were seen, in the whole picture or an area you draw.", "milestone": "Smart Client searches metadata that analytics of the cameras or add-ons send, and motion.", "where": "objectsearch.js, objects-worker.js; objectsearch.rs; /api/archive/objects", "docs": "viewing/object-tools/#object-search" },
+      { "name": "Object watch on live pictures", "status": "built", "text": "On a live picture: an alert when an object is in an area, a count of what crosses a line or is in an area, with alerts of your own in the alarm panel. It runs in your browser while the page is open; the alerts are not Milestone alarms.", "milestone": "Alarms from analytics need an analytics product that sends events to XProtect.", "where": "objectwatch.js, objectalerts.js", "docs": "viewing/object-tools/#object-watch" },
       { "name": "Smart bar", "status": "built", "text": "Ctrl+K in both modes: one field that finds cameras, groups, views, open alarms, pages and commands and goes there.", "milestone": "Modelled on a third-party Smart Client plug-in; not in Milestone's clients out of the box.", "where": "smartbar.js", "docs": "start/smart-bar/" },
       { "name": "AI assistant", "status": "built", "text": "Questions about the system in the smart bar, in your own words, answered with a model you choose (Claude, or any server with the OpenAI chat API, on your own computer too); it shows and opens what it names. Offered once an administrator adds one, to those each entry names.", "where": "assistant.rs, assistant.js", "docs": "start/assistant/" },
       { "name": "Changes through the AI assistant", "status": "built", "text": "Ask it to rename, switch on or off or set the streams of many cameras at once: it shows a card of what would change, made only when you press it. Other changes are not proposed.", "where": "assistant/proposals.rs, assistant.js", "docs": "start/assistant/#changes" },
@@ -344,6 +346,7 @@
     "Cameras with a privacy mask are shown with the mask painted by the browser, which so receives the unmasked picture; they are not exported, and a lift lasts 30 minutes.",
     "An evidence lock is set and lifted here, not extended or shortened.",
     "A rule imported from a file arrives switched off. A rule whose event only the other system has (its user-defined, generic and analytics events, the events of a plug-in), or that names a preset, a patrolling profile or a video wall monitor this system lacks, is not imported.",
+    "Object watch runs in the browser of whoever started it, while the page is open and in sight; its alerts are kept in that browser and are not Milestone alarms.",
     "A dashboard is shared by Milestone roles; a user who is in a role only through a Windows group does not see it.",
     "The Milestone logs need XProtect 2026 R1 or newer with the API Gateway."
   ]

@@ -7,8 +7,11 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-27
+
 ### Added
 
+- **Object Tools**: Search recordings for people, cars and other objects and watch live cameras for them in an area, across a line or by number, with a model you upload that runs in your browser; see the docs for the limits.
 - **XProtect format**: Recordings can be exported in Milestone's own format, signed and with a password, with the Smart Client Player; see the docs for the limits.
 - **Maps without a tile server**: Upload a map file (MBTiles) under Tile Servers and OpenXClient draws geographic maps from it, with no way to the internet; see the docs for the limits.
 - **Rule log**: Read what your rules wrote into Milestone's rule log under System > Milestone, like the audit log and the system log.
