@@ -9340,7 +9340,9 @@ mod tests {
         let client = crate::xprotect::tests::smart_client_stand_in();
         let folder = client.to_string_lossy().into_owned();
         let (status, said) = set(&folder).await;
-        assert_eq!((status, serde_json::from_str::<Value>(&said).unwrap()), (200, json!({ "smartClientFolder": folder, "inUse": folder })));
+        // In use is the folder as Windows resolves it (a short name of the way there written out), without the `\\?\` in front.
+        let resolved = client.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        assert_eq!((status, serde_json::from_str::<Value>(&said).unwrap()), (200, json!({ "smartClientFolder": folder, "inUse": resolved })));
         assert_eq!((set(&folder).await.0, app.store.audit_page("Settings", 0, 10).1), (200, 1));
         let _ = std::fs::remove_dir_all(client);
         // The limits the page goes by.

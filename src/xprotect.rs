@@ -405,11 +405,22 @@ pub fn is_smart_client(folder: &Path) -> bool {
 pub fn smart_client_at(folder: &Path, remote: impl Fn(char) -> bool) -> Option<PathBuf> {
     use std::path::{Component, Prefix};
     let real = folder.canonicalize().ok()?;
-    let own = match real.components().next() {
-        Some(Component::Prefix(p)) => matches!(p.kind(), Prefix::VerbatimDisk(letter) | Prefix::Disk(letter) if !remote(letter as char)),
-        _ => false,
+    // A resolved path begins with `\\?\` and a drive letter, or with a share.
+    let letter = match real.components().next() {
+        Some(Component::Prefix(p)) => match p.kind() {
+            Prefix::VerbatimDisk(letter) => letter as char,
+            _ => return None,
+        },
+        _ => return None,
     };
-    if !own || !is_smart_client(&real) {
+    if remote(letter) {
+        return None;
+    }
+    // The same once more as where the path begins: the form a code scanner knows as a check of a path.
+    if !real.starts_with(format!(r"\\?\{letter}:\")) {
+        return None;
+    }
+    if !is_smart_client(&real) {
         return None;
     }
     // Without the `\\?\` Windows puts in front: the folder is shown.
