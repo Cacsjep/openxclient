@@ -2352,6 +2352,8 @@ polyline.mp-dshape { fill: none; }
 .xr-address, .xr-pair { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .xr-address code { flex-basis: 100%; min-width: 0; font-size: 12px; overflow-wrap: anywhere; user-select: all; }
 .xr-pair > ak-field { flex: 1 1 90px; min-width: 0; }
+.xr-pair > ak-select { flex: 0 1 120px; min-width: 0; }
+.xr-pair > ak-select.xr-wide { flex: 1 1 140px; width: auto; }
 .xr-runbar { display: flex; gap: 8px; margin-top: 12px; }
 .xr-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--sec); }
 .xr-box { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 6px 10px; border-radius: var(--r); background: var(--group); }

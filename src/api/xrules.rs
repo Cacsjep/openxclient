@@ -219,7 +219,8 @@ pub async fn run(State(app): State<App>, Extension(Who(who)): Extension<Who>, Ex
 
 /// `GET` and `POST /api/hook/{key}`: fires the "HTTP request arrives" node of that address and
 /// answers 204 at once; the rule runs after. A key nobody has, a rule that is off and a draft
-/// answer the same 404. A body is read up to the limit of who is not signed in and thrown away.
+/// answer the same 404. A body is read up to the limit of who is not signed in; of it only the
+/// values the node picks go on.
 pub async fn hook(State(app): State<App>, Path(key): Path<String>, request: Request) -> Response {
     // HEAD would be served by the handler of GET, and must not fire anything.
     if !matches!(*request.method(), Method::GET | Method::POST) {
@@ -252,7 +253,15 @@ pub async fn hook(State(app): State<App>, Path(key): Path<String>, request: Requ
     if let Err(e) = not_too_often(&key, "Requests to one hook", CALLS_TO_ONE) {
         return e.into_response();
     }
-    app.xrules.arrived(&at);
+    // `to_the_end` has read the body of a POST already; of a GET it is read here, with the same
+    // limits and the same answers, and nothing runs when it is refused.
+    let (parts, body) = request.into_parts();
+    let body = match super::whole_body(body, super::UNKNOWN_BODY_AT_MOST, super::UNKNOWN_BODY_WITHIN).await {
+        Ok(body) => body,
+        Err(refused) => return refused,
+    };
+    let content_type = parts.headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    app.xrules.arrived(&at, &xhttp::Arrived { body: std::str::from_utf8(&body).ok(), content_type, query: parts.uri.query().unwrap_or("") });
     StatusCode::NO_CONTENT.into_response()
 }
 

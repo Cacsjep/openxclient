@@ -89,6 +89,7 @@ export function nodeWords(node) {
       return say(label || 'Event', node.event ? (n ? `${n} ${n === 1 ? 'source' : 'sources'}` : 'Any source') : '');
     }
     case 'hook': {
+      if ((node.picks || []).some((p) => !p.name || (p.from !== 'text' && !p.path))) need.push('Finish the values');
       signInNeeds(node, need);
       return say(label || 'HTTP request arrives', node.auth === 'none' ? 'No sign-in' : SIGN_INS[node.auth] || '');
     }
@@ -104,9 +105,10 @@ export function nodeWords(node) {
     }
     case 'schedule': return say(label || 'Schedule', `${node.from} to ${node.to}`, daysList(node.days) || 'Every day');
     case 'compare': {
-      chosen(node.point, 'Choose the data point');
-      const is = nodeKind(node) === 'switch' ? `Is ${node.is}` : nodeKind(node) === 'text' ? `Is exactly ${quoted(node.text, 24)}` : `${RELATIONS[node.is] || node.is} ${node.value}`;
-      return say(label || 'Data point', is);
+      const picked = node.pick !== undefined;
+      chosen(picked ? node.pick : node.point, picked ? 'Choose the value' : 'Choose the data point');
+      const is = node.is === 'missing' ? 'Is missing' : nodeKind(node) === 'switch' ? `Is ${node.is}` : nodeKind(node) === 'text' ? `Is exactly ${quoted(node.text, 24)}` : `${RELATIONS[node.is] || node.is} ${node.value}`;
+      return say(picked ? (node.pick ? `{${node.pick}}` : 'Picked value') : label || 'Data point', is);
     }
     case 'all': return say(`All within ${node.within} s`, label);
     case 'any': return say('Any of', label);
@@ -141,6 +143,10 @@ export function nodeWords(node) {
     case 'point': {
       chosen(node.point, 'Choose the data point');
       const value = node.value ?? (node.op === 'set' ? 0 : 1);
+      if (node.from !== undefined) {
+        chosen(node.from, 'Choose the value');
+        return say(node.from ? `Set to {${node.from}}` : 'Set', label);
+      }
       const does = nodeKind(node) === 'switch' ? { on: 'Switch on', off: 'Switch off', toggle: 'Switch over' }[node.op]
         : nodeKind(node) === 'text' ? `Set to ${quoted(node.text, 24)}`
           : node.op === 'set' ? `Set to ${value}` : `Count ${node.op === 'down' ? 'down' : 'up'} by ${value}`;

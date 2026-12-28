@@ -119,8 +119,10 @@
   own so that a device with an old password locks nobody out of the page, and the count of all of them is kept for
   each hook, so that one hook's guesser closes no other. 120 requests a minute from one address (1000 addresses
   counted apart, the rest together) and 120 to one hook, where the node has a sign-in only those that passed it
-  (a replayed Digest header does not). An unknown key, a rule that is off and a draft are one 404. A body is at most 64 KB and is read
-  whole before the hook looks at its own limits, then thrown away; and the caller learns nothing of what the rule does. The log shows the first four characters of the
+  (a replayed Digest header does not). An unknown key, a rule that is off and a draft are one 404. A body is at most 64 KB; of it and of
+  the query only the values the node picks go on (4.5.15: hostile text, bounded, one line, escaped per place like
+  any other value, never in the service's log; in Activity only as the earlier text of a text point changed by hand,
+  4.5.15); and the caller learns nothing of what the rule does. The log shows the first four characters of the
   key and nothing of the query. Without a sign-in of the node, and over `http` with any sign-in but Digest, whoever
   can read the traffic can call it.
 - An external sign-in (5.8) needs no exception: the browser comes back to the static page, which posts `code` and `state` from
@@ -204,7 +206,9 @@ as text. The service downloads and runs nothing.
 - **The secrets of the HTTP nodes of XRules** (password, token, key of a `http` or `hook` node) are sealed like the
   service account's password (DPAPI) inside the stored rule. No answer carries them, sealed or not (`Rule::shown`:
   `{"set":true}`); the address of a hook goes to administrators only, and not to the assistant's model (its
-  `xrules_list` holds the kinds of the nodes only). A kept secret of a request is not sent to another server: a
+  `xrules_list` holds the kinds of the nodes only, and `xrules_log` not the picked values of a run). Picked text can
+  still reach a model through what an action said (`xrules_log`) and through the text of a text data point
+  (`points_list`): it is outside text, like a name from Milestone (0.3). A kept secret of a request is not sent to another server: a
   changed server or way to sign in, and switching "Accept any certificate" on, asks for it again. In the page a
   typed secret is no step of undo and no step brings one back (`xsecret.js`). **Headers, address and body of a request are no secrets**:
   every administrator reads them.
@@ -463,7 +467,8 @@ administrator types the address. What makes it acceptable, and must stay:
 ### 5.12 Requests a rule sends
 
 The "Send HTTP request" node of XRules (`xhttp.rs`, 4.5.15) calls an address an administrator wrote into a rule, not
-one of the settings or of Milestone, and never one that came with a request or an event: a value in braces cannot
+one of the settings or of Milestone, and never one that came with a request or an event: a value in braces (a picked
+value and a data point too, which may be empty and are not filled while the address is checked) cannot
 stand where the server is named (scheme, host and port are read from the address as it is called, filled two
 different ways, and must come out the same; what follows `://` starts with the name, not with a slash).
 

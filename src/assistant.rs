@@ -677,6 +677,13 @@ mod tests {
     }
 
     #[test]
+    fn a_model_gets_no_picked_value_of_a_run_of_xrules() {
+        let mut value = json!({ "rows": [{ "outcome": "Ran: 1 action ok", "detail": { "passed": ["h"], "values": ["temp = 21"], "actions": [] } }] });
+        hide(&mut value, super::tools::tool("xrules_log").unwrap().hide);
+        assert_eq!(value, json!({ "rows": [{ "outcome": "Ran: 1 action ok", "detail": { "passed": ["h"], "actions": [] } }] }));
+    }
+
+    #[test]
     fn a_model_gets_the_data_points_of_a_map_and_no_corner_of_its_areas() {
         let items = json!({ "areas": [{ "name": "Yard", "points": [[0.1, 0.2]] }], "points": [{ "id": "p1", "point": "d1" }] });
         let shown = json!({ "areas": [{ "name": "Yard" }], "points": [{ "id": "p1", "point": "d1" }] });

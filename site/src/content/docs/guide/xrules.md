@@ -50,7 +50,8 @@ States:
 
 - **Schedule**: true between two times of day, on chosen days. One that passes midnight belongs to the day it begins on.
 - **Compare**: true while a [data point](#data-points) is above, below, equal to, at least or at most a number, is on or
-  off, or is exactly a text.
+  off, or is exactly a text. It can also compare a [value picked from an HTTP request](#values-from-a-request): a number,
+  an exact text, or whether it is missing.
 
 Logic:
 
@@ -69,6 +70,7 @@ Actions:
 - **Trigger event**: a [user-defined event](../rules-events/#user-defined-events).
 - **Set an output**: on or off.
 - **Data point**: counts a number up or down or sets it, switches an on/off data point on, off or over, or sets a text.
+  It can set any of them from a [value picked from an HTTP request](#values-from-a-request).
 - **Send HTTP request**: a GET or POST to an address, see [HTTP requests](#http-requests).
 
 The actions at Milestone are carried out with the service account.
@@ -93,18 +95,45 @@ curl --digest -u device:your-password -X POST https://vms.example:5290/api/hook/
 ```
 
 The answer is `204` at once and says nothing about the rule. An address of a rule that is off answers like one that does
-not exist. Whatever is sent with the request is not used; a body may have up to 64 KB. Up to 120 requests a minute
+not exist. Of what is sent with the request only the [values the node picks](#values-from-a-request) are used; a body
+may have up to 64 KB. Up to 120 requests a minute
 are taken from one computer, and 120 to one address; where the node asks for a sign-in, only requests that passed it
 count for the address, and wrong passwords at one address do not close another. With the certificate the service
 made itself, a program must be told to accept it (`curl -k`) or be given that certificate. Without encryption, anything
 sent can be read on the way.
+
+### Values from a request
+
+The node "HTTP request arrives" can pick up to 8 values from what arrives. Each has a name and a place to take it from:
+
+- **JSON path**: a place in a JSON body, such as `sensors.temp` or `items[0].id`.
+- **Field**: a parameter of the address, or a field of a form body.
+- **Whole body**: all the text.
+
+```sh
+curl -X POST 'https://vms.example:5290/api/hook/0123456789abcdef0123456789abcdef?door=on' -d '{"sensors":{"temp":21.5}}'
+```
+
+A value is one line of up to 200 characters. A name begins with a letter, holds letters, digits and `_`, and has up to
+24 characters. Write `{name}` where a text takes places, set a data point from it, or compare it. A number is written
+with a decimal point; on is `on`, `true` or `1`, and off is `off`, `false` or `0`. What is not there is missing: an
+action that names it, in a request, a headline or a text, is not carried out and says so in the run log, and so is one
+that sets a data point from a value of the wrong kind. A value that is there but empty is not missing. The run log
+shows the values of each run, each cut to 60 characters. A test by hand has no values.
+
+After **All within** and **In order** a rule has the values of the event that came last, the one that completed it.
+
+In a JSON body write a place inside quotes, as in `{"temp":"{temp}"}`. Without quotes, whoever sends the value decides
+what the body looks like.
 
 ### A rule sends a request
 
 "Send HTTP request" takes GET or POST, an `http` or `https` address, up to 10 headers, for a POST a body as JSON,
 text, form or XML, and a sign-in: Basic, Digest, Bearer token or an API key in a header. In the address, the headers
 and the body these are filled in: `{rule}`, `{time}`, `{event}`, `{source}`, `{eventId}`, `{sourceId}`,
-`{sourceType}`. The server's name in the address is written out.
+`{sourceType}`, the names of [picked values](#values-from-a-request) and `{point:Name}` for the value of the data point
+with that name. The same places work in the headline of a bookmark and in the text a data point is set to. The
+server's name in the address is written out.
 
 A request is sent once and has 10 seconds. A redirect is not followed. An answer of 200 to 299 counts as done, any
 other as failed with its number, in the run log. "Accept any certificate" is for a device that signs its own.
