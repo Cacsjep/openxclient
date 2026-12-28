@@ -20,7 +20,7 @@ const NAME_AT_MOST = 60;
 const copyOf = (x) => JSON.parse(JSON.stringify(x));
 
 export function xrulesPage(main, { chrome, param }) {
-  chrome({ title: 'XRules', icon: 'link' });
+  chrome({ title: 'XRules', icon: 'flow' });
   let gone = false;
   let rules = xrulesList() || [];
   let wanted = null; // the id of the rule the key names, until the list has it

@@ -34,8 +34,8 @@ const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info'
 /** The folder "XRules": "Data points" and then the rules; one that is off is shown as a rule of Milestone that is off. */
 export function xrulesNode() {
   const rules = list
-    ? (list.length ? list.map((r) => ({ key: `xrules/${r.id}`, kind: 'xrule', title: r.name, icon: 'link', tone: r.enabled ? '' : 'off', tip: [r.name, r.enabled ? null : 'Switched off'].filter(Boolean).join('\n') }))
+    ? (list.length ? list.map((r) => ({ key: `xrules/${r.id}`, kind: 'xrule', title: r.name, icon: 'flow', tone: r.enabled ? '' : 'off', tip: [r.name, r.enabled ? null : 'Switched off'].filter(Boolean).join('\n') }))
       : [note('xrules/none', 'No rules')])
     : [error ? note('xrules/failed', 'Could not read them. Press F5 to try again.', error) : note('xrules/wait', 'Reading…')];
-  return { key: 'xrules', kind: 'xrfolder', title: 'XRules', icon: 'link', kids: [{ key: 'xrules/points', kind: 'page', title: 'Data points', icon: 'database' }, ...rules] };
+  return { key: 'xrules', kind: 'xrfolder', title: 'XRules', icon: 'flow', kids: [{ key: 'xrules/points', kind: 'page', title: 'Data points', icon: 'database' }, ...rules] };
 }
