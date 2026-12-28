@@ -87,8 +87,9 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   by hand.
 - XRules (4.5.15, 4.5.16), for administrators: rules of events, time, logic and actions built on a canvas, watched
   live, tested and logged; the events that come in. Built, not yet seen working against a real system.
-- Data points (4.5.15): numbers the service keeps, which rules count with and compare. Built, not yet seen working
-  against a real system.
+- Data points (4.5.15): numbers the service keeps, which rules count with and compare, and which dashboards and maps
+  show with their live value (4.5.10, 4.5.13). Built, not yet seen working against a real system; on dashboards and
+  maps the page was seen with invented data in headless Chrome.
 - Installable as an app (no service worker).
 - Alarm statistics (4.5), read, counted and saved against a real system (2026-12-17).
 - Smart bar (Ctrl+K, key a Client Setting) in both modes.

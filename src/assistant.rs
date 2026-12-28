@@ -516,6 +516,9 @@ async fn answer(tool: &Tool, response: Response) -> Outcome {
             if tool.name == "xrules_list" {
                 in_a_line(&mut value);
             }
+            if matches!(tool.name, "viewing_map_get" | "map_get") {
+                without_corners(&mut value);
+            }
             Outcome::Answer(value)
         }
         None if body.is_empty() => Outcome::Answer(Value::Null),
@@ -530,6 +533,19 @@ fn secret(key: &str) -> bool {
     }
     let key = key.to_ascii_lowercase();
     matches!(key.as_str(), "key" | "slc") || ["password", "pwd", "passphrase", "secret", "token", "apikey", "api_key", "credential", "credentials", "licensecode", "licencecode", "privatekey"].iter().any(|end| key.ends_with(end))
+}
+
+/// A map as a model gets it, without where the corners of its areas are: they are called `points`, as the data points
+/// placed on the map are, which stay (so no key to hide at any depth).
+fn without_corners(answer: &mut Value) {
+    // As a viewer reads a map, and as an administrator does.
+    for areas in ["/items/areas", "/map/items/areas"] {
+        for area in answer.pointer_mut(areas).and_then(Value::as_array_mut).into_iter().flatten() {
+            if let Some(area) = area.as_object_mut() {
+                area.remove("points");
+            }
+        }
+    }
 }
 
 /// The rules of XRules as a model gets them: each with the kinds of its nodes in one line, without
@@ -658,6 +674,16 @@ mod tests {
             "nodes": [{ "id": "a", "x": 1, "y": 2, "kind": "event" }, { "id": "p", "x": 3, "y": 4, "kind": "point" }], "wires": [{ "from": "a", "to": "p", "slot": 0 }] }] });
         in_a_line(&mut value);
         assert_eq!(value, json!({ "rules": [{ "id": "r", "name": "Gate", "enabled": true, "nodes": "event, point" }] }));
+    }
+
+    #[test]
+    fn a_model_gets_the_data_points_of_a_map_and_no_corner_of_its_areas() {
+        let items = json!({ "areas": [{ "name": "Yard", "points": [[0.1, 0.2]] }], "points": [{ "id": "p1", "point": "d1" }] });
+        let shown = json!({ "areas": [{ "name": "Yard" }], "points": [{ "id": "p1", "point": "d1" }] });
+        for (mut read, want) in [(json!({ "items": items }), json!({ "items": shown })), (json!({ "map": { "items": items } }), json!({ "map": { "items": shown } }))] {
+            without_corners(&mut read);
+            assert_eq!(read, want);
+        }
     }
 
     #[test]

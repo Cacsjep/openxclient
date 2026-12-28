@@ -1,8 +1,9 @@
 //! Maps: OpenXClient's own objects under the area Visuals, a floor plan (a picture the administrator uploads) or a
-//! geographic map (tiles, `tiles.rs`) with the cameras and the links to other maps placed on it. Administrators make,
+//! geographic map (tiles, `tiles.rs`) with the cameras, the links to other maps and the data points placed on it. Administrators make,
 //! change, copy and delete them (`admin_only` by the path `viewitems`) and choose the Milestone roles whose members
 //! see them; administrators see every one. A map grants nothing: a viewer gets the cameras their own login may read,
-//! and a link to a map they may not see does not open. Made as `dashboards.rs` is (4.5).
+//! and a link to a map they may not see does not open; the values of the data points on it are our own and go to
+//! everybody who sees it (`seen_points`). Made as `dashboards.rs` is (4.5).
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,6 +16,7 @@ use serde_json::{json, Map as Object, Value};
 use uuid::Uuid;
 
 use super::dashboards::{role_names, roles_of, PLATFORM_ITEM};
+use super::points::{values_of, VALUES_A_MINUTE};
 use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::dxf;
 use crate::models::{counted, cut, Map};
@@ -56,6 +58,8 @@ const CAMERAS_AT_MOST: usize = 5000;
 const LINKS_AT_MOST: usize = 500;
 const AREAS_AT_MOST: usize = 500;
 const THINGS_AT_MOST: usize = 2000;
+/// The data points placed on one map.
+const POINTS_AT_MOST: usize = 50;
 /// The saved positions of one map.
 const PLACES_AT_MOST: usize = 500;
 /// The corners of a polygon area: 3 to this many.
@@ -170,6 +174,18 @@ fn thing(v: &Value, kind: &str) -> Result<Value, String> {
     Ok(out)
 }
 
+/// A data point on the map: which one, and where. Its name and value are the point's own (`seen_points`).
+fn data_point(v: &Value, kind: &str) -> Result<Value, String> {
+    let o = v.as_object().ok_or("A data point of a map is an object.")?;
+    let point = o.get("point").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s.trim()).ok()).ok_or("A data point of a map is named by its id.")?;
+    let (x, y) = place(o, kind)?;
+    let mut out = json!({ "id": short_id(o), "point": point.to_string(), "x": x, "y": y });
+    if let Some(l) = label(o)? {
+        out["label"] = json!(l);
+    }
+    Ok(out)
+}
+
 /// A saved position: a name for a place and a zoom of this map.
 fn position(v: &Value, kind: &str) -> Result<Value, String> {
     let o = v.as_object().ok_or("A saved position is an object.")?;
@@ -278,7 +294,7 @@ fn area(v: &Value, kind: &str) -> Result<Value, String> {
     Ok(out)
 }
 
-/// The items of a map as they are kept: `{v: 1, cameras, links, areas, things, places, view, layers, metre}`, every item checked, only its keys. A map
+/// The items of a map as they are kept: `{v: 1, cameras, links, areas, things, points, places, view, layers, metre}`, every item checked, only its keys. A map
 /// made before a kind of item was there has none: it keeps loading. A later version adds more kinds of item under their own keys; `v` says which this is.
 pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
     if !v.is_object() {
@@ -301,6 +317,7 @@ pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
     let links: Vec<Value> = list("links", LINKS_AT_MOST, "links")?.iter().map(|l| link(l, kind)).collect::<Result<_, _>>()?;
     let areas: Vec<Value> = list("areas", AREAS_AT_MOST, "areas")?.iter().map(|a| area(a, kind)).collect::<Result<_, _>>()?;
     let things: Vec<Value> = list("things", THINGS_AT_MOST, "other items")?.iter().map(|t| thing(t, kind)).collect::<Result<_, _>>()?;
+    let points: Vec<Value> = list("points", POINTS_AT_MOST, "data points")?.iter().map(|p| data_point(p, kind)).collect::<Result<_, _>>()?;
     let places: Vec<Value> = list("places", PLACES_AT_MOST, "saved positions")?.iter().map(|p| position(p, kind)).collect::<Result<_, _>>()?;
     // Where a floor plan opens, and what its zoom goes back to; none is the whole plan.
     let view = match v.get("view") {
@@ -321,10 +338,10 @@ pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
         Some(m) => Some(m.as_f64().filter(|m| (1e-6..=1e6).contains(m)).ok_or("The scale of a drawing is the metres in one of its units.")?),
     };
     let mut seen = HashSet::new();
-    if !cameras.iter().chain(&links).chain(&areas).chain(&things).chain(&places).all(|i| seen.insert(i["id"].as_str().unwrap_or("").to_string())) {
+    if !cameras.iter().chain(&links).chain(&areas).chain(&things).chain(&points).chain(&places).all(|i| seen.insert(i["id"].as_str().unwrap_or("").to_string())) {
         return Err("Two items of a map have the same id.".into());
     }
-    let mut out = json!({ "v": 1, "cameras": cameras, "links": links, "areas": areas, "things": things, "places": places });
+    let mut out = json!({ "v": 1, "cameras": cameras, "links": links, "areas": areas, "things": things, "points": points, "places": places });
     if let Some(view) = view {
         out["view"] = view;
     }
@@ -342,7 +359,7 @@ pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
 
 /// The most items of each kind, for the editor.
 fn limits() -> Value {
-    json!({ "cameras": CAMERAS_AT_MOST, "links": LINKS_AT_MOST, "areas": AREAS_AT_MOST, "things": THINGS_AT_MOST, "places": PLACES_AT_MOST })
+    json!({ "cameras": CAMERAS_AT_MOST, "links": LINKS_AT_MOST, "areas": AREAS_AT_MOST, "things": THINGS_AT_MOST, "points": POINTS_AT_MOST, "places": PLACES_AT_MOST })
 }
 
 fn count_of(m: &Map, key: &str) -> usize {
@@ -461,15 +478,28 @@ pub async fn seen(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     Ok(Json(json!({ "items": items })))
 }
 
-/// `GET /api/viewing/maps/{id}`: one map to draw. 404 when it is gone, 403 when it is not shared with this user.
-pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
-    not_too_often(&me.user, "maps shown", SHOWN_A_MINUTE)?;
+/// The map this user asks for, with their roles: 404 when it is gone, 403 when it is not shared with them.
+async fn shared_to(app: &App, me: &Me, id: Uuid) -> Result<(Map, Option<HashSet<String>>), ApiError> {
     let store = app.store.clone();
-    let mut m = tokio::task::spawn_blocking(move || store.map(id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The map could not be read"))?.ok_or_else(|| not_found(WHAT))?;
-    let roles = roles_of(&app, &me).await?;
+    let m = tokio::task::spawn_blocking(move || store.map(id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The map could not be read"))?.ok_or_else(|| not_found(WHAT))?;
+    let roles = roles_of(app, me).await?;
     if !sees(&m.roles, &roles) {
         return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
     }
+    Ok((m, roles))
+}
+
+/// `GET /api/viewing/maps/{id}/points`: the values of the data points placed on it, for who sees it.
+pub async fn seen_points(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
+    not_too_often(&me.user, "data point values of maps", VALUES_A_MINUTE)?;
+    let (m, _) = shared_to(&app, &me, id).await?;
+    Ok(values_of(&app, m.items["points"].as_array().into_iter().flatten().filter_map(|p| p["point"].as_str())))
+}
+
+/// `GET /api/viewing/maps/{id}`: one map to draw. 404 when it is gone, 403 when it is not shared with this user.
+pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
+    not_too_often(&me.user, "maps shown", SHOWN_A_MINUTE)?;
+    let (mut m, roles) = shared_to(&app, &me, id).await?;
     let store = app.store.clone();
     let heads = tokio::task::spawn_blocking(move || store.map_heads()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The maps could not be read"))?;
     let geo: HashSet<Uuid> = heads.iter().filter(|h| h.2 == "geo").map(|h| h.0).collect();
@@ -494,7 +524,8 @@ pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path
 /// `gone`. The link keeps its own name: it is the administrator's word, not the target's. Of the other items, the inputs, outputs
 /// and recording servers the user's login may read; events, microphones, speakers and plug-in items are there with the name the
 /// administrator gave them on this map, as Milestone lists no right to read for one of them here; an action is Milestone's to allow.
-/// A link that names a saved position of its target (`places`, by map) gets the place itself.
+/// A link that names a saved position of its target (`places`, by map) gets the place itself. Data points stay: they are
+/// our own, and whoever sees the map sees them.
 fn for_viewer(mut items: Value, seen: Option<&crate::milestone::Visible>, roles: &Option<HashSet<String>>, maps: &HashMap<String, Vec<String>>, places: &HashMap<String, Value>) -> Value {
     if let (Some(seen), Some(cameras)) = (seen, items.get_mut("cameras").and_then(Value::as_array_mut)) {
         cameras.retain(|c| c["camera"].as_str().is_some_and(|id| seen.cameras.contains(&id.to_lowercase())));
@@ -611,7 +642,13 @@ fn kind_words(kind: &str) -> &'static str {
 
 /// A map in words, for Activity: "floor plan, seen by Guards; 3 cameras, 1 link".
 fn words(m: &Map, names: &HashMap<String, String>) -> String {
-    format!("{}, seen by {}; {}, {}, {}", kind_words(&m.kind), seen_by(m, names), counted(count_of(m, "cameras"), "camera"), counted(count_of(m, "links"), "link"), counted(count_of(m, "areas"), "area")) + &match count_of(m, "things") { 0 => String::new(), n => format!(", {}", counted(n, "other item")) }
+    let mut said = format!("{}, seen by {}; {}, {}, {}", kind_words(&m.kind), seen_by(m, names), counted(count_of(m, "cameras"), "camera"), counted(count_of(m, "links"), "link"), counted(count_of(m, "areas"), "area"));
+    for (key, word) in [("things", "other item"), ("points", "data point")] {
+        if count_of(m, key) > 0 {
+            said += &format!(", {}", counted(count_of(m, key), word));
+        }
+    }
+    said
 }
 
 /// What a change changed, in words.
@@ -628,7 +665,7 @@ fn changes(before: &Map, after: &Map, names: &HashMap<String, String>) -> Vec<St
         let n = |k: &str| (count_of(before, k), count_of(after, k));
         let (c, l, a) = (n("cameras"), n("links"), n("areas"));
         parts.push(format!("items: {} -> {}, {} -> {}, {} -> {}", counted(c.0, "camera"), counted(c.1, "camera"), counted(l.0, "link"), counted(l.1, "link"), counted(a.0, "area"), counted(a.1, "area")));
-        for (key, word) in [("things", "other item"), ("places", "saved position")] {
+        for (key, word) in [("things", "other item"), ("points", "data point"), ("places", "saved position")] {
             let (old, new) = n(key);
             if old != new {
                 parts.push(format!("{} -> {}", counted(old, word), counted(new, word)));
@@ -1152,6 +1189,7 @@ mod tests {
             ("areas", 500, json!({ "name": "A", "colour": "#4aa3ff", "shape": "circle", "x": 0.5, "y": 0.5, "r": 0.1 })),
             ("things", 2000, json!({ "type": "outputs", "item": CAM, "name": "A", "x": 0.5, "y": 0.5 })),
             ("places", 500, json!({ "name": "A", "x": 0.5, "y": 0.5, "zoom": 2 })),
+            ("points", 50, json!({ "point": CAM, "x": 0.5, "y": 0.5 })),
         ] {
             let some = |n: usize| checked(&json!({ key: (0..n).map(|i| { let mut o = of.clone(); o["id"] = json!(format!("i{i}")); o }).collect::<Vec<_>>() }), "floorplan");
             assert_eq!(some(most).unwrap()[key].as_array().unwrap().len(), most, "{key}");
@@ -1335,6 +1373,28 @@ mod tests {
         for bad in [json!("middle"), json!(1)] {
             assert!(camera(bad.clone()).is_err() && thing(json!({ "label": bad })).is_err() && link(json!({ "to": "home", "label": bad })).is_err());
         }
+    }
+
+    #[test]
+    fn a_data_point_on_a_map_is_named_by_id_and_placed_as_the_other_items_are() {
+        let of = |o: Value, kind: &str| {
+            let mut p = json!({ "point": CAM.to_uppercase(), "x": 0.5, "y": 0.5 });
+            p.as_object_mut().unwrap().extend(o.as_object().unwrap().clone());
+            checked(&json!({ "points": [p] }), kind).map(|v| v["points"][0].clone())
+        };
+        assert_eq!(of(json!({ "id": "p1", "label": "top", "name": "x", "icon": "pin" }), "floorplan").unwrap(), json!({ "id": "p1", "point": CAM, "x": 0.5, "y": 0.5, "label": "top" }));
+        assert!(of(json!({ "label": "right" }), "floorplan").unwrap().get("label").is_none());
+        assert!(of(json!({ "x": 16.37, "y": 48.2 }), "geo").is_ok());
+        for bad in [json!({ "point": "x" }), json!({ "point": null }), json!({ "x": 2 }), json!({ "y": -0.1 }), json!({ "x": "0.5" }), json!({ "label": "middle" })] {
+            assert!(of(bad.clone(), "floorplan").is_err(), "{bad}");
+        }
+        assert!(of(json!({ "x": 181 }), "geo").is_err() && of(json!({ "y": 89 }), "geo").is_err());
+        assert!(checked(&json!({ "cameras": [{ "id": "a", "camera": CAM, "x": 0.5, "y": 0.5 }], "points": [{ "id": "a", "point": CAM, "x": 0.5, "y": 0.5 }] }), "floorplan").is_err(), "one id across the kinds");
+        let map = |items: Value| Map { items: checked(&items, "floorplan").unwrap(), ..Map::default() };
+        let (none, one) = (map(json!({})), map(json!({ "points": [{ "point": CAM, "x": 0.5, "y": 0.5 }] })));
+        let names = HashMap::new();
+        assert!(words(&one, &names).ends_with("0 areas, 1 data point"), "{}", words(&one, &names));
+        assert!(changes(&none, &one, &names).contains(&"0 data points -> 1 data point".to_string()));
     }
 
     #[test]

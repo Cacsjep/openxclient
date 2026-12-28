@@ -1,17 +1,19 @@
 // The stage of a map, for the editor on its page (maps.js) and for the tab of the Viewing mode (mapview.js): the ground, the cameras
-// with the colour of their state and their view cone, the links to other maps, zoom, the card that stands over a camera, and in the
+// with the colour of their state and their view cone, the links to other maps, data points with their live value, zoom, the card that stands over a camera, and in the
 // editor the placing, moving and removing of cameras and links, the handles of the cone and the panel of numbers. Two kinds of ground,
 // one code: a floor plan (a picture, or a drawing: drawing.js; a place is 0 to 1 across and down it, a range a fraction of its width) and a geographic map
 // (MapLibre, geomap.js; a place is x = longitude and y = latitude, a range in metres; cameras that lie close together are gathered
 // into a bubble with their number). Both as api\maps.rs keeps them. Areas (mapareas.js, the arithmetic in mapmath.js) are drawn translucent under the
 // cameras; in the editor they are drawn by clicking corners or dragging and changed with handles, a click in the Viewing mode on one lists the cameras inside. Names reach the page as text through `h()` only. `stop()` ends the
 // observers, the timers and the pointer listeners.
-import { h, fill, icon, toast, byNameOf, keep, kept } from './util.js';
+import { h, fill, icon, toast, byNameOf, keep, kept, when } from './util.js';
 import { confirmDialog, formDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
 import { mi, camGlyph, cameraKind, linkIcon, CAMERA_KINDS, LINK_ICONS, STATE_WORDS } from './mapicons.js';
 import { dragged } from './tree.js';
 import { get } from './api.js';
+import { share } from './dashboard.js';
+import { POINT_GONE, pointsById, valueWords } from './xpoints.js';
 import { geoSurface } from './geomap.js';
 import { drawingGround, keepOwnLayers, layerPanel, metreGuess, ownLayers, readDrawing, usedLayers, DRAWING_ZOOM } from './drawing.js';
 import { searchBox } from './mapsearch.js';
@@ -29,7 +31,7 @@ const defaultAngle = (k) => CAMERA_KINDS.find(([v]) => v === k)?.[2] || 90;
 /** A copy to edit; a camera kind or link icon an earlier version stored is read as the one that replaced it. */
 const copyOf = (x) => {
   const o = JSON.parse(JSON.stringify(x));
-  for (const k of ['cameras', 'links', 'areas', 'things', 'places']) o[k] ||= [];
+  for (const k of ['cameras', 'links', 'areas', 'things', 'places', 'points']) o[k] ||= [];
   for (const c of o.cameras || []) c.kind = cameraKind(c.kind);
   for (const l of o.links || []) l.icon = linkIcon(l.icon);
   return o;
@@ -59,7 +61,7 @@ const worstOf = (states) => (states.includes('down') ? 'down' : states.includes(
  *   pressCamera(camera, marker) the viewer's press on a camera; follow(link) a press on a link
  *   still(camera) { el, start, destroy } for the card over a camera (started once it has its size), or null
  *   openGrid(ids, area) the viewer's press on "Open as live grid" of an area: the ids of the cameras inside, or none (the button is not shown)
- *   limits { cameras, links, areas, things, places } the most of each, as the service gives them (the editor)
+ *   limits { cameras, links, areas, things, places, points } the most of each, as the service gives them (the editor)
  *   adds the entries of the editor's plus, for `menuAt` ([{ label, icon, run }]); the areas to draw come after them
  *   placesOf(mapId) the saved positions of another map [{ id, name }], or a promise of them (the editor)
  *   maps() the maps the editor may link to, [{ id, name, kind }]; null while not read
@@ -70,9 +72,12 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   let items = copyOf(map.items || {});
   let aspect = 1000 / 640; // width over height of the picture, once it is known
   let zoom = 1;
-  let selected = null; // { type: 'camera' | 'link' | 'area' | 'thing' | 'place', id }
+  let selected = null; // { type: 'camera' | 'link' | 'area' | 'thing' | 'place' | 'point', id }
   let dead = false;
   let ioStates = new Map(); // the inputs and outputs: id -> 'active' | 'inactive' | 'unavailable'
+  let pointValues = null; // the data points: id -> { name, unit, value }; null until they are read
+  let pointsRead = 0; // when
+  let stopPoints = null; // ends the reading, which there is only while the map shows a data point
   let cardTimer = 0;
   let card = null;
   let dragging = false;
@@ -188,6 +193,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       take(own);
       names.push({ n, m, own, w: r.width, h: r.height, off: offOf(n), sel: n.parentElement.matches('.sel, .selcam') });
     }
+    for (const b of markers.querySelectorAll('.mp-pt')) { const r = b.getBoundingClientRect(); take({ l: r.left - 2, t: r.top - 2, r: r.right + 2, b: r.bottom + 2 }); } // no name moves over a data point
     for (const b of bubbles.querySelectorAll('.mp-cl')) { const r = b.getBoundingClientRect(); take({ l: r.left - 4, t: r.top - 4, r: r.right + 4, b: r.bottom + 4 }); }
     names.sort((a, b) => b.sel - a.sel);
     const pad = 6;
@@ -301,7 +307,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   const cameraOf = (id) => items.cameras.find((c) => c.id === id);
   const linkOf = (id) => items.links.find((l) => l.id === id);
   const areaOf = (id) => items.areas.find((a) => a.id === id);
-  const LISTS = { camera: 'cameras', link: 'links', area: 'areas', thing: 'things', place: 'places' };
+  const LISTS = { camera: 'cameras', link: 'links', area: 'areas', thing: 'things', place: 'places', point: 'points' };
   const itemOf = (of) => (of ? items[LISTS[of.type]].find((x) => x.id === of.id) || null : null);
   const selArea = () => (selected?.type === 'area' ? areaOf(selected.id) : null);
   const selCamera = () => (selected?.type === 'camera' ? cameraOf(selected.id) : null);
@@ -437,7 +443,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const b = h('button', { type: 'button', class: `mp-cam ${st}${selected?.id === c.id ? ' selcam' : ''}`, dataset: { id: c.id }, 'aria-label': cameraLabel(c) }, ...markerParts(c));
     const box = h('div', { class: 'mp-pm' }, b);
     put(box, c);
-    bindHover(b, c);
+    bindHover(b, () => showCard(b, c));
     b.addEventListener('click', (ev) => {
       if (performance.now() - lastDrag < 250) return;
       hideCard();
@@ -493,6 +499,48 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     return box;
   }
 
+  // ---------- data points: a pill with the value and the name, whose values are read every 5 seconds while the map is in sight
+
+  const pointOf = (i) => pointValues?.get(String(i.point).toLowerCase());
+  function paintPoint(b, i) {
+    const p = pointOf(i);
+    const lost = !!pointValues && !p;
+    const said = p ? `${p.name}, ${valueWords(p)}` : lost ? POINT_GONE : 'Data point';
+    if (b.getAttribute('aria-label') === said) return;
+    b.setAttribute('aria-label', said);
+    b.classList.toggle('gone', lost);
+    b.replaceChildren(...(p ? [h('b', {}, valueWords(p)), h('span', {}, p.name)] : [h('span', {}, lost ? POINT_GONE : '…')]));
+  }
+  function pointMarker(i) {
+    const b = h('button', { type: 'button', class: `mp-pt${selected?.id === i.id ? ' sel' : ''}`, dataset: { id: i.id } });
+    paintPoint(b, i);
+    const box = h('div', { class: 'mp-pm' }, b);
+    put(box, i);
+    if (!editing) bindHover(b, () => showPointCard(b, i));
+    b.addEventListener('click', (ev) => {
+      if (performance.now() - lastDrag < 250) return;
+      if (editing && drawTool) drawClick(ev);
+      else if (editing) choose({ type: 'point', id: i.id });
+      else showPointCard(b, i); // a press does nothing more than resting on it
+    });
+    if (editing) bindMove(box, b, i, 'point');
+    return box;
+  }
+  function takePoints(got) {
+    if (dead || !got) return; // refused before the first reading: the pills stay as they are
+    pointValues = pointsById(got);
+    pointsRead = Date.now();
+    for (const i of items.points) { const b = boxes.get(i.id)?.firstElementChild; if (b) paintPoint(b, i); }
+    if (selected?.type === 'point') panel?.sync();
+    card?.sync?.();
+    queueLabels();
+  }
+  /** Reads the values while there is a data point on the map. The editor reads the list: one just added is not in the saved map. */
+  function watchPoints() {
+    if (items.points.length && !stopPoints) stopPoints = share(editing ? 'points' : `viewing/maps/${encodeURIComponent(map.id)}/points`, 5000, takePoints, stage);
+    else if (!items.points.length && stopPoints) { stopPoints(); stopPoints = null; }
+  }
+
   /**
    * The test whether something at (x, y), in the units of the overlay, that reaches `r` round itself is in or near sight: only that is
    * drawn, so a map of thousands of cameras costs what is seen of it. Null while the stage has no size.
@@ -519,7 +567,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const active = document.activeElement;
     const held = holding || (markers.contains(active) ? active.dataset.id : ''); // the one with the keyboard keeps it, and the chosen one its drag
     const want = new Map();
-    for (const [list, make] of [[items.cameras, cameraMarker], [items.links, linkMarker], [items.things, thingMarker]]) {
+    for (const [list, make] of [[items.cameras, cameraMarker], [items.links, linkMarker], [items.things, thingMarker], [items.points, pointMarker]]) {
       for (const item of list) {
         if (inBubble.has(item.id)) continue;
         if (item.id === held || item.id === selected?.id || sight(...(pixels ? pixels.get(item.id) : at(item)))) want.set(item.id, [item, make]);
@@ -536,6 +584,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
 
   function drawMarkers() {
     hideCard();
+    watchPoints();
     // The markers are made anew: the one that had the keyboard gets it back (a bubble's is kept by `layout`).
     const active = document.activeElement;
     const had = markers.contains(active) ? active.dataset?.id : '';
@@ -570,7 +619,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const zoomNow = surface.zoom();
     const all = new Map(); // item id -> the item
     const pixels = new Map(); // item id -> where it is on the screen now
-    for (const item of [...items.cameras, ...items.links, ...items.things]) { all.set(item.id, item); pixels.set(item.id, surface.project(item.x, item.y)); }
+    for (const item of [...items.cameras, ...items.links, ...items.things, ...items.points]) { all.set(item.id, item); pixels.set(item.id, surface.project(item.x, item.y)); }
     const points = zoomNow < CLUSTER_ENDS_AT ? [...pixels].map(([id, [px, py]]) => ({ id, px, py })) : [];
     const gathered = clusterPoints(points, CLUSTER_CELL, new Set(selected ? [selected.id] : [])).clusters;
     inBubble = new Set(gathered.flatMap((g) => g.ids));
@@ -701,8 +750,27 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     el.style.left = `${best.l}px`;
     el.style.top = `${best.tp}px`;
   }
-  function bindHover(el, c) {
-    const show = () => { if (dragging || drawTool) return; clearTimeout(cardTimer); cardTimer = setTimeout(() => showCard(el, c), 300); };
+  /** The card of a data point: its name, the value and when it was read; over its pill, or under it where there is no room. */
+  function showPointCard(anchor, i) {
+    hideCard();
+    if (dead || dragging || !anchor.isConnected) return;
+    const body = h('div', { class: 'mp-hb' });
+    const el = h('div', { class: 'mp-panel mp-hcard', role: 'tooltip' }, body);
+    const sync = () => {
+      const p = pointOf(i);
+      fill(body, ...(p ? [h('b', {}, p.name), h('span', {}, valueWords(p)), h('span', { class: 'mp-note' }, `Read ${when(pointsRead, 'time')}`)] : [h('span', {}, pointValues ? POINT_GONE : 'Reading…')]));
+    };
+    sync();
+    stage.append(el);
+    card = { id: i.id, el, sync };
+    const sr = stage.getBoundingClientRect();
+    const ar = anchor.getBoundingClientRect();
+    const above = ar.top - sr.top - el.offsetHeight - 8;
+    el.style.left = `${clamp(ar.left - sr.left + (ar.width - el.offsetWidth) / 2, 8, Math.max(8, sr.width - el.offsetWidth - 8))}px`;
+    el.style.top = `${above >= 8 ? above : ar.bottom - sr.top + 8}px`;
+  }
+  function bindHover(el, open) {
+    const show = () => { if (dragging || drawTool) return; clearTimeout(cardTimer); cardTimer = setTimeout(open, 300); };
     el.addEventListener('mouseenter', show);
     el.addEventListener('focus', show);
     el.addEventListener('mouseleave', hideCard);
@@ -718,7 +786,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     selected = next;
     for (const b of markers.querySelectorAll('[data-id]')) {
       b.classList.toggle('selcam', b.classList.contains('mp-cam') && b.dataset.id === next?.id);
-      b.classList.toggle('sel', b.classList.contains('mp-lk') && b.dataset.id === next?.id);
+      b.classList.toggle('sel', b.matches('.mp-lk, .mp-pt') && b.dataset.id === next?.id);
     }
     if (geo) layout(); else drawCones(); // a chosen camera is not in a bubble
     if (same && panel) panel.sync(); else drawPanel();
@@ -731,7 +799,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const item = itemOf(selected);
     if (!item) return;
     const sure = await confirmDialog(`${type === 'place' && geo ? 'It is a location of Smart Map too and goes for everyone who uses Smart Map. ' : ''}${type === 'place' ? 'Links to it then open the map where it begins. ' : ''}It is gone for everyone when you press Save.`,
-      { title: `Remove “${type === 'camera' ? cameraName(item.camera) : item.name}” from the ${geo ? 'map' : 'plan'}?`, ok: 'Remove', danger: true });
+      { title: `Remove ${type === 'point' && !pointOf(item) ? 'the data point' : `“${type === 'camera' ? cameraName(item.camera) : type === 'point' ? pointOf(item).name : item.name}”`} from the ${geo ? 'map' : 'plan'}?`, ok: 'Remove', danger: true });
     if (!sure || dead) return;
     items[LISTS[type]] = items[LISTS[type]].filter((x) => x.id !== id);
     if (selected?.id === id) selected = null;
@@ -745,7 +813,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
 
   /** The places of `n` new items at (x, y): in rows a little apart, on the plan or in what is in sight of the map, and (`free`) on no other item. */
   function spots(x, y, n, free = true) {
-    const all = free ? [...items.cameras, ...items.links, ...items.things] : [];
+    const all = free ? [...items.cameras, ...items.links, ...items.things, ...items.points] : [];
     if (!geo) return placesInRows(n, x, y, 0.03, 0.03 * aspect, [0, 0, 1, 1], all.map((o) => [o.x, o.y])).map((p) => p.map((v) => round(v)));
     const [w, ht] = surface.size();
     const [left, top] = surface.project(-180, 90); // the edge of the world, which may lie in sight
@@ -821,6 +889,21 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     leave();
     fitAll();
     toast(placed.length === 1 ? `“${placed[0].name}” has a position in Milestone and was put there.` : `${placed.length} items have a position in Milestone and were put there.`, { kind: 'ok' });
+  }
+
+  /** A data point ({ id, name, unit, value }) put at the middle of what is in sight. */
+  function addPoint(point) {
+    const here = viewNow();
+    if (!here) { toast('The map is not drawn yet.', { kind: 'warn' }); return; }
+    const most = limits.points ?? 50;
+    if (items.points.length >= most) { toast(`A map holds at most ${most} data points.`, { kind: 'bad' }); return; }
+    const [[x, y]] = spots(here.x, here.y, 1);
+    const item = { id: newId(), point: point.id, x, y };
+    pointValues?.set(point.id, point);
+    items.points.push(item);
+    drawMarkers();
+    choose({ type: 'point', id: item.id });
+    tell();
   }
 
   /** Where the map looks now: the place at its middle and the zoom, as `look` takes it; null while a map is not drawn. */
@@ -1041,6 +1124,22 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     return { el, sync() {}, focus: () => name.focus?.() };
   }
 
+  function pointPanel(i) {
+    const title = h('span', { class: 'grow' });
+    const value = h('div', {});
+    const sync = () => {
+      const p = pointOf(i);
+      title.textContent = p?.name || 'Data point';
+      value.className = !p && pointValues ? 'mp-note bad' : 'mp-ptv';
+      value.textContent = p ? valueWords(p) : pointValues ? POINT_GONE : 'Reading…';
+    };
+    sync();
+    const close = h('button', { type: 'button', class: 'mp-x', 'aria-label': 'Close', title: 'Close', onclick: () => choose(null) }, mi('close'));
+    const el = h('div', { class: 'mp-panel mp-ap', role: 'region', 'aria-label': 'Data point' }, h('h4', {}, h('span', { class: 'mp-hic' }, mi('database')), title, close), value,
+      h('button', { type: 'button', class: 'pill small danger', onclick: remove }, icon('trash'), geo ? 'Remove from the map' : 'Remove from the plan'));
+    return { el, sync, focus: () => {} };
+  }
+
   function placePanel(p) {
     const name = h('ak-field', { label: 'Name', value: p.name, maxlength: '100' });
     const title = h('span', { class: 'grow' }, p.name);
@@ -1061,9 +1160,10 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const a = selected?.type === 'area' ? areaOf(selected.id) : null;
     const t = selected?.type === 'thing' ? itemOf(selected) : null;
     const p = selected?.type === 'place' ? itemOf(selected) : null;
+    const d = selected?.type === 'point' ? itemOf(selected) : null;
     if (selected) closeLayers();
     if (!editing && !a) { hint.hidden = true; return; }
-    panel = t ? thingPanel(t) : p ? placePanel(p) : a ? (editing ? areaPanel(a) : areaViewPanel(a)) : c ? cameraPanel(c) : l ? linkPanel(l) : null;
+    panel = d ? pointPanel(d) : t ? thingPanel(t) : p ? placePanel(p) : a ? (editing ? areaPanel(a) : areaViewPanel(a)) : c ? cameraPanel(c) : l ? linkPanel(l) : null;
     if (panel) rcol.prepend(panel.el);
     setHint();
   }
@@ -1193,7 +1293,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     drawCones();
     if (next) stage.focus({ preventScroll: true });
   }
-  const ITEM_LISTS = ['cameras', 'links', 'things', 'places', 'areas'];
+  const ITEM_LISTS = ['cameras', 'links', 'things', 'places', 'areas', 'points'];
   /** What to do next, in a line: for the tool or the item in hand, and on a map with nothing on it. */
   function setHint() {
     const text = drawTool === 'polygon' ? 'Click to put down corners. Click the first corner, double-click or press Enter to finish. Esc cancels.'
@@ -1383,7 +1483,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   /** A map: every camera and link in view, or the world where there is none. */
   const fitAll = (animate = true) => {
     if (!surface.isReady()) return;
-    const box = boundsOf([...items.cameras, ...items.links, ...items.things]);
+    const box = boundsOf([...items.cameras, ...items.links, ...items.things, ...items.points]);
     if (box) surface.fit(box, { max: 17, animate }); else surface.look({ x: 10, y: 30, zoom: 1.5 });
   };
   const fit = tool(geo ? 'fit' : 'zoom-reset', geo ? 'Show everything' : 'Default zoom', () => { leave(); if (geo) fitAll(); else goHome(); });
@@ -1575,6 +1675,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       { title: 'Cameras', icon: 'cam', items: items.cameras.map((c) => ({ label: cameraName(c.camera), icon: camGlyph(c.kind, state(c.camera)), data: { type: 'camera', id: c.id } })) },
       { title: 'Links', icon: 'link', items: items.links.map((l) => ({ label: l.name, icon: (editing ? brokenLink(l, maps()) : l.gone) ? 'link-off' : linkIcon(l.icon), data: { type: 'link', id: l.id } })) },
       { title: 'Other items', icon: 'plugin', items: items.things.map((t) => ({ label: t.name, icon: thingIcon(t), data: { type: 'thing', id: t.id } })) },
+      { title: 'Data points', icon: 'database', items: items.points.map((i) => { const p = pointOf(i); return { label: p?.name || (pointValues ? POINT_GONE : 'Data point'), icon: !p && pointValues ? 'link-off' : 'database', data: { type: 'point', id: i.id } }; }) },
       { title: 'Saved positions', icon: 'pin', items: items.places.map((p) => ({ label: p.name, icon: 'pin', data: { type: 'place', id: p.id } })) },
       { title: 'Areas', icon: 'area', items: items.areas.map((a) => ({ label: a.name, icon: 'area', data: { type: 'area', id: a.id } })) },
       ...(plan ? [{ title: 'Texts of the drawing', icon: 'note', typed: 30, items: drawnTexts() }] : []),
@@ -1616,7 +1717,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     el: stage,
     /** What the editor holds now (a copy). */
     items: () => copyOf(items),
-    addLink, addThings, savePlace, newId, look, go,
+    addLink, addThings, addPoint, savePlace, newId, look, go,
     /** The states of the inputs and outputs, by id. */
     showIo(states) {
       ioStates = states;
@@ -1666,6 +1767,6 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     },
     /** Names became known: the labels again. */
     redraw() { drawMarkers(); drawCones(); drawPanel(); },
-    stop() { dead = true; drawing?.stop(); cancelAnimationFrame(moveFrame); cancelAnimationFrame(labelFrame); cancelAnimationFrame(sightFrame); clearTimeout(labelTimer); watch.disconnect(); sideWatch.disconnect(); hideCard(); surface?.stop(); finder.stop(); for (const t of timers) clearTimeout(t); timers.clear(); for (const up of [...ending]) up(); },
+    stop() { dead = true; stopPoints?.(); drawing?.stop(); cancelAnimationFrame(moveFrame); cancelAnimationFrame(labelFrame); cancelAnimationFrame(sightFrame); clearTimeout(labelTimer); watch.disconnect(); sideWatch.disconnect(); hideCard(); surface?.stop(); finder.stop(); for (const t of timers) clearTimeout(t); timers.clear(); for (const up of [...ending]) up(); },
   };
 }

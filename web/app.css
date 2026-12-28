@@ -1914,6 +1914,13 @@
   /* An input or output: Active green, Inactive grey, Not available dimmed; the word always beside it. */
   .dw-state .dw-word { flex: none; color: var(--sec); } .dw-state.t-ok .dw-word { color: var(--green); }
   .dw-state.t-na { opacity: .55; } .dw-state.t-na svg { color: var(--sec); }
+  /* A data point: the number as large as the widget lets it (--n: how many figures wide), the unit beside it, the label under it. */
+  .dw-point-body { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; container-type: size; overflow: hidden; }
+  .dw.dw-point:not(.dw-button):not(.dw-web):not(.dw-image) { padding: 0 3px; } /* a small one has no room to give away */
+  .dw-num { max-width: 100%; white-space: nowrap; line-height: 1; font-variant-numeric: tabular-nums; font-size: clamp(9px, min(100cqh - 18px, 165cqw / var(--n, 4)), 160px); }
+  .dw-num b { font-weight: 600; } .dw-num small { font-size: max(11px, 0.45em); color: var(--sec); margin-left: 0.3em; }
+  .dw-name { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 16px; margin-top: 2px; }
+  @container (max-height: 33px) { .dw-num { font-size: clamp(9px, min(100cqh, 165cqw / var(--n, 4)), 16px); } .dw-name { display: none; } } /* too low for both: the number */
   .dw-img { flex: 1; width: 100%; min-height: 0; border: 0; border-radius: var(--r); background: var(--group); }
   .dw-img { object-fit: contain; }
   .dw-image, .dw-web { padding: 4px; }
@@ -2007,6 +2014,12 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .upd-head { display: flex; align-items: center; gap: 8px; } .upd-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .mp-th .mp-ico { border-radius: 50%; color: var(--text); box-shadow: inset 0 0 0 1.5px var(--sec), 0 2px 8px rgba(0, 0, 0, .4); }
 .mp-th.active .mp-ico { box-shadow: inset 0 0 0 2.5px var(--green), 0 2px 8px rgba(0, 0, 0, .4); color: var(--green); } .mp-th.unavailable .mp-ico { opacity: .65; }
+/* A data point on a map: one pill with the value and the name. */
+.mp-pt { transform: translate(-50%, -50%); display: flex; align-items: baseline; gap: 6px; width: max-content; padding: 4px 10px; border: 0; border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; line-height: 16px; white-space: nowrap; box-shadow: 0 0 0 1px var(--sec), 0 2px 8px rgba(0, 0, 0, .4); cursor: pointer; touch-action: none; }
+.mp-pt > * { pointer-events: none; } .mp-pt b { font-weight: 600; font-variant-numeric: tabular-nums; } .mp-pt span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; color: var(--sec); }
+.mp-pt:is(:hover, :focus-visible, .sel) { box-shadow: 0 0 0 2px var(--accent), 0 2px 8px rgba(0, 0, 0, .4); outline: 0; }
+.mp-pt.gone { box-shadow: 0 0 0 1.5px var(--red), 0 2px 8px rgba(0, 0, 0, .4); } .mp-pt.gone span { max-width: none; color: var(--red); }
+.editing .mp-pt { cursor: grab; } .mp-ptv { font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .mp-lk.denied .mp-ico { box-shadow: inset 0 0 0 1.5px var(--sep); color: var(--sec); opacity: .85; } .mp-lk.denied:hover .mp-ico { background: var(--group); color: var(--sec); }
 .mp-lk.broken .mp-ico { box-shadow: inset 0 0 0 1.5px var(--red); color: var(--red); } .mp-lk.broken:hover .mp-ico { background: var(--group); color: var(--red); }
 .mp-lk.broken .mp-lbl small { color: var(--red); }
@@ -2075,9 +2088,9 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .mp-st2 { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; } .mp-st2 small { margin-left: auto; flex: 0 1 auto; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sec); font-size: 12px; } .mp-st2 .mp-rt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-sn { padding: 8px 10px 4px; font-size: 12px; color: var(--sec); border-top: 1px solid var(--sep); margin-top: 4px; display: flex; gap: 8px; align-items: center; } .mp-sn.mp-first { border-top: 0; margin-top: 0; }
 .mp-pin { transform: translate(-50%, -100%); display: flex; align-items: center; gap: 6px; padding: 3px 9px 3px 6px; border-radius: 12px; background: var(--accent); color: var(--on-accent, #000); font-size: 12px; font-weight: 600; white-space: nowrap; max-width: 220px; box-shadow: 0 2px 8px rgba(0, 0, 0, .4); } .mp-pin span { overflow: hidden; text-overflow: ellipsis; }
-.mp-cam.found, .mp-lk.found .mp-ico { animation: mp-found 0.8s ease-in-out 3; }
+.mp-cam.found, .mp-lk.found .mp-ico, .mp-pt.found { animation: mp-found 0.8s ease-in-out 3; }
 @keyframes mp-found { 50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 50%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .mp-cam.found, .mp-lk.found .mp-ico { animation: none; box-shadow: 0 0 0 6px var(--accent); } }
+@media (prefers-reduced-motion: reduce) { .mp-cam.found, .mp-lk.found .mp-ico, .mp-pt.found { animation: none; box-shadow: 0 0 0 6px var(--accent); } }
 /* areas of a map (floorplan.js, mapareas.js): translucent in their palette colour (--ac), under the cameras; the shapes take no pointer except the chosen one's in the editor */
 .mp-ashape { fill: var(--ac); fill-opacity: .2; stroke: var(--ac); stroke-opacity: .85; stroke-width: 1.75; vector-effect: non-scaling-stroke; stroke-linejoin: round; transition: fill-opacity .12s; pointer-events: none; }
 .mp-area.hot .mp-ashape { fill-opacity: .24; }

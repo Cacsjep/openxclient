@@ -1,5 +1,6 @@
 //! Data points (points.rs): OpenXClient's own, so only administrators list, make, change and
-//! delete them (`admin_only` by the path `points`).
+//! delete them (`admin_only` by the path `points`). Who sees a dashboard or a map reads the values of
+//! the points on it through that one's own route (`values_of`).
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -12,9 +13,15 @@ use uuid::Uuid;
 use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, OPEN_AGAIN, R};
 use crate::models::cut;
 use crate::points::{valid, Refused, NAME_MOST, POINTS_AT_MOST, UNIT_MOST, VALUE_BOUNDS};
+use crate::store::Store;
 
 /// Changes of data points a user may make in a minute.
 const CHANGES_A_MINUTE: u32 = 30;
+/// The values of the points of a dashboard, and apart from those of a map, read by one user in a minute: the page
+/// asks every 5 seconds for each one in sight, and a view may show several.
+pub(super) const VALUES_A_MINUTE: u32 = 120;
+/// Dashboards and maps named when a data point they show is deleted.
+const SHOWING_AT_MOST: usize = 10;
 
 const WHAT: &str = "This data point";
 
@@ -52,6 +59,21 @@ fn refusal(why: Refused, name: &str) -> ApiError {
         Refused::Value => not_a_value(),
         Refused::Store(said) => fail(StatusCode::INTERNAL_SERVER_ERROR, said),
     }
+}
+
+/// What who looks at a dashboard or a map gets of the data points on it (`ids`): `{points: {<id>: {name, unit, value}}}`.
+/// One that is gone is left out.
+pub(super) fn values_of<'a>(app: &App, ids: impl Iterator<Item = &'a str>) -> Json<Value> {
+    let found: serde_json::Map<String, Value> = ids.filter_map(|id| app.points.get(Uuid::parse_str(id).ok()?)).map(|p| (p.id.to_string(), json!({ "name": p.name, "unit": p.unit, "value": p.value }))).collect();
+    Json(json!({ "points": found }))
+}
+
+/// The dashboards and maps that show a data point, at most `SHOWING_AT_MOST`, as the page and Activity name them.
+fn showing(store: &Store, id: Uuid) -> Vec<String> {
+    let id = json!(id.to_string());
+    let dashboards = store.dashboards().into_iter().filter(|d| d.widgets.iter().any(|w| w["point"] == id)).map(|d| format!("Dashboard “{}”", d.name));
+    let maps = store.map_heads().into_iter().filter(|(map, ..)| store.map(*map).is_some_and(|m| m.items["points"].as_array().is_some_and(|all| all.iter().any(|p| p["point"] == id)))).map(|(_, name, ..)| format!("Map “{name}”"));
+    dashboards.chain(maps).take(SHOWING_AT_MOST).collect()
 }
 
 /// `GET /api/points`: every point, by name.
@@ -106,9 +128,12 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     Ok(Json(json!(written?)))
 }
 
-/// `DELETE /api/points/{id}`.
+/// `DELETE /api/points/{id}`. One that a rule uses stays; one that a dashboard or a map shows goes, and the answer and
+/// Activity name those (`shown`): they say that it is gone.
 pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "data point changes", CHANGES_A_MINUTE)?;
+    let store = app.store.clone();
+    let shown = tokio::task::spawn_blocking(move || showing(&store, id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The dashboards and maps could not be read"))?;
     let _editing = app.store.editing();
     let p = app.points.get(id).ok_or_else(|| not_found(WHAT))?;
     if let Some(rule) = app.xrules.uses_point(id) {
@@ -117,7 +142,11 @@ pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         return Err(refused);
     }
     let written = kept(app.points.remove(id));
-    note(&app, &who, "Data point deleted", &p.name, &written);
+    let detail = if shown.is_empty() { p.name.clone() } else { format!("{}; shown on {}", p.name, cut(&shown.join(", "), 600)) };
+    note(&app, &who, "Data point deleted", &detail, &written);
     written?;
-    super::done()
+    if shown.is_empty() {
+        return super::done();
+    }
+    Ok(Json(json!({ "ok": true, "shown": shown })))
 }

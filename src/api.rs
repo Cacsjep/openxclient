@@ -929,7 +929,7 @@ fn shown_query(path: &str, query: Option<&str>) -> String {
 
 /// What the page asks for every few seconds: a line only as detail, unless something is off.
 fn polled(method: &Method, path: &str) -> bool {
-    *method == Method::GET && (matches!(path, "/api/status" | "/api/session" | "/api/log" | "/api/log/settings" | "/api/reports" | "/api/exports" | "/api/licenses/devices" | "/api/servers" | "/api/alarms/changes" | "/api/roleeditor/overall" | "/api/tasks") || path.starts_with("/api/status/"))
+    *method == Method::GET && (matches!(path, "/api/status" | "/api/session" | "/api/log" | "/api/log/settings" | "/api/reports" | "/api/exports" | "/api/licenses/devices" | "/api/servers" | "/api/alarms/changes" | "/api/roleeditor/overall" | "/api/tasks") || path.starts_with("/api/status/") || path.starts_with("/api/viewing/") && path.ends_with("/points"))
 }
 
 /// A tile or a part of a style: a map asks for tens of them at every move, and a place without a tile is a 404, in the
@@ -3792,11 +3792,13 @@ pub fn routes() -> Router<App> {
         .route("/api/viewitems/alarmviews/{id}", get(alarmviews::one).put(alarmviews::change).delete(alarmviews::remove))
         .route("/api/viewing/dashboards", get(dashboards::seen))
         .route("/api/viewing/dashboards/{id}", get(dashboards::seen_one))
+        .route("/api/viewing/dashboards/{id}/points", get(dashboards::seen_points))
         .route("/api/viewitems/dashboards", get(dashboards::list).post(dashboards::create))
         .route("/api/viewitems/dashboards/{id}", get(dashboards::one).put(dashboards::change).delete(dashboards::remove))
         .route("/api/viewitems/dashboards/{id}/copy", post(dashboards::copy))
         .route("/api/viewing/maps", get(maps::seen))
         .route("/api/viewing/maps/{id}", get(maps::seen_one))
+        .route("/api/viewing/maps/{id}/points", get(maps::seen_points))
         .route("/api/viewing/maps/{id}/picture", get(maps::picture_seen))
         .route("/api/viewing/maptiles/{server}/{z}/{x}/{y}", get(tiles::tile))
         .route("/api/viewing/mapassets/{server}/{*asset}", get(tiles::asset))
@@ -12462,6 +12464,65 @@ mod tests {
         assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Map changed" && d.starts_with("Entrance floor (This map was changed by somebody else meanwhile")), "{audit:?}");
         assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map copied" && d == "Entrance floor → Entrance floor 2"), "{audit:?}");
         assert!(audit.iter().any(|(a, _, ok)| *ok && a == "Map deleted"), "{audit:?}");
+    }
+
+    #[tokio::test]
+    async fn who_sees_a_dashboard_or_a_map_reads_the_values_of_the_data_points_on_it_and_no_other() {
+        let (base, _milestone) = views_milestone();
+        let (app, at) = served("shown-points", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        // An administrator of its own: the changes a minute are counted by the user's name, over all tests.
+        sign_in(&app, "maker", "maker", true, &base);
+        let admin = [("Cookie", "oxc_session=maker"), ("Content-Type", "application/json")];
+        let anna = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+        let point = |name: &str, value: f64| app.points.add(name.into(), "cars".into(), value).unwrap().id;
+        let (cars, vans, other) = (point("Cars", 3.0), point("Vans", 1.0), point("Secret", 9.0));
+        let widgets = json!([{ "kind": "point", "point": cars, "label": "In", "decimals": 1 }, { "kind": "point", "x": 4, "point": vans }]);
+        let items = json!({ "points": [{ "id": "a", "point": cars, "x": 0.1, "y": 0.2 }, { "id": "b", "point": vans, "x": 0.3, "y": 0.4 }] });
+        let mut shown = vec![];
+        for (all, seen, body) in [
+            ("/api/viewitems/dashboards", "/api/viewing/dashboards", json!({ "name": "Lobby", "roles": [XV_GUARDS], "widgets": widgets })),
+            ("/api/viewitems/dashboards", "/api/viewing/dashboards", json!({ "name": "Night", "roles": [XV_NIGHT], "widgets": widgets })),
+            ("/api/viewitems/maps", "/api/viewing/maps", json!({ "name": "Hall", "kind": "floorplan", "roles": [XV_GUARDS], "items": items })),
+            ("/api/viewitems/maps", "/api/viewing/maps", json!({ "name": "Yard", "kind": "floorplan", "roles": [XV_NIGHT], "items": items })),
+        ] {
+            let (status, made) = ask_json(at, "POST", all, &admin, &body.to_string()).await;
+            assert_eq!(status, 200, "{made}");
+            shown.push(format!("{seen}/{}", made["id"].as_str().unwrap()));
+        }
+        // Stored and read back, and a viewer gets them as they are kept.
+        assert_eq!(ask_json(at, "GET", &shown[0], &anna, "").await.1["widgets"][0]["point"], json!(cars));
+        assert_eq!(ask_json(at, "GET", &shown[2], &anna, "").await.1["items"]["points"], items["points"]);
+        let values = |a: f64| {
+            let mut all = serde_json::Map::new();
+            all.insert(cars.to_string(), json!({ "name": "Cars", "unit": "cars", "value": a }));
+            all.insert(vans.to_string(), json!({ "name": "Vans", "unit": "cars", "value": 1.0 }));
+            json!({ "points": all })
+        };
+        for (mine, theirs) in [(&shown[0], &shown[1]), (&shown[2], &shown[3])] {
+            assert_eq!(ask_json(at, "GET", &format!("{mine}/points"), &anna, "").await, (200, values(3.0)));
+            assert_eq!(ask(at, "GET", &format!("{theirs}/points"), &anna, "").await.0, 403);
+            assert_eq!(ask_json(at, "GET", &format!("{theirs}/points"), &admin, "").await.0, 200);
+        }
+        assert_eq!(ask(at, "GET", &format!("/api/viewing/dashboards/{}/points", Uuid::new_v4()), &anna, "").await.0, 404);
+        assert_eq!(ask(at, "GET", &format!("/api/viewing/maps/{}/points", Uuid::new_v4()), &anna, "").await.0, 404);
+        app.points.change(cars, |v| v + 1.0);
+        assert_eq!(ask_json(at, "GET", &format!("{}/points", shown[0]), &anna, "").await.1, values(4.0));
+        // A copy shows them too.
+        let id = |seen: &str| seen.rsplit('/').next().unwrap().to_string();
+        let (_, copy) = ask_json(at, "POST", &format!("/api/viewitems/maps/{}/copy", id(&shown[2])), &admin, r#"{ "name": "Hall 2" }"#).await;
+        assert_eq!(copy["items"]["points"], items["points"], "{copy}");
+
+        // Deleted all the same, with the dashboards and maps that show it named, here and in Activity.
+        let named = json!(["Dashboard “Lobby”", "Dashboard “Night”", "Map “Hall”", "Map “Hall 2”", "Map “Yard”"]);
+        assert_eq!(ask_json(at, "DELETE", &format!("/api/points/{cars}"), &admin, "").await, (200, json!({ "ok": true, "shown": named })));
+        let entry = &app.store.audit_page("Data point deleted", 0, 10).0[0];
+        assert_eq!((entry.detail.as_str(), entry.success), ("Cars; shown on Dashboard “Lobby”, Dashboard “Night”, Map “Hall”, Map “Hall 2”, Map “Yard”", true));
+        for mine in [&shown[0], &shown[2]] {
+            let (_, left) = ask_json(at, "GET", &format!("{mine}/points"), &anna, "").await;
+            assert_eq!(left["points"].as_object().unwrap().keys().collect::<Vec<_>>(), [&vans.to_string()], "{left}");
+        }
+        assert_eq!(ask_json(at, "DELETE", &format!("/api/points/{other}"), &admin, "").await, (200, json!({ "ok": true })), "on none");
     }
 
     /// One request with a body of bytes; answers the status, the head of the answer and its body.

@@ -93,7 +93,9 @@ rule was last saved may not match what is on the canvas, and the page says so. T
 ## Data points
 
 **Data points**, the first entry of the folder, are numbers the service keeps. Rules count with them and compare them, and
-you can set a value by hand. A data point that a rule uses cannot be deleted.
+you can set a value by hand. A data point that a rule uses cannot be deleted. You can also show one on a
+[dashboard](../../viewing/dashboards/) or a [map](../../viewing/maps/), where whoever sees it sees the live value;
+deleting it says where it was shown.
 
 ## Limits
 

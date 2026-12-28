@@ -47,6 +47,7 @@ const DRAW = {
   server: '<rect x="2" y="2.4" width="12" height="4.6" rx="1.2"/><rect x="2" y="9" width="12" height="4.6" rx="1.2"/><path d="M4.8 4.7h.01M4.8 11.3h.01M8 4.7h4M8 11.3h4"/>',
   camera: PLAIN,
   event: '<path d="M9.2 1.8 3.6 9h3.8l-.8 5.2L12.4 7H8.5z"/>',
+  database: '<ellipse cx="8" cy="3.8" rx="5" ry="1.8"/><path d="M3 3.8v8.4c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V3.8M3 8c0 1 2.2 1.8 5 1.8S13 9 13 8"/>',
   plugin: '<path d="M3 5.6h2.6a1.7 1.7 0 1 1 3.2 0h2.6v2.7a1.7 1.7 0 1 1 0 3.1v2.4H3z"/>',
   home: '<path d="M2.2 7.6 8 2.6l5.8 5"/><path d="M3.8 6.6v7h8.4v-7M6.6 13.6v-3.8h2.8v3.8"/>',
   door: '<path d="M4 14V2.6h8V14M2.2 14h11.6"/><circle cx="9.8" cy="8.4" r=".8" fill="currentColor" stroke="none"/>',
