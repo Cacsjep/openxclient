@@ -59,6 +59,9 @@ const SECOND: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1000 
 /// that gives no answer for all its nodes together, of a node the device says no to for that one.
 const FAILED_TIMES: u32 = 3;
 const FAILING_EVERY: u32 = 30;
+/// Writes of a "Write to Modbus" node that end as the one before are entered in Activity again
+/// only after this long.
+const ENTERED_ANEW: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 3_600_000 });
 /// The reading of a device looks at least this often at what it is to read.
 const LOOK: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1000 });
 
@@ -228,6 +231,17 @@ struct Live {
     /// By the node a run stopped at: when a row last said so, and how many more were left out
     /// since. At most one entry a node of the rule.
     quiet: HashMap<String, (i64, u64)>,
+    /// By "Write to Modbus" node, what Activity last said of it.
+    written: HashMap<String, Entered>,
+}
+
+/// The last Activity entry of a node, and the writes since that ended the same and got none.
+struct Entered {
+    failed: Option<String>,
+    at: tokio::time::Instant,
+    /// The same moment on the clock.
+    time: i64,
+    more: u64,
 }
 
 /// What is kept of a "Modbus value" node from one reading to the next.
@@ -285,7 +299,7 @@ struct Due {
 
 impl Live {
     fn new(rule: Rule) -> Live {
-        Live { rule: Arc::new(rule), memory: Memory::default(), waiting: HashMap::new(), last: HashMap::new(), polls: HashMap::new(), quiet: HashMap::new() }
+        Live { rule: Arc::new(rule), memory: Memory::default(), waiting: HashMap::new(), last: HashMap::new(), polls: HashMap::new(), quiet: HashMap::new(), written: HashMap::new() }
     }
 
     fn settle(&mut self, run: Run, how: How, now: i64) -> Due {
@@ -1290,7 +1304,11 @@ impl XRules {
                 };
                 let (ask, said) = writing.ask(picked)?;
                 let result = self.modbus.write(writing, &ask).await;
-                self.audit(rule, "Modbus written", &writing.detail(), &result);
+                // What a person runs by hand is always entered and is not counted.
+                let more = if how.test { Some(String::new()) } else { self.to_enter(rule, &node.id, result.as_ref().err().map(String::as_str)) };
+                if let Some(more) = more {
+                    self.audit(rule, "Modbus written", &(writing.detail() + &more), &result);
+                }
                 result.map(|_| said)
             }
             // Only actions are in a run's actions.
@@ -1338,6 +1356,29 @@ impl XRules {
             Ok(_) => self.store.audit(&who, action, detail, true),
             Err(why) => self.store.audit(&who, action, &crate::api::with_why(detail, why), false),
         }
+    }
+
+    /// Whether a write of a node that ended so gets an Activity entry: it does when it ends
+    /// otherwise than the last one entered, or that entry is old. Then what the entry adds about
+    /// the writes that got none.
+    fn to_enter(&self, rule: &Rule, node: &str, failed: Option<&str>) -> Option<String> {
+        let mut held = self.held();
+        // Of a rule saved meanwhile nothing is kept: the write is entered.
+        let Some(live) = held.get_mut(&rule.id).filter(|l| l.rule.modified == rule.modified) else { return Some(String::new()) };
+        let now = tokio::time::Instant::now();
+        let mut added = String::new();
+        if let Some(last) = live.written.get_mut(node) {
+            if last.failed.as_deref() == failed && now.duration_since(last.at) < ENTERED_ANEW {
+                last.more = last.more.saturating_add(1);
+                return None;
+            }
+            if last.more > 0 {
+                let writes = if last.more == 1 { "write like the one before was" } else { "writes like the one before were" };
+                added = format!("; {} {writes} not entered since {}", last.more, crate::models::moment(last.time));
+            }
+        }
+        live.written.insert(node.to_string(), Entered { failed: failed.map(str::to_string), at: now, time: Utc::now().timestamp_millis(), more: 0 });
+        Some(added)
     }
 
     // ---------- the run log
@@ -2076,6 +2117,59 @@ mod tests {
         hub.run_now(id, "p").unwrap();
         assert_eq!(rows(&hub, 7).await[6].outcome, "Ran, 1 of 1 failed: \"Write to Modbus\" needs a host.");
         assert_eq!((requests(&device), hub.store.audit_page("Modbus written", 0, 10).1), (3, 3));
+    }
+
+    #[tokio::test]
+    async fn writes_that_end_alike_are_entered_once_until_they_differ_or_time_has_passed() {
+        use crate::xmodbus::tests::Mood;
+        let device = crate::xmodbus::tests::stand_in().await;
+        let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-entries"));
+        let rule = hub.save(then(json!({ "kind": "modbusWrite", "host": "127.0.0.1", "port": device.port, "value": 1 }))).unwrap();
+        let write = |rule: Rule, mood: Mood| {
+            *device.mood.lock().unwrap() = mood;
+            let hub = hub.clone();
+            async move {
+                let node = rule.node("p").unwrap().clone();
+                let _ = hub.action(&rule, &node, &How { at: 0, test: false, act: true, came: None }, &[]).await;
+            }
+        };
+        // Newest first: how it ended, and whether it says that writes got no entry.
+        let entries = || hub.store.audit_page("Modbus written", 0, 20).0.into_iter().map(|a| (a.success, a.detail)).collect::<Vec<_>>();
+        for _ in 0..5 {
+            write(rule.clone(), Mood::Good).await;
+        }
+        assert_eq!(entries().len(), 1);
+        write(rule.clone(), Mood::Refuses).await;
+        assert_eq!(entries().len(), 2);
+        assert!(!entries()[0].0 && entries()[0].1.contains("; 4 writes like the one before were not entered since "), "{:?}", entries());
+        write(rule.clone(), Mood::Refuses).await;
+        write(rule.clone(), Mood::Good).await;
+        assert_eq!(entries().len(), 3);
+        assert!(entries()[0].0 && entries()[0].1.contains("; 1 write like the one before was not entered since "), "{:?}", entries());
+        write(rule.clone(), Mood::Refuses).await;
+        write(rule.clone(), Mood::Drops).await;
+        assert_eq!(entries().len(), 5, "another sentence");
+        write(rule.clone(), Mood::Good).await;
+        write(rule.clone(), Mood::Good).await;
+        write(rule.clone(), Mood::Good).await;
+        assert_eq!(entries().len(), 6);
+        tokio::time::sleep(ENTERED_ANEW + Duration::from_millis(100)).await;
+        write(rule.clone(), Mood::Good).await;
+        assert_eq!(entries().len(), 7);
+        assert!(entries()[0].1.contains("; 2 writes like the one before were not entered since "), "{:?}", entries());
+        // By hand: always entered, and the counting goes on as before.
+        write(rule.clone(), Mood::Good).await;
+        hub.run_now(rule.id, "p").unwrap();
+        rows(&hub, 1).await;
+        assert_eq!(entries().len(), 8);
+        assert!(!entries()[0].1.contains("not entered"));
+        write(rule.clone(), Mood::Good).await;
+        assert_eq!(entries().len(), 8);
+        // A save starts over.
+        let saved = hub.save(rule).unwrap();
+        write(saved, Mood::Good).await;
+        assert_eq!(entries().len(), 9);
+        assert!(!entries()[0].1.contains("not entered"));
     }
 
     #[tokio::test]
