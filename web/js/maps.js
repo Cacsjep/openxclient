@@ -10,6 +10,7 @@ import { askName, confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said } 
 import { pickDialog } from './picker.js';
 import { pageEdits } from './rules.js';
 import { pickThings, THINGS } from './mapthings.js';
+import { pickPoint } from './xpoints.js';
 import { floorPlan } from './floorplan.js';
 import { pictureOf } from './mapview.js';
 import { choosePart, prepared } from './drawing.js';
@@ -393,6 +394,10 @@ export function mapPage(main, { chrome, param: id }) {
       const got = await pickThings(type, new Set(have.filter((t) => t.type === type).map((t) => t.item)), limits.things - have.length, limits.things);
       if (got && !over) plan.addThings(got);
     };
+    const addPoint = async () => {
+      const got = await pickPoint();
+      if (got && !over) plan.addPoint(got);
+    };
     const savePosition = () => {
       const field = h('ak-field', { label: 'Name', maxlength: '100', placeholder: 'Vienna' });
       return formDialog({ title: 'Save this position', body: [field], ready: () => setTimeout(() => field.focus?.(), 60),
@@ -409,6 +414,7 @@ export function mapPage(main, { chrome, param: id }) {
       { label: 'Add cameras…', icon: 'cctv', run: addCameras },
       { label: 'Add a link', icon: 'link', run: () => plan.addLink({ id: plan.newId(), name: 'Link', icon: 'link', target: '', x: 0.5, y: 0.5 }) },
       { label: 'Add other item', icon: 'shapes', items: THINGS.map(([type, , many, , glyph]) => ({ label: `${many}…`, icon: glyph, run: () => addOther(type) })) },
+      { label: 'Data point…', icon: 'database', run: addPoint },
       { label: 'Save this position…', icon: 'star', run: savePosition },
     ];
     plan = floorPlan({

@@ -1,9 +1,10 @@
 //! Dashboards: OpenXClient's own objects under the area Visuals, which show widgets (buttons, a
-//! clock, alarms, states, inputs and outputs, a picture: uploaded, or of another site) instead of a camera. Administrators make,
+//! clock, alarms, states, inputs and outputs, a picture: uploaded, or of another site, a data point) instead of a camera. Administrators make,
 //! change, copy and delete them (`admin_only` by the path `viewitems`) and choose the Milestone roles
 //! whose members see them; administrators see every one. A viewer opens one in a tab of its own, or
 //! sees it in a cell of a view of XProtect, which holds only its id (`item`, `reference`). A dashboard
-//! grants nothing: its widgets act with the viewer's own login.
+//! grants nothing: its widgets act with the viewer's own login. The values of the data points on it are
+//! our own and go to everybody who sees it (`seen_points`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
+use super::points::{values_of, VALUES_A_MINUTE};
 use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::models::{counted, cut, Dashboard};
 
@@ -54,6 +56,7 @@ fn word(key: &str) -> &str {
         "note" => "text under the time",
         "every" => "time until it is loaded again (in seconds)",
         "most" => "number of alarms shown",
+        "decimals" => "number of decimals",
         "x" | "y" => "place",
         "w" => "width",
         "h" => "height",
@@ -174,6 +177,12 @@ fn widget(w: &Value, own_host: Option<&str>) -> Result<Value, String> {
             }
             put("devices", json!(kept));
         }
+        "point" => {
+            let point = w.get("point").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s.trim()).ok()).ok_or("A data point widget shows a data point.")?;
+            put("point", json!(point.to_string()));
+            put("label", json!(text(w, "label", 60, false)?));
+            put("decimals", json!(number(w, "decimals", 0, 3, 0)?));
+        }
         "image" => {
             match w.get("picture").and_then(Value::as_str).filter(|p| !p.is_empty()) {
                 Some(p) => put("picture", json!(picture(p)?)),
@@ -289,17 +298,30 @@ pub async fn seen(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     Ok(Json(json!({ "items": items })))
 }
 
+/// The dashboard this user asks for: 404 when it is gone, 403 when it is not shared with them.
+async fn shared_to(app: &App, me: &Me, id: Uuid) -> Result<Dashboard, ApiError> {
+    let store = app.store.clone();
+    let d = tokio::task::spawn_blocking(move || store.dashboard(id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The dashboard could not be read"))?.ok_or_else(|| not_found(WHAT))?;
+    if !sees(&d, &roles_of(app, me).await?) {
+        return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
+    }
+    Ok(d)
+}
+
 /// `GET /api/viewing/dashboards/{id}`: one dashboard to draw. 404 when it is gone, 403 when it is
 /// not shared with this user: a cell of a view says which.
 pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "dashboards shown", SHOWN_A_MINUTE)?;
-    let store = app.store.clone();
-    let d = tokio::task::spawn_blocking(move || store.dashboard(id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The dashboard could not be read"))?.ok_or_else(|| not_found(WHAT))?;
-    if !sees(&d, &roles_of(&app, &me).await?) {
-        return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
-    }
+    let d = shared_to(&app, &me, id).await?;
     let seen = me.sees(&app, false).await;
     Ok(Json(json!({ "id": d.id, "name": d.name, "widgets": for_viewer(d.widgets, seen.as_deref()) })))
+}
+
+/// `GET /api/viewing/dashboards/{id}/points`: the values of the data points its widgets name, for who sees it.
+pub async fn seen_points(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
+    not_too_often(&me.user, "data point values of dashboards", VALUES_A_MINUTE)?;
+    let d = shared_to(&app, &me, id).await?;
+    Ok(values_of(&app, d.widgets.iter().filter_map(|w| w["point"].as_str())))
 }
 
 /// What a viewer who is no administrator (`seen`, what Milestone lets them read) gets of the widgets: the inputs
@@ -396,6 +418,8 @@ fn widget_words(w: &Value) -> String {
         "state" => format!("state of {}", if s("of") == "cameras" { "cameras" } else { "recording servers" }),
         "io" => format!("inputs and outputs ({})", w["devices"].as_array().map_or(0, Vec::len)),
         "image" if !s("picture").is_empty() => "image (uploaded)".into(),
+        "point" if s("label").is_empty() => "data point".into(),
+        "point" => format!("data point “{}”", s("label")),
         "image" => format!("image from {}", host()),
         kind => kind.to_string(),
     }
@@ -610,6 +634,27 @@ mod tests {
         assert!(checked(&two, None).is_err(), "over each other");
         let many = json!({ "widgets": (0..41).map(|i| json!({ "kind": "clock", "x": i % 24, "y": i / 24, "w": 1, "h": 1 })).collect::<Vec<_>>() });
         assert!(checked(&many, None).is_err());
+    }
+
+    #[test]
+    fn a_data_point_widget_names_its_point_by_id_with_a_short_label_and_up_to_three_decimals() {
+        const POINT: &str = "55555555-0000-4000-8000-00000000000A";
+        let made = one(json!({ "kind": "point", "point": POINT, "label": " Cars <b>\"in\"</b> ", "decimals": 2, "more": 1 })).unwrap()["widgets"][0].clone();
+        assert_eq!((&made["point"], &made["label"], &made["decimals"], made.get("more")), (&json!(POINT.to_lowercase()), &json!("Cars <b>\"in\"</b>"), &json!(2), None));
+        let bare = one(json!({ "kind": "point", "point": POINT })).unwrap()["widgets"][0].clone();
+        assert_eq!((&bare["label"], &bare["decimals"]), (&json!(""), &json!(0)));
+        assert_eq!((widget_words(&made), widget_words(&bare)), ("data point “Cars <b>\"in\"</b>”".to_string(), "data point".to_string()));
+        for none in [json!(null), json!(""), json!("cars"), json!(5)] {
+            assert_eq!(one(json!({ "kind": "point", "point": none })), Err("A data point widget shows a data point.".to_string()), "{none}");
+        }
+        assert!(one(json!({ "kind": "point", "point": POINT, "label": "x".repeat(60) })).is_ok());
+        for bad in [json!({ "label": "x".repeat(61) }), json!({ "label": "a\nb" }), json!({ "decimals": 4 }), json!({ "decimals": -1 }), json!({ "decimals": 1.5 })] {
+            let mut w = json!({ "kind": "point", "point": POINT });
+            w.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            assert!(one(w).is_err(), "{bad}");
+        }
+        let kept = vec![made];
+        assert_eq!(for_viewer(kept.clone(), Some(&Default::default())), kept, "a viewer gets it as it is kept");
     }
 
     #[test]

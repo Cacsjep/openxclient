@@ -29,7 +29,8 @@ const FROM: Param = needed("from", Query, Whole, "Start of the period, milliseco
 const TO: Param = needed("to", Query, Whole, "End of the period, milliseconds since 1970 (UTC).");
 
 /// Where things stand: left out of what a model reads of maps.
-const PLACES_OF_A_MAP: &[&str] = &["x", "y", "cone", "points", "a", "b", "r", "start", "view"];
+/// The corners of polygon areas are `points` too, as are the data points of a map: `assistant::without_corners`.
+const PLACES_OF_A_MAP: &[&str] = &["x", "y", "cone", "a", "b", "r", "start", "view"];
 /// A dashboard's pictures are large, and an address of one may carry a token.
 const OF_A_DASHBOARD: &[&str] = &["picture", "url"];
 
@@ -152,6 +153,8 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("PUT", "/api/viewitems/dashboards/{id}", "a change: stage 3"),
     ("DELETE", "/api/viewitems/dashboards/{id}", "a change: stage 3"),
     ("POST", "/api/viewitems/dashboards/{id}/copy", "a change: stage 3"),
+    ("GET", "/api/viewing/dashboards/{id}/points", "the values of the data points a dashboard shows, for the page; points_list reads them"),
+    ("GET", "/api/viewing/maps/{id}/points", "the values of the data points a map shows, for the page; points_list reads them"),
     ("GET", "/api/viewing/maps/{id}/picture", "a picture"),
     ("GET", "/api/viewing/maptiles/{server}/{z}/{x}/{y}", "a picture"),
     ("GET", "/api/viewing/mapassets/{server}/{*asset}", "a file"),

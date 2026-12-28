@@ -1,10 +1,31 @@
 // XRules, the data points: numbers the service keeps, which rules count with and compare. A table with their values as
-// the socket of the page tells them.
+// the socket of the page tells them. Dashboards and maps show them too: the words of a value, the list and the choice of one
+// are here.
 import { h, fill, when, toast, byNameOf } from './util.js';
 import { get, post, put, del } from './api.js';
 import { formDialog, confirmDialog } from './ui.js';
+import { pickDialog } from './picker.js';
 
-const written = (v) => Number(v ?? 0).toLocaleString(undefined, { maximumFractionDigits: 6 });
+export const POINT_GONE = 'This data point is gone.';
+/** A value with as many decimals as asked for, else with those it has (six at most). */
+export const numberWords = (v, decimals = null) => Number(v ?? 0).toLocaleString(undefined, decimals === null ? { maximumFractionDigits: 6 } : { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+export const valueWords = (p) => `${numberWords(p.value)}${p.unit ? ` ${p.unit}` : ''}`;
+/** Every data point, by name (administrators). */
+export const readPoints = async () => ((await get('points')).points || []).sort(byNameOf);
+/** The points of an answer by their id, of the list (`points`) as of the values of one dashboard or map. */
+export const pointsById = (answer) => new Map((Array.isArray(answer?.points) ? answer.points.map((p) => [p.id, p]) : Object.entries(answer?.points || {})).map(([id, p]) => [String(id).toLowerCase(), p]));
+
+/** One data point chosen from the list, as { id, name, unit, value }; null when none was. `now`: the id chosen before. */
+export async function pickPoint(now = '') {
+  let list;
+  try { list = await readPoints(); } catch (e) { toast(e.message, { kind: 'bad' }); return null; }
+  if (!list.length) { toast('There are no data points yet. Make one under XRules.', { kind: 'warn' }); return null; }
+  const by = new Map(list.map((p) => [String(p.id).toLowerCase(), p]));
+  const got = await pickDialog({ title: 'Data point', many: false, need: 'Choose one.', placeholder: 'Search data points…', empty: 'No data point matches.', label: 'Data points', picked: new Set(by.has(now) ? [now] : []),
+    items: [...by].map(([id, p]) => ({ id, name: p.name, sub: valueWords(p), icon: 'database' })) });
+  return got?.length ? { ...by.get(got[0].id), id: got[0].id } : null;
+}
+
 const field = (label, value, more = {}) => h('ak-field', { label, value: String(value ?? ''), maxlength: '60', ...more });
 /** What was typed as a number; a field left empty is none. */
 function numberOf(el, empty) {
@@ -31,7 +52,6 @@ export function pointsView({ told }) {
     body);
 
   const changedAt = (p) => when(p.changed || p.modified) || '';
-  const valueText = (p) => `${written(p.value)}${p.unit ? ` ${p.unit}` : ''}`;
 
   function paint() {
     cells.clear();
@@ -41,7 +61,7 @@ export function pointsView({ told }) {
     return fill(body, h('div', { class: 'matrix-wrap' }, h('table', { class: 'matrix xr-table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Value'), h('th', {}, 'Last changed'), h('th', {}, h('span', { class: 'xr-live' }, 'Actions')))),
       h('tbody', {}, points.map((p) => {
-        const value = h('td', {}, valueText(p));
+        const value = h('td', {}, valueWords(p));
         const changed = h('td', { class: 'sec' }, changedAt(p));
         cells.set(String(p.id), { value, changed });
         return h('tr', {}, h('th', { title: p.name }, p.name), value, changed, h('td', { class: 'xr-acts' },
@@ -54,9 +74,9 @@ export function pointsView({ told }) {
   async function load() {
     const mine = ++asked;
     try {
-      const r = await get('points');
+      const list = await readPoints();
       if (gone || mine !== asked) return;
-      points = (r.points || []).sort(byNameOf);
+      points = list;
       error = '';
       loaded = true;
       told(points);
@@ -93,8 +113,9 @@ export function pointsView({ told }) {
   }
 
   async function remove(p) {
-    const ok = await confirmDialog('Its value is lost.', { title: `Delete data point “${p.name}”?`, ok: 'Delete', danger: true, run: async () => { await del(`points/${p.id}`); await load(); } });
-    if (ok) toast(`Deleted data point “${p.name}”`);
+    let shown = []; // the dashboards and maps that showed it, as the service says after it is deleted
+    const ok = await confirmDialog('Its value is lost.', { title: `Delete data point “${p.name}”?`, ok: 'Delete', danger: true, run: async () => { shown = (await del(`points/${p.id}`))?.shown || []; await load(); } });
+    if (ok) toast(`Deleted data point “${p.name}”${shown.length ? `. It was shown on: ${shown.join(', ')}.` : ''}`);
   }
 
   paint();
@@ -112,7 +133,7 @@ export function pointsView({ told }) {
         p.value = v;
         p.changed = Date.now();
         const c = cells.get(id);
-        if (c) { c.value.textContent = valueText(p); c.changed.textContent = changedAt(p); }
+        if (c) { c.value.textContent = valueWords(p); c.changed.textContent = changedAt(p); }
       }
       if (unknown && loaded) load();
     },

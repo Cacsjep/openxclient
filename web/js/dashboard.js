@@ -1,5 +1,5 @@
 // Dashboards: OpenXClient's own objects (api\dashboards.rs) that show widgets instead of a camera (buttons, a clock, alarms,
-// states, inputs and outputs, a picture). Administrators make and change them on their page under Visuals (viewitems.js,
+// states, inputs and outputs, data points, a picture). Administrators make and change them on their page under Visuals (viewitems.js,
 // `dashboardEditor`); a viewer sees one in a tab of its own or in a cell of a view of XProtect, which names it by its id
 // (`dashboardShown`). Everything is drawn as text through h(); what the service hands over it has checked, and an address is
 // checked here again with the address this page was opened with.
@@ -9,6 +9,7 @@ import { confirmDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
 import { view as openInViewing } from './nav.js';
 import { onReset } from './state.js';
+import { POINT_GONE, numberWords, pickPoint, pointsById, readPoints } from './xpoints.js';
 
 export const COLS = 48;
 export const ROWS = 48;
@@ -20,6 +21,7 @@ export const KINDS = {
   alarms: { word: 'Alarms', icon: 'bell', w: 24, h: 16, minW: 12, minH: 8 },
   state: { word: 'State', icon: 'server', w: 16, h: 10, minW: 8, minH: 6 },
   io: { word: 'Inputs and outputs', icon: 'output', w: 16, h: 10, minW: 8, minH: 6 },
+  point: { word: 'Data point', icon: 'database', w: 8, h: 5, minW: 4, minH: 3 },
   image: { word: 'Image', icon: 'image', w: 16, h: 12, minW: 6, minH: 4 },
 };
 /** A picture uploaded into an image widget is made at most this wide or high, and at most this large once encoded. */
@@ -69,27 +71,32 @@ async function press(w, button) {
 // A reading outlives its last widget by LINGER: the editor draws its widgets anew at every change, and each would else
 // ask again (and soon be refused). A taker gets (reading) or, while nothing was read yet, (undefined, why it was refused).
 const LINGER = 30000;
-const readings = new Map(); // path -> { takers: Set, timer, last, error, linger }
+const readings = new Map(); // path -> { takers: Map of taker -> element or null, quiet, timer, last, error, linger }
 // What was read with one login is never shown to the next.
 onReset(() => { for (const r of readings.values()) { clearTimeout(r.timer); clearTimeout(r.linger); } readings.clear(); });
-function share(path, ms, take) {
+const inSight = (el) => !!el?.isConnected && (el.checkVisibility?.() ?? true);
+// A reading asked for with an element is made only while the element of one of its takers is in sight (the values of data
+// points: a map uses it too, floorplan.js).
+export function share(path, ms, take, at = null) {
   let r = readings.get(path);
   if (r) clearTimeout(r.linger);
   if (!r) {
-    r = { takers: new Set(), timer: 0, last: undefined, linger: 0 };
+    r = { takers: new Map(), quiet: !!at, asked: false, timer: 0, last: undefined, linger: 0 };
     readings.set(path, r);
     const round = async () => {
       let wait = ms;
-      if (!document.hidden) {
+      // The first time, the taker is not in the page yet.
+      if (!document.hidden && (!r.quiet || !r.asked || [...r.takers.values()].some(inSight))) {
+        r.asked = true;
         try {
           const got = await get(path);
           if (readings.get(path) !== r) return; // let go (or signed out) meanwhile
           r.last = got; r.error = null;
-          for (const t of r.takers) t(r.last);
+          for (const t of r.takers.keys()) t(r.last);
         } catch (e) {
           if (readings.get(path) !== r) return;
           if (e.status === 429) wait = 60000; // the last state stays
-          else if (r.last === undefined) { r.error = e.message; for (const t of r.takers) t(undefined, r.error); }
+          else if (r.last === undefined) { r.error = e.message; for (const t of r.takers.keys()) t(undefined, r.error); }
         }
       }
       if (readings.get(path) === r) r.timer = setTimeout(round, wait); // not after it was let go meanwhile
@@ -98,7 +105,7 @@ function share(path, ms, take) {
   }
   const first = !r.started;
   r.started = true;
-  r.takers.add(take);
+  r.takers.set(take, at);
   if (r.last !== undefined) take(r.last); else if (r.error) take(undefined, r.error);
   if (first) r.round();
   return () => {
@@ -111,7 +118,7 @@ function share(path, ms, take) {
 const fed = (list, show) => (got, why) => (why ? list.replaceChildren(h('div', { class: 'dw-sub dw-said' }, why)) : show(got));
 
 /** One widget as the Viewing mode draws it; `editing` draws it as a preview: nothing pressed, no picture loaded again. */
-function drawWidget(w, { editing = false } = {}) {
+function drawWidget(w, { editing = false, points = 'points' } = {}) {
   const box = h('div', { class: `dw dw-${w.kind}`, style: `left:${(w.x / COLS) * 100}%;top:${(w.y / ROWS) * 100}%;width:${(w.w / COLS) * 100}%;height:${(w.h / ROWS) * 100}%` });
   const stops = [];
   // No title is an empty text: append() would write a null as "null".
@@ -168,6 +175,18 @@ function drawWidget(w, { editing = false } = {}) {
     };
     if (devices.length) stops.push(share(`status/io?ids=${devices.map((d) => encodeURIComponent(d.id)).join(',')}`, 15000, fed(list, show)));
     else list.replaceChildren(h('div', { class: 'dw-sub' }, editing ? 'No inputs or outputs chosen' : 'Nothing to show'));
+  } else if (w.kind === 'point') {
+    const body = h('div', { class: 'dw-point-body' }, h('div', { class: 'dw-sub' }, w.point ? 'Reading…' : 'No data point chosen'));
+    box.append(body);
+    const show = (got) => {
+      const p = pointsById(got).get(w.point);
+      if (!p) { body.replaceChildren(h('div', { class: 'dw-sub dw-said' }, POINT_GONE)); return; }
+      const value = numberWords(p.value, w.decimals || 0);
+      // `--n`: how many figures wide the line is, for the size of the number (app.css).
+      body.replaceChildren(h('div', { class: 'dw-num', style: `--n:${Math.max(2, value.length + (p.unit ? (p.unit.length + 1) * 0.45 : 0))}` }, h('b', {}, value), p.unit ? h('small', {}, p.unit) : null),
+        h('div', { class: 'dw-sub dw-name' }, w.label || p.name));
+    };
+    if (w.point) stops.push(share(points, 5000, fed(body, show), box));
   } else if (w.kind === 'image') {
     const bad = w.picture ? '' : addressError(w.url);
     if (bad) box.append(title(w.title), h('div', { class: 'dw-sub dw-said' }, icon('image'), w.url ? bad : 'No picture yet'));
@@ -187,8 +206,8 @@ function drawWidget(w, { editing = false } = {}) {
 }
 
 /** A dashboard as the Viewing mode draws it, 16:9 and as large as its place allows. */
-function dashboardCell(d) {
-  const widgets = (d?.widgets || []).filter((w) => KINDS[w.kind]).map((w) => drawWidget(w));
+function dashboardCell(d, id) {
+  const widgets = (d?.widgets || []).filter((w) => KINDS[w.kind]).map((w) => drawWidget(w, { points: `viewing/dashboards/${encodeURIComponent(id)}/points` }));
   const board = h('div', { class: 'dash' }, widgets.map((w) => w.el));
   if (!widgets.length) board.append(h('div', { class: 'vw-empty' }, 'An empty dashboard'));
   const el = h('div', { class: 'dash-fit', style: `--ar:${RATIO}` }, board);
@@ -203,7 +222,7 @@ export function dashboardShown(id) {
   const say = (text) => el.replaceChildren(h('div', { class: 'vw-empty' }, icon('widgets'), text));
   get(`viewing/dashboards/${encodeURIComponent(id)}`).then((d) => {
     if (over) return;
-    shown = dashboardCell(d);
+    shown = dashboardCell(d, id);
     el.replaceChildren(shown.el);
   }).catch((e) => { if (!over) say(e.status === 404 ? 'This dashboard is gone.' : e.status === 403 ? 'This dashboard is not shared with you.' : e.message); });
   return { el, destroy: () => { over = true; shown?.destroy(); } };
@@ -337,12 +356,13 @@ export function dashboardEditor(start, { changed: told = () => {} } = {}) {
 
 /** What a new widget of a kind holds before it is set. */
 function fresh(kind) {
-  return { button: { text: 'Button', size: 'small', colour: 'grey', ask: '', action: null }, clock: { size: 'small', note: '', seconds: false, date: true }, alarms: { most: 6 }, state: { of: 'recorders' }, io: { devices: [] }, image: { url: '', picture: '', title: '', every: 30 } }[kind];
+  return { button: { text: 'Button', size: 'small', colour: 'grey', ask: '', action: null }, clock: { size: 'small', note: '', seconds: false, date: true }, alarms: { most: 6 }, state: { of: 'recorders' }, io: { devices: [] }, point: { point: '', label: '', decimals: 0 }, image: { url: '', picture: '', title: '', every: 30 } }[kind];
 }
 
 /** Why a widget cannot be kept as it is, or ''. */
 function whyNot(w) {
   if (w.kind === 'button') return !w.text?.trim() ? 'A button needs its text.' : !w.action?.id ? `The button “${w.text}” needs something to do.` : '';
+  if (w.kind === 'point') return w.point ? '' : 'A data point widget needs a data point.';
   if (w.kind === 'io') return w.devices?.length ? '' : 'An inputs and outputs widget needs at least one input or output.';
   if (w.kind === 'image') return w.picture ? '' : addressError(w.url) && `${KINDS[w.kind].word}: ${addressError(w.url)}`;
   return '';
@@ -412,6 +432,22 @@ function settingsOf(w, changed) {
     };
     paintNames();
     return [head, h('button', { type: 'button', class: 'pill', onclick: choose }, icon('output'), 'Choose inputs and outputs…'), names, h('div', { class: 'dw-sub' }, 'Read every 15 seconds.')];
+  }
+  if (w.kind === 'point') {
+    const name = h('span', { class: 'nm' }, w.point ? 'Data point' : 'Choose a data point…');
+    const target = h('button', { type: 'button', class: 'pill dash-target' }, icon('database'), name);
+    const named = (text) => { name.textContent = text; target.dataset.tip = text; };
+    if (w.point) readPoints().then((list) => named(list.find((p) => String(p.id).toLowerCase() === w.point)?.name || POINT_GONE), () => {});
+    target.addEventListener('click', async () => {
+      const p = await pickPoint(w.point);
+      if (!p) return;
+      w.point = p.id;
+      named(p.name);
+      changed();
+    });
+    const decimals = h('ak-select', { label: 'Decimals', value: String(w.decimals || 0) }, [0, 1, 2, 3].map((n) => h('option', { value: String(n) }, String(n))));
+    decimals.addEventListener('change', () => { w.decimals = Number(decimals.value); changed(); });
+    return [head, target, text('Label', 'label', 60), decimals];
   }
   // An image: a picture uploaded into the dashboard (kept by the service, shown without any other site), or an address.
   const from = h('ak-seg', { label: 'Picture', value: w.picture || !w.url ? 'upload' : 'address' }, h('option', { value: 'upload' }, 'Uploaded'), h('option', { value: 'address' }, 'From an address'));
