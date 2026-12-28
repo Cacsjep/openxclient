@@ -1167,8 +1167,14 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
   struck: one that is new, changed or in a rule that was off counts as struck in this minute, so saving never fires
   at once. Ids are kept as lower-case hyphenated text.
 - The action "Data point" (`point`) has an `op`: `up`, `down`, `set` with `value` for a number; `on`, `off`,
-  `toggle` for a switch; `set` with `text` for a text. "Compare" has an `is`: `above`, `below`, `equal`,
-  `atleast`, `atmost` with `value`; `on`, `off`; `exactly` with `text` (the whole text, case counts). A text is
+  `toggle` for a switch; `set` with `text` for a text, which takes the places below. In place of `value` or
+  `text`, `set` may name a picked value in `from`, for a point of any kind: a number takes a finite number
+  with a decimal point, a switch `on`/`true`/`1` or `off`/`false`/`0` (case ignored), a text the value;
+  otherwise, and where the value is missing, the action fails with a sentence. "Compare" has an `is`: `above`, `below`, `equal`,
+  `atleast`, `atmost` with `value`; `on`, `off`; `exactly` with `text` (the whole text, case counts). It names a
+  data point (`point`) or a picked value (`pick`): a picked value takes the number relations (not a number or
+  missing: false), `exactly` and `missing`, is judged for the run that carries it, and the canvas shows no state
+  for it. A rule that is on is refused when `pick` or `from` names a value none of its hook nodes picks. A text is
   at most 200 characters on one line, its ends trimmed. A node keeps only what its `op` or `is` goes by. A save
   is refused when they do not fit the kind of a point that exists; should a stored rule not fit all the same,
   the action fails in the run log and "Compare" is not known.
@@ -1196,7 +1202,9 @@ Two kinds speak HTTP (`xhttp.rs`; owner's wish: to start something when somebody
   `Connection`, `Content-Type`, nor the header of the sign-in), for a POST a `body` (8 KB) and `content`
   (`json`, `text`, `form`, `xml`), `auth` (`none`, `basic`, `digest`, `bearer`, `apikey`) with `user` or `name`
   (the header of the key), `anyCertificate`, `secret` (`query` is refused). In the address, the header values and the body `{rule}`,
-  `{time}`, `{event}`, `{source}`, `{eventId}`, `{sourceId}`, `{sourceType}` are filled, once, each escaped for
+  `{time}`, `{event}`, `{source}`, `{eventId}`, `{sourceId}`, `{sourceType}`, `{point:Name}` (the value of the
+  data point of exactly that name; empty when there is none) and `{<name>}` of every value the rule picks
+  are filled, once, each escaped for
   where it stands (`xhttp::escaped`: percent-encoded in an address and a form, `%XX` for what is no printable ASCII
   in a header, escaped in JSON and XML; a value of dots only never leaves its folder of an address). Event and
   source names are asked of Milestone only where there is a place for them. Sent once, 10 s for the whole, no
@@ -1206,6 +1214,26 @@ Two kinds speak HTTP (`xhttp.rs`; owner's wish: to start something when somebody
 - **`hook`, "HTTP request arrives"** (starts a rule, as an event): `key` (32 hex digits made by the service at
   the save; a page cannot choose it, and `"new"` asks for another), `auth` (those above and `query`) with `user`
   or `name`, `secret`. The feed shows it as `{"event":"http","sourceKind":"hook","sourceId":"<label or rule>"}`.
+  **`picks`**: up to 8 `{name, from, path}`. `name`: a letter, then letters, digits, `_`, at most 24, unique in
+  the node, none of the seven places above nor `point`. `from`: `json` (`path` into the body, `sensors.temp`,
+  `items[0].id`: 200 characters, 16 steps), `field` (a query parameter, else a field of a form body; `path` its
+  name, 100; the name of the key of `auth: query` is refused), `text` (the whole body, trimmed; `path` empty). A value is one
+  line of at most 200 characters (control characters, bidi controls, zero-width characters, U+FFFE and U+FFFF
+  become spaces, longer is cut); a JSON string, number or
+  true/false, anything else is missing, as is a body that is not UTF-8. A row without name and path is dropped.
+  A body is read for a GET as for a POST (413, 408; nothing runs). After "All within" and "In order" the values
+  are those of the event that completed it. In a JSON body a place belongs inside quotes: unquoted, whoever
+  sends the value shapes the structure. Only the picked values go on with the
+  run and with what waits; the body and the query are kept nowhere. A test by hand has every value missing. The
+  row of the run log has `detail.values`: `["name = value"]`, a value cut to 60 characters, `missing`, 400
+  characters in all. Picked values are never written to the log of the service or to Activity (a bookmark's entry
+  keeps their places as written, and those of data points). One exception: a text data point changed by hand
+  writes its earlier text into Activity, which may be a picked value.
+- **Places** also fill the headline of "Bookmark" (one line, cut to 100; empty afterwards: not carried out) and
+  the `text` of "Data point" `set`. An `http` action, a bookmark or such a text that names a picked value the run
+  does not have (also one started by another event, or by hand) is not carried out and says
+  "“<name>” is missing in what arrived"; a value that is there and empty is not missing, and `{point:Name}` of no
+  point is empty. A body that is not sent (GET) does not count.
 - **A `secret`** is `{"value":"…"}` from a page that sets one and `{"set":true}` in every answer. It is stored as
   `{"sealed":"…"}` (`win::protect`). A save without a value keeps the stored one of the node with that id;
   changing the server of the address or the way to sign in of an `http` node, or accepting any certificate, asks
@@ -1295,7 +1323,9 @@ and watched.
   that arrived at a `hook` node shows as "HTTP request" without that button). Nothing of the feed is stored anywhere.
 - The two HTTP nodes: the panel shows the address of a `hook` of the stored rule with "Copy" (where the browser
   allows it) and "New address" (effective with Save); a password, token or key is a field that stays empty and
-  says whether one is set. The canvas and the sentence show of an address the server only (`hostOf`), never its
+  says whether one is set. The values a `hook` picks are rows (name, from, path); the choices "Compares",
+  "Takes" and "Set from a picked value" appear only when the rule picks a value (or the node uses one), and
+  under a field that takes places a line lists them. The canvas and the sentence show of an address the server only (`hostOf`), never its
   path or query.
 - Names of events are read once per sign-in with the look-ahead `rules/draft`, group by group (there is no list of
   event types); names of sources with `rules/things`. An id without a name is never shown as the main words.

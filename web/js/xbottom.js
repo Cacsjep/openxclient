@@ -138,9 +138,10 @@ export function runsPanel({ rule, rules, show, open, told }) {
     const mine = rule()?.id === r.rule;
     const there = rules().some((x) => x.id === r.rule);
     return h('div', { class: 'xr-detail' },
+      (d.values || []).map((v) => h('p', { class: 'sec' }, v)),
       (d.stops || []).map((s) => h('p', { class: 'sec' }, `${nodeName(r, s.node)}: ${dated(s.said)}`)),
       (d.actions || []).map((a) => h('p', { class: a.ok ? '' : 'bad' }, `${nodeName(r, a.node)}: ${dated(a.said) || (a.ok ? 'Done' : 'Failed')}`)),
-      !(d.stops || []).length && !(d.actions || []).length ? h('p', { class: 'sec' }, 'Nothing more was kept of this run.') : null,
+      !(d.values || []).length && !(d.stops || []).length && !(d.actions || []).length ? h('p', { class: 'sec' }, 'Nothing more was kept of this run.') : null,
       mine ? null : there ? h('button', { class: 'pill tiny', type: 'button', onclick: () => open(r) }, 'Open this rule') : h('p', { class: 'sec' }, 'This rule is gone.'));
   }
 

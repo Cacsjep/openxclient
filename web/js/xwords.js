@@ -11,6 +11,8 @@ export const ruleDay = (d, how) => dayWord(d % 7, how);
 export const daysList = (days) => (days?.length ? [...days].sort((a, b) => a - b).map((d) => ruleDay(d)).join(', ') : '');
 const listed = (words, last) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} ${last} ${words[words.length - 1]}`);
 export const RELATIONS = { above: 'Above', below: 'Below', equal: 'Equal to', atleast: 'At least', atmost: 'At most' };
+/** The names of the values the "HTTP request arrives" nodes pick, each once. */
+export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (n.kind === 'hook' ? (n.picks || []).map((p) => p.name) : [])).filter(Boolean))];
 /** A text of a data point in quotes, cut when long. */
 export const quoted = (text, most = 30) => `"${String(text ?? '').length > most ? `${String(text).slice(0, most - 1)}…` : text ?? ''}"`;
 /** The kind of the data point of a node: as the page knows the point (`of`), else as what the node holds says. */
@@ -35,6 +37,11 @@ const startName = (n) => (n.kind === 'hook' ? (n.label ? `an HTTP request at “
 
 function conditionWords(n) {
   if (n.kind === 'schedule') return `it is between ${n.from} and ${n.to}${daysList(n.days) ? ` on ${daysList(n.days)}` : ''}`;
+  if (n.pick !== undefined) {
+    const picked = n.pick ? `{${n.pick}}` : 'a value not chosen yet';
+    if (n.is === 'missing') return `${picked} is missing`;
+    return n.is === 'exactly' ? `${picked} is exactly ${quoted(n.text)}` : `${picked} is ${(RELATIONS[n.is] || n.is).toLowerCase()} ${n.value}`;
+  }
   const what = n.point ? n.label || 'a data point' : 'a data point not chosen yet';
   if (nodeKind(n) === 'switch') return `${what} is ${n.is}`;
   if (nodeKind(n) === 'text') return `${what} is exactly ${quoted(n.text)}`;
@@ -50,6 +57,7 @@ const actionWords = (n) => {
     case 'output': return `switch ${n.on ? 'on' : 'off'} ${n.output ? named('an output') : 'an output'}`;
     case 'point': {
       const what = n.point ? named('a data point') : 'a data point';
+      if (n.from !== undefined) return `set ${what} to ${n.from ? `{${n.from}}` : 'a picked value'}`;
       if (nodeKind(n) === 'switch') return `switch ${what} ${n.op === 'toggle' ? 'over' : n.op}`;
       if (nodeKind(n) === 'text') return `set ${what} to ${quoted(n.text)}`;
       const value = n.value ?? (n.op === 'set' ? 0 : 1);

@@ -24,8 +24,8 @@ use crate::recorders::Recorders;
 use crate::store::Store;
 use crate::sync::Conn;
 use crate::wall::{Link, Show, Shown, Wall, When, Who};
-use crate::xhttp;
-use crate::xrules::{applied, is_action, words, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
+use crate::xhttp::{self, Picked};
+use crate::xrules::{applied, is_action, set_from, words, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
 
 pub const RULES_AT_MOST: usize = 200;
 /// The rows of the run log that are kept.
@@ -48,6 +48,10 @@ const FEEDS_AT_MOST: usize = 32;
 /// Live sockets of the page of the rules one user may hold.
 pub const PAGES_PER_USER: usize = 4;
 
+/// Of the picked values of a run its row in the log keeps so many characters of each, and in all.
+const SHOWN_AT_MOST: usize = 60;
+const SHOWN_IN_ALL: usize = 400;
+
 const NOTHING_CHOSEN: &str = "Nothing is chosen for this action";
 const NOT_CONNECTED: &str = "Not connected to Milestone";
 const NOT_IN_TIME: &str = "Milestone did not answer in time. It may have been done all the same";
@@ -68,7 +72,8 @@ pub enum Refused {
     Store(String),
 }
 
-/// One row of the run log. `detail` is `{passed: [node], stops: [{node, said}], actions: [Done]}`.
+/// One row of the run log. `detail` is `{passed: [node], stops: [{node, said}], actions: [Done]}`,
+/// and of a run that carried picked values `values: ["name = value"]`.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct LogRow {
     pub id: i64,
@@ -260,7 +265,34 @@ fn now_at(at: i64, points: &HashMap<Uuid, Now>) -> Moment<'_> {
     let local = DateTime::from_timestamp_millis(at).unwrap_or_default().with_timezone(&Local);
     let weekday = u8::try_from(local.weekday().number_from_monday()).unwrap_or(1);
     let minute = u16::try_from(local.hour() * 60 + local.minute()).unwrap_or(0);
-    Moment { at, weekday, minute, points }
+    Moment { at, weekday, minute, points, picks: &[] }
+}
+
+fn missing(name: &str) -> String {
+    format!("“{name}” is missing in what arrived")
+}
+
+/// A text of a node names no picked value this run lacks; else why it is not carried out.
+fn all_there(values: &xhttp::Values, uses: impl Fn(&str) -> bool) -> Result<(), String> {
+    values.missing(uses).map_or(Ok(()), |name| Err(missing(name)))
+}
+
+/// A picked value as the run log has it.
+fn short(value: &str) -> String {
+    if value.chars().count() > SHOWN_AT_MOST { crate::models::cut(value, SHOWN_AT_MOST - 1) } else { value.to_string() }
+}
+
+/// The picked values of a run, as its row says them.
+fn shown(picks: &[Picked]) -> Vec<String> {
+    let mut left = SHOWN_IN_ALL;
+    picks
+        .iter()
+        .map_while(|(name, value)| {
+            let line: String = format!("{name} = {}", value.as_deref().map_or_else(|| "missing".to_string(), short)).chars().take(left).collect();
+            left -= line.chars().count();
+            (!line.is_empty()).then_some(line)
+        })
+        .collect()
 }
 
 /// "Ran: 3 actions ok", or how many failed and why the first of them did.
@@ -684,18 +716,21 @@ impl XRules {
     }
 
     /// A request came for the node `at`, and its sign-in was right: it fires as an event, and the
-    /// actions run after. Nothing when the rule was changed or switched off meanwhile.
-    pub fn arrived(self: &Arc<Self>, at: &HookAt) {
+    /// actions run after. Of what came only the values the node picks go on. Nothing when the rule
+    /// was changed or switched off meanwhile.
+    pub fn arrived(self: &Arc<Self>, at: &HookAt, came: &xhttp::Arrived) {
+        // Read before the lock is taken.
+        let picks = at.hook.pick(came);
         let values = self.points.values();
         let now = now_at(Utc::now().timestamp_millis(), &values);
         let (due, rule, label) = {
             let mut held = self.held();
             let Some(live) = held.get_mut(&at.rule).filter(|l| l.rule.enabled) else { return };
             let rule = live.rule.clone();
-            let Some(node) = rule.node(&at.node).filter(|n| matches!(&n.kind, Kind::Hook(h) if h.key == at.hook.key)) else { return };
+            let Some(node) = rule.node(&at.node).filter(|n| matches!(&n.kind, Kind::Hook(h) if h.key == at.hook.key && h.picks == at.hook.picks)) else { return };
             let label = if node.label.is_empty() { rule.name.clone() } else { node.label.clone() };
             let by = Came { event: String::new(), source: String::new(), said: Some(("HTTP request".to_string(), label.clone())) };
-            let Some(run) = live.memory.fire(&rule, &at.node, now) else { return };
+            let Some(run) = live.memory.fire(&rule, &at.node, Moment { picks: &picks, ..now }) else { return };
             (live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at), rule, label)
         };
         self.pass(Seen { time: Utc::now().to_rfc3339(), event: "http".to_string(), source_kind: "hook".to_string(), source_id: label, left_out: 0 });
@@ -775,6 +810,12 @@ impl XRules {
             let live = held.get_mut(&id).ok_or(Refused::Gone)?;
             let rule = live.rule.clone();
             let how = How { at: now.at, test: true, act, came: None };
+            // A test carries nothing: every value of its node is missing.
+            let picks = match rule.node(node).map(|n| &n.kind) {
+                Some(Kind::Hook(hook)) => hook.pick(&xhttp::Arrived::default()),
+                _ => vec![],
+            };
+            let now = Moment { picks: &picks, ..now };
             if act {
                 let run = live.memory.pretend(&rule, node, now).ok_or(Refused::Gone)?;
                 live.settle(run, how, now.at)
@@ -856,7 +897,7 @@ impl XRules {
                 let Some(node) = rule.node(id) else { continue };
                 let result = match hub.overtaken(&rule, &how) {
                     Some(why) => Err(why.to_string()),
-                    None => hub.action(&rule, node, &how).await,
+                    None => hub.action(&rule, node, &how, &run.picks).await,
                 };
                 done.push(hub.ended(&rule, node, result));
             }
@@ -894,7 +935,7 @@ impl XRules {
     }
 
     /// One action: what it did, or why it did not, as a sentence.
-    async fn action(&self, rule: &Rule, node: &Node, how: &How) -> Result<String, String> {
+    async fn action(&self, rule: &Rule, node: &Node, how: &How, picks: &[Picked]) -> Result<String, String> {
         // Counted from here on for the write, not for what is read before it.
         let deadline = || tokio::time::Instant::now() + ACTION_WITHIN;
         match &node.kind {
@@ -910,14 +951,39 @@ impl XRules {
                     Some(pages) => format!("{pages} pages were told"),
                 })
             }
-            Kind::Point { point, op, value, text } => {
+            Kind::Point { point, op, value, text, from } => {
                 let id = Uuid::parse_str(point).map_err(|_| NOTHING_CHOSEN.to_string())?;
                 let number = value.unwrap_or(if *op == Op::Set { 0.0 } else { 1.0 });
-                let new = self.points.change(id, |old| applied(*op, number, text.as_deref(), old)).map_err(|why| match why {
-                    PointRefused::Gone => "This data point no longer exists",
-                    _ => "This action does not fit the kind of its data point",
-                })?;
-                Ok(format!("Now {new}"))
+                let refused = |why: PointRefused| match why {
+                    PointRefused::Gone => "This data point no longer exists".to_string(),
+                    _ => "This action does not fit the kind of its data point".to_string(),
+                };
+                if let Some(from) = from {
+                    let value = picks.iter().find(|(name, _)| name == from).and_then(|(_, v)| v.as_deref()).ok_or_else(|| missing(from))?;
+                    let mut unfit = None;
+                    let new = self.points.change(id, |old| set_from(old, value).map_err(|why| unfit = Some(why)).ok());
+                    if let Some(why) = unfit {
+                        return Err(format!("“{from}” {why}"));
+                    }
+                    return Ok(match new.map_err(refused)? {
+                        Now::Text(text) => format!("Now “{}”", short(&text)),
+                        new => format!("Now {new}"),
+                    });
+                }
+                let filled = match text {
+                    Some(template) => {
+                        let values = self.values_of(rule, how, picks, |place| template.contains(place)).await;
+                        all_there(&values, |place| template.contains(place))?;
+                        Some(xhttp::fill(template, &values, xhttp::Escape::Plain))
+                    }
+                    None => None,
+                };
+                let new = self.points.change(id, |old| applied(*op, number, filled.as_deref(), old)).map_err(refused)?;
+                Ok(match new {
+                    // What was filled in may be of what arrived.
+                    Now::Text(value) if Some(&value) != text.as_ref() => format!("Now “{}”", short(&value)),
+                    new => format!("Now {new}"),
+                })
             }
             Kind::Trigger { event } => {
                 chosen(event)?;
@@ -950,6 +1016,16 @@ impl XRules {
             }
             Kind::Bookmark { camera, header, before, after } => {
                 chosen(camera)?;
+                let values = self.values_of(rule, how, picks, |place| header.contains(place)).await;
+                all_there(&values, |place| header.contains(place))?;
+                // A headline is one line of at most 100 characters (tidy_node), filled too.
+                let filled: String = xhttp::fill(header, &values, xhttp::Escape::Plain).chars().map(|c| if c.is_control() { ' ' } else { c }).take(100).collect();
+                let filled = filled.trim();
+                if filled.is_empty() {
+                    return Err("The headline is empty once its places are filled".to_string());
+                }
+                // Activity keeps the places of picked values and data points as they are written.
+                let written = xhttp::fill(header, &xhttp::Values { picks: vec![], points: None, ..values.clone() }, xhttp::Escape::Plain);
                 let client = self.conn.client();
                 let name = name_of(&read(client.as_ref(), "cameras", camera).await, camera);
                 let begin = how.at.saturating_sub(i64::from(*before) * 1000);
@@ -961,19 +1037,20 @@ impl XRules {
                         match within(deadline, NOTHING_SENT, async { self.recorders.token.get().await.map_err(|e| e.why()) }).await {
                             // A time that is over still lets what comes after it be polled once.
                             Ok(_) if tokio::time::Instant::now() >= deadline => Err(NOTHING_SENT.to_string()),
-                            Ok(token) => within(deadline, NOT_IN_TIME, async { crate::api::add_bookmark(client, &token, camera, header, "", begin, how.at, end).await.map_err(|e| e.why()) }).await,
+                            Ok(token) => within(deadline, NOT_IN_TIME, async { crate::api::add_bookmark(client, &token, camera, filled, "", begin, how.at, end).await.map_err(|e| e.why()) }).await,
                             Err(why) => Err(why),
                         }
                     }
                     None => Err(NOT_CONNECTED.to_string()),
                 };
-                let detail = format!("{name}: “{header}”, {} to {}", crate::models::moment(begin), crate::models::moment(end));
+                let detail = format!("{name}: “{written}”, {} to {}", crate::models::moment(begin), crate::models::moment(end));
                 self.audit(rule, "Bookmark added", &detail, &result);
                 result.map(|_| "Bookmark added".to_string())
             }
             // Nothing at Milestone is changed: the run log says what came of it, Activity nothing.
             Kind::Http(request) => {
-                let values = self.values_of(rule, request, how).await;
+                let values = self.values_of(rule, how, picks, |place| request.uses(place)).await;
+                all_there(&values, |place| request.uses(place))?;
                 xhttp::send(request, &values).await
             }
             // Only actions are in a run's actions.
@@ -981,10 +1058,20 @@ impl XRules {
         }
     }
 
-    /// What the places in braces of a request stand for. Names are asked of Milestone only where
-    /// the request has a place for them; without one they are the ids.
-    async fn values_of(&self, rule: &Rule, request: &xhttp::Request, how: &How) -> xhttp::Values {
+    /// What the places in braces stand for, of a text that `uses` some. Names are asked of
+    /// Milestone only where there is a place for them; without one they are the ids.
+    async fn values_of(&self, rule: &Rule, how: &How, picks: &[Picked], uses: impl Fn(&str) -> bool) -> xhttp::Values {
         let mut values = xhttp::Values { rule: rule.name.clone(), time: crate::models::moment(how.at), event: if how.test { "Test" } else { "Time" }.to_string(), ..Default::default() };
+        // Every value the rule picks is a place; `all_there` refuses one this run does not have.
+        values.picks = rule.pick_names().into_iter().map(|name| (name.to_string(), picks.iter().find(|(n, _)| n == name).and_then(|(_, v)| v.clone()))).collect();
+        let points = if uses("{point:") { self.points.list() } else { vec![] };
+        values.points = Some(points.into_iter().map(|p| {
+            let value = match p.now() {
+                Now::Text(text) => text,
+                now => now.to_string(),
+            };
+            (p.name, value)
+        }).collect());
         let Some(came) = &how.came else { return values };
         if let Some((event, source)) = &came.said {
             (values.event, values.source) = (event.clone(), source.clone());
@@ -994,11 +1081,11 @@ impl XRules {
         (values.event, values.event_id) = (came.event.clone(), came.event.clone());
         (values.source, values.source_id, values.source_type) = (id.to_string(), id.to_string(), kind.to_string());
         let client = self.conn.client();
-        if request.uses("{event}") && Uuid::parse_str(&came.event).is_ok() {
+        if uses("{event}") && Uuid::parse_str(&came.event).is_ok() {
             values.event = name_of(&read(client.as_ref(), "eventTypes", &came.event).await, &came.event);
         }
         // Both go into an address at Milestone: a word and an id, nothing else.
-        if request.uses("{source}") && !kind.is_empty() && kind.bytes().all(|b| b.is_ascii_alphabetic()) && Uuid::parse_str(id).is_ok() {
+        if uses("{source}") && !kind.is_empty() && kind.bytes().all(|b| b.is_ascii_alphabetic()) && Uuid::parse_str(id).is_ok() {
             values.source = name_of(&read(client.as_ref(), kind, id).await, id);
         }
         values
@@ -1017,7 +1104,10 @@ impl XRules {
 
     fn row(&self, rule: &Rule, test: bool, outcome: String, run: &Run, actions: &[Done]) {
         crate::info!("rule ran {} test={test} {}", crate::log::kv("rule", &rule.name), crate::log::kv("outcome", &outcome));
-        let detail = json!({ "passed": run.passed, "stops": run.stops, "actions": actions });
+        let mut detail = json!({ "passed": run.passed, "stops": run.stops, "actions": actions });
+        if !run.picks.is_empty() {
+            detail["values"] = json!(shown(&run.picks));
+        }
         let row = LogRow { id: 0, time: Utc::now().timestamp_millis(), rule: rule.id, name: rule.name.clone(), test, outcome, detail };
         {
             let mut queue = self.queue();
@@ -1298,13 +1388,21 @@ mod tests {
         assert_eq!(points.get(point).unwrap().value, ACTS_AT_MOST as f64);
     }
 
+    #[test]
+    fn the_row_of_a_run_keeps_so_much_of_the_picked_values_and_no_more() {
+        let picks: Vec<Picked> = (0..8).map(|i| (format!("v{i}"), Some("x".repeat(200)))).collect();
+        let lines = shown(&picks);
+        assert_eq!((lines.len(), lines.iter().map(|l| l.chars().count()).sum::<usize>()), (7, SHOWN_IN_ALL), "{lines:?}");
+        assert_eq!(lines[0], format!("v0 = {}…", "x".repeat(59)));
+    }
+
     #[tokio::test]
     async fn a_time_node_is_followed_when_its_minute_comes() {
         let (_, _, points, hub) = hub_on(temp_store("xrules-time"));
         let point = points.add("Cars".into(), String::new(), 0.0).unwrap().id;
         hub.save(counting(point, json!({ "kind": "time", "at": "06:00" }), None)).unwrap();
         let none = HashMap::new();
-        let at = |minute: u16, second: i64| Moment { at: (i64::from(minute) * 60 + second) * 1000, weekday: 1, minute, points: &none };
+        let at = |minute: u16, second: i64| Moment { at: (i64::from(minute) * 60 + second) * 1000, weekday: 1, minute, points: &none, picks: &[] };
         hub.tick(at(359, 50));
         hub.tick(at(360, 0));
         hub.tick(at(360, 30));
@@ -1332,7 +1430,7 @@ mod tests {
         let waits = hub.save(off).unwrap().id;
         hub.test(waits, "a", false).unwrap();
         let none = HashMap::new();
-        hub.tick(Moment { at: Utc::now().timestamp_millis() + 6000, weekday: 1, minute: 0, points: &none });
+        hub.tick(Moment { at: Utc::now().timestamp_millis() + 6000, weekday: 1, minute: 0, points: &none, picks: &[] });
         let log = rows(&hub, 4).await;
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!((rows(&hub, 4).await.len(), log[3].outcome.as_str(), log[3].test, points.get(point).unwrap().value), (4, "Would wait at “Wait 5 s”", true, 2.0));
@@ -1340,7 +1438,7 @@ mod tests {
 
     /// A moment `ms` since 1970, for what is told the time.
     fn moment(ms: i64, points: &HashMap<Uuid, Now>) -> Moment<'_> {
-        Moment { at: ms, weekday: 1, minute: 0, points }
+        Moment { at: ms, weekday: 1, minute: 0, points, picks: &[] }
     }
 
     #[tokio::test]
@@ -1592,7 +1690,7 @@ mod tests {
         (body["id"], body["x"], body["y"]) = (json!("m"), json!(0), json!(0));
         let node: Node = serde_json::from_value(body).unwrap();
         let rule = counting(Uuid::new_v4(), motion(), None);
-        let said = hub.action(&rule, &node, &How { at: 0, test: false, act: true, came: None }).await;
+        let said = hub.action(&rule, &node, &How { at: 0, test: false, act: true, came: None }, &[]).await;
         let calls = calls.lock().unwrap().clone();
         (said, calls)
     }
@@ -1619,7 +1717,7 @@ mod tests {
         let Kind::Hook(hook) = &saved.nodes[0].kind else { panic!() };
         let mut feed = hub.feed().unwrap();
         let at = hub.hook(&hook.key).unwrap();
-        hub.arrived(&at);
+        hub.arrived(&at, &xhttp::Arrived::default());
         assert_eq!(rows(&hub, 1).await[0].outcome, "Ran: 1 action ok");
         let seen = feed.events.try_recv().unwrap();
         assert_eq!((seen.event.as_str(), seen.source_kind.as_str(), seen.source_id.as_str()), ("http", "hook", "Door"));
@@ -1639,6 +1737,6 @@ mod tests {
         hub.save(off).unwrap();
         let Kind::Hook(new) = &renewed.nodes[0].kind else { panic!() };
         assert!(hub.hook(&new.key).is_none());
-        hub.arrived(&at);
+        hub.arrived(&at, &xhttp::Arrived::default());
     }
 }

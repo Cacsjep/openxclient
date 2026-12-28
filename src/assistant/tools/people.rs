@@ -467,7 +467,8 @@ pub static TOOLS: &[Tool] = &[
             Param { name: "rule", place: Query, kind: Id, needed: false, about: "Id of one rule, from xrules_list. Without it: all rules." },
             Param { name: "take", place: Query, kind: Whole, needed: false, about: "How many rows, at most 200; 100 without it." },
         ],
-        hide: &[],
+        // What a rule picked from a request that arrived: words of whoever sent it.
+        hide: &["values"],
         core: false,
     },
     // Data points

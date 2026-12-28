@@ -8,7 +8,7 @@ import { S, onReset } from './state.js';
 import { control, names as linkNames, learn, choiceWords, thingsOf, pickLinks, filler, formRow as row, chooser, ALL_GROUPS } from './fields.js';
 import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
 import { nodeWords, kindName, kindHelp, familyName, SIGN_INS } from './xcanvas.js';
-import { lower, ruleDay, nodeKind, RELATIONS } from './xwords.js';
+import { lower, ruleDay, nodeKind, pickNames, RELATIONS } from './xwords.js';
 import { kindOf } from './xpoints.js';
 import { keeps } from './xsecret.js';
 
@@ -192,7 +192,7 @@ function oneThing({ label, type, id, pick, alive }) {
 /** What a "Compare" or "Data point" node holds when a data point of another kind is chosen. */
 const FRESH = {
   compare: { number: { is: 'atleast', value: 1, text: undefined }, switch: { is: 'on', value: undefined, text: undefined }, text: { is: 'exactly', text: '', value: undefined } },
-  point: { number: { op: 'up', value: 1, text: undefined }, switch: { op: 'on', value: undefined, text: undefined }, text: { op: 'set', text: '', value: undefined } },
+  point: { number: { op: 'up', value: 1, text: undefined, from: undefined }, switch: { op: 'on', value: undefined, text: undefined, from: undefined }, text: { op: 'set', text: '', value: undefined, from: undefined } },
 };
 
 // ---------- the editors, by kind. `now()` is the node as the canvas has it, `set(patch)` changes it.
@@ -301,6 +301,8 @@ const INCOMING = ['none', 'basic', 'digest', 'bearer', 'apikey', 'query'];
 const OUTGOING = ['none', 'basic', 'digest', 'bearer', 'apikey'];
 const BODIES = [['json', 'JSON'], ['text', 'Text'], ['form', 'Form'], ['xml', 'XML']];
 const HEADERS_AT_MOST = 10;
+const PICKS_AT_MOST = 8;
+const PICKED_FROM = [['json', 'JSON path'], ['field', 'Field'], ['text', 'Whole body']];
 
 /** A line of text; `set` is told every change. */
 function field(label, value, set, more = {}) {
@@ -308,6 +310,9 @@ function field(label, value, set, more = {}) {
   el.addEventListener('input', () => set(String(el.value || '')));
   return el;
 }
+
+/** The places a text of a rule takes, with the values its "HTTP request arrives" nodes pick. */
+const places = (where, names) => h('p', { class: 'xr-note sec' }, `In ${where}: ${['rule', 'time', 'event', 'source', 'eventId', 'sourceId', 'sourceType', 'point:Name', ...names].map((n) => `{${n}}`).join(', ')}.`);
 
 /** How somebody signs in, with what that way asks for. A secret is never shown: only whether one is set. */
 function signRows(kind, now, set, schemes, draw, stored) {
@@ -334,18 +339,37 @@ function hookRows(now, set, put, stored) {
     const key = stored()?.key;
     const address = key && now().key !== 'new' ? `${location.origin}/api/hook/${key}` : '';
     const copy = () => navigator.clipboard.writeText(address).then(() => toast('Copied', { kind: 'ok' }), (e) => toast(e.message, { kind: 'bad' }));
+    const picks = now().picks || [];
+    const change = (list) => set({ picks: list.length ? list : undefined });
+    const alter = (i, patch) => change((now().picks || []).map((x, at) => (at === i ? { ...x, ...patch } : x)));
+    const source = (x, i) => {
+      const select = h('ak-select', { value: x.from, class: x.from === 'text' ? 'xr-wide' : null, 'aria-label': `Where value ${i + 1} is taken from` }, PICKED_FROM.map(([v, text]) => h('option', { value: v }, text)));
+      select.addEventListener('change', (e) => {
+        if (e.target !== select) return;
+        const from = String(e.detail ?? select.value);
+        alter(i, from === 'text' ? { from, path: '' } : { from });
+        draw();
+      });
+      return select;
+    };
     put(
       row('Name', field('Name', now().label, (v) => set({ label: v.slice(0, LABEL_AT_MOST) || undefined }), { maxlength: String(LABEL_AT_MOST) })),
       row('Address', h('span', { class: 'xr-address' },
         h('code', {}, address || (key ? 'A new address is made when you save.' : 'The address is made when you save.')),
         address && navigator.clipboard ? h('button', { class: 'pill tiny', type: 'button', onclick: copy }, 'Copy') : null,
         address ? h('button', { class: 'pill tiny', type: 'button', 'data-tip': 'The address there is stops working when the rule is saved.', onclick: () => { set({ key: 'new' }); draw(); } }, 'New address') : null)),
-      signRows('hook', now, set, INCOMING, draw, stored));
+      signRows('hook', now, set, INCOMING, draw, stored),
+      picks.map((x, i) => row(`Value ${i + 1}`, h('span', { class: 'xr-pair' },
+        field(`Name of value ${i + 1}`, x.name, (v) => alter(i, { name: v }), { maxlength: '24', placeholder: 'Name' }),
+        source(x, i),
+        x.from === 'text' ? null : field(x.from === 'json' ? `JSON path of value ${i + 1}` : `Field of value ${i + 1}`, x.path, (v) => alter(i, { path: v }), { maxlength: x.from === 'json' ? '200' : '100', placeholder: x.from === 'json' ? 'sensors.temp' : 'Field' }),
+        h('button', { class: 'pill tiny', type: 'button', 'aria-label': `Remove value ${i + 1}`, onclick: () => { change(now().picks.filter((_, at) => at !== i)); draw(); } }, 'Remove')))),
+      picks.length < PICKS_AT_MOST ? row('Values', h('button', { class: 'pill tiny', type: 'button', onclick: () => { change([...(now().picks || []), { name: '', from: 'json', path: '' }]); draw(); } }, 'Add a value')) : null);
   };
   draw();
 }
 
-function httpRows(now, set, put, stored) {
+function httpRows(now, set, put, stored, names) {
   const draw = () => {
     const node = now();
     const headers = node.headers || [];
@@ -372,15 +396,15 @@ function httpRows(now, set, put, stored) {
         row('Body', field('Body', node.body, (v) => set({ body: v || undefined }), { rows: '5', maxlength: '8192' }))] : null,
       signRows('http', now, set, OUTGOING, draw, stored),
       row('Accept any certificate', secure),
-      h('p', { class: 'xr-note sec' }, 'In the address, the headers and the body: {rule}, {time}, {event}, {source}, {eventId}, {sourceId}, {sourceType}.'));
+      places('the address, the headers and the body', names));
   };
   draw();
 }
 
 /** The rows of one kind; `put(...rows)` fills the card, keeping the focus where it was. */
-function editor(kind, { now, set, put, points, alive, stored }) {
+function editor(kind, { now, set, put, points, nodes, alive, stored }) {
   if (kind === 'hook') return hookRows(now, set, put, stored);
-  if (kind === 'http') return httpRows(now, set, put, stored);
+  if (kind === 'http') return httpRows(now, set, put, stored, pickNames(nodes()));
   if (kind === 'event') return eventRows(now, set, put, alive);
   if (kind === 'wall') return wallRows(now, set, put, alive);
   if (kind === 'time') {
@@ -418,16 +442,46 @@ function editor(kind, { now, set, put, points, alive, stored }) {
         field.setAttribute('maxlength', '200');
         return row(label, field);
       };
+      // What a picked value may stand in for, once the rule picks one.
+      const names = pickNames(nodes());
+      const pickRow = (name, key) => choice('Picked value', [['', 'Choose…'], ...(name && !names.includes(name) ? [[name, 'Gone']] : []), ...names.map((x) => [x, x])], name, (v) => { set({ [key]: v }); draw(); });
       if (kind === 'compare') {
-        if (of === 'switch') return put(pointRow, choice('Is', [['on', 'On'], ['off', 'Off']], n.is, (v) => set({ is: v })));
-        if (of === 'text') return put(pointRow, textRow('Is exactly'));
-        return put(pointRow, choice('Is', Object.entries(RELATIONS), n.is, (v) => set({ is: v })),
+        const picked = n.pick !== undefined;
+        const subject = names.length || picked ? choice('Compares', [['point', 'A data point'], ['pick', 'A picked value']], picked ? 'pick' : 'point', (v) => {
+          if ((v === 'pick') === (now().pick !== undefined)) return;
+          set({ pick: v === 'pick' ? '' : undefined, point: '', is: 'atleast', value: 1, text: undefined, label: undefined });
+          draw();
+        }) : null;
+        if (picked) {
+          const is = choice('Is', [...Object.entries(RELATIONS), ['exactly', 'Exactly'], ['missing', 'Missing']], n.is, (v) => {
+            set({ is: v, value: v === 'exactly' || v === 'missing' ? undefined : now().value ?? 1, text: v === 'exactly' ? now().text ?? '' : undefined });
+            draw();
+          });
+          return put(subject, pickRow(n.pick, 'pick'), is, n.is === 'missing' ? null : n.is === 'exactly' ? textRow('Text') : number('Value', n.value, (v) => set({ value: v }), { whole: false }));
+        }
+        if (of === 'switch') return put(subject, pointRow, choice('Is', [['on', 'On'], ['off', 'Off']], n.is, (v) => set({ is: v })));
+        if (of === 'text') return put(subject, pointRow, textRow('Is exactly'));
+        return put(subject, pointRow, choice('Is', Object.entries(RELATIONS), n.is, (v) => set({ is: v })),
           number('Value', n.value, (v) => set({ value: v }), { whole: false }));
       }
-      if (of === 'switch') return put(pointRow, choice('Does', [['on', 'Switch on'], ['off', 'Switch off'], ['toggle', 'Switch over']], n.op, (v) => set({ op: v })));
-      if (of === 'text') return put(pointRow, textRow('Set to'));
-      return put(pointRow, choice('Does', [['up', 'Count up'], ['down', 'Count down'], ['set', 'Set to']], n.op, (v) => { set({ op: v, value: v === 'set' ? 0 : 1 }); draw(); }),
-        number(n.op === 'set' ? 'Value' : 'By', n.value ?? (n.op === 'set' ? 0 : 1), (v) => set({ value: v }), { whole: false }));
+      const fromPick = n.from !== undefined;
+      /** "Set" takes what is written here, or a picked value. */
+      const takes = (fixed) => (names.length || fromPick ? choice('Takes', [['fixed', 'A fixed value'], ['pick', 'A picked value']], fromPick ? 'pick' : 'fixed', (v) => {
+        if ((v === 'pick') === (now().from !== undefined)) return;
+        set(v === 'pick' ? { from: '', value: undefined, text: undefined } : { from: undefined, ...fixed });
+        draw();
+      }) : null);
+      if (of === 'switch') {
+        const ops = [['on', 'Switch on'], ['off', 'Switch off'], ['toggle', 'Switch over'], ...(names.length || fromPick ? [['set', 'Set from a picked value']] : [])];
+        return put(pointRow, choice('Does', ops, n.op, (v) => { set({ op: v, from: v === 'set' ? now().from ?? '' : undefined }); draw(); }),
+          n.op === 'set' ? pickRow(n.from, 'from') : null);
+      }
+      if (of === 'text') {
+        return put(pointRow, takes({ text: '' }), fromPick ? pickRow(n.from, 'from') : [textRow('Set to'), places('the text', names)]);
+      }
+      return put(pointRow, choice('Does', [['up', 'Count up'], ['down', 'Count down'], ['set', 'Set to']], n.op, (v) => { set({ op: v, value: v === 'set' ? 0 : 1, from: undefined }); draw(); }),
+        n.op === 'set' ? takes({ value: 0 }) : null,
+        fromPick ? pickRow(n.from, 'from') : number(n.op === 'set' ? 'Value' : 'By', n.value ?? (n.op === 'set' ? 0 : 1), (v) => set({ value: v }), { whole: false }));
     };
     return draw();
   }
@@ -440,6 +494,7 @@ function editor(kind, { now, set, put, points, alive, stored }) {
     header.setAttribute('maxlength', '100');
     return put(oneThing({ label: 'Camera', type: 'cameras', id: n.camera, pick: (id, name) => set({ camera: id, label: cut(`Bookmark on ${name}`) }), alive }),
       row('Headline', header),
+      places('the headline', pickNames(nodes())),
       number('Before', n.before, (v) => set({ before: v }), { min: 0, max: 3600, unit: 's' }),
       number('After', n.after, (v) => set({ after: v }), { min: 0, max: 3600, unit: 's' }));
   }
@@ -452,7 +507,7 @@ function editor(kind, { now, set, put, points, alive, stored }) {
 }
 
 /**
- * The panel of a node. `ctx`: `node(id)` (as the canvas has it now), `update(node)`, `points()`, `test(id, act)`,
+ * The panel of a node. `ctx`: `node(id)` (as the canvas has it now), `nodes()` (all of the rule), `update(node)`, `points()`, `test(id, act)`,
  * `runNow(id)`, `blocked` (why neither runs now, or ''). `end()` once the panel is replaced: what a picker or a list
  * answers after that changes nothing.
  */
@@ -471,7 +526,7 @@ export function nodePanel(node, ctx) {
     last = next;
     ctx.update(next);
   };
-  editor(node.kind, { now, set, put, points: ctx.points, alive, stored: () => ctx.stored(node.id) });
+  editor(node.kind, { now, set, put, points: ctx.points, nodes: ctx.nodes, alive, stored: () => ctx.stored(node.id) });
   const family = familyName(node.kind);
   const action = family === 'Action';
   const source = node.kind === 'event' || node.kind === 'time' || node.kind === 'hook';

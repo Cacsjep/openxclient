@@ -433,6 +433,7 @@ export function xrulesPage(main, { chrome, param }) {
         stored: (id) => base?.nodes.find((n) => n.id === id),
         update: (n) => canvas.update(n),
         points: () => points,
+        nodes: () => canvas.getRule().nodes,
         test: (id, act) => test(id, act),
         runNow,
         blocked,

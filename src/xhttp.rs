@@ -24,6 +24,15 @@ const USER_AT_MOST: usize = 100;
 const SECRET_AT_MOST: usize = 500;
 /// A value put into a place in braces is cut to this.
 const VALUE_AT_MOST: usize = 500;
+/// Values a "HTTP request arrives" node picks from what arrives, and the sizes of one.
+pub const PICKS_AT_MOST: usize = 8;
+const PICK_NAME_AT_MOST: usize = 24;
+pub const PICKED_AT_MOST: usize = 200;
+const PATH_AT_MOST: usize = 200;
+const FIELD_AT_MOST: usize = 100;
+const STEPS_AT_MOST: usize = 16;
+/// The places every rule has: no picked value may be called one of them, nor "point".
+const BUILT_IN: [&str; 7] = ["rule", "time", "event", "eventId", "source", "sourceId", "sourceType"];
 /// The whole of one sending, the answer of a digest challenge included.
 const SEND_WITHIN: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 /// Of an answer this much is read and thrown away.
@@ -205,6 +214,107 @@ pub struct Hook {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub name: String,
     pub secret: Secret,
+    /// What is taken from a request that arrives.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub picks: Vec<Pick>,
+}
+
+/// Where a picked value is taken from: a path into a JSON body, a query parameter or a field of a
+/// form body, or the whole body.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum PickFrom {
+    #[default]
+    Json,
+    Field,
+    Text,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Pick {
+    pub name: String,
+    pub from: PickFrom,
+    pub path: String,
+}
+
+/// A picked value by its name; none: it was not there.
+pub type Picked = (String, Option<String>);
+
+/// What arrived at a hook, as far as values are picked from it. It lives only while they are.
+#[derive(Default)]
+pub struct Arrived<'a> {
+    /// None: no body, or one that is not UTF-8.
+    pub body: Option<&'a str>,
+    pub content_type: &'a str,
+    pub query: &'a str,
+}
+
+/// A name of a picked value: a letter, then letters, digits and "_".
+pub fn pick_name_ok(name: &str) -> bool {
+    name.len() <= PICK_NAME_AT_MOST
+        && name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && name != "point"
+        && !BUILT_IN.contains(&name)
+}
+
+#[derive(Debug, PartialEq)]
+enum Step<'a> {
+    Key(&'a str),
+    Index(usize),
+}
+
+/// The steps of a path such as `items[0].id`; none: it is not one.
+fn steps(path: &str) -> Option<Vec<Step<'_>>> {
+    if path.is_empty() || path.chars().count() > PATH_AT_MOST || path.chars().any(char::is_control) {
+        return None;
+    }
+    let mut out = vec![];
+    let mut rest = path;
+    while !rest.is_empty() {
+        if out.len() >= STEPS_AT_MOST {
+            return None;
+        }
+        if let Some(inside) = rest.strip_prefix('[') {
+            let (digits, after) = inside.split_once(']')?;
+            if digits.len() > 5 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            out.push(Step::Index(digits.parse().ok()?));
+            rest = after;
+        } else {
+            if !out.is_empty() {
+                rest = rest.strip_prefix('.')?;
+            }
+            let end = rest.find(['.', '[', ']']).unwrap_or(rest.len());
+            if end == 0 {
+                return None;
+            }
+            let (key, after) = rest.split_at(end);
+            out.push(Step::Key(key));
+            rest = after;
+        }
+    }
+    Some(out)
+}
+
+/// One line of at most `PICKED_AT_MOST` characters. What breaks a line, turns the direction of
+/// writing or cannot be seen becomes a space, so a value reads as what it is.
+fn picked(value: &str) -> String {
+    let unseen = |c: char| c.is_control() || matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{FFFE}' | '\u{FFFF}');
+    value.chars().take(PICKED_AT_MOST).map(|c| if unseen(c) { ' ' } else { c }).collect()
+}
+
+/// A query, or the body of a form, as names and values; none when it cannot be read.
+fn pairs(text: &str) -> Option<reqwest::Url> {
+    let mut url = reqwest::Url::parse("http://localhost/").ok()?;
+    url.set_query(Some(text));
+    Some(url)
+}
+
+fn value_of(url: &Option<reqwest::Url>, name: &str) -> Option<String> {
+    url.as_ref()?.query_pairs().find(|(n, _)| n == name).map(|(_, v)| v.into_owned())
 }
 
 // ---------- the check
@@ -369,7 +479,7 @@ impl Request {
 
     /// Whether a place in braces stands anywhere in what is sent.
     pub fn uses(&self, place: &str) -> bool {
-        self.url.contains(place) || self.body.contains(place) || self.headers.iter().any(|h| h.value.contains(place))
+        self.url.contains(place) || (self.method == Method::Post && self.body.contains(place)) || self.headers.iter().any(|h| h.value.contains(place))
     }
 }
 
@@ -397,11 +507,74 @@ impl Hook {
         if !is_key(&self.key) {
             self.key.clear();
         }
-        tidy_sign_in(self.auth, &mut self.user, &mut self.name, &mut self.secret, node)
+        tidy_sign_in(self.auth, &mut self.user, &mut self.name, &mut self.secret, node)?;
+        for pick in &mut self.picks {
+            pick.name = pick.name.trim().to_string();
+            pick.path = if pick.from == PickFrom::Text { String::new() } else { pick.path.trim().to_string() };
+        }
+        // A row added and left empty says nothing.
+        self.picks.retain(|p| !(p.name.is_empty() && p.path.is_empty()));
+        if self.picks.len() > PICKS_AT_MOST {
+            return Err(format!("\"{node}\" picks at most {PICKS_AT_MOST} values."));
+        }
+        let mut names = std::collections::HashSet::new();
+        for pick in &self.picks {
+            if !pick_name_ok(&pick.name) {
+                return Err(format!("A value of \"{node}\" has a name that cannot be used: a letter, then letters, digits and underscores, at most {PICK_NAME_AT_MOST}, and none of point, {}.", BUILT_IN.join(", ")));
+            }
+            if pick.from == PickFrom::Field && self.auth == Scheme::Query && !self.name.is_empty() && pick.path == self.name {
+                return Err(format!("“{}” of \"{node}\" names the field the key of the sign-in is in: the key is never picked.", pick.name));
+            }
+            if !names.insert(pick.name.as_str()) {
+                return Err(format!("\"{node}\" picks two values called “{}”.", pick.name));
+            }
+            // An empty one is a draft; `lacks` asks for it.
+            if pick.path.is_empty() {
+                continue;
+            }
+            match pick.from {
+                PickFrom::Json if steps(&pick.path).is_none() => return Err(format!("The path of “{}” of \"{node}\" is written like sensors.temp or items[0].id, at most {PATH_AT_MOST} characters and {STEPS_AT_MOST} steps.", pick.name)),
+                PickFrom::Field if !line(&pick.path, FIELD_AT_MOST) => return Err(format!("The field of “{}” of \"{node}\" is at most {FIELD_AT_MOST} characters, on one line.", pick.name)),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     pub fn lacks(&self) -> Option<&'static str> {
+        if self.picks.iter().any(|p| p.from != PickFrom::Text && p.path.is_empty()) {
+            return Some("a path or field for each value it picks");
+        }
         sign_in_lacks(self.auth, &self.user, &self.name, &self.secret)
+    }
+
+    /// The values of this node out of what arrived. The key of a sign-in in the address is never one.
+    pub fn pick(&self, arrived: &Arrived) -> Vec<Picked> {
+        let body = arrived.body.map(|b| b.trim_start_matches('\u{feff}').trim()).filter(|b| !b.is_empty());
+        let json = body.filter(|_| self.picks.iter().any(|p| p.from == PickFrom::Json)).and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok());
+        let query = pairs(arrived.query);
+        let form = arrived.content_type.split(';').next().is_some_and(|t| t.trim().eq_ignore_ascii_case(Content::Form.mime()));
+        let form = body.filter(|_| form).and_then(pairs);
+        let one = |pick: &Pick| -> Option<String> {
+            match pick.from {
+                PickFrom::Json => {
+                    let found = steps(&pick.path)?.iter().try_fold(json.as_ref()?, |at, step| match step {
+                        Step::Key(key) => at.get(*key),
+                        Step::Index(index) => at.get(*index),
+                    })?;
+                    match found {
+                        serde_json::Value::String(text) => Some(picked(text)),
+                        serde_json::Value::Number(number) => Some(picked(&number.to_string())),
+                        serde_json::Value::Bool(on) => Some(on.to_string()),
+                        _ => None,
+                    }
+                }
+                PickFrom::Field if self.auth == Scheme::Query && pick.path == self.name => None,
+                PickFrom::Field => value_of(&query, &pick.path).or_else(|| value_of(&form, &pick.path)).map(|v| picked(&v)),
+                PickFrom::Text => body.map(picked),
+            }
+        };
+        self.picks.iter().map(|p| (p.name.clone(), one(p))).collect()
     }
 
     /// The node's address is the stored one, whatever the page sent (a step undone on its canvas
@@ -429,9 +602,20 @@ pub struct Values {
     pub source: String,
     pub source_id: String,
     pub source_type: String,
+    /// The picked values the rule names, those that are not there too.
+    pub picks: Vec<Picked>,
+    /// Name and value of the data points, for `{point:Name}`. None while an address is checked:
+    /// such a place then stays, so it can never stand in the name of the server.
+    pub points: Option<Vec<(String, String)>>,
 }
 
 impl Values {
+    /// The first picked value a text names that this run does not have; `uses` says whether the
+    /// text holds a place. One that is there and empty is not missing.
+    pub fn missing(&self, uses: impl Fn(&str) -> bool) -> Option<&str> {
+        self.picks.iter().find(|(name, value)| value.is_none() && uses(&format!("{{{name}}}"))).map(|(name, _)| name.as_str())
+    }
+
     fn get(&self, name: &str) -> Option<&str> {
         Some(match name {
             "rule" => &self.rule,
@@ -441,14 +625,17 @@ impl Values {
             "source" => &self.source,
             "sourceId" => &self.source_id,
             "sourceType" => &self.source_type,
-            _ => return None,
+            _ => match name.strip_prefix("point:") {
+                Some(point) => self.points.as_ref()?.iter().find(|(n, _)| n == point).map_or("", |(_, value)| value.as_str()),
+                None => self.picks.iter().find(|(n, _)| n == name)?.1.as_deref().unwrap_or(""),
+            },
         })
     }
 
     /// Every place filled with `word`, something harmless, to try an address that is being saved.
     fn probe(word: &str) -> Values {
         let one = || word.to_string();
-        Values { rule: one(), time: one(), event: one(), event_id: one(), source: one(), source_id: one(), source_type: one() }
+        Values { rule: one(), time: one(), event: one(), event_id: one(), source: one(), source_id: one(), source_type: one(), ..Values::default() }
     }
 }
 
@@ -764,11 +951,7 @@ pub fn admit(hook: &Hook, secret: Option<&str>, calling: &Calling) -> Verdict {
         },
         Scheme::Query => {
             let query = calling.uri.split_once('?').map_or("", |(_, q)| q);
-            let mut url = reqwest::Url::parse("http://localhost/").ok();
-            if let Some(url) = url.as_mut() {
-                url.set_query(Some(query));
-            }
-            match url.as_ref().and_then(|u| u.query_pairs().find(|(name, _)| *name == hook.name).map(|(_, v)| v.into_owned())) {
+            match value_of(&pairs(query), &hook.name) {
                 Some(given) => ok(same(given.as_bytes(), secret.as_bytes())),
                 None => refused(false, vec![]),
             }
@@ -818,11 +1001,100 @@ mod tests {
     const KEY: &str = "0123456789abcdef0123456789abcdef";
 
     fn values() -> Values {
-        Values { rule: "Door".into(), time: "2026-12-28T10:00:00+01:00".into(), event: "Motion".into(), event_id: "e".into(), source: "Gate".into(), source_id: "s".into(), source_type: "cameras".into() }
+        Values { rule: "Door".into(), time: "2026-12-28T10:00:00+01:00".into(), event: "Motion".into(), event_id: "e".into(), source: "Gate".into(), source_id: "s".into(), source_type: "cameras".into(), ..Values::default() }
     }
 
     fn nasty() -> Values {
         Values { rule: "a\"}\r\nX-Evil: 1 <b>&/?#=../{time}".into(), ..values() }
+    }
+
+    fn picking(picks: &[(&str, PickFrom, &str)]) -> Hook {
+        Hook { picks: picks.iter().map(|(name, from, path)| Pick { name: name.to_string(), from: *from, path: path.to_string() }).collect(), ..Hook::default() }
+    }
+
+    fn got(hook: &Hook, body: &str, content_type: &str, query: &str) -> Vec<Option<String>> {
+        hook.pick(&Arrived { body: Some(body), content_type, query }).into_iter().map(|(_, v)| v).collect()
+    }
+
+    #[test]
+    fn a_path_is_steps_of_names_and_places_and_nothing_else() {
+        assert_eq!(steps("sensors.temp"), Some(vec![Step::Key("sensors"), Step::Key("temp")]));
+        assert_eq!(steps("items[0].id"), Some(vec![Step::Key("items"), Step::Index(0), Step::Key("id")]));
+        assert_eq!(steps("[2][65000]"), Some(vec![Step::Index(2), Step::Index(65000)]));
+        for bad in ["", ".", "a.", ".a", "a..b", "a.[0]", "a[", "a]", "a[]", "a[x]", "a[-1]", "a[+1]", "a[1", "a[999999]", "a[99999999999999999999]", "a[0]b", "a\nb"] {
+            assert_eq!(steps(bad), None, "{bad:?}");
+        }
+        assert!(steps(&["a"; 16].join(".")).is_some());
+        assert_eq!(steps(&["a"; 17].join(".")), None);
+        assert_eq!(steps(&"[0]".repeat(17)), None);
+        assert_eq!(steps(&"a".repeat(201)), None);
+    }
+
+    #[test]
+    fn values_are_picked_from_json_fields_and_the_whole_body() {
+        let hook = picking(&[("t", PickFrom::Json, "sensors.temp"), ("id", PickFrom::Json, "items[1].id"), ("on", PickFrom::Json, "on"), ("none", PickFrom::Json, "none"), ("obj", PickFrom::Json, "sensors"), ("list", PickFrom::Json, "items"), ("far", PickFrom::Json, "items[9].id")]);
+        let body = r#"{"sensors":{"temp":21.5},"items":[{"id":1},{"id":"b7"}],"on":true,"none":null}"#;
+        let some = |v: &str| Some(v.to_string());
+        assert_eq!(got(&hook, body, "application/json", ""), [some("21.5"), some("b7"), some("true"), None, None, None, None]);
+        assert!(got(&hook, "not json", "application/json", "").iter().all(Option::is_none));
+        let deep = format!("{}1{}", "[".repeat(30_000), "]".repeat(30_000));
+        assert_eq!(got(&picking(&[("d", PickFrom::Json, "[0]")]), &deep, "", ""), [None]);
+
+        let hook = picking(&[("a", PickFrom::Field, "a"), ("b", PickFrom::Field, "b b"), ("c", PickFrom::Field, "c")]);
+        let form = "application/x-www-form-urlencoded; charset=utf-8";
+        assert_eq!(got(&hook, "a=form&b+b=x+%26+y", form, "a=query"), [some("query"), some("x & y"), None]);
+        assert_eq!(got(&hook, "a=form", "text/plain", ""), [None, None, None]);
+        let mut keyed = picking(&[("k", PickFrom::Field, "key")]);
+        (keyed.auth, keyed.name) = (Scheme::Query, "key".into());
+        assert_eq!(got(&keyed, "key=again", form, "key=secret"), [None]);
+
+        let whole = picking(&[("w", PickFrom::Text, "")]);
+        assert_eq!(got(&whole, "  one\r\ntwo\u{0}three\u{2028}  ", "", ""), [some("one  two three")]);
+        assert_eq!(got(&whole, &"ä".repeat(300), "", ""), [some(&"ä".repeat(200))]);
+        assert_eq!(got(&whole, "   ", "", ""), [None]);
+        assert_eq!(whole.pick(&Arrived::default()), [("w".to_string(), None)]);
+        let unseen = "a\u{200b}b\u{200d}c\u{200e}d\u{202e}e\u{2066}f\u{2069}g\u{2060}h\u{feff}i\u{61c}j\u{fffe}k\u{ffff}l";
+        assert_eq!(got(&whole, unseen, "", ""), [some("a b c d e f g h i j k l")]);
+    }
+
+    #[test]
+    fn the_values_a_node_picks_are_checked() {
+        let check = |mut h: Hook| h.tidy_and_check("Hook").map(|()| h);
+        let kept = check(picking(&[(" temp ", PickFrom::Json, " a.b "), ("", PickFrom::Json, ""), ("all", PickFrom::Text, "gone"), ("later", PickFrom::Field, "")])).unwrap();
+        assert_eq!(kept.picks, picking(&[("temp", PickFrom::Json, "a.b"), ("all", PickFrom::Text, ""), ("later", PickFrom::Field, "")]).picks);
+        assert_eq!(kept.lacks(), Some("a path or field for each value it picks"));
+        for name in ["", "1a", "_a", "a b", "a-b", "ä", "point", "rule", "eventId", "sourceType", "a234567890123456789012345", "{x}", "point:a"] {
+            assert!(check(picking(&[(name, PickFrom::Json, "a")])).is_err(), "{name}");
+        }
+        assert!(check(picking(&[("a", PickFrom::Json, "a"), ("a", PickFrom::Text, "")])).is_err());
+        assert!(check(picking(&[("a", PickFrom::Json, "a[")])).is_err());
+        assert!(check(picking(&[("", PickFrom::Json, ""), ("", PickFrom::Field, ""), ("", PickFrom::Text, "")])).unwrap().picks.is_empty());
+        assert!(check(picking(&[("", PickFrom::Field, "a")])).is_err());
+        let keyed = |from, path: &str| Hook { auth: Scheme::Query, name: "key".into(), secret: Secret { value: "k".into(), ..Secret::default() }, ..picking(&[("a", from, path)]) };
+        assert_eq!(check(keyed(PickFrom::Field, " key ")).unwrap_err(), "“a” of \"Hook\" names the field the key of the sign-in is in: the key is never picked.");
+        assert!(check(keyed(PickFrom::Field, "keys")).is_ok() && check(keyed(PickFrom::Json, "key")).is_ok());
+        assert!(check(picking(&[("a", PickFrom::Field, &"f".repeat(101))])).is_err());
+        let many: Vec<String> = (0..9).map(|i| format!("v{i}")).collect();
+        assert!(check(picking(&many.iter().map(|n| (n.as_str(), PickFrom::Text, "")).collect::<Vec<_>>())).is_err());
+    }
+
+    #[test]
+    fn picked_values_and_data_points_fill_their_places_once_and_never_name_the_server() {
+        let with = Values { picks: vec![("temp".into(), Some("{source}".into())), ("gone".into(), None), ("bad".into(), Some("a\"}&b=1/..".into()))], points: Some(vec![("Cars in".into(), "7".into())]), ..values() };
+        assert_eq!(fill("{temp}|{gone}|{point:Cars in}|{point:Bikes}|{other}", &with, Escape::Plain), "{source}||7||{other}");
+        let read: serde_json::Value = serde_json::from_str(&fill("{\"a\":\"{bad}\"}", &with, Escape::Json)).unwrap();
+        assert_eq!(read["a"], "a\"}&b=1/..");
+        let url = fill("http://vms.example/x/{bad}?q={bad}", &with, Escape::Url);
+        assert_eq!((url.matches('/').count(), url.matches('&').count()), (4, 0), "{url}");
+        for url in ["http://{temp}/", "http://{point:Cars in}/", "http://vms{point:a}.example/", "http://vms.example:8{temp}/", "http://a{point:@vms.example/}", "http://a{temp}@vms.example/"] {
+            assert!(request(url).tidy_and_check("Call").is_err(), "{url}");
+        }
+        assert!(request("http://vms.example/{temp}?n={point:Cars in}").tidy_and_check("Call").is_ok());
+        let uses = |text: &'static str| move |place: &str| text.contains(place);
+        assert_eq!((with.missing(uses("{temp} {gone}")), with.missing(uses("{temp} gone {other} {point:Bikes}"))), (Some("gone"), None));
+        let post = Request { body: "{gone}".into(), method: Method::Post, ..request("http://vms.example/") };
+        assert_eq!(with.missing(|place| post.uses(place)), Some("gone"));
+        assert_eq!(with.missing(|place| Request { method: Method::Get, ..post.clone() }.uses(place)), None, "a GET sends no body");
     }
 
     fn request(url: &str) -> Request {
@@ -992,7 +1264,7 @@ mod tests {
 
     #[test]
     fn each_way_to_sign_in_takes_the_right_one_and_refuses_the_others() {
-        let hook = |auth, name: &str| Hook { key: KEY.into(), auth, user: "device".into(), name: name.into(), secret: Secret::default() };
+        let hook = |auth, name: &str| Hook { key: KEY.into(), auth, user: "device".into(), name: name.into(), ..Hook::default() };
         let path = "/api/hook/0123456789abcdef0123456789abcdef";
         assert_eq!(call(&hook(Scheme::None, ""), path, &[]), Verdict::Allowed);
 

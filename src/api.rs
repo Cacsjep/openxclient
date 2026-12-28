@@ -11592,6 +11592,176 @@ mod tests {
         assert_eq!(ask(at, "POST", &format!("/api/hook/{other}"), &[], "").await.0, 401);
     }
 
+    /// A rule that picks values from what arrives at its hook and writes them into data points.
+    #[tokio::test]
+    async fn a_hook_picks_values_from_what_arrives_and_its_rule_uses_them() {
+        let (app, at) = served("xrules-hook-values", None, true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let number = app.points.add("Temp".into(), String::new(), 0.0).unwrap().id;
+        let switch = app.points.add("Door".into(), String::new(), crate::points::Now::Switch(false)).unwrap().id;
+        let text = app.points.add("Note".into(), String::new(), crate::points::Now::Text(String::new())).unwrap().id;
+        let set = |id: &str, point: uuid::Uuid, more: Value| {
+            let mut node = json!({ "id": id, "x": 0, "y": 0, "kind": "point", "point": point.to_string(), "op": "set" });
+            node.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            node
+        };
+        // The device the rule calls, which counts.
+        let called = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = called.clone();
+        let device = axum::Router::new().route("/got", get(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { "ok" }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let got = format!("http://{}/got?who={{who}}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, device).await });
+        let calls = move || called.load(std::sync::atomic::Ordering::SeqCst);
+        let picks = json!([{ "name": "temp", "from": "json", "path": "sensors[0].temp" }, { "name": "open", "from": "field", "path": "open" }, { "name": "who", "from": "json", "path": "who" }]);
+        let asked = json!({ "name": "Values", "enabled": true,
+            "nodes": [
+                { "id": "h", "x": 0, "y": 0, "kind": "hook", "picks": picks },
+                set("n", number, json!({ "from": "temp" })),
+                set("s", switch, json!({ "from": "open" })),
+                set("t", text, json!({ "text": "{who} {temp}{nothing}|{point:Door}" })),
+                { "id": "u", "x": 0, "y": 0, "kind": "http", "url": got }
+            ],
+            "wires": [{ "from": "h", "to": "n", "slot": 0 }, { "from": "h", "to": "s", "slot": 0 }, { "from": "h", "to": "t", "slot": 0 }, { "from": "h", "to": "u", "slot": 0 }] });
+        for (bad, said) in [(json!([{ "name": "rule", "from": "text" }]), "has a name that cannot be used"), (json!([{ "name": "a", "from": "json", "path": "a[" }]), "is written like"), (json!([{ "name": "a", "from": "text" }, { "name": "a", "from": "text" }]), "picks two values")] {
+            let mut wrong = asked.clone();
+            wrong["nodes"][0]["picks"] = bad;
+            let (status, answer) = ask(at, "POST", "/api/xrules", &me, &wrong.to_string()).await;
+            assert!(status == 400 && answer.contains(said), "{status} {answer}");
+        }
+        let (status, made) = ask_json(at, "POST", "/api/xrules", &me, &asked.to_string()).await;
+        assert_eq!((status, &made["nodes"][0]["picks"]), (200, &json!([{ "name": "temp", "from": "json", "path": "sensors[0].temp" }, { "name": "open", "from": "field", "path": "open" }, { "name": "who", "from": "json", "path": "who" }])), "{made}");
+        let address = format!("/api/hook/{}", made["nodes"][0]["key"].as_str().unwrap());
+
+        let long = "Unseen-Value-7712".repeat(8);
+        let body = json!({ "sensors": [{ "temp": 21.5 }], "who": long, "extra": "Unseen-Body-7713" }).to_string();
+        assert_eq!(ask(at, "POST", &format!("{address}?open=ON&more=Unseen-Query-7714"), &[("Content-Type", "application/json")], &body).await.0, 204);
+        logged(&app, 1).await;
+        assert_eq!(app.points.get(number).unwrap().value, 21.5);
+        assert_eq!(app.points.get(switch).unwrap().value, 1.0);
+        // The actions run from the left and down: the switch is on by the time the text is filled.
+        assert_eq!(app.points.get(text).unwrap().text, format!("{long} 21.5{{nothing}}|on"));
+        let row = app.store.rule_log(None, None, 10)[0].clone();
+        let short = format!("{}…", &long[..59]);
+        assert_eq!(row.detail["values"], json!(["temp = 21.5", "open = ON", format!("who = {short}")]), "{row:?}");
+        assert!(!row.detail.to_string().contains(&long), "{row:?}");
+        assert_eq!(calls(), 1);
+
+        // Nothing there and no number: the actions say so, the points stay and nothing is sent.
+        assert_eq!(ask(at, "POST", &address, &[("Content-Type", "application/json")], r#"{"sensors":[{"temp":"warm"}]}"#).await.0, 204);
+        logged(&app, 2).await;
+        let row = app.store.rule_log(None, None, 10)[0].clone();
+        assert_eq!(row.detail["values"], json!(["temp = warm", "open = missing", "who = missing"]));
+        let said: Vec<&str> = row.detail["actions"].as_array().unwrap().iter().filter(|a| a["ok"] == false).filter_map(|a| a["said"].as_str()).collect();
+        assert_eq!(said, ["“temp” is not a number", "“open” is missing in what arrived", "“who” is missing in what arrived", "“who” is missing in what arrived"], "{row:?}");
+        assert_eq!((app.points.get(number).unwrap().value, app.points.get(switch).unwrap().value), (21.5, 1.0));
+        assert_eq!((app.points.get(text).unwrap().text, calls()), (format!("{long} 21.5{{nothing}}|on"), 1));
+
+        // A GET is read to the same limit as a POST: too large runs nothing.
+        assert_eq!(ask(at, "GET", &address, &[], &"a".repeat(64 * 1024 + 1)).await.0, 413);
+        app.xrules.flush();
+        assert_eq!(app.store.rule_log(None, None, 10).len(), 2);
+        // A small body of a GET is picked from. What is there and empty is not missing.
+        assert_eq!(ask(at, "GET", &format!("{address}?open=0"), &[], r#"{"sensors":[{"temp":3}],"who":""}"#).await.0, 204);
+        logged(&app, 3).await;
+        let row = app.store.rule_log(None, None, 10)[0].clone();
+        assert_eq!((row.outcome.as_str(), app.points.get(number).unwrap().value, calls()), ("Ran: 4 actions ok", 3.0, 2), "{row:?}");
+        // A body that is not UTF-8 gives no values.
+        assert_eq!(ask_bytes(at, "GET", &address, &[], b"{\"who\":\"\xff\"}").await.0, 204);
+        logged(&app, 4).await;
+        assert_eq!(app.store.rule_log(None, None, 10)[0].detail["values"], json!(["temp = missing", "open = missing", "who = missing"]));
+
+        // A test by hand carries nothing.
+        let test = format!("/api/xrules/{}/test", made["id"].as_str().unwrap());
+        assert_eq!(ask(at, "POST", &test, &me, &json!({ "node": "h", "act": false }).to_string()).await.0, 200);
+        logged(&app, 5).await;
+        assert_eq!(app.store.rule_log(None, None, 10)[0].detail["values"], json!(["temp = missing", "open = missing", "who = missing"]));
+
+        let written = crate::log::seen().join("") + &app.store.audit_page("", 0, 500).0.iter().map(|a| a.detail.clone()).collect::<String>();
+        for of in ["Unseen-Value-7712", "Unseen-Body-7713", "Unseen-Query-7714"] {
+            assert!(!written.contains(of), "{of}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rule_compares_a_value_picked_from_what_arrived() {
+        let (app, at) = served("xrules-hook-compare", None, true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let point = app.points.add("Hot".into(), String::new(), 0.0).unwrap().id;
+        let asked = json!({ "name": "Heat", "enabled": true,
+            "nodes": [
+                { "id": "h", "x": 0, "y": 0, "kind": "hook", "picks": [{ "name": "temp", "from": "json", "path": "t" }] },
+                { "id": "c", "x": 0, "y": 0, "kind": "compare", "pick": "temp", "is": "above", "value": 30 },
+                { "id": "o", "x": 0, "y": 90, "kind": "only" },
+                { "id": "p", "x": 0, "y": 180, "kind": "point", "point": point.to_string(), "op": "up" }
+            ],
+            "wires": [{ "from": "h", "to": "o", "slot": 0 }, { "from": "c", "to": "o", "slot": 1 }, { "from": "o", "to": "p", "slot": 0 }] });
+        let (status, made) = ask_json(at, "POST", "/api/xrules", &me, &asked.to_string()).await;
+        assert_eq!(status, 200, "{made}");
+        let address = format!("/api/hook/{}", made["nodes"][0]["key"].as_str().unwrap());
+        assert_eq!(ask(at, "POST", &address, &[], r#"{"t":31}"#).await.0, 204);
+        logged(&app, 1).await;
+        assert_eq!(ask(at, "POST", &address, &[], r#"{"t":29}"#).await.0, 204);
+        logged(&app, 2).await;
+        let row = app.store.rule_log(None, None, 10)[0].clone();
+        assert!(row.outcome.starts_with("Stopped") && row.detail["values"] == json!(["temp = 29"]), "{row:?}");
+        assert_eq!(app.points.get(point).unwrap().value, 1.0);
+    }
+
+    /// The headline of a bookmark takes picked values; Activity keeps the place as written.
+    #[tokio::test]
+    async fn a_bookmark_of_a_rule_takes_a_picked_value_into_its_headline() {
+        let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = sent.clone();
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/IDP/connect/token") {
+                return (200, json!({ "access_token": "service", "expires_in": 3600 }).to_string());
+            }
+            if line.contains("ServerCommandServiceOAuth.svc") {
+                let method = head.lines().find_map(|l| l.to_lowercase().starts_with("soapaction:").then(|| l.rsplit('/').next().unwrap_or("").trim().trim_matches('"').to_string())).unwrap_or_default();
+                if method == "Login" {
+                    return (200, crate::recorders::tests::LOGIN_REPLY.into());
+                }
+                if method == "BookmarkCreate" {
+                    seen.lock().unwrap().push(body.to_string());
+                }
+                return (200, format!("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><{method}Response xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><{method}Result><Reference>no.000184</Reference></{method}Result></{method}Response></s:Body></s:Envelope>"));
+            }
+            let answer = if line.contains(&format!("/cameras/{CAM1}")) { json!({ "data": { "id": CAM1, "name": "Yard" } }) } else if line.contains("/sites") { json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }) } else { json!({ "array": [] }) };
+            (200, answer.to_string())
+        });
+        let (app, at) = served("xrules-hook-bookmark", Some(&base), true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let asked = json!({ "name": "Door", "enabled": true,
+            "nodes": [
+                { "id": "h", "x": 0, "y": 0, "kind": "hook", "picks": [{ "name": "who", "from": "field", "path": "who" }] },
+                { "id": "b", "x": 0, "y": 90, "kind": "bookmark", "camera": CAM1, "header": "{who}" }
+            ],
+            "wires": [{ "from": "h", "to": "b", "slot": 0 }] });
+        let (status, made) = ask_json(at, "POST", "/api/xrules", &me, &asked.to_string()).await;
+        assert_eq!(status, 200, "{made}");
+        let address = format!("/api/hook/{}", made["nodes"][0]["key"].as_str().unwrap());
+        assert_eq!(ask(at, "POST", &format!("{address}?who={}", "v".repeat(150)), &[], "").await.0, 204);
+        logged(&app, 1).await;
+        let row = app.store.rule_log(None, None, 10)[0].clone();
+        assert_eq!(row.outcome, "Ran: 1 action ok", "{row:?}");
+        assert!(sent.lock().unwrap()[0].contains(&format!("<header>{}</header>", "v".repeat(100))), "{sent:?}");
+        let entry = app.store.audit_page("Bookmark added", 0, 10).0[0].clone();
+        assert!(entry.success && entry.detail.starts_with("Yard: “{who}”, "), "{}", entry.detail);
+        // There and empty: nothing is left of the headline. Not there: the value is missing.
+        for (query, said) in [("?who=", "The headline is empty once its places are filled"), ("", "“who” is missing in what arrived")] {
+            let had = app.store.rule_log(None, None, 10).len();
+            assert_eq!(ask(at, "POST", &format!("{address}{query}"), &[], "").await.0, 204);
+            logged(&app, had + 1).await;
+            assert_eq!(app.store.rule_log(None, None, 10)[0].detail["actions"][0]["said"], said);
+        }
+        assert_eq!(sent.lock().unwrap().len(), 1);
+    }
+
     #[test]
     fn wrong_sign_ins_at_one_hook_close_no_other() {
         let signins = SignIns::default();

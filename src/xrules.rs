@@ -8,6 +8,7 @@
 //! switches and texts the service keeps: none is held or changed here, the caller hands in their values.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
@@ -15,7 +16,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::points::{Now, PointKind, TEXT_MOST, VALUE_MOST};
-use crate::xhttp;
+use crate::xhttp::{self, Picked};
 use crate::wall::{tidy_for, Show, When, Who};
 
 pub const NAME_AT_MOST: usize = 100;
@@ -128,6 +129,9 @@ pub enum Kind {
         #[serde(default)]
         point: String,
         op: Op,
+        /// With "set": the name of the picked value it is set to, in place of `value` or `text`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
         /// Of a number; left out: what `tidy_and_check` fills in, 1 to count and 0 to set.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<f64>,
@@ -138,6 +142,9 @@ pub enum Kind {
     Compare {
         #[serde(default)]
         point: String,
+        /// The name of a picked value, compared in place of a data point, by the run that has it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pick: Option<String>,
         is: Relation,
         /// Of a number.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -189,6 +196,8 @@ pub enum Relation {
     On,
     Off,
     Exactly,
+    /// Of a picked value: it was not there.
+    Missing,
 }
 
 /// The value of a data point after a "Data point" action, a number within the limits and never
@@ -210,6 +219,24 @@ pub fn applied(op: Op, value: f64, text: Option<&str>, old: &Now) -> Option<Now>
         (Op::Set, Some(text), Now::Text(_)) => Now::Text(text.to_string()),
         _ => return None,
     })
+}
+
+/// A picked value as a number: finite, written with a decimal point.
+fn as_number(text: &str) -> Option<f64> {
+    text.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// What a data point is set to from a picked value, by the kind it has; else what the value is not.
+pub fn set_from(old: &Now, picked: &str) -> Result<Now, &'static str> {
+    match old {
+        Now::Number(_) => as_number(picked).map(|v| Now::Number(v.clamp(-VALUE_MOST, VALUE_MOST))).ok_or("is not a number"),
+        Now::Switch(_) => match picked.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "1" => Ok(Now::Switch(true)),
+            "off" | "false" | "0" => Ok(Now::Switch(false)),
+            _ => Err("is not on or off"),
+        },
+        Now::Text(_) => Ok(Now::Text(picked.to_string())),
+    }
 }
 
 fn before_usual() -> u32 {
@@ -299,7 +326,11 @@ pub(crate) fn words(node: &Node) -> String {
         Kind::Order { within } => format!("{name} within {within} s"),
         Kind::Once { in_s } => format!("{name} {in_s} s"),
         Kind::Wait { for_s } => format!("{name} {for_s} s"),
-        Kind::Compare { is, value, text, .. } => {
+        Kind::Compare { pick, is, value, text, .. } => {
+            let name = match pick {
+                Some(pick) if !pick.is_empty() => format!("{name} {pick}"),
+                _ => name.to_string(),
+            };
             let is = match is {
                 Relation::Above => "above",
                 Relation::Below => "below",
@@ -309,6 +340,7 @@ pub(crate) fn words(node: &Node) -> String {
                 Relation::On => "on",
                 Relation::Off => "off",
                 Relation::Exactly => "exactly",
+                Relation::Missing => "missing",
             };
             match (value, text) {
                 (Some(value), _) => format!("{name} {is} {value}"),
@@ -369,19 +401,36 @@ fn holds(from: &str, to: &str, days: &[u8], now: Moment) -> bool {
     }
 }
 
+/// A number against the number of a "Compare"; none: it is not compared with a number.
+fn against(is: Relation, current: f64, value: Option<f64>) -> Option<bool> {
+    let v = value?;
+    match is {
+        Relation::Above => Some(current > v),
+        Relation::Below => Some(current < v),
+        Relation::Equal => Some(current == v),
+        Relation::Atleast => Some(current >= v),
+        Relation::Atmost => Some(current <= v),
+        Relation::On | Relation::Off | Relation::Exactly | Relation::Missing => None,
+    }
+}
+
 /// Whether the state a node puts out is true; none: its data point is not known.
 fn state(kind: &Kind, now: Moment) -> Option<bool> {
     match kind {
         Kind::Schedule { from, to, days } => Some(holds(from, to, days, now)),
-        Kind::Compare { point, is, value, text } => match (is, now.points.get(&Uuid::parse_str(point).ok()?)?) {
+        Kind::Compare { pick: Some(pick), is, value, text, .. } => {
+            let picked = now.picks.iter().find(|(name, _)| name == pick).and_then(|(_, v)| v.as_deref());
+            Some(match is {
+                Relation::Missing => picked.is_none(),
+                Relation::Exactly => picked.is_some() && picked == text.as_deref(),
+                is => picked.and_then(as_number).and_then(|current| against(*is, current, *value)) == Some(true),
+            })
+        }
+        Kind::Compare { point, is, value, text, .. } => match (is, now.points.get(&Uuid::parse_str(point).ok()?)?) {
             (Relation::On, Now::Switch(on)) => Some(*on),
             (Relation::Off, Now::Switch(on)) => Some(!on),
             (Relation::Exactly, Now::Text(current)) => Some(Some(current) == text.as_ref()),
-            (Relation::Above, Now::Number(current)) => value.map(|v| *current > v),
-            (Relation::Below, Now::Number(current)) => value.map(|v| *current < v),
-            (Relation::Equal, Now::Number(current)) => value.map(|v| *current == v),
-            (Relation::Atleast, Now::Number(current)) => value.map(|v| *current >= v),
-            (Relation::Atmost, Now::Number(current)) => value.map(|v| *current <= v),
+            (is, Now::Number(current)) => against(*is, *current, *value),
             // Of another kind than the point: not known.
             _ => None,
         },
@@ -450,6 +499,15 @@ fn chosen(id: &mut String, what: &str, node: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The name of a picked value as a node has it: empty (a draft) or one.
+fn picked_name(pick: &mut String, node: &str) -> Result<(), String> {
+    *pick = pick.trim().to_string();
+    if pick.is_empty() || xhttp::pick_name_ok(pick) {
+        return Ok(());
+    }
+    Err(format!("The picked value of \"{node}\" is not valid."))
+}
+
 /// The first thing still to be chosen or written in a node; `completeness` asks for it.
 fn lacks(kind: &Kind) -> Option<&'static str> {
     match kind {
@@ -468,6 +526,8 @@ fn lacks(kind: &Kind) -> Option<&'static str> {
         Kind::Bookmark { header, .. } => (header.is_empty(), "a headline"),
         Kind::Trigger { event } => (event.is_empty(), "a user-defined event"),
         Kind::Output { output, .. } => (output.is_empty(), "an output"),
+        Kind::Compare { pick: Some(pick), .. } => (pick.is_empty(), "a picked value"),
+        Kind::Point { point, from: Some(from), .. } if !point.is_empty() => (from.is_empty(), "a picked value"),
         Kind::Point { point, .. } | Kind::Compare { point, .. } => (point.is_empty(), "a data point"),
         _ => (false, ""),
     };
@@ -533,8 +593,15 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
         Kind::Trigger { event } => chosen(event, "user-defined event", name),
         Kind::Output { output, .. } => chosen(output, "output", name),
         // Only what the action or the relation goes by is kept.
-        Kind::Point { point, op, value, text } => {
+        Kind::Point { point, op, value, text, from } => {
             chosen(point, "data point", name)?;
+            if *op != Op::Set {
+                *from = None;
+            }
+            if let Some(from) = from {
+                (*value, *text) = (None, None);
+                return picked_name(from, name);
+            }
             match (*op, text.as_mut()) {
                 (Op::On | Op::Off | Op::Toggle, _) => {
                     (*value, *text) = (None, None);
@@ -555,10 +622,24 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
                 }
             }
         }
-        Kind::Compare { point, is, value, text } => {
-            chosen(point, "data point", name)?;
+        Kind::Compare { point, pick, is, value, text } => {
+            match pick {
+                Some(pick) => {
+                    point.clear();
+                    picked_name(pick, name)?;
+                    if matches!(is, Relation::On | Relation::Off) {
+                        return Err(format!("\"{name}\" compares a picked value with a number or a text, or says that it is missing."));
+                    }
+                }
+                None => {
+                    chosen(point, "data point", name)?;
+                    if *is == Relation::Missing {
+                        return Err(format!("\"is missing\" of \"{name}\" goes with a picked value."));
+                    }
+                }
+            }
             match is {
-                Relation::On | Relation::Off => {
+                Relation::On | Relation::Off | Relation::Missing => {
                     (*value, *text) = (None, None);
                     Ok(())
                 }
@@ -580,6 +661,20 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
 impl Rule {
     pub fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
+    }
+
+    /// The names of the values its "HTTP request arrives" nodes pick, each once.
+    pub fn pick_names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = vec![];
+        for node in &self.nodes {
+            let Kind::Hook(hook) = &node.kind else { continue };
+            for pick in &hook.picks {
+                if !names.contains(&pick.name.as_str()) {
+                    names.push(&pick.name);
+                }
+            }
+        }
+        names
     }
 
     /// The connected inputs of a node, in the order of their slots.
@@ -782,6 +877,8 @@ impl Rule {
     pub fn fits(&self, points: &HashMap<Uuid, Now>) -> Result<(), String> {
         for node in &self.nodes {
             let (point, asked, compares) = match &node.kind {
+                // A picked value is read by the kind its point has when the rule runs.
+                Kind::Point { from: Some(_), .. } => continue,
                 Kind::Point { point, op, text, .. } => (point, match op {
                     Op::On | Op::Off | Op::Toggle => PointKind::Switch,
                     Op::Set if text.is_some() => PointKind::Text,
@@ -790,6 +887,8 @@ impl Rule {
                 Kind::Compare { point, is, .. } => (point, match is {
                     Relation::On | Relation::Off => PointKind::Switch,
                     Relation::Exactly => PointKind::Text,
+                    // Refused for a data point by `tidy_node`.
+                    Relation::Missing => continue,
                     Relation::Above | Relation::Below | Relation::Equal | Relation::Atleast | Relation::Atmost => PointKind::Number,
                 }, true),
                 _ => continue,
@@ -825,6 +924,11 @@ impl Rule {
             if let Some(what) = lacks(&node.kind) {
                 return Err(format!("\"{name}\" needs {what}."));
             }
+            if let Kind::Compare { pick: Some(pick), .. } | Kind::Point { from: Some(pick), .. } = &node.kind {
+                if !self.pick_names().contains(&pick.as_str()) {
+                    return Err(format!("\"{name}\" uses “{pick}”, which no \"HTTP request arrives\" node of this rule picks."));
+                }
+            }
             match &node.kind {
                 Kind::Event(when) if when.event.is_empty() => return Err(format!("Choose the event of \"{name}\".")),
                 Kind::Event(_) | Kind::Hook(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
@@ -844,13 +948,15 @@ impl Rule {
 // ---------- what a rule remembers while it runs
 
 /// Now, as the caller knows it: milliseconds since 1970, the local weekday (1 Monday to 7) and
-/// minute of the day for schedules, and the current values of the data points for "Compare".
+/// minute of the day for schedules, the current values of the data points for "Compare", and the
+/// values picked from the request the run began with (none for other events).
 #[derive(Clone, Copy, Debug)]
 pub struct Moment<'a> {
     pub at: i64,
     pub weekday: u8,
     pub minute: u16,
     pub points: &'a HashMap<Uuid, Now>,
+    pub picks: &'a [Picked],
 }
 
 /// Where a branch of a run ended, and why, as a sentence for the log.
@@ -868,6 +974,9 @@ pub struct Waits {
     /// Tells this wait from every other of its memory: what the caller keeps about it goes by this.
     #[serde(skip)]
     pub id: u64,
+    /// The picked values of the run that waits: all that is kept of what arrived.
+    #[serde(skip)]
+    pub picks: Arc<[Picked]>,
 }
 
 /// What came of one event.
@@ -884,6 +993,9 @@ pub struct Run {
     /// The id of the wait it came out of, when its time was over.
     #[serde(skip)]
     pub wait: Option<u64>,
+    /// The picked values it carries.
+    #[serde(skip)]
+    pub picks: Arc<[Picked]>,
 }
 
 /// Whether the actions of a run may be carried out.
@@ -1021,7 +1133,7 @@ impl Memory {
         let (mut due, later): (Vec<Waits>, Vec<Waits>) = std::mem::take(&mut self.waiting).into_iter().partition(|w| w.due <= now.at);
         self.waiting = later;
         due.sort_by_key(|w| w.due);
-        let mut runs: Vec<Run> = due.iter().filter_map(|w| Some(Run { wait: Some(w.id), ..self.follow(rule, rule.node(&w.node)?, now) })).collect();
+        let mut runs: Vec<Run> = due.iter().filter_map(|w| Some(Run { wait: Some(w.id), ..self.follow(rule, rule.node(&w.node)?, Moment { picks: &w.picks, ..now }) })).collect();
         if !rule.enabled {
             return runs;
         }
@@ -1076,6 +1188,8 @@ impl Memory {
                         let mine = self.waiting.iter().filter(|w| w.node == node.id);
                         Status::Wait { waiting: mine.clone().count(), next: mine.map(|w| w.due).min() }
                     }
+                    // A picked value stands for nothing between runs.
+                    Kind::Compare { pick: Some(_), .. } => return None,
                     Kind::Schedule { .. } | Kind::Compare { .. } => Status::State { on: state(&node.kind, now) == Some(true) },
                     _ => return None,
                 };
@@ -1085,7 +1199,7 @@ impl Memory {
     }
 
     fn follow(&mut self, rule: &Rule, from: &Node, now: Moment) -> Run {
-        let mut run = Run { from: from.id.clone(), ..Run::default() };
+        let mut run = Run { from: from.id.clone(), picks: now.picks.into(), ..Run::default() };
         let mut line = VecDeque::new();
         send(rule, from, &mut run, &mut line);
         while let Some(wire) = line.pop_front() {
@@ -1156,7 +1270,7 @@ impl Memory {
                 if self.waiting.len() >= WAITING_AT_MOST {
                     stop(run, node, format!("Stopped at \"{said}\": {WAITING_AT_MOST} events wait already"));
                 } else {
-                    let waits = Waits { node: node.id.clone(), due: now.at.saturating_add(i64::from(*for_s) * 1000), id: self.waits };
+                    let waits = Waits { node: node.id.clone(), due: now.at.saturating_add(i64::from(*for_s) * 1000), id: self.waits, picks: run.picks.clone() };
                     self.waits = self.waits.wrapping_add(1);
                     self.waiting.push(waits.clone());
                     run.waiting.push(waits);
@@ -1238,7 +1352,7 @@ mod tests {
     }
 
     fn at(second: i64) -> Moment<'static> {
-        Moment { at: second * 1000, weekday: 1, minute: 720, points: &NONE }
+        Moment { at: second * 1000, weekday: 1, minute: 720, points: &NONE, picks: &[] }
     }
 
     fn acts(memory: &mut Memory, rule: &Rule, node: &str, second: i64) -> Vec<String> {
@@ -1478,7 +1592,7 @@ mod tests {
         let r = through(json!({ "kind": "wait", "for": 5 }));
         let mut memory = Memory::default();
         let first = memory.fire(&r, "a", at(0)).unwrap();
-        assert_eq!((first.actions.len(), first.waiting), (0, vec![Waits { node: "n".into(), due: 5000, id: 0 }]));
+        assert_eq!((first.actions.len(), first.waiting), (0, vec![Waits { node: "n".into(), due: 5000, id: 0, picks: Default::default() }]));
         memory.fire(&r, "a", at(2)).unwrap();
         assert_eq!(memory.next_due(), Some(5000));
         assert!(memory.time_passed(&r, at(4)).is_empty());
@@ -1504,13 +1618,13 @@ mod tests {
     fn only_if_passes_while_its_schedule_is_true_also_over_midnight_and_by_weekday() {
         // Friday nights: from Friday 22:00 to Saturday 06:00.
         let r = rule(vec![event("a"), night("s", &[5]), node("o", 0, json!({ "kind": "only" })), mark("m", 0)], &[("a", "o", 0), ("s", "o", 1), ("o", "m", 0)]);
-        let passes = |weekday: u8, hour: u16| !Memory::default().fire(&r, "a", Moment { at: 0, weekday, minute: hour * 60, points: &NONE }).unwrap().actions.is_empty();
+        let passes = |weekday: u8, hour: u16| !Memory::default().fire(&r, "a", Moment { at: 0, weekday, minute: hour * 60, points: &NONE, picks: &[] }).unwrap().actions.is_empty();
         assert!(passes(5, 22) && passes(5, 23) && passes(6, 0) && passes(6, 5));
         assert!(!passes(5, 21) && !passes(5, 5) && !passes(6, 6) && !passes(6, 22) && !passes(4, 23));
         let held = Memory::default().fire(&r, "a", at(0)).unwrap();
         assert_eq!(held.stops, vec![Stop { node: "o".into(), said: "Stopped at \"Only if\": Schedule 22:00 to 06:00 was false".into() }]);
         // Monday morning after a Sunday night, and equal times for all day.
-        assert!(holds("22:00", "06:00", &[7], Moment { at: 0, weekday: 1, minute: 0, points: &NONE }));
+        assert!(holds("22:00", "06:00", &[7], Moment { at: 0, weekday: 1, minute: 0, points: &NONE, picks: &[] }));
         assert!(holds("08:00", "08:00", &[1], at(0)) && !holds("08:00", "08:00", &[2], at(0)));
     }
 
@@ -1634,6 +1748,70 @@ mod tests {
     }
 
     #[test]
+    fn compare_takes_a_picked_value_as_a_number_a_text_or_missing() {
+        let picks = vec![("t".to_string(), Some("21.5".to_string())), ("s".to_string(), Some("Open".to_string())), ("m".to_string(), None)];
+        let is = |mut body: Value| {
+            body["kind"] = json!("compare");
+            state(&node("c", 0, body).kind, Moment { picks: &picks, ..at(0) }) == Some(true)
+        };
+        assert!(is(json!({ "pick": "t", "is": "above", "value": 21 })) && !is(json!({ "pick": "t", "is": "below", "value": 21 })));
+        assert!(is(json!({ "pick": "s", "is": "exactly", "text": "Open" })) && !is(json!({ "pick": "s", "is": "exactly", "text": "open" })));
+        assert!(!is(json!({ "pick": "s", "is": "atmost", "value": 1 })) && !is(json!({ "pick": "m", "is": "below", "value": 1 })) && !is(json!({ "pick": "m", "is": "exactly", "text": "" })));
+        assert!(is(json!({ "pick": "m", "is": "missing" })) && is(json!({ "pick": "other", "is": "missing" })) && !is(json!({ "pick": "t", "is": "missing" })));
+
+        let check = |body: Value| rule(vec![node("c", 0, body)], &[]).tidy_and_check();
+        for body in [json!({ "kind": "compare", "pick": "t", "is": "on" }), json!({ "kind": "compare", "point": POINT, "is": "missing" }), json!({ "kind": "compare", "pick": "a b", "is": "missing" }), json!({ "kind": "point", "point": POINT, "op": "set", "from": "source" })] {
+            let mut r = rule(vec![node("c", 0, body.clone())], &[]);
+            r.enabled = false;
+            assert!(r.tidy_and_check().is_err(), "{body}");
+        }
+        assert!(check(json!({ "kind": "compare", "pick": "t", "is": "missing" })).is_err(), "a rule that is on needs an action");
+
+        let hook = |picks: Value| node("h", 0, json!({ "kind": "hook", "picks": picks }));
+        let mut on = rule(vec![hook(json!([{ "name": "t", "from": "text" }])), node("p", 0, json!({ "kind": "point", "point": POINT, "op": "set", "from": "u" }))], &[("h", "p", 0)]);
+        assert_eq!(on.tidy_and_check(), Err("\"Data point\" uses “u”, which no \"HTTP request arrives\" node of this rule picks.".to_string()));
+    }
+
+    #[test]
+    fn a_data_point_takes_a_picked_value_of_its_kind_only() {
+        assert_eq!(set_from(&Now::Number(0.0), " -2.5 "), Ok(Now::Number(-2.5)));
+        for bad in ["", "2,5", "nan", "inf", "five"] {
+            assert_eq!(set_from(&Now::Number(0.0), bad), Err("is not a number"), "{bad}");
+        }
+        for (text, on) in [("ON", true), ("true", true), ("1", true), ("Off", false), ("false", false), ("0", false)] {
+            assert_eq!(set_from(&Now::Switch(!on), text), Ok(Now::Switch(on)), "{text}");
+        }
+        assert_eq!(set_from(&Now::Switch(true), "yes"), Err("is not on or off"));
+        assert_eq!(set_from(&Now::Text(String::new()), "any"), Ok(Now::Text("any".into())));
+    }
+
+    #[test]
+    fn a_wait_keeps_the_picked_values_of_its_run() {
+        let r = rule(vec![node("h", 0, json!({ "kind": "hook" })), node("w", 0, json!({ "kind": "wait", "for": 5 })), mark("m", 0)], &[("h", "w", 0), ("w", "m", 0)]);
+        let picks = vec![("t".to_string(), Some("1".to_string()))];
+        let mut memory = Memory::default();
+        memory.fire(&r, "h", Moment { picks: &picks, ..at(0) }).unwrap();
+        let runs = memory.time_passed(&r, at(10));
+        assert_eq!(runs.iter().map(|run| run.picks.to_vec()).collect::<Vec<_>>(), [picks]);
+    }
+
+    #[test]
+    fn after_all_within_and_in_order_the_values_are_those_of_the_event_that_completed_it() {
+        let picks = vec![("t".to_string(), Some("1".to_string()))];
+        for join in [json!({ "kind": "all", "within": 10 }), json!({ "kind": "order", "within": 10 })] {
+            let r = rule(vec![node("h", 0, json!({ "kind": "hook" })), event("a"), node("j", 0, join), mark("m", 0)], &[("h", "j", 0), ("a", "j", 1), ("j", "m", 0)]);
+            let mut memory = Memory::default();
+            memory.fire(&r, "h", Moment { picks: &picks, ..at(0) }).unwrap();
+            let run = memory.fire(&r, "a", at(1)).unwrap();
+            assert_eq!((run.actions.len(), run.picks.len()), (1, 0), "completed by an event without values");
+        }
+        let r = rule(vec![event("a"), node("h", 0, json!({ "kind": "hook" })), node("j", 0, json!({ "kind": "all", "within": 10 })), mark("m", 0)], &[("a", "j", 0), ("h", "j", 1), ("j", "m", 0)]);
+        let mut memory = Memory::default();
+        memory.fire(&r, "a", at(0)).unwrap();
+        assert_eq!(memory.fire(&r, "h", Moment { picks: &picks, ..at(1) }).unwrap().picks.to_vec(), picks);
+    }
+
+    #[test]
     fn what_a_rule_asks_of_a_data_point_fits_the_kind_of_the_point_that_exists() {
         let id = Uuid::parse_str(POINT).unwrap();
         let check = |value: Option<Now>, body: Value| {
@@ -1702,7 +1880,7 @@ mod tests {
         let r = rule(vec![event("a"), night("s", &[]), compare, node("o", 0, json!({ "kind": "only" })), mark("m", 0)], &[("a", "o", 0), ("s", "o", 1), ("c", "o", 2), ("o", "m", 0)]);
         let run = |value: Option<f64>, hour: u16| {
             let values: HashMap<Uuid, Now> = value.map(|v| (Uuid::parse_str(POINT).unwrap(), Now::Number(v))).into_iter().collect();
-            let run = Memory::default().fire(&r, "a", Moment { at: 0, weekday: 1, minute: hour * 60, points: &values }).unwrap();
+            let run = Memory::default().fire(&r, "a", Moment { at: 0, weekday: 1, minute: hour * 60, points: &values, picks: &[] }).unwrap();
             (run.actions.len(), run.stops.first().map(|s| s.said.clone()))
         };
         let said = |why: &str| (0, Some(format!("Stopped at \"Only if\": {why}")));
@@ -1719,7 +1897,7 @@ mod tests {
 
     /// Seconds after a full hour that is `minute` of a local day.
     fn clock(weekday: u8, minute: u16, second: i64) -> Moment<'static> {
-        Moment { at: (i64::from(minute) * 60 + second) * 1000, weekday, minute, points: &NONE }
+        Moment { at: (i64::from(minute) * 60 + second) * 1000, weekday, minute, points: &NONE, picks: &[] }
     }
 
     #[test]
@@ -1875,7 +2053,7 @@ mod tests {
 
         let mut memory = Memory::default();
         let points = HashMap::new();
-        let now = Moment { at: 0, weekday: 1, minute: 0, points: &points };
+        let now = Moment { at: 0, weekday: 1, minute: 0, points: &points, picks: &[] };
         assert_eq!(memory.fire(&r, "h", now).unwrap().actions, ["c"]);
         assert!(is_action(&r.nodes[1].kind) && !is_action(&r.nodes[0].kind));
     }
