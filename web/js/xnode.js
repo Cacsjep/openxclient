@@ -295,6 +295,71 @@ function wallRows(now, set, put, alive) {
   if (s.kind === 'cameras' && s.cameras.some((c) => !nameById(c))) thingsOf('cameras').then(draw, () => {});
 }
 
+/** A choice among the values the rule names. */
+const pickChoice = (names, name, set) => choice('Picked value', [['', 'Choose…'], ...(name && !names.includes(name) ? [[name, 'Gone']] : []), ...names.map((x) => [x, x])], name, set);
+
+// ---------- the two Modbus nodes
+
+const READ_TABLES = [['coil', 'Coil'], ['input', 'Discrete input'], ['holding', 'Holding register'], ['inputRegister', 'Input register']];
+const WRITE_TABLES = [['coil', 'Coil'], ['holding', 'Holding register']];
+const TYPES = ['uint16', 'int16', 'uint32', 'int32', 'float32'].map((t) => [t, t]);
+const ORDERS = [['high', 'High word first'], ['low', 'Low word first']];
+
+/** "Modbus value" and "Write to Modbus"; `names` are the values the rule names. */
+function modbusRows(kind, now, set, put, names) {
+  const reads = kind === 'modbus';
+  const draw = () => {
+    const node = now();
+    const bits = node.table === 'coil' || node.table === 'input';
+    const wide = ['uint32', 'int32', 'float32'].includes(node.type);
+    const whole = (label, key, min, max, unit) => number(label, node[key], (v) => set({ [key]: v }), { min, max, unit });
+    const table = choice('Table', reads ? READ_TABLES : WRITE_TABLES, node.table, (v) => {
+      // What a write takes goes with its table.
+      set(reads ? { table: v } : { table: v, type: 'uint16', order: 'high', factor: 1, from: undefined, ...(v === 'coil' ? { to: 'on', value: undefined } : { to: undefined, value: 0 }) });
+      draw();
+    });
+    const registers = bits ? null : [
+      choice('Type', TYPES, node.type, (type) => { set({ type }); draw(); }),
+      wide ? choice('Word order', ORDERS, node.order, (order) => set({ order })) : null,
+      number('Factor', node.factor, (factor) => set({ factor }), { whole: false }),
+    ];
+    let more;
+    if (reads) {
+      const always = node.fires === 'always';
+      more = [whole('Every', 'every', always ? 2 : 1, 3600, 's'),
+        always ? h('p', { class: 'xr-note sec' }, 'At every reading: every 2 s or more.') : null,
+        choice('Starts', [['change', 'When the value changes'], ['always', 'At every reading']], node.fires, (fires) => {
+          set({ fires, ...(fires === 'always' && now().every < 2 ? { every: 2 } : {}) });
+          draw();
+        }),
+        row('Value name', field('Value name', node.name, (v) => set({ name: v }), { maxlength: '24' }))];
+    } else if (bits) {
+      const from = names.length || node.from !== undefined ? [['from', 'A picked value']] : [];
+      more = [choice('Writes', [['on', 'On'], ['off', 'Off'], ...from], node.to || 'on', (to) => { set({ to, from: to === 'from' ? now().from ?? '' : undefined }); draw(); }),
+        node.to === 'from' ? pickChoice(names, node.from, (v) => { set({ from: v }); draw(); }) : null];
+    } else {
+      const picked = node.from !== undefined;
+      more = [names.length || picked ? choice('Takes', [['fixed', 'A fixed value'], ['pick', 'A picked value']], picked ? 'pick' : 'fixed', (v) => {
+        if ((v === 'pick') === (now().from !== undefined)) return;
+        set(v === 'pick' ? { from: '', value: undefined } : { from: undefined, value: 0 });
+        draw();
+      }) : null,
+      picked ? pickChoice(names, node.from, (v) => { set({ from: v }); draw(); }) : number('Value', node.value, (value) => set({ value }), { whole: false })];
+    }
+    put(
+      row('Name', field('Name', node.label, (v) => set({ label: v.slice(0, LABEL_AT_MOST) || undefined }), { maxlength: String(LABEL_AT_MOST) })),
+      row('Host', field('Host', node.host, (v) => set({ host: v }), { maxlength: '253', placeholder: '192.0.2.10' })),
+      whole('Port', 'port', 1, 65535),
+      whole('Unit', 'unit', 0, 255),
+      table,
+      whole('Address', 'address', 0, 65535),
+      h('p', { class: 'xr-note sec' }, 'The address as it is sent: the first is 0. Many manuals count from 1, or write 40001 for holding register 0.'),
+      registers,
+      more);
+  };
+  draw();
+}
+
 // ---------- the two HTTP nodes
 
 const INCOMING = ['none', 'basic', 'digest', 'bearer', 'apikey', 'query'];
@@ -403,6 +468,7 @@ function httpRows(now, set, put, stored, names) {
 
 /** The rows of one kind; `put(...rows)` fills the card, keeping the focus where it was. */
 function editor(kind, { now, set, put, points, nodes, alive, stored }) {
+  if (kind === 'modbus' || kind === 'modbusWrite') return modbusRows(kind, now, set, put, pickNames(nodes()));
   if (kind === 'hook') return hookRows(now, set, put, stored);
   if (kind === 'http') return httpRows(now, set, put, stored, pickNames(nodes()));
   if (kind === 'event') return eventRows(now, set, put, alive);
@@ -444,7 +510,7 @@ function editor(kind, { now, set, put, points, nodes, alive, stored }) {
       };
       // What a picked value may stand in for, once the rule picks one.
       const names = pickNames(nodes());
-      const pickRow = (name, key) => choice('Picked value', [['', 'Choose…'], ...(name && !names.includes(name) ? [[name, 'Gone']] : []), ...names.map((x) => [x, x])], name, (v) => { set({ [key]: v }); draw(); });
+      const pickRow = (name, key) => pickChoice(names, name, (v) => { set({ [key]: v }); draw(); });
       if (kind === 'compare') {
         const picked = n.pick !== undefined;
         const subject = names.length || picked ? choice('Compares', [['point', 'A data point'], ['pick', 'A picked value']], picked ? 'pick' : 'point', (v) => {
@@ -508,7 +574,7 @@ function editor(kind, { now, set, put, points, nodes, alive, stored }) {
 
 /**
  * The panel of a node. `ctx`: `node(id)` (as the canvas has it now), `nodes()` (all of the rule), `update(node)`, `points()`, `test(id, act)`,
- * `runNow(id)`, `blocked` (why neither runs now, or ''). `end()` once the panel is replaced: what a picker or a list
+ * `runNow(id)`, `readNow(id)` (what a "Modbus value" node reads now: { ok, said }), `blocked` (why none of them runs now, or ''). `end()` once the panel is replaced: what a picker or a list
  * answers after that changes nothing.
  */
 export function nodePanel(node, ctx) {
@@ -529,20 +595,48 @@ export function nodePanel(node, ctx) {
   editor(node.kind, { now, set, put, points: ctx.points, nodes: ctx.nodes, alive, stored: () => ctx.stored(node.id) });
   const family = familyName(node.kind);
   const action = family === 'Action';
-  const source = node.kind === 'event' || node.kind === 'time' || node.kind === 'hook';
-  const tip = source ? 'Shows what would happen now and changes nothing.' : '';
-  const run = (text, act) => h('button', { class: 'pill small', type: 'button', disabled: !!ctx.blocked(), 'data-tip': ctx.blocked() || tip || null, onclick: act }, text);
-  const bar = h('div', { class: 'xr-runbar' }, action ? run('Run now', () => ctx.runNow(node.id)) : null, source ? run('Test', () => ctx.test(node.id, false)) : null);
+  const source = node.kind === 'event' || node.kind === 'time' || node.kind === 'hook' || node.kind === 'modbus';
+  const tips = new Map(); // button → what its tip says while it may be pressed
+  const run = (text, act, tip = '') => {
+    const button = h('button', { class: 'pill small', type: 'button', disabled: !!ctx.blocked(), 'data-tip': ctx.blocked() || tip || null, onclick: act }, text);
+    tips.set(button, tip);
+    return button;
+  };
+  const got = h('p', { class: 'xr-note', hidden: true });
+  const say = (ok, text) => {
+    got.className = ok ? 'xr-note sec' : 'xr-note bad';
+    got.textContent = text;
+    got.hidden = false;
+  };
+  let asked = 0; // only the answer to the last question is shown
+  let reading = null; // the "Read now" button while its answer is waited for
+  const readNow = (e) => {
+    const mine = ++asked;
+    reading = e.currentTarget;
+    reading.disabled = true;
+    const done = (ok, text) => {
+      if (mine !== asked || !alive()) return;
+      reading.disabled = !!ctx.blocked();
+      reading = null;
+      say(ok, text);
+    };
+    ctx.readNow(node.id).then((r) => done(r.ok, r.ok ? `Read: ${r.said}` : r.said), (err) => done(false, err.message));
+  };
+  const bar = h('div', { class: 'xr-runbar' }, action ? run('Run now', () => ctx.runNow(node.id)) : null,
+    node.kind === 'modbus' ? run('Read now', readNow) : null,
+    source ? run('Test', () => ctx.test(node.id, false), 'Shows what would happen now and changes nothing.') : null);
   const el = h('div', { class: 'xr-panel' },
     h('div', { class: 'cap' }, family),
     h('h3', {}, kindName(node.kind)),
     h('p', { class: 'sec' }, kindHelp(node.kind)),
     rows.childElementCount ? rows : null,
-    bar.childElementCount ? bar : null);
+    bar.childElementCount ? bar : null,
+    got);
   const refresh = () => {
     for (const b of bar.children) {
-      b.disabled = !!ctx.blocked();
-      if (ctx.blocked() || tip) b.dataset.tip = ctx.blocked() || tip; else delete b.dataset.tip;
+      const tip = ctx.blocked() || tips.get(b);
+      b.disabled = !!ctx.blocked() || b === reading;
+      if (tip) b.dataset.tip = tip; else delete b.dataset.tip;
     }
   };
   return { el, focus: () => el.querySelector('input, button, [tabindex="0"]')?.focus(), refresh, end: () => { ended = true; } };

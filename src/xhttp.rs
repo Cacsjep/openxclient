@@ -32,7 +32,7 @@ const PATH_AT_MOST: usize = 200;
 const FIELD_AT_MOST: usize = 100;
 const STEPS_AT_MOST: usize = 16;
 /// The places every rule has: no picked value may be called one of them, nor "point".
-const BUILT_IN: [&str; 7] = ["rule", "time", "event", "eventId", "source", "sourceId", "sourceType"];
+pub const BUILT_IN: [&str; 7] = ["rule", "time", "event", "eventId", "source", "sourceId", "sourceType"];
 /// The whole of one sending, the answer of a digest challenge included.
 const SEND_WITHIN: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 /// Of an answer this much is read and thrown away.
@@ -396,7 +396,7 @@ fn address(text: &str) -> Result<reqwest::Url, String> {
 
 /// This computer and every address of a network, but none where clouds answer with their secrets
 /// (link-local) and none that names no single computer.
-fn reachable(ip: std::net::IpAddr) -> bool {
+pub fn reachable(ip: std::net::IpAddr) -> bool {
     ip.to_canonical().is_loopback() || crate::api::may_be_reached(ip)
 }
 

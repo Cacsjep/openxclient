@@ -11,8 +11,14 @@ export const ruleDay = (d, how) => dayWord(d % 7, how);
 export const daysList = (days) => (days?.length ? [...days].sort((a, b) => a - b).map((d) => ruleDay(d)).join(', ') : '');
 const listed = (words, last) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} ${last} ${words[words.length - 1]}`);
 export const RELATIONS = { above: 'Above', below: 'Below', equal: 'Equal to', atleast: 'At least', atmost: 'At most' };
-/** The names of the values the "HTTP request arrives" nodes pick, each once. */
-export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (n.kind === 'hook' ? (n.picks || []).map((p) => p.name) : [])).filter(Boolean))];
+/** The names of the values the "HTTP request arrives" nodes pick and the "Modbus value" nodes give, each once. */
+export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (n.kind === 'hook' ? (n.picks || []).map((p) => p.name) : n.kind === 'modbus' ? [n.name] : [])).filter(Boolean))];
+/** The tables of a Modbus device, as they are called in a sentence. */
+export const TABLES = { coil: 'coil', input: 'input', holding: 'holding', inputRegister: 'input register' };
+/** Where a Modbus node reads or writes, in short. */
+export const modbusAt = (n) => (n.host ? `Modbus ${n.host} ${TABLES[n.table] || n.table} ${n.address}` : 'Modbus');
+/** What "Write to Modbus" writes: `on`, `off`, a number, or the place of a picked value. */
+export const modbusWrites = (n) => (n.from !== undefined ? (n.from ? `{${n.from}}` : 'a picked value') : n.table === 'coil' ? n.to || 'on' : String(n.value ?? 0));
 /** A text of a data point in quotes, cut when long. */
 export const quoted = (text, most = 30) => `"${String(text ?? '').length > most ? `${String(text).slice(0, most - 1)}…` : text ?? ''}"`;
 /** The kind of the data point of a node: as the page knows the point (`of`), else as what the node holds says. */
@@ -32,8 +38,12 @@ export function hostOf(url) {
   try { return new URL(String(url || '').replace(/\{[^{}]*\}/g, 'x')).host; } catch { return ''; }
 }
 
-const starts = (n) => n?.kind === 'event' || n?.kind === 'hook';
-const startName = (n) => (n.kind === 'hook' ? (n.label ? `an HTTP request at “${n.label}”` : 'an HTTP request') : eventName(n));
+const starts = (n) => n?.kind === 'event' || n?.kind === 'hook' || n?.kind === 'modbus';
+const startName = (n) => {
+  if (n.kind === 'hook') return n.label ? `an HTTP request at “${n.label}”` : 'an HTTP request';
+  if (n.kind === 'modbus') return `${n.fires === 'always' ? 'a reading' : 'a change'} of ${modbusAt(n)}`;
+  return eventName(n);
+};
 
 function conditionWords(n) {
   if (n.kind === 'schedule') return `it is between ${n.from} and ${n.to}${daysList(n.days) ? ` on ${daysList(n.days)}` : ''}`;
@@ -63,11 +73,12 @@ const actionWords = (n) => {
       const value = n.value ?? (n.op === 'set' ? 0 : 1);
       return n.op === 'set' ? `set ${what} to ${value}` : `count ${what} ${n.op === 'down' ? 'down' : 'up'} by ${value}`;
     }
+    case 'modbusWrite': return n.table === 'coil' && n.from === undefined ? `switch ${n.to || 'on'} ${modbusAt(n)}` : `write ${modbusWrites(n)} to ${modbusAt(n)}`;
     case 'http': return hostOf(n.url) ? `send ${n.method} to ${hostOf(n.url)}` : 'send an HTTP request';
     default: return '';
   }
 };
-const ACTIONS = new Set(['wall', 'bookmark', 'trigger', 'output', 'point', 'http']);
+const ACTIONS = new Set(['wall', 'bookmark', 'trigger', 'output', 'point', 'http', 'modbusWrite']);
 
 /**
  * What leads into `id` as { head, mods }, or null when the wiring has a shape that cannot be said in one breath. A join
@@ -79,6 +90,7 @@ function headOf(rule, id, depth = 0) {
   const into = rule.wires.filter((w) => w.to === id).sort((a, b) => a.slot - b.slot);
   if (node.kind === 'event') return { head: `When ${eventName(node)} comes`, mods: [] };
   if (node.kind === 'hook') return { head: `When ${startName(node)} arrives`, mods: [] };
+  if (node.kind === 'modbus') return { head: `When ${modbusAt(node)} ${node.fires === 'always' ? 'is read' : 'changes'}`, mods: [] };
   if (node.kind === 'time') return { head: timeHead(node), mods: [] };
   if (node.kind === 'any' || node.kind === 'all' || node.kind === 'order') {
     const from = into.map((w) => rule.nodes.find((n) => n.id === w.from));
@@ -174,7 +186,9 @@ export function liveStatus(rule, status, now, { title, time, point }) {
     }
   }
   for (const [id, a] of Object.entries(status?.actions || {})) {
-    put(id, { text: `${saidWords({ ...a, node: id }, point).replace(/\.$/, '')}, ${time(a.time)}`, tone: a.ok ? 'ok' : 'bad' });
+    // Of a "Modbus value" node the time is since when it reads this.
+    const since = rule.nodes.find((n) => n.id === id)?.kind === 'modbus' ? ' since' : ',';
+    put(id, { text: `${saidWords({ ...a, node: id }, point).replace(/\.$/, '')}${since} ${time(a.time)}`, tone: a.ok ? 'ok' : 'bad' });
   }
   return out;
 }

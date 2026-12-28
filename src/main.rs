@@ -52,6 +52,7 @@ mod win;
 mod windows_login;
 mod xengine;
 mod xhttp;
+mod xmodbus;
 mod xprotect;
 
 use std::collections::HashMap;

@@ -29,7 +29,7 @@ use crate::points::{Now, Points};
 use crate::wall::SIGNED_OUT;
 use crate::xhttp::{self, Scheme, Verdict};
 use crate::xengine::{Feed, Refused, Seat, Seen, Told, XRules, PAGES_PER_USER, RULES_AT_MOST};
-use crate::xrules::{Rule, NAME_AT_MOST};
+use crate::xrules::{Kind, Rule, NAME_AT_MOST};
 
 /// Rules made, changed and deleted by a user in a minute.
 const CHANGES_A_MINUTE: u32 = 30;
@@ -215,6 +215,23 @@ pub async fn run(State(app): State<App>, Extension(Who(who)): Extension<Who>, Ex
     note(&app, &who, "XRule action run", &rule.name, &done);
     done?;
     super::done()
+}
+
+/// `POST /api/xrules/{id}/read`: reads the "Modbus value" node as it is saved, once. No run is
+/// started; `{ok, said}` is the value, or why there is none.
+pub async fn read(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Ran>) -> R {
+    not_too_often(&me.user, "XRules Modbus readings", TRIES_A_MINUTE)?;
+    let rule = app.xrules.get(id).ok_or_else(|| not_found(WHAT))?;
+    let Some(Kind::Modbus(reading)) = rule.node(&asked.node).map(|n| &n.kind) else { return Err(not_found("This node")) };
+    // Of what a rule needs, a reading needs the host only.
+    if reading.host.is_empty() {
+        return Err(bad("This node needs a host."));
+    }
+    let (ok, said) = match app.xrules.read_now(reading).await {
+        Ok(value) => (true, value),
+        Err(said) => (false, said),
+    };
+    Ok(Json(json!({ "ok": ok, "said": said })))
 }
 
 /// `GET` and `POST /api/hook/{key}`: fires the "HTTP request arrives" node of that address and

@@ -1,6 +1,6 @@
 ---
 title: XRules
-description: Build your own rules from events, time, logic and actions on a canvas and watch them work.
+description: Build your own rules from events, Modbus, time, logic and actions on a canvas and watch them work.
 ---
 
 **XRules** is a folder under **Rules and events** in the tree. It is OpenXClient's own rule engine: rules of boxes joined by
@@ -45,6 +45,7 @@ Events:
 - **Time**: every so many minutes, or at a time of day on chosen days.
 - **HTTP request arrives**: another program or a device calls the address of the node, see
   [HTTP requests](#http-requests).
+- **Modbus value**: reads a device and starts when the value changes, or at every reading, see [Modbus](#modbus).
 
 States:
 
@@ -72,6 +73,7 @@ Actions:
 - **Data point**: counts a number up or down or sets it, switches an on/off data point on, off or over, or sets a text.
   It can set any of them from a [value picked from an HTTP request](#values-from-a-request).
 - **Send HTTP request**: a GET or POST to an address, see [HTTP requests](#http-requests).
+- **Write to Modbus**: switches a coil or writes a register of a device, see [Modbus](#modbus).
 
 The actions at Milestone are carried out with the service account.
 
@@ -143,6 +145,47 @@ again when the address is changed to another server, when the sign-in is changed
 is switched on. **Undo** never brings a typed password back. A copy of a rule has none. Headers, address and body are no place
 for secrets: every administrator can read them.
 
+## Modbus
+
+XRules reads and writes devices that speak **Modbus TCP**, such as energy meters, relay boxes and controllers.
+
+Modbus has no sign-in and no encryption: whoever reaches a device can read and switch it, and what is sent can be
+read and changed on the way. Keep such devices on a network you trust.
+
+### Read a value
+
+A "Modbus value" node names the device (**Host**, **Port**, usually 502, and **Unit**), the **Table** (coil,
+discrete input, holding register or input register) and the **Address**. The address is the one that is sent: the
+first is 0. Many manuals count from 1, or write 40001 for holding register 0, so try one less if a value looks wrong.
+
+For registers choose the **Type** (16 or 32 bits, with or without sign, or a floating-point number) and for 32 bits
+the **Word order**, which differs from maker to maker. The number read is multiplied with the **Factor**: with 0.1,
+a device that says 215 gives 21.5. A coil or input gives `on` or `off`.
+
+**Every** says how often it is read. The rule starts when the value changes, or at every reading; the first reading
+after the service starts or the rule is saved is not a change, and neither is the same value after a failure. A rule
+that starts at every reading is read every 2 seconds or more. A rule acts at most 60 times in a minute, all its nodes
+together, so two such nodes read every 2 seconds already reach that. The value is used like a
+[value from a request](#values-from-a-request), under the name in **Value name**: as `{value}` in a text, to set a
+data point, or in **Compare**.
+
+**Read now** reads the saved node once and shows what it got, without running the rule. The node shows what it reads
+and since when, or why it fails. A float register that holds no number (NaN) counts as a failed reading. When a unit of a device
+gives no answer three times in a row, it is tried only every 30 seconds, once for all its nodes, until it answers
+again. When the device answers but says no, such as for an address it does not have, only that node slows down.
+
+### Write a value
+
+"Write to Modbus" switches a coil on or off, or writes a holding register: a fixed number or a picked value. The
+number is divided by the factor, so the same factor works for reading and writing. A fixed number that does not fit
+the type cannot be saved; a picked value that does not fit is not written, and the run log says so. For the whole
+number types the run log says what was written after rounding, for a floating-point number the number asked for. A
+write is sent once; each is written to [Activity](../activity-log/).
+
+For example, an energy meter and a relay box: a "Modbus value" node reads input register 0 of the meter as
+`float32` every 10 seconds, with the value name `power`. "Compare" asks whether `{power}` is above 3000, and "Only if"
+lets "Write to Modbus" switch coil 0 of the relay box off.
+
 ## Watch a rule work
 
 The chosen rule shows its state on the nodes: which inputs have been seen, how long a node still blocks or waits,
@@ -176,6 +219,7 @@ deleting it says where it was shown.
 ## Limits
 
 - 200 rules, 40 nodes in a rule, 500 data points.
+- 200 "Modbus value" nodes in rules that are on, and 32 different Modbus devices named by rules that are on.
 - A rule that reaches its actions more than 60 times in a minute pauses for a minute.
 - What a rule remembers, such as an event that is waiting, is forgotten when the rule is saved and when the service
   restarts.
