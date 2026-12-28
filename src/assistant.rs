@@ -513,6 +513,9 @@ async fn answer(tool: &Tool, response: Response) -> Outcome {
     match value {
         Some(mut value) => {
             hide(&mut value, tool.hide);
+            if tool.name == "xrules_list" {
+                in_a_line(&mut value);
+            }
             Outcome::Answer(value)
         }
         None if body.is_empty() => Outcome::Answer(Value::Null),
@@ -527,6 +530,16 @@ fn secret(key: &str) -> bool {
     }
     let key = key.to_ascii_lowercase();
     matches!(key.as_str(), "key" | "slc") || ["password", "pwd", "passphrase", "secret", "token", "apikey", "api_key", "credential", "credentials", "licensecode", "licencecode", "privatekey"].iter().any(|end| key.ends_with(end))
+}
+
+/// The rules of XRules as a model gets them: each with the kinds of its nodes in one line, without
+/// their places, wires and settings.
+fn in_a_line(answer: &mut Value) {
+    for rule in answer.get_mut("rules").and_then(Value::as_array_mut).into_iter().flatten() {
+        let kinds: Vec<&str> = rule["nodes"].as_array().into_iter().flatten().filter_map(|node| node["kind"].as_str()).collect();
+        let short = json!({ "id": rule["id"], "name": rule["name"], "enabled": rule["enabled"], "nodes": kinds.join(", ") });
+        *rule = short;
+    }
 }
 
 /// Takes the secrets and the tool's hidden keys out, however deep. A text that is kept goes
@@ -637,6 +650,14 @@ mod tests {
         for bad in [json!({ "label": "a", "value": "26" }), json!({ "label": "", "value": 1 }), json!({ "label": "x".repeat(41), "value": 1 }), json!({ "label": "a", "value": 1, "tone": "red" }), json!({ "label": "a", "value": 1, "url": "x" }), json!(3)] {
             assert!(!ok(json!([one, bad.clone()])), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_rules_of_xrules_are_given_to_a_model_as_one_line_each() {
+        let mut value = json!({ "rules": [{ "id": "r", "name": "Gate", "enabled": true, "modified": "x",
+            "nodes": [{ "id": "a", "x": 1, "y": 2, "kind": "event" }, { "id": "p", "x": 3, "y": 4, "kind": "point" }], "wires": [{ "from": "a", "to": "p", "slot": 0 }] }] });
+        in_a_line(&mut value);
+        assert_eq!(value, json!({ "rules": [{ "id": "r", "name": "Gate", "enabled": true, "nodes": "event, point" }] }));
     }
 
     #[test]

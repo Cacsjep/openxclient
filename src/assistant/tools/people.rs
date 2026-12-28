@@ -1,4 +1,4 @@
-//! The assistant's tools for users and roles, rules and events, alarms and the XVideo-Wall. Every
+//! The assistant's tools for users and roles, rules and events, alarms and XRules. Every
 //! route of these areas is here once: a tool in `TOOLS`, or in `NOT_TOOLS` with why it is none.
 //! Who may what is decided by the route behind the tool, with the login of who asks.
 
@@ -442,16 +442,31 @@ pub static TOOLS: &[Tool] = &[
         hide: &["owner"],
         core: false,
     },
-    // XVideo-Wall
+    // XRules
     Tool {
-        name: "walls_list",
-        area: "walls",
-        about: "All XVideo-Wall entries: which event shows what to which users or user groups, with the names. Administrators only.",
-        says: "XVideo-Wall entries read",
+        name: "xrules_list",
+        area: "rules",
+        about: "All rules of XRules, the rule engine of OpenXClient (not Milestone's rules): name, whether it is on, and the kinds of its nodes. Administrators only.",
+        says: "XRules read",
         class: Read,
         method: "GET",
-        path: "/api/walls",
+        path: "/api/xrules",
         takes: &[],
+        hide: &[],
+        core: false,
+    },
+    Tool {
+        name: "xrules_log",
+        area: "rules",
+        about: "The newest rows of the run log of XRules: which rule ran or was stopped, when and with what outcome. Administrators only.",
+        says: "XRules run log read",
+        class: Read,
+        method: "GET",
+        path: "/api/xrules/log",
+        takes: &[
+            Param { name: "rule", place: Query, kind: Id, needed: false, about: "Id of one rule, from xrules_list. Without it: all rules." },
+            Param { name: "take", place: Query, kind: Whole, needed: false, about: "How many rows, at most 200; 100 without it." },
+        ],
         hide: &[],
         core: false,
     },
@@ -527,11 +542,13 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("POST", "/api/alarms/act", "an action: stage 3"),
     ("GET", "/api/alarms/stats/csv", "a file"),
     ("GET", "/api/alarms/stats/pdf", "a file"),
-    // XVideo-Wall
-    ("POST", "/api/walls", "a change: stage 3"),
-    ("PUT", "/api/walls/{id}", "a change: stage 3"),
-    ("DELETE", "/api/walls/{id}", "a change: stage 3"),
-    ("POST", "/api/walls/{id}/show", "an action: stage 3"),
+    // XRules
+    ("POST", "/api/xrules", "a rule is built on the canvas"),
+    ("PUT", "/api/xrules/{id}", "a rule is built on the canvas"),
+    ("DELETE", "/api/xrules/{id}", "a change: stage 3"),
+    ("POST", "/api/xrules/{id}/test", "a test acts at Milestone"),
+    ("POST", "/api/xrules/{id}/run", "an action at Milestone"),
+    ("GET", "/api/xrules/live", "a socket"),
     // Data points
     ("POST", "/api/points", "a change: stage 3"),
     ("PUT", "/api/points/{id}", "a change: stage 3"),

@@ -405,13 +405,16 @@ impl Store {
 
     // ---------- entries of XVideo-Wall
 
-    pub fn walls(&self) -> Vec<crate::wall::Entry> {
-        let mut all: Vec<crate::wall::Entry> = self.read("walls");
+    /// What earlier versions kept, until the start has made rules of it (`xengine.rs`).
+    pub fn walls(&self) -> Vec<crate::xengine::WallEntry> {
+        let mut all: Vec<crate::xengine::WallEntry> = self.read("walls");
         all.sort_by_key(|w| w.name.to_lowercase());
         all
     }
 
-    pub fn try_save_wall(&self, w: &mut crate::wall::Entry) -> Result<(), String> {
+    /// Only tests write entries of earlier versions.
+    #[cfg(test)]
+    pub fn try_save_wall(&self, w: &mut crate::xengine::WallEntry) -> Result<(), String> {
         w.modified = Utc::now();
         self.upsert("walls", "the XVideo-Wall entry", w.id, w)
     }

@@ -6,8 +6,7 @@
 //! XProtect, cameras (into a cell of what is shown, if it wants), nothing, or what was shown
 //! before. The service listens with its own login, one events socket for the management server,
 //! and only while a rule that is on waits for an event or a page wants every event. What a page
-//! then shows it reads with the user's own login, as always: the wall adds no right. `Entry` is
-//! what earlier versions kept; it is carried over into rules at the start.
+//! then shows it reads with the user's own login, as always: the wall adds no right.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -18,7 +17,6 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -31,8 +29,7 @@ use crate::store::Store;
 use crate::sync::Conn;
 use crate::xengine::{Wanted, XRules};
 
-/// At most this many entries, links of sources, targets and cameras of one entry.
-pub const ENTRIES_AT_MOST: usize = 200;
+/// At most this many links of sources, targets and cameras of one action.
 pub const SOURCES_AT_MOST: usize = 64;
 pub const TARGETS_AT_MOST: usize = 500;
 pub const CAMERAS_AT_MOST: usize = 16;
@@ -90,34 +87,13 @@ pub struct Who {
 #[serde(rename_all = "camelCase", default)]
 pub struct Show {
     /// "xview" (a view of XProtect), "cameras", "blank" or "back". An entry of an earlier version
-    /// may hold "view", an own view: they are gone, so it shows that, and it is not saved again so.
+    /// may hold "view", an own view: they are gone, and no rule is saved with it.
     pub kind: String,
     /// The id of the view.
     pub id: String,
     pub cameras: Vec<String>,
     /// Cameras into this cell (from 1) of what is shown, else a grid of their own.
     pub cell: Option<u32>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Entry {
-    pub id: Uuid,
-    pub name: String,
-    pub enabled: bool,
-    pub when: When,
-    pub who: Who,
-    pub show: Show,
-    /// Seconds the wall shows it, then what was shown before is back; none: until something else.
-    #[serde(rename = "for")]
-    pub for_s: Option<u32>,
-    pub modified: DateTime<Utc>,
-}
-
-impl Default for Entry {
-    fn default() -> Self {
-        Entry { id: Uuid::new_v4(), name: String::new(), enabled: true, when: When::default(), who: Who::default(), show: Show::default(), for_s: None, modified: Utc::now() }
-    }
 }
 
 /// The kinds a source may be of: what Milestone offers as sources of a rule's event.
@@ -136,7 +112,7 @@ pub(crate) fn sid_like(text: &str) -> bool {
     !text.is_empty() && text.len() <= 200 && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-// The checks of an entry's parts, which a rule of XRules (xrules.rs) holds too; `what` is the word
+// The checks of the parts a rule of XRules (xrules.rs) takes over; `what` is the word
 // for who holds the part, one that takes "an". `may_be_unchosen`: a draft may still lack what is
 // chosen from a list, what is there is checked all the same.
 
@@ -266,23 +242,6 @@ pub(crate) fn tidy_for(show: &Show, for_s: &mut Option<u32>) -> Result<(), Strin
     Ok(())
 }
 
-impl Entry {
-    /// What is wrong with an entry as the page sent it, as a sentence; ids are made small.
-    pub fn tidy_and_check(&mut self) -> Result<(), String> {
-        self.name = self.name.trim().to_string();
-        if self.name.is_empty() {
-            return Err("A name is needed.".into());
-        }
-        if self.name.chars().count() > 200 || self.name.chars().any(char::is_control) {
-            return Err("The name is at most 200 characters, on one line.".into());
-        }
-        self.when.tidy_and_check("entry", false)?;
-        self.who.tidy_and_check("entry", false)?;
-        self.show.tidy_and_check("entry", false)?;
-        tidy_for(&self.show, &mut self.for_s)
-    }
-}
-
 /// The built-in groups "All cameras" and the like, with the kind of their devices (the same ids in
 /// every system, measured on 2026 R2: see `ALL_GROUPS` in fields.js).
 const ALL_GROUPS: &[(&str, &str)] = &[
@@ -317,17 +276,11 @@ pub struct Shown {
     pub for_s: Option<u32>,
 }
 
-impl From<&Entry> for Shown {
-    fn from(e: &Entry) -> Shown {
-        Shown { id: e.id, node: String::new(), name: e.name.clone(), who: e.who.clone(), show: e.show.clone(), for_s: e.for_s }
-    }
-}
-
-/// What a page is told when something is shown (or is shown now): what and why.
+/// What a page is told when something is shown: what and why.
 #[derive(Clone, Debug)]
 pub struct Fired {
     pub shown: Shown,
-    /// "event" or "now" (an administrator pressed "Show now").
+    /// "event" or "now" (an administrator tried the rule by hand).
     pub why: &'static str,
 }
 
@@ -413,11 +366,6 @@ impl Wall {
         let pages = self.pages.lock().unwrap();
         let l = self.listening.lock().unwrap();
         json!({ "pages": pages.len(), "viewing": pages.values().filter(|p| p.viewing.load(Ordering::Relaxed)).count(), "listening": l.open, "events": l.events, "matched": l.matched, "openS": l.since.map(|s| s.elapsed().as_secs()) })
-    }
-
-    /// "Show now" of an entry: how many pages were told.
-    pub fn fire(&self, entry: &Entry, now: bool) -> usize {
-        self.tell(&Shown::from(entry), now).unwrap_or(0)
     }
 
     /// Tells every page of the users it is for; what is shown by hand (`now`) is not held back by
@@ -670,7 +618,7 @@ fn devices_below(tree: &[crate::milestone::GroupNode], top: &str) -> (HashSet<St
     (inside, all)
 }
 
-/// `GET /api/wall`: the socket a page holds while its user is signed in, to be told what an entry
+/// `GET /api/wall`: the socket a page holds while its user is signed in, to be told what a rule
 /// shows. It only receives, but for the word of the page about its mode
 /// (`{"type":"mode","viewing":true}`); no route lets anyone push to somebody else.
 #[allow(clippy::too_many_arguments)] // what the route knows and the socket needs
@@ -699,7 +647,7 @@ impl Drop for Leaving {
 }
 
 /// The close code that tells a page its session is over: it does not connect again.
-const SIGNED_OUT: (u16, &str) = (4401, "signed out");
+pub(crate) const SIGNED_OUT: (u16, &str) = (4401, "signed out");
 
 #[allow(clippy::too_many_arguments)] // what the route knows and the socket needs
 async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<AtomicBool>, mut from: tokio::sync::mpsc::Receiver<Fired>, allowed: Allowed, shape: Shape, _left: Leaving) {
@@ -765,6 +713,7 @@ async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<At
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use chrono::Utc;
     use futures::SinkExt;
 
     fn ev(kind: &str, source: &str) -> Event {
@@ -774,8 +723,16 @@ pub(crate) mod tests {
     const MOTION: &str = "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77";
     const CAM: &str = "11111111-2222-3333-4444-555555555555";
 
-    fn entry(sources: Vec<Link>) -> Entry {
-        Entry { name: "Door".into(), when: When { group: "DevicePredefined".into(), event: MOTION.into(), sources }, who: Who { users: vec!["S-1-2".into()], groups: vec![] }, show: Show { kind: "blank".into(), ..Default::default() }, ..Default::default() }
+    fn when(sources: Vec<Link>) -> When {
+        When { group: "DevicePredefined".into(), event: MOTION.into(), sources }
+    }
+
+    fn who() -> Who {
+        Who { users: vec!["S-1-2".into()], groups: vec![] }
+    }
+
+    fn blank() -> Show {
+        Show { kind: "blank".into(), ..Default::default() }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -785,8 +742,7 @@ pub(crate) mod tests {
         let wall = Wall::new(store.clone(), Arc::new(Conn::new(store.clone())));
         // A ping every 100 ms: a page may be silent for 300 ms.
         *wall.every.lock().unwrap() = Duration::from_millis(100);
-        let mut e = entry(vec![]);
-        store.try_save_wall(&mut e).unwrap();
+        let shown = Shown { id: Uuid::new_v4(), node: "w".into(), name: "Door".into(), who: who(), show: blank(), for_s: None };
         // What the question whether the user still may is answered with: never (0), no (1).
         let says = Arc::new(AtomicU64::new(0));
         let (hub, says_of) = (wall.clone(), says.clone());
@@ -812,7 +768,7 @@ pub(crate) mod tests {
                 Ok(Some(Ok(Sent::Ping(_)))) => {
                     pings += 1;
                     if pings == 4 {
-                        assert_eq!(wall.fire(&e, true), 1);
+                        assert_eq!(wall.tell(&shown, true), Some(1));
                     }
                 }
                 Ok(Some(Ok(Sent::Text(text)))) => {
@@ -878,62 +834,56 @@ pub(crate) mod tests {
         let link = |kind: &str, id: Option<&str>| Link { kind: kind.into(), id: id.map(String::from) };
         let none = HashMap::new();
         // Any source.
-        assert!(entry(vec![]).when.matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
+        assert!(when(vec![]).matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
         // Another event type: never.
-        assert!(!entry(vec![]).when.matches(&ev("other", &format!("cameras/{CAM}")), &none));
+        assert!(!when(vec![]).matches(&ev("other", &format!("cameras/{CAM}")), &none));
         // One camera, all cameras, another camera.
-        assert!(entry(vec![link("cameras", Some(CAM))]).when.matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
-        assert!(entry(vec![link("cameras", None)]).when.matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
-        assert!(!entry(vec![link("cameras", Some(CAM))]).when.matches(&ev(MOTION, "cameras/99999999-2222-3333-4444-555555555555"), &none));
-        assert!(!entry(vec![link("microphones", None)]).when.matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
+        assert!(when(vec![link("cameras", Some(CAM))]).matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
+        assert!(when(vec![link("cameras", None)]).matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
+        assert!(!when(vec![link("cameras", Some(CAM))]).matches(&ev(MOTION, "cameras/99999999-2222-3333-4444-555555555555"), &none));
+        assert!(!when(vec![link("microphones", None)]).matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
         // The built-in group "All cameras", and a device group with its members.
-        assert!(entry(vec![link("cameraGroups", Some("0e1b0ad3-f67c-4d5f-b792-4bd6c3cf52f8"))]).when.matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
+        assert!(when(vec![link("cameraGroups", Some("0e1b0ad3-f67c-4d5f-b792-4bd6c3cf52f8"))]).matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
         let g = "aaaaaaaa-0000-0000-0000-000000000001";
         let members = HashMap::from([(g.to_string(), HashSet::from([CAM.to_string()]))]);
-        assert!(entry(vec![link("cameraGroups", Some(g))]).when.matches(&ev(MOTION, &format!("cameras/{CAM}")), &members));
-        assert!(!entry(vec![link("cameraGroups", Some(g))]).when.matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
+        assert!(when(vec![link("cameraGroups", Some(g))]).matches(&ev(MOTION, &format!("cameras/{CAM}")), &members));
+        assert!(!when(vec![link("cameraGroups", Some(g))]).matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
         // "external" is the source a rule names for a user-defined event: any.
-        assert!(entry(vec![link("externals", Some("e8bd6cee-1119-4296-ba91-e3803e2c591e"))]).when.matches(&ev(MOTION, "userDefinedEvents/x"), &none));
+        assert!(when(vec![link("externals", Some("e8bd6cee-1119-4296-ba91-e3803e2c591e"))]).matches(&ev(MOTION, "userDefinedEvents/x"), &none));
     }
 
     #[test]
-    fn an_entry_is_checked_before_it_is_kept() {
-        let mut e = entry(vec![]);
-        e.when.event = MOTION.to_uppercase();
-        e.who.users = vec!["s-1-2".into(), "S-1-2".into()];
-        assert_eq!(e.tidy_and_check(), Ok(()));
-        assert_eq!((e.when.event.as_str(), e.who.users.clone()), (MOTION, vec!["S-1-2".to_string()]));
-        let wrong = |change: &dyn Fn(&mut Entry), said: &str| {
-            let mut e = entry(vec![]);
-            change(&mut e);
-            assert_eq!(e.tidy_and_check(), Err(said.to_string()));
-        };
-        wrong(&|e| e.name = "  ".into(), "A name is needed.");
-        wrong(&|e| e.when.event = "motion".into(), "Choose the event.");
-        wrong(&|e| e.who = Who::default(), "Choose who sees it: users or user groups.");
-        wrong(&|e| e.who.users = vec!["S-1; DROP".into()], "A user of this entry is not valid.");
-        wrong(&|e| e.show.kind = "everything".into(), "Choose what it shows.");
-        wrong(&|e| e.show = Show { kind: "xview".into(), id: "x".into(), ..Default::default() }, "Choose the view.");
-        wrong(&|e| e.show = Show { kind: "view".into(), id: CAM.into(), ..Default::default() }, "The own view this entry showed is gone. Choose what it shows.");
-        wrong(&|e| e.show = Show { kind: "cameras".into(), ..Default::default() }, "Choose at least one camera.");
-        wrong(&|e| e.show = Show { kind: "cameras".into(), cameras: vec![CAM.into(); 17], ..Default::default() }, "An entry shows at most 16 cameras.");
-        wrong(&|e| e.show = Show { kind: "cameras".into(), cameras: vec![CAM.into()], cell: Some(65), ..Default::default() }, "The cell is a number from 1 to 64.");
-        wrong(&|e| e.for_s = Some(2), "“For” is from 5 seconds to a day.");
-        wrong(&|e| e.when.sources = vec![Link { kind: "alarms".into(), id: None }], "alarms cannot be a source here.");
-        // "Back" has no time of its own; a view drops cameras it was sent with.
-        let mut back = entry(vec![]);
-        back.show.kind = "back".into();
-        back.for_s = Some(10);
-        assert_eq!(back.tidy_and_check(), Ok(()));
-        assert_eq!(back.for_s, None);
+    fn the_parts_of_an_action_are_checked_before_they_are_kept() {
+        let mut event = when(vec![]);
+        event.event = MOTION.to_uppercase();
+        assert_eq!((event.tidy_and_check("action", false), event.event.as_str()), (Ok(()), MOTION));
+        let mut users = Who { users: vec!["s-1-2".into(), "S-1-2".into()], groups: vec![] };
+        assert_eq!((users.tidy_and_check("action", false), users.users), (Ok(()), vec!["S-1-2".to_string()]));
+        let said = |s: &str| Err(s.to_string());
+        event.event = "motion".into();
+        assert_eq!(event.tidy_and_check("action", false), said("Choose the event."));
+        assert_eq!(when(vec![Link { kind: "alarms".into(), id: None }]).tidy_and_check("action", false), said("alarms cannot be a source here."));
+        assert_eq!(Who::default().tidy_and_check("action", false), said("Choose who sees it: users or user groups."));
+        assert_eq!(Who { users: vec!["S-1; DROP".into()], groups: vec![] }.tidy_and_check("action", false), said("A user of this action is not valid."));
+        let wrong = |mut show: Show, sentence: &str| assert_eq!(show.tidy_and_check("action", false), said(sentence));
+        wrong(Show { kind: "everything".into(), ..Default::default() }, "Choose what it shows.");
+        wrong(Show { kind: "xview".into(), id: "x".into(), ..Default::default() }, "Choose the view.");
+        wrong(Show { kind: "view".into(), id: CAM.into(), ..Default::default() }, "The own view this action showed is gone. Choose what it shows.");
+        wrong(Show { kind: "cameras".into(), ..Default::default() }, "Choose at least one camera.");
+        wrong(Show { kind: "cameras".into(), cameras: vec![CAM.into(); 17], ..Default::default() }, "An action shows at most 16 cameras.");
+        wrong(Show { kind: "cameras".into(), cameras: vec![CAM.into()], cell: Some(65), ..Default::default() }, "The cell is a number from 1 to 64.");
+        assert_eq!(tidy_for(&blank(), &mut Some(2)), said("“For” is from 5 seconds to a day."));
+        // "Back" has no time of its own.
+        let mut for_s = Some(10);
+        assert_eq!((tidy_for(&Show { kind: "back".into(), ..Default::default() }, &mut for_s), for_s), (Ok(()), None));
     }
 
     #[test]
     fn the_targets_are_the_users_and_the_members_of_the_user_groups() {
         let g = crate::models::UserGroup { name: "Night".into(), members: vec![crate::models::UserRef { sid: "s-1-9".into(), ..Default::default() }], ..Default::default() };
-        let mut e = entry(vec![]);
-        e.who.groups = vec![g.id];
-        assert_eq!(e.who.targets(&[g]), HashSet::from(["S-1-2".to_string(), "S-1-9".to_string()]));
+        let mut seen_by = who();
+        seen_by.groups = vec![g.id];
+        assert_eq!(seen_by.targets(&[g]), HashSet::from(["S-1-2".to_string(), "S-1-9".to_string()]));
     }
 
     /// A stand-in of Milestone's events socket: answers the commands as 2026 R2 does and sends

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, Notify, Semaphore};
 use uuid::Uuid;
@@ -23,7 +23,7 @@ use crate::points::Points;
 use crate::recorders::Recorders;
 use crate::store::Store;
 use crate::sync::Conn;
-use crate::wall::{Link, Show, Shown, Wall};
+use crate::wall::{Link, Show, Shown, Wall, When, Who};
 use crate::xrules::{applied, is_action, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
 
 pub const RULES_AT_MOST: usize = 200;
@@ -40,6 +40,8 @@ const QUEUE_AT_MOST: usize = 500;
 /// Events passed on to the feed in a second, and pages that may want it at once.
 const FEED_A_SECOND: u32 = 50;
 const FEEDS_AT_MOST: usize = 32;
+/// Live sockets of the page of the rules one user may hold.
+pub const PAGES_PER_USER: usize = 4;
 
 const NOTHING_CHOSEN: &str = "Nothing is chosen for this action";
 const NOT_CONNECTED: &str = "Not connected to Milestone";
@@ -101,6 +103,8 @@ pub enum Told {
     Row(Arc<LogRow>),
     /// The live status of this rule changed.
     Status(Uuid),
+    /// A rule was saved or removed: who shows the list reads it again.
+    Rules,
 }
 
 /// One incoming event as the feed passes it on.
@@ -126,6 +130,24 @@ impl Drop for Feed {
     fn drop(&mut self) {
         self.hub.feeds.fetch_sub(1, Ordering::SeqCst);
         self.hub.wall.listen_anew();
+    }
+}
+
+/// A page's place among its user's live sockets, held as long as the socket.
+pub struct Seat {
+    hub: Arc<XRules>,
+    sid: String,
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        let mut pages = self.hub.pages.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(open) = pages.get_mut(&self.sid) {
+            *open = open.saturating_sub(1);
+            if *open == 0 {
+                pages.remove(&self.sid);
+            }
+        }
     }
 }
 
@@ -222,6 +244,28 @@ fn chosen(id: &str) -> Result<(), String> {
     Uuid::parse_str(id).map(|_| ()).map_err(|_| NOTHING_CHOSEN.to_string())
 }
 
+/// What earlier versions kept of XVideo-Wall: read once, to become a rule.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WallEntry {
+    pub id: Uuid,
+    pub name: String,
+    pub enabled: bool,
+    pub when: When,
+    pub who: Who,
+    pub show: Show,
+    /// Seconds the wall shows it, then what was shown before is back; none: until something else.
+    #[serde(rename = "for")]
+    pub for_s: Option<u32>,
+    pub modified: DateTime<Utc>,
+}
+
+impl Default for WallEntry {
+    fn default() -> Self {
+        WallEntry { id: Uuid::new_v4(), name: String::new(), enabled: true, when: When::default(), who: Who::default(), show: Show::default(), for_s: None, modified: Utc::now() }
+    }
+}
+
 /// Once, at the start: every XVideo-Wall entry of earlier versions becomes a rule with its id, one
 /// "Event" node wired to one "XVideo-Wall" action, and the entry is removed. A rule the core's
 /// check does not take as complete is kept switched off.
@@ -290,6 +334,9 @@ pub struct XRules {
     /// The second the feed is in, what it passed on in it, and what it left out since.
     passed: Mutex<(Instant, u32, u64)>,
     running: Arc<Semaphore>,
+    /// Open live sockets of the pages of the rules, by the SID of their user.
+    pages: Mutex<HashMap<String, usize>>,
+    sockets: crate::live::Sockets,
 }
 
 impl XRules {
@@ -306,11 +353,14 @@ impl XRules {
             queue: Mutex::new(VecDeque::new()),
             queued: Notify::new(),
             clock: Notify::new(),
-            told: broadcast::Sender::new(256),
+            // Room for a burst: an event that every rule waits for says some hundred things at once.
+            told: broadcast::Sender::new(1024),
             feed: broadcast::Sender::new(256),
             feeds: AtomicUsize::new(0),
             passed: Mutex::new((Instant::now(), 0, 0)),
             running: Arc::new(Semaphore::new(RUNS_AT_ONCE)),
+            pages: Mutex::new(HashMap::new()),
+            sockets: crate::live::Sockets::default(),
         })
     }
 
@@ -360,6 +410,7 @@ impl XRules {
         self.store.try_save_xrule(&rule).map_err(Refused::Store)?;
         self.held().insert(rule.id, Live::new(rule.clone()));
         self.changed(rule.id);
+        self.tell(Told::Rules);
         Ok(rule)
     }
 
@@ -367,6 +418,7 @@ impl XRules {
         self.store.try_delete_xrule(id)?;
         self.held().remove(&id);
         self.changed(id);
+        self.tell(Told::Rules);
         Ok(())
     }
 
@@ -402,6 +454,9 @@ impl XRules {
                 }
             }
         }
+        if !followed.is_empty() {
+            self.tell(Told::Rules);
+        }
         followed
     }
 
@@ -417,11 +472,34 @@ impl XRules {
         self.told.subscribe()
     }
 
+    // ---------- the live sockets of the pages (`api/xrules.rs`)
+
+    /// A place for one more socket of the user. None: they have `PAGES_PER_USER` open.
+    pub fn seat(self: &Arc<Self>, sid: &str) -> Option<Seat> {
+        let mut pages = self.pages.lock().unwrap_or_else(|e| e.into_inner());
+        let open = pages.entry(sid.to_string()).or_default();
+        if *open >= PAGES_PER_USER {
+            return None;
+        }
+        *open += 1;
+        Some(Seat { hub: self.clone(), sid: sid.to_string() })
+    }
+
+    /// An open socket, which hears of the stop of the service.
+    pub(crate) fn enter(&self) -> crate::live::Door {
+        self.sockets.enter()
+    }
+
+    /// For the stop of the service: every socket of the rules' page ends. Answers how many are left.
+    pub async fn close_all(&self, limit: Duration) -> usize {
+        self.sockets.close_all("xrules", limit, None).await
+    }
+
     // ---------- events
 
     /// A page wants every event. None: too many do already.
     pub fn feed(self: &Arc<Self>) -> Option<Feed> {
-        self.feeds.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < FEEDS_AT_MOST).then_some(n + 1)).ok()?;
+        self.feeds.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < FEEDS_AT_MOST).then_some(n + 1)).ok()?;
         self.wall.listen_anew();
         Some(Feed { events: self.feed.subscribe(), hub: self.clone() })
     }
@@ -780,7 +858,6 @@ mod tests {
     use super::*;
     use crate::recorders::tests::{stand_in, temp_store};
     use crate::wall::tests::{events_stand_in, next_command};
-    use crate::wall::{Entry, When, Who};
 
     const MOTION: &str = "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77";
     const CAM: &str = "11111111-2222-3333-4444-555555555555";
@@ -841,8 +918,8 @@ mod tests {
         let store = temp_store("xrules-carry");
         let who = Who { users: vec!["S-1-2".into()], groups: vec![] };
         let when = When { group: "DevicePredefined".into(), event: MOTION.into(), sources: vec![] };
-        let mut good = Entry { name: "Door".into(), when: when.clone(), who: who.clone(), show: Show { kind: "blank".into(), ..Default::default() }, for_s: Some(30), ..Default::default() };
-        let mut old = Entry { name: "Old".into(), when, who, show: Show { kind: "view".into(), id: CAM.into(), ..Default::default() }, ..Default::default() };
+        let mut good = WallEntry { name: "Door".into(), when: when.clone(), who: who.clone(), show: Show { kind: "blank".into(), ..Default::default() }, for_s: Some(30), ..Default::default() };
+        let mut old = WallEntry { name: "Old".into(), when, who, show: Show { kind: "view".into(), id: CAM.into(), ..Default::default() }, ..Default::default() };
         store.try_save_wall(&mut good).unwrap();
         store.try_save_wall(&mut old).unwrap();
         let (_, _, _, hub) = hub_on(store.clone());

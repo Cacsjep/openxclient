@@ -109,7 +109,11 @@ pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     not_too_often(&me.user, "data point changes", CHANGES_A_MINUTE)?;
     let _editing = app.store.editing();
     let p = app.points.get(id).ok_or_else(|| not_found(WHAT))?;
-    // A point that a rule uses will be refused here.
+    if let Some(rule) = app.xrules.uses_point(id) {
+        let refused = conflict(format!("This data point is used by the rule “{rule}”. Take it out of the rule first."));
+        note_refused(&app, &who, "Data point deleted", &p.name, &refused);
+        return Err(refused);
+    }
     let written = kept(app.points.remove(id));
     note(&app, &who, "Data point deleted", &p.name, &written);
     written?;
