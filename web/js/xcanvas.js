@@ -1,7 +1,8 @@
-// XRules: the canvas of one rule, nodes joined by wires: events and actions are pills, the logic with one input is a
-// chip on the wire, a join is a small box with its inputs, and a state that only one "Only if" takes is said inside
-// that chip and drawn under it only while it is chosen. What stands in a node is chosen beside the canvas by the page, which hands in the words (`describe`) and hears of every change and selection. The
-// shape of a rule is the service's (xrules.rs): kinds, inputs and limits here say the same.
+// XRules: the canvas of one rule, nodes joined by wires that run from top to bottom: events and actions are pills, the
+// logic with one input is a chip on the wire, a join is a small box with its inputs, and a state that only one "Only if"
+// takes is said inside that chip and drawn beside it only while it is chosen. What stands in a node is chosen beside the
+// canvas by the page, which hands in the words (`describe`) and hears of every change and selection. The shape of a rule
+// is the service's (xrules.rs): kinds, inputs and limits here say the same.
 import { h, icon, toast } from './util.js';
 import { menuAt, closeDialogs } from './ui.js';
 import { copyOf, daysList, RELATIONS } from './xwords.js';
@@ -12,19 +13,18 @@ const JOINED_AT_MOST = 8; // inputs of "All within", "Any of" and "In order"
 const CONDITIONS_AT_MOST = 4; // slots 1 to 4 of "Only if"
 const STEPS_AT_MOST = 100;
 
-// Places on the canvas, in its own pixels. A node's wires run `LINE` below its `y` whatever its shape, so nodes with the
-// same `y` lie on one straight line; its box is centred on that line.
+// Places on the canvas, in its own pixels. A node is centred on the point `AXIS` right of its `x` and `LINE` below its
+// `y` whatever its shape, so nodes with the same `x` stand on one vertical wire.
+const AXIS = 130;
 const LINE = 22;
 const PILL_H = 44;
 const CHIP_H = 28;
-const PORT_PITCH = 20; // between the inputs of a join
 const GRID = 10;
-const GAP = 50; // between a node and one that is added after it: room for the "+" on the wire
-const TIDY_GAPS = [60, 24]; // between columns: as a rule, and where the canvas is narrow
-const ONLY_ROOM = 220; // an "Only if" grows with its conditions, so what follows it is placed this far at least
+const GAP = 36; // between a node and the one below it: room for the "+" on the wire
+const BESIDE = 20; // between nodes side by side
+const APART = 40; // between chains that are not joined
 
 const snap = (v) => Math.round(v / GRID) * GRID;
-const snapUp = (v) => Math.ceil(v / GRID) * GRID;
 const lower = (text) => text.charAt(0).toLowerCase() + text.slice(1);
 
 // ---------- the kinds
@@ -50,7 +50,8 @@ const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
-const widthGuess = (kind) => (kind === 'only' ? ONLY_ROOM : shapeOf(kind) === 'pill' ? 210 : 140);
+const widthGuess = (kind) => (shapeOf(kind) === 'pill' ? 210 : 140);
+const heightFor = (kind) => (shapeOf(kind) === 'chip' ? CHIP_H : PILL_H);
 const FAMILIES = { event: 'Event', state: 'State', logic: 'Logic', action: 'Action' };
 /** What a kind of node is called in menus and panels, what it does in a line, and its family. */
 export const kindName = (kind) => KINDS[kind]?.name || kind;
@@ -178,12 +179,36 @@ function foldsOf(rule) {
 }
 
 /**
- * Where "Tidy up" puts the nodes that are drawn: Map id → { x, y }. Each connected part is a row of its own, in columns
- * from left to right; a node keeps the line of what leads into it, so a chain is straight, what else follows the same
- * output or leads into the same join is stacked. A part wider than `room` goes on in a further line.
+ * Nodes of one row, in their order, each as near to where it wants to be as the others let it: those that would cover
+ * each other are moved together, around the middle of what they want. `items` are { want, width, gap } by their centre;
+ * the answer is the centres.
  */
-function layout(rule, { folded, widthOf, heightOf, room }) {
-  const nodes = rule.nodes.filter((n) => !folded.has(n.id)).sort((a, b) => a.y - b.y || a.x - b.x);
+function spread(items) {
+  const blocks = [];
+  for (const item of items) {
+    let block = { at: [0], items: [item], mid: item.want };
+    for (let before = blocks.at(-1); before; before = blocks.at(-1)) {
+      const last = before.items.at(-1);
+      const step = before.at.at(-1) + (last.width + block.items[0].width) / 2 + last.gap;
+      if (before.mid + step <= block.mid) break;
+      const at = [...before.at, ...block.at.map((a) => a + step)];
+      const all = [...before.items, ...block.items];
+      block = { at, items: all, mid: all.reduce((sum, x, i) => sum + x.want - at[i], 0) / all.length };
+      blocks.pop();
+    }
+    blocks.push(block);
+  }
+  return blocks.flatMap((b) => b.at.map((a) => b.mid + a));
+}
+
+/**
+ * Where "Tidy up" puts the nodes that are drawn: Map id → { x, y }. Each connected part is a column of its own, in rows
+ * from top to bottom: a chain stands straight, what follows the same output side by side below it, what leads into the
+ * same join side by side above it, and a state that is drawn to the right of what takes it. Actions that do not fit
+ * side by side into `room` take a further row.
+ */
+function layout(rule, { folded, widthOf, room }) {
+  const nodes = rule.nodes.filter((n) => !folded.has(n.id)).sort((a, b) => a.x - b.x || a.y - b.y);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const into = new Map(nodes.map((n) => [n.id, []]));
   const outOf = new Map(nodes.map((n) => [n.id, []]));
@@ -193,24 +218,27 @@ function layout(rule, { folded, widthOf, heightOf, room }) {
     outOf.get(w.from).push(w.to);
   }
   const isState = (id) => KINDS[byId.get(id).kind].out === 'state';
+  const tallOf = (id) => heightFor(byId.get(id).kind);
+  const before = (id) => into.get(id).filter((f) => !isState(f));
   const depth = new Map();
   const deep = (id, on) => {
     if (depth.has(id)) return depth.get(id);
     if (on.has(id)) return 0; // a circle cannot be made here; a stored one must not hang the page
     on.add(id);
-    const d = Math.max(0, ...into.get(id).map((from) => deep(from, on) + 1));
+    const d = Math.max(0, ...before(id).map((from) => deep(from, on) + 1));
     depth.set(id, d);
     return d;
   };
   for (const n of nodes) deep(n.id, new Set());
-  // What starts something stands right before what it starts.
+  // What starts something stands right above what it starts.
   for (const n of nodes) {
     if (!into.get(n.id).length && outOf.get(n.id).length) depth.set(n.id, Math.max(0, Math.min(...outOf.get(n.id).map((to) => depth.get(to))) - 1));
   }
 
   const seen = new Set();
   const places = new Map();
-  let top = 20;
+  let left = 0;
+  const parts = [];
   for (const first of nodes) {
     if (seen.has(first.id)) continue;
     const part = [first.id];
@@ -218,7 +246,10 @@ function layout(rule, { folded, widthOf, heightOf, room }) {
     for (const id of part) {
       for (const next of [...into.get(id), ...outOf.get(id)]) if (!seen.has(next)) { seen.add(next); part.push(next); }
     }
-    // The order from top to bottom: that of the inputs, followed back from the ends.
+    parts.push(part);
+  }
+  for (const part of parts) {
+    // The order from left to right: that of the inputs, followed back from the ends.
     const order = new Map();
     const visit = (id) => {
       if (order.has(id)) return;
@@ -226,63 +257,94 @@ function layout(rule, { folded, widthOf, heightOf, room }) {
       for (const from of into.get(id)) visit(from);
       order.set(id, order.size);
     };
-    part.filter((id) => !outOf.get(id).length).sort((a, b) => byId.get(a).y - byId.get(b).y).forEach(visit);
+    part.filter((id) => !outOf.get(id).length).sort((a, b) => byId.get(a).x - byId.get(b).x).forEach(visit);
     part.forEach(visit);
 
-    const columns = [];
-    for (const id of part) (columns[depth.get(id)] ||= []).push(id);
-    const list = columns.filter(Boolean);
-    const y = new Map();
-    const boxTop = (id) => y.get(id) + LINE - heightOf(id) / 2;
-    /** `id` at `want` or below what is in `above`. */
-    const settle = (id, want, above) => {
-      const least = above.length ? snapUp(Math.max(...above.map((o) => boxTop(o) + heightOf(o))) + 12 + heightOf(id) / 2 - LINE) : -Infinity;
-      y.set(id, Math.max(snap(want ?? (above.length ? least : 0)), least));
-    };
-    for (const col of list) {
-      const done = [];
-      for (const id of col.filter((id) => !isState(id)).sort((a, b) => order.get(a) - order.get(b))) {
-        const from = into.get(id).filter((f) => !isState(f) && y.has(f));
-        settle(id, from.length ? from.reduce((sum, f) => sum + y.get(f), 0) / from.length : null, done);
-        done.push(id);
+    const flow = part.filter((id) => !isState(id)).sort((a, b) => order.get(a) - order.get(b));
+    const byDepth = [];
+    for (const id of flow) (byDepth[depth.get(id)] ||= []).push(id);
+    const rows = []; // { ids, split }
+    for (const ids of byDepth.filter(Boolean)) {
+      const wide = ids.reduce((sum, id) => sum + widthOf(id) + BESIDE, -BESIDE);
+      if (wide <= room || ids.some((id) => outOf.get(id).length)) { rows.push({ ids }); continue; }
+      let row = [];
+      let used = 0;
+      for (const id of ids) {
+        if (row.length && used + 12 + widthOf(id) > room) { rows.push({ ids: row, split: true }); row = []; used = 0; }
+        used += (row.length ? 12 : 0) + widthOf(id);
+        row.push(id);
       }
-    }
-    // A state that is drawn comes below the line of what takes it.
-    for (const col of list) {
-      for (const id of col.filter(isState)) {
-        const under = outOf.get(id).map((to) => y.get(to) ?? 0);
-        settle(id, under.length ? Math.min(...under) + 60 : 0, col.filter((o) => o !== id && y.has(o)));
-      }
+      rows.push({ ids: row, split: true });
     }
 
-    // An "Only if" of two conditions has a truth to show behind each.
-    const spare = (id) => (byId.get(id).kind === 'only' && rule.wires.filter((w) => w.to === id && w.slot > 0).length === 2 ? 40 : 0);
-    const wide = list.map((col) => Math.max(...col.map((id) => widthOf(id) + spare(id))));
-    const end = (gap) => 20 + wide.slice(0, -1).reduce((sum, w) => sum + snapUp(w + gap), 0) + wide.at(-1);
-    const gap = TIDY_GAPS.find((g) => end(g) <= room) ?? TIDY_GAPS[0]; // one that goes on in a further line has the room again
-    const lines = [[]];
-    const at = [];
-    let x = 20;
-    list.forEach((col, i) => {
-      if (lines.at(-1).length && x + wide[i] > room) { lines.push([]); x = 40; }
-      at[i] = x;
-      lines.at(-1).push(i);
-      x += snapUp(wide[i] + gap);
-    });
-    for (const line of lines) {
-      const ids = line.flatMap((i) => list[i]);
-      const shift = snapUp(top - Math.min(...ids.map(boxTop)));
-      for (const i of line) {
-        for (const id of list[i]) {
-          // What starts something ends where its column ends, so its wire is as short as the others.
-          const right = !into.get(id).length && outOf.get(id).length;
-          places.set(id, { x: right ? snap(at[i] + wide[i] - widthOf(id)) : at[i], y: y.get(id) + shift });
-        }
-      }
-      top = Math.max(...ids.map((id) => places.get(id).y + LINE + heightOf(id) / 2)) + 30;
+    const at = new Map(); // id → centre
+    const gapOf = (row) => (row.split ? 12 : BESIDE);
+    const settle = (row, want) => {
+      const items = row.ids.map((id) => ({ want: want(id), width: widthOf(id), gap: gapOf(row) }));
+      spread(items).forEach((x, i) => at.set(row.ids[i], x));
+    };
+    const mean = (ids, or) => (ids.length ? ids.reduce((sum, id) => sum + at.get(id), 0) / ids.length : or);
+    for (const row of rows) {
+      let x = 0;
+      for (const id of row.ids) { at.set(id, x + widthOf(id) / 2); x += widthOf(id) + gapOf(row); }
     }
+    const down = () => { for (const row of rows) settle(row, (id) => mean(before(id), at.get(id))); };
+    for (let pass = 0; pass < 4; pass += 1) {
+      down();
+      for (const row of [...rows].reverse()) settle(row, (id) => mean(outOf.get(id), at.get(id)));
+    }
+    down();
+    // The wire to a further row of actions runs down between two of the row above it.
+    for (const row of rows) {
+      if (!row.split || row.ids.length !== 2) continue;
+      const axis = mean(before(row.ids[0]), null);
+      if (axis === null) continue;
+      at.set(row.ids[0], axis - 6 - widthOf(row.ids[0]) / 2);
+      at.set(row.ids[1], axis + 6 + widthOf(row.ids[1]) / 2);
+    }
+
+    const mid = new Map(); // id → height of its centre
+    let bottom = 20;
+    rows.forEach((row, i) => {
+      const tall = Math.max(...row.ids.map(tallOf));
+      const top = bottom + (!i ? 0 : row.split && rows[i - 1].split ? 16 : GAP);
+      for (const id of row.ids) mid.set(id, top + tall / 2);
+      bottom = top + tall;
+    });
+    // A state that is drawn stands beside what takes it, below another that is there.
+    let under = -Infinity;
+    for (const id of part.filter(isState).sort((a, b) => order.get(a) - order.get(b))) {
+      const takers = outOf.get(id).filter((to) => mid.has(to));
+      let y = takers.length ? takers.reduce((sum, to) => sum + mid.get(to), 0) / takers.length : 20 + CHIP_H / 2;
+      y = Math.max(y, under + CHIP_H + 12);
+      const beside = [...mid.keys()].filter((o) => Math.abs(mid.get(o) - y) < (tallOf(o) + CHIP_H) / 2 + 4);
+      const right = Math.max(...beside.map((o) => at.get(o) + widthOf(o) / 2), ...takers.map((o) => at.get(o) + widthOf(o) / 2), -30);
+      at.set(id, right + 30 + widthOf(id) / 2);
+      mid.set(id, y);
+      under = y;
+    }
+
+    const least = Math.min(...part.map((id) => at.get(id) - widthOf(id) / 2));
+    for (const id of part) places.set(id, { x: left + at.get(id) - least, y: Math.round(mid.get(id) - LINE) });
+    left += Math.max(...part.map((id) => at.get(id) + widthOf(id) / 2)) - least + APART;
   }
+  // A margin at the left, a small one where the drawing needs the whole width.
+  const margin = left - APART > room - 14 ? 6 : 20;
+  for (const p of places.values()) p.x = snap(p.x + margin - AXIS);
   return places;
+}
+
+/**
+ * Whether a rule was arranged from left to right: it is wider than high, its wires run mostly to the right and none runs
+ * straight down (what follows one output side by side, from top to bottom, has one of those).
+ */
+function sideways(rule) {
+  const at = new Map(rule.nodes.map((n) => [n.id, n]));
+  const wires = rule.wires.filter((w) => at.has(w.from) && at.has(w.to) && KINDS[at.get(w.from).kind].out === 'event')
+    .map((w) => ({ dx: at.get(w.to).x - at.get(w.from).x, dy: at.get(w.to).y - at.get(w.from).y }));
+  const span = (key) => Math.max(...rule.nodes.map((n) => n[key])) - Math.min(...rule.nodes.map((n) => n[key]));
+  return wires.filter((w) => w.dx > Math.abs(w.dy)).length * 2 > wires.length
+    && !wires.some((w) => Math.abs(w.dx) < 60 && w.dy > 40) && span('x') > span('y');
 }
 
 /** The entry of `list` ({ key, x, y }) nearest to `at` in the direction of an arrow key, or null. */
@@ -299,22 +361,24 @@ function nearest(list, at, key) {
   return best;
 }
 
+const OUTWARDS = { top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0] };
+
 /**
- * A wire from the right of a node to the left of another, leaving and entering level; to an input below a chip it
- * arrives from underneath, and to a node that lies back it goes round.
+ * A wire from an output to an input, leaving and entering square to the sides they are on (`side`). One from a bottom to
+ * a top that lies higher goes round.
  */
 function curve(a, b) {
-  if (b.below) {
-    const d = Math.max(30, Math.min(100, Math.abs(b.y - a.y)));
-    return `M${a.x} ${a.y} C${a.x + d} ${a.y} ${b.x} ${b.y + d} ${b.x} ${b.y}`;
+  const into = b.side || 'top';
+  if (a.side === 'bottom' && into === 'top' && b.y < a.y) {
+    const x = Math.abs(a.x - b.x) >= 120 ? (a.x + b.x) / 2 : Math.max(a.x, b.x) + 150;
+    const y = (a.y + b.y) / 2;
+    return `M${a.x} ${a.y} C${a.x} ${a.y + 50} ${x} ${a.y + 50} ${x} ${y} C${x} ${b.y - 50} ${b.x} ${b.y - 50} ${b.x} ${b.y}`;
   }
-  if (b.x < a.x) {
-    const x = (a.x + b.x) / 2;
-    const y = Math.abs(a.y - b.y) < 60 ? Math.max(a.y, b.y) + 40 : (a.y + b.y) / 2;
-    return `M${a.x} ${a.y} C${a.x + 50} ${a.y} ${a.x + 50} ${y} ${x} ${y} C${b.x - 50} ${y} ${b.x - 50} ${b.y} ${b.x} ${b.y}`;
-  }
-  const d = Math.max(20, Math.min(140, (b.x - a.x) / 2));
-  return `M${a.x} ${a.y} C${a.x + d} ${a.y} ${b.x - d} ${b.y} ${b.x} ${b.y}`;
+  const along = a.side === 'bottom' && into === 'top' ? Math.abs(b.y - a.y) * 0.5 + Math.abs(b.x - a.x) * 0.1 : Math.hypot(b.x - a.x, b.y - a.y) / 2;
+  const d = Math.max(16, Math.min(100, along));
+  const [ax, ay] = OUTWARDS[a.side];
+  const [bx, by] = OUTWARDS[into];
+  return `M${a.x} ${a.y} C${a.x + ax * d} ${a.y + ay * d} ${b.x + bx * d} ${b.y + by * d} ${b.x} ${b.y}`;
 }
 
 const svgEl = (tag, cls) => {
@@ -341,7 +405,8 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   const views = new Map(); // id → { el, status, height }
   const wires = new Map(); // key → { line, hit, group, wire }, those that are drawn
   let folded = new Map(); // state node → the "Only if" it is said in (foldsOf), as last drawn
-  let subsDrawn = ''; // what the conditions under the chosen "Only if" were drawn from
+  let subsDrawn = ''; // what the conditions beside the chosen "Only if" were drawn from
+  let old = false; // the rule was opened arranged from left to right, and nothing was said to that yet
   const flashing = new Map(); // element → timer
   let plusKey = null;
   let plusTimer = 0;
@@ -363,20 +428,22 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     h('button', { class: 'pill small', type: 'button', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); addMenu(r.left, r.bottom + 4); } }, 'Add…'));
   const legend = h('div', { class: 'xr-legend', 'aria-hidden': 'true' }, h('span', {}, h('i', {}), 'State, true or false'));
   const live = h('div', { class: 'xr-live', 'aria-live': 'polite' });
-  const el = h('div', { class: 'xr' }, scroll, hint, legend, live);
+  const notice = h('div', { class: 'xr-old', hidden: true }, h('span', {}, 'This rule was arranged from left to right. Tidy up arranges it from top to bottom.'),
+    h('button', { class: 'pill tiny', type: 'button', onclick: () => { tidy(); scroll.focus({ preventScroll: true }); } }, 'Tidy up'),
+    h('button', { class: 'xr-x', type: 'button', 'aria-label': 'Close', title: 'Close', onclick: () => { noticed(false); scroll.focus({ preventScroll: true }); } }, icon('close')));
+  const el = h('div', { class: 'xr' }, notice, scroll, hint, legend, live);
 
   const nodeOf = (id) => data.nodes.find((n) => n.id === id);
   const keyOf = (w) => `${w.from}>${w.to}:${w.slot}`;
   const state = () => JSON.stringify({ nodes: data.nodes, wires: data.wires });
-  // Widths are measured where the canvas is in the page; heights follow from the shape and the inputs.
+  // Widths are measured where the canvas is in the page; heights follow from the shape.
   const widthOf = (id) => views.get(id)?.width || widthGuess(nodeOf(id).kind);
-  const roomOf = (node) => (node.kind === 'only' ? Math.max(widthOf(node.id), ONLY_ROOM) : widthOf(node.id));
-  function heightOf(id) {
-    const node = nodeOf(id);
-    const shape = shapeOf(node.kind);
-    return shape === 'chip' ? CHIP_H : shape === 'join' ? Math.max(PILL_H, 16 + portsOf(data, node).length * PORT_PITCH) : PILL_H;
-  }
-  const boxOf = (node) => { const tall = heightOf(node.id); return { x: node.x, y: node.y + LINE - tall / 2, w: widthOf(node.id), h: tall }; };
+  const heightOf = (id) => heightFor(nodeOf(id).kind);
+  const boxOf = (node) => {
+    const w = widthOf(node.id);
+    const tall = heightOf(node.id);
+    return { x: node.x + AXIS - w / 2, y: node.y + LINE - tall / 2, w, h: tall };
+  };
   const drawn = () => data.nodes.filter((n) => !folded.has(n.id));
   /** The conditions of an "Only if", from the first slot down. */
   const conditionsOf = (id) => data.wires.filter((w) => w.to === id && w.slot > 0).sort((a, b) => a.slot - b.slot).map((w) => nodeOf(w.from)).filter(Boolean);
@@ -389,26 +456,29 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
 
   // ---------- places
 
-  /** Where the wire of a node leaves: of a folded condition, at its place under the chip while it shows. */
+  /** Where the wire of a node leaves: below it; a state at its left, a folded condition at its place beside the chip. */
   function outAt(node) {
     if (folded.has(node.id)) {
       const sub = subOf(node.id);
       const only = boxOf(nodeOf(folded.get(node.id)));
-      return sub ? { x: only.x + sub.offsetWidth, y: subs.offsetTop + sub.offsetTop + sub.offsetHeight / 2 } : { x: only.x, y: only.y };
+      return sub ? { x: subs.offsetLeft + sub.offsetWidth, y: subs.offsetTop + sub.offsetTop + sub.offsetHeight / 2, side: 'right' } : { x: only.x + only.w, y: only.y, side: 'right' };
     }
-    return { x: node.x + widthOf(node.id), y: node.y + LINE };
+    const b = boxOf(node);
+    return KINDS[node.kind].out === 'state' ? { x: b.x, y: b.y + b.h / 2, side: 'left' } : { x: node.x + AXIS, y: b.y + b.h, side: 'bottom' };
   }
   /** The inputs of a node that are drawn: a folded condition has none. */
   const inputsOf = (node) => portsOf(data, node).filter((slot) => !data.wires.some((w) => w.to === node.id && w.slot === slot && folded.has(w.from)));
+  /** Where an input is, and `f`, how far along its side of the node. */
   function inAt(node, slot) {
+    const b = boxOf(node);
     const ports = inputsOf(node);
     if (node.kind === 'only' && slot > 0) {
-      const b = boxOf(node);
-      const below = ports.filter((s) => s > 0);
-      return { x: b.x + Math.round((b.w * (below.indexOf(slot) + 1)) / (below.length + 1)), y: b.y + b.h, below: true };
+      const beside = ports.filter((s) => s > 0);
+      const f = (beside.indexOf(slot) + 1) / (beside.length + 1);
+      return { x: b.x + b.w, y: b.y + b.h * f, side: 'right', f };
     }
-    const at = shapeOf(node.kind) === 'join' ? (Math.max(0, ports.indexOf(slot)) - (ports.length - 1) / 2) * PORT_PITCH : 0;
-    return { x: node.x, y: node.y + LINE + at };
+    const f = shapeOf(node.kind) === 'join' ? (Math.max(0, ports.indexOf(slot)) + 1) / (ports.length + 1) : 0.5;
+    return { x: b.x + b.w * f, y: b.y, side: 'top', f };
   }
   /** A point of the window on the canvas. */
   const toWorld = (e) => { const r = world.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
@@ -426,7 +496,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       right = Math.max(right, subs.offsetLeft + subs.offsetWidth);
       bottom = Math.max(bottom, subs.offsetTop + subs.offsetHeight);
     }
-    space.style.width = `${right - origin.x + 16}px`;
+    space.style.width = `${right - origin.x + 4}px`;
     space.style.height = `${bottom - origin.y + 16}px`;
   }
 
@@ -442,17 +512,14 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
 
   function measure() {
     if (measureWidths()) {
-      // The inputs below a chip are spread along its width.
-      for (const node of drawn().filter((n) => n.kind === 'only')) {
-        const x = boxOf(node).x;
-        for (const port of views.get(node.id).el.querySelectorAll('.xr-below')) port.style.left = `${inAt(node, Number(port.dataset.slot)).x - x - 1}px`;
-      }
+      for (const node of drawn()) position(node);
       for (const view of wires.values()) drawWire(view);
+      drawSubs();
     }
     size();
   }
 
-  /** The box of a node where it shows: its own, or its place under the "Only if". */
+  /** The box of a node where it shows: its own, or its place beside the "Only if". */
   function shownBox(id) {
     const n = nodeOf(id);
     if (!n) return null;
@@ -500,22 +567,23 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     v.title = h(shape === 'chip' ? 'span' : 'div', { class: 'xr-title' });
     v.status = h(shape === 'chip' ? 'span' : 'div', { class: 'xr-status' });
     v.line = shape === 'chip' ? null : h('div', { class: 'xr-line' });
-    const b = boxOf(node);
+    v.el.style.minWidth = shape === 'join' ? `${Math.max(110, 28 * inputsOf(node).length)}px` : '';
+    /** A port at `f` along a side of the node. */
+    const put = (port, side, f) => {
+      port.style.left = side === 'top' || side === 'bottom' ? `${f * 100}%` : side === 'left' ? '0' : '100%';
+      port.style.top = side === 'left' || side === 'right' ? `${f * 100}%` : side === 'top' ? '0' : '100%';
+      return port;
+    };
     const ports = inputsOf(node).flatMap((slot, i) => {
       const at = inAt(node, slot);
       const taken = data.wires.some((w) => w.to === node.id && w.slot === slot);
-      const port = h('i', { class: `xr-port xr-in xr-s-${takes(kind, slot)}${taken ? ' xr-taken' : ''}${at.below ? ' xr-below' : ''}`, dataset: { slot } });
-      if (at.below) port.style.left = `${at.x - b.x - 1}px`;
-      port.style.top = `${at.y - b.y - 1}px`;
+      const port = put(h('i', { class: `xr-port xr-in xr-s-${takes(kind, slot)}${taken ? ' xr-taken' : ''}${at.side === 'right' ? ' xr-cond' : ''}`, dataset: { slot } }), at.side, at.f);
       if (node.kind !== 'order') return [port];
-      const number = h('span', { class: 'xr-portcap', 'aria-hidden': 'true' }, String(i + 1));
-      number.style.top = `${at.y - b.y - 1}px`;
-      return [port, number];
+      return [port, put(h('span', { class: 'xr-portcap', 'aria-hidden': 'true' }, String(i + 1)), at.side, at.f)];
     });
     let out = null;
     if (kind.out) {
-      out = h('i', { class: `xr-port xr-out xr-s-${kind.out}${data.wires.some((w) => w.from === node.id) ? ' xr-taken' : ''}` });
-      out.style.top = `${node.y + LINE - b.y - 1}px`;
+      out = put(h('i', { class: `xr-port xr-out xr-s-${kind.out}${data.wires.some((w) => w.from === node.id) ? ' xr-taken' : ''}` }), kind.out === 'state' ? 'left' : 'bottom', 0.5);
     }
     const inside = shape === 'chip' ? [icon(ICONS[node.kind], 'xr-ico'), v.title, v.status, warn]
       : [shape === 'pill' ? h('span', { class: 'xr-badge' }, icon(ICONS[node.kind])) : null,
@@ -567,21 +635,9 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     v.title.replaceChildren(...parts.filter(Boolean));
     v.title.title = [all, ...words.lines, tip].filter(Boolean).join('\n');
     v.status.replaceChildren(...(lines.length && KINDS[node.kind].out !== 'state' ? [h('span', { class: `xr-said${tone ? ` xr-${tone}` : ''}`, title: tip }, ` · ${lines.map((l) => l.short || l.text).join(' · ')}`)] : []));
-    fitChip(node, v);
   }
 
-  /** A long sentence in a chip is cut before the chip reaches what follows it on its line. */
-  function fitChip(node, v) {
-    v.el.style.maxWidth = '';
-    const near = data.wires.filter((w) => w.from === node.id).map((w) => nodeOf(w.to)).filter((n) => n && n.x > node.x && Math.abs(n.y - node.y) < 30);
-    if (!near.length || !v.status.firstChild || !v.el.offsetWidth) return;
-    v.status.hidden = true;
-    const without = v.el.offsetWidth;
-    v.status.hidden = false;
-    v.el.style.maxWidth = `${Math.max(Math.min(...near.map((n) => n.x)) - node.x - 12, without + 48)}px`;
-  }
-
-  /** The folded conditions under the chosen "Only if", each with its cross, and "+ condition". */
+  /** The folded conditions beside the chosen "Only if", each with its cross, and "+ condition". */
   function drawSubs() {
     const id = opened();
     subs.hidden = !id;
@@ -600,8 +656,8 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       ...(more ? [h('button', { class: 'xr-addcond', type: 'button', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); conditionMenu(r.left, r.bottom + 4, id); } }, '+ condition')] : []));
     }
     const b = boxOf(nodeOf(id));
-    subs.style.left = `${b.x}px`;
-    subs.style.top = `${b.y + b.h + 8}px`;
+    subs.style.left = `${b.x + b.w + 12}px`;
+    subs.style.top = `${b.y + 1}px`;
   }
 
   function position(node) {
@@ -610,6 +666,12 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     v.el.style.left = `${b.x}px`;
     v.el.style.top = `${b.y}px`;
     v.el.style.height = `${b.h}px`;
+  }
+
+  function noticed(on) {
+    old = on;
+    notice.hidden = !on;
+    el.classList.toggle('xr-sideways', on);
   }
 
   function drawWire(view) {
@@ -624,7 +686,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   /** The canvas begins left of or above 0 where a node lies there. */
   function place() {
     const boxed = drawn().map(boxOf);
-    origin = { x: Math.min(0, ...boxed.map((b) => b.x - 20)), y: Math.min(0, ...boxed.map((b) => Math.floor(b.y - 20))) };
+    origin = { x: Math.min(0, ...boxed.map((b) => Math.floor(b.x - 6))), y: Math.min(0, ...boxed.map((b) => Math.floor(b.y - 20))) };
     world.style.left = `${-origin.x}px`;
     world.style.top = `${-origin.y}px`;
   }
@@ -644,8 +706,11 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       drawNode(node, v);
       position(node);
     }
-    // The inputs below a chip and the wires depend on how wide the nodes turned out.
-    if (measureWidths()) for (const node of drawn()) drawNode(node, views.get(node.id));
+    // Where a node lies and where its wires run depend on how wide it turned out.
+    if (measureWidths()) {
+      place();
+      for (const node of drawn()) position(node);
+    }
     wires.clear();
     plusHide();
     svg.replaceChildren();
@@ -747,32 +812,26 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     return `n${highest}`;
   }
 
-  /** A place from `at` downwards, then further right, where a node of this kind covers no other. */
+  /** A place from `at` to the right, then further down, where a node of this kind covers no other. */
   function freePlace(at, kind) {
     const w = widthGuess(kind);
-    const half = (shapeOf(kind) === 'chip' ? CHIP_H : PILL_H) / 2;
-    const taken = (x, y) => drawn().map(boxOf).some((b) => x < b.x + b.w + 16 && x + w + 16 > b.x && y + LINE - half < b.y + b.h + 12 && y + LINE + half + 12 > b.y);
-    let x = snap(at.x);
-    for (let tries = 0; tries < NODES_AT_MOST; tries += 1, x += 220) {
-      for (let y = snap(at.y); y < at.y + 600; y += GRID) if (!taken(x, y)) return { x, y };
+    const half = heightFor(kind) / 2;
+    const others = drawn().map(boxOf);
+    const taken = (x, y) => others.some((b) => x + AXIS - w / 2 < b.x + b.w + 12 && x + AXIS + w / 2 + 12 > b.x && y + LINE - half < b.y + b.h + 12 && y + LINE + half + 12 > b.y);
+    for (let y = Math.round(at.y), rows = 0; rows < NODES_AT_MOST; rows += 1, y += PILL_H + GAP) {
+      for (let x = snap(at.x); x < at.x + 800; x += GRID) if (!taken(x, y)) return { x, y };
     }
-    return { x, y: snap(at.y) };
+    return { x: snap(at.x), y: Math.round(at.y) };
   }
 
-  /** `id` and all that follows it move right by `by`. */
+  /** The place on the axis of `node` right below it, for a node of this kind. */
+  const belowOf = (node, kind) => { const b = boxOf(node); return { x: node.x, y: Math.round(b.y + b.h + GAP + heightFor(kind) / 2 - LINE) }; };
+
+  /** `id` and all that follows it move down by `by`. */
   function shiftFrom(id, by) {
     const moved = new Set([id]);
     for (const from of moved) for (const w of data.wires) if (w.from === from) moved.add(w.to);
-    for (const n of data.nodes) if (moved.has(n.id)) n.x += snapUp(by);
-  }
-
-  /** A chip that grew pushes what follows it on the same line, so that its wire stays to be seen. */
-  function makeRoom(node) {
-    for (const w of data.wires.filter((x) => x.from === node.id)) {
-      const next = nodeOf(w.to);
-      const by = node.x + widthOf(node.id) + 30 - next.x;
-      if (Math.abs(next.y - node.y) < 30 && next.x >= node.x && by > 0) shiftFrom(next.id, by);
-    }
+    for (const n of data.nodes) if (moved.has(n.id)) n.y += Math.round(by);
   }
 
   function full() {
@@ -781,7 +840,8 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     return true;
   }
 
-  const make = (kind, at) => ({ id: newId(), kind, x: snap(at.x), y: snap(at.y), ...KINDS[kind].make() });
+  // `x` on the grid, so that nodes can be put on one wire by hand; `y` as it is, for even gaps.
+  const make = (kind, at) => ({ id: newId(), kind, x: snap(at.x), y: Math.round(at.y), ...KINDS[kind].make() });
 
   function wiresFull() {
     if (data.wires.length < WIRES_AT_MOST) return false;
@@ -795,7 +855,9 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   function add(kind, at, from, params) {
     if (!KINDS[kind] || full() || (from && wiresFull())) return null;
     const before = picked() && (folded.has(picked().id) ? nodeOf(folded.get(picked().id)) : picked());
-    const near = before ? { x: before.x + roomOf(before) + GAP, y: before.y } : { x: origin.x + scroll.scrollLeft + 30, y: origin.y + scroll.scrollTop + 30 };
+    // Below what was chosen; beside it where nothing can follow it.
+    const near = !before ? { x: origin.x + scroll.scrollLeft + 20 + widthGuess(kind) / 2 - AXIS, y: origin.y + scroll.scrollTop + 20 }
+      : KINDS[before.kind].out === 'event' ? belowOf(before, kind) : { x: before.x, y: before.y };
     const node = { ...make(kind, at || freePlace(near, kind)), ...params };
     change(() => {
       data.nodes.push(node);
@@ -807,7 +869,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     return node.id;
   }
 
-  /** A node into a wire: on its line where that is level, with what follows moved on to make room. */
+  /** A node into a wire: on the wire where that runs downwards, with what follows moved on to make room. */
   function insert(kind, key) {
     const wire = data.wires.find((w) => keyOf(w) === key);
     if (!wire || full() || wiresFull()) return;
@@ -815,13 +877,12 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     const to = nodeOf(wire.to);
     const a = outAt(from);
     const b = inAt(to, wire.slot);
-    const width = widthGuess(kind) === ONLY_ROOM ? 180 : widthGuess(kind);
-    const level = Math.abs(to.y - from.y) < 30 && b.x > a.x;
-    const at = level ? { x: snapUp(Math.max(a.x + 40, a.x + (b.x - a.x - width) / 2)), y: from.y }
-      : freePlace({ x: (a.x + b.x - width) / 2, y: (a.y + b.y) / 2 - LINE }, kind);
-    const node = make(kind, at);
+    const tall = heightFor(kind);
+    const downwards = b.y > a.y && Math.abs(to.x - from.x) < 200;
+    const top = a.y + Math.max(GAP, (b.y - a.y - tall) / 2);
+    const node = make(kind, downwards ? { x: from.x, y: top + tall / 2 - LINE } : freePlace({ x: (a.x + b.x) / 2 - AXIS, y: (a.y + b.y) / 2 - LINE }, kind));
     change(() => {
-      if (level && node.x + width + 40 > b.x) shiftFrom(to.id, node.x + width + 40 - b.x);
+      if (downwards && top + tall + GAP > b.y) shiftFrom(to.id, top + tall + GAP - b.y);
       data.nodes.push(node);
       data.wires.splice(data.wires.indexOf(wire), 1, { from: wire.from, to: node.id, slot: 0 }, { from: node.id, to: wire.to, slot: wire.slot });
     });
@@ -836,13 +897,10 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     const slot = portsOf(data, only).find((s) => s > 0 && !data.wires.some((w) => w.to === id && w.slot === s));
     if (slot === undefined) return;
     // Its place is where it would lie if it were wired to a second chip.
-    const node = make(kind, { x: only.x, y: only.y + 70 });
+    const node = make(kind, { x: only.x + 240, y: only.y });
     change(() => {
-      const width = widthOf(id);
       data.nodes.push(node);
       data.wires.push({ from: node.id, to: id, slot });
-      render();
-      if (widthOf(id) > width) makeRoom(only);
     });
     choose({ node: node.id });
     reveal(node.id);
@@ -875,8 +933,9 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   }
 
   function tidy() {
+    noticed(false);
     change(() => {
-      const places = layout(data, { folded, widthOf, heightOf, room: (scroll.clientWidth || 10000) - 16 });
+      const places = layout(data, { folded, widthOf, room: (scroll.clientWidth || 10000) - 10 });
       for (const n of data.nodes) Object.assign(n, places.get(n.id));
     });
     scroll.scrollLeft = 0;
@@ -907,9 +966,9 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     const event = KINDS[nodeOf(from).kind].out === 'event';
     const run = (k) => {
       const node = nodeOf(from);
-      // A drop near the line of its source lands on it.
-      const near = at && Math.abs(at.y - node.y) <= 30 ? { x: at.x, y: node.y } : at;
-      add(k, near || freePlace({ x: node.x + roomOf(node) + GAP, y: node.y }, k), from);
+      // A drop near the wire straight down lands on it.
+      const near = at && Math.abs(at.x - node.x) <= 40 ? { x: node.x, y: at.y } : at;
+      add(k, near || freePlace(KINDS[node.kind].out === 'event' ? belowOf(node, k) : { x: node.x, y: node.y + PILL_H + GAP }, k), from);
     };
     openMenu(x, y, event ? [...entries(LOGIC, run), { sep: true }, ...entries(ACTIONS, run)] : entries(['only'], run), `What can follow this ${event ? 'event' : 'state'}`);
   }
@@ -1027,10 +1086,12 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   }
   const cancel = () => stopAct();
 
+  // A node is not moved left of or above where the canvas begins.
+  const leastX = (node) => Math.ceil(origin.x + widthOf(node.id) / 2 - AXIS);
+  const leastY = (node) => Math.ceil(origin.y + heightOf(node.id) / 2 - LINE);
+
   function moveNode(node) {
     position(node);
-    for (const [id, v] of views) if (shapeOf(nodeOf(id).kind) === 'chip') fitChip(nodeOf(id), v);
-    measure();
     for (const view of wires.values()) if (view.wire.from === node.id || view.wire.to === node.id) drawWire(view);
     drawSubs();
   }
@@ -1087,8 +1148,8 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       return;
     }
     const n = nodeOf(act.id);
-    const x = Math.max(origin.x, snap(act.at.x + dx));
-    const y = Math.max(origin.y, snap(act.at.y + dy));
+    const x = Math.max(leastX(n), snap(act.at.x + dx));
+    const y = Math.max(leastY(n), snap(act.at.y + dy));
     if (x === n.x && y === n.y) return;
     n.x = x;
     n.y = y;
@@ -1110,7 +1171,8 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       const at = toWorld(e);
       const empty = scroll.contains(e.target) && !e.target.closest('.xr-node, .xr-subs');
       wireEnd(target);
-      if (!target && empty) followMenu(e.clientX, e.clientY, from, { x: at.x, y: Math.max(origin.y, at.y - LINE) });
+      // The node comes with its top middle where the wire was let go.
+      if (!target && empty) followMenu(e.clientX, e.clientY, from, { x: at.x - AXIS, y: Math.max(origin.y, at.y) });
       return;
     }
     drop();
@@ -1185,7 +1247,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
         const dx = k === 'ArrowLeft' ? -GRID : k === 'ArrowRight' ? GRID : 0;
         const dy = k === 'ArrowUp' ? -GRID : k === 'ArrowDown' ? GRID : 0;
         // A key held down is one step to undo.
-        change(() => { n.x = Math.max(origin.x, n.x + dx); n.y = Math.max(origin.y, n.y + dy); }, e.repeat);
+        change(() => { n.x = Math.max(leastX(n), n.x + dx); n.y = Math.max(leastY(n), n.y + dy); }, e.repeat);
         reveal(n.id);
       } else {
         const list = data.nodes.map(centre).filter(Boolean);
@@ -1245,6 +1307,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       selected = null;
       scroll.scrollLeft = 0;
       scroll.scrollTop = 0;
+      noticed(sideways(data));
     } else if ((selected?.node && !nodeOf(selected.node)) || (selected?.wire && !data.wires.some((w) => keyOf(w) === selected.wire))) {
       selected = null;
     }
@@ -1266,13 +1329,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     const more = stretch?.id === node.id && now - stretch.at < 1000 && !future.length;
     if (change(() => {
       const at = data.nodes.findIndex((n) => n.id === node.id);
-      if (at < 0) return;
-      const chip = folded.get(node.id) || (shapeOf(data.nodes[at].kind) === 'chip' ? node.id : null);
-      const width = chip && widthOf(chip);
-      data.nodes[at] = copyOf(node);
-      if (!chip) return;
-      render();
-      if (widthOf(chip) > width) makeRoom(nodeOf(chip));
+      if (at >= 0) data.nodes[at] = copyOf(node);
     }, more)) stretch = { id: node.id, at: now };
   }
 
