@@ -5,7 +5,7 @@
 // is the service's (xrules.rs): kinds, inputs and limits here say the same.
 import { h, icon, toast } from './util.js';
 import { menuAt, closeDialogs } from './ui.js';
-import { copyOf, daysList, RELATIONS } from './xwords.js';
+import { copyOf, daysList, nodeKind, quoted, RELATIONS } from './xwords.js';
 
 const NODES_AT_MOST = 40;
 const WIRES_AT_MOST = 80;
@@ -33,7 +33,7 @@ const KINDS = {
   event: { name: 'Event', help: 'Starts when Milestone reports the chosen event.', family: 'event', in: null, out: 'event', make: () => ({ group: '', event: '', sources: [] }) },
   time: { name: 'Time', help: 'Starts every so many minutes, or at a time of day.', family: 'event', in: null, out: 'event', make: () => ({ every: 60 }) },
   schedule: { name: 'Schedule', help: 'True between two times of day, on the chosen days.', family: 'state', in: null, out: 'state', make: () => ({ from: '22:00', to: '06:00', days: [] }) },
-  compare: { name: 'Compare a data point', help: 'True while a data point compares with a number as said.', family: 'state', in: null, out: 'state', make: () => ({ point: '', is: 'atleast', value: 1 }) },
+  compare: { name: 'Compare a data point', help: 'True while a data point is as said.', family: 'state', in: null, out: 'state', make: () => ({ point: '', is: 'atleast', value: 1 }) },
   all: { name: 'All within', help: 'Passes once every input came within the time.', family: 'logic', in: 'joined', out: 'event', make: () => ({ within: 10 }) },
   any: { name: 'Any of', help: 'Passes whenever one of its inputs comes.', family: 'logic', in: 'joined', out: 'event', make: () => ({}) },
   order: { name: 'In order within', help: 'Passes when the inputs come one after the other within the time.', family: 'logic', in: 'joined', out: 'event', make: () => ({ within: 10 }) },
@@ -44,7 +44,7 @@ const KINDS = {
   bookmark: { name: 'Add a bookmark', help: 'Adds a bookmark on a camera.', family: 'action', in: 'one', out: null, make: () => ({ camera: '', header: '', before: 10, after: 30 }) },
   trigger: { name: 'Trigger an event', help: 'Triggers a user-defined event of Milestone.', family: 'action', in: 'one', out: null, make: () => ({ event: '' }) },
   output: { name: 'Switch an output', help: 'Switches an output on or off.', family: 'action', in: 'one', out: null, make: () => ({ output: '', on: true }) },
-  point: { name: 'Change a data point', help: 'Counts a data point up or down, or sets it.', family: 'action', in: 'one', out: null, make: () => ({ point: '', op: 'up', value: 1 }) },
+  point: { name: 'Change a data point', help: 'Counts, switches or sets a data point.', family: 'action', in: 'one', out: null, make: () => ({ point: '', op: 'up', value: 1 }) },
 };
 const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', point: 'database' };
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
@@ -82,7 +82,8 @@ export function nodeWords(node) {
     case 'schedule': return say(label || 'Schedule', `${node.from} to ${node.to}`, daysList(node.days) || 'Every day');
     case 'compare': {
       chosen(node.point, 'Choose the data point');
-      return say(label || 'Data point', `${RELATIONS[node.is] || node.is} ${node.value}`);
+      const is = nodeKind(node) === 'switch' ? `Is ${node.is}` : nodeKind(node) === 'text' ? `Is exactly ${quoted(node.text, 24)}` : `${RELATIONS[node.is] || node.is} ${node.value}`;
+      return say(label || 'Data point', is);
     }
     case 'all': return say(`All within ${node.within} s`, label);
     case 'any': return say('Any of', label);
@@ -117,7 +118,10 @@ export function nodeWords(node) {
     case 'point': {
       chosen(node.point, 'Choose the data point');
       const value = node.value ?? (node.op === 'set' ? 0 : 1);
-      return say(node.op === 'set' ? `Set to ${value}` : `Count ${node.op === 'down' ? 'down' : 'up'} by ${value}`, label);
+      const does = nodeKind(node) === 'switch' ? { on: 'Switch on', off: 'Switch off', toggle: 'Switch over' }[node.op]
+        : nodeKind(node) === 'text' ? `Set to ${quoted(node.text, 24)}`
+          : node.op === 'set' ? `Set to ${value}` : `Count ${node.op === 'down' ? 'down' : 'up'} by ${value}`;
+      return say(does, label);
     }
     default: return say(node.kind);
   }

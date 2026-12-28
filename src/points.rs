@@ -1,9 +1,11 @@
-//! Data points: named numbers that are OpenXClient's own. A rule of XRules counts on one and
-//! compares it with a number. They are held in memory: a value may change many times a second, so
+//! Data points: named values that are OpenXClient's own, each a number, on or off, or a text
+//! (its kind, chosen when it is made and never changed). A rule of XRules writes one and
+//! compares it. They are held in memory: a value may change many times a second, so
 //! what was counted is written to the database every few seconds and at the stop of the service.
 //! What is made, renamed, set by hand or deleted is written at once.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -17,6 +19,7 @@ use crate::store::Store;
 pub const POINTS_AT_MOST: usize = 500;
 pub const NAME_MOST: usize = 60;
 pub const UNIT_MOST: usize = 16;
+pub const TEXT_MOST: usize = 200;
 /// A data point's value and every number a rule names with one is from minus this to this.
 pub const VALUE_MOST: f64 = 1e12;
 /// The same as words, for the sentences that refuse a number.
@@ -24,15 +27,66 @@ pub const VALUE_BOUNDS: &str = "from -1000000000000 to 1000000000000";
 /// What was counted is written at most this often.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 
+/// What a data point holds. One stored without a kind is a number.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum PointKind {
+    #[default]
+    Number,
+    Switch,
+    Text,
+}
+
+/// The value of a data point, with its kind.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Now {
+    Number(f64),
+    Switch(bool),
+    Text(String),
+}
+
+impl Now {
+    pub fn kind(&self) -> PointKind {
+        match self {
+            Now::Number(_) => PointKind::Number,
+            Now::Switch(_) => PointKind::Switch,
+            Now::Text(_) => PointKind::Text,
+        }
+    }
+}
+
+impl From<f64> for Now {
+    fn from(value: f64) -> Now {
+        Now::Number(value)
+    }
+}
+
+/// As the run log and Activity say it.
+impl fmt::Display for Now {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Now::Number(v) => write!(f, "{v}"),
+            Now::Switch(on) => f.write_str(if *on { "on" } else { "off" }),
+            Now::Text(text) => write!(f, "“{text}”"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Point {
     pub id: Uuid,
     pub name: String,
-    /// Only shown.
+    #[serde(default)]
+    pub kind: PointKind,
+    /// Only shown; of a number alone.
     #[serde(default)]
     pub unit: String,
+    /// A number; of a switch 1 (on) or 0 (off); of a text 0.
     #[serde(default)]
     pub value: f64,
+    /// Of a text; else empty.
+    #[serde(default)]
+    pub text: String,
     /// The last change of name or unit: what two people who edit are compared by.
     pub modified: DateTime<Utc>,
     /// The last change of the value.
@@ -46,8 +100,10 @@ pub enum Refused {
     Full,
     /// Another point has the name.
     Name,
-    /// Not a number within the bounds.
+    /// Not a number within the bounds, or a text that is too long or of several lines.
     Value,
+    /// A value of another kind than the point's.
+    Kind,
     /// The database did not take it: its sentence.
     Store(String),
 }
@@ -60,6 +116,51 @@ pub fn valid(value: f64) -> bool {
 /// A value that arithmetic made, as it is kept: within the bounds; what is no number leaves `before`.
 fn clamped(value: f64, before: f64) -> f64 {
     if value.is_nan() { before } else { value.clamp(-VALUE_MOST, VALUE_MOST) }
+}
+
+/// Whether a value of its kind that was asked for is taken.
+fn fits(value: &Now) -> bool {
+    match value {
+        Now::Number(v) => valid(*v),
+        Now::Switch(_) => true,
+        Now::Text(t) => t.chars().count() <= TEXT_MOST && !t.chars().any(char::is_control),
+    }
+}
+
+/// A text as it is kept: one line of at most `TEXT_MOST` characters.
+fn one_line(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(TEXT_MOST).collect()
+}
+
+impl Point {
+    pub fn now(&self) -> Now {
+        match self.kind {
+            PointKind::Number => Now::Number(self.value),
+            PointKind::Switch => Now::Switch(self.value != 0.0),
+            PointKind::Text => Now::Text(self.text.clone()),
+        }
+    }
+
+    /// Takes a value of its own kind, kept within the bounds; false: it is of another kind.
+    fn put(&mut self, value: Now) -> bool {
+        match (self.kind, value) {
+            (PointKind::Number, Now::Number(v)) => self.value = clamped(v, self.value),
+            (PointKind::Switch, Now::Switch(on)) => self.value = f64::from(u8::from(on)),
+            (PointKind::Text, Now::Text(t)) => self.text = one_line(&t),
+            _ => return false,
+        }
+        true
+    }
+
+    /// As it came out of the database.
+    fn tidy(&mut self) {
+        self.value = match self.kind {
+            PointKind::Number => clamped(self.value, 0.0),
+            PointKind::Switch => f64::from(u8::from(self.value == 1.0)),
+            PointKind::Text => 0.0,
+        };
+        self.text = if self.kind == PointKind::Text { one_line(&self.text) } else { String::new() };
+    }
 }
 
 #[derive(Default)]
@@ -88,7 +189,7 @@ pub struct Points {
 impl Points {
     pub fn new(store: Arc<Store>) -> Arc<Points> {
         let points = store.points().into_iter().map(|mut p| {
-            p.value = clamped(p.value, 0.0);
+            p.tidy();
             (p.id, p)
         });
         let held = Held { points: points.collect(), dirty: HashSet::new() };
@@ -115,8 +216,8 @@ impl Points {
     }
 
     /// Every value by the id of its point, for the comparisons of rules.
-    pub fn values(&self) -> HashMap<Uuid, f64> {
-        self.held().points.values().map(|p| (p.id, p.value)).collect()
+    pub fn values(&self) -> HashMap<Uuid, Now> {
+        self.held().points.values().map(|p| (p.id, p.now())).collect()
     }
 
     /// Hears that something changed, without asking again and again.
@@ -125,24 +226,28 @@ impl Points {
     }
 
     /// The value becomes what `f` makes of it, kept within the bounds; `persist` writes it later.
-    /// `f` runs under the hub's lock, so it only calculates. None: there is no such point.
-    pub fn change(&self, id: Uuid, f: impl FnOnce(f64) -> f64) -> Option<f64> {
+    /// `f` runs under the hub's lock, so it only calculates. `Gone`: there is no such point;
+    /// `Kind`: `f` makes nothing of this one's kind, and it stays.
+    pub fn change(&self, id: Uuid, f: impl FnOnce(&Now) -> Option<Now>) -> Result<Now, Refused> {
         let value = {
             let mut held = self.held();
             let Held { points, dirty } = &mut *held;
-            let p = points.get_mut(&id)?;
-            p.value = clamped(f(p.value), p.value);
+            let p = points.get_mut(&id).ok_or(Refused::Gone)?;
+            if !f(&p.now()).is_some_and(|new| p.put(new)) {
+                return Err(Refused::Kind);
+            }
             p.changed = Utc::now();
             dirty.insert(id);
-            p.value
+            p.now()
         };
         self.tell();
-        Some(value)
+        Ok(value)
     }
 
-    /// A new point.
-    pub fn add(&self, name: String, unit: String, value: f64) -> Result<Point, Refused> {
-        if !valid(value) {
+    /// A new point, of the kind of its first value. Only a number has a unit.
+    pub fn add(&self, name: String, unit: String, value: impl Into<Now>) -> Result<Point, Refused> {
+        let value = value.into();
+        if !fits(&value) {
             return Err(Refused::Value);
         }
         {
@@ -155,7 +260,10 @@ impl Points {
             }
         }
         let now = Utc::now();
-        let p = Point { id: Uuid::new_v4(), name, unit, value, modified: now, changed: now };
+        let kind = value.kind();
+        let unit = if kind == PointKind::Number { unit } else { String::new() };
+        let mut p = Point { id: Uuid::new_v4(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now };
+        p.put(value);
         self.store.try_save_point(&p).map_err(Refused::Store)?;
         self.held().points.insert(p.id, p.clone());
         self.tell();
@@ -163,8 +271,8 @@ impl Points {
     }
 
     /// Name and unit of a point, and its value where one is set by hand.
-    pub fn edit(&self, id: Uuid, name: String, unit: String, value: Option<f64>) -> Result<Point, Refused> {
-        if value.is_some_and(|v| !valid(v)) {
+    pub fn edit(&self, id: Uuid, name: String, unit: String, value: Option<Now>) -> Result<Point, Refused> {
+        if value.as_ref().is_some_and(|v| !fits(v)) {
             return Err(Refused::Value);
         }
         let mut p = {
@@ -176,22 +284,27 @@ impl Points {
             p.clone()
         };
         let now = Utc::now();
+        let unit = if p.kind == PointKind::Number { unit } else { String::new() };
         if p.name != name || p.unit != unit {
             (p.name, p.unit, p.modified) = (name, unit, now);
         }
+        let by_hand = value.is_some();
         if let Some(v) = value {
-            (p.value, p.changed) = (v, now);
+            if !p.put(v) {
+                return Err(Refused::Kind);
+            }
+            p.changed = now;
         }
         self.store.try_save_point(&p).map_err(Refused::Store)?;
         {
             let mut held = self.held();
             let Held { points, dirty } = &mut *held;
             let Some(held_now) = points.get_mut(&id) else { return Err(Refused::Gone) };
-            // A rule may have counted meanwhile: without a value set by hand its count stays.
-            if value.is_some() {
+            // A rule may have written meanwhile: without a value set by hand what it wrote stays.
+            if by_hand {
                 dirty.remove(&id);
             } else {
-                (p.value, p.changed) = (held_now.value, held_now.changed);
+                (p.value, p.text, p.changed) = (held_now.value, held_now.text.clone(), held_now.changed);
             }
             *held_now = p.clone();
         }
@@ -217,15 +330,15 @@ impl Points {
             return;
         }
         let _editing = self.store.editing();
-        let due: Vec<(Uuid, f64, DateTime<Utc>)> = {
+        let due: Vec<(Uuid, f64, String, DateTime<Utc>)> = {
             let mut held = self.held();
             let ids = std::mem::take(&mut held.dirty);
-            ids.iter().filter_map(|id| held.points.get(id).map(|p| (p.id, p.value, p.changed))).collect()
+            ids.iter().filter_map(|id| held.points.get(id).map(|p| (p.id, p.value, p.text.clone(), p.changed))).collect()
         };
         let mut stored: HashMap<Uuid, Point> = self.store.points().into_iter().map(|p| (p.id, p)).collect();
-        for (id, value, changed) in due {
+        for (id, value, text, changed) in due {
             let Some(mut p) = stored.remove(&id) else { continue };
-            (p.value, p.changed) = (value, changed);
+            (p.value, p.text, p.changed) = (value, text, changed);
             // Not taken (the store said so in the log): tried again with the next round.
             if self.store.try_save_point(&p).is_err() {
                 self.held().dirty.insert(id);
@@ -256,6 +369,14 @@ mod tests {
         (store, points)
     }
 
+    /// Counts on a number as a rule does.
+    fn count(points: &Points, id: Uuid, f: impl FnOnce(f64) -> f64) -> Result<Now, Refused> {
+        points.change(id, |old| match old {
+            Now::Number(v) => Some(Now::Number(f(*v))),
+            _ => None,
+        })
+    }
+
     #[test]
     fn a_value_stays_a_number_within_the_bounds() {
         let (_store, points) = hub();
@@ -263,19 +384,19 @@ mod tests {
             assert_eq!(points.add("Cars".into(), String::new(), refused), Err(Refused::Value), "{refused}");
         }
         let id = points.add("Cars".into(), String::new(), 5.0).unwrap().id;
-        assert_eq!(points.edit(id, "Cars".into(), String::new(), Some(f64::NAN)), Err(Refused::Value));
-        assert_eq!(points.change(id, |v| v + 1.0), Some(6.0));
-        assert_eq!(points.change(id, |_| f64::NAN), Some(6.0));
-        assert_eq!(points.change(id, |_| f64::INFINITY), Some(VALUE_MOST));
-        assert_eq!(points.change(id, |v| -v * 10.0), Some(-VALUE_MOST));
-        assert_eq!(points.values().get(&id), Some(&-VALUE_MOST));
+        assert_eq!(points.edit(id, "Cars".into(), String::new(), Some(Now::Number(f64::NAN))), Err(Refused::Value));
+        assert_eq!(count(&points, id, |v| v + 1.0), Ok(Now::Number(6.0)));
+        assert_eq!(count(&points, id, |_| f64::NAN), Ok(Now::Number(6.0)));
+        assert_eq!(count(&points, id, |_| f64::INFINITY), Ok(Now::Number(VALUE_MOST)));
+        assert_eq!(count(&points, id, |v| -v * 10.0), Ok(Now::Number(-VALUE_MOST)));
+        assert_eq!(points.values().get(&id), Some(&Now::Number(-VALUE_MOST)));
     }
 
     #[test]
     fn counting_on_a_point_that_is_not_there_does_nothing_and_tells_nobody() {
         let (_store, points) = hub();
         let heard = points.subscribe();
-        assert_eq!(points.change(Uuid::new_v4(), |v| v + 1.0), None);
+        assert_eq!(count(&points, Uuid::new_v4(), |v| v + 1.0), Err(Refused::Gone));
         assert!(!heard.has_changed().unwrap() && points.values().is_empty());
     }
 
@@ -285,8 +406,8 @@ mod tests {
         let heard = points.subscribe();
         let id = points.add("Cars".into(), String::new(), 0.0).unwrap().id;
         let gone = points.add("Vans".into(), String::new(), 0.0).unwrap().id;
-        points.change(id, |v| v + 3.0);
-        points.change(gone, |v| v + 1.0);
+        count(&points, id, |v| v + 3.0).unwrap();
+        count(&points, gone, |v| v + 1.0).unwrap();
         assert!(heard.has_changed().unwrap());
         assert!(store.points().iter().all(|p| p.value == 0.0), "a count does not write by itself");
         // Renamed in the database, deleted there: the values go into what is there.
@@ -296,7 +417,44 @@ mod tests {
         store.try_delete_point(gone).unwrap();
         points.persist();
         assert_eq!(store.points().iter().map(|p| (p.name.clone(), p.value)).collect::<Vec<_>>(), [("Trucks".to_string(), 3.0)]);
-        assert_eq!(Points::new(store).values().get(&id), Some(&3.0));
+        assert_eq!(Points::new(store).values().get(&id), Some(&Now::Number(3.0)));
+    }
+
+    #[test]
+    fn a_switch_and_a_text_keep_their_kind_take_no_unit_and_are_written_and_read_again() {
+        let (store, points) = hub();
+        let door = points.add("Door".into(), "cars".into(), Now::Switch(true)).unwrap();
+        assert_eq!((door.kind, door.value, door.unit.as_str(), door.text.as_str()), (PointKind::Switch, 1.0, "", ""));
+        let note = points.add("Note".into(), "cars".into(), Now::Text(String::new())).unwrap();
+        assert_eq!((note.kind, note.value, note.unit.as_str(), note.text.as_str()), (PointKind::Text, 0.0, "", ""));
+        for refused in ["x".repeat(TEXT_MOST + 1), "a\nb".into()] {
+            assert_eq!(points.add("More".into(), String::new(), Now::Text(refused.clone())), Err(Refused::Value));
+            assert_eq!(points.edit(note.id, "Note".into(), String::new(), Some(Now::Text(refused))), Err(Refused::Value));
+        }
+        // A value of another kind is not taken, and nothing changes.
+        assert_eq!(points.edit(door.id, "Door".into(), String::new(), Some(Now::Number(1.0))), Err(Refused::Kind));
+        assert_eq!(points.change(note.id, |_| Some(Now::Switch(true))), Err(Refused::Kind));
+        assert_eq!(points.change(door.id, |_| None), Err(Refused::Kind));
+        assert_eq!(points.change(door.id, |_| Some(Now::Switch(false))), Ok(Now::Switch(false)));
+        assert_eq!(points.change(note.id, |_| Some(Now::Text("Gate 2".into()))), Ok(Now::Text("Gate 2".into())));
+        points.persist();
+        let again = Points::new(store);
+        assert_eq!((again.values().get(&door.id), again.values().get(&note.id)), (Some(&Now::Switch(false)), Some(&Now::Text("Gate 2".into()))));
+    }
+
+    #[test]
+    fn a_data_point_stored_without_a_kind_is_a_number() {
+        let path = std::env::temp_dir().join(format!("oxc-points-{}.db", Uuid::new_v4().simple()));
+        let id = Uuid::new_v4();
+        {
+            let db = rusqlite::Connection::open(&path).unwrap();
+            db.execute("CREATE TABLE points(id TEXT PRIMARY KEY, json TEXT NOT NULL)", []).unwrap();
+            let json = format!(r#"{{"id":"{id}","name":"Cars","unit":"cars","value":4.0,"modified":"2026-01-01T00:00:00Z","changed":"2026-01-01T00:00:00Z"}}"#);
+            db.execute("INSERT INTO points(id, json) VALUES(?1, ?2)", rusqlite::params![id.to_string(), json]).unwrap();
+        }
+        let points = Points::new(Arc::new(Store::open(&path).unwrap()));
+        let p = points.get(id).unwrap();
+        assert_eq!((p.kind, p.value, p.unit.as_str(), p.text.as_str()), (PointKind::Number, 4.0, "cars", ""));
     }
 
     #[test]

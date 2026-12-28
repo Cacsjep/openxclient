@@ -459,7 +459,7 @@ pub struct AppState {
     pub ptz: Arc<crate::ptz::Ptz>,
     /// XVideo-Wall: the pages that follow it and the events socket it listens to.
     pub wall: Arc<crate::wall::Wall>,
-    /// Data points: named numbers of our own.
+    /// Data points: named values of our own.
     pub points: Arc<crate::points::Points>,
     /// The rules of XRules, what they remember and their run log.
     pub xrules: Arc<crate::xengine::XRules>,
@@ -11638,6 +11638,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_data_point_that_is_on_or_off_or_a_text_takes_values_of_its_kind_and_keeps_its_kind() {
+        let (app, at) = served("point-kinds", None, true).await;
+        // An administrator of its own: the changes a minute are counted by the user's name, over all tests.
+        sign_in(&app, "kinds", "kinds", true, "http://127.0.0.1:9");
+        let me = [("Cookie", "oxc_session=kinds"), ("Content-Type", "application/json")];
+        let (status, door) = ask_json(at, "POST", "/api/points", &me, &json!({ "name": "Door", "kind": "switch", "unit": "cars", "value": 1 }).to_string()).await;
+        assert_eq!((status, door["kind"].as_str(), door["value"].as_f64(), door["unit"].as_str(), door["text"].as_str()), (200, Some("switch"), Some(1.0), Some(""), Some("")), "{door}");
+        let (status, note) = ask_json(at, "POST", "/api/points", &me, &json!({ "name": "Note", "kind": "text", "text": " shut " }).to_string()).await;
+        assert_eq!((status, note["kind"].as_str(), note["value"].as_f64(), note["text"].as_str()), (200, Some("text"), Some(0.0), Some("shut")), "{note}");
+        for (body, said) in [
+            (json!({ "name": "A", "kind": "colour" }), "A data point holds a number, on or off, or a text."),
+            (json!({ "name": "A", "kind": "switch", "value": 2 }), "A data point that is on or off has the value 1 or 0."),
+            (json!({ "name": "A", "kind": "switch", "text": "on" }), "This value does not fit the kind of the data point."),
+            (json!({ "name": "A", "kind": "text", "value": 3 }), "This value does not fit the kind of the data point."),
+            (json!({ "name": "A", "kind": "text", "text": "x".repeat(201) }), "A text has at most 200 characters, on one line."),
+            (json!({ "name": "A", "kind": "text", "text": "a\nb" }), "A text has at most 200 characters, on one line."),
+            (json!({ "name": "A", "text": "x" }), "This value does not fit the kind of the data point."),
+        ] {
+            assert_eq!(ask(at, "POST", "/api/points", &me, &body.to_string()).await, (400, said.into()), "{body}");
+        }
+        let path = |p: &Value| format!("/api/points/{}", p["id"].as_str().unwrap());
+        let other = json!({ "name": "Door", "kind": "text", "modified": door["modified"] });
+        assert_eq!(ask(at, "PUT", &path(&door), &me, &other.to_string()).await, (400, "The kind of a data point cannot be changed. Make a new one.".into()));
+        let off = json!({ "name": "Door", "kind": "switch", "value": 0, "modified": door["modified"] });
+        let (status, off) = ask_json(at, "PUT", &path(&door), &me, &off.to_string()).await;
+        assert_eq!((status, off["value"].as_f64()), (200, Some(0.0)), "{off}");
+        let open = json!({ "name": "Note", "text": "open", "modified": note["modified"] });
+        let (status, open) = ask_json(at, "PUT", &path(&note), &me, &open.to_string()).await;
+        assert_eq!((status, open["text"].as_str()), (200, Some("open")), "{open}");
+        let audit: Vec<(String, String)> = app.store.audit_page("Data point", 0, 20).0.into_iter().rev().filter(|a| a.success).map(|a| (a.action, a.detail)).collect();
+        let told: Vec<(&str, &str)> = audit.iter().map(|(a, d)| (a.as_str(), d.as_str())).collect();
+        assert_eq!(told, [
+            ("Data point created", "Door: on"),
+            ("Data point created", "Note: text \"shut\""),
+            ("Data point value set", "Door: state: on -> off"),
+            ("Data point value set", "Note: text: \"shut\" -> \"open\""),
+        ]);
+        // The socket of the page of the rules says a switch as 1 or 0 and a text as its text.
+        let mut request = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(format!("ws://{at}/api/xrules/live")).unwrap();
+        request.headers_mut().insert("cookie", "oxc_session=kinds".parse().unwrap());
+        request.headers_mut().insert("origin", format!("http://{at}").parse().unwrap());
+        let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        let values = word(&mut ws, "points").await;
+        assert_eq!((&values[door["id"].as_str().unwrap()], &values[note["id"].as_str().unwrap()]), (&json!(0), &json!("open")));
+        let (status, listed) = ask_json(at, "GET", "/api/points", &me, "").await;
+        assert_eq!((status, listed["points"][0]["kind"].as_str(), listed["points"][1]["text"].as_str()), (200, Some("switch"), Some("open")), "{listed}");
+    }
+
+    #[tokio::test]
     async fn what_somebody_else_changed_since_the_page_read_it_is_not_written_over() {
         let (app, at) = served("two-administrators", None, true).await;
         let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
@@ -12495,8 +12544,8 @@ mod tests {
         assert_eq!(ask_json(at, "GET", &shown[2], &anna, "").await.1["items"]["points"], items["points"]);
         let values = |a: f64| {
             let mut all = serde_json::Map::new();
-            all.insert(cars.to_string(), json!({ "name": "Cars", "unit": "cars", "value": a }));
-            all.insert(vans.to_string(), json!({ "name": "Vans", "unit": "cars", "value": 1.0 }));
+            all.insert(cars.to_string(), json!({ "name": "Cars", "unit": "cars", "kind": "number", "value": a, "text": "" }));
+            all.insert(vans.to_string(), json!({ "name": "Vans", "unit": "cars", "kind": "number", "value": 1.0, "text": "" }));
             json!({ "points": all })
         };
         for (mine, theirs) in [(&shown[0], &shown[1]), (&shown[2], &shown[3])] {
@@ -12506,7 +12555,7 @@ mod tests {
         }
         assert_eq!(ask(at, "GET", &format!("/api/viewing/dashboards/{}/points", Uuid::new_v4()), &anna, "").await.0, 404);
         assert_eq!(ask(at, "GET", &format!("/api/viewing/maps/{}/points", Uuid::new_v4()), &anna, "").await.0, 404);
-        app.points.change(cars, |v| v + 1.0);
+        app.points.change(cars, |_| Some(crate::points::Now::Number(4.0))).unwrap();
         assert_eq!(ask_json(at, "GET", &format!("{}/points", shown[0]), &anna, "").await.1, values(4.0));
         // A copy shows them too.
         let id = |seen: &str| seen.rsplit('/').next().unwrap().to_string();

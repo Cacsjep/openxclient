@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::api::Why;
 use crate::events::Event;
 use crate::milestone::Milestone;
-use crate::points::Points;
+use crate::points::{Now, Points, Refused as PointRefused};
 use crate::recorders::Recorders;
 use crate::store::Store;
 use crate::sync::Conn;
@@ -238,7 +238,7 @@ fn stopped(run: &Run) -> Option<&Stop> {
 }
 
 /// `at` with the local weekday and minute of the day of this computer.
-fn now_at(at: i64, points: &HashMap<Uuid, f64>) -> Moment<'_> {
+fn now_at(at: i64, points: &HashMap<Uuid, Now>) -> Moment<'_> {
     let local = DateTime::from_timestamp_millis(at).unwrap_or_default().with_timezone(&Local);
     let weekday = u8::try_from(local.weekday().number_from_monday()).unwrap_or(1);
     let minute = u16::try_from(local.hour() * 60 + local.minute()).unwrap_or(0);
@@ -443,6 +443,7 @@ impl XRules {
     /// nodes last struck.
     pub fn save(&self, mut rule: Rule) -> Result<Rule, Refused> {
         rule.tidy_and_check().map_err(Refused::Invalid)?;
+        rule.fits(&self.points.values()).map_err(Refused::Invalid)?;
         {
             let held = self.held();
             if !held.contains_key(&rule.id) && held.len() >= RULES_AT_MOST {
@@ -477,7 +478,7 @@ impl XRules {
         Ok(())
     }
 
-    /// The name of a rule that counts on or compares the data point, when one does.
+    /// The name of a rule that writes or compares the data point, when one does.
     pub fn uses_point(&self, id: Uuid) -> Option<String> {
         let uses = |n: &Node| matches!(&n.kind, Kind::Point { point, .. } | Kind::Compare { point, .. } if Uuid::parse_str(point).is_ok_and(|p| p == id));
         self.list().into_iter().find(|r| r.nodes.iter().any(uses)).map(|r| r.name)
@@ -849,10 +850,13 @@ impl XRules {
                     Some(pages) => format!("{pages} pages were told"),
                 })
             }
-            Kind::Point { point, op, value } => {
+            Kind::Point { point, op, value, text } => {
                 let id = Uuid::parse_str(point).map_err(|_| NOTHING_CHOSEN.to_string())?;
                 let number = value.unwrap_or(if *op == Op::Set { 0.0 } else { 1.0 });
-                let new = self.points.change(id, |old| applied(*op, number, old)).ok_or("This data point no longer exists")?;
+                let new = self.points.change(id, |old| applied(*op, number, text.as_deref(), old)).map_err(|why| match why {
+                    PointRefused::Gone => "This data point no longer exists",
+                    _ => "This action does not fit the kind of its data point",
+                })?;
                 Ok(format!("Now {new}"))
             }
             Kind::Trigger { event } => {
@@ -1077,6 +1081,56 @@ mod tests {
         assert!(hub.list().is_empty() && hub.store.xrules().is_empty());
     }
 
+    /// An "Event" node "a" wired to the node "p".
+    fn then(body: Value) -> Rule {
+        let mut rule = counting(Uuid::new_v4(), motion(), None);
+        let mut body = body;
+        (body["id"], body["x"], body["y"]) = (json!("p"), json!(0), json!(0));
+        rule.nodes[1] = serde_json::from_value(body).unwrap();
+        rule
+    }
+
+    #[tokio::test]
+    async fn a_rule_switches_and_sets_data_points_and_another_compares_them() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-kinds"));
+        let door = points.add("Door".into(), String::new(), Now::Switch(false)).unwrap().id;
+        let note = points.add("Note".into(), String::new(), Now::Text(String::new())).unwrap().id;
+        let cars = points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        let toggles = hub.save(then(json!({ "kind": "point", "point": door.to_string(), "op": "toggle" }))).unwrap().id;
+        let writes = hub.save(then(json!({ "kind": "point", "point": note.to_string(), "op": "set", "text": "open" }))).unwrap().id;
+        // An event, and only if the door is on and the note says "open".
+        let mut reads = counting(cars, motion(), Some(json!({ "kind": "only" })));
+        for (id, slot, mut body) in [("d", 1, json!({ "kind": "compare", "point": door.to_string(), "is": "on" })), ("t", 2, json!({ "kind": "compare", "point": note.to_string(), "is": "exactly", "text": "open" }))] {
+            (body["id"], body["x"], body["y"]) = (json!(id), json!(0), json!(0));
+            reads.nodes.push(serde_json::from_value(body).unwrap());
+            reads.wires.push(Wire { from: id.into(), to: "n".into(), slot });
+        }
+        let reads = hub.save(reads).unwrap().id;
+        for (n, id) in [reads, toggles, writes, reads].into_iter().enumerate() {
+            hub.test(id, "a", true).unwrap();
+            rows(&hub, n + 1).await;
+        }
+        let log = rows(&hub, 4).await;
+        assert!(log[0].outcome.starts_with("Stopped at \"Only if\""), "{}", log[0].outcome);
+        assert_eq!((log[1].outcome.as_str(), log[3].outcome.as_str()), ("Ran: 1 action ok", "Ran: 1 action ok"));
+        assert_eq!((points.values().get(&door), points.values().get(&note), points.values().get(&cars)), (Some(&Now::Switch(true)), Some(&Now::Text("open".into())), Some(&Now::Number(1.0))));
+    }
+
+    #[tokio::test]
+    async fn a_rule_that_does_not_fit_the_kind_of_its_data_point_is_refused_when_saved_and_fails_when_run() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-unfit"));
+        let cars = points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        let unfit = then(json!({ "kind": "point", "point": cars.to_string(), "op": "on" }));
+        assert_eq!(hub.save(unfit.clone()), Err(Refused::Invalid("The data point of \"Data point\" is a number: it is counted up, down or set to a number.".into())));
+        assert!(hub.list().is_empty());
+        // As if it had been stored all the same.
+        hub.store.try_save_xrule(&unfit).unwrap();
+        let (_, _, points, hub) = hub_on(hub.store.clone());
+        hub.run_now(unfit.id, "p").unwrap();
+        assert_eq!(rows(&hub, 1).await[0].outcome, "Ran, 1 of 1 failed: This action does not fit the kind of its data point");
+        assert_eq!(points.values().get(&cars), Some(&Now::Number(0.0)));
+    }
+
     #[tokio::test]
     async fn an_event_of_the_socket_runs_the_rules_that_wait_for_it() {
         let base = stand_in(|head, _| {
@@ -1197,7 +1251,7 @@ mod tests {
     }
 
     /// A moment `ms` since 1970, for what is told the time.
-    fn moment(ms: i64, points: &HashMap<Uuid, f64>) -> Moment<'_> {
+    fn moment(ms: i64, points: &HashMap<Uuid, Now>) -> Moment<'_> {
         Moment { at: ms, weekday: 1, minute: 0, points }
     }
 

@@ -11,6 +11,15 @@ export const ruleDay = (d, how) => dayWord(d % 7, how);
 export const daysList = (days) => (days?.length ? [...days].sort((a, b) => a - b).map((d) => ruleDay(d)).join(', ') : '');
 const listed = (words, last) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} ${last} ${words[words.length - 1]}`);
 export const RELATIONS = { above: 'Above', below: 'Below', equal: 'Equal to', atleast: 'At least', atmost: 'At most' };
+/** A text of a data point in quotes, cut when long. */
+export const quoted = (text, most = 30) => `"${String(text ?? '').length > most ? `${String(text).slice(0, most - 1)}…` : text ?? ''}"`;
+/** The kind of the data point of a node: as the page knows the point (`of`), else as what the node holds says. */
+export function nodeKind(n) {
+  if (n.of) return n.of;
+  if (n.is === 'on' || n.is === 'off' || ['on', 'off', 'toggle'].includes(n.op)) return 'switch';
+  if (n.is === 'exactly' || (n.op === 'set' && typeof n.text === 'string' && (n.value ?? null) === null)) return 'text';
+  return 'number';
+}
 
 const eventName = (n) => n.label || (n.event ? 'an event' : 'an event not chosen yet');
 const every = (n) => (n.every === 60 ? 'Every hour' : n.every === 1 ? 'Every minute' : `Every ${n.every} minutes`);
@@ -18,7 +27,10 @@ const timeHead = (n) => (n.at ? `At ${n.at}${daysList(n.days) ? ` on ${daysList(
 
 function conditionWords(n) {
   if (n.kind === 'schedule') return `it is between ${n.from} and ${n.to}${daysList(n.days) ? ` on ${daysList(n.days)}` : ''}`;
-  return `${n.point ? n.label || 'a data point' : 'a data point not chosen yet'} is ${(RELATIONS[n.is] || n.is).toLowerCase()} ${n.value}`;
+  const what = n.point ? n.label || 'a data point' : 'a data point not chosen yet';
+  if (nodeKind(n) === 'switch') return `${what} is ${n.is}`;
+  if (nodeKind(n) === 'text') return `${what} is exactly ${quoted(n.text)}`;
+  return `${what} is ${(RELATIONS[n.is] || n.is).toLowerCase()} ${n.value}`;
 }
 
 const actionWords = (n) => {
@@ -30,6 +42,8 @@ const actionWords = (n) => {
     case 'output': return `switch ${n.on ? 'on' : 'off'} ${n.output ? named('an output') : 'an output'}`;
     case 'point': {
       const what = n.point ? named('a data point') : 'a data point';
+      if (nodeKind(n) === 'switch') return `switch ${what} ${n.op === 'toggle' ? 'over' : n.op}`;
+      if (nodeKind(n) === 'text') return `set ${what} to ${quoted(n.text)}`;
       const value = n.value ?? (n.op === 'set' ? 0 : 1);
       return n.op === 'set' ? `set ${what} to ${value}` : `count ${what} ${n.op === 'down' ? 'down' : 'up'} by ${value}`;
     }
@@ -108,19 +122,20 @@ export function ago(ms) {
 }
 const left = (ms) => Math.max(1, Math.ceil(ms / 1000));
 
-/** What an action said, a counted data point with its unit: "Now 10 cars". */
-const saidWords = (a, unit) => {
+/** What an action said: a counted data point with its unit ("Now 10 cars"), a long text of one cut. */
+const saidWords = (a, point) => {
   const said = String(a.said || (a.ok ? 'Done' : 'Failed'));
-  const u = unit?.(a.node);
-  return u && /^Now -?[\d.e+]+$/.test(said) ? `${said} ${u}` : said;
+  const p = point?.(a.node);
+  if (p?.kind === 'text') return said.length > 60 ? `${said.slice(0, 59)}…` : said;
+  return p?.unit && /^Now -?[\d.e+]+$/.test(said) ? `${said} ${p.unit}` : said;
 };
 
 /**
  * The status message of the service as the canvas wants it: { node id: { lines: [{ text, tone }], on } }. A line may
  * have `short`, what a chip says of it, and that of a join's input has `seen`. `title(node)`
- * names a node, `time(ms)` writes a moment, `unit(id)` is the unit of the data point of a node, `now` is in milliseconds.
+ * names a node, `time(ms)` writes a moment, `point(id)` is { kind, unit } of the data point of a node, `now` is in milliseconds.
  */
-export function liveStatus(rule, status, now, { title, time, unit }) {
+export function liveStatus(rule, status, now, { title, time, point }) {
   const out = {};
   const put = (id, line) => { (out[id] ||= { lines: [] }).lines.push(line); };
   for (const s of status?.nodes || []) {
@@ -141,17 +156,17 @@ export function liveStatus(rule, status, now, { title, time, unit }) {
     }
   }
   for (const [id, a] of Object.entries(status?.actions || {})) {
-    put(id, { text: `${saidWords({ ...a, node: id }, unit).replace(/\.$/, '')}, ${time(a.time)}`, tone: a.ok ? 'ok' : 'bad' });
+    put(id, { text: `${saidWords({ ...a, node: id }, point).replace(/\.$/, '')}, ${time(a.time)}`, tone: a.ok ? 'ok' : 'bad' });
   }
   return out;
 }
 
 /** A run of the log on the canvas: what stopped it under its node, the result of each action under its own. */
-export function runStatus(row, unit) {
+export function runStatus(row, point) {
   const out = {};
   const put = (id, line) => { (out[id] ||= { lines: [] }).lines.push(line); };
   for (const s of row?.detail?.stops || []) put(s.node, { text: s.said, tone: 'off' });
-  for (const a of row?.detail?.actions || []) put(a.node, { text: saidWords(a, unit), tone: a.ok ? 'ok' : 'bad' });
+  for (const a of row?.detail?.actions || []) put(a.node, { text: saidWords(a, point), tone: a.ok ? 'ok' : 'bad' });
   return out;
 }
 
