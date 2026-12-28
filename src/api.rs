@@ -3819,7 +3819,7 @@ pub fn routes() -> Router<App> {
         .route("/api/sound/{camera}", get(viewing::sound))
         .route("/api/archive/sequence", get(viewing::sequence))
         .route("/api/bookmarks", get(bookmarks::list).post(bookmarks::create))
-        .route("/api/bookmarks/{id}", put(bookmarks::change).delete(bookmarks::remove))
+        .route("/api/bookmarks/{id}", get(bookmarks::one).put(bookmarks::change).delete(bookmarks::remove))
         .route("/api/locks", get(locks::list).post(locks::create))
         .route("/api/locks/{id}", delete(locks::remove))
         .route("/api/archive/timelines", get(viewing::timelines))
@@ -11600,6 +11600,9 @@ mod tests {
     /// What a stand-in was sent: (user, method).
     type Sent = Arc<Mutex<Vec<(String, String)>>>;
 
+    const GONE_BOOKMARK: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c01";
+    const REFUSED_BOOKMARK: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c02";
+
     fn milestone_with_bookmarks() -> (String, Sent) {
         let sent = Arc::new(Mutex::new(vec![]));
         let log = sent.clone();
@@ -11620,6 +11623,9 @@ mod tests {
                 return match method.as_str() {
                     "Login" => (200, crate::recorders::tests::LOGIN_REPLY.into()),
                     "BookmarkSearchTime2" => (200, envelope(format!("<BookmarkSearchTime2Response xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><BookmarkSearchTime2Result><Bookmark>{}</Bookmark></BookmarkSearchTime2Result></BookmarkSearchTime2Response>", one("Night shift")))),
+                    // As a server may answer that has no such bookmark, or refuses it in its own words.
+                    "BookmarkGet" if body.contains(GONE_BOOKMARK) => (200, envelope("<BookmarkGetResponse xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"/>".into())),
+                    "BookmarkGet" if body.contains(REFUSED_BOOKMARK) => (500, envelope("<s:Fault><faultstring>Access to Yard denied</faultstring></s:Fault>".into())),
                     "BookmarkGet" => (200, envelope(format!("<BookmarkGetResponse xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><BookmarkGetResult>{}</BookmarkGetResult></BookmarkGetResponse>", one("Night shift")))),
                     "BookmarkGetNewReference" => (200, envelope("<BookmarkGetNewReferenceResponse xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><BookmarkGetNewReferenceResult><Reference>no.000184</Reference></BookmarkGetNewReferenceResult></BookmarkGetNewReferenceResponse>".into())),
                     "BookmarkCreate" | "BookmarkUpdate" => (200, envelope(format!("<{method}Response xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><{method}Result>{}</{method}Result></{method}Response>", one("Gate")))),
@@ -11686,6 +11692,37 @@ mod tests {
             let entries = app.store.audit_page(action, 0, 10).0;
             assert!(entries.len() == 1 && entries[0].success && entries[0].detail.starts_with(detail), "{action}: {:?}", entries.iter().map(|e| &e.detail).collect::<Vec<_>>());
         }
+    }
+
+    #[tokio::test]
+    async fn a_link_to_a_bookmark_tells_who_may_not_see_it_no_more_than_that_of_one_that_is_gone() {
+        let (base, _) = milestone_with_bookmarks();
+        let (app, at) = served("bookmark-link", Some(&base), true).await;
+        for (user, admin) in [("boss", true), ("viewer", false), ("nobody", false)] {
+            sign_in(&app, user, user, admin, &base);
+        }
+        let go = |user: &'static str, method: &'static str, id: &'static str, body: &'static str| async move {
+            let cookie = format!("oxc_session={user}");
+            ask(at, method, &format!("/api/bookmarks/{id}"), &[("Cookie", cookie.as_str()), ("Content-Type", "application/json")], body).await
+        };
+        for user in ["boss", "viewer"] {
+            let (status, body) = go(user, "GET", BOOKMARK, "").await;
+            let read: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!((status, &read["bookmark"]["camera"], &read["bookmark"]["at"]), (200, &json!(CAM1), &json!(1797536218328i64)), "{body}");
+        }
+        let same = (404, "This bookmark is gone, or not yours to see.".to_string());
+        assert_eq!(go("nobody", "GET", BOOKMARK, "").await, same);
+        for user in ["boss", "viewer", "nobody"] {
+            assert_eq!(go(user, "GET", GONE_BOOKMARK, "").await, same);
+            assert_eq!(go(user, "GET", REFUSED_BOOKMARK, "").await, same);
+        }
+        // Changing and deleting tell nothing more.
+        for id in [BOOKMARK, GONE_BOOKMARK, REFUSED_BOOKMARK] {
+            assert_eq!(go("nobody", "PUT", id, r#"{"header":"Gate","begin":1797535697536,"at":1797535707536,"end":1797535737536}"#).await, same);
+            assert_eq!(go("nobody", "DELETE", id, "").await, same);
+        }
+        assert_eq!(go("viewer", "GET", "no-id", "").await.0, 400);
+        assert_eq!(ask(at, "GET", &format!("/api/bookmarks/{BOOKMARK}"), &[], "").await.0, 401);
     }
 
     #[tokio::test]

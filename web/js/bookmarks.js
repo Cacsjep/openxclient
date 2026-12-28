@@ -46,6 +46,15 @@ export async function bookmarkBeside(ids, time, dir) {
   return { b: null, may: true };
 }
 
+/** One bookmark by its id, for a link to it; refused in the same words when it is gone and when the user may not see it. */
+export async function readBookmark(id) {
+  const { bookmark: b } = await get(`bookmarks/${encodeURIComponent(id)}`);
+  return { ...b, camera: String(b.camera).toLowerCase() };
+}
+
+/** Copies the link to a bookmark: its id only (and the view's), never its camera or time, which whoever has the link may not be allowed to know. */
+const copyLink = (label, target) => h('button', { class: 'pill tiny', type: 'button', onclick: () => navigator.clipboard.writeText(`${location.origin}${location.pathname}#viewing/${target}`).then(() => toast('Copied', { kind: 'ok' }), (e) => toast(e.message, { kind: 'bad' })) }, label);
+
 const spanOf = (b) => {
   const day = when(b.begin, 'date');
   return `${day} ${when(b.begin, 'time')} – ${when(b.end, 'date') === day ? '' : `${when(b.end, 'date')} `}${when(b.end, 'time')}`;
@@ -132,8 +141,9 @@ export function bookmarkCard(b, camera) {
 /**
  * A bookmark to add (`b` null: at `at` on `camera`) or to change and delete. Resolves to 'saved', 'removed' or ''.
  * `may` is what the user may do with the bookmarks of the camera; a bookmark the user may not change is shown read only.
+ * `view`: the id of the view it is seen in, which a link may open it in.
  */
-export async function bookmarkDialog({ b = null, camera, at = Date.now(), may = {} }) {
+export async function bookmarkDialog({ b = null, camera, at = Date.now(), may = {}, view = '' }) {
   const adding = !b;
   const editable = adding ? !!may.add : !!may.edit;
   const header = h('ak-field', { label: 'Header', value: b?.header || '', maxlength: '100', disabled: !editable });
@@ -145,6 +155,7 @@ export async function bookmarkDialog({ b = null, camera, at = Date.now(), may = 
   for (const f of [begin, end]) for (const i of f.querySelectorAll('input')) i.disabled = !editable;
   const body = h('div', { class: 'bm-form' },
     h('div', { class: 'sec' }, [camera.name, b?.reference, b?.user].filter(Boolean).join(' · ')),
+    b && navigator.clipboard ? h('div', { class: 'bm-links' }, copyLink('Copy link', `bookmark/${b.id}`), view ? copyLink('Copy link with this view', `bookmark/${b.id}/xview/${view}`) : null) : null,
     header, text,
     h('div', { class: 'bm-span' }, h('div', {}, h('span', { class: 'cap' }, 'From'), begin), h('div', {}, h('span', { class: 'cap' }, 'To'), end)));
   const values = () => {

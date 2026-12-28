@@ -116,6 +116,7 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("GET", "/api/archive/boxes", "finds of metadata: personal data"),
     ("GET", "/api/archive/search/picture", "a picture"),
     ("POST", "/api/bookmarks", "a change: stage 3"),
+    ("GET", "/api/bookmarks/{id}", "what a link opens: bookmarks_list has them all"),
     ("PUT", "/api/bookmarks/{id}", "a change: stage 3"),
     ("DELETE", "/api/bookmarks/{id}", "a change: stage 3"),
     ("POST", "/api/locks", "an action: stage 3"),

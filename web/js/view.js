@@ -9,7 +9,7 @@ import { S, CAM_TONE } from './state.js';
 import { liveView, mirrorView, streamFor, sameStep, sharpest } from './live.js';
 import { client, onClient } from './client.js';
 import { archiveSession, timeline, momentTimeline, pastGap, clockText, dayText } from './archive.js';
-import { bookmarkBeside, bookmarkDialog, bookmarkList } from './bookmarks.js';
+import { bookmarkBeside, bookmarkDialog, bookmarkList, readBookmark } from './bookmarks.js';
 import { lockDialog, lockView, firstSpan, lockList } from './locks.js';
 import { metadataSearch } from './metasearch.js';
 import { objectSearch } from './objectsearch.js';
@@ -1750,6 +1750,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   /** Shows what was picked (in the tree, by a link): in the open tab, or in a new one when it is pinned or `fresh` is asked for. A running sequence ends. */
   function show(next, fresh = false, here = false) {
     pendingX = null; // something else was picked while the views were still read
+    linkNo++;
     tabs.stop();
     if (next) tabs.put(next, fresh ? 'new' : here ? 'here' : 'auto');
     apply(next ? tabs.active?.shown || next : null);
@@ -2094,8 +2095,10 @@ export function mountViewing({ tools, target = '', configure = null }) {
     bookListOpen?.close();
     bookListOpen = bookmarkList({ cameras: cameras.map((r) => ({ id: r.id, name: r.name })), go: (b) => goTo([b.camera], b.at) });
   }
+  /** Whether a view as Milestone has it holds this camera (in small letters). */
+  const holds = (view, camera) => !!view?.cells.some((c) => String(c.camera || '').toLowerCase() === camera);
   async function openBookmark(b) {
-    const outcome = await bookmarkDialog({ b, camera: camOf(b.camera), may: line?.bookmarkRights(b.camera) || {} });
+    const outcome = await bookmarkDialog({ b, camera: camOf(b.camera), may: line?.bookmarkRights(b.camera) || {}, view: shown?.kind === 'xview' && holds(shown.view, b.camera) ? shown.view.id : '' });
     if (outcome && !dead) line?.reload();
   }
 
@@ -2298,11 +2301,17 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (!applied) apply(tabs.active ? tabs.active.shown ?? null : null); // a link of an alarm opened the mode: the grid shows its tab
       return undefined;
     }
+    if (kind === 'bookmark') {
+      if (!applied) apply(tabs.active ? tabs.active.shown ?? null : null);
+      openBookmarkLink(id || '', wants === 'xview' ? at || '' : '');
+      return undefined;
+    }
+    linkNo++;
     endSearch();
     mode = wanted = wants === 'archive' ? 'archive' : 'live';
     if (wanted === 'live') forgetReason();
     // Only a time recordings can be of (the bounds of the service): the timeline of a time no date can be never comes to its end.
-    startAt = Number(at) >= 946684800000 && Number(at) <= Date.now() + 86400000 ? Number(at) : 0;
+    startAt = playable(at);
     picked = [];
     if (kind === 'alarmstats') return show(statsShown());
     if (kind === 'dashboard' && /^[0-9a-f-]{36}$/i.test(id || '')) return show(dashShown(id.toLowerCase()));
@@ -2336,6 +2345,40 @@ export function mountViewing({ tools, target = '', configure = null }) {
     }
     // Nothing (else) to show: the open tab stays as it is.
     return apply(tabs.active ? tabs.active.shown ?? null : null);
+  }
+  const playable = (time) => (Number(time) >= 946684800000 && Number(time) <= Date.now() + 86400000 ? Number(time) : 0);
+  let linkNo = 0; // of the link or pick last followed: a bookmark read for an older one opens nothing
+  /**
+   * A link to a bookmark (`bookmark/<id>`, `bookmark/<id>/xview/<view>`): its camera in the Archive at its moment, or the view with
+   * its camera's cell chosen. The view is opened only when it holds that camera; nothing is shown before the service
+   * has said that the user may see the bookmark.
+   */
+  async function openBookmarkLink(id, viewId) {
+    const mine = ++linkNo;
+    let b;
+    try { b = await readBookmark(id); } catch (e) { if (!dead && mine === linkNo) toast(e.message, { kind: 'warn' }); return; }
+    if (viewId && xgroups === null) { try { await loadX(); } catch { /* the view is not to be had: said below */ } }
+    if (dead || mine !== linkNo) return;
+    const cam = cams.get(camOf(b.camera).id);
+    if (!cam) { toast('The camera of this bookmark is not shown: it is switched off, or gone.', { kind: 'warn' }); return; }
+    if (!cam.playback) toast('Milestone does not allow you to play back the recordings of this camera.', { kind: 'warn' });
+    let next = null;
+    if (viewId) {
+      const view = xfind(viewId)?.v;
+      next = holds(view, b.camera) ? shownOfKey(`xv:${viewId}`) : null;
+      // Recordings are played for the first cameras of a large view only.
+      const unplayed = next && [...new Set(next.cells.filter(Boolean))].indexOf(cam.id) >= playMost;
+      if (unplayed) next = null;
+      if (!next) toast(unplayed ? 'The view of this link has too many cameras to play this one: it is shown alone.' : 'The view of this link does not have the camera of this bookmark, is gone, or is not yours to see: the camera is shown alone.', { kind: 'warn' });
+    }
+    endSearch();
+    picked = next ? [] : [cam.id];
+    mode = wanted = 'archive';
+    startAt = playable(b.at);
+    show(next || camsShown([cam.id], `c:${cam.id}@all`));
+    const cell = cells.find((c) => c.cam?.id === cam.id);
+    if (cell) select(cell.index);
+    if (session) hopped = { s: session, at: b.at }; // the jump buttons go on from it
   }
   let pendingX = null;
   let loaded = false; // the cameras were read (there may be none)
