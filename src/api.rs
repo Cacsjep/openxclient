@@ -461,7 +461,7 @@ pub struct AppState {
     pub ptz: Arc<crate::ptz::Ptz>,
     /// XVideo-Wall: the pages that follow it and the events socket it listens to.
     pub wall: Arc<crate::wall::Wall>,
-    /// Data points: named numbers of our own.
+    /// Data points: named values of our own.
     pub points: Arc<crate::points::Points>,
     /// The rules of XRules, what they remember and their run log.
     pub xrules: Arc<crate::xengine::XRules>,
@@ -931,7 +931,7 @@ fn shown_query(path: &str, query: Option<&str>) -> String {
 
 /// What the page asks for every few seconds: a line only as detail, unless something is off.
 fn polled(method: &Method, path: &str) -> bool {
-    *method == Method::GET && (matches!(path, "/api/status" | "/api/session" | "/api/log" | "/api/log/settings" | "/api/reports" | "/api/exports" | "/api/licenses/devices" | "/api/servers" | "/api/alarms/changes" | "/api/roleeditor/overall" | "/api/tasks") || path.starts_with("/api/status/"))
+    *method == Method::GET && (matches!(path, "/api/status" | "/api/session" | "/api/log" | "/api/log/settings" | "/api/reports" | "/api/exports" | "/api/licenses/devices" | "/api/servers" | "/api/alarms/changes" | "/api/roleeditor/overall" | "/api/tasks") || path.starts_with("/api/status/") || path.starts_with("/api/viewing/") && path.ends_with("/points"))
 }
 
 /// A tile or a part of a style: a map asks for tens of them at every move, and a place without a tile is a 404, in the
@@ -3823,11 +3823,13 @@ pub fn routes() -> Router<App> {
         .route("/api/viewitems/alarmviews/{id}", get(alarmviews::one).put(alarmviews::change).delete(alarmviews::remove))
         .route("/api/viewing/dashboards", get(dashboards::seen))
         .route("/api/viewing/dashboards/{id}", get(dashboards::seen_one))
+        .route("/api/viewing/dashboards/{id}/points", get(dashboards::seen_points))
         .route("/api/viewitems/dashboards", get(dashboards::list).post(dashboards::create))
         .route("/api/viewitems/dashboards/{id}", get(dashboards::one).put(dashboards::change).delete(dashboards::remove))
         .route("/api/viewitems/dashboards/{id}/copy", post(dashboards::copy))
         .route("/api/viewing/maps", get(maps::seen))
         .route("/api/viewing/maps/{id}", get(maps::seen_one))
+        .route("/api/viewing/maps/{id}/points", get(maps::seen_points))
         .route("/api/viewing/maps/{id}/picture", get(maps::picture_seen))
         .route("/api/viewing/maptiles/{server}/{z}/{x}/{y}", get(tiles::tile))
         .route("/api/viewing/mapassets/{server}/{*asset}", get(tiles::asset))
@@ -11522,7 +11524,7 @@ mod tests {
             assert_eq!(ask(at, method, &address, &[bearer, extra], "x").await.0, 204, "{method}");
         }
         logged(&app, 3).await;
-        assert_eq!(app.points.values()[&point], 3.0);
+        assert_eq!(app.points.get(point).unwrap().value, 3.0);
         assert_eq!(ask(at, "POST", &address, &[], "").await.0, 401);
         assert_eq!(ask(at, "POST", &address, &[("Authorization", "Bearer wrong")], "").await.0, 401);
         for method in ["PUT", "DELETE", "HEAD"] {
@@ -11539,7 +11541,7 @@ mod tests {
         let (status, off) = ask_json(at, "PUT", &path, &me, &off.to_string()).await;
         assert_eq!((status, off["nodes"][0]["key"].as_str()), (200, Some(key.as_str())), "{off}");
         assert_eq!(ask(at, "POST", &address, &[bearer], "").await, unknown);
-        assert_eq!(app.points.values()[&point], 3.0);
+        assert_eq!(app.points.get(point).unwrap().value, 3.0);
         // Only so many wrong attempts, then not even the right one for a minute.
         let mut on = off.clone();
         on["enabled"] = json!(true);
@@ -11783,6 +11785,55 @@ mod tests {
         assert_eq!(told, [("Data point created", true), ("Data point created", false), ("Data point created", false), ("Data point created", false), ("Data point changed", true), ("Data point changed", false), ("Data point value set", true), ("Data point deleted", true)], "{audit:?}");
         assert_eq!((audit[0].1.as_str(), audit[4].1.as_str(), audit[6].1.as_str()), ("Cars: value 0 cars", "Cars: name: \"Cars\" -> \"Vans\"", "Vans: value: 0 -> 7"));
         assert_eq!(audit[1].1, "cars (A data point named “cars” exists already)");
+    }
+
+    #[tokio::test]
+    async fn a_data_point_that_is_on_or_off_or_a_text_takes_values_of_its_kind_and_keeps_its_kind() {
+        let (app, at) = served("point-kinds", None, true).await;
+        // An administrator of its own: the changes a minute are counted by the user's name, over all tests.
+        sign_in(&app, "kinds", "kinds", true, "http://127.0.0.1:9");
+        let me = [("Cookie", "oxc_session=kinds"), ("Content-Type", "application/json")];
+        let (status, door) = ask_json(at, "POST", "/api/points", &me, &json!({ "name": "Door", "kind": "switch", "unit": "cars", "value": 1 }).to_string()).await;
+        assert_eq!((status, door["kind"].as_str(), door["value"].as_f64(), door["unit"].as_str(), door["text"].as_str()), (200, Some("switch"), Some(1.0), Some(""), Some("")), "{door}");
+        let (status, note) = ask_json(at, "POST", "/api/points", &me, &json!({ "name": "Note", "kind": "text", "text": " shut " }).to_string()).await;
+        assert_eq!((status, note["kind"].as_str(), note["value"].as_f64(), note["text"].as_str()), (200, Some("text"), Some(0.0), Some("shut")), "{note}");
+        for (body, said) in [
+            (json!({ "name": "A", "kind": "colour" }), "A data point holds a number, on or off, or a text."),
+            (json!({ "name": "A", "kind": "switch", "value": 2 }), "A data point that is on or off has the value 1 or 0."),
+            (json!({ "name": "A", "kind": "switch", "text": "on" }), "This value does not fit the kind of the data point."),
+            (json!({ "name": "A", "kind": "text", "value": 3 }), "This value does not fit the kind of the data point."),
+            (json!({ "name": "A", "kind": "text", "text": "x".repeat(201) }), "A text has at most 200 characters, on one line."),
+            (json!({ "name": "A", "kind": "text", "text": "a\nb" }), "A text has at most 200 characters, on one line."),
+            (json!({ "name": "A", "text": "x" }), "This value does not fit the kind of the data point."),
+        ] {
+            assert_eq!(ask(at, "POST", "/api/points", &me, &body.to_string()).await, (400, said.into()), "{body}");
+        }
+        let path = |p: &Value| format!("/api/points/{}", p["id"].as_str().unwrap());
+        let other = json!({ "name": "Door", "kind": "text", "modified": door["modified"] });
+        assert_eq!(ask(at, "PUT", &path(&door), &me, &other.to_string()).await, (400, "The kind of a data point cannot be changed. Make a new one.".into()));
+        let off = json!({ "name": "Door", "kind": "switch", "value": 0, "modified": door["modified"] });
+        let (status, off) = ask_json(at, "PUT", &path(&door), &me, &off.to_string()).await;
+        assert_eq!((status, off["value"].as_f64()), (200, Some(0.0)), "{off}");
+        let open = json!({ "name": "Note", "text": "open", "modified": note["modified"] });
+        let (status, open) = ask_json(at, "PUT", &path(&note), &me, &open.to_string()).await;
+        assert_eq!((status, open["text"].as_str()), (200, Some("open")), "{open}");
+        let audit: Vec<(String, String)> = app.store.audit_page("Data point", 0, 20).0.into_iter().rev().filter(|a| a.success).map(|a| (a.action, a.detail)).collect();
+        let told: Vec<(&str, &str)> = audit.iter().map(|(a, d)| (a.as_str(), d.as_str())).collect();
+        assert_eq!(told, [
+            ("Data point created", "Door: on"),
+            ("Data point created", "Note: text \"shut\""),
+            ("Data point value set", "Door: state: on -> off"),
+            ("Data point value set", "Note: text: \"shut\" -> \"open\""),
+        ]);
+        // The socket of the page of the rules says a switch as 1 or 0 and a text as its text.
+        let mut request = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(format!("ws://{at}/api/xrules/live")).unwrap();
+        request.headers_mut().insert("cookie", "oxc_session=kinds".parse().unwrap());
+        request.headers_mut().insert("origin", format!("http://{at}").parse().unwrap());
+        let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        let values = word(&mut ws, "points").await;
+        assert_eq!((&values[door["id"].as_str().unwrap()], &values[note["id"].as_str().unwrap()]), (&json!(0), &json!("open")));
+        let (status, listed) = ask_json(at, "GET", "/api/points", &me, "").await;
+        assert_eq!((status, listed["points"][0]["kind"].as_str(), listed["points"][1]["text"].as_str()), (200, Some("switch"), Some("open")), "{listed}");
     }
 
     #[tokio::test]
@@ -12612,6 +12663,65 @@ mod tests {
         assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Map changed" && d.starts_with("Entrance floor (This map was changed by somebody else meanwhile")), "{audit:?}");
         assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map copied" && d == "Entrance floor → Entrance floor 2"), "{audit:?}");
         assert!(audit.iter().any(|(a, _, ok)| *ok && a == "Map deleted"), "{audit:?}");
+    }
+
+    #[tokio::test]
+    async fn who_sees_a_dashboard_or_a_map_reads_the_values_of_the_data_points_on_it_and_no_other() {
+        let (base, _milestone) = views_milestone();
+        let (app, at) = served("shown-points", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        // An administrator of its own: the changes a minute are counted by the user's name, over all tests.
+        sign_in(&app, "maker", "maker", true, &base);
+        let admin = [("Cookie", "oxc_session=maker"), ("Content-Type", "application/json")];
+        let anna = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+        let point = |name: &str, value: f64| app.points.add(name.into(), "cars".into(), value).unwrap().id;
+        let (cars, vans, other) = (point("Cars", 3.0), point("Vans", 1.0), point("Secret", 9.0));
+        let widgets = json!([{ "kind": "point", "point": cars, "label": "In", "decimals": 1 }, { "kind": "point", "x": 4, "point": vans }]);
+        let items = json!({ "points": [{ "id": "a", "point": cars, "x": 0.1, "y": 0.2 }, { "id": "b", "point": vans, "x": 0.3, "y": 0.4 }] });
+        let mut shown = vec![];
+        for (all, seen, body) in [
+            ("/api/viewitems/dashboards", "/api/viewing/dashboards", json!({ "name": "Lobby", "roles": [XV_GUARDS], "widgets": widgets })),
+            ("/api/viewitems/dashboards", "/api/viewing/dashboards", json!({ "name": "Night", "roles": [XV_NIGHT], "widgets": widgets })),
+            ("/api/viewitems/maps", "/api/viewing/maps", json!({ "name": "Hall", "kind": "floorplan", "roles": [XV_GUARDS], "items": items })),
+            ("/api/viewitems/maps", "/api/viewing/maps", json!({ "name": "Yard", "kind": "floorplan", "roles": [XV_NIGHT], "items": items })),
+        ] {
+            let (status, made) = ask_json(at, "POST", all, &admin, &body.to_string()).await;
+            assert_eq!(status, 200, "{made}");
+            shown.push(format!("{seen}/{}", made["id"].as_str().unwrap()));
+        }
+        // Stored and read back, and a viewer gets them as they are kept.
+        assert_eq!(ask_json(at, "GET", &shown[0], &anna, "").await.1["widgets"][0]["point"], json!(cars));
+        assert_eq!(ask_json(at, "GET", &shown[2], &anna, "").await.1["items"]["points"], items["points"]);
+        let values = |a: f64| {
+            let mut all = serde_json::Map::new();
+            all.insert(cars.to_string(), json!({ "name": "Cars", "unit": "cars", "kind": "number", "value": a, "text": "" }));
+            all.insert(vans.to_string(), json!({ "name": "Vans", "unit": "cars", "kind": "number", "value": 1.0, "text": "" }));
+            json!({ "points": all })
+        };
+        for (mine, theirs) in [(&shown[0], &shown[1]), (&shown[2], &shown[3])] {
+            assert_eq!(ask_json(at, "GET", &format!("{mine}/points"), &anna, "").await, (200, values(3.0)));
+            assert_eq!(ask(at, "GET", &format!("{theirs}/points"), &anna, "").await.0, 403);
+            assert_eq!(ask_json(at, "GET", &format!("{theirs}/points"), &admin, "").await.0, 200);
+        }
+        assert_eq!(ask(at, "GET", &format!("/api/viewing/dashboards/{}/points", Uuid::new_v4()), &anna, "").await.0, 404);
+        assert_eq!(ask(at, "GET", &format!("/api/viewing/maps/{}/points", Uuid::new_v4()), &anna, "").await.0, 404);
+        app.points.change(cars, |_| Some(crate::points::Now::Number(4.0))).unwrap();
+        assert_eq!(ask_json(at, "GET", &format!("{}/points", shown[0]), &anna, "").await.1, values(4.0));
+        // A copy shows them too.
+        let id = |seen: &str| seen.rsplit('/').next().unwrap().to_string();
+        let (_, copy) = ask_json(at, "POST", &format!("/api/viewitems/maps/{}/copy", id(&shown[2])), &admin, r#"{ "name": "Hall 2" }"#).await;
+        assert_eq!(copy["items"]["points"], items["points"], "{copy}");
+
+        // Deleted all the same, with the dashboards and maps that show it named, here and in Activity.
+        let named = json!(["Dashboard “Lobby”", "Dashboard “Night”", "Map “Hall”", "Map “Hall 2”", "Map “Yard”"]);
+        assert_eq!(ask_json(at, "DELETE", &format!("/api/points/{cars}"), &admin, "").await, (200, json!({ "ok": true, "shown": named })));
+        let entry = &app.store.audit_page("Data point deleted", 0, 10).0[0];
+        assert_eq!((entry.detail.as_str(), entry.success), ("Cars; shown on Dashboard “Lobby”, Dashboard “Night”, Map “Hall”, Map “Hall 2”, Map “Yard”", true));
+        for mine in [&shown[0], &shown[2]] {
+            let (_, left) = ask_json(at, "GET", &format!("{mine}/points"), &anna, "").await;
+            assert_eq!(left["points"].as_object().unwrap().keys().collect::<Vec<_>>(), [&vans.to_string()], "{left}");
+        }
+        assert_eq!(ask_json(at, "DELETE", &format!("/api/points/{other}"), &admin, "").await, (200, json!({ "ok": true })), "on none");
     }
 
     /// One request with a body of bytes; answers the status, the head of the answer and its body.

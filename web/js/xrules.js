@@ -10,7 +10,7 @@ import { menuAt, confirmDialog, unsavedDialog, divider, closeDialogs } from './u
 import { xrulesList, xrulesError, loadXRules, whenXRulesChange } from './xstore.js';
 import { ruleCanvas } from './xcanvas.js';
 import { sentence, liveStatus, runStatus, runNodes, canonical, copyOf } from './xwords.js';
-import { nodePanel, describe, titleOf, named, learnNames, usePoints, unitOf } from './xnode.js';
+import { nodePanel, describe, titleOf, named, learnNames, usePoints, pointSays } from './xnode.js';
 import { feedPanel, runsPanel } from './xbottom.js';
 import { pointsView } from './xpoints.js';
 
@@ -129,11 +129,11 @@ export function xrulesPage(main, { chrome, param }) {
     if (gone || !draft) return;
     canvas.repaint();
     sayIt();
-    if (replay) canvas.setStatus(runStatus(replay, unit));
+    if (replay) canvas.setStatus(runStatus(replay, point));
     else paintLive();
   }
   const learn = () => learnNames(draft.nodes, renamed);
-  const unit = (id) => unitOf(draft?.nodes.find((n) => n.id === id));
+  const point = (id) => pointSays(draft?.nodes.find((n) => n.id === id));
 
   /** The panel of a node is done with: a picker of it that answers later changes nothing. */
   function dropPanel() {
@@ -514,7 +514,7 @@ export function xrulesPage(main, { chrome, param }) {
     if (draft?.id !== row.rule) return;
     replay = row;
     canvas.light(runNodes(row));
-    canvas.setStatus(runStatus(row, unit));
+    canvas.setStatus(runStatus(row, point));
     paintReplay();
   }
 
@@ -544,7 +544,7 @@ export function xrulesPage(main, { chrome, param }) {
 
   function paintLive() {
     if (replay || !draft) return;
-    canvas.setStatus(status ? liveStatus(draft, status, Date.now(), { title: titleOf, time: (t) => when(t, 'time'), unit }) : {});
+    canvas.setStatus(status ? liveStatus(draft, status, Date.now(), { title: titleOf, time: (t) => when(t, 'time'), point }) : {});
   }
 
   // ---------- the socket

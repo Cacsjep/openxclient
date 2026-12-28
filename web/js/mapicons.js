@@ -47,6 +47,7 @@ const DRAW = {
   server: '<rect x="2" y="2.4" width="12" height="4.6" rx="1.2"/><rect x="2" y="9" width="12" height="4.6" rx="1.2"/><path d="M4.8 4.7h.01M4.8 11.3h.01M8 4.7h4M8 11.3h4"/>',
   camera: PLAIN,
   event: '<path d="M9.2 1.8 3.6 9h3.8l-.8 5.2L12.4 7H8.5z"/>',
+  database: '<ellipse cx="8" cy="3.8" rx="5" ry="1.8"/><path d="M3 3.8v8.4c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V3.8M3 8c0 1 2.2 1.8 5 1.8S13 9 13 8"/>',
   plugin: '<path d="M3 5.6h2.6a1.7 1.7 0 1 1 3.2 0h2.6v2.7a1.7 1.7 0 1 1 0 3.1v2.4H3z"/>',
   home: '<path d="M2.2 7.6 8 2.6l5.8 5"/><path d="M3.8 6.6v7h8.4v-7M6.6 13.6v-3.8h2.8v3.8"/>',
   door: '<path d="M4 14V2.6h8V14M2.2 14h11.6"/><circle cx="9.8" cy="8.4" r=".8" fill="currentColor" stroke="none"/>',
@@ -54,10 +55,19 @@ const DRAW = {
   light: '<path d="M6 11.4a4.4 4.4 0 1 1 4 0v1.2H6zM6.6 14.6h2.8"/>',
   alarm: '<path d="M4.2 12V8a3.8 3.8 0 0 1 7.6 0v4M2.6 12h10.8v2H2.6zM8 1.4v1.4M2.4 3.4l1 1M13.6 3.4l-1 1"/>',
   note: '<path d="M3 2.5h10v7.5l-3.5 3.5H3z"/><path d="M9.5 13.5V10H13M5.5 5.6h5M5.5 8h3"/>',
+  // The icons of an on/off data point (`LOOK_ICONS` of xlooks.js) that no drawing above serves.
+  bell: '<path d="M3.2 11.6h9.6l-1.4-1.8V7a3.4 3.4 0 0 0-6.8 0v2.8zM6.6 13.8h2.8M8 3.6V2"/>',
+  power: '<path d="M8 1.8v6.4M5 3.8a5.6 5.6 0 1 0 6 0"/>',
+  shield: '<path d="M8 1.8 13.2 3.6v4.2c0 3.2-2.2 5.3-5.2 6.4-3-1.1-5.2-3.2-5.2-6.4V3.6z"/>',
+  person: '<circle cx="8" cy="4.8" r="2.8"/><path d="M2.8 14.2c0-3.2 2.3-4.8 5.2-4.8s5.2 1.6 5.2 4.8"/>',
+  car: '<path d="M2 11.6V8.4l1.8-4h8.4l1.8 4v3.2zM2 8.4h12M4 11.6v2M12 11.6v2M4.4 10h.1M11.5 10h.1"/>',
+  fan: '<circle cx="8" cy="8" r="1.3"/><path d="M8 6.7C6.4 4.6 6.6 2 8.6 1.8s2.6 2.7.4 5.1M9.1 8.7c2.6-.3 4.800 1.100 4 3s-3.7 1-4.7-1.9M6.9 8.7c-1 2.400-3.3 3.600-4.500 2s1.1-3.700 4.200-3.300"/>',
+  flame: '<path d="M8 14.4c-2.700 0-4.4-1.7-4.4-4.1 0-3.2 3.2-4.4 3.4-8.5 2.9 1.700 5.4 4.9 5.4 8.300 0 2.6-1.7 4.300-4.4 4.300zM8 14.4c-1.2 0-1.9-.8-1.9-1.9 0-1.5 1.3-2.1 1.9-3.5.6 1.4 1.900 2 1.9 3.5 0 1.1-.7 1.9-1.9 1.900z"/>',
   cam: PLAIN,
   'cam-warn': `${PLAIN}${STATE.warn}`,
   'cam-down': `${PLAIN}${STATE.down}`,
 };
+DRAW.lamp = DRAW.light;
 for (const [state, mark] of Object.entries(STATE)) DRAW[`cam-ptz-${state}`] = `${PTZ}${mark}`;
 
 /** An icon as an element: our own drawing only goes into the markup. */

@@ -8,7 +8,8 @@ import { S, onReset } from './state.js';
 import { control, names as linkNames, learn, choiceWords, thingsOf, pickLinks, filler, formRow as row, chooser, ALL_GROUPS } from './fields.js';
 import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
 import { nodeWords, kindName, kindHelp, familyName, SIGN_INS } from './xcanvas.js';
-import { lower, ruleDay, RELATIONS } from './xwords.js';
+import { lower, ruleDay, nodeKind, RELATIONS } from './xwords.js';
+import { kindOf } from './xpoints.js';
 import { keeps } from './xsecret.js';
 
 export const LABEL_AT_MOST = 60;
@@ -26,8 +27,8 @@ let eventNames = new Map(); // id → { name, group }
 let viewNames = new Map(); // id → { name, sub }
 export const usePoints = (list) => { points = list; };
 const pointOf = (id) => points.find((p) => lower(p.id) === lower(id));
-/** The unit of the data point a node names. */
-export const unitOf = (node) => (node?.point ? pointOf(node.point)?.unit || '' : '');
+/** { kind, unit } of the data point a node names, or null. */
+export const pointSays = (node) => { const p = node?.point && pointOf(node.point); return p ? { kind: kindOf(p), unit: p.unit || '' } : null; };
 
 /** Who sees what a wall node shows, in short. */
 function whoWords(who) {
@@ -46,7 +47,7 @@ export function named(node) {
     case 'bookmark': { const name = node.camera && nameById(node.camera); return as(name, `Bookmark on ${name}`); }
     case 'trigger': return as(node.event && nameById(node.event));
     case 'output': return as(node.output && nameById(node.output));
-    case 'compare': case 'point': return as(node.point && pointOf(node.point)?.name);
+    case 'compare': case 'point': { const p = node.point && pointOf(node.point); return p ? { ...as(p.name), of: kindOf(p) } : node; }
     case 'wall': {
       const s = node.show || {};
       const view = s.kind === 'xview' ? viewNames.get(lower(s.id))?.name || node.label?.replace(/^Show /, '') || '' : '';
@@ -187,6 +188,12 @@ function oneThing({ label, type, id, pick, alive }) {
   if (id && !nameById(id)) thingsOf(type).then(() => { box.querySelector('.link-said').textContent = said(); }, () => {});
   return row(label, box);
 }
+
+/** What a "Compare" or "Data point" node holds when a data point of another kind is chosen. */
+const FRESH = {
+  compare: { number: { is: 'atleast', value: 1, text: undefined }, switch: { is: 'on', value: undefined, text: undefined }, text: { is: 'exactly', text: '', value: undefined } },
+  point: { number: { op: 'up', value: 1, text: undefined }, switch: { op: 'on', value: undefined, text: undefined }, text: { op: 'set', text: '', value: undefined } },
+};
 
 // ---------- the editors, by kind. `now()` is the node as the canvas has it, `set(patch)` changes it.
 
@@ -399,11 +406,26 @@ function editor(kind, { now, set, put, points, alive, stored }) {
       const list = points();
       const known = list.map((p) => [String(p.id), p.unit ? `${p.name} (${p.unit})` : p.name]);
       const chosen = known.find(([id]) => lower(id) === lower(n.point))?.[0];
-      const pointRow = choice('Data point', [['', 'Choose…'], ...(n.point && !chosen ? [[n.point, 'Gone']] : []), ...known], chosen || n.point, (id) => set({ point: id, label: cut(list.find((p) => String(p.id) === id)?.name) }));
+      const picked = list.find((p) => String(p.id) === chosen);
+      const of = picked ? kindOf(picked) : nodeKind(n); // the kind of the point decides what may be done with it
+      const pointRow = choice('Data point', [['', 'Choose…'], ...(n.point && !chosen ? [[n.point, 'Gone']] : []), ...known], chosen || n.point, (id) => {
+        const p = list.find((x) => String(x.id) === id);
+        set({ point: id, label: cut(p?.name), ...(p && kindOf(p) !== nodeKind(now()) ? FRESH[kind][kindOf(p)] : {}) });
+        draw();
+      });
+      const textRow = (label) => {
+        const field = control(label, { valueType: 'string', canSet: true }, n.text ?? '', (v) => set({ text: String(v).slice(0, 200) }), { label });
+        field.setAttribute('maxlength', '200');
+        return row(label, field);
+      };
       if (kind === 'compare') {
+        if (of === 'switch') return put(pointRow, choice('Is', [['on', 'On'], ['off', 'Off']], n.is, (v) => set({ is: v })));
+        if (of === 'text') return put(pointRow, textRow('Is exactly'));
         return put(pointRow, choice('Is', Object.entries(RELATIONS), n.is, (v) => set({ is: v })),
           number('Value', n.value, (v) => set({ value: v }), { whole: false }));
       }
+      if (of === 'switch') return put(pointRow, choice('Does', [['on', 'Switch on'], ['off', 'Switch off'], ['toggle', 'Switch over']], n.op, (v) => set({ op: v })));
+      if (of === 'text') return put(pointRow, textRow('Set to'));
       return put(pointRow, choice('Does', [['up', 'Count up'], ['down', 'Count down'], ['set', 'Set to']], n.op, (v) => { set({ op: v, value: v === 'set' ? 0 : 1 }); draw(); }),
         number(n.op === 'set' ? 'Value' : 'By', n.value ?? (n.op === 'set' ? 0 : 1), (v) => set({ value: v }), { whole: false }));
     };

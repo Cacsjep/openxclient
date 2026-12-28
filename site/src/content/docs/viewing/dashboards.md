@@ -4,7 +4,7 @@ description: Widgets instead of a camera in OpenXClient. Buttons, a clock, alarm
 ---
 
 A **dashboard** shows widgets instead of a camera: buttons, a clock with a note, the open alarms, the state of the
-recording servers or cameras, the state of inputs and outputs, and a picture. It is always drawn
+recording servers or cameras, the state of inputs and outputs, a picture and a data point. It is always drawn
 16:9, as large as its place allows, so the widgets keep their places inside it.
 
 Dashboards are OpenXClient's own. Members of the Administrators role in Milestone make them and choose the roles whose
@@ -49,9 +49,21 @@ is gone.". **Take the dashboard out** is in the menu of its cell; administrators
 | **Alarms** | The open alarms the viewer may see, highest priority first. A press opens the alarm. |
 | **State** | The recording servers (connected or not), or the cameras (online, offline, recording). |
 | **Inputs and outputs** | Up to 20 inputs and outputs you choose, each a tile with its icon, its name and **Active**, **Inactive** or **Not available** (switched off, no connection to its hardware, not licensed, or its recording server does not answer; the reason is in the tip). Read from the recording servers every 15 seconds. A viewer sees only the inputs and outputs Milestone lets them read. |
+| **Data point** | The live value of a [data point](../../guide/xrules/#data-points) with your label or its name under it, in the look you choose, see below. Whoever sees the dashboard sees the value, read every 5 seconds. A deleted data point leaves "This data point is gone.". |
 | **Image** | A picture you upload (a floor plan, a logo, a notice), kept with the dashboard and shown without any other site; or a picture from an address, loaded again every few seconds to every hour, for example a weather radar. An uploaded picture is made smaller in the browser first. |
 
 The editor shows every widget as it will look.
+
+## The looks of a data point
+
+Choose the data point, then its **Look**. What is offered depends on the kind of the data point.
+
+| Kind | Look | What you set |
+| --- | --- | --- |
+| Number | **Number**: large, with its unit. | 0 to 3 decimals. |
+| Number | **Gauge**: an arc with the number in the middle. **Bar**: a horizontal bar with the number above it. | Decimals, the start and end of the scale (0 to 100 at first) and up to four colour ranges, each from a number on. A value beyond the scale stops at its end. |
+| On or off | **Lamp**: a round lamp, dimmed while off. **Icon**: a drawing such as a door, a lock or a bell. | The colour (green, amber, red, blue or grey) and the word for on and for off, and the drawing. |
+| Text | **Text**: the text. | |
 
 ## Where a dashboard is kept
 

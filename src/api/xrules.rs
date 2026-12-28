@@ -25,7 +25,7 @@ use uuid::Uuid;
 use super::{bad, conflict, cookie, fail, passed_on, peer_of, SignIns, kept, must_name_modified, not_found, not_too_often, note, note_refused, same_origin, unchanged_since, ApiError, App, Me, Who, OPEN_AGAIN, R};
 use crate::live::{Allowed, Browser, Recheck, GOING_AWAY, STOPPING};
 use crate::models::cut;
-use crate::points::Points;
+use crate::points::{Now, Points};
 use crate::wall::SIGNED_OUT;
 use crate::xhttp::{self, Scheme, Verdict};
 use crate::xengine::{Feed, Refused, Seat, Seen, Told, XRules, PAGES_PER_USER, RULES_AT_MOST};
@@ -278,6 +278,17 @@ pub async fn live(State(app): State<App>, Extension(me): Extension<Me>, headers:
     ws.max_message_size(WORD_AT_MOST).max_frame_size(WORD_AT_MOST).on_upgrade(move |socket| crate::log::with(rid, serve(hub, points, socket, user, allowed, seat)))
 }
 
+/// Every data point's value by its id, as the socket says it: a number (of a switch 1 or 0), or
+/// the text of a point that holds one.
+fn said_values(points: &Points) -> serde_json::Map<String, Value> {
+    let said = |now: Now| match now {
+        Now::Number(v) => json!(v),
+        Now::Switch(on) => json!(u8::from(on)),
+        Now::Text(text) => json!(text),
+    };
+    points.values().into_iter().map(|(id, now)| (id.to_string(), said(now))).collect()
+}
+
 /// The live status of the rule as a word to the page; none: there is no such rule.
 fn status_of(hub: &XRules, id: Uuid) -> Option<String> {
     let status = hub.status(id)?;
@@ -366,7 +377,7 @@ async fn serve(hub: Arc<XRules>, points: Arc<Points>, socket: WebSocket, user: S
             _ = second.tick() => {
                 if values.has_changed().unwrap_or(false) {
                     let _ = values.borrow_and_update();
-                    vec![json!({ "points": points.values() }).to_string()]
+                    vec![json!({ "points": said_values(&points) }).to_string()]
                 } else {
                     vec![]
                 }

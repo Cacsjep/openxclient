@@ -1914,6 +1914,33 @@
   /* An input or output: Active green, Inactive grey, Not available dimmed; the word always beside it. */
   .dw-state .dw-word { flex: none; color: var(--sec); } .dw-state.t-ok .dw-word { color: var(--green); }
   .dw-state.t-na { opacity: .55; } .dw-state.t-na svg { color: var(--sec); }
+  /* A data point: the number as large as the widget lets it (--n: how many figures wide), the unit beside it, the label under it. */
+  .dw-point-body { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; container-type: size; overflow: hidden; }
+  .dw.dw-point:not(.dw-button):not(.dw-web):not(.dw-image) { padding: 0 3px; } /* a small one has no room to give away */
+  .dw-num { max-width: 100%; white-space: nowrap; line-height: 1; font-variant-numeric: tabular-nums; font-size: clamp(9px, min(100cqh - 18px, 165cqw / var(--n, 4)), 160px); }
+  .dw-num b { font-weight: 600; } .dw-num small { font-size: max(11px, 0.45em); color: var(--sec); margin-left: 0.3em; }
+  .dw-name { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 16px; margin-top: 2px; }
+  @container (max-height: 33px) { .dw-num { font-size: clamp(9px, min(100cqh, 165cqw / var(--n, 4)), 16px); } .dw-name { display: none; } } /* too low for both: the number */
+  /* The looks of a data point besides the number (xlooks.js). Like the number they are as large as the widget lets them. */
+  .dw-gauge { flex: 1; width: 100%; min-height: 0; } .dw-gauge .dw-track { stroke: color-mix(in srgb, var(--text) 14%, transparent); }
+  .dw-gauge text { fill: var(--text); text-anchor: middle; font-variant-numeric: tabular-nums; } .dw-gauge .dw-gval { font-weight: 600; } .dw-gauge .dw-gunit { fill: var(--sec); }
+  .dw-bar { position: relative; flex: none; width: calc(100% - 8px); height: clamp(6px, 16cqh, 26px); margin-top: 4px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--text) 14%, transparent); }
+  .dw-bar > i { position: absolute; top: 0; bottom: 0; } .dw-bar > .dw-range { opacity: .4; } .dw-bar > .dw-fill { border-radius: 999px; }
+  .dw-bar ~ .dw-name, .dw-bar + .dw-name { margin-top: 4px; } .dw-bar, .dw-point-body > .dw-num:has(~ .dw-bar) { max-width: 100%; }
+  .dw-point-body > .dw-num:has(~ .dw-bar) { font-size: clamp(9px, min(100cqh - 46px, 165cqw / var(--n, 4)), 96px); }
+  .dw-onoff { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; max-width: 100%; color: var(--sec); }
+  .dw-onoff.on { color: var(--text); }
+  .dw-lamp { width: clamp(10px, min(50cqh, 60cqw), 140px); aspect-ratio: 1; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--lc) 35%, var(--group)); box-shadow: inset 0 0 0 2px var(--lc); }
+  .dw-onoff.on > .dw-lamp { background: var(--lc); box-shadow: 0 0 0 4px color-mix(in srgb, var(--lc) 25%, transparent); }
+  .dw-onoff > .mic { display: flex; color: var(--lc); opacity: .7; } .dw-onoff.on > .mic { opacity: 1; }
+  .dw-word-big { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; line-height: 1.2; font-size: clamp(11px, min(16cqh, 11cqw), 28px); }
+  @container (min-aspect-ratio: 2/1) { .dw-onoff { flex-direction: row; gap: 10px; } .dw-lamp { width: clamp(10px, min(56cqh, 30cqw), 140px); } .dw-word-big { font-size: clamp(11px, min(30cqh, 8cqw), 28px); } }
+  .dw-tval { flex: 0 1 auto; min-height: 0; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; font-weight: 600; line-height: 1.25; font-size: clamp(11px, min(20cqh, 8cqw), 28px); }
+  @container (max-height: 60px) { .dw-gauge .dw-gunit { display: none; } .dw-gauge .dw-gval { transform: translateY(3px); } }
+  @container (max-height: 70px) and (min-aspect-ratio: 5/4) { .dw-onoff { flex-direction: row; gap: 6px; } .dw-lamp { width: clamp(10px, 36cqh, 26px); } }
+  @container (max-height: 33px) { .dw-onoff { flex-direction: row; gap: 5px; } .dw-lamp { width: 10px; } .dw-word-big { font-size: 12px; } .dw-bar { height: 4px; margin-top: 2px; } .dw-point-body > .dw-num:has(~ .dw-bar) { font-size: 12px; } .dw-tval { font-size: 12px; white-space: nowrap; text-overflow: ellipsis; } }
+  .dash-row { display: flex; align-items: center; gap: 6px; min-width: 0; } .dash-row > span { flex: none; min-width: 28px; font-size: 12px; color: var(--sec); }
+  .dash-row > :is(ak-field, ak-select) { flex: 1; min-width: 0; width: 0; } .dash-looks > .pill { align-self: flex-start; }
   .dw-img { flex: 1; width: 100%; min-height: 0; border: 0; border-radius: var(--r); background: var(--group); }
   .dw-img { object-fit: contain; }
   .dw-image, .dw-web { padding: 4px; }
@@ -2007,6 +2034,18 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .upd-head { display: flex; align-items: center; gap: 8px; } .upd-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .mp-th .mp-ico { border-radius: 50%; color: var(--text); box-shadow: inset 0 0 0 1.5px var(--sec), 0 2px 8px rgba(0, 0, 0, .4); }
 .mp-th.active .mp-ico { box-shadow: inset 0 0 0 2.5px var(--green), 0 2px 8px rgba(0, 0, 0, .4); color: var(--green); } .mp-th.unavailable .mp-ico { opacity: .65; }
+/* A data point on a map: one pill with the value and the name. */
+.mp-pt { transform: translate(-50%, -50%); display: flex; align-items: baseline; gap: 6px; width: max-content; padding: 4px 10px; border: 0; border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; line-height: 16px; white-space: nowrap; box-shadow: 0 0 0 1px var(--sec), 0 2px 8px rgba(0, 0, 0, .4); cursor: pointer; touch-action: none; }
+.mp-pt > * { pointer-events: none; } .mp-pt b { font-weight: 600; font-variant-numeric: tabular-nums; } .mp-pt span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; color: var(--sec); }
+.mp-pt:is(:hover, :focus-visible, .sel) { box-shadow: 0 0 0 2px var(--accent), 0 2px 8px rgba(0, 0, 0, .4); outline: 0; }
+.mp-pt.gone { box-shadow: 0 0 0 1.5px var(--red), 0 2px 8px rgba(0, 0, 0, .4); } .mp-pt.gone span { max-width: none; color: var(--red); }
+/* an on/off point as a lamp or an icon: a round marker in the colour of its state, its name beside it as with other items */
+.mp-pt.sym { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; gap: 0; color: var(--lc); } .mp-pt.sym .mp-lbl { max-width: 220px; color: var(--text); --off: 6px; pointer-events: none; }
+.mp-pt.sym > .mic { display: flex; max-width: none; overflow: visible; color: var(--lc); } .mp-pt svg.mi.mp-pico { width: 18px; height: 18px; stroke-width: 1.4; }
+.mp-lamp { width: 16px; height: 16px; border-radius: 50%; background: var(--lc); } .mp-pt.sym.off .mp-lamp { background: color-mix(in srgb, var(--lc) 30%, var(--surface)); box-shadow: inset 0 0 0 2px var(--lc); } .mp-pt.sym.off > .mic { opacity: .75; }
+.mp-pt.sym:is(:hover, :focus-visible) > .mp-lbl { visibility: visible; } .mp-pt b { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.mp-looks { display: grid; gap: 10px; } .mp-looks:empty { display: none; }
+.editing .mp-pt { cursor: grab; } .mp-ptv { font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .mp-lk.denied .mp-ico { box-shadow: inset 0 0 0 1.5px var(--sep); color: var(--sec); opacity: .85; } .mp-lk.denied:hover .mp-ico { background: var(--group); color: var(--sec); }
 .mp-lk.broken .mp-ico { box-shadow: inset 0 0 0 1.5px var(--red); color: var(--red); } .mp-lk.broken:hover .mp-ico { background: var(--group); color: var(--red); }
 .mp-lk.broken .mp-lbl small { color: var(--red); }
@@ -2034,6 +2073,10 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .mp-hcard:has(.mp-hpic) { max-width: none; }
 .mp-hpic { border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; background: color-mix(in srgb, var(--text) 9%, var(--surface)); position: relative; }
 .mp-hpic > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+.dw-onoff svg.mi.dw-pico { width: clamp(14px, min(50cqh, 60cqw), 140px); height: auto; aspect-ratio: 1; stroke-width: 1.2; }
+@container (min-aspect-ratio: 2/1) { .dw-onoff svg.mi.dw-pico { width: clamp(14px, min(56cqh, 30cqw), 140px); } }
+@container (max-height: 70px) and (min-aspect-ratio: 5/4) { .dw-onoff svg.mi.dw-pico { width: clamp(16px, 40cqh, 28px); } }
+@container (max-height: 33px) { .dw-onoff svg.mi.dw-pico { width: 16px; } }
 .mp-hph { display: grid; place-items: center; color: var(--sec); } .mp-hph svg.mi { width: 34px; height: 34px; stroke-width: 1.3; }
 .mp-hpic .live:not([data-shows='pic']) { background: transparent; } .mp-hpic :is(.live-name, .live-wait) { display: none !important; } .mp-hpic:has(.live[data-shows='card']) .mp-hph { display: none; }
 .mp-hb { display: grid; gap: 2px; min-width: 0; padding: 0 4px 2px; } .mp-hb b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2075,9 +2118,9 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .mp-st2 { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; } .mp-st2 small { margin-left: auto; flex: 0 1 auto; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sec); font-size: 12px; } .mp-st2 .mp-rt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-sn { padding: 8px 10px 4px; font-size: 12px; color: var(--sec); border-top: 1px solid var(--sep); margin-top: 4px; display: flex; gap: 8px; align-items: center; } .mp-sn.mp-first { border-top: 0; margin-top: 0; }
 .mp-pin { transform: translate(-50%, -100%); display: flex; align-items: center; gap: 6px; padding: 3px 9px 3px 6px; border-radius: 12px; background: var(--accent); color: var(--on-accent, #000); font-size: 12px; font-weight: 600; white-space: nowrap; max-width: 220px; box-shadow: 0 2px 8px rgba(0, 0, 0, .4); } .mp-pin span { overflow: hidden; text-overflow: ellipsis; }
-.mp-cam.found, .mp-lk.found .mp-ico { animation: mp-found 0.8s ease-in-out 3; }
+.mp-cam.found, .mp-lk.found .mp-ico, .mp-pt.found { animation: mp-found 0.8s ease-in-out 3; }
 @keyframes mp-found { 50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 50%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .mp-cam.found, .mp-lk.found .mp-ico { animation: none; box-shadow: 0 0 0 6px var(--accent); } }
+@media (prefers-reduced-motion: reduce) { .mp-cam.found, .mp-lk.found .mp-ico, .mp-pt.found { animation: none; box-shadow: 0 0 0 6px var(--accent); } }
 /* areas of a map (floorplan.js, mapareas.js): translucent in their palette colour (--ac), under the cameras; the shapes take no pointer except the chosen one's in the editor */
 .mp-ashape { fill: var(--ac); fill-opacity: .2; stroke: var(--ac); stroke-opacity: .85; stroke-width: 1.75; vector-effect: non-scaling-stroke; stroke-linejoin: round; transition: fill-opacity .12s; pointer-events: none; }
 .mp-area.hot .mp-ashape { fill-opacity: .24; }
@@ -2334,6 +2377,7 @@ polyline.mp-dshape { fill: none; }
 .xr-note { flex: none; margin: 0 0 4px; font-size: 12px; color: var(--orange); }
 .xr-points { overflow: auto; }
 .xr-points .matrix-wrap { max-height: none; }
-.xr-table th:first-child { width: 40%; }
+.xr-table th:first-child { width: 30%; }
+.xr-textval { display: block; width: 260px; max-width: 100%; }
 .xr-acts { text-align: right; }
 .xr-acts .pill { margin-left: 6px; }
