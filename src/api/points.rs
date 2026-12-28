@@ -11,14 +11,16 @@ use uuid::Uuid;
 
 use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, OPEN_AGAIN, R};
 use crate::models::cut;
-use crate::points::{valid, Refused, NAME_MOST, POINTS_AT_MOST, UNIT_MOST};
+use crate::points::{valid, Refused, NAME_MOST, POINTS_AT_MOST, UNIT_MOST, VALUE_BOUNDS};
 
 /// Changes of data points a user may make in a minute.
 const CHANGES_A_MINUTE: u32 = 30;
 
 const WHAT: &str = "This data point";
 
-const NOT_A_VALUE: &str = "A value is a number from -1000000000000 to 1000000000000.";
+fn not_a_value() -> ApiError {
+    bad(format!("A value is a number {VALUE_BOUNDS}."))
+}
 
 /// What a page sends to make or change a point.
 #[derive(Deserialize)]
@@ -39,7 +41,7 @@ fn unit_of(asked: &str) -> Result<String, ApiError> {
 }
 
 fn number(asked: Option<&Value>) -> Result<Option<f64>, ApiError> {
-    asked.map(|v| v.as_f64().filter(|v| valid(*v)).ok_or_else(|| bad(NOT_A_VALUE))).transpose()
+    asked.map(|v| v.as_f64().filter(|v| valid(*v)).ok_or_else(not_a_value)).transpose()
 }
 
 fn refusal(why: Refused, name: &str) -> ApiError {
@@ -47,7 +49,7 @@ fn refusal(why: Refused, name: &str) -> ApiError {
         Refused::Gone => not_found(WHAT),
         Refused::Full => conflict(format!("There are {POINTS_AT_MOST} data points already, the most there may be.")),
         Refused::Name => conflict(format!("A data point named “{name}” exists already.")),
-        Refused::Value => bad(NOT_A_VALUE),
+        Refused::Value => not_a_value(),
         Refused::Store(said) => fail(StatusCode::INTERNAL_SERVER_ERROR, said),
     }
 }

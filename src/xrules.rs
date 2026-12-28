@@ -14,7 +14,8 @@ use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::wall::{guid, tidy_for, Show, When, Who};
+use crate::points::VALUE_MOST;
+use crate::wall::{tidy_for, Show, When, Who};
 
 pub const NAME_AT_MOST: usize = 100;
 pub const NODES_AT_MOST: usize = 40;
@@ -26,8 +27,6 @@ pub const ACTS_AT_MOST: usize = 60;
 const STORM_MS: i64 = 60_000;
 const PLACE_AT_MOST: i32 = 100_000;
 const LABEL_AT_MOST: usize = 60;
-/// A data point and every number named with one stay within this, above and below zero.
-pub const VALUE_AT_MOST: f64 = 1e12;
 /// Inputs of "All within", "Any of" and "In order".
 const JOINED_AT_MOST: u32 = 8;
 /// Conditions of "Only if", in the inputs 1 to this.
@@ -178,7 +177,7 @@ pub fn applied(op: Op, value: f64, old: f64) -> f64 {
         Op::Down => old - value,
         Op::Set => value,
     };
-    if new.is_nan() { old } else { new }.clamp(-VALUE_AT_MOST, VALUE_AT_MOST)
+    if new.is_nan() { old } else { new }.clamp(-VALUE_MOST, VALUE_MOST)
 }
 
 fn before_usual() -> u32 {
@@ -255,7 +254,7 @@ fn title(node: &Node) -> &str {
 }
 
 /// How the log names a node: by its label, else by its kind with what tells it from others.
-fn words(node: &Node) -> String {
+pub(crate) fn words(node: &Node) -> String {
     if !node.label.is_empty() {
         return node.label.clone();
     }
@@ -366,10 +365,10 @@ fn tidy_days(days: &mut Vec<u8>, node: &str) -> Result<(), String> {
 }
 
 fn number(value: f64, node: &str) -> Result<(), String> {
-    if value.is_finite() && value.abs() <= VALUE_AT_MOST {
+    if value.is_finite() && value.abs() <= VALUE_MOST {
         return Ok(());
     }
-    Err(format!("The number of \"{node}\" is from -1000000000000 to 1000000000000."))
+    Err(format!("The number of \"{node}\" is {}.", crate::points::VALUE_BOUNDS))
 }
 
 fn seconds(value: u32, least: u32, most: u32, node: &str) -> Result<(), String> {
@@ -379,13 +378,24 @@ fn seconds(value: u32, least: u32, most: u32, node: &str) -> Result<(), String> 
     Err(format!("The seconds of \"{node}\" are from {least} to {most}."))
 }
 
+/// An id in its one spelling, small letters with hyphens, so two of them are compared as text.
+fn canonical(id: &mut String) {
+    if let Ok(read) = Uuid::parse_str(id) {
+        *id = read.to_string();
+    }
+}
+
 /// An id chosen from a list: empty (a draft) or one.
 fn chosen(id: &mut String, what: &str, node: &str) -> Result<(), String> {
     *id = id.trim().to_lowercase();
-    if id.is_empty() || guid(id) {
+    if id.is_empty() {
         return Ok(());
     }
-    Err(format!("The {what} of \"{node}\" is not valid."))
+    if Uuid::parse_str(id).is_err() {
+        return Err(format!("The {what} of \"{node}\" is not valid."));
+    }
+    canonical(id);
+    Ok(())
 }
 
 /// The first thing still to be chosen or written in a node; `completeness` asks for it.
@@ -410,7 +420,12 @@ fn lacks(kind: &Kind) -> Option<&'static str> {
 /// The parameters of one node, trimmed and in range. What is not chosen yet passes.
 fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
     match kind {
-        Kind::Event(when) => when.tidy_and_check("event", true),
+        Kind::Event(when) => {
+            when.tidy_and_check("event", true)?;
+            canonical(&mut when.event);
+            when.sources.iter_mut().filter_map(|s| s.id.as_mut()).for_each(canonical);
+            Ok(())
+        }
         Kind::Schedule { from, to, days } => {
             *from = from.trim().to_string();
             *to = to.trim().to_string();
@@ -445,6 +460,8 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
         Kind::Wall { who, show, for_s } => {
             who.tidy_and_check("action", true)?;
             show.tidy_and_check("action", true)?;
+            canonical(&mut show.id);
+            show.cameras.iter_mut().for_each(canonical);
             tidy_for(show, for_s)
         }
         Kind::Bookmark { camera, header, before, after } => {
@@ -575,22 +592,48 @@ impl Rule {
         }
     }
 
-    /// No loop inside one rule. A user-defined event that is triggered comes on the events socket with
-    /// its own id as the event type and `userDefinedEvents/<id>` as the source (measured on 2026 R2,
-    /// 6.18), so an "Event" node waits for it when either of the two names the triggered id. Loops
-    /// over several rules are left to the storm limit.
+    /// The user-defined events its "Trigger event" actions raise; one not chosen yet is none.
+    fn raises(&self) -> impl Iterator<Item = &str> {
+        self.nodes.iter().filter_map(|n| match &n.kind {
+            Kind::Trigger { event } if !event.is_empty() => Some(event.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Whether an "Event" node of it waits for the user-defined event. One that is raised comes on
+    /// the events socket with its own id as the event type and `userDefinedEvents/<id>` as the
+    /// source (measured on 2026 R2, 6.18), so either of the two names it.
+    fn waits_for(&self, event: &str) -> bool {
+        self.nodes.iter().any(|n| match &n.kind {
+            Kind::Event(when) => when.event == event || when.sources.iter().any(|s| s.kind == "userDefinedEvents" && s.id.as_deref() == Some(event)),
+            _ => false,
+        })
+    }
+
+    /// Whether what this rule raises comes back to it over the rules of `others` that are on: then
+    /// the first of them on that way. Each rule is walked from once. What an "Output" action sets
+    /// off at Milestone is not followed.
+    pub fn loop_through<'a>(&self, others: &[&'a Rule]) -> Option<&'a Rule> {
+        let next = |from: &Rule, seen: &mut HashSet<Uuid>| -> Vec<&'a Rule> {
+            others.iter().copied().filter(|o| o.enabled && o.id != self.id && from.raises().any(|e| o.waits_for(e)) && seen.insert(o.id)).collect()
+        };
+        let mut seen = HashSet::new();
+        let mut line: VecDeque<(&'a Rule, &'a Rule)> = next(self, &mut seen).into_iter().map(|r| (r, r)).collect();
+        while let Some((rule, first)) = line.pop_front() {
+            if rule.raises().any(|e| self.waits_for(e)) {
+                return Some(first);
+            }
+            line.extend(next(rule, &mut seen).into_iter().map(|r| (r, first)));
+        }
+        None
+    }
+
+    /// No loop inside one rule; loops over several are `loop_through`'s.
     fn check_own_trigger(&self) -> Result<(), String> {
         for node in &self.nodes {
             let Kind::Trigger { event } = &node.kind else { continue };
             // Not chosen yet: it would match every "Event" node without one.
-            if event.is_empty() {
-                continue;
-            }
-            let waited = self.nodes.iter().any(|n| match &n.kind {
-                Kind::Event(when) => &when.event == event || when.sources.iter().any(|s| s.kind == "userDefinedEvents" && s.id.as_ref() == Some(event)),
-                _ => false,
-            });
-            if waited {
+            if !event.is_empty() && self.waits_for(event) {
                 return Err(format!("\"{}\" fires an event this rule waits for, so it would never end.", title(node)));
             }
         }
@@ -651,6 +694,9 @@ pub struct Stop {
 pub struct Waits {
     pub node: String,
     pub due: i64,
+    /// Tells this wait from every other of its memory: what the caller keeps about it goes by this.
+    #[serde(skip)]
+    pub id: u64,
 }
 
 /// What came of one event.
@@ -664,6 +710,9 @@ pub struct Run {
     /// The action nodes to carry out now, from the top of the page down, then from the left.
     pub actions: Vec<String>,
     pub waiting: Vec<Waits>,
+    /// The id of the wait it came out of, when its time was over.
+    #[serde(skip)]
+    pub wait: Option<u64>,
 }
 
 /// Whether the actions of a run may be carried out.
@@ -701,14 +750,17 @@ pub struct NodeStatus {
 }
 
 /// What one rule remembers between events. It is of one version of the rule: a rule that was
-/// changed starts with a new one. Whether the rule is on is the caller's to ask.
-#[derive(Debug, Default)]
+/// changed starts with a new one, which takes over only when its "Time" nodes last struck
+/// (`take_over`). Whether an event is fired into a rule that is off is the caller's to ask.
+#[derive(Clone, Debug, Default)]
 pub struct Memory {
     /// "All within" and "In order": by node, when each slot was last seen.
     seen: HashMap<String, BTreeMap<u32, i64>>,
     /// "Once in": by node, until when it blocks.
     blocked: HashMap<String, i64>,
     waiting: Vec<Waits>,
+    /// How many waits there have been: the id of the next.
+    waits: u64,
     /// "Time": by node, the minute since 1970 it last fired in.
     struck: HashMap<String, i64>,
     /// When the runs that acted within the last minute did.
@@ -764,8 +816,24 @@ impl Memory {
         Some(self.follow(rule, node, now))
     }
 
-    /// Time went on: a run for every wait that is over, the earliest first, then one for every "Time"
-    /// node whose minute it is, and what ran out is forgotten. To be called a few times a minute: a
+    /// The memory of a rule saved at `at`: a "Time" node that was there the same, in a rule that was
+    /// on, keeps when it last struck; any other counts as struck in this minute, so saving never
+    /// fires at once.
+    pub fn take_over(&mut self, old: Option<(&Rule, &Memory)>, rule: &Rule, at: i64) {
+        for node in rule.nodes.iter().filter(|n| matches!(n.kind, Kind::Time { .. })) {
+            let same = old.filter(|(r, _)| r.enabled && r.node(&node.id).is_some_and(|n| n.kind == node.kind));
+            let struck = match same {
+                Some((_, memory)) => memory.struck.get(&node.id).copied(),
+                None => Some(at.div_euclid(60_000)),
+            };
+            if let Some(minute) = struck {
+                self.struck.insert(node.id.clone(), minute);
+            }
+        }
+    }
+
+    /// Time went on: a run for every wait that is over, the earliest first, then, of a rule that is
+    /// on, one for every "Time" node whose minute it is, and what ran out is forgotten. To be called a few times a minute: a
     /// minute nobody called in (the service was not running) is not made up for later. By the local
     /// clock, so an hour that is set back strikes again and one that is skipped does not.
     pub fn time_passed(&mut self, rule: &Rule, now: Moment) -> Vec<Run> {
@@ -782,7 +850,10 @@ impl Memory {
         let (mut due, later): (Vec<Waits>, Vec<Waits>) = std::mem::take(&mut self.waiting).into_iter().partition(|w| w.due <= now.at);
         self.waiting = later;
         due.sort_by_key(|w| w.due);
-        let mut runs: Vec<Run> = due.iter().filter_map(|w| rule.node(&w.node)).map(|node| self.follow(rule, node, now)).collect();
+        let mut runs: Vec<Run> = due.iter().filter_map(|w| Some(Run { wait: Some(w.id), ..self.follow(rule, rule.node(&w.node)?, now) })).collect();
+        if !rule.enabled {
+            return runs;
+        }
         let minute = now.at.div_euclid(60_000);
         for node in &rule.nodes {
             let Kind::Time { every, at, days } = &node.kind else { continue };
@@ -914,7 +985,8 @@ impl Memory {
                 if self.waiting.len() >= WAITING_AT_MOST {
                     stop(run, node, format!("Stopped at \"{said}\": {WAITING_AT_MOST} events wait already"));
                 } else {
-                    let waits = Waits { node: node.id.clone(), due: now.at.saturating_add(i64::from(*for_s) * 1000) };
+                    let waits = Waits { node: node.id.clone(), due: now.at.saturating_add(i64::from(*for_s) * 1000), id: self.waits };
+                    self.waits = self.waits.wrapping_add(1);
                     self.waiting.push(waits.clone());
                     run.waiting.push(waits);
                 }
@@ -1230,7 +1302,7 @@ mod tests {
         let r = through(json!({ "kind": "wait", "for": 5 }));
         let mut memory = Memory::default();
         let first = memory.fire(&r, "a", at(0)).unwrap();
-        assert_eq!((first.actions.len(), first.waiting), (0, vec![Waits { node: "n".into(), due: 5000 }]));
+        assert_eq!((first.actions.len(), first.waiting), (0, vec![Waits { node: "n".into(), due: 5000, id: 0 }]));
         memory.fire(&r, "a", at(2)).unwrap();
         assert_eq!(memory.next_due(), Some(5000));
         assert!(memory.time_passed(&r, at(4)).is_empty());
@@ -1347,8 +1419,8 @@ mod tests {
         assert_eq!(applied(Op::Up, 2.0, 5.0), 7.0);
         assert_eq!(applied(Op::Down, 2.0, 5.0), 3.0);
         assert_eq!(applied(Op::Set, 0.0, 5.0), 0.0);
-        assert_eq!(applied(Op::Up, VALUE_AT_MOST, VALUE_AT_MOST), VALUE_AT_MOST);
-        assert_eq!(applied(Op::Down, VALUE_AT_MOST, -5.0), -VALUE_AT_MOST);
+        assert_eq!(applied(Op::Up, VALUE_MOST, VALUE_MOST), VALUE_MOST);
+        assert_eq!(applied(Op::Down, VALUE_MOST, -5.0), -VALUE_MOST);
         assert_eq!(applied(Op::Up, 1.0, f64::NAN), 1.0);
         assert_eq!(applied(Op::Set, f64::NAN, 4.0), 4.0);
     }
@@ -1416,6 +1488,76 @@ mod tests {
         assert_eq!((fires(1, 360), fires(2, 360), fires(3, 360), fires(1, 361), fires(1, 0)), (1, 1, 0, 0, 0));
         let daily = reset(json!({ "kind": "time", "at": "06:00" }));
         assert_eq!(Memory::default().time_passed(&daily, clock(7, 360, 0)).len(), 1);
+    }
+
+    #[test]
+    fn a_rule_that_is_off_finishes_its_waits_and_its_time_nodes_do_not_strike() {
+        let mut r = rule(vec![node("t", 0, json!({ "kind": "time", "every": 1 })), node("n", 0, json!({ "kind": "wait", "for": 5 })), mark("m", 0)], &[("t", "n", 0), ("n", "m", 0)]);
+        r.enabled = false;
+        let mut memory = Memory::default();
+        memory.pretend(&r, "t", clock(1, 360, 0)).unwrap();
+        let due = memory.time_passed(&r, clock(1, 361, 0));
+        assert_eq!((due.len(), due[0].from.as_str(), due[0].wait), (1, "n", Some(0)));
+        assert_eq!(memory.next_due(), None, "the clock put nothing new into the wait");
+    }
+
+    #[test]
+    fn a_saved_rule_keeps_when_its_time_nodes_struck_and_does_not_fire_at_once() {
+        let r = reset(json!({ "kind": "time", "every": 1 }));
+        // New: struck in the minute it is saved in.
+        let mut memory = Memory::default();
+        memory.take_over(None, &r, clock(1, 360, 0).at);
+        assert!(memory.time_passed(&r, clock(1, 360, 30)).is_empty());
+        assert_eq!(memory.time_passed(&r, clock(1, 361, 0)).len(), 1);
+        // The same node saved again within that minute.
+        let mut saved = Memory::default();
+        saved.take_over(Some((&r, &memory)), &r, clock(1, 370, 0).at);
+        assert!(saved.time_passed(&r, clock(1, 361, 30)).is_empty());
+        assert_eq!(saved.time_passed(&r, clock(1, 362, 0)).len(), 1);
+        // Other parameters, or a rule that was off: as new.
+        let other = reset(json!({ "kind": "time", "at": "06:11" }));
+        let mut off = r.clone();
+        off.enabled = false;
+        for (old, new) in [(&r, &other), (&off, &other), (&off, &r)] {
+            let mut changed = Memory::default();
+            changed.take_over(Some((old, &Memory::default())), new, clock(1, 371, 0).at);
+            assert!(changed.time_passed(new, clock(1, 371, 10)).is_empty());
+        }
+    }
+
+    #[test]
+    fn an_id_is_kept_in_one_spelling_however_it_was_written() {
+        let other = |id: &str| [format!("{{{id}}}"), format!("urn:uuid:{id}"), id.replace('-', "").to_uppercase()];
+        for spelled in other(UDE) {
+            let mut r = rule(vec![event("a"), node("t", 0, json!({ "kind": "trigger", "event": spelled }))], &[("a", "t", 0)]);
+            assert_eq!(r.tidy_and_check(), Ok(()), "{spelled}");
+            assert!(matches!(&r.nodes[1].kind, Kind::Trigger { event } if event == UDE), "{spelled}");
+            // So a rule that waits for what it raises is seen, however the two are written.
+            r.nodes.push(node("u", 0, json!({ "kind": "event", "event": MOTION, "sources": [{ "type": "userDefinedEvents", "id": UDE.replace('-', "") }] })));
+            assert_eq!(r.tidy_and_check(), Err("\"Trigger event\" fires an event this rule waits for, so it would never end.".into()), "{spelled}");
+        }
+        let braced = format!("{{{CAM}}}");
+        let mut wall = rule(
+            vec![node("a", 0, json!({ "kind": "event", "event": format!("urn:uuid:{MOTION}") })), node("w", 0, json!({ "kind": "wall", "who": { "users": ["S-1-2"] }, "show": { "kind": "cameras", "cameras": [braced] } }))],
+            &[("a", "w", 0)],
+        );
+        assert_eq!(wall.tidy_and_check(), Ok(()));
+        assert!(matches!(&wall.nodes[0].kind, Kind::Event(when) if when.event == MOTION));
+        assert!(matches!(&wall.nodes[1].kind, Kind::Wall { show, .. } if show.cameras == [CAM]));
+    }
+
+    #[test]
+    fn a_loop_over_several_rules_is_found_through_those_that_are_on() {
+        let ude = |n: u8| format!("aaaaaaaa-0000-4000-8000-{n:012}");
+        let chain = |from: u8, to: u8| rule(vec![node("a", 0, json!({ "kind": "event", "event": ude(from) })), node("t", 0, json!({ "kind": "trigger", "event": ude(to) }))], &[("a", "t", 0)]);
+        let (a, b, mut c) = (chain(1, 2), chain(2, 3), chain(3, 1));
+        assert_eq!(a.loop_through(&[&b, &c]).map(|r| r.id), Some(b.id));
+        assert_eq!(a.loop_through(&[&b]), None);
+        c.enabled = false;
+        assert_eq!(a.loop_through(&[&b, &c]), None);
+        // A circle the rule is not part of ends the walk.
+        let (d, e) = (chain(2, 4), chain(4, 2));
+        assert_eq!(a.loop_through(&[&d, &e]), None);
     }
 
     #[test]

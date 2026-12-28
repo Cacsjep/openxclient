@@ -403,7 +403,7 @@ impl Store {
         self.delete("work_schedules", "the removal of the work schedule", id)
     }
 
-    // ---------- entries of XVideo-Wall
+    // ---------- what earlier versions kept of XVideo-Wall, to become rules of XRules
 
     /// What earlier versions kept, until the start has made rules of it (`xengine.rs`).
     pub fn walls(&self) -> Vec<crate::xengine::WallEntry> {

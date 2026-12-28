@@ -588,7 +588,7 @@ pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, 
             return Err(e);
         }
     };
-    let follow = walls_follow(&app, &id, &new_id);
+    let follow = rules_follow(&app, &id, &new_id);
     let failed = |e: &ApiError| e.1["error"].as_str().unwrap_or("Milestone gave no reason").trim_end_matches('.').to_string();
     // The new one stands: the old one goes. When it does not, both are there, and that is said.
     if let Err(e) = drop_xview(&app, &me, &who, &id, &old_name).await.or_else(|e| if e.0 == StatusCode::NOT_FOUND { Ok(()) } else { Err(e) }) {
@@ -614,7 +614,7 @@ pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, 
 
 /// The rules of XRules that show the view `old` show `new` from now on: a view made anew has
 /// another id. Said in the Activity entry of the view as "; XRules rule “x” follows it".
-fn walls_follow(app: &App, old: &str, new: &str) -> String {
+fn rules_follow(app: &App, old: &str, new: &str) -> String {
     let followed: Vec<String> = {
         let _editing = app.store.editing();
         app.xrules.follow_view(old, new).into_iter().map(|name| format!("“{name}”")).collect()
@@ -680,7 +680,7 @@ pub async fn move_xview(State(app): State<App>, Extension(me): Extension<Me>, Ex
         body[key] = old[key].clone();
     }
     let (new_id, view) = make_xview(&me, &to, body).await.map_err(refused)?;
-    let follow = walls_follow(&app, &id, &new_id);
+    let follow = rules_follow(&app, &id, &new_id);
     if let Err(e) = drop_xview(&app, &me, &who, &id, &name).await.or_else(|e| if e.0 == StatusCode::NOT_FOUND { Ok(()) } else { Err(e) }) {
         let why = e.1["error"].as_str().unwrap_or("Milestone gave no reason").trim_end_matches('.').to_string();
         super::note_refused(&app, &who, "XProtect view moved", &format!("{detail}; made there, but the old view could not be deleted, both are there{follow}"), &e);

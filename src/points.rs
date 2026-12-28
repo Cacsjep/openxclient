@@ -17,8 +17,10 @@ use crate::store::Store;
 pub const POINTS_AT_MOST: usize = 500;
 pub const NAME_MOST: usize = 60;
 pub const UNIT_MOST: usize = 16;
-/// A value is a number from minus this to this.
+/// A data point's value and every number a rule names with one is from minus this to this.
 pub const VALUE_MOST: f64 = 1e12;
+/// The same as words, for the sentences that refuse a number.
+pub const VALUE_BOUNDS: &str = "from -1000000000000 to 1000000000000";
 /// What was counted is written at most this often.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 
