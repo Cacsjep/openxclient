@@ -3819,6 +3819,7 @@ pub fn routes() -> Router<App> {
         .route("/api/sound/{camera}", get(viewing::sound))
         .route("/api/archive/sequence", get(viewing::sequence))
         .route("/api/bookmarks", get(bookmarks::list).post(bookmarks::create))
+        .route("/api/bookmarks/beside", get(bookmarks::beside))
         .route("/api/bookmarks/{id}", put(bookmarks::change).delete(bookmarks::remove))
         .route("/api/locks", get(locks::list).post(locks::create))
         .route("/api/locks/{id}", delete(locks::remove))
@@ -11641,6 +11642,36 @@ mod tests {
             (200, answer.to_string())
         });
         (base, sent)
+    }
+
+    #[tokio::test]
+    async fn the_next_and_the_previous_bookmark_are_found_with_the_users_own_login_and_not_for_who_may_not_see_them() {
+        let (base, sent) = milestone_with_bookmarks();
+        let (app, at) = served("bookmarks-beside", Some(&base), true).await;
+        for user in ["viewer", "nobody"] {
+            sign_in(&app, user, user, false, &base);
+        }
+        let go = |user: &'static str, query: String| async move {
+            let cookie = format!("oxc_session={user}");
+            let (status, body) = ask(at, "GET", &format!("/api/bookmarks/beside?cameras={CAM1}&{query}"), &[("Cookie", cookie.as_str())], "").await;
+            (status, serde_json::from_str::<Value>(&body).unwrap_or(Value::Null))
+        };
+        // The stand-in's bookmark has its moment at 19:36:58 of 2026-12-17.
+        let moment = 1_797_536_218_328i64;
+        let (status, found) = go("viewer", format!("time={}&dir=1", moment - 60_000)).await;
+        assert_eq!((status, &found["bookmark"]["header"], &found["bookmark"]["at"], &found["may"]), (200, &json!("Night shift"), &json!(moment), &json!(true)), "{found}");
+        assert_eq!(go("viewer", format!("time={}&dir=-1", moment + 60_000)).await.1["bookmark"]["at"], json!(moment));
+        // None on the other side of it, and not the one the time stands on.
+        assert_eq!(go("viewer", format!("time={}&dir=-1", moment - 60_000)).await.1, json!({ "bookmark": null, "may": true }));
+        assert_eq!(go("viewer", format!("time={moment}&dir=1")).await.1, json!({ "bookmark": null, "may": true }));
+        assert_eq!(sent.lock().unwrap().len(), 4);
+        // Who may not see the bookmarks of the camera is told so, and Milestone is not asked.
+        assert_eq!(go("nobody", format!("time={moment}&dir=1")).await, (200, json!({ "bookmark": null, "may": false })));
+        assert_eq!(sent.lock().unwrap().len(), 4);
+        assert!(sent.lock().unwrap().iter().all(|(user, method)| user == "viewer" && method == "BookmarkSearchTime2"));
+        for bad in ["time=1797536218328&dir=2", "time=1797536218328", "time=5&dir=1", "dir=1"] {
+            assert_eq!(go("viewer", bad.to_string()).await.0, 400, "{bad}");
+        }
     }
 
     #[tokio::test]

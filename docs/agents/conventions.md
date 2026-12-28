@@ -627,7 +627,7 @@ see: Visuals and System are for administrators only, and Security shows others t
   number, camera, user), a camera when there are several, a period (30 days at first; kept until sign-out). One pressed is gone to: its moment, a cell of its camera chosen.
   **Next / Previous bookmark in camera** and **in view** in the lists of the jump buttons does the same (`hopBookmark` of `view.js`, `bookmarkBeside`): of the selected cell's camera (none selected: the last one), or of all cameras on the timeline, by the
   moment, within a year. Always listed: the rights come with the rows, which a slow recording server holds up for seconds; the jump asks
-  the service itself and says when the user may not see them.
+  the service itself (`GET /api/bookmarks/beside`, one question to Milestone as a rule, 6.13) and says when the user may not see them.
 - **Bookmarks on the Archive timeline** (owner's decisions 2026-12-17): a round badge in the accent
   colour (`--tl-book`) with a black bookmark in it (`badge` of `archive.js`; owner's choice 2026-12-18) on the camera's row at its moment, a 2 px line along its span above the row. The pointer on it
   shows a card on the page above the timeline (header, time, description, who made it; the timeline cuts off what sticks

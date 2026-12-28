@@ -115,6 +115,7 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("GET", "/api/archive/lapse", "up to 10,000 moments for the preview of a time-lapse; timelines_read says where the recordings are"),
     ("GET", "/api/archive/boxes", "finds of metadata: personal data"),
     ("GET", "/api/archive/search/picture", "a picture"),
+    ("GET", "/api/bookmarks/beside", "the next or previous bookmark from a time, for the jump buttons of the page; bookmarks_list reads them"),
     ("POST", "/api/bookmarks", "a change: stage 3"),
     ("PUT", "/api/bookmarks/{id}", "a change: stage 3"),
     ("DELETE", "/api/bookmarks/{id}", "a change: stage 3"),

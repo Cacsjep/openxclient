@@ -25,6 +25,9 @@ const READ_AT_MOST: u32 = 1000;
 /// The longest a timeline asks about, and the longest a bookmark spans.
 const RANGE_AT_MOST_MS: i64 = 400 * 86_400_000;
 const SPAN_AT_MOST_MS: i64 = 86_400_000;
+/// How far a jump looks for the next or the previous bookmark, and how many answers it reads on the way at most.
+const BESIDE_AT_MOST_MS: i64 = 366 * 86_400_000;
+const BESIDE_READS: usize = 10;
 const HEADER_AT_MOST: usize = 100;
 const DESCRIPTION_AT_MOST: usize = 2000;
 /// A moment before this (2000-01-01) is no moment of a recording.
@@ -160,13 +163,77 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Query(q)
 /// The body of `BookmarkSearchTime2` for a range: from its end back to a day before its begin (a negative limit), so
 /// that the newest in sight come first when there are more than are read at once.
 fn search(cameras: &[String], from: i64, to: i64) -> String {
-    let start = from - SPAN_AT_MOST_MS;
+    search_from(cameras, to, from - SPAN_AT_MOST_MS - to)
+}
+
+/// The body of `BookmarkSearchTime2` from a time over `limit` milliseconds, back when it is negative: Milestone hands
+/// out the bookmarks whose begin is nearest to the time (6.13).
+fn search_from(cameras: &[String], time: i64, limit: i64) -> String {
     let ids_xml: String = cameras.iter().map(|id| format!("<guid xmlns=\"http://schemas.microsoft.com/2003/10/Serialization/Arrays\">{}</guid>", xml_escape(id))).collect();
     format!(
         "<time>{}</time><timeLimit><MicroSeconds>{}</MicroSeconds></timeLimit><countLimit>{READ_AT_MOST}</countLimit><deviceTypes><MediaDeviceType>Camera</MediaDeviceType></deviceTypes><optDeviceIds>{ids_xml}</optDeviceIds>",
-        stamp(to),
-        (start - to).saturating_mul(1000)
+        stamp(time),
+        limit.saturating_mul(1000)
     )
+}
+
+/// `GET /api/bookmarks/beside?cameras=id,id&time=ms&dir=1|-1`: the bookmark of these cameras whose moment is the next
+/// after the time (1) or the last before it (-1), within a year: `{bookmark, may}`, `bookmark` null when there is none,
+/// `may` false when the user may see the bookmarks of none of the cameras (then nothing is asked of Milestone).
+pub async fn beside(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
+    let ids = cameras_asked(q.get("cameras").map_or("", String::as_str))?;
+    let on = match q.get("dir").map(String::as_str) {
+        Some("1") => true,
+        Some("-1") => false,
+        _ => return Err(bad("A jump goes on (1) or back (-1)")),
+    };
+    let Some(time) = q.get("time").and_then(|v| v.parse::<i64>().ok()).filter(|t| (EARLIEST_MS..=Utc::now().timestamp_millis() + 86_400_000).contains(t)) else {
+        return Err(bad("This is not the time of a timeline"));
+    };
+    not_too_often(&me.user, "bookmarks read", READS_A_MINUTE)?;
+    let seen = me.sees(&app, false).await;
+    let readable: Vec<String> = ids.into_iter().filter(|id| right(&seen, id, |s| &s.bookmarks)).collect();
+    if readable.is_empty() {
+        return Ok(Json(json!({ "bookmark": null, "may": false })));
+    }
+    let token = token(&me).await?;
+    // Milestone finds a bookmark by its begin, and its moment is at most a day after that: the next one may have begun
+    // up to a day before the time, the one before began before it.
+    let end = if on { time + BESIDE_AT_MOST_MS } else { time - BESIDE_AT_MOST_MS };
+    let mut from = if on { time - SPAN_AT_MOST_MS } else { time };
+    let mut best = None;
+    for _ in 0..BESIDE_READS {
+        let reply = server_command(&me.client, "BookmarkSearchTime2", &token, &search_from(&readable, from, end - from), true).await.map_err(super::refused)?;
+        match taken(&bookmarks_of(&reply), &readable, time, on, &mut best, from) {
+            Some(next) if (on && next < end) || (!on && next > end) => from = next,
+            _ => break,
+        }
+    }
+    Ok(Json(json!({ "bookmark": best.map(|b| b.json()), "may": true })))
+}
+
+/// One answer of a search from `from` taken in: `best` is the bookmark whose moment is nearest to `time` on that side so
+/// far, and the answer says where to read on, or None when nothing nearer can follow. A full answer holds the bookmarks
+/// that begin nearest to `from`; whatever was left out begins beyond the furthest begin in it.
+fn taken(all: &[Bookmark], cameras: &[String], time: i64, on: bool, best: &mut Option<Bookmark>, from: i64) -> Option<i64> {
+    for b in all.iter().filter(|b| cameras.contains(&b.camera)) {
+        let nearer = |old: &Bookmark| if on { b.at < old.at } else { b.at > old.at };
+        if (if on { b.at > time } else { b.at < time }) && best.as_ref().is_none_or(nearer) {
+            *best = Some(b.clone());
+        }
+    }
+    if all.len() < READ_AT_MOST as usize {
+        return None;
+    }
+    let begins = all.iter().map(|b| b.begin);
+    let edge = if on { begins.max() } else { begins.min() }?;
+    // Going on, what was left out has its moment at or after the edge; going back, at most a day after it.
+    let settled = best.as_ref().is_some_and(|b| if on { b.at <= edge } else { b.at >= edge.saturating_add(SPAN_AT_MOST_MS) });
+    if settled {
+        return None;
+    }
+    // A full answer of one single begin would be asked for again for ever: a millisecond past it.
+    Some(if edge != from { edge } else if on { edge.saturating_add(1) } else { edge.saturating_sub(1) })
 }
 
 /// The bookmarks of the cameras that touch the range, and whether Milestone handed out as many as were asked for
@@ -300,6 +367,55 @@ mod tests {
         assert!(body.contains(&format!("<time>{}</time>", stamp(to))), "{body}");
         assert!(body.contains(&format!("<MicroSeconds>{}</MicroSeconds>", -(to - from + SPAN_AT_MOST_MS) * 1000)), "{body}");
         assert!(body.contains(&format!("<countLimit>{READ_AT_MOST}</countLimit>")), "{body}");
+    }
+
+    #[test]
+    fn the_bookmark_beside_a_time_is_the_nearest_by_its_moment_and_a_full_answer_is_read_on_until_none_can_be_nearer() {
+        let one: Bookmark = bookmarks_of(FOUND).remove(0);
+        let camera = one.camera.clone();
+        let cams = std::slice::from_ref(&camera);
+        let at = |begin: i64, at: i64| { let mut b = one.clone(); b.begin = begin; b.at = at; b.end = at + 1000; b };
+        let t = 1_797_535_000_000i64;
+        // Going on: the nearest moment after the time, not the one at it, not one of another camera; an answer that is not full ends it.
+        let mut other = at(t, t + 5); other.camera = "11111111-2222-4333-8444-555555555555".into();
+        let mut best = None;
+        assert_eq!(taken(&[at(t - 50, t), at(t - 20, t + 900), at(t + 100, t + 300), other.clone()], cams, t, true, &mut best, t - SPAN_AT_MOST_MS), None);
+        assert_eq!(best.as_ref().map(|b| b.at), Some(t + 300));
+        // Going back: the nearest moment before the time.
+        let mut best = None;
+        assert_eq!(taken(&[at(t - 900, t - 800), at(t - 500, t - 400), at(t - 10, t)], cams, t, false, &mut best, t), None);
+        assert_eq!(best.as_ref().map(|b| b.at), Some(t - 400));
+        // A full answer going on whose bookmarks all lie before the time: read on from its furthest begin, where the next one is found.
+        let full: Vec<Bookmark> = (0..READ_AT_MOST as i64).map(|i| at(t - 5000 + i, t - 4000 + i)).collect();
+        let mut best = None;
+        assert_eq!(taken(&full, cams, t, true, &mut best, t - SPAN_AT_MOST_MS), Some(t - 5000 + READ_AT_MOST as i64 - 1));
+        assert!(best.is_none());
+        // A full answer going on with one after the time: settled when its moment is not past the furthest begin read, else read on.
+        let mut far = full.clone(); far[0] = at(t - 6000, t + 50);
+        let mut best = None;
+        assert!(taken(&far, cams, t, true, &mut best, t - SPAN_AT_MOST_MS).is_some(), "one that began later may have its moment before it");
+        let mut near = full.clone(); near[0] = at(t - 6000, t + 50); near[1] = at(t + 60, t + 70);
+        let mut best = None;
+        assert_eq!(taken(&near, cams, t, true, &mut best, t - SPAN_AT_MOST_MS), None);
+        assert_eq!(best.as_ref().map(|b| b.at), Some(t + 50));
+        // A full answer going back: one left out began earlier but may reach up to a day further, so it is read on until the edge is a day before the best.
+        let back: Vec<Bookmark> = (0..READ_AT_MOST as i64).map(|i| at(t - 1000 - i, t - 900 - i)).collect();
+        let mut best = None;
+        assert_eq!(taken(&back, cams, t, false, &mut best, t), Some(t - 1000 - (READ_AT_MOST as i64 - 1)));
+        assert_eq!(best.as_ref().map(|b| b.at), Some(t - 900));
+        let mut old = back.clone(); old[5] = at(t - 2 * SPAN_AT_MOST_MS, t - 2 * SPAN_AT_MOST_MS);
+        let mut best = None;
+        assert_eq!(taken(&old, cams, t, false, &mut best, t), None);
+        // A full answer of one begin, asked from that begin: a millisecond on, not the same again.
+        let same: Vec<Bookmark> = (0..READ_AT_MOST).map(|_| at(t - 7, t - 6)).collect();
+        let mut best = None;
+        assert_eq!(taken(&same, cams, t, true, &mut best, t - 7), Some(t - 6));
+    }
+
+    #[test]
+    fn a_jump_asks_milestone_from_its_time_over_a_span_and_back_with_a_negative_one() {
+        let body = search_from(&["0c1d2e3f-4a5b-4c6d-8e7f-a0b1c2d3e4f5".to_string()], 1_797_535_000_000, -5000);
+        assert!(body.contains(&format!("<time>{}</time>", stamp(1_797_535_000_000))) && body.contains("<MicroSeconds>-5000000</MicroSeconds>"), "{body}");
     }
 
     #[test]
