@@ -287,7 +287,7 @@ fn words(node: &Node) -> String {
     }
 }
 
-fn is_action(kind: &Kind) -> bool {
+pub(crate) fn is_action(kind: &Kind) -> bool {
     matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Point { .. })
 }
 
@@ -754,6 +754,13 @@ impl Memory {
     /// The event of the "Event" node `node` came; none when the rule has no such node.
     pub fn fire(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
         let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_)))?;
+        Some(self.follow(rule, node, now))
+    }
+
+    /// For a test by hand: as if the "Event" or "Time" node `node` had fired now; none when the
+    /// rule has no such node. What the run leaves behind in the memory stays.
+    pub fn pretend(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Time { .. }))?;
         Some(self.follow(rule, node, now))
     }
 

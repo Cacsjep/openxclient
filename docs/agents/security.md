@@ -76,7 +76,8 @@
 | Tree, status and live view data shared by everyone | service account, then filtered to what the user may see (`Me::sees`) |
 | The assistant's tools (5.10), `/api/find` and `/api/streams` | the user's own login, as the page: `find` reads each kind as its page does (recording servers, cameras and hardware filtered by `Me::sees`, dashboards and maps by the user's roles), `streams` reads only cameras `Me::sees` holds |
 | Background worker, reports, task clean-up, device licence figures, alarm states / priorities / definitions / close reasons (6.16), event types and their names, the event groups of alarm definitions and the events of a group (6.17; `rules::shared`) | service account (the user's own login while the service is not connected; what is kept is kept under the login that read it) |
-| XVideo-Wall: the events socket of the management server (6.18) | service account; what the pages then show is read with each user's own login |
+| XRules and XVideo-Wall: the events socket of the management server (6.18) | service account; what the pages then show is read with each user's own login |
+| What a rule of XRules does at Milestone (user-defined event, output, bookmark; only administrators make rules) | service account; each in Activity as "XRules: <rule>" (4.4) |
 | Configuration changes on the events socket (`changes.rs`, 6.18) | service account |
 | Names of plug-in items and kinds (`plugin_things`, 6.17) | the user's own, kept per login |
 | Smart Map for our maps (`viewitems/smartmap`, 6.19): the placed cameras, microphones, speakers, inputs and outputs, the tile servers of the Smart Client profiles, making, changing and deleting locations; administrators only. Where the cameras and devices of a geographic map stand now, and the locations of Smart Map (`maps.rs`), for everyone who sees the map | the user's own login; cameras, inputs and outputs filtered by `Me::sees` |

@@ -1,13 +1,13 @@
-//! XVideo-Wall: entries of OpenXClient's own ("when this event happens, show that to these
-//! users"), the sockets of the pages that follow them (`/api/wall`), and the events socket of the
-//! management server they listen to (events.rs).
+//! XVideo-Wall: what an action of a rule shows to users, the sockets of the pages that follow it
+//! (`/api/wall`), and the events socket of the management server (events.rs) that the rules of
+//! XRules (xengine.rs) listen to.
 //!
-//! An entry names an event type of Milestone (and, if it wants, the sources it must come from),
-//! users and user groups, and what their Viewing mode then shows: a view of XProtect,
-//! cameras (into a cell of what is shown, if it wants), nothing, or what was shown before. The
-//! service listens with its own login, one events socket for the management server, and only
-//! while an entry is on and one of its users has a Viewing mode open. What a page then shows it
-//! reads with the user's own login, as always: the wall adds no right.
+//! An action names users and user groups and what their Viewing mode then shows: a view of
+//! XProtect, cameras (into a cell of what is shown, if it wants), nothing, or what was shown
+//! before. The service listens with its own login, one events socket for the management server,
+//! and only while a rule that is on waits for an event or a page wants every event. What a page
+//! then shows it reads with the user's own login, as always: the wall adds no right. `Entry` is
+//! what earlier versions kept; it is carried over into rules at the start.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -29,6 +29,7 @@ use crate::live::{self, Allowed, Browser, GOING_AWAY, STOPPING};
 use crate::milestone::Milestone;
 use crate::store::Store;
 use crate::sync::Conn;
+use crate::xengine::{Wanted, XRules};
 
 /// At most this many entries, links of sources, targets and cameras of one entry.
 pub const ENTRIES_AT_MOST: usize = 200;
@@ -40,14 +41,14 @@ pub const FOR_LEAST: u32 = 5;
 pub const FOR_MOST: u32 = 86_400;
 /// Wall sockets one user may hold (tabs and browsers together).
 pub const SOCKETS_PER_USER: usize = 8;
-/// An entry fires at most once in this time; what comes meanwhile is the same burst (motion).
+/// An action shows at most once in this time; what comes meanwhile is the same burst (motion).
 const ONCE_PER: Duration = Duration::from_secs(2);
 /// The session and the rights of an open wall socket are asked again this often.
 const RECHECK: Duration = Duration::from_secs(20);
 /// How often an open events socket looks whether the connection is still the one it was opened
 /// with, and whether the device groups are due.
 const LOOK_EVERY: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 15_000 });
-/// What is resolved of device groups that entries name as sources is read again this often,
+/// What is resolved of device groups that rules name as sources is read again this often,
 /// and after a reading that failed this much later.
 const GROUPS_FOR: Duration = Duration::from_secs(300);
 const GROUPS_RETRY: Duration = Duration::from_secs(30);
@@ -165,6 +166,30 @@ impl When {
         self.sources.dedup();
         Ok(())
     }
+
+    /// Whether `event` is what is waited for. `members` are the devices of the device groups the
+    /// sources name, by group id (all in small letters).
+    pub fn matches(&self, event: &Event, members: &HashMap<String, HashSet<String>>) -> bool {
+        if event.kind != self.event {
+            return false;
+        }
+        if self.sources.is_empty() {
+            return true;
+        }
+        let (kind, id) = event.source.split_once('/').unwrap_or((event.source.as_str(), ""));
+        self.sources.iter().any(|s| match (&s.id, s.kind.as_str()) {
+            // "external": the source of a user-defined event in a rule; the event itself is the type.
+            (_, "externals") => true,
+            (None, k) => k == kind,
+            (Some(sid), k) if k == kind => sid == id,
+            (Some(group), k) if k.ends_with("Groups") => {
+                // The built-in "All cameras" and the like stand for every device of their kind.
+                let all = ALL_GROUPS.iter().any(|(g, of)| g == group && *of == kind);
+                all || (group_of(k) == Some(kind) && members.get(group).is_some_and(|m| m.contains(id)))
+            }
+            _ => false,
+        })
+    }
 }
 
 impl Who {
@@ -184,6 +209,15 @@ impl Who {
             return Err(format!("An {what} names at most {TARGETS_AT_MOST} users and user groups."));
         }
         Ok(())
+    }
+
+    /// The SIDs (in capitals) of who sees it: its users and the members of its user groups.
+    pub fn targets(&self, groups: &[crate::models::UserGroup]) -> HashSet<String> {
+        let mut out: HashSet<String> = self.users.iter().map(|u| u.to_uppercase()).collect();
+        for g in groups.iter().filter(|g| self.groups.contains(&g.id)) {
+            out.extend(g.members.iter().map(|m| m.sid.to_uppercase()));
+        }
+        out
     }
 }
 
@@ -247,39 +281,6 @@ impl Entry {
         self.show.tidy_and_check("entry", false)?;
         tidy_for(&self.show, &mut self.for_s)
     }
-
-    /// The SIDs (in capitals) of who sees it: its users and the members of its user groups.
-    pub fn targets(&self, groups: &[crate::models::UserGroup]) -> HashSet<String> {
-        let mut out: HashSet<String> = self.who.users.iter().map(|u| u.to_uppercase()).collect();
-        for g in groups.iter().filter(|g| self.who.groups.contains(&g.id)) {
-            out.extend(g.members.iter().map(|m| m.sid.to_uppercase()));
-        }
-        out
-    }
-
-    /// Whether `event` is what this entry waits for. `members` are the devices of the device
-    /// groups its sources name, by group id (all in small letters).
-    pub fn matches(&self, event: &Event, members: &HashMap<String, HashSet<String>>) -> bool {
-        if !self.enabled || event.kind != self.when.event {
-            return false;
-        }
-        if self.when.sources.is_empty() {
-            return true;
-        }
-        let (kind, id) = event.source.split_once('/').unwrap_or((event.source.as_str(), ""));
-        self.when.sources.iter().any(|s| match (&s.id, s.kind.as_str()) {
-            // "external": the source of a user-defined event in a rule; the event itself is the type.
-            (_, "externals") => true,
-            (None, k) => k == kind,
-            (Some(sid), k) if k == kind => sid == id,
-            (Some(group), k) if k.ends_with("Groups") => {
-                // The built-in "All cameras" and the like stand for every device of their kind.
-                let all = ALL_GROUPS.iter().any(|(g, of)| g == group && *of == kind);
-                all || (group_of(k) == Some(kind) && members.get(group).is_some_and(|m| m.contains(id)))
-            }
-            _ => false,
-        })
-    }
 }
 
 /// The built-in groups "All cameras" and the like, with the kind of their devices (the same ids in
@@ -304,10 +305,28 @@ fn group_of(kind: &str) -> Option<&'static str> {
     })
 }
 
-/// What a page is told when an entry fires (or is shown now): the entry and why.
+/// What an action shows, to whom and for how long.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    /// The rule's id and name; `node` is the action in it.
+    pub id: Uuid,
+    pub node: String,
+    pub name: String,
+    pub who: Who,
+    pub show: Show,
+    pub for_s: Option<u32>,
+}
+
+impl From<&Entry> for Shown {
+    fn from(e: &Entry) -> Shown {
+        Shown { id: e.id, node: String::new(), name: e.name.clone(), who: e.who.clone(), show: e.show.clone(), for_s: e.for_s }
+    }
+}
+
+/// What a page is told when something is shown (or is shown now): what and why.
 #[derive(Clone, Debug)]
 pub struct Fired {
-    pub entry: Entry,
+    pub shown: Shown,
     /// "event" or "now" (an administrator pressed "Show now").
     pub why: &'static str,
 }
@@ -363,9 +382,9 @@ pub struct Wall {
     conn: Arc<Conn>,
     pages: Mutex<HashMap<u64, Page>>,
     number: AtomicU64,
-    /// Something changed that decides whether to listen and to what: entries, pages, a mode.
+    /// Something changed that decides whether to listen and to what: the rules, the feed.
     changed: tokio::sync::Notify,
-    fired: Mutex<HashMap<Uuid, Instant>>,
+    fired: Mutex<HashMap<(Uuid, String), Instant>>,
     sockets: live::Sockets,
     listening: Mutex<Listening>,
     /// Tests put the address of a stand-in events socket here.
@@ -384,8 +403,8 @@ impl Wall {
         *self.at.lock().unwrap() = Some(address.to_string());
     }
 
-    /// The entries were changed: what is listened to is worked out again.
-    pub fn entries_changed(&self) {
+    /// The rules or the feed changed: what is listened to is worked out again.
+    pub fn listen_anew(&self) {
         self.changed.notify_one();
     }
 
@@ -396,31 +415,27 @@ impl Wall {
         json!({ "pages": pages.len(), "viewing": pages.values().filter(|p| p.viewing.load(Ordering::Relaxed)).count(), "listening": l.open, "events": l.events, "matched": l.matched, "openS": l.since.map(|s| s.elapsed().as_secs()) })
     }
 
-    /// Tells every page of the entry's users; an administrator's "Show now" (`now`) is not held
-    /// back by `ONCE_PER`. Answers how many pages were told.
+    /// "Show now" of an entry: how many pages were told.
     pub fn fire(&self, entry: &Entry, now: bool) -> usize {
+        self.tell(&Shown::from(entry), now).unwrap_or(0)
+    }
+
+    /// Tells every page of the users it is for; what is shown by hand (`now`) is not held back by
+    /// `ONCE_PER`. Answers how many pages were told; none when it was shown a moment ago.
+    pub fn tell(&self, shown: &Shown, now: bool) -> Option<usize> {
         if !now {
             let mut fired = self.fired.lock().unwrap();
             let at = Instant::now();
             fired.retain(|_, t| at.saturating_duration_since(*t) < ONCE_PER);
-            if fired.contains_key(&entry.id) {
-                return 0;
+            let key = (shown.id, shown.node.clone());
+            if fired.contains_key(&key) {
+                return None;
             }
-            fired.insert(entry.id, at);
+            fired.insert(key, at);
         }
-        let targets = entry.targets(&self.store.groups());
+        let targets = shown.who.targets(&self.store.groups());
         let pages = self.pages.lock().unwrap();
-        pages.values().filter(|p| targets.contains(&p.sid)).filter(|p| p.to.try_send(Fired { entry: entry.clone(), why: if now { "now" } else { "event" } }).is_ok()).count()
-    }
-
-    /// The enabled entries one of whose users has a Viewing mode open: only for these is listened.
-    fn watched(&self) -> Vec<Entry> {
-        let viewing: HashSet<String> = self.pages.lock().unwrap().values().filter(|p| p.viewing.load(Ordering::Relaxed)).map(|p| p.sid.clone()).collect();
-        if viewing.is_empty() {
-            return vec![];
-        }
-        let groups = self.store.groups();
-        self.store.walls().into_iter().filter(|e| e.enabled && e.targets(&groups).iter().any(|t| viewing.contains(t))).collect()
+        Some(pages.values().filter(|p| targets.contains(&p.sid)).filter(|p| p.to.try_send(Fired { shown: shown.clone(), why: if now { "now" } else { "event" } }).is_ok()).count())
     }
 
     /// For the stop of the service: every wall socket ends (code 1001). Answers how many are left.
@@ -432,13 +447,12 @@ impl Wall {
 
     /// The listening: runs as long as the service, opening the events socket only while there
     /// is something to listen for, and closing it when there is not.
-    pub async fn run(self: Arc<Self>) {
+    pub async fn run(self: Arc<Self>, rules: Arc<XRules>) {
         let mut door = self.sockets.enter();
         let mut past = Past::default();
         let mut back_off = BackOff::new(BACK_OFF_MOST);
         loop {
-            let entries = self.watched();
-            let (Some(client), false) = (self.conn.client(), entries.is_empty()) else {
+            let (Some(client), Some(wanted)) = (self.conn.client(), rules.wanted()) else {
                 tokio::select! {
                     _ = self.changed.notified() => {}
                     _ = tokio::time::sleep(Duration::from_secs(30)) => {}
@@ -447,9 +461,9 @@ impl Wall {
                 continue;
             };
             let started = Instant::now();
-            let wait = match self.listen(&client, entries, &mut past, &mut door).await {
+            let wait = match self.listen(&client, &rules, wanted, &mut past, &mut door).await {
                 Ok(End::Stopping) => return,
-                // A page that came and went: the next one does not wait for it.
+                // A rule that was switched off and on: it does not wait.
                 Ok(End::NothingToListenFor) => Duration::ZERO,
                 Ok(End::Closed) => back_off.after(started.elapsed()),
                 Err(e) => {
@@ -463,14 +477,14 @@ impl Wall {
     }
 
     /// One events socket, from its opening to its end. An error: it could not be opened.
-    async fn listen(&self, client: &Arc<Milestone>, mut entries: Vec<Entry>, past: &mut Past, door: &mut live::Door) -> Result<End, String> {
+    async fn listen(&self, client: &Arc<Milestone>, rules: &Arc<XRules>, mut wanted: Wanted, past: &mut Past, door: &mut live::Door) -> Result<End, String> {
         let started = Instant::now();
         if past.server != client.base() {
             *past = Past { server: client.base().to_string(), ..Past::default() };
         }
         let accept = self.conn.settings().is_some_and(|s| s.accept_invalid_certificates);
         let at = self.at.lock().unwrap().clone();
-        let mut types = types_of(&entries);
+        let mut types = wanted.types.clone();
         let opening = async {
             let (mut socket, renew_at) = crate::events::connect(client, accept, at).await.map_err(|e| format!("could not be opened {}", crate::log::kv("said", &e.message)))?;
             // A break shorter than Milestone keeps a session for (30 s) loses nothing: the session is taken up.
@@ -497,12 +511,12 @@ impl Wall {
         };
         let (mut socket, renew_at, resumed) = tokio::select! { opened = opening => opened?, _ = door.stopping() => return Ok(End::Stopping) };
         crate::log::recovered("wall", "events", "the events socket of the management server");
-        crate::info!("events socket open resumed={resumed} event_types={} entries={} ms={}", types.len(), entries.len(), started.elapsed().as_millis());
+        crate::info!("events socket open resumed={resumed} event_types={} rules={} feed={} ms={}", types.len(), wanted.rules, wanted.feed, started.elapsed().as_millis());
         *self.listening.lock().unwrap() = Listening { open: true, since: Some(Instant::now()), ..Default::default() };
         let mut look = tokio::time::interval(LOOK_EVERY);
         let (end, reason) = loop {
-            // Device groups that entries name as sources, resolved with the service's login.
-            let named: Vec<Link> = entries.iter().flat_map(|e| e.when.sources.iter()).filter(|s| s.kind.ends_with("Groups") && s.id.is_some()).cloned().collect();
+            // Device groups that rules name as sources, resolved with the service's login.
+            let named = wanted.groups.clone();
             if !named.is_empty() && (past.named != named || past.resolve_at.is_none_or(|at| Instant::now() >= at)) {
                 let (read, whole) = tokio::select! { read = resolve_groups(client, &named) => read, _ = door.stopping() => break (End::Stopping, "the service is stopping".to_string()) };
                 // A group that could not be read keeps the members it had.
@@ -526,24 +540,24 @@ impl Wall {
                                 }
                                 past.last_event = event.id.clone();
                             }
-                            self.listening.lock().unwrap().events += 1;
-                            self.take(&event, &entries, &past.members);
+                            let matched = rules.take(&event, &past.members);
+                            let mut listening = self.listening.lock().unwrap();
+                            listening.events += 1;
+                            listening.matched += matched as u64;
                         }
                     }
                 },
                 _ = self.changed.notified() => {
-                    entries = self.watched();
-                    if entries.is_empty() {
-                        break (End::NothingToListenFor, "nothing to listen for".to_string());
-                    }
-                    let now = types_of(&entries);
+                    let Some(anew) = rules.wanted() else { break (End::NothingToListenFor, "nothing to listen for".to_string()) };
+                    wanted = anew;
+                    let now = wanted.types.clone();
                     if now != types {
                         match socket.subscribe(&now).await {
                             Ok(next) => {
                                 drop_subscription(&mut socket, &past.subscription).await;
                                 past.subscription = next;
                                 types = now;
-                                crate::info!("events socket subscribed anew event_types={}", types.len());
+                                crate::info!("events socket subscribed anew event_types={} rules={} feed={}", types.len(), wanted.rules, wanted.feed);
                             }
                             Err(e) => break (End::Closed, format!("no new subscription: {e}")),
                         }
@@ -573,17 +587,6 @@ impl Wall {
         }
     }
 
-    /// One event: every entry listened for that it matches fires, with one line each (a firing is
-    /// no Activity entry).
-    fn take(&self, event: &Event, entries: &[Entry], members: &HashMap<String, HashSet<String>>) {
-        for entry in entries.iter().filter(|e| e.matches(event, members)) {
-            let delivered = self.fire(entry, false);
-            self.listening.lock().unwrap().matched += 1;
-            let lag = DateTime::parse_from_rfc3339(&event.time).ok().map(|t| (Utc::now() - t.with_timezone(&Utc)).num_milliseconds());
-            crate::info!("wall fired {} event={} {} id={} lag_ms={} delivered={delivered}", crate::log::kv("entry", &entry.name), event.kind, crate::log::kv("source", &event.source), event.id, lag.map_or("-".to_string(), |l| l.to_string()));
-        }
-    }
-
     // ---------- the sockets of the pages
 
     fn join(&self, sid: &str, user: &str, viewing: Arc<AtomicBool>) -> Result<(u64, tokio::sync::mpsc::Receiver<Fired>), String> {
@@ -596,22 +599,12 @@ impl Wall {
         pages.insert(n, Page { sid: sid.to_string(), viewing, to });
         drop(pages);
         crate::debug!("wall page joined {}", crate::log::kv("user", user));
-        self.changed.notify_one();
         Ok((n, from))
     }
 
     fn leave(&self, n: u64) {
         self.pages.lock().unwrap().remove(&n);
-        self.changed.notify_one();
     }
-}
-
-/// The event types the entries wait for, sorted, once each.
-fn types_of(entries: &[Entry]) -> Vec<String> {
-    let mut types: Vec<String> = entries.iter().map(|e| e.when.event.clone()).collect();
-    types.sort();
-    types.dedup();
-    types
 }
 
 /// Ends a subscription that another one took the place of.
@@ -737,9 +730,7 @@ async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<At
                     let said: Value = serde_json::from_str(text.as_str()).unwrap_or(Value::Null);
                     if said["type"] == "mode" {
                         let now = said["viewing"].as_bool().unwrap_or(false);
-                        if viewing.swap(now, Ordering::Relaxed) != now {
-                            wall.changed.notify_one();
-                        }
+                        viewing.store(now, Ordering::Relaxed);
                     }
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break "the page closed it",
@@ -772,7 +763,7 @@ async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<At
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use futures::SinkExt;
 
@@ -803,7 +794,7 @@ mod tests {
             let (hub, says) = (hub.clone(), says_of.clone());
             async move {
                 let allowed: Allowed = Arc::new(move || { let says = says.clone(); Box::pin(async move { if says.load(Ordering::SeqCst) == 0 { std::future::pending::<()>().await } false }) });
-                upgrade(hub, "anna".into(), "S-1-2".into(), &headers, false, allowed, Arc::new(|fired| Box::pin(async move { json!({ "entry": fired.entry.name }) })), ws)
+                upgrade(hub, "anna".into(), "S-1-2".into(), &headers, false, allowed, Arc::new(|fired| Box::pin(async move { json!({ "entry": fired.shown.name }) })), ws)
             }
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -883,30 +874,26 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_matches_its_event_from_the_sources_it_names() {
+    fn an_event_is_matched_from_the_sources_that_are_named() {
         let link = |kind: &str, id: Option<&str>| Link { kind: kind.into(), id: id.map(String::from) };
         let none = HashMap::new();
         // Any source.
-        assert!(entry(vec![]).matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
+        assert!(entry(vec![]).when.matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
         // Another event type: never.
-        assert!(!entry(vec![]).matches(&ev("other", &format!("cameras/{CAM}")), &none));
+        assert!(!entry(vec![]).when.matches(&ev("other", &format!("cameras/{CAM}")), &none));
         // One camera, all cameras, another camera.
-        assert!(entry(vec![link("cameras", Some(CAM))]).matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
-        assert!(entry(vec![link("cameras", None)]).matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
-        assert!(!entry(vec![link("cameras", Some(CAM))]).matches(&ev(MOTION, "cameras/99999999-2222-3333-4444-555555555555"), &none));
-        assert!(!entry(vec![link("microphones", None)]).matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
+        assert!(entry(vec![link("cameras", Some(CAM))]).when.matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
+        assert!(entry(vec![link("cameras", None)]).when.matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
+        assert!(!entry(vec![link("cameras", Some(CAM))]).when.matches(&ev(MOTION, "cameras/99999999-2222-3333-4444-555555555555"), &none));
+        assert!(!entry(vec![link("microphones", None)]).when.matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
         // The built-in group "All cameras", and a device group with its members.
-        assert!(entry(vec![link("cameraGroups", Some("0e1b0ad3-f67c-4d5f-b792-4bd6c3cf52f8"))]).matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
+        assert!(entry(vec![link("cameraGroups", Some("0e1b0ad3-f67c-4d5f-b792-4bd6c3cf52f8"))]).when.matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
         let g = "aaaaaaaa-0000-0000-0000-000000000001";
         let members = HashMap::from([(g.to_string(), HashSet::from([CAM.to_string()]))]);
-        assert!(entry(vec![link("cameraGroups", Some(g))]).matches(&ev(MOTION, &format!("cameras/{CAM}")), &members));
-        assert!(!entry(vec![link("cameraGroups", Some(g))]).matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
+        assert!(entry(vec![link("cameraGroups", Some(g))]).when.matches(&ev(MOTION, &format!("cameras/{CAM}")), &members));
+        assert!(!entry(vec![link("cameraGroups", Some(g))]).when.matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
         // "external" is the source a rule names for a user-defined event: any.
-        assert!(entry(vec![link("externals", Some("e8bd6cee-1119-4296-ba91-e3803e2c591e"))]).matches(&ev(MOTION, "userDefinedEvents/x"), &none));
-        // An entry that is off waits for nothing.
-        let mut off = entry(vec![]);
-        off.enabled = false;
-        assert!(!off.matches(&ev(MOTION, &format!("cameras/{CAM}")), &none));
+        assert!(entry(vec![link("externals", Some("e8bd6cee-1119-4296-ba91-e3803e2c591e"))]).when.matches(&ev(MOTION, "userDefinedEvents/x"), &none));
     }
 
     #[test]
@@ -946,12 +933,12 @@ mod tests {
         let g = crate::models::UserGroup { name: "Night".into(), members: vec![crate::models::UserRef { sid: "s-1-9".into(), ..Default::default() }], ..Default::default() };
         let mut e = entry(vec![]);
         e.who.groups = vec![g.id];
-        assert_eq!(e.targets(&[g]), HashSet::from(["S-1-2".to_string(), "S-1-9".to_string()]));
+        assert_eq!(e.who.targets(&[g]), HashSet::from(["S-1-2".to_string(), "S-1-9".to_string()]));
     }
 
     /// A stand-in of Milestone's events socket: answers the commands as 2026 R2 does and sends
     /// what the test hands it. Every command it got goes to `seen`.
-    async fn events_stand_in() -> (String, tokio::sync::mpsc::UnboundedReceiver<Value>, tokio::sync::mpsc::UnboundedSender<String>) {
+    pub(crate) async fn events_stand_in() -> (String, tokio::sync::mpsc::UnboundedReceiver<Value>, tokio::sync::mpsc::UnboundedSender<String>) {
         use tokio_tungstenite::tungstenite::Message as M;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("ws://{}/api/ws/events/v1", listener.local_addr().unwrap());
@@ -990,12 +977,14 @@ mod tests {
         (address, commands, send)
     }
 
-    async fn next_command(commands: &mut tokio::sync::mpsc::UnboundedReceiver<Value>) -> Value {
+    pub(crate) async fn next_command(commands: &mut tokio::sync::mpsc::UnboundedReceiver<Value>) -> Value {
         tokio::time::timeout(Duration::from_secs(10), commands.recv()).await.expect("the stand-in was asked in time").unwrap()
     }
 
+    /// The events socket: what a rule that is on waits for is subscribed to, a session is taken up
+    /// again, another connection gets a socket of its own, and nothing is listened for when no rule is left.
     #[tokio::test]
-    async fn the_wall_listens_while_a_user_of_an_entry_views_and_tells_their_pages_once_per_event() {
+    async fn the_socket_is_taken_up_again_and_opened_anew_for_another_connection() {
         let base = crate::recorders::tests::stand_in(|head, _| {
             if head.contains("/API/IDP/connect/token") { (200, "{\"access_token\":\"events-token-1\",\"expires_in\":3600}".into()) } else { (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into()) }
         });
@@ -1003,20 +992,21 @@ mod tests {
         let conn = Arc::new(Conn::new(store.clone()));
         let settings = crate::models::ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() };
         conn.connect(settings.clone()).await.ok().unwrap();
-        let mut e = entry(vec![Link { kind: "cameras".into(), id: Some(CAM.into()) }]);
-        store.try_save_wall(&mut e).unwrap();
         let wall = Wall::new(store.clone(), conn.clone());
+        let recorders = Arc::new(crate::recorders::Recorders::new(conn.clone(), store.clone()));
+        let rules = XRules::new(store.clone(), conn.clone(), recorders, wall.clone(), crate::points::Points::new(store.clone()));
+        let rule: crate::xrules::Rule = serde_json::from_value(json!({ "name": "Door", "enabled": true,
+            "nodes": [
+                { "id": "e", "x": 0, "y": 0, "kind": "event", "event": MOTION, "sources": [{ "type": "cameras", "id": CAM }] },
+                { "id": "w", "x": 1, "y": 0, "kind": "wall", "who": { "users": ["S-1-2"] }, "show": { "kind": "blank" } }
+            ],
+            "wires": [{ "from": "e", "to": "w", "slot": 0 }] })).unwrap();
+        let rule = rules.save(rule).unwrap();
         let (address, mut commands, send) = events_stand_in().await;
         wall.listen_at(&address);
-        tokio::spawn(wall.clone().run());
-        // A page of the user is open in the Configuration: nothing is listened to yet.
-        let viewing = Arc::new(AtomicBool::new(false));
-        let (n, mut told) = wall.join("S-1-2", "anna", viewing.clone()).unwrap();
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(commands.try_recv().is_err(), "nothing is asked while nobody views");
-        // The Viewing mode opens: a session and a subscription to the entry's event type only.
-        viewing.store(true, Ordering::Relaxed);
-        wall.changed.notify_one();
+        let (n, mut told) = wall.join("S-1-2", "anna", Arc::new(AtomicBool::new(true))).unwrap();
+        tokio::spawn(wall.clone().run(rules.clone()));
+        // A session and a subscription to the rule's event type only.
         let start = next_command(&mut commands).await;
         assert_eq!((start["command"].as_str(), start["sessionId"].as_str()), (Some("startSession"), Some("")));
         let sub = next_command(&mut commands).await;
@@ -1027,7 +1017,7 @@ mod tests {
         send.send(event("e1", &format!("cameras/{}", CAM.to_uppercase()))).unwrap();
         send.send(event("e1", &format!("cameras/{CAM}"))).unwrap();
         let fired = tokio::time::timeout(Duration::from_secs(5), told.recv()).await.unwrap().unwrap();
-        assert_eq!((fired.entry.id, fired.why), (e.id, "event"));
+        assert_eq!((fired.shown.id, fired.shown.node.as_str(), fired.why), (rule.id, "w", "event"));
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(told.try_recv().is_err(), "one event, one word to the page");
         // Milestone closes the socket: it is opened again and the session taken up from the last event.
@@ -1045,14 +1035,10 @@ mod tests {
         for command in ["startSession", "addSubscription", "removeSubscription"] {
             assert_eq!(next_command(&mut commands).await["command"], command);
         }
-        // "Show now" reaches the page whatever the events do, and is not held back by the two seconds.
-        assert_eq!(wall.fire(&e, true), 1);
-        assert_eq!(told.recv().await.unwrap().why, "now");
-        // Nobody views any more: the socket is closed.
-        viewing.store(false, Ordering::Relaxed);
-        wall.changed.notify_one();
+        // The rule goes: the socket is closed.
+        rules.remove(rule.id).unwrap();
         assert_eq!(next_command(&mut commands).await, json!({ "closed": true }));
         wall.leave(n);
-        assert!(crate::log::seen().iter().any(|l| l.contains("wall fired entry=Door")), "a firing is a line of the log");
+        assert!(crate::log::seen().iter().any(|l| l.contains("rule fired rule=Door")), "a firing is a line of the log");
     }
 }

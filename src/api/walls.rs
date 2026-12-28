@@ -128,7 +128,7 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let written = kept(written);
     note(&app, &who, "XVideo-Wall entry created", &format!("{}: {}", e.name, words(&e, &names)), &written);
     written?;
-    app.wall.entries_changed();
+    app.wall.listen_anew();
     Ok(Json(json!({ "id": e.id, "name": e.name })))
 }
 
@@ -172,7 +172,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let written = kept(written);
     note(&app, &who, "XVideo-Wall entry changed", &format!("{}: {}", e.name, cut(&parts.join("; "), 600)), &written);
     written?;
-    app.wall.entries_changed();
+    app.wall.listen_anew();
     Ok(Json(json!({ "id": e.id, "name": e.name })))
 }
 
@@ -184,7 +184,7 @@ pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let written = kept(written);
     note(&app, &who, "XVideo-Wall entry deleted", &e.name, &written);
     written?;
-    app.wall.entries_changed();
+    app.wall.listen_anew();
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -218,7 +218,7 @@ pub async fn socket(State(app): State<App>, Extension(me): Extension<Me>, header
 /// What one user's page is told of a firing: a camera the user may not see stays an empty cell
 /// (its place kept), and an own view of an earlier version, which is gone, is not named.
 pub(crate) async fn shaped(app: &App, me: &Me, f: Fired) -> Value {
-    let e = f.entry;
+    let e = f.shown;
     let seen: Option<HashSet<String>> = me.sees(app, false).await.map(|s| s.cameras.clone());
     let cameras: Vec<Value> = e.show.cameras.iter().map(|c| if seen.as_ref().is_none_or(|s| s.contains(c)) { json!(c) } else { Value::Null }).collect();
     let id = match e.show.kind.as_str() {

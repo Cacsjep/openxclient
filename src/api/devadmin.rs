@@ -1361,17 +1361,26 @@ pub async fn switch_output(State(app): State<App>, Extension(me): Extension<Me>,
         if !me.client.may_switch(&id).await.map_err(refused)? {
             return Err(fail(StatusCode::FORBIDDEN, NO_SWITCH));
         }
-        match me.client.change_once(Method::POST, &format!("outputs/{id}?task={task}"), json!({})).await {
-            Ok(started) => follow(&app.store, &me.client, app.conn.client().as_deref(), &started, Duration::from_secs(30), "Switching the output", (&me.user, &name)).await.map(|_| ()),
-            // No answer, or one of something in between: it may have got through. Never sent again.
-            Err(e) if e.retry_in().is_none() && e.status.is_none_or(|status| status >= 500) => Err(unknown(format!("Milestone did not say whether the output was {did}. Look at it before you try again."), "unknown")),
-            Err(e) => Err(lost(OUTPUT.this)(e)),
-        }
+        let service = app.conn.client();
+        switch_now(&app.store, &me.client, service.as_deref(), &id, task, did, Duration::from_secs(30), (&me.user, &name)).await
     }
     .await;
     note(&app, &me.user, action, &name, &result);
     result?;
     Ok(Json(json!({ "ok": true, "name": name })))
+}
+
+/// Switches an output, sent once, and follows the task when Milestone starts one: what the route
+/// does with the user's own login, and a rule of XRules with the service's. `did` is "activated"
+/// or the like, `by` who asked for it and the output's name.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn switch_now(store: &Store, client: &Milestone, service: Option<&Milestone>, id: &str, task: &str, did: &str, limit: Duration, by: (&str, &str)) -> Result<(), ApiError> {
+    match client.change_once(Method::POST, &format!("outputs/{id}?task={task}"), json!({})).await {
+        Ok(started) => follow(store, client, service, &started, limit, "Switching the output", by).await.map(|_| ()),
+        // No answer, or one of something in between: it may have got through. Never sent again.
+        Err(e) if e.retry_in().is_none() && e.status.is_none_or(|status| status >= 500) => Err(unknown(format!("Milestone did not say whether the output was {did}. Look at it before you try again."), "unknown")),
+        Err(e) => Err(lost(OUTPUT.this)(e)),
+    }
 }
 
 /// `PUT /api/devices/{kind}/{id}`: the properties of a device of any kind that may be changed here.

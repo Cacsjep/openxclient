@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use super::viewing::{camera_id, cameras_asked, may};
 use super::{bad, fail, not_found, not_too_often, note, ApiError, App, Me, Who, R};
-use crate::milestone::{MsError, Visible};
+use crate::milestone::{Milestone, MsError, Visible};
 use crate::recorders::{child, first, parse, server_command, xml_escape};
 
 const READS_A_MINUTE: u32 = 120;
@@ -243,6 +243,25 @@ fn in_range(all: Vec<Bookmark>, cameras: &[String], from: i64, to: i64) -> (Vec<
     (all.into_iter().filter(|b| cameras.contains(&b.camera) && b.end >= from && b.begin <= to).collect(), cut)
 }
 
+/// Makes a bookmark with a token of `Login` of the login of `client`, and answers Milestone's
+/// reply: what the route does with the user's own, and a rule of XRules with the service's.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn add(client: &Milestone, token: &str, camera: &str, header: &str, description: &str, begin: i64, at: i64, end: i64) -> Result<String, MsError> {
+    // Milestone numbers bookmarks ("no.000184"); the number is asked for first, as its clients do.
+    let numbered = server_command(client, "BookmarkGetNewReference", token, &format!("<deviceId>{camera}</deviceId><live>false</live>"), false).await?;
+    let reference = parse(&numbered).and_then(|d| first(d.root(), "Reference").map(crate::recorders::text)).unwrap_or_default();
+    let inner = format!(
+        "<deviceId>{camera}</deviceId><timeBegin>{}</timeBegin><timeTrigged>{}</timeTrigged><timeEnd>{}</timeEnd><reference>{}</reference><header>{}</header><description>{}</description>",
+        stamp(begin),
+        stamp(at),
+        stamp(end),
+        xml_escape(&reference),
+        xml_escape(header),
+        xml_escape(description)
+    );
+    server_command(client, "BookmarkCreate", token, &inner, false).await
+}
+
 /// `POST /api/bookmarks`: a new bookmark on a camera, `{camera, header, description, begin, at, end}`.
 pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Json(asked): Json<Asked>) -> R {
     let camera = camera_id(asked.camera.as_deref().unwrap_or(""))?;
@@ -256,19 +275,7 @@ pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Extens
     let name = camera_name(&me, &camera).await;
     let made = async {
         let token = token(&me).await?;
-        // Milestone numbers bookmarks ("no.000184"); the number is asked for first, as its clients do.
-        let numbered = server_command(&me.client, "BookmarkGetNewReference", &token, &format!("<deviceId>{camera}</deviceId><live>false</live>"), false).await.map_err(super::refused)?;
-        let reference = parse(&numbered).and_then(|d| first(d.root(), "Reference").map(crate::recorders::text)).unwrap_or_default();
-        let inner = format!(
-            "<deviceId>{camera}</deviceId><timeBegin>{}</timeBegin><timeTrigged>{}</timeTrigged><timeEnd>{}</timeEnd><reference>{}</reference><header>{}</header><description>{}</description>",
-            stamp(asked.begin),
-            stamp(asked.at),
-            stamp(asked.end),
-            xml_escape(&reference),
-            xml_escape(&header),
-            xml_escape(&description)
-        );
-        let reply = server_command(&me.client, "BookmarkCreate", &token, &inner, false).await.map_err(super::refused)?;
+        let reply = add(&me.client, &token, &camera, &header, &description, asked.begin, asked.at, asked.end).await.map_err(super::refused)?;
         bookmarks_of(&reply).into_iter().next().ok_or_else(|| super::refused(MsError::new("Milestone did not say which bookmark it made")))
     }
     .await;

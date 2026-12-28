@@ -82,6 +82,11 @@ pub(crate) mod support;
 mod viewing;
 mod walls;
 mod warnings;
+
+// What a rule of XRules does at Milestone, as the routes do it (xengine.rs).
+pub(crate) use bookmarks::add as add_bookmark;
+pub(crate) use devadmin::switch_now;
+pub(crate) use events::{not_raised, raise};
 use roles::forget_group_values;
 pub(crate) use streams::meaning as stream_setting;
 
@@ -455,6 +460,8 @@ pub struct AppState {
     pub wall: Arc<crate::wall::Wall>,
     /// Data points: named numbers of our own.
     pub points: Arc<crate::points::Points>,
+    /// The rules of XRules, what they remember and their run log.
+    pub xrules: Arc<crate::xengine::XRules>,
     pub sessions: Mutex<HashMap<String, Session>>,
     /// The sign-ins that were tried lately, and how many may ask Milestone at once.
     pub signins: SignIns,
@@ -617,7 +624,7 @@ pub(crate) fn note_refused(app: &App, who: &str, action: &str, detail: &str, e: 
     app.store.audit(who, action, &with_why(detail, &e.why()), false);
 }
 
-fn with_why(detail: &str, why: &str) -> String {
+pub(crate) fn with_why(detail: &str, why: &str) -> String {
     let mut why = crate::models::cut(crate::log::scrub(why).trim().trim_end_matches('.'), WHY_AT_MOST);
     let mut open = 0i32;
     if why.chars().any(|c| { open += i32::from(c == '(') - i32::from(c == ')'); open < 0 }) || open != 0 {
@@ -4184,6 +4191,9 @@ mod tests {
         let conn = Arc::new(Conn::new(store.clone()));
         let recorders = Arc::new(crate::recorders::Recorders::new(conn.clone(), store.clone()));
         let live = crate::live::Live::new(conn.clone(), recorders.clone(), store.clone());
+        let wall = crate::wall::Wall::new(store.clone(), conn.clone());
+        let points = crate::points::Points::new(store.clone());
+        let xrules = crate::xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone());
         let app: App = Arc::new(AppState {
             store: store.clone(),
             conn: conn.clone(),
@@ -4195,8 +4205,9 @@ mod tests {
             searches: crate::metasearch::Searches::new(live.clone()),
             object_searches: crate::objectsearch::ObjectSearches::new(live.clone()),
             ptz: crate::ptz::Ptz::new(live.clone()),
-            wall: crate::wall::Wall::new(store.clone(), conn.clone()),
-            points: crate::points::Points::new(store.clone()),
+            wall,
+            points,
+            xrules,
             live,
             recorders,
             sysstatus: crate::sysstatus::SysStatus::default(),
@@ -7923,7 +7934,7 @@ mod tests {
         app.store.audit("anna.keller", "Notification profile changed", "Night mail: recipients: [\"night.lead@mail.corp.example\"] -> [\"ward.boss@mail.corp.example\"]", true);
         app.store.audit("anna.keller", "Archive opened", &format!("Gate North Camera{}", reasons::because("Burglary \"case 7\" | told by Peter Pan")), true);
         // A name that Activity alone does not teach: the detail of an entry with many users is too long for it.
-        app.store.try_save_wall(&mut crate::wall::Entry { name: "Westwing Lobby".into(), ..Default::default() }).unwrap();
+        app.xrules.save(crate::xrules::Rule { id: uuid::Uuid::new_v4(), name: "Westwing Lobby".into(), enabled: false, modified: Default::default(), nodes: vec![], wires: vec![] }).unwrap();
         app.store.audit("anna.keller", "XVideo-Wall entry created", &format!("Westwing Lobby: when Motion from Gate; to {}; shows nothing", "somebody, ".repeat(50)), true);
         let json = ("Content-Type", "application/json");
         let admin = [("Cookie", "oxc_session=tok"), json];
@@ -8908,26 +8919,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_xvideo_wall_entry_that_shows_a_view_follows_it_when_the_view_is_moved() {
+    async fn a_rule_that_shows_a_view_follows_it_when_the_view_is_moved() {
         let (base, _milestone) = folders_milestone();
         let (app, at) = served("move-views-wall", Some(&base), true).await;
         sign_in(&app, "shift", "shifter", true, &base);
         let tester = [("Cookie", "oxc_session=shift"), ("Content-Type", "application/json")];
-        let shows = |name: &str, id: &str| crate::wall::Entry { name: name.into(), show: crate::wall::Show { kind: "xview".into(), id: id.into(), ..Default::default() }, ..Default::default() };
-        let mut lobby = shows("Lobby", XV_GATES);
-        let mut other = shows("Yard", VF_NIGHT);
-        app.store.try_save_wall(&mut lobby).unwrap();
-        app.store.try_save_wall(&mut other).unwrap();
+        let shows = |name: &str, id: &str| serde_json::from_value::<crate::xrules::Rule>(json!({ "name": name, "nodes": [{ "id": "w", "x": 0, "y": 0, "kind": "wall", "who": {}, "show": { "kind": "xview", "id": id } }] })).unwrap();
+        let lobby = app.xrules.save(shows("Lobby", XV_GATES)).unwrap();
+        let other = app.xrules.save(shows("Yard", VF_NIGHT)).unwrap();
         let (status, moved, _) = ask_cookie(at, "POST", &format!("/api/viewing/xprotect/views/{XV_GATES}/move"), &tester, &json!({ "group": VF_NIGHT }).to_string()).await;
         assert_eq!(status, 200, "{moved}");
         let new_id = moved["view"]["id"].as_str().unwrap().to_string();
-        let walls = app.store.walls();
-        let now = |name: &str| walls.iter().find(|w| w.name == name).unwrap().clone();
-        assert_eq!(now("Lobby").show.id, new_id);
-        assert!(now("Lobby").modified > lobby.modified);
-        assert_eq!(now("Yard"), other, "an entry of another view stays as it was");
+        let shown = |id: uuid::Uuid| match &app.xrules.get(id).unwrap().nodes[0].kind {
+            crate::xrules::Kind::Wall { show, .. } => show.id.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(shown(lobby.id), new_id);
+        assert!(app.xrules.get(lobby.id).unwrap().modified > lobby.modified);
+        assert_eq!(app.xrules.get(other.id), Some(other), "a rule of another view stays as it was");
         let entries = app.store.audit_page("XProtect view moved", 0, 20).0.into_iter().map(|e| (e.detail, e.success)).collect::<Vec<_>>();
-        assert_eq!(entries, [("Private / Gates -> Night; XVideo-Wall entry “Lobby” follows it".to_string(), true)]);
+        assert_eq!(entries, [("Private / Gates -> Night; XRules rule “Lobby” follows it".to_string(), true)]);
     }
 
     #[tokio::test]

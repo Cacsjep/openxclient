@@ -50,6 +50,7 @@ mod wall;
 mod xrules;
 mod win;
 mod windows_login;
+mod xengine;
 mod xprotect;
 
 use std::collections::HashMap;
@@ -372,6 +373,9 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     let recorders = Arc::new(recorders::Recorders::new(conn.clone(), store.clone()));
     let reports = Arc::new(report::Reports::new(data.join("reports"), store.clone(), conn.clone(), recorders.clone()));
     let live = live::Live::new(conn.clone(), recorders.clone(), store.clone());
+    let wall = wall::Wall::new(store.clone(), conn.clone());
+    let points = points::Points::new(store.clone());
+    let xrules = xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone());
     let state = Arc::new(AppState {
         store: store.clone(),
         conn: conn.clone(),
@@ -383,8 +387,9 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         searches: metasearch::Searches::new(live.clone()),
         object_searches: objectsearch::ObjectSearches::new(live.clone()),
         ptz: ptz::Ptz::new(live.clone()),
-        wall: wall::Wall::new(store.clone(), conn.clone()),
-        points: points::Points::new(store.clone()),
+        wall,
+        points,
+        xrules,
         live,
         recorders,
         sysstatus: sysstatus::SysStatus::default(),
@@ -445,8 +450,11 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     log::background("tidying", move || api::keep_tidy(app.clone()));
     let app = state.clone();
     log::background("check for a new release", move || api::updates::run(app.clone()));
-    let wall = state.wall.clone();
-    log::background("XVideo-Wall", move || wall.clone().run());
+    let (wall, rules) = (state.wall.clone(), state.xrules.clone());
+    log::background("events of Milestone", move || wall.clone().run(rules.clone()));
+    let xrules = state.xrules.clone();
+    let ruling = xrules.clone();
+    log::background("XRules", move || ruling.clone().run());
     let points = state.points.clone();
     let saving = points.clone();
     log::background("data points", move || saving.clone().run());
@@ -489,6 +497,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     }
     // What was counted since the last save, when nobody is answered any more.
     points.persist();
+    xrules.flush();
     crate::info!("stopped {} uptime_s={}", log::kv("clean", &served.is_ok().to_string()), started.elapsed().as_secs());
     served
 }

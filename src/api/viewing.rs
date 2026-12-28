@@ -612,26 +612,17 @@ pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     Ok(Json(json!({ "ok": true, "view": view, "group": group, "replaced": id })))
 }
 
-/// The XVideo-Wall entries that show the view `old` show `new` from now on: a view made anew has
-/// another id. Said in the Activity entry of the view as "; XVideo-Wall entries “x” follow it".
+/// The rules of XRules that show the view `old` show `new` from now on: a view made anew has
+/// another id. Said in the Activity entry of the view as "; XRules rule “x” follows it".
 fn walls_follow(app: &App, old: &str, new: &str) -> String {
-    let mut followed = Vec::new();
-    {
+    let followed: Vec<String> = {
         let _editing = app.store.editing();
-        for mut e in app.store.walls() {
-            if e.show.kind == "xview" && e.show.id.eq_ignore_ascii_case(old) {
-                e.show.id = new.to_lowercase();
-                if app.store.try_save_wall(&mut e).is_ok() {
-                    followed.push(format!("“{}”", e.name));
-                }
-            }
-        }
-    }
+        app.xrules.follow_view(old, new).into_iter().map(|name| format!("“{name}”")).collect()
+    };
     if followed.is_empty() {
         return String::new();
     }
-    app.wall.entries_changed();
-    format!("; XVideo-Wall {} {} follow{} it", if followed.len() == 1 { "entry" } else { "entries" }, followed.join(", "), if followed.len() == 1 { "s" } else { "" })
+    format!("; XRules {} {} follow{} it", if followed.len() == 1 { "rule" } else { "rules" }, followed.join(", "), if followed.len() == 1 { "s" } else { "" })
 }
 
 /// `DELETE /api/viewing/xprotect/views/{id}`: a view of XProtect deleted, by the user's own login.

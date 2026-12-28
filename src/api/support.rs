@@ -1213,8 +1213,11 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
     for r in overview["reports"].as_array().into_iter().flatten() {
         reports.push(vec![r["id"].as_str().unwrap_or("").to_string(), r["created"].as_str().unwrap_or("").to_string(), match r["kind"].as_str() { Some("cameras") => "camera permissions".into(), Some("inventory") => "device inventory".into(), Some("recordings") => "recordings".into(), _ => "roles and users".into() }, r["pdf"].to_string(), r["xlsx"].to_string(), r["csv"].to_string()]);
     }
-    for w in app.store.walls() {
-        cleaner.name("wall", &w.name);
+    for rule in app.xrules.list() {
+        cleaner.name("rule", &rule.name);
+        for node in rule.nodes.iter().filter(|n| !n.label.is_empty()) {
+            cleaner.name("node", &node.label);
+        }
     }
     for p in app.points.list() {
         cleaner.name("data point", &p.name);
