@@ -91,7 +91,8 @@ fn chosen(mine: Vec<Assistant>, asked: Option<&str>) -> Result<Assistant, ApiErr
 /// `GET /api/assistant/entries`: the entries the person may use, for the chooser of the smart bar. No address, no model,
 /// nothing of a key.
 pub async fn entries(State(app): State<App>, Extension(me): Extension<Me>) -> R {
-    let mine: Vec<Value> = assistants::entries_for(&app, &me).iter().map(|a| json!({ "id": a.id, "name": a.name, "outside": assistants::is_outside(&a.address) })).collect();
+    let changes = app.store.assistant_use().changes;
+    let mine: Vec<Value> = assistants::entries_for(&app, &me).iter().map(|a| json!({ "id": a.id, "name": a.name, "outside": assistants::is_outside(&a.address), "changes": changes })).collect();
     Ok(Json(Value::Array(mine)))
 }
 
@@ -306,7 +307,7 @@ mod tests {
         assert_eq!(chosen(theirs(), Some(&mine.id.to_string())).unwrap().id, mine.id);
 
         let listed = entries(State(app.clone()), Extension(me.clone())).await.unwrap().0;
-        assert_eq!(listed, json!([{ "id": mine.id, "name": "Mine", "outside": true }]));
+        assert_eq!(listed, json!([{ "id": mine.id, "name": "Mine", "outside": true, "changes": false }]));
 
         app.store.try_set_assistant_use(&AssistantUse { answers: false, changes: false, include_disabled: false }).unwrap();
         assert_eq!(entries(State(app.clone()), Extension(me.clone())).await.unwrap().0, json!([]));

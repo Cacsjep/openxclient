@@ -9,6 +9,7 @@
 // (h()), never HTML, a link or a picture.
 //
 //   ask(text, host)     asks, or asks on; false while an answer is still coming
+//   offer(text, questions, host)  answers with questions to ask, from the page alone; false as ask
 //   talking()           whether there is a talk
 //   working()           whether an answer is still coming
 //   talkNode()          what shows it
@@ -53,7 +54,7 @@ export const outsideMark = () => h('span', { class: 'sb-out', role: 'img', 'aria
 
 // ---------- the entries this person may use, and the one chosen (kept in this browser for each user)
 
-let entries = null; // { user, list: [{ id, name, outside }] }
+let entries = null; // { user, list: [{ id, name, outside, changes }] }
 let reading = null;
 let epoch = 0;
 onReset(() => { epoch++; entries = null; reading = null; });
@@ -115,17 +116,40 @@ function fitting(messages) {
   return list;
 }
 
-export function ask(text, host) {
+/** A new turn at the end of the talk, which begins with it when there is none; null while an answer is still coming. */
+function newTurn(text, host) {
   talking();
   talk ??= { user: S.user, messages: [], notes: [], turns: [], node: h('div', { class: 'sb-talk', 'aria-live': 'polite' }), at: null, stop: null, host, folds: 0 };
   talk.host = host;
-  if (talk.stop) return false;
-  const mine = talk;
+  if (talk.stop) return null;
   // `slot` is where the things of the turn stand while they are not beside the talk.
   const slot = h('div');
   const wait = h('div', { class: 'sb-step sb-wait' }, dots(), h('span', null, 'Thinking'));
   const turn = { node: h('div', { class: 'sb-turn' }, h('div', { class: 'sb-q' }, text), slot), slot, wait, running: true, things: h('div', { class: 'sb-things' }), figures: null, cards: new Map(), groups: [], names: new Map(), named: '', say: null, steps: new Map(), dropped: new Set() };
-  mine.at = null;
+  talk.at = null;
+  talk.turns.push(turn);
+  talk.node.append(turn.node);
+  while (talk.turns.length > MOST_TURNS) talk.turns.shift().node.remove();
+  return turn;
+}
+
+/** Nothing of this turn goes to a model, now or with a later question. */
+export function offer(text, questions, host) {
+  const turn = newTurn(text, host);
+  if (!turn) return false;
+  turn.running = false;
+  sayMore(turn, 'You can ask, for example:');
+  closeSay(turn);
+  addGroup(turn, questions.map((title) => ({ item: { id: `example:${title}`, kind: 'example', title, icon: AI } })), { label: 'Examples' });
+  host.changed();
+  return true;
+}
+
+export function ask(text, host) {
+  const turn = newTurn(text, host);
+  if (!turn) return false;
+  const mine = talk;
+  const { slot } = turn;
   // What became of cards since the last question, said by the page so that the model knows: our own words and counts only.
   const notes = mine.notes.splice(0);
   const sent = fitting([...mine.messages, ...[...notes, text].map((content) => ({ role: 'user', content }))]);
@@ -133,9 +157,6 @@ export function ask(text, host) {
   let ended = false;
   const stop = new AbortController();
   mine.stop = stop;
-  mine.turns.push(turn);
-  mine.node.append(turn.node);
-  while (mine.turns.length > MOST_TURNS) mine.turns.shift().node.remove();
   // For another user or after the talk was forgotten (Clear, a closed bar) nothing is written any more.
   const late = () => talk !== mine || S.user !== mine.user;
 
@@ -426,15 +447,19 @@ function showFigures(turn, args) {
   turn.figures = made;
 }
 
+function addGroup(turn, refs, head) {
+  const group = { refs, ...head, el: h('div', { class: 'sb-group', role: 'group', 'aria-label': head.title || head.label || 'Named in the answer' }), sig: null };
+  turn.groups.push(group);
+  turn.things.append(group.el);
+}
+
 /** The rows of one call: the flat ones, then the named groups. */
 function addRows(mine, turn, args) {
   let room = MOST_ROWS;
   const add = (items, head) => {
     const refs = refsOf(items, room);
     room -= refs.length;
-    const group = { refs, ...head, el: h('div', { class: 'sb-group', role: 'group', 'aria-label': head.title || 'Named in the answer' }), sig: null };
-    turn.groups.push(group);
-    turn.things.append(group.el);
+    addGroup(turn, refs, head);
   };
   if (Array.isArray(args?.items) && args.items.length) add(args.items, {});
   for (const g of (Array.isArray(args?.groups) ? args.groups : []).slice(0, MOST_GROUPS)) {
@@ -511,7 +536,7 @@ export function talkRows(look, row, chosen, side) {
     for (const group of turn.groups) {
       const found = [];
       for (const r of group.refs) {
-        const x = look(r.kind, r.id);
+        const x = r.item || look(r.kind, r.id);
         if (!x) continue;
         const name = String(x.title || '');
         if (name.length > 1) names.set(name, names.has(name) && names.get(name)?.id !== x.id ? null : x);

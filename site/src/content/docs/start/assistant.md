@@ -65,6 +65,9 @@ service. What it has to show (rows you can open, in groups, and counts) stands b
 else under it. A name in the answer that is one of those rows can be pressed. Links and pictures are never shown.
 Type and press **Enter** to ask on.
 
+Not sure what to ask? Ask **help** or **what can you do**. OpenXClient then shows questions to press, some with the names of
+your own cameras, camera groups and roles. It shows them by itself: nothing is sent to the model until you press one.
+
 When you may use more than one assistant, the field has a small chooser with their names at its right end: choose
 there, or press **Alt+P** for the next one. The choice counts from your next question and is remembered in this browser.
 

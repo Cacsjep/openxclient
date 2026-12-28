@@ -329,7 +329,7 @@ made by the service after a press on a card (below).
   entries that are on and name them (`assistants::entries_for`; a group member by SID, as for a reason), and none while
   "Answer questions and open things" is off. `assistant/chat` decides at every turn: the entry asked for (`entry`), or
   the first of theirs without one. **An entry they may not use is refused (403), never replaced by another**: the person
-  chose where their words go. `GET assistant/entries` gives only the person's own, with id, name and whether it is
+  chose where their words go. `GET assistant/entries` gives only the person's own, with id, name, whether changes are proposed and whether it is
   another computer, and `assistant` of `/api/session` only tells the page whether to offer it.
 - **Proposals** (`assistant\proposals.rs`; the switch "Propose changes", off while nothing was stored). A write tool
   (`Class::Write`, offered only while it is on, refused when it is off) names a route of the page. Calling it changes

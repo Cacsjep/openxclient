@@ -823,6 +823,12 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   in the same size of the bar:
   question, a grey line per tool call (running, done, failed with why), the answer's words, the things of it, then the entry's
   name, with a sign when it is not this computer.
+- **Asked for help** (`examples.js`): "help", "what can you do" and the like (`ASKS`, English, the whole of the words) are
+  answered by the page itself, with rows of at most ten questions; a press on one asks it. **Nothing is sent to the model**, then
+  or with a later question, and no minute's limit counts it. Some hold the name of a camera (online ones first), camera group or role out
+  of what the bar finds for this user (a name of more than 60 characters or of several lines is passed over); roles and
+  licences only for administrators, a change only where changes are proposed (`changes` of `assistant/entries`) and
+  `can('cameras')`. They are about the video system, not a manual of the product (section 9).
 - **How an answer is shown** (`saytext.js`; owner's decision): a small part of Markdown, set as chat programs set it:
   paragraphs (their line breaks kept, so a model that writes none looks as written), bold, italics, `code`, headings (`#`
   to `###`, one quiet look), lists (`-`, `*`, `1.`; one level of nesting), pipe tables with a header row (8 columns and 60
