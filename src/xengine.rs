@@ -24,6 +24,7 @@ use crate::recorders::Recorders;
 use crate::store::Store;
 use crate::sync::Conn;
 use crate::wall::{Link, Show, Shown, Wall, When, Who};
+use crate::xhttp;
 use crate::xrules::{applied, is_action, words, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
 
 pub const RULES_AT_MOST: usize = 200;
@@ -170,12 +171,29 @@ pub struct Wanted {
     pub feed: bool,
 }
 
-/// How a run is carried out: the moment of what started it, and whether it is a test.
-#[derive(Clone, Copy)]
+/// How a run is carried out: the moment of what started it, whether it is a test, and what
+/// started it where something came in (none: the clock or a hand).
+#[derive(Clone)]
 struct How {
     at: i64,
     test: bool,
     act: bool,
+    came: Option<Arc<Came>>,
+}
+
+/// What started a run, for the places in braces of an HTTP request. `said`: what the event and its
+/// source are called where Milestone has no item for them.
+struct Came {
+    event: String,
+    source: String,
+    said: Option<(String, String)>,
+}
+
+/// An "HTTP request arrives" node of a rule that is on.
+pub struct HookAt {
+    pub rule: Uuid,
+    pub node: String,
+    pub hook: xhttp::Hook,
 }
 
 struct Live {
@@ -209,7 +227,7 @@ impl Live {
 
     fn settle(&mut self, run: Run, how: How, now: i64) -> Due {
         for wait in &run.waiting {
-            self.waiting.insert(wait.id, how);
+            self.waiting.insert(wait.id, how.clone());
         }
         // A test by hand is neither counted nor stopped.
         let storm = if how.act && !how.test && !run.actions.is_empty() { self.memory.may_act(now) } else { Storm::Act };
@@ -442,7 +460,10 @@ impl XRules {
     /// A new rule or a changed one; what it remembered is forgotten, but for when its "Time"
     /// nodes last struck.
     pub fn save(&self, mut rule: Rule) -> Result<Rule, Refused> {
+        let old = self.get(rule.id);
+        rule.keep_secrets(old.as_ref()).map_err(Refused::Invalid)?;
         rule.tidy_and_check().map_err(Refused::Invalid)?;
+        rule.seal_secrets().map_err(Refused::Store)?;
         {
             let held = self.held();
             if !held.contains_key(&rule.id) && held.len() >= RULES_AT_MOST {
@@ -591,10 +612,16 @@ impl XRules {
     }
 
     fn pass_on(&self, event: &Event) {
+        let (kind, id) = event.source.split_once('/').unwrap_or((event.source.as_str(), ""));
+        self.pass(Seen { time: event.time.clone(), event: event.kind.clone(), source_kind: kind.to_string(), source_id: id.to_string(), left_out: 0 });
+    }
+
+    /// One row of the feed, at most `FEED_A_SECOND` a second.
+    fn pass(&self, mut seen: Seen) {
         if self.feeds.load(Ordering::SeqCst) == 0 {
             return;
         }
-        let left_out = {
+        seen.left_out = {
             let mut passed = self.passed.lock().unwrap_or_else(|e| e.into_inner());
             if passed.0.elapsed() >= Duration::from_secs(1) {
                 (passed.0, passed.1) = (Instant::now(), 0);
@@ -606,8 +633,7 @@ impl XRules {
             passed.1 += 1;
             std::mem::take(&mut passed.2)
         };
-        let (kind, id) = event.source.split_once('/').unwrap_or((event.source.as_str(), ""));
-        let _ = self.feed.send(Seen { time: event.time.clone(), event: event.kind.clone(), source_kind: kind.to_string(), source_id: id.to_string(), left_out });
+        let _ = self.feed.send(seen);
     }
 
     /// One event of the socket: every "Event" node of an enabled rule that waits for it starts a
@@ -617,13 +643,14 @@ impl XRules {
         let values = self.points.values();
         let now = now_at(Utc::now().timestamp_millis(), &values);
         let came = DateTime::parse_from_rfc3339(&event.time).ok().map(|t| t.timestamp_millis());
-        let how = How { at: came.unwrap_or(now.at), test: false, act: true };
+        let by = Came { event: event.kind.clone(), source: event.source.clone(), said: None };
+        let how = How { at: came.unwrap_or(now.at), test: false, act: true, came: Some(Arc::new(by)) };
         let mut due = vec![];
         for live in self.held().values_mut().filter(|l| l.rule.enabled) {
             let rule = live.rule.clone();
             for node in rule.nodes.iter().filter(|n| matches!(&n.kind, Kind::Event(when) if when.matches(event, members))) {
                 if let Some(run) = live.memory.fire(&rule, &node.id, now) {
-                    due.push(live.settle(run, how, now.at));
+                    due.push(live.settle(run, how.clone(), now.at));
                 }
             }
         }
@@ -642,6 +669,39 @@ impl XRules {
         runs
     }
 
+    // ---------- requests that arrive
+
+    /// The "HTTP request arrives" node with this key, in a rule that is on. Every key is compared
+    /// in a time that says nothing about it.
+    pub fn hook(&self, key: &str) -> Option<HookAt> {
+        self.held().values().filter(|l| l.rule.enabled).find_map(|l| {
+            l.rule.nodes.iter().find_map(|n| match &n.kind {
+                Kind::Hook(hook) if xhttp::same(hook.key.as_bytes(), key.as_bytes()) => Some(HookAt { rule: l.rule.id, node: n.id.clone(), hook: hook.clone() }),
+                _ => None,
+            })
+        })
+    }
+
+    /// A request came for the node `at`, and its sign-in was right: it fires as an event, and the
+    /// actions run after. Nothing when the rule was changed or switched off meanwhile.
+    pub fn arrived(self: &Arc<Self>, at: &HookAt) {
+        let values = self.points.values();
+        let now = now_at(Utc::now().timestamp_millis(), &values);
+        let (due, rule, label) = {
+            let mut held = self.held();
+            let Some(live) = held.get_mut(&at.rule).filter(|l| l.rule.enabled) else { return };
+            let rule = live.rule.clone();
+            let Some(node) = rule.node(&at.node).filter(|n| matches!(&n.kind, Kind::Hook(h) if h.key == at.hook.key)) else { return };
+            let label = if node.label.is_empty() { rule.name.clone() } else { node.label.clone() };
+            let by = Came { event: String::new(), source: String::new(), said: Some(("HTTP request".to_string(), label.clone())) };
+            let Some(run) = live.memory.fire(&rule, &at.node, now) else { return };
+            (live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at), rule, label)
+        };
+        self.pass(Seen { time: Utc::now().to_rfc3339(), event: "http".to_string(), source_kind: "hook".to_string(), source_id: label, left_out: 0 });
+        crate::debug!("rule fired {} event=http node={}", crate::log::kv("rule", &rule.name), at.node);
+        self.carry(due);
+    }
+
     // ---------- time
 
     /// Time went on to `now`: the waits that are over, and the "Time" nodes whose minute it is.
@@ -654,7 +714,7 @@ impl XRules {
             }
             let rule = live.rule.clone();
             for run in live.memory.time_passed(&rule, now) {
-                let by_clock = How { at: now.at, test: false, act: true };
+                let by_clock = How { at: now.at, test: false, act: true, came: None };
                 // Of a rule that is off only what a test put into a "Wait" is carried on.
                 let how = match run.wait.map(|id| live.waiting.remove(&id)) {
                     Some(Some(how)) => how,
@@ -713,7 +773,7 @@ impl XRules {
             let mut held = self.held();
             let live = held.get_mut(&id).ok_or(Refused::Gone)?;
             let rule = live.rule.clone();
-            let how = How { at: now.at, test: true, act };
+            let how = How { at: now.at, test: true, act, came: None };
             if act {
                 let run = live.memory.pretend(&rule, node, now).ok_or(Refused::Gone)?;
                 live.settle(run, how, now.at)
@@ -733,7 +793,7 @@ impl XRules {
             return Err(Refused::Gone);
         }
         let run = Run { from: node.to_string(), passed: vec![node.to_string()], actions: vec![node.to_string()], ..Run::default() };
-        self.carry(Due { rule, run, how: How { at: Utc::now().timestamp_millis(), test: true, act: true }, storm: Storm::Act, more: Some(0) });
+        self.carry(Due { rule, run, how: How { at: Utc::now().timestamp_millis(), test: true, act: true, came: None }, storm: Storm::Act, more: Some(0) });
         Ok(())
     }
 
@@ -793,9 +853,9 @@ impl XRules {
             let mut done = vec![];
             for id in &run.actions {
                 let Some(node) = rule.node(id) else { continue };
-                let result = match hub.overtaken(&rule, how) {
+                let result = match hub.overtaken(&rule, &how) {
                     Some(why) => Err(why.to_string()),
-                    None => hub.action(&rule, node, how).await,
+                    None => hub.action(&rule, node, &how).await,
                 };
                 done.push(hub.ended(&rule, node, result));
             }
@@ -806,7 +866,7 @@ impl XRules {
 
     /// Why the next action of a run that began with `rule` is not carried out any more. What was
     /// asked for by hand is.
-    fn overtaken(&self, rule: &Rule, how: How) -> Option<&'static str> {
+    fn overtaken(&self, rule: &Rule, how: &How) -> Option<&'static str> {
         if how.test {
             return None;
         }
@@ -833,7 +893,7 @@ impl XRules {
     }
 
     /// One action: what it did, or why it did not, as a sentence.
-    async fn action(&self, rule: &Rule, node: &Node, how: How) -> Result<String, String> {
+    async fn action(&self, rule: &Rule, node: &Node, how: &How) -> Result<String, String> {
         // Counted from here on for the write, not for what is read before it.
         let deadline = || tokio::time::Instant::now() + ACTION_WITHIN;
         match &node.kind {
@@ -907,9 +967,37 @@ impl XRules {
                 self.audit(rule, "Bookmark added", &detail, &result);
                 result.map(|_| "Bookmark added".to_string())
             }
+            // Nothing at Milestone is changed: the run log says what came of it, Activity nothing.
+            Kind::Http(request) => {
+                let values = self.values_of(rule, request, how).await;
+                xhttp::send(request, &values).await
+            }
             // Only actions are in a run's actions.
             _ => Err("This node is no action".to_string()),
         }
+    }
+
+    /// What the places in braces of a request stand for. Names are asked of Milestone only where
+    /// the request has a place for them; without one they are the ids.
+    async fn values_of(&self, rule: &Rule, request: &xhttp::Request, how: &How) -> xhttp::Values {
+        let mut values = xhttp::Values { rule: rule.name.clone(), time: crate::models::moment(how.at), event: if how.test { "Test" } else { "Time" }.to_string(), ..Default::default() };
+        let Some(came) = &how.came else { return values };
+        if let Some((event, source)) = &came.said {
+            (values.event, values.source) = (event.clone(), source.clone());
+            return values;
+        }
+        let (kind, id) = came.source.split_once('/').unwrap_or((came.source.as_str(), ""));
+        (values.event, values.event_id) = (came.event.clone(), came.event.clone());
+        (values.source, values.source_id, values.source_type) = (id.to_string(), id.to_string(), kind.to_string());
+        let client = self.conn.client();
+        if request.uses("{event}") && Uuid::parse_str(&came.event).is_ok() {
+            values.event = name_of(&read(client.as_ref(), "eventTypes", &came.event).await, &came.event);
+        }
+        // Both go into an address at Milestone: a word and an id, nothing else.
+        if request.uses("{source}") && !kind.is_empty() && kind.bytes().all(|b| b.is_ascii_alphabetic()) && Uuid::parse_str(id).is_ok() {
+            values.source = name_of(&read(client.as_ref(), kind, id).await, id);
+        }
+        values
     }
 
     /// The entry in Activity about what a rule changed at Milestone.
@@ -1236,7 +1324,7 @@ mod tests {
             // The one that is over first is put in last (a clock that was set back).
             for (at, test) in [(now + 3000, false), (now, true)] {
                 let run = live.memory.pretend(&rule, "a", moment(at, &none)).unwrap();
-                live.settle(run, How { at, test, act: true }, at);
+                live.settle(run, How { at, test, act: true, came: None }, at);
             }
         }
         hub.tick(moment(now + 6000, &none));
@@ -1450,7 +1538,7 @@ mod tests {
         (body["id"], body["x"], body["y"]) = (json!("m"), json!(0), json!(0));
         let node: Node = serde_json::from_value(body).unwrap();
         let rule = counting(Uuid::new_v4(), motion(), None);
-        let said = hub.action(&rule, &node, How { at: 0, test: false, act: true }).await;
+        let said = hub.action(&rule, &node, &How { at: 0, test: false, act: true, came: None }).await;
         let calls = calls.lock().unwrap().clone();
         (said, calls)
     }
@@ -1466,5 +1554,37 @@ mod tests {
         let (said, calls) = said_against(&["GET /api/rest/v1/outputs/"], json!({ "kind": "output", "output": CAM, "on": true })).await;
         assert_eq!(said, Err(NOTHING_SENT.into()));
         assert!(!calls.iter().any(|c| c.starts_with("POST /api/rest/v1/outputs")), "{calls:?}");
+    }
+
+    #[tokio::test]
+    async fn a_request_that_arrives_runs_its_rule_and_a_rule_that_is_off_has_no_address() {
+        let store = temp_store("xrules-hook");
+        let (_conn, _wall, points, hub) = hub_on(store);
+        let point = points.add("Calls".into(), String::new(), 0.0).unwrap().id;
+        let saved = hub.save(counting(point, json!({ "kind": "hook" }), None)).unwrap();
+        let Kind::Hook(hook) = &saved.nodes[0].kind else { panic!() };
+        let mut feed = hub.feed().unwrap();
+        let at = hub.hook(&hook.key).unwrap();
+        hub.arrived(&at);
+        assert_eq!(rows(&hub, 1).await[0].outcome, "Ran: 1 action ok");
+        let seen = feed.events.try_recv().unwrap();
+        assert_eq!((seen.event.as_str(), seen.source_kind.as_str(), seen.source_id.as_str()), ("http", "hook", "Door"));
+        assert!(hub.hook("0123456789abcdef0123456789abcdef").is_none());
+
+        // Saving keeps the address; "new" asks for another.
+        let again = hub.save(saved.clone()).unwrap();
+        assert_eq!(again.nodes, saved.nodes);
+        let mut renew = again.clone();
+        let Kind::Hook(node) = &mut renew.nodes[0].kind else { panic!() };
+        node.key = xhttp::NEW_ADDRESS.to_string();
+        let renewed = hub.save(renew).unwrap();
+        assert_ne!(renewed.nodes, saved.nodes);
+        assert!(hub.hook(&hook.key).is_none(), "the old address is gone");
+        let mut off = renewed.clone();
+        off.enabled = false;
+        hub.save(off).unwrap();
+        let Kind::Hook(new) = &renewed.nodes[0].kind else { panic!() };
+        assert!(hub.hook(&new.key).is_none());
+        hub.arrived(&at);
     }
 }

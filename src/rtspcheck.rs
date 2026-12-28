@@ -213,7 +213,7 @@ pub enum Challenge {
 }
 
 /// The parameters of a challenge: `key=value` or `key="value"`, separated by commas.
-fn parameters(text: &str) -> Vec<(String, String)> {
+pub(crate) fn parameters(text: &str) -> Vec<(String, String)> {
     let mut out = vec![];
     let mut chars = text.chars().peekable();
     loop {

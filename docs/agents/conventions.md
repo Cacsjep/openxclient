@@ -108,7 +108,7 @@ some failed; the page must show them.
 | Site | "Site changed" (`<name>: name: "old" -> "new"`). |
 | Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted".. "Storage moved" / "Archive moved" (`<server>: <storage>: <old path> -> <new path>`), "Storage encrypted" (`…: Light`), "Storage encryption changed" / "password changed" / "removed": when the task has ended and was read back, never with a password |
 | XRules (the page) | "XRule created", "XRule changed" (`<name before>: name: "old" -> "new"; off -> on; nodes or wires changed`, the parts that apply), "XRule switched on" / "XRule switched off" (a change of nothing but the switch), "XRule deleted", "XRule tested" (`<name>: with its actions` / `without its actions`), "XRule action run" (`<name>`): each also refused (`ok=false`); a save that changes nothing writes none. A deletion of a data point a rule uses is "Data point deleted", refused. Milestone's own rules are "Rule …". |
-| XRules (`xengine.rs`) | What a rule changed at Milestone, under who = `XRules: <rule>`, the failure too (with Milestone's reason): "User-defined event triggered" (the event), "Output activated" / "Output deactivated" (the output), "Bookmark added" (`<camera>: “<header>”, <begin> to <end>`). What a rule shows on XVideo-Wall or counts on a data point writes no entry: the run log has it. Once, at the start: "XVideo-Wall entries moved to XRules" (the rules' names, without a user). |
+| XRules (`xengine.rs`) | What a rule changed at Milestone, under who = `XRules: <rule>`, the failure too (with Milestone's reason): "User-defined event triggered" (the event), "Output activated" / "Output deactivated" (the output), "Bookmark added" (`<camera>: “<header>”, <begin> to <end>`). A request a rule sends, and one that arrives, write none. What a rule shows on XVideo-Wall or counts on a data point writes no entry: the run log has it. Once, at the start: "XVideo-Wall entries moved to XRules" (the rules' names, without a user). |
 | Data points | "Data point created" (`<name>: value 0 cars`), "Data point changed" (`<name before>: name: "old" -> "new"; unit: "" -> "cars"; value: 0 -> 7`), "Data point value set" (only the value: `<name>: value: 0 -> 7`), "Data point deleted" (`<name>`). A value a rule counts writes no entry. |
 | AI Assistant | "Assistant added" (`<name>: <host>, "<model>", apiKey: (changed), untrusted certificate allowed`, the last two as they apply), "Assistant changed" (`<name before>: name: "old" -> "new"; address: "host" -> "host"` or `address changed`; `model`; `untrusted certificate: allowed / not allowed`; `apiKey: (changed)` or `(removed)`; `on -> off` or `off -> on`; last `used by: nobody -> Administrators, groups “A”, “B”, users “x”`, by names; "Assistant added" ends with `used by: …` and `on` as they apply), "Assistant removed" (`<name>: <host>`), "Assistant settings changed" (`answer and open things: off -> on; propose changes: …`). Of an address only the host. A save that changes nothing and a test write none; a turn writes none of its own (what a tool's route writes, it writes: a read of Milestone's logs, the question to the recording servers). A card of the assistant that is pressed writes the entries of the routes it sends to, each marked `via` "assistant" (a tag "Assistant" in the list, the column "Through" of the CSV), never words in the text; a failed item always has its entry: one that no route wrote gets a failed "Camera changed" / "Device changed" |
 | Viewing | "Live sound started", "Recorded sound opened" (the camera; once per ten minutes per user and camera), "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Metadata searched" (cameras and span), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "Privacy mask lift approved" (`<camera>; approved by <approver>`, under who asked; refused: `<camera> (why)`, `ok=false`, without the name typed), "Privacy mask lifted" (`<camera>, live, for 30 minutes` or `, archive, …`, and `; approved by <approver>` for a lift another user approved; one per lift pressed for, a lift a new connection of the same view carries on within ten minutes is a log line only; refused: `ok=false` with why, once a minute per user and camera (each refusal is a log line); the mask coming back is a log line "privacy mask back" with `why`), "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells, cameras and dashboards put in and what was kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "XProtect view moved" (`<folder> / <name> -> <folder>`; when the old one could not be deleted `; made there, but the old view could not be deleted, both are there`, `ok=false`; a name the folder has, the folder it is in, a group at the top: `ok=false` with the sentence, nothing sent; a save that made the view anew and a move end with `; XRules rule “<name>” follows it` (`rules “x”, “y” follow it`) when entries showed it), "View group created" (`<folder> / <name>`), "View group renamed" (`<folder> / <name>: name: "old" -> "new"`), "View group deleted" (`<folder> / <name>`; one that is not empty is refused, `ok=false`, with what it holds; the private group is "Private"), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`), "PTZ presets taken over from the camera" (`<camera>: <n> taken over, <n> replaced; named by “<rule>”`; refused or failed before the replacing only `<camera>`, `ok=false`), "Patrolling profile created" (`<camera>: <name>; presets: “x” for 5 s, then speed 1, 3 s, …; at the end: …`; `; it was deleted again` when it could not be made whole), "Patrolling profile changed" (the parts that differ, `presets: … -> …`; nothing changed, no entry), "Patrolling profile deleted" (`; named by “<rule>”`), "PTZ patrolling started" / "PTZ patrolling stopped" (`<camera>: <name>`). "Bookmark added" (`<camera>: “<header>”, <from> to <to>`), "Bookmark changed" (`<camera>: “<header>”; header: "a" -> "b", description: …, time: <from> to <to> -> <from> to <to>`; nothing changed, nothing sent and no entry), "Bookmark deleted". "Evidence lock set" (`<cameras>: “<header>”, <from> to <to>; kept until it is lifted` or `; kept until <moment>`), "Evidence lock lifted" (`<cameras>: “<header>”, <from> to <to>`). "Task stopped" (`<name of the task> (<what it is about>)` or `(task <n>)`; `; it had not ended yet` after 8 s), "Recordings retrieved from the camera" (`<camera>: <from> to <to>`), written when the task ended (or at once when Milestone answered without one), `ok=false` with why when it was refused (no right, edge storage off, disabled), not known or failed; a task still running after 30 minutes is told later as "Task ended". |
@@ -1183,7 +1183,30 @@ points are numbers the service keeps (`points.rs`).
 - An XVideo-Wall entry of an earlier version becomes a rule with the same id at the start: "Event" wired to
   "XVideo-Wall"; one that the check does not take as complete is tidied and switched off.
 
-The service side (`api\xrules.rs`, administrators only; a rule is the JSON of `xrules::Rule`):
+Two kinds speak HTTP (`xhttp.rs`; owner's wish: to start something when somebody sends something, and to send):
+
+- **`http`, "Send HTTP request"** (an action): `method` `GET` or `POST`, `url` (http or https, 2000 characters,
+  the server written out), up to 10 `headers` `{name, value}` (not `Host`, `Content-Length`, `Transfer-Encoding`,
+  `Connection`, `Content-Type`, nor the header of the sign-in), for a POST a `body` (8 KB) and `content`
+  (`json`, `text`, `form`, `xml`), `auth` (`none`, `basic`, `digest`, `bearer`, `apikey`) with `user` or `name`
+  (the header of the key), `anyCertificate`, `secret` (`query` is refused). In the address, the header values and the body `{rule}`,
+  `{time}`, `{event}`, `{source}`, `{eventId}`, `{sourceId}`, `{sourceType}` are filled, once, each escaped for
+  where it stands (`xhttp::escaped`: percent-encoded in an address and a form, `%XX` for what is no printable ASCII
+  in a header, escaped in JSON and XML; a value of dots only never leaves its folder of an address). Event and
+  source names are asked of Milestone only where there is a place for them. Sent once, 10 s for the whole, no
+  redirect, 64 KB of the answer read and thrown away; a digest challenge is answered once. The row of the run
+  log says "Sent, answered 200", "The server answered 404" or a sentence without the address; no Activity entry
+  (nothing at Milestone changes).
+- **`hook`, "HTTP request arrives"** (starts a rule, as an event): `key` (32 hex digits made by the service at
+  the save; a page cannot choose it, and `"new"` asks for another), `auth` (those above and `query`) with `user`
+  or `name`, `secret`. The feed shows it as `{"event":"http","sourceKind":"hook","sourceId":"<label or rule>"}`.
+- **A `secret`** is `{"value":"…"}` from a page that sets one and `{"set":true}` in every answer. It is stored as
+  `{"sealed":"…"}` (`win::protect`). A save without a value keeps the stored one of the node with that id;
+  changing the server of the address or the way to sign in of an `http` node, or accepting any certificate, asks
+  for it again. A copy of a rule
+  has none, and new addresses.
+
+The service side (`api\xrules.rs`, administrators only but for the hook; a rule is the JSON of `xrules::Rule`):
 
 | Request | Answer |
 | --- | --- |
@@ -1194,6 +1217,7 @@ The service side (`api\xrules.rs`, administrators only; a rule is the JSON of `x
 | `GET /api/xrules/log?rule=&before=&take=` (100 rows, 200 at most) | `{"rows":[…]}` newest first, each an `xengine::LogRow` |
 | `POST /api/xrules/{id}/test` `{"node","act"}`, `…/run` `{"node"}` | `{"ok":true}`; what came of it arrives as a row. 404 "This node no longer exists" for a node of another kind |
 | `GET /api/xrules/live` | a WebSocket |
+| `GET`, `POST /api/hook/{key}` (no session, 5.4) | 204, the rule runs after; 404 "There is no such address" for an unknown key and a rule that is off; 401 with `WWW-Authenticate`; 405 for other methods; 429 |
 
 The page sends `{"watch":"<rule id>"|null}` and `{"feed":true|false}`; anything else is ignored, a message over 1 KiB
 ends the socket. The service sends `{"row":…}` for every new row (all rules); `{"status":{"rule","nodes","actions"}}`
@@ -1239,7 +1263,8 @@ and watched.
   A new rule as "New rule" made it is left without a question; "Delete…" asks also where it was never saved. A read
   of the list that failed changes nothing on the page.
 - Undo: what is typed or chosen in one node's panel without a pause of a second is one step. The history stays over
-  the first Save and is forgotten by Discard and "Load it". A node id is not handed out twice while a rule is edited.
+  the first Save and is forgotten by Discard and "Load it". Typing a password, token or key is no step, and no step brings a typed one
+  back (`xsecret.js`). A node id is not handed out twice while a rule is edited.
 - Test and "Run now" act on the stored rule, so they wait for Save. A test with its actions and "Run now" ask first;
   a test without them says it changes nothing.
 - Names: the page resolves what a node has chosen from the lists it has (`named` and `learnNames` of `xnode.js`, ids
@@ -1254,8 +1279,12 @@ and watched.
   run older than the rule's `modified` says that the way shown may not match. "Only this rule" without a stored rule
   shows no runs.
 - Events coming in are asked for while the page is open (`{"feed":true}`), at most 500 kept, newest first; Pause
-  holds the list and counts what came; "Use in a rule" adds an "Event" node for that event and source. Nothing of
-  the feed is stored anywhere.
+  holds the list and counts what came; "Use in a rule" adds an "Event" node for that event and source (a request
+  that arrived at a `hook` node shows as "HTTP request" without that button). Nothing of the feed is stored anywhere.
+- The two HTTP nodes: the panel shows the address of a `hook` of the stored rule with "Copy" (where the browser
+  allows it) and "New address" (effective with Save); a password, token or key is a field that stays empty and
+  says whether one is set. The canvas and the sentence show of an address the server only (`hostOf`), never its
+  path or query.
 - Names of events are read once per sign-in with the look-ahead `rules/draft`, group by group (there is no list of
   event types); names of sources with `rules/things`. An id without a name is never shown as the main words.
 

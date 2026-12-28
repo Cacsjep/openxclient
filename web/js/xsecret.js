@@ -1,0 +1,35 @@
+// What becomes of the secrets of XRules nodes in the page: the steps of undo never hold a typed one.
+// No DOM here: tools\xrules-check.mjs runs this in Node.
+
+const KEPT = (k, v) => (k === 'secret' && v ? (v.set ? { set: true } : {}) : v);
+
+/** A rule's state as it may lie in the undo history: typed secrets are left out. */
+export const bare = (state) => JSON.stringify(JSON.parse(state), KEPT);
+
+const rest = (value) => JSON.stringify(value, (k, v) => (k === 'secret' ? undefined : v));
+
+/** Whether there is something to undo between two states: typing a secret alone is no step. */
+export const isStep = (before, after) => rest(JSON.parse(before)) !== rest(JSON.parse(after));
+
+const unplaced = (node) => rest({ ...node, x: 0, y: 0 });
+
+/**
+ * A step of the history, to be shown again beside the nodes there are now. A node that differs only
+ * in its place keeps what is typed in it; any other gets no typed secret, only that one is stored.
+ */
+export function restored(step, now) {
+  const state = JSON.parse(step);
+  for (const node of state.nodes) {
+    const is = node.secret && now.find((n) => n.id === node.id);
+    if (!is || is.auth !== node.auth) continue;
+    if (unplaced(is) === unplaced(node)) node.secret = JSON.parse(JSON.stringify(is.secret || {}));
+    else if (is.secret?.set) node.secret = { set: true };
+  }
+  return state;
+}
+
+/**
+ * Whether the stored secret of `stored` still serves the node as it is now: not for another sign-in,
+ * nor once any certificate is accepted (the service refuses that, too).
+ */
+export const keeps = (stored, node) => !!stored?.secret?.set && stored.auth === node.auth && !(node.anyCertificate && !stored.anyCertificate);

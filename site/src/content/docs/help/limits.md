@@ -154,6 +154,7 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Patrolling started or stopped | 30 |
 | XRules: new, changed, deleted | 30 |
 | XRules: tests and actions run by hand | 30 |
+| XRules: requests to the address of a "HTTP request arrives" node, from one computer and to one address | 120 each |
 | Data points: new, changed, deleted | 30 |
 | Bookmarks and evidence locks of a part of the timeline, read | 120 each |
 | Every evidence lock of the cameras played (the button with their number) | 20 |

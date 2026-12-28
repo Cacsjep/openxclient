@@ -86,7 +86,8 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   real system with a throwaway user-defined event (2026-12-16); views, a cell, nothing and "what showed before" run
   by hand.
 - XRules (4.5.15, 4.5.16), for administrators: rules of events, time, logic and actions built on a canvas, watched
-  live, tested and logged; the events that come in. Built, not yet seen working against a real system.
+  live, tested and logged; the events that come in; HTTP requests that arrive start a rule, and an action sends one.
+  Built, not yet seen working against a real system; no request was sent to or from a real device.
 - Data points (4.5.15): numbers the service keeps, which rules count with and compare. Built, not yet seen working
   against a real system.
 - Installable as an app (no service worker).

@@ -43,6 +43,8 @@ Events:
 
 - **Event**: an event of Milestone, of chosen sources or of any.
 - **Time**: every so many minutes, or at a time of day on chosen days.
+- **HTTP request arrives**: another program or a device calls the address of the node, see
+  [HTTP requests](#http-requests).
 
 States:
 
@@ -66,8 +68,50 @@ Actions:
 - **Trigger event**: a [user-defined event](../rules-events/#user-defined-events).
 - **Set an output**: on or off.
 - **Data point**: counts a data point up or down, or sets it.
+- **Send HTTP request**: a GET or POST to an address, see [HTTP requests](#http-requests).
 
-The actions are carried out with the service account.
+The actions at Milestone are carried out with the service account.
+
+## HTTP requests
+
+### A request starts a rule
+
+A "HTTP request arrives" node has an address of its own, shown in its settings once the rule is saved. A GET or a POST
+to it starts the rule, as an event would:
+
+```sh
+curl -X POST https://vms.example:5290/api/hook/0123456789abcdef0123456789abcdef
+```
+
+Whoever knows the address can call it, so hand it out like a password; **New address** and **Save** make the old one
+useless. The node can ask for a sign-in on top: a user name and password (Basic or Digest), a Bearer token, or a key in
+a header or in the address.
+
+```sh
+curl --digest -u device:your-password -X POST https://vms.example:5290/api/hook/0123456789abcdef0123456789abcdef
+```
+
+The answer is `204` at once and says nothing about the rule. An address of a rule that is off answers like one that does
+not exist. Whatever is sent with the request is not used; a body may have up to 64 KB. Up to 120 requests a minute
+are taken from one computer, and 120 to one address; where the node asks for a sign-in, only requests that passed it
+count for the address, and wrong passwords at one address do not close another. With the certificate the service
+made itself, a program must be told to accept it (`curl -k`) or be given that certificate. Without encryption, anything
+sent can be read on the way.
+
+### A rule sends a request
+
+"Send HTTP request" takes GET or POST, an `http` or `https` address, up to 10 headers, for a POST a body as JSON,
+text, form or XML, and a sign-in: Basic, Digest, Bearer token or an API key in a header. In the address, the headers
+and the body these are filled in: `{rule}`, `{time}`, `{event}`, `{source}`, `{eventId}`, `{sourceId}`,
+`{sourceType}`. The server's name in the address is written out.
+
+A request is sent once and has 10 seconds. A redirect is not followed. An answer of 200 to 299 counts as done, any
+other as failed with its number, in the run log. "Accept any certificate" is for a device that signs its own.
+
+A password, token or key is stored encrypted and never shown again. It is kept when the rule is saved, but must be typed
+again when the address is changed to another server, when the sign-in is changed and when "Accept any certificate"
+is switched on. **Undo** never brings a typed password back. A copy of a rule has none. Headers, address and body are no place
+for secrets: every administrator can read them.
 
 ## Watch a rule work
 
@@ -79,8 +123,8 @@ The events that come in are listed below, newest first. **Pause** holds the list
 
 ## Test
 
-**Test** in the toolbar acts as if an "Event" or "Time" node had fired. Without carrying out the actions it shows
-what would happen now and changes nothing. With them it acts at Milestone, so it asks first, as does **Run now** on an
+**Test** in the toolbar acts as if an "Event", "HTTP request arrives" or "Time" node had fired. Without carrying out the actions it shows
+what would happen now and changes nothing. With them it acts, so it asks first, as does **Run now** on an
 action node, which carries out that one action. Both use the stored rule, so save first. What came of it is a line of
 the run log.
 

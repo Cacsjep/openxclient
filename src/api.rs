@@ -90,6 +90,8 @@ pub(crate) use devadmin::switch_now;
 pub(crate) use events::{not_raised, raise};
 use roles::forget_group_values;
 pub(crate) use streams::meaning as stream_setting;
+// Which address may be called: the HTTP nodes of XRules go by the rule of the tile servers (xhttp.rs).
+pub(crate) use tileservers::may_be_reached;
 
 /// Forgets what is kept of the configuration of the management server at `base` (`changes.rs`).
 pub(crate) fn forget_kept(base: &str) {
@@ -951,7 +953,8 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     }
     let rid = crate::log::given_id(request.headers().get("x-request-id").and_then(|v| v.to_str().ok())).unwrap_or_else(crate::log::new_id);
     let method = request.method().clone();
-    let query = shown_query(&path, request.uri().query());
+    // The query of a hook may hold its key: nothing of it is written.
+    let query = if path.starts_with(HOOKS) { String::new() } else { shown_query(&path, request.uri().query()) };
     let peer = request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip().to_canonical().to_string()).unwrap_or_default();
     let agent: String = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").chars().take(160).collect();
     let socket = request.headers().get(header::UPGRADE).is_some();
@@ -966,7 +969,7 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     }
     let said = response.extensions().get::<Said>().map(|s| s.0.clone());
     // An address is written as far as an address of this service can be long: the rest is somebody's filling.
-    let shown = crate::models::cut(&path, PATH_SHOWN);
+    let shown = crate::models::cut(&hidden_path(&path), PATH_SHOWN);
     let mut line = format!("{method} {shown}{query} status={status} ms={ms} {} admin={} {}", crate::log::kv("user", me.as_ref().map_or("-", |m| m.user.as_str())), me.as_ref().is_some_and(|m| m.admin), crate::log::kv("peer", &peer));
     if socket {
         line.push_str(" socket=true");
@@ -1037,6 +1040,17 @@ async fn without_os_errors(response: Response) -> Response {
     Response::from_parts(parts, axum::body::Body::from(clean))
 }
 
+/// Where the hooks of XRules are (`xrules::hook`).
+const HOOKS: &str = "/api/hook/";
+
+/// The last part of the address of a hook is its secret: a line shows its first four characters.
+fn hidden_path(path: &str) -> std::borrow::Cow<'_, str> {
+    match path.strip_prefix(HOOKS) {
+        Some(key) if !key.is_empty() => format!("{HOOKS}{}…", key.chars().take(4).collect::<String>()).into(),
+        _ => path.into(),
+    }
+}
+
 /// How much of an address the log shows, and how many lines of requests without a sign-in it
 /// writes of one address in a minute, and of how many addresses at once it keeps count (the
 /// ones beyond share one count: an IPv6 host has addresses without end).
@@ -1069,6 +1083,11 @@ async fn admit(app: &App, mut request: Request, next: Next, path: &str, method: 
     // (`admin_only`) is decided by the letters as they come, not by what they could be decoded to.
     if path.contains('%') || path.contains("..") || path.contains('\\') {
         return (turned_away(StatusCode::BAD_REQUEST, "This address is not valid"), None);
+    }
+    // A foreign program calls a hook: it has no session and no origin to show, and sends no cookie
+    // that is read. The key in the address and the sign-in of the node are what `xrules::hook` asks.
+    if path.strip_prefix(HOOKS).is_some_and(|key| !key.is_empty() && !key.contains('/')) {
+        return (as_sentence(next.run(request).await, method).await, None);
     }
     let reading = matches!(*method, Method::GET | Method::HEAD);
     // Reading is not harmless everywhere (a look into Milestone's logs is written into Activity,
@@ -1173,7 +1192,7 @@ pub async fn to_the_end(State(app): State<App>, request: Request, next: Next) ->
         return next.run(request).await;
     }
     let who = request.extensions().get::<Who>().map(|w| w.0.clone()).unwrap_or_default();
-    let line = format!("{} {}{}", request.method(), request.uri().path(), if who.is_empty() { String::new() } else { format!(" by {who}") });
+    let line = format!("{} {}{}", request.method(), hidden_path(request.uri().path()), if who.is_empty() { String::new() } else { format!(" by {who}") });
     let (parts, body) = request.into_parts();
     let picture = parts.method == Method::PUT && parts.uri.path().starts_with("/api/viewitems/maps/") && parts.uri.path().ends_with("/picture") || parts.method == Method::POST && parts.uri.path() == "/api/viewitems/maps/drawing";
     let (at_most, within) = if who.is_empty() { (UNKNOWN_BODY_AT_MOST, UNKNOWN_BODY_WITHIN) } else if picture { (maps::DRAWING_AT_MOST, BODY_WITHIN) } else { (BODY_AT_MOST, BODY_WITHIN) };
@@ -1427,8 +1446,14 @@ impl SignIns {
     /// address of this computer is that of a proxy on it and everybody comes from it: it is
     /// counted like any other address.
     fn begin(&self, name: &str, peer: &str, passed_on: bool, now: Instant) -> Result<Vec<(String, Instant)>, ApiError> {
+        self.begin_under("all", name, peer, passed_on, now)
+    }
+
+    /// `begin`, with the count of all named: the hooks of XRules have one each, so that wrong
+    /// sign-ins at one close no other.
+    fn begin_under(&self, all: &str, name: &str, peer: &str, passed_on: bool, now: Instant) -> Result<Vec<(String, Instant)>, ApiError> {
         let local = !passed_on && peer.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.to_canonical().is_loopback());
-        let counts = [(format!("name {} {peer}", bare_name(name).to_lowercase()), TRIES_PER_NAME), (format!("address {peer}"), TRIES_PER_ADDRESS), ("all".to_string(), TRIES_OF_ALL)];
+        let counts = [(format!("name {} {peer}", bare_name(name).to_lowercase()), TRIES_PER_NAME), (format!("address {peer}"), TRIES_PER_ADDRESS), (all.to_string(), TRIES_OF_ALL)];
         let mut tried = self.tried.lock().unwrap_or_else(|e| e.into_inner());
         tried.retain(|_, (_, since)| now.saturating_duration_since(*since) < Duration::from_secs(60));
         let mut keys = vec![];
@@ -1453,6 +1478,12 @@ impl SignIns {
     /// marked `wrong`: also when the sign-in is given up half way (the 20 seconds of `login`).
     fn attempt(&self, name: &str, peer: &str, passed_on: bool) -> Result<Attempt<'_>, ApiError> {
         Ok(Attempt { signins: self, keys: self.begin(name, peer, passed_on, Instant::now())?, wrong: false })
+    }
+
+    /// `attempt` for the sign-in of a hook, `hook` naming it (`begin_under`).
+    fn attempt_at(&self, hook: &str, peer: &str, passed_on: bool) -> Result<Attempt<'_>, ApiError> {
+        let name = format!("hook {hook}");
+        Ok(Attempt { signins: self, keys: self.begin_under(&format!("all {name}"), &name, peer, passed_on, Instant::now())?, wrong: false })
     }
 
     /// The attempt was not a wrong guess: it does not count. Taken off only the count it was
@@ -3905,6 +3936,7 @@ pub fn routes() -> Router<App> {
         .route("/api/xrules/{id}", put(xrules::change).delete(xrules::remove))
         .route("/api/xrules/{id}/test", post(xrules::test))
         .route("/api/xrules/{id}/run", post(xrules::run))
+        .route("/api/hook/{key}", get(xrules::hook).post(xrules::hook))
         .route("/api/points", get(points::list).post(points::create))
         .route("/api/points/{id}", put(points::change).delete(points::remove))
         .route("/api/warnings/dismiss", post(warnings::dismiss))
@@ -4453,6 +4485,11 @@ mod tests {
         let open = ["/api/session", "/api/login", "/api/logout", "/api/setup", "/api/clientlog", "/api/signin/providers", "/api/signin/start", "/api/signin/finish"];
         let json = ("Content-Type", "application/json");
         for (method, path) in &routes {
+            // A hook is the one route a foreign program calls: no session, no origin (`admit`); its
+            // own test is `a_hook_takes_who_knows_its_address_and_its_sign_in`.
+            if path.starts_with("/api/hook/") {
+                continue;
+            }
             // From the page of another site, with the session of an administrator: never.
             let foreign = if method == "GET" { ("Sec-Fetch-Site", "cross-site") } else { ("Origin", "https://evil.example") };
             assert_eq!(ask(at, method, path, &[foreign, ("Cookie", "oxc_session=tok"), json], "{}").await.0, 403, "{method} {path} from another page");
@@ -6609,7 +6646,7 @@ mod tests {
         const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
         const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
         const DRIVER: &str = "9b7c3a52-4b1e-4c57-9a35-2f6f3c1f7a11";
-        let secrets = ["Disk-Secret-8824", "Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823", "Assistant-Secret-8825", "Check-Secret-8826", "Export-Secret-8827"];
+        let secrets = ["Disk-Secret-8824", "Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823", "Assistant-Secret-8825", "Check-Secret-8826", "Export-Secret-8827", "Hook-Secret-8828", "Call-Secret-8829"];
         // A device that asks for a login and says back whatever it is sent, the login included.
         let echoing = crate::rtspcheck::fake::device(|request| {
             let said = if request.starts_with("POST ") {
@@ -6660,6 +6697,10 @@ mod tests {
             // Refused before a camera is looked at: nothing is exported by this test, and the password is in no line.
             ("POST", "/api/exports".into(), json!({ "camera": "cccccccc-0000-4000-8000-000000000001", "from": 1000, "to": 2000, "format": "xprotect", "password": "Export-Secret-8827", "lapse": { "every": 60, "mode": "continuous" } }).to_string()),
             ("POST", "/api/exports".into(), json!({ "camera": "cccccccc-0000-4000-8000-000000000001", "from": 1000, "to": 2000, "format": "mp4", "password": "Export-Secret-8827" }).to_string()),
+            // A rule with a secret of each HTTP node, saved, listed and saved again with one that is refused.
+            ("POST", "/api/xrules".into(), json!({ "name": "Gate", "enabled": false, "nodes": [{ "id": "h", "x": 0, "y": 0, "kind": "hook", "auth": "bearer", "secret": { "value": "Hook-Secret-8828" } }, { "id": "c", "x": 0, "y": 90, "kind": "http", "url": "https://vms.example/a", "auth": "basic", "user": "u", "secret": { "value": "Call-Secret-8829" } }] }).to_string()),
+            ("GET", "/api/xrules".into(), String::new()),
+            ("POST", "/api/xrules".into(), json!({ "name": "Gate 2", "enabled": false, "nodes": [{ "id": "c", "x": 0, "y": 0, "kind": "http", "url": "ftp://vms.example", "auth": "bearer", "secret": { "value": "Call-Secret-8829" } }] }).to_string()),
             ("POST", "/api/privacy/approve".into(), json!({ "camera": "cccccccc-0000-4000-8000-000000000001", "username": "approver", "password": "Approve-Secret-8823" }).to_string()),
             ("POST", format!("/api/storages/{HW}/encryption"), json!({ "do": "encrypt", "method": "Light", "password": "Disk-Secret-8824", "confirm": true }).to_string()),
             ("POST", "/api/licenses/activate".into(), json!({ "userName": "owner@mail.example", "password": "Licence-Secret-8822", "automatic": true }).to_string()),
@@ -11455,6 +11496,115 @@ mod tests {
         let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
         assert_eq!(told, [("XRule created", false), ("XRule created", false), ("XRule created", true), ("XRule changed", true), ("XRule changed", false), ("XRule switched on", true), ("XRule switched off", true), ("XRule deleted", true)], "{audit:?}");
         assert_eq!((audit[1].1.as_str(), audit[3].1.as_str(), audit[5].1.as_str()), ("Gate (A rule needs at least one action)", "Gate: nodes or wires changed", "Gate"));
+    }
+
+    #[tokio::test]
+    async fn a_hook_takes_who_knows_its_address_and_its_sign_in() {
+        let (app, at) = served("xrules-hook-routes", None, true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let point = app.points.add("Calls".into(), String::new(), 0.0).unwrap().id;
+        let mut asked = counting_rule(point);
+        asked["nodes"][0] = json!({ "id": "a", "x": 0, "y": 0, "kind": "hook", "key": "0123456789abcdef0123456789abcdef", "auth": "bearer", "secret": { "value": "Hook-Route-1" } });
+        let (status, made) = ask_json(at, "POST", "/api/xrules", &me, &asked.to_string()).await;
+        assert_eq!(status, 200, "{made}");
+        let text = made.to_string();
+        assert!(!text.contains("Hook-Route-1") && !text.contains("sealed"), "{text}");
+        let key = made["nodes"][0]["key"].as_str().unwrap().to_string();
+        assert!(crate::xhttp::is_key(&key) && key != "0123456789abcdef0123456789abcdef", "the page cannot choose it: {key}");
+        assert_eq!(made["nodes"][0]["secret"], json!({ "set": true }));
+        let listed = ask_json(at, "GET", "/api/xrules", &me[..1], "").await.1.to_string();
+        assert!(!listed.contains("Hook-Route-1") && !listed.contains("sealed"), "{listed}");
+
+        let address = format!("/api/hook/{key}");
+        let bearer = ("Authorization", "Bearer Hook-Route-1");
+        // Without a session, also from a page of another site: the sign-in of the node decides.
+        for (method, extra) in [("GET", ("Sec-Fetch-Site", "cross-site")), ("POST", ("Origin", "https://evil.example")), ("POST", ("Content-Type", "text/plain"))] {
+            assert_eq!(ask(at, method, &address, &[bearer, extra], "x").await.0, 204, "{method}");
+        }
+        logged(&app, 3).await;
+        assert_eq!(app.points.values()[&point], 3.0);
+        assert_eq!(ask(at, "POST", &address, &[], "").await.0, 401);
+        assert_eq!(ask(at, "POST", &address, &[("Authorization", "Bearer wrong")], "").await.0, 401);
+        for method in ["PUT", "DELETE", "HEAD"] {
+            assert_eq!(ask(at, method, &address, &[bearer, ("Cookie", "oxc_session=tok")], "").await.0, 405, "{method}");
+        }
+        assert_eq!(ask(at, "POST", &address, &[bearer], &"a".repeat(64 * 1024 + 1)).await.0, 413);
+        let unknown = ask(at, "POST", "/api/hook/ffffffffffffffffffffffffffffffff", &[bearer], "").await;
+        assert_eq!(unknown, (404, "There is no such address".into()));
+        assert_eq!(ask(at, "GET", "/api/hook/short", &[], "").await, unknown);
+        // Switched off, and as a draft: the same as an address nobody has.
+        let mut off = made.clone();
+        off["enabled"] = json!(false);
+        let path = format!("/api/xrules/{}", made["id"].as_str().unwrap());
+        let (status, off) = ask_json(at, "PUT", &path, &me, &off.to_string()).await;
+        assert_eq!((status, off["nodes"][0]["key"].as_str()), (200, Some(key.as_str())), "{off}");
+        assert_eq!(ask(at, "POST", &address, &[bearer], "").await, unknown);
+        assert_eq!(app.points.values()[&point], 3.0);
+        // Only so many wrong attempts, then not even the right one for a minute.
+        let mut on = off.clone();
+        on["enabled"] = json!(true);
+        assert_eq!(ask(at, "PUT", &path, &me, &on.to_string()).await.0, 200);
+        let mut answers = vec![];
+        for _ in 0..7 {
+            answers.push(ask(at, "POST", &address, &[("Authorization", "Bearer wrong")], "").await.0);
+        }
+        assert!(answers.contains(&429), "{answers:?}");
+        assert_eq!(ask(at, "POST", &address, &[bearer], "").await.0, 429);
+        assert_eq!(super::hidden_path(&address), format!("/api/hook/{}…", &key[..4]));
+    }
+
+    /// PUT with the key "new": the route and the save both take what is stored, and the wish must
+    /// get through both.
+    #[tokio::test]
+    async fn a_hook_gets_a_new_address_when_the_page_asks_and_counts_only_who_signed_in() {
+        let (app, at) = served("xrules-hook-renew", None, true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let point = app.points.add("Calls".into(), String::new(), 0.0).unwrap().id;
+        let mut asked = counting_rule(point);
+        asked["nodes"][0] = json!({ "id": "a", "x": 0, "y": 0, "kind": "hook", "auth": "digest", "user": "device", "secret": { "value": "Hook-Route-2" } });
+        let (status, made) = ask_json(at, "POST", "/api/xrules", &me, &asked.to_string()).await;
+        assert_eq!(status, 200, "{made}");
+        let key = made["nodes"][0]["key"].as_str().unwrap().to_string();
+        let address = format!("/api/hook/{key}");
+        let counted = |key: &str| ASKED.lock().unwrap().get(&(key.to_string(), "Requests to one hook")).map(|(_, n)| *n);
+
+        // Without a sign-in, a wrong one and a digest line sent a second time: none of them uses up what the hook takes.
+        let (_, head, _) = ask_whole(at, "POST", &address, &[], "").await;
+        let challenge = header(&head, "www-authenticate").unwrap().to_string();
+        assert_eq!(ask(at, "POST", &address, &[("Authorization", "Digest username=\"device\"")], "").await.0, 401);
+        assert_eq!(counted(&key), None);
+        let line = crate::rtspcheck::Auth::new(crate::rtspcheck::challenge(&[&challenge]).unwrap()).answer(crate::rtspcheck::Login { user: "device", password: "Hook-Route-2" }, "POST", &address).unwrap();
+        assert_eq!(ask(at, "POST", &address, &[("Authorization", &line)], "").await.0, 204);
+        assert_eq!(counted(&key), Some(1));
+        assert_eq!(ask(at, "POST", &address, &[("Authorization", &line)], "").await.0, 401);
+        assert_eq!(counted(&key), Some(1));
+
+        let mut renew = made.clone();
+        renew["nodes"][0]["key"] = json!("new");
+        let path = format!("/api/xrules/{}", made["id"].as_str().unwrap());
+        let (status, renewed) = ask_json(at, "PUT", &path, &me, &renew.to_string()).await;
+        assert_eq!(status, 200, "{renewed}");
+        let other = renewed["nodes"][0]["key"].as_str().unwrap();
+        assert!(crate::xhttp::is_key(other) && other != key, "{other}");
+        assert_eq!(ask(at, "POST", &address, &[], "").await, (404, "There is no such address".into()));
+        assert_eq!(ask(at, "POST", &format!("/api/hook/{other}"), &[], "").await.0, 401);
+    }
+
+    #[test]
+    fn wrong_sign_ins_at_one_hook_close_no_other() {
+        let signins = SignIns::default();
+        let mut taken = 0;
+        for n in 0..40 {
+            for _ in 0..TRIES_PER_NAME {
+                if let Ok(mut tried) = signins.attempt_at("one", &format!("203.0.113.{n}"), false) {
+                    tried.wrong = true;
+                    taken += 1;
+                }
+            }
+        }
+        assert_eq!(taken, TRIES_OF_ALL);
+        assert!(signins.attempt_at("one", "198.51.100.1", false).is_err());
+        assert!(signins.attempt_at("two", "198.51.100.1", false).is_ok());
     }
 
     #[tokio::test]

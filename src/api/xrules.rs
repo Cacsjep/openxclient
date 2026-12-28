@@ -1,13 +1,18 @@
 //! XRules (xengine.rs): the rules of nodes and wires. They are OpenXClient's own, so only
 //! administrators list, make, change, delete and try them, read the run log and follow the live
 //! socket (`admin_only` by the path `xrules`).
+//!
+//! `/api/hook/{key}` (the "HTTP request arrives" node) is the one route a foreign program calls:
+//! it has no session and no origin, so it stands outside those checks of the guard. The key in the
+//! address is the secret, the node may ask for a sign-in on top, and the answer says nothing of
+//! what the rule does. No cookie is read.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
@@ -17,11 +22,12 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
-use super::{bad, conflict, cookie, fail, kept, must_name_modified, not_found, not_too_often, note, note_refused, same_origin, unchanged_since, ApiError, App, Me, Who, OPEN_AGAIN, R};
+use super::{bad, conflict, cookie, fail, passed_on, peer_of, SignIns, kept, must_name_modified, not_found, not_too_often, note, note_refused, same_origin, unchanged_since, ApiError, App, Me, Who, OPEN_AGAIN, R};
 use crate::live::{Allowed, Browser, Recheck, GOING_AWAY, STOPPING};
 use crate::models::cut;
 use crate::points::Points;
 use crate::wall::SIGNED_OUT;
+use crate::xhttp::{self, Scheme, Verdict};
 use crate::xengine::{Feed, Refused, Seat, Seen, Told, XRules, PAGES_PER_USER, RULES_AT_MOST};
 use crate::xrules::{Rule, NAME_AT_MOST};
 
@@ -29,6 +35,34 @@ use crate::xrules::{Rule, NAME_AT_MOST};
 const CHANGES_A_MINUTE: u32 = 30;
 /// Tests and actions run by hand by a user in a minute: they act at Milestone.
 const TRIES_A_MINUTE: u32 = 30;
+/// Requests to hooks in a minute, from one address and to one hook.
+const CALLS_FROM_ONE: u32 = 120;
+const CALLS_TO_ONE: u32 = 120;
+const NO_ADDRESS: &str = "There is no such address";
+/// Addresses whose requests to hooks are counted apart; the ones beyond share one count: whoever
+/// calls has no session and chooses the address it calls from.
+const HOOK_CALLERS: usize = 1000;
+type Callers = std::collections::HashMap<String, (Instant, u32)>;
+static HOOK_CALLS: std::sync::LazyLock<std::sync::Mutex<Callers>> = std::sync::LazyLock::new(Default::default);
+
+/// One more request to a hook from `peer`: whether it is one of the `CALLS_FROM_ONE` of this minute.
+fn called_from(callers: &mut Callers, peer: &str, now: Instant) -> bool {
+    let minute = Duration::from_secs(60);
+    if callers.len() >= HOOK_CALLERS {
+        callers.retain(|_, (since, _)| now.saturating_duration_since(*since) < minute);
+    }
+    let peer = if callers.len() >= HOOK_CALLERS && !callers.contains_key(peer) { "(others)" } else { peer };
+    let entry = callers.entry(peer.to_string()).or_insert((now, 0));
+    if now.saturating_duration_since(entry.0) >= minute {
+        *entry = (now, 0);
+    }
+    entry.1 = entry.1.saturating_add(1);
+    entry.1 <= CALLS_FROM_ONE
+}
+
+/// Wrong sign-ins of hooks, counted as sign-in attempts are, but apart from them: a device with an
+/// old password must not lock anybody out of the page.
+static HOOK_SIGN_INS: std::sync::LazyLock<SignIns> = std::sync::LazyLock::new(SignIns::default);
 const ROWS_USUAL: u32 = 100;
 const ROWS_MOST: u32 = 200;
 
@@ -70,7 +104,7 @@ fn changed(before: &Rule, after: &Rule) -> String {
 
 /// `GET /api/xrules`: every rule, by name.
 pub async fn list(State(app): State<App>) -> R {
-    Ok(Json(json!({ "rules": app.xrules.list() })))
+    Ok(Json(json!({ "rules": app.xrules.list().into_iter().map(Rule::shown).collect::<Vec<_>>() })))
 }
 
 /// `POST /api/xrules`: a new rule.
@@ -81,7 +115,7 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let _editing = app.store.editing();
     let saved = app.xrules.save(rule).map_err(refusal);
     note(&app, &who, "XRule created", &name, &saved);
-    Ok(Json(json!(saved?)))
+    Ok(Json(json!(saved?.shown())))
 }
 
 /// `PUT /api/xrules/{id}`: the whole rule, changed. One that only switches it on or off is said so.
@@ -90,6 +124,12 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let _editing = app.store.editing();
     let before = app.xrules.get(id).ok_or_else(|| not_found(WHAT))?;
     rule.id = id;
+    // What the page was not told (sealed secrets, the address of a hook) is taken from the stored rule.
+    rule.keep_secrets(Some(&before)).map_err(|said| {
+        let refused = bad(said);
+        note_refused(&app, &who, "XRule changed", &before.name, &refused);
+        refused
+    })?;
     let seen = (rule.modified != DateTime::<Utc>::default()).then_some(rule.modified);
     // What was asked for as it would be kept, without the switch: a draft passes the check whatever it lacks.
     let mut asked = rule.clone();
@@ -107,7 +147,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let seen = must_name_modified(seen).map_err(refused)?;
     unchanged_since(Some(seen), before.modified, WHAT, OPEN_AGAIN).map_err(refused)?;
     if same && rule.enabled == before.enabled {
-        return Ok(Json(json!(before)));
+        return Ok(Json(json!(before.shown())));
     }
     let saved = app.xrules.save(rule).map_err(refusal);
     let detail = match &saved {
@@ -115,7 +155,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         _ => before.name.clone(),
     };
     note(&app, &who, action, &detail, &saved);
-    Ok(Json(json!(saved?)))
+    Ok(Json(json!(saved?.shown())))
 }
 
 /// `DELETE /api/xrules/{id}`.
@@ -149,7 +189,7 @@ pub struct Tested {
     act: bool,
 }
 
-/// `POST /api/xrules/{id}/test`: as if an "Event" or "Time" node had fired. What came of it is a row
+/// `POST /api/xrules/{id}/test`: as if an "Event", "HTTP request arrives" or "Time" node had fired. What came of it is a row
 /// of the run log.
 pub async fn test(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Tested>) -> R {
     not_too_often(&me.user, "XRules tries", TRIES_A_MINUTE)?;
@@ -175,6 +215,45 @@ pub async fn run(State(app): State<App>, Extension(Who(who)): Extension<Who>, Ex
     note(&app, &who, "XRule action run", &rule.name, &done);
     done?;
     super::done()
+}
+
+/// `GET` and `POST /api/hook/{key}`: fires the "HTTP request arrives" node of that address and
+/// answers 204 at once; the rule runs after. A key nobody has, a rule that is off and a draft
+/// answer the same 404. A body is read up to the limit of who is not signed in and thrown away.
+pub async fn hook(State(app): State<App>, Path(key): Path<String>, request: Request) -> Response {
+    // HEAD would be served by the handler of GET, and must not fire anything.
+    if !matches!(*request.method(), Method::GET | Method::POST) {
+        return fail(StatusCode::METHOD_NOT_ALLOWED, "This address takes GET and POST.").into_response();
+    }
+    let peer = request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| peer_of(&c.0)).unwrap_or_default();
+    if !called_from(&mut HOOK_CALLS.lock().unwrap_or_else(|e| e.into_inner()), &peer, Instant::now()) {
+        return fail(StatusCode::TOO_MANY_REQUESTS, "Too many requests of this kind. Wait a moment").into_response();
+    }
+    let Some(at) = xhttp::is_key(&key).then(|| app.xrules.hook(&key)).flatten() else {
+        return fail(StatusCode::NOT_FOUND, NO_ADDRESS).into_response();
+    };
+    if at.hook.auth != Scheme::None {
+        let mut tried = match HOOK_SIGN_INS.attempt_at(&key, &peer, passed_on(request.headers())) {
+            Ok(tried) => tried,
+            Err(e) => return e.into_response(),
+        };
+        let uri = request.uri().path_and_query().map_or("", |p| p.as_str());
+        let calling = xhttp::Calling { method: request.method().as_str(), uri, headers: request.headers() };
+        if let Verdict::Refused { wrong, challenges } = xhttp::admit(&at.hook, at.hook.secret.open().as_deref(), &calling) {
+            tried.wrong = wrong;
+            let mut response = fail(StatusCode::UNAUTHORIZED, "The sign-in of this address is missing or wrong").into_response();
+            for line in challenges.iter().filter_map(|c| HeaderValue::from_str(c).ok()) {
+                response.headers_mut().append(header::WWW_AUTHENTICATE, line);
+            }
+            return response;
+        }
+    }
+    // Counted only here: who has the address but not the sign-in cannot use up what the hook takes.
+    if let Err(e) = not_too_often(&key, "Requests to one hook", CALLS_TO_ONE) {
+        return e.into_response();
+    }
+    app.xrules.arrived(&at);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// `GET /api/xrules/live`: the socket of the page of the rules. The page says which rule it watches
@@ -321,4 +400,23 @@ async fn serve(hub: Arc<XRules>, points: Arc<Points>, socket: WebSocket, user: S
         }
     };
     crate::info!("xrules socket closed {} s={} sent={} {}", crate::log::kv("user", &user), started.elapsed().as_secs(), page.sent, crate::log::kv("reason", reason));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_callers_of_hooks_are_counted_and_only_so_many_apart() {
+        let mut callers = Callers::default();
+        let now = Instant::now();
+        assert_eq!((0..CALLS_FROM_ONE + 1).filter(|_| called_from(&mut callers, "192.0.2.1", now)).count(), CALLS_FROM_ONE as usize);
+        for n in 0..HOOK_CALLERS * 3 {
+            called_from(&mut callers, &format!("2001:db8::{n:x}"), now);
+        }
+        assert_eq!(callers.len(), HOOK_CALLERS + 1);
+        assert!(!called_from(&mut callers, "2001:db8::ffff:1", now), "the ones beyond share one count");
+        assert!(called_from(&mut callers, "2001:db8::ffff:1", now + Duration::from_secs(61)), "a new minute");
+        assert!(callers.len() <= 2);
+    }
 }

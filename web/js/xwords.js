@@ -16,6 +16,14 @@ const eventName = (n) => n.label || (n.event ? 'an event' : 'an event not chosen
 const every = (n) => (n.every === 60 ? 'Every hour' : n.every === 1 ? 'Every minute' : `Every ${n.every} minutes`);
 const timeHead = (n) => (n.at ? `At ${n.at}${daysList(n.days) ? ` on ${daysList(n.days)}` : ' every day'}` : every(n));
 
+/** The server a request goes to, never its path or query: they may hold what is nobody's business. */
+export function hostOf(url) {
+  try { return new URL(String(url || '').replace(/\{[^{}]*\}/g, 'x')).host; } catch { return ''; }
+}
+
+const starts = (n) => n?.kind === 'event' || n?.kind === 'hook';
+const startName = (n) => (n.kind === 'hook' ? (n.label ? `an HTTP request at “${n.label}”` : 'an HTTP request') : eventName(n));
+
 function conditionWords(n) {
   if (n.kind === 'schedule') return `it is between ${n.from} and ${n.to}${daysList(n.days) ? ` on ${daysList(n.days)}` : ''}`;
   return `${n.point ? n.label || 'a data point' : 'a data point not chosen yet'} is ${(RELATIONS[n.is] || n.is).toLowerCase()} ${n.value}`;
@@ -33,10 +41,11 @@ const actionWords = (n) => {
       const value = n.value ?? (n.op === 'set' ? 0 : 1);
       return n.op === 'set' ? `set ${what} to ${value}` : `count ${what} ${n.op === 'down' ? 'down' : 'up'} by ${value}`;
     }
+    case 'http': return hostOf(n.url) ? `send ${n.method} to ${hostOf(n.url)}` : 'send an HTTP request';
     default: return '';
   }
 };
-const ACTIONS = new Set(['wall', 'bookmark', 'trigger', 'output', 'point']);
+const ACTIONS = new Set(['wall', 'bookmark', 'trigger', 'output', 'point', 'http']);
 
 /**
  * What leads into `id` as { head, mods }, or null when the wiring has a shape that cannot be said in one breath. A join
@@ -47,11 +56,12 @@ function headOf(rule, id, depth = 0) {
   if (!node || depth > 40) return null;
   const into = rule.wires.filter((w) => w.to === id).sort((a, b) => a.slot - b.slot);
   if (node.kind === 'event') return { head: `When ${eventName(node)} comes`, mods: [] };
+  if (node.kind === 'hook') return { head: `When ${startName(node)} arrives`, mods: [] };
   if (node.kind === 'time') return { head: timeHead(node), mods: [] };
   if (node.kind === 'any' || node.kind === 'all' || node.kind === 'order') {
     const from = into.map((w) => rule.nodes.find((n) => n.id === w.from));
-    if (!from.length || from.some((n) => n?.kind !== 'event')) return null;
-    const names = from.map(eventName);
+    if (!from.length || !from.every(starts)) return null;
+    const names = from.map(startName);
     if (names.length === 1) return { head: `When ${names[0]} comes`, mods: [] };
     if (node.kind === 'any') return { head: `When ${listed(names, 'or')} comes`, mods: [] };
     if (node.kind === 'all') return { head: `When ${listed(names, 'and')} ${names.length === 2 ? 'both' : 'all'} come within ${node.within} s`, mods: [] };
@@ -75,7 +85,7 @@ function hasStart(rule, id, seen = new Set()) {
   const node = rule.nodes.find((n) => n.id === id);
   if (!node || seen.has(id)) return false;
   seen.add(id);
-  if (node.kind === 'event' || node.kind === 'time') return true;
+  if (starts(node) || node.kind === 'time') return true;
   return rule.wires.some((w) => w.to === id && !(node.kind === 'only' && w.slot > 0) && hasStart(rule, w.from, seen));
 }
 

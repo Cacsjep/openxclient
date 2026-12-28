@@ -31,16 +31,18 @@ export function feedPanel({ use }) {
   search.addEventListener('input', () => { term = String(search.value || ''); draw(); });
   const el = h('section', { class: 'xr-box' }, h('div', { class: 'xr-head' }, h('span', { class: 'cap' }, 'Events coming in'), search, pause, clear), note, list);
 
-  const eventName = (r) => catalogue.get(lower(r.event))?.name || 'Unknown event';
-  const sourceName = (r) => linkNames.get(lower(r.sourceId)) || 'unknown';
-  const sourceWords = (r) => `${KINDS[r.sourceKind] || 'Source'} ${sourceName(r) === 'unknown' ? 'unknown' : `“${sourceName(r)}”`}`;
+  // A request that arrived at a node is no event of Milestone: its source is the node's name.
+  const isHook = (r) => r.sourceKind === 'hook';
+  const eventName = (r) => (isHook(r) ? 'HTTP request' : catalogue.get(lower(r.event))?.name || 'Unknown event');
+  const sourceName = (r) => (isHook(r) ? r.sourceId : linkNames.get(lower(r.sourceId)) || 'unknown');
+  const sourceWords = (r) => `${isHook(r) ? 'Node' : KINDS[r.sourceKind] || 'Source'} ${sourceName(r) === 'unknown' ? 'unknown' : `“${sourceName(r)}”`}`;
   const shows = (r) => !term || matches(`${eventName(r)} ${sourceName(r)} ${KINDS[r.sourceKind] || ''}`, term);
 
   const line = (r) => h('div', { class: 'xr-row' },
     h('span', { class: 'xr-at' }, when(r.time, 'time')),
     h('span', { class: 'xr-what', title: eventName(r) }, eventName(r)),
     h('span', { class: 'sec xr-from', title: sourceWords(r) }, sourceWords(r)),
-    h('button', { class: 'pill tiny', type: 'button', onclick: (e) => take(r, e.currentTarget) }, 'Use in a rule'));
+    isHook(r) ? null : h('button', { class: 'pill tiny', type: 'button', onclick: (e) => take(r, e.currentTarget) }, 'Use in a rule'));
 
   /** The group of an event is in the list of the events: until that is read, the button waits for it. */
   async function take(r, button) {

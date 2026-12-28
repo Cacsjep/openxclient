@@ -216,6 +216,11 @@ export function xrulesPage(main, { chrome, param }) {
     if (!(await leave()) || gone || !draft) return;
     const copy = copyOf(draft);
     delete copy.modified;
+    // A copy has no stored secret and gets an address of its own.
+    for (const n of copy.nodes) {
+      if (n.secret) n.secret = {};
+      if (n.kind === 'hook') n.key = '';
+    }
     fresh += 1;
     take({ ...copy, id: `new-${fresh}`, name: freeName(`${copy.name} copy`), enabled: false }, true);
     rekey('xrules/new');
@@ -264,6 +269,9 @@ export function xrulesPage(main, { chrome, param }) {
     pending = null;
   }
 
+  /** A node a rule starts at, which is what can be tried. */
+  const isStart = (n) => n.kind === 'event' || n.kind === 'time' || n.kind === 'hook';
+
   const body = (rule) => {
     const { name, enabled, nodes, wires, modified, id } = rule;
     return base ? { id, name: name.trim(), enabled, modified, nodes, wires } : { name: name.trim(), enabled, nodes, wires };
@@ -286,10 +294,17 @@ export function xrulesPage(main, { chrome, param }) {
         base = r;
         banner = null;
         if (untouched) draft = copyOf(r);
-        else { draft.id = r.id; draft.modified = r.modified; }
+        else {
+          draft.id = r.id;
+          draft.modified = r.modified;
+          // Changed while it was saved: a new address that was asked for is made, not asked again.
+          for (const n of draft.nodes) if (n.key === 'new') n.key = r.nodes.find((x) => x.id === n.id)?.key || '';
+        }
         // The same rule to the canvas, also where the service has given it its id.
         if (untouched || wasNew) canvas.setRule(draft, { same: true });
         if (wasNew) { watch(); runs.ruleChanged(); rekey(`xrules/${r.id}`); }
+        // The service made the address of a hook and keeps the secrets: the panel says so.
+        if (['hook', 'http'].includes(draft.nodes.find((n) => n.id === selected)?.kind)) paintPanel();
         status = null;
         canvas.setStatus({});
       }
@@ -400,7 +415,7 @@ export function xrulesPage(main, { chrome, param }) {
     saveButton.disabled = saving || !unsaved();
     undoButton.disabled = !canvas.canUndo();
     redoButton.disabled = !canvas.canRedo();
-    testButton.disabled = !draft.nodes.some((n) => n.kind === 'event' || n.kind === 'time');
+    testButton.disabled = !draft.nodes.some(isStart);
   }
 
   function paintBanner() {
@@ -415,6 +430,7 @@ export function xrulesPage(main, { chrome, param }) {
     if (node) {
       panel = nodePanel(node, {
         node: (id) => canvas.getRule().nodes.find((n) => n.id === id),
+        stored: (id) => base?.nodes.find((n) => n.id === id),
         update: (n) => canvas.update(n),
         points: () => points,
         test: (id, act) => test(id, act),
@@ -451,10 +467,10 @@ export function xrulesPage(main, { chrome, param }) {
   function testMenu(x, y) {
     const why = blocked();
     const id = draft.id;
-    const list = draft.nodes.filter((n) => n.kind === 'event' || n.kind === 'time').sort((a, b) => a.y - b.y || a.x - b.x);
+    const list = draft.nodes.filter(isStart).sort((a, b) => a.y - b.y || a.x - b.x);
     menuAt(x, y, list.map((n) => ({ label: `As if “${titleOf(n)}” came now`, hint: why || undefined, disabled: !!why, items: why ? undefined : [
       { label: 'Without carrying out the actions', hint: 'Shows what would happen now and changes nothing.', run: () => test(n.id, false, id) },
-      { label: 'And carry out the actions', hint: 'Acts at Milestone.', run: () => test(n.id, true, id) },
+      { label: 'And carry out the actions', hint: 'Acts as the rule would.', run: () => test(n.id, true, id) },
     ] })), 'Test');
   }
 
@@ -472,7 +488,7 @@ export function xrulesPage(main, { chrome, param }) {
     if (gone || draft?.id !== id || blocked()) return;
     const run = async () => { if (!gone && draft?.id === id) await post(`xrules/${id}/test`, { node, act }); };
     if (act) {
-      await confirmDialog('The actions of the rule are carried out at Milestone, as if the event had come.', { title: 'Test and act?', ok: 'Test', run });
+      await confirmDialog('The actions of the rule are carried out, as if the event had come.', { title: 'Test and act?', ok: 'Test', run });
       return;
     }
     try { await run(); } catch (e) { toast(e.message, { kind: 'bad' }); }
@@ -482,7 +498,7 @@ export function xrulesPage(main, { chrome, param }) {
     if (blocked()) return;
     const id = draft.id;
     const n = draft.nodes.find((x) => x.id === node);
-    await confirmDialog('The action is carried out now, at Milestone.', { title: `Run “${titleOf(n)}” now?`, ok: 'Run now', run: async () => { if (!gone && draft?.id === id) await post(`xrules/${id}/run`, { node }); } });
+    await confirmDialog(n?.kind === 'http' ? 'The request is sent now.' : 'The action is carried out now, at Milestone.', { title: `Run “${titleOf(n)}” now?`, ok: 'Run now', run: async () => { if (!gone && draft?.id === id) await post(`xrules/${id}/run`, { node }); } });
   }
 
   /** An event of the feed becomes an "Event" node of the open rule, or of a new one. */

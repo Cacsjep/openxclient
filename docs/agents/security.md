@@ -109,6 +109,20 @@
 - Every write (and every WebSocket) needs `same_origin` (`Origin` equal to the service's own address; a request
   without `Origin` only when `Sec-Fetch-Site` is absent or says `same-origin`; `Referer` is never read); otherwise 403 "This request did not come from the page of this service".
 - No CORS headers are ever sent. Pages cannot be framed.
+- **One route is outside all of this: the hook of XRules** (`/api/hook/{key}`, one segment; 4.5.15), because a
+  foreign program has no session and no origin. `admit` lets it through before the origin and session checks. It
+  reads no cookie, sends no CORS header, takes `GET` and `POST` only (`HEAD` is refused: it must fire nothing), and
+  does one thing: fires the rule that has this address. What guards it: the key (128 random bits from the system's
+  generator, compared in constant time), and, where the node asks, Basic, Digest (`qop=auth`, MD5 and SHA-256, the
+  service's own nonces: 5 minutes, 1000 kept, bound to the address, each count taken once), a Bearer token or an API
+  key in a header or in the address. Wrong sign-ins are counted as sign-in attempts are (5.1), in counts of their
+  own so that a device with an old password locks nobody out of the page, and the count of all of them is kept for
+  each hook, so that one hook's guesser closes no other. 120 requests a minute from one address (1000 addresses
+  counted apart, the rest together) and 120 to one hook, where the node has a sign-in only those that passed it
+  (a replayed Digest header does not). An unknown key, a rule that is off and a draft are one 404. A body is at most 64 KB and is read
+  whole before the hook looks at its own limits, then thrown away; and the caller learns nothing of what the rule does. The log shows the first four characters of the
+  key and nothing of the query. Without a sign-in of the node, and over `http` with any sign-in but Digest, whoever
+  can read the traffic can call it.
 - An external sign-in (5.8) needs no exception: the browser comes back to the static page, which posts `code` and `state` from
   its own origin; the `SameSite=Strict` cookie goes along with that post.
 
@@ -187,6 +201,13 @@ as text. The service downloads and runs nothing.
   only on a drive of the computer (no share, no drive letter of a network drive) and with a Smart Client in it, and links and junctions in it are not followed. The folder itself is taken as Windows resolves it (`xprotect::smart_client_at`: links, junctions and `..` followed first), when it is set and at every use: what the resolved path names decides about the drive and is what is read, so a junction on an own drive does not lead to a share.
 - **The key of a tile server** (5.9) is sealed like the service account's password (DPAPI for the account the service runs as) in a row of `settings` of its own, never in the entry, which is what every route and every answer is made of and says only `keySet`. No route returns it, the log and Activity never have it (an Activity entry says `key: (changed)` or `key: (removed)`, and of an address only its host), an address with a key written into a query is refused (the key has a field, `{key}` stands in the address), a style that repeats it is passed on without it, and the call that carries it never writes the address into a log line or an error.
 - **An uploaded map file** (`api\localtiles.rs`) is an SQLite file from outside: it is never opened for writing (read-only and as a file that never changes), its schema is not trusted, nothing is attached or loaded, a row and a statement have an upper end and a reading a time limit; texts of it (name, attribution) are cut and shown as text. It holds no secret and is not sealed.
+- **The secrets of the HTTP nodes of XRules** (password, token, key of a `http` or `hook` node) are sealed like the
+  service account's password (DPAPI) inside the stored rule. No answer carries them, sealed or not (`Rule::shown`:
+  `{"set":true}`); the address of a hook goes to administrators only, and not to the assistant's model (its
+  `xrules_list` holds the kinds of the nodes only). A kept secret of a request is not sent to another server: a
+  changed server or way to sign in, and switching "Accept any certificate" on, asks for it again. In the page a
+  typed secret is no step of undo and no step brings one back (`xsecret.js`). **Headers, address and body of a request are no secrets**:
+  every administrator reads them.
 - Factory logins tried by a scan are kept in memory for about 30 minutes, then dropped.
 - The login of My Milestone for licence activation (6.9) goes to Milestone once. Its password is never kept, logged or
   written to Activity. Its **user name** is kept after an online activation that worked (setting `licenceLogin`, owner's
@@ -281,7 +302,7 @@ certificate (it sends nothing and follows no redirect).
 
 ### 5.9 Outbound calls to tile providers
 
-- **The only outbound calls that are not to Milestone** (beside the checks of a device, 5.11) are those of `tiles.rs`, the geocoder among them, the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit), and the calls to the address of an assistant (5.10). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
+- **The only outbound calls that are not to Milestone** (beside the checks of a device, 5.11, and the requests of XRules, 5.12) are those of `tiles.rs`, the geocoder among them, the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit), and the calls to the address of an assistant (5.10). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
 - **Every address is checked twice**, when it is saved and again before each call (`tileservers::may_be_called`): http or https, no user name or password, never the service itself (`Own`: the name the page was opened with, and `localhost` or any loopback address, on the port it was opened with or the port the service listens on), never an address that is link-local (169.254/16, fe80::/10: where clouds answer with their secrets), multicast, reserved or names no single computer, also inside an IPv6 form that carries an IPv4 address (mapped, IPv4-compatible, NAT64, 6to4) and in any spelling of an IPv4 address. **A server of the customer's own network or of this computer, `localhost` with another port, may be named** (owner's decision, 2026-12-19: an administrator sets it). A **name** is resolved by the service's own resolver (`tiles::Reachable`), which leaves out the addresses that may not be called (loopback too, unless the name is `localhost`: its port was checked), and the call goes to what it answered. What keeps a provider's name that begins to answer with an address of the own network harmless: nothing but a tile, a glyph, a sprite or parsed JSON is passed on, and over https the certificate must be valid for that name. Over http, or with "Allow untrusted certificate", only the first holds, and over http the key of the entry crosses the network readable: the administrator's choice.
 - **The test of an entry** (`viewitems/tileservers/test`, administrators only, 30 a minute) calls an address of the request, as `settings/assistant/test` does (5.10): it passes the same checks as a save (`shaped`, `may_be_called`, `Reachable`) and the same client, keeps nothing, and answers a sentence of ours for each part and, for a raster tile, the picture as a `data:` address (PNG, JPEG, WebP or AVIF by its declared type, at most 2 MiB), never the key, a text of the provider or a part of a style. The page shows it in an `img` only. A save does not trust it and tests again.
 - **Two shared clients** (`CLIENTS`), no redirect followed (a 3xx is an error), one that checks the certificate and one that takes any: the second only for an entry with "Allow untrusted certificate" (`allow_untrusted`, off by default, in Activity; the setting "Accept untrusted certificates" belongs to Milestone alone), 10 s for a call and 5 s to connect, an answer of at most 2 MiB (refused while it is read, not after; a gzip answer is unpacked here and counts unpacked too, another `Content-Encoding` is refused), no system proxy (`no_proxy`, which would resolve the name itself and go past `Reachable`), a generic client name (`OpenXClient`) and nothing of the user in the call but an `If-None-Match` the browser sent.
@@ -438,5 +459,21 @@ administrator types the address. What makes it acceptable, and must stay:
 - What is read is bounded: 64 services, 32 profiles; of a stream's description 16 sections, 16 payload numbers and 128
   attribute lines each. A name that is unknown and a secure connection that fails are said as such, their cause in a log
   line (`device check connect failed`).
+
+### 5.12 Requests a rule sends
+
+The "Send HTTP request" node of XRules (`xhttp.rs`, 4.5.15) calls an address an administrator wrote into a rule, not
+one of the settings or of Milestone, and never one that came with a request or an event: a value in braces cannot
+stand where the server is named (scheme, host and port are read from the address as it is called, filled two
+different ways, and must come out the same; what follows `://` starts with the name, not with a slash).
+
+- http or https, no user name or password in the address. Never a link-local address (where clouds answer with
+  their secrets), multicast or what names no single computer, checked for a written number and again for what a name
+  resolves to (`xhttp::Callable`). **This computer and the network are allowed**: a device or a program there is what
+  the node is for. It can therefore reach whatever listens on the computer of the service, this service too (the
+  limits of a hook and of 60 runs a minute end a rule that calls itself).
+- No redirect, no proxy, 10 s for the whole, 64 KB of the answer read and thrown away, never retried. The
+  certificate is checked unless the node says "Accept any certificate" (off by default).
+- Of the answer only the status number is kept. The run log and the log hold no address, header or body.
 
 End of the guide.
