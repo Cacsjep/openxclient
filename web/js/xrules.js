@@ -6,18 +6,16 @@
 import { h, fill, icon, toast, when, kept, keep, byNameOf, plural, spread, dated } from './util.js';
 import { post, put, del, socketUrl } from './api.js';
 import { go, rekey } from './nav.js';
-import { menuAt, confirmDialog, unsavedDialog, divider } from './ui.js';
+import { menuAt, confirmDialog, unsavedDialog, divider, closeDialogs } from './ui.js';
 import { xrulesList, xrulesError, loadXRules, whenXRulesChange } from './xstore.js';
-import { ruleCanvas, kindName } from './xcanvas.js';
-import { sentence, liveStatus, runStatus, runNodes, canonical } from './xwords.js';
-import { nodePanel, describe, titleOf, KIND_HELP, FAMILIES } from './xnode.js';
+import { ruleCanvas } from './xcanvas.js';
+import { sentence, liveStatus, runStatus, runNodes, canonical, copyOf } from './xwords.js';
+import { nodePanel, describe, titleOf, named, learnNames, usePoints, unitOf } from './xnode.js';
 import { feedPanel, runsPanel } from './xbottom.js';
 import { pointsView } from './xpoints.js';
 
 const SPLIT = 'oxc.xrules.split'; // the share of the height the rules take, in per cent
 const NAME_AT_MOST = 60;
-
-const copyOf = (x) => JSON.parse(JSON.stringify(x));
 
 export function xrulesPage(main, { chrome, param }) {
   chrome({ title: 'XRules', icon: 'flow' });
@@ -37,6 +35,7 @@ export function xrulesPage(main, { chrome, param }) {
   let replay = null; // a row of the log that is shown on the canvas
   let panel = null; // the panel of the selected node
   let fresh = 0; // numbers the rules that are not stored yet
+  let blank = null; // what "New rule" made: while the draft is that, leaving it loses nothing
   const lastRun = new Map(); // rule id → its newest row
 
   // ---------- the elements
@@ -48,7 +47,7 @@ export function xrulesPage(main, { chrome, param }) {
   const onWord = h('span', { class: 'sec' });
   const button = (label, run, more = {}) => h('button', { class: 'pill small', type: 'button', onclick: run, ...more }, label);
   const under = (e) => { const r = e.currentTarget.getBoundingClientRect(); return [r.left, r.bottom + 4]; };
-  const addButton = button('Add', (e) => addMenu(...under(e)));
+  const addButton = button('Add', (e) => canvas.addMenu(...under(e)));
   const tidyButton = button('Tidy up', () => canvas.tidy());
   const undoButton = button(icon('undo'), () => canvas.undo(), { 'aria-label': 'Undo', 'data-tip': 'Undo' });
   const redoButton = button(icon('undo', 'i xr-mirrored'), () => canvas.redo(), { 'aria-label': 'Redo', 'data-tip': 'Redo' });
@@ -83,7 +82,7 @@ export function xrulesPage(main, { chrome, param }) {
   const empty = h('div', { class: 'xr-empty' }, h('p', {}, 'A rule does something when events come.'), h('button', { class: 'pill primary', type: 'button', onclick: () => newRule() }, 'New rule'));
   editor.append(h('div', { class: 'xr-main' }, stage, panelBox));
 
-  const pointList = pointsView({ told: (list) => { points = list; if (selected) paintPanel(); } });
+  const pointList = pointsView({ told: (list) => { points = list; usePoints(list); renamed(); if (selected) paintPanel(); } });
   const feed = feedPanel({ use: useEvent });
   const runs = runsPanel({
     rule: () => (draft && base ? base : null),
@@ -117,28 +116,50 @@ export function xrulesPage(main, { chrome, param }) {
 
   // ---------- the draft
 
-  const dirty = () => !!draft && (!base || canonical(draft) !== canonical(base));
+  /** Whether Save has something to store. */
+  const unsaved = () => !!draft && (!base || canonical(draft) !== canonical(base));
+  /** Whether leaving would lose something: a new rule as "New rule" made it would not. */
+  const dirty = () => unsaved() && (!!base || canonical(draft) !== blank);
   const stored = () => !!base;
-  const blocked = () => (!stored() || dirty() ? 'Save the rule first.' : '');
+  const blocked = () => (!stored() || unsaved() ? 'Save the rule first.' : '');
+
+  const sayIt = () => { said.textContent = sentence({ ...draft, nodes: draft.nodes.map(named) }); };
+  /** A name arrived: the nodes and the sentence are written again. */
+  function renamed() {
+    if (gone || !draft) return;
+    canvas.repaint();
+    sayIt();
+    if (replay) canvas.setStatus(runStatus(replay, unit));
+    else paintLive();
+  }
+  const learn = () => learnNames(draft.nodes, renamed);
+  const unit = (id) => unitOf(draft?.nodes.find((n) => n.id === id));
+
+  /** The panel of a node is done with: a picker of it that answers later changes nothing. */
+  function dropPanel() {
+    panel?.end();
+    panel = null;
+  }
 
   /** Takes a rule into the editor: `rule` as stored (with `isNew` false) or a new one. */
   function take(rule, isNew = false) {
+    dropPanel();
     base = isNew ? null : rule;
     draft = copyOf(rule);
+    blank = null;
     selected = null;
     banner = null;
     status = null;
     replay = null;
-    canvas.setRule(draft);
-    canvas.select(null); // the same rule taken again keeps its selection otherwise
-    canvas.light(null);
-    canvas.setStatus({});
+    canvas.setRule(draft, { same: false });
     watch();
     runs.ruleChanged();
     paint();
+    learn();
   }
 
   function none() {
+    dropPanel();
     base = null;
     draft = null;
     selected = null;
@@ -152,7 +173,8 @@ export function xrulesPage(main, { chrome, param }) {
 
   function changedByHand() {
     paintToolbar();
-    said.textContent = sentence(draft);
+    sayIt();
+    learn();
     if (!selected) paintPanel(true);
     else panel?.refresh();
   }
@@ -180,6 +202,7 @@ export function xrulesPage(main, { chrome, param }) {
     section = 'rules';
     wanted = null;
     take({ id: `new-${fresh}`, name: freeName('New rule'), enabled: false, nodes: [{ id: 'n1', kind: 'event', x: 40, y: 60, group: '', event: '', sources: [], ...node }], wires: [] }, true);
+    if (!node) blank = canonical(draft);
     nameField.querySelector('input')?.select();
   }
 
@@ -201,20 +224,27 @@ export function xrulesPage(main, { chrome, param }) {
   async function remove() {
     if (!draft) return;
     const was = draft;
+    const stays = () => !gone && draft === was;
     if (base) {
-      const ok = await confirmDialog('The rule is not run any more. Its runs stay in the log.', { title: `Delete rule “${base.name}”?`, ok: 'Delete', danger: true,
-        run: async () => { await del(`xrules/${base.id}`); } });
+      const stored_ = base;
+      const ok = await confirmDialog('The rule is not run any more. Its runs stay in the log.', { title: `Delete rule “${stored_.name}”?`, ok: 'Delete', danger: true,
+        run: async () => { await del(`xrules/${stored_.id}`); } });
       if (!ok || gone) return;
       toast(`Deleted rule “${was.name}”`);
-      rules = rules.filter((r) => r.id !== was.id);
+      rules = rules.filter((r) => r.id !== stored_.id);
       loadXRules();
-    }
-    if (draft?.id !== was.id) return;
+      if (draft?.id !== stored_.id) return;
+    } else if (!(await confirmDialog('It was never saved.', { title: 'Discard this rule?', ok: 'Discard', danger: true })) || !stays()) return;
     none();
     go('xrules');
   }
 
   /** Shows what a key of the page names; the shell has asked about unsaved changes before. */
+  function move(at) {
+    closeDialogs(); // a menu or a picker of the rule that was shown
+    show(at);
+  }
+
   function show(at) {
     if (at === 'new') { start(); return; }
     section = at === 'points' ? 'points' : 'rules';
@@ -241,7 +271,7 @@ export function xrulesPage(main, { chrome, param }) {
 
   async function save() {
     if (!draft || saving) return false;
-    if (!dirty()) return true;
+    if (!unsaved()) return true;
     const sent = canonical(draft);
     const wasNew = !base;
     const id = draft.id;
@@ -255,9 +285,11 @@ export function xrulesPage(main, { chrome, param }) {
         const untouched = canonical(draft) === sent;
         base = r;
         banner = null;
-        if (untouched) { draft = copyOf(r); canvas.setRule(draft); }
+        if (untouched) draft = copyOf(r);
         else { draft.id = r.id; draft.modified = r.modified; }
-        if (wasNew) { if (!untouched) canvas.setRule(draft); watch(); runs.ruleChanged(); rekey(`xrules/${r.id}`); }
+        // The same rule to the canvas, also where the service has given it its id.
+        if (untouched || wasNew) canvas.setRule(draft, { same: true });
+        if (wasNew) { watch(); runs.ruleChanged(); rekey(`xrules/${r.id}`); }
         status = null;
         canvas.setStatus({});
       }
@@ -307,6 +339,8 @@ export function xrulesPage(main, { chrome, param }) {
   // ---------- the list of rules, as xstore.js has it
 
   function listed() {
+    // A list that could not be read says nothing about the rules: what the page has stays.
+    if (xrulesError()) { openWanted(); paint(); return; }
     rules = xrulesList() || [];
     if (wanted && xrulesList() && !rules.some((r) => r.id === wanted)) {
       wanted = null;
@@ -329,7 +363,7 @@ export function xrulesPage(main, { chrome, param }) {
       fresh += 1;
       draft.id = `new-${fresh}`;
       delete draft.modified;
-      canvas.setRule(draft);
+      canvas.setRule(draft, { same: true });
       banner = { text: 'This rule was deleted by somebody else. Save makes it again.' };
       watch();
       rekey('xrules/new');
@@ -339,9 +373,12 @@ export function xrulesPage(main, { chrome, param }) {
     if (!dirty()) {
       base = now;
       draft = copyOf(now);
-      canvas.setRule(draft);
+      canvas.setRule(draft, { same: true });
+      canvas.forget(); // the steps before would take back what somebody else saved
       if (selected && !draft.nodes.some((n) => n.id === selected)) { canvas.select(null); selected = null; }
       paintPanel();
+      sayIt();
+      learn();
       return;
     }
     banner = { text: 'This rule was changed by somebody else.', load: () => take(now) };
@@ -360,7 +397,7 @@ export function xrulesPage(main, { chrome, param }) {
     if (document.activeElement !== nameField.querySelector('input') && String(nameField.value ?? '') !== draft.name) nameField.value = draft.name;
     onSwitch.checked = !!draft.enabled;
     onWord.textContent = draft.enabled ? 'On' : 'Off';
-    saveButton.disabled = saving || !dirty();
+    saveButton.disabled = saving || !unsaved();
     undoButton.disabled = !canvas.canUndo();
     redoButton.disabled = !canvas.canRedo();
     testButton.disabled = !draft.nodes.some((n) => n.kind === 'event' || n.kind === 'time');
@@ -372,7 +409,7 @@ export function xrulesPage(main, { chrome, param }) {
 
   /** The panel at the right: the selected node, or the rule. `keepRule` leaves a panel of the rule with the focus. */
   function paintPanel(keepRule = false) {
-    panel = null;
+    dropPanel();
     if (!draft) return;
     const node = draft.nodes.find((n) => n.id === selected);
     if (node) {
@@ -401,7 +438,7 @@ export function xrulesPage(main, { chrome, param }) {
     paintWork();
     if (!draft) return;
     paintToolbar();
-    said.textContent = sentence(draft);
+    sayIt();
     paintBanner();
     paintReplay();
     if (selected && !draft.nodes.some((n) => n.id === selected)) selected = null;
@@ -410,33 +447,32 @@ export function xrulesPage(main, { chrome, param }) {
     else panel.refresh();
   }
 
-  function addMenu(x, y) {
-    menuAt(x, y, FAMILIES.map(([family, kinds]) => ({ label: family, items: kinds.map((k) => ({ label: kindName(k), hint: KIND_HELP[k], run: () => { canvas.add(k); } })) })), 'Add a node');
-  }
-
+  // The menus and questions below belong to the rule that was shown when they opened: after another one is, they do nothing.
   function testMenu(x, y) {
     const why = blocked();
+    const id = draft.id;
     const list = draft.nodes.filter((n) => n.kind === 'event' || n.kind === 'time').sort((a, b) => a.y - b.y || a.x - b.x);
     menuAt(x, y, list.map((n) => ({ label: `As if “${titleOf(n)}” came now`, hint: why || undefined, disabled: !!why, items: why ? undefined : [
-      { label: 'Without carrying out the actions', run: () => test(n.id, false) },
-      { label: 'And carry out the actions', run: () => test(n.id, true) },
+      { label: 'Without carrying out the actions', hint: 'Shows what would happen now and changes nothing.', run: () => test(n.id, false, id) },
+      { label: 'And carry out the actions', hint: 'Acts at Milestone.', run: () => test(n.id, true, id) },
     ] })), 'Test');
   }
 
   function moreMenu(x, y) {
+    const id = draft.id;
+    const still = (run) => () => { if (draft?.id === id) run(); };
     menuAt(x, y, [
       { label: 'New rule', icon: 'plus', run: () => newRule() },
-      { label: 'Duplicate', icon: 'copy', run: duplicate },
-      { label: 'Delete…', icon: 'trash', danger: true, run: remove },
+      { label: 'Duplicate', icon: 'copy', run: still(duplicate) },
+      { label: 'Delete…', icon: 'trash', danger: true, run: still(remove) },
     ], 'More');
   }
 
-  async function test(node, act) {
-    if (blocked()) return;
-    const id = draft.id;
-    const run = () => post(`xrules/${id}/test`, { node, act });
+  async function test(node, act, id = draft?.id) {
+    if (gone || draft?.id !== id || blocked()) return;
+    const run = async () => { if (!gone && draft?.id === id) await post(`xrules/${id}/test`, { node, act }); };
     if (act) {
-      await confirmDialog('The actions of the rule are carried out, as if the event had come.', { title: 'Test and act?', ok: 'Test', run });
+      await confirmDialog('The actions of the rule are carried out at Milestone, as if the event had come.', { title: 'Test and act?', ok: 'Test', run });
       return;
     }
     try { await run(); } catch (e) { toast(e.message, { kind: 'bad' }); }
@@ -446,7 +482,7 @@ export function xrulesPage(main, { chrome, param }) {
     if (blocked()) return;
     const id = draft.id;
     const n = draft.nodes.find((x) => x.id === node);
-    await confirmDialog('The action is carried out now, at Milestone.', { title: `Run “${titleOf(n)}” now?`, ok: 'Run now', run: () => post(`xrules/${id}/run`, { node }) });
+    await confirmDialog('The action is carried out now, at Milestone.', { title: `Run “${titleOf(n)}” now?`, ok: 'Run now', run: async () => { if (!gone && draft?.id === id) await post(`xrules/${id}/run`, { node }); } });
   }
 
   /** An event of the feed becomes an "Event" node of the open rule, or of a new one. */
@@ -462,7 +498,7 @@ export function xrulesPage(main, { chrome, param }) {
     if (draft?.id !== row.rule) return;
     replay = row;
     canvas.light(runNodes(row));
-    canvas.setStatus(runStatus(row));
+    canvas.setStatus(runStatus(row, unit));
     paintReplay();
   }
 
@@ -475,9 +511,10 @@ export function xrulesPage(main, { chrome, param }) {
     runs.close();
   }
 
-  function openRun(row) {
+  async function openRun(row) {
     if (draft?.id === row.rule) { startReplay(row); return; }
-    if (!rules.some((r) => r.id === row.rule)) return;
+    // Asked here, so that a run asked for is not left waiting when the answer is "Stay".
+    if (!rules.some((r) => r.id === row.rule) || !(await leave()) || gone) return;
     pending = row;
     go(`xrules/${row.rule}`);
   }
@@ -485,12 +522,13 @@ export function xrulesPage(main, { chrome, param }) {
   function paintReplay() {
     replayBar.hidden = !replay;
     if (!replay) return;
-    fill(replayBar, h('span', {}, `Showing the run of ${when(replay.time, 'time')}`), h('button', { class: 'pill tiny', type: 'button', onclick: () => endReplay() }, 'Back to live'));
+    const older = base && replay.time < Date.parse(base.modified);
+    fill(replayBar, h('span', {}, `Showing the run of ${when(replay.time, 'time')}`), older ? h('span', { class: 'xr-older-said' }, 'This run was of an earlier version of the rule; the way shown may not match.') : null, h('button', { class: 'pill tiny', type: 'button', onclick: () => endReplay() }, 'Back to live'));
   }
 
   function paintLive() {
     if (replay || !draft) return;
-    canvas.setStatus(status ? liveStatus(draft, status, Date.now(), { title: titleOf, time: (t) => when(t, 'time') }) : {});
+    canvas.setStatus(status ? liveStatus(draft, status, Date.now(), { title: titleOf, time: (t) => when(t, 'time'), unit }) : {});
   }
 
   // ---------- the socket
@@ -577,10 +615,12 @@ export function xrulesPage(main, { chrome, param }) {
   return {
     dirty,
     save,
-    move: show,
+    move,
     update: () => true,
     stop: () => {
       gone = true;
+      closeDialogs();
+      dropPanel();
       unlisten();
       clearInterval(ticker);
       clearTimeout(timer);

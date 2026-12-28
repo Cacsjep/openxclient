@@ -22,7 +22,7 @@ import { allNodes as treeNodes } from './tree.js';
 import { lastStatus, rereadTree } from './status.js';
 import { serversData, rereadServers } from './servers.js';
 import * as dialogs from './dialogs.js';
-import { KINDS as RX, kindsShown, needKind, whenRulesChange, canKind, create, kindOf, trigger } from './rules.js';
+import { KINDS as RX, needKind, whenRulesChange, canKind, create, kindOf, trigger } from './rules.js';
 import { kindIcon } from './maps.js';
 import { formDialog, momentField } from './ui.js';
 import { AI, ask, attachTalk, chooseEntry, chosenEntry, forgetTalk, offeredEntries, outsideMark, readEntries, talking, talkNode, talkRows, stepTurn, thingNamed, turnSeen, turnTo, working } from './assistant.js';
@@ -735,7 +735,7 @@ export function openSmartBar() {
   readEntries().then(() => { if (dialog === d) { paintChips(); paint(); } });
   if (!lastStatus()) rereadTree().then(refresh);
   if (!serversData()) rereadServers().then(refresh, () => {});
-  for (const k of kindsShown()) needKind(k.key); // as the tree reads them: what this user's tree would show, once until changed
+  for (const k of RX) needKind(k.key); // as the tree reads them: what this user's tree would show, once until changed
 }
 
 // ---------- its key, everywhere

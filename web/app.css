@@ -2263,6 +2263,8 @@ polyline.mp-dshape { fill: none; }
 .xr-stage > .xr { min-height: 0; border: 1px solid var(--sep); }
 .xr-replay { position: absolute; z-index: 5; left: 50%; top: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 14px; border: 1px solid var(--accent); border-radius: 999px; background: var(--surface); font-size: 13px; white-space: nowrap; }
 .xr-replay[hidden] { display: none; }
+.xr-replay { width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; white-space: normal; border-radius: 16px; }
+.xr-older-said { color: var(--orange); }
 .xr-side { flex: none; width: 300px; box-sizing: border-box; min-height: 0; overflow: auto; padding: 12px; border-radius: var(--r); background: var(--group); }
 @media (max-width: 1400px) { .xr-side { width: 270px; } }
 .xr-panel h3 { margin: 2px 0 4px; font-size: 15px; }
@@ -2287,6 +2289,7 @@ polyline.mp-dshape { fill: none; }
 .xr-run { border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .xr-row:hover { background: var(--group-hover); }
 .xr-run[aria-expanded='true'] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.xr-run[aria-current='true'] { background: color-mix(in srgb, var(--accent) 30%, transparent); box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
 .xr-at { flex: none; color: var(--sec); font-variant-numeric: tabular-nums; }
 .xr-what { flex: 0 1 auto; min-width: 60px; overflow: hidden; text-overflow: ellipsis; }
 .xr-from, .xr-out-said { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

@@ -67,15 +67,16 @@ The events that come in are listed below, newest first. **Pause** holds the list
 
 ## Test
 
-**Test** in the toolbar acts as if an "Event" or "Time" node had fired, with or without carrying out the actions.
-**Run now** on an action node carries out that one action. Both use the stored rule, so save first. What came of it
-is a line of the run log.
+**Test** in the toolbar acts as if an "Event" or "Time" node had fired. Without carrying out the actions it shows
+what would happen now and changes nothing. With them it acts at Milestone, so it asks first, as does **Run now** on an
+action node, which carries out that one action. Both use the stored rule, so save first. What came of it is a line of
+the run log.
 
 ## The run log
 
 Each run that reached an action, or that a node stopped, is a line with its outcome. Press it to see it on the
-canvas: the way it took, why it stopped and what each action said. **Back to live** returns. The newest 2000 lines
-are kept.
+canvas: the way it took, why it stopped and what each action said. **Back to live** returns. A run from before the
+rule was last saved may not match what is on the canvas, and the page says so. The newest 2000 lines are kept.
 
 ## Data points
 

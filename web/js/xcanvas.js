@@ -3,6 +3,7 @@
 // shape of a rule is the service's (xrules.rs): kinds, inputs and limits here say the same.
 import { h, icon, toast } from './util.js';
 import { menuAt, closeDialogs } from './ui.js';
+import { copyOf, daysList, RELATIONS } from './xwords.js';
 
 const NODES_AT_MOST = 40;
 const WIRES_AT_MOST = 80;
@@ -20,38 +21,38 @@ const COLUMN = 290;
 const GAP = 30;
 
 const snap = (v) => Math.round(v / GRID) * GRID;
-const copyOf = (x) => JSON.parse(JSON.stringify(x));
 
 // ---------- the kinds
 
 const KINDS = {
-  event: { name: 'Event', family: 'event', in: null, out: 'event', make: () => ({ group: '', event: '', sources: [] }) },
-  time: { name: 'Time', family: 'event', in: null, out: 'event', make: () => ({ every: 60 }) },
-  schedule: { name: 'Schedule', family: 'state', in: null, out: 'state', make: () => ({ from: '22:00', to: '06:00', days: [] }) },
-  compare: { name: 'Compare a data point', family: 'state', in: null, out: 'state', make: () => ({ point: '', is: 'atleast', value: 1 }) },
-  all: { name: 'All within', family: 'logic', in: 'joined', out: 'event', make: () => ({ within: 10 }) },
-  any: { name: 'Any of', family: 'logic', in: 'joined', out: 'event', make: () => ({}) },
-  order: { name: 'In order within', family: 'logic', in: 'joined', out: 'event', make: () => ({ within: 10 }) },
-  once: { name: 'Once in', family: 'logic', in: 'one', out: 'event', make: () => ({ in: 30 }) },
-  wait: { name: 'Wait', family: 'logic', in: 'one', out: 'event', make: () => ({ for: 5 }) },
-  only: { name: 'Only if', family: 'logic', in: 'only', out: 'event', make: () => ({}) },
-  wall: { name: 'Show on the XVideo-Wall', family: 'action', in: 'one', out: null, make: () => ({ who: { users: [], groups: [] }, show: { kind: 'cameras', id: '', cameras: [], cell: null } }) },
-  bookmark: { name: 'Add a bookmark', family: 'action', in: 'one', out: null, make: () => ({ camera: '', header: '', before: 10, after: 30 }) },
-  trigger: { name: 'Trigger an event', family: 'action', in: 'one', out: null, make: () => ({ event: '' }) },
-  output: { name: 'Switch an output', family: 'action', in: 'one', out: null, make: () => ({ output: '', on: true }) },
-  point: { name: 'Change a data point', family: 'action', in: 'one', out: null, make: () => ({ point: '', op: 'up', value: 1 }) },
+  event: { name: 'Event', help: 'Starts when Milestone reports the chosen event.', family: 'event', in: null, out: 'event', make: () => ({ group: '', event: '', sources: [] }) },
+  time: { name: 'Time', help: 'Starts every so many minutes, or at a time of day.', family: 'event', in: null, out: 'event', make: () => ({ every: 60 }) },
+  schedule: { name: 'Schedule', help: 'True between two times of day, on the chosen days.', family: 'state', in: null, out: 'state', make: () => ({ from: '22:00', to: '06:00', days: [] }) },
+  compare: { name: 'Compare a data point', help: 'True while a data point compares with a number as said.', family: 'state', in: null, out: 'state', make: () => ({ point: '', is: 'atleast', value: 1 }) },
+  all: { name: 'All within', help: 'Passes once every input came within the time.', family: 'logic', in: 'joined', out: 'event', make: () => ({ within: 10 }) },
+  any: { name: 'Any of', help: 'Passes whenever one of its inputs comes.', family: 'logic', in: 'joined', out: 'event', make: () => ({}) },
+  order: { name: 'In order within', help: 'Passes when the inputs come one after the other within the time.', family: 'logic', in: 'joined', out: 'event', make: () => ({ within: 10 }) },
+  once: { name: 'Once in', help: 'Lets one event through, then blocks for a while.', family: 'logic', in: 'one', out: 'event', make: () => ({ in: 30 }) },
+  wait: { name: 'Wait', help: 'Holds an event for a while, then passes it on.', family: 'logic', in: 'one', out: 'event', make: () => ({ for: 5 }) },
+  only: { name: 'Only if', help: 'Passes an event only while its conditions are true.', family: 'logic', in: 'only', out: 'event', make: () => ({}) },
+  wall: { name: 'Show on the XVideo-Wall', help: 'Shows cameras or a view in the Viewing mode of chosen users.', family: 'action', in: 'one', out: null, make: () => ({ who: { users: [], groups: [] }, show: { kind: 'cameras', id: '', cameras: [], cell: null } }) },
+  bookmark: { name: 'Add a bookmark', help: 'Adds a bookmark on a camera.', family: 'action', in: 'one', out: null, make: () => ({ camera: '', header: '', before: 10, after: 30 }) },
+  trigger: { name: 'Trigger an event', help: 'Triggers a user-defined event of Milestone.', family: 'action', in: 'one', out: null, make: () => ({ event: '' }) },
+  output: { name: 'Switch an output', help: 'Switches an output on or off.', family: 'action', in: 'one', out: null, make: () => ({ output: '', on: true }) },
+  point: { name: 'Change a data point', help: 'Counts a data point up or down, or sets it.', family: 'action', in: 'one', out: null, make: () => ({ point: '', op: 'up', value: 1 }) },
 };
 const FAMILIES = { event: 'Event', state: 'State', logic: 'Logic', action: 'Action' };
-/** What a kind of node is called in menus and panels. */
+/** What a kind of node is called in menus and panels, what it does in a line, and its family. */
 export const kindName = (kind) => KINDS[kind]?.name || kind;
+export const kindHelp = (kind) => KINDS[kind]?.help || '';
+export const familyName = (kind) => FAMILIES[KINDS[kind]?.family] || '';
 
 // ---------- words
 
-const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const daysWords = (days) => (days?.length ? [...days].sort((a, b) => a - b).map((d) => DAYS[d - 1]).join(', ') : '');
-const RELATIONS = { above: 'Above', below: 'Below', equal: 'Equal to', atleast: 'At least', atmost: 'At most' };
-
-/** What stands on a node, in plain words from its parameters: { title, lines (at most three), missing }. */
+/**
+ * What stands on a node, in plain words from its parameters: { title, lines (at most three), missing }. The page hands
+ * in the names it knows: the node's `label`, and for the wall `shown` ({ view, to }).
+ */
 export function nodeWords(node) {
   const label = node.label || '';
   const need = []; // what is still to be chosen
@@ -64,10 +65,10 @@ export function nodeWords(node) {
       return say(label || 'Event', node.event ? (n ? `${n} ${n === 1 ? 'source' : 'sources'}` : 'Any source') : '');
     }
     case 'time': {
-      if (node.at) return say(`${daysWords(node.days) || 'Every day'} at ${node.at}`);
+      if (node.at) return say(`${daysList(node.days) || 'Every day'} at ${node.at}`);
       return say(node.every === 60 ? 'Every hour' : node.every === 1 ? 'Every minute' : `Every ${node.every} min`);
     }
-    case 'schedule': return say(label || 'Schedule', `${node.from} to ${node.to}`, daysWords(node.days) || 'Every day');
+    case 'schedule': return say(label || 'Schedule', `${node.from} to ${node.to}`, daysList(node.days) || 'Every day');
     case 'compare': {
       chosen(node.point, 'Choose the data point');
       return say(label || 'Data point', `${RELATIONS[node.is] || node.is} ${node.value}`);
@@ -83,8 +84,11 @@ export function nodeWords(node) {
       if (!node.who?.users?.length && !node.who?.groups?.length) need.push('Choose who sees it');
       if (show.kind === 'xview') chosen(show.id, 'Choose a view');
       else if (show.kind === 'cameras') chosen(show.cameras?.length, 'Choose a camera');
-      const what = show.kind === 'blank' ? 'Nothing' : show.kind === 'back' ? 'What showed before' : '';
-      return say(label || 'Show on the XVideo-Wall', what, node.for ? `For ${node.for} s` : 'Until something else shows');
+      const cameras = show.cameras?.length || 0;
+      const what = show.kind === 'blank' ? 'Nothing' : show.kind === 'back' ? 'What showed before'
+        : show.kind === 'cameras' ? (cameras ? `${cameras} ${cameras === 1 ? 'camera' : 'cameras'}` : '')
+          : show.id ? (node.shown?.view ? `View “${node.shown.view}”` : 'A view') : '';
+      return say('Show on the XVideo-Wall', what, node.shown?.to ? `to ${node.shown.to}` : '', node.for ? `For ${node.for} s` : 'Until something else shows');
     }
     case 'bookmark': {
       chosen(node.camera, 'Choose a camera');
@@ -248,6 +252,8 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   let plusKey = null;
   let plusTimer = 0;
   let menu = null;
+  let highest = 0; // the highest number of a node id the rule has had while it is edited: none is handed out again
+  let stretch = null; // { id, at } of the last change the page made to one node: more of the same is one step
 
   const svg = svgEl('svg', 'xr-wires');
   svg.setAttribute('aria-hidden', 'true');
@@ -370,7 +376,15 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     if (plusKey === keyOf(view.wire)) placePlus(view.wire);
   }
 
+  /** The canvas begins left of or above 0 where a node lies there. */
+  function place() {
+    origin = { x: Math.min(0, ...data.nodes.map((n) => n.x - 20)), y: Math.min(0, ...data.nodes.map((n) => n.y - 20)) };
+    world.style.left = `${-origin.x}px`;
+    world.style.top = `${-origin.y}px`;
+  }
+
   function render() {
+    place();
     for (const [id, v] of views) if (!nodeOf(id)) { v.el.remove(); views.delete(id); }
     for (const node of data.nodes) {
       let v = views.get(node.id);
@@ -430,6 +444,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     const before = selected?.node || null;
     if (selected?.wire && next?.wire !== selected.wire) plusHide();
     selected = next;
+    if ((next?.node || null) !== before) stretch = null;
     marks();
     if ((next?.node || null) !== before) tell();
   }
@@ -453,6 +468,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   /** One step: what `alter` does to the rule can be undone at once. `quiet` adds it to the step before. */
   function change(alter, quiet) {
     stopAct();
+    stretch = null;
     const before = state();
     alter();
     if (state() === before) return false;
@@ -463,6 +479,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
 
   function step(from, to) {
     stopAct();
+    stretch = null;
     if (!from.length) return;
     const node = picked() && JSON.stringify(picked());
     to.push(state());
@@ -473,10 +490,10 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   const undo = () => step(past, future);
   const redo = () => step(future, past);
 
+  const numberOf = (id) => Number(/^n(\d{1,9})$/.exec(id)?.[1] || 0);
   function newId() {
-    let n = 1;
-    while (data.nodes.some((x) => x.id === `n${n}`)) n += 1;
-    return `n${n}`;
+    do highest += 1; while (data.nodes.some((x) => x.id === `n${highest}`));
+    return `n${highest}`;
   }
 
   /** A place from `at` downwards, then further right, where a node covers no other. */
@@ -497,11 +514,17 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
 
   const make = (kind, at) => ({ id: newId(), kind, x: snap(at.x), y: snap(at.y), ...KINDS[kind].make() });
 
+  function wiresFull() {
+    if (data.wires.length < WIRES_AT_MOST) return false;
+    toast(`A rule has at most ${WIRES_AT_MOST} wires.`, { kind: 'warn' });
+    return true;
+  }
+
   /** The slot a new wire from `from` takes on `to`: the first that fits. */
   const slotFor = (from, to) => portsOf(data, nodeOf(to)).find((slot) => fits(data, from, to, slot));
 
   function add(kind, at, from, params) {
-    if (!KINDS[kind] || full()) return null;
+    if (!KINDS[kind] || full() || (from && wiresFull())) return null;
     const before = picked();
     const near = before ? { x: before.x + COLUMN, y: before.y } : { x: origin.x + scroll.scrollLeft + 40, y: origin.y + scroll.scrollTop + 40 };
     const node = { ...make(kind, at || freePlace(near)), ...params };
@@ -517,8 +540,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
 
   function insert(kind, key) {
     const wire = data.wires.find((w) => keyOf(w) === key);
-    if (!wire || full()) return;
-    if (data.wires.length >= WIRES_AT_MOST) { toast(`A rule has at most ${WIRES_AT_MOST} wires.`, { kind: 'warn' }); return; }
+    if (!wire || full() || wiresFull()) return;
     const a = outAt(nodeOf(wire.from));
     const b = inAt(nodeOf(wire.to), wire.slot);
     const node = make(kind, freePlace({ x: (a.x + b.x - W) / 2, y: (a.y + b.y) / 2 - PORT_Y }));
@@ -530,7 +552,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     reveal(node.id);
   }
 
-  const connect = (from, to, slot) => change(() => { if (fits(data, from, to, slot)) data.wires.push({ from, to, slot }); });
+  const connect = (from, to, slot) => !wiresFull() && change(() => { if (fits(data, from, to, slot)) data.wires.push({ from, to, slot }); });
 
   function remove() {
     if (!selected) return;
@@ -546,8 +568,6 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     change(() => {
       const places = layout(data, heightOf);
       for (const n of data.nodes) Object.assign(n, places.get(n.id));
-      origin = { x: 0, y: 0 };
-      world.style.left = world.style.top = '0px';
     });
     scroll.scrollLeft = 0;
     scroll.scrollTop = 0;
@@ -559,17 +579,19 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     menuAt(x, y, items, title);
     menu = [...document.querySelectorAll('.ak-list.menu')].pop() || null;
   }
-  const entries = (kinds, run) => kinds.map((k) => ({ label: KINDS[k].name, disabled: data.nodes.length >= NODES_AT_MOST, run: () => run(k) }));
-  const SOURCES = ['event', 'time', 'schedule', 'compare'];
-  const LOGIC = ['all', 'any', 'order', 'once', 'wait', 'only'];
-  const ACTIONS = ['wall', 'bookmark', 'trigger', 'output', 'point'];
+  const entries = (kinds, run) => kinds.map((k) => ({ label: KINDS[k].name, hint: KINDS[k].help, disabled: data.nodes.length >= NODES_AT_MOST, run: () => run(k) }));
+  const ofFamily = (family) => Object.keys(KINDS).filter((k) => KINDS[k].family === family);
+  const LOGIC = ofFamily('logic');
+  const ACTIONS = ofFamily('action');
 
+  /** "Add a node": the four families, each with its kinds. */
   function addMenu(x, y, at) {
-    openMenu(x, y, [...entries(SOURCES, (k) => add(k, at)), { sep: true }, ...entries(LOGIC, (k) => add(k, at)), { sep: true }, ...entries(ACTIONS, (k) => add(k, at))], 'Add a node');
+    openMenu(x, y, Object.entries(FAMILIES).map(([family, label]) => ({ label, items: entries(ofFamily(family), (k) => add(k, at)) })), 'Add a node');
   }
 
   /** What can follow the output of `from`; the chosen one comes at `at`, wired. */
   function followMenu(x, y, from, at) {
+    if (wiresFull()) return;
     const event = KINDS[nodeOf(from).kind].out === 'event';
     const run = (k) => add(k, at || freePlace({ x: nodeOf(from).x + COLUMN, y: nodeOf(from).y }), from);
     openMenu(x, y, event ? [...entries(LOGIC, run), { sep: true }, ...entries(ACTIONS, run)] : entries(['only'], run), `What can follow this ${event ? 'event' : 'state'}`);
@@ -616,6 +638,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
 
   /** Starts a wire at the output of `from`: the inputs that take nothing are dimmed. */
   function wireStart(from, more) {
+    if (wiresFull()) return;
     act = { type: 'wire', from, target: null, ...more };
     el.classList.add('xr-wiring');
     draft.setAttribute('class', `xr-wire xr-draft xr-s-${KINDS[nodeOf(from).kind].out}`);
@@ -701,6 +724,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     e.preventDefault();
     scroll.classList.add('xr-mouse'); // no ring round the whole canvas after a press
     scroll.focus({ preventScroll: true });
+    if (act && act.type !== 'wire') drop(); // its release was lost outside the window
     const node = e.target.closest('.xr-node');
     const id = node?.dataset.id;
     if (act?.type === 'wire') { // the second press of a wire made by two clicks
@@ -710,6 +734,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     }
     if (e.target.classList.contains('xr-out')) {
       wireStart(id, { x: e.clientX, y: e.clientY, moved: false });
+      if (!act) return;
     } else if (node) {
       choose({ node: id });
       if (e.target.classList.contains('xr-in')) return;
@@ -771,6 +796,11 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       if (!target && empty) followMenu(e.clientX, e.clientY, from, { x: at.x, y: Math.max(origin.y, at.y - PORT_Y) });
       return;
     }
+    drop();
+  }
+
+  /** Ends a drag of a node or of the canvas where it is. */
+  function drop() {
     const was = act;
     act = null;
     listen(false);
@@ -778,6 +808,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     if (was.type === 'pan') {
       if (!was.moved) choose(null);
     } else if (was.moved && state() !== was.before) {
+      stretch = null;
       remember(was.before);
       measure();
       onChange?.(copyOf(data));
@@ -853,6 +884,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       const n = picked();
       if (!n || !KINDS[n.kind].out || !targets(n.id).length) return;
       wireStart(n.id, { sticky: true, moved: true });
+      if (!act) return;
       listen(true);
       window.removeEventListener('pointerup', up);
       aimByKey(false);
@@ -877,13 +909,17 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
 
   // ---------- what the page calls
 
-  /** Takes another rule. The same rule again (after a save) keeps the selection and what can be undone. */
-  function setRule(next) {
+  /**
+   * Takes a rule. With `same` (by default: the id is that of the one shown) the selection, what can be undone and what
+   * is lit stay; the page says it where the id changed, as when a new rule is saved.
+   */
+  function setRule(next, { same = !!data && data.id === next?.id } = {}) {
     stopAct();
-    const same = data && next && data.id === next.id;
+    stretch = null;
     data = copyOf(next || {});
     data.nodes = (data.nodes || []).filter((n) => KINDS[n.kind]);
     data.wires = data.wires || [];
+    highest = Math.max(same ? highest : 0, ...data.nodes.map((n) => numberOf(n.id)));
     if (!same) {
       past = [];
       future = [];
@@ -895,18 +931,26 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     } else if ((selected?.node && !nodeOf(selected.node)) || (selected?.wire && !data.wires.some((w) => keyOf(w) === selected.wire))) {
       selected = null;
     }
-    origin = { x: Math.min(0, ...data.nodes.map((n) => n.x - 20)), y: Math.min(0, ...data.nodes.map((n) => n.y - 20)) };
-    world.style.left = `${-origin.x}px`;
-    world.style.top = `${-origin.y}px`;
     render();
   }
 
-  /** New parameters or a new label of one node, as one step. Wires stay as they are. */
+  /** What could be undone is forgotten: the rule shown is another one's work now. */
+  function forget() {
+    past = [];
+    future = [];
+  }
+
+  /**
+   * New parameters or a new label of one node. Wires stay as they are. Changes to the same node that follow each other
+   * within a second (typing in a field) are one step to undo.
+   */
   function update(node) {
-    change(() => {
+    const now = Date.now();
+    const more = stretch?.id === node.id && now - stretch.at < 1000 && !future.length;
+    if (change(() => {
       const at = data.nodes.findIndex((n) => n.id === node.id);
       if (at >= 0) data.nodes[at] = copyOf(node);
-    });
+    }, more)) stretch = { id: node.id, at: now };
   }
 
   function setStatus(map) {
@@ -956,6 +1000,10 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   return {
     el,
     setRule,
+    forget,
+    /** The words of the nodes are drawn again: a name has arrived. */
+    repaint: () => render(),
+    addMenu: (x, y) => addMenu(x, y),
     getRule: () => copyOf(data),
     update,
     select,

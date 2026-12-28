@@ -1,10 +1,16 @@
-// XRules in words, as pure functions (no imports, no page): the sentence that reads a rule back, the live lines under a
-// node, the lines of a run that is shown again. The days of a rule are 1 (Monday) to 7, as the service has them.
+// XRules in words and the small things every module of it needs, as pure functions: the sentence that reads a rule
+// back, the live lines under a node, the lines of a run that is shown again. The days of a rule are 1 (Monday) to 7,
+// as the service has them.
+import { dayWord } from './util.js';
 
-const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const daysList = (days) => (days?.length ? [...days].sort((a, b) => a - b).map((d) => DAYS[d - 1]).join(', ') : '');
+export const copyOf = (x) => JSON.parse(JSON.stringify(x));
+/** An id as ids are compared: the service stores them in small letters, lists may spell them otherwise. */
+export const lower = (id) => String(id ?? '').toLowerCase();
+/** A day of a rule in words. */
+export const ruleDay = (d, how) => dayWord(d % 7, how);
+export const daysList = (days) => (days?.length ? [...days].sort((a, b) => a - b).map((d) => ruleDay(d)).join(', ') : '');
 const listed = (words, last) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} ${last} ${words[words.length - 1]}`);
-const RELATIONS = { above: 'above', below: 'below', equal: 'equal to', atleast: 'at least', atmost: 'at most' };
+export const RELATIONS = { above: 'Above', below: 'Below', equal: 'Equal to', atleast: 'At least', atmost: 'At most' };
 
 const eventName = (n) => n.label || (n.event ? 'an event' : 'an event not chosen yet');
 const every = (n) => (n.every === 60 ? 'Every hour' : n.every === 1 ? 'Every minute' : `Every ${n.every} minutes`);
@@ -12,13 +18,13 @@ const timeHead = (n) => (n.at ? `At ${n.at}${daysList(n.days) ? ` on ${daysList(
 
 function conditionWords(n) {
   if (n.kind === 'schedule') return `it is between ${n.from} and ${n.to}${daysList(n.days) ? ` on ${daysList(n.days)}` : ''}`;
-  return `${n.point ? n.label || 'a data point' : 'a data point not chosen yet'} is ${RELATIONS[n.is] || n.is} ${n.value}`;
+  return `${n.point ? n.label || 'a data point' : 'a data point not chosen yet'} is ${(RELATIONS[n.is] || n.is).toLowerCase()} ${n.value}`;
 }
 
 const actionWords = (n) => {
   const named = (words) => n.label || words;
   switch (n.kind) {
-    case 'wall': return 'show on the XVideo-Wall';
+    case 'wall': return n.show?.kind === 'blank' ? 'show nothing on the XVideo-Wall' : n.show?.kind === 'back' ? 'put back what showed before on the XVideo-Wall' : 'show on the XVideo-Wall';
     case 'bookmark': return 'add a bookmark';
     case 'trigger': return n.event ? `trigger ${named('an event')}` : 'trigger an event';
     case 'output': return `switch ${n.on ? 'on' : 'off'} ${n.output ? named('an output') : 'an output'}`;
@@ -64,6 +70,15 @@ function headOf(rule, id, depth = 0) {
   return null;
 }
 
+/** Whether an event or a time leads into `id` at all; the conditions of "Only if" start nothing. */
+function hasStart(rule, id, seen = new Set()) {
+  const node = rule.nodes.find((n) => n.id === id);
+  if (!node || seen.has(id)) return false;
+  seen.add(id);
+  if (node.kind === 'event' || node.kind === 'time') return true;
+  return rule.wires.some((w) => w.to === id && !(node.kind === 'only' && w.slot > 0) && hasStart(rule, w.from, seen));
+}
+
 /** The sentence that reads a rule back. It says less rather than something wrong. */
 export function sentence(rule) {
   const nodes = rule?.nodes || [];
@@ -78,8 +93,8 @@ export function sentence(rule) {
     groups.set(from, [...(groups.get(from) || []), actionWords(n)]);
   }
   const said = [...groups].slice(0, 3).map(([from, actions]) => {
-    const h = headOf(rule, from);
-    const head = h ? [h.head, ...h.mods].join(', ') : 'When the events of this rule come as wired';
+    const h = hasStart(rule, from) ? headOf(rule, from) : null;
+    const head = h ? [h.head, ...h.mods].join(', ') : hasStart(rule, from) ? 'When the events of this rule come as wired' : 'This part has no event yet';
     return `${head}: ${actions.join(', ')}.`;
   });
   if (groups.size > 3) said.push('There is more on the canvas.');
@@ -93,11 +108,18 @@ export function ago(ms) {
 }
 const left = (ms) => Math.max(1, Math.ceil(ms / 1000));
 
+/** What an action said, a counted data point with its unit: "Now 10 cars". */
+const saidWords = (a, unit) => {
+  const said = String(a.said || (a.ok ? 'Done' : 'Failed'));
+  const u = unit?.(a.node);
+  return u && /^Now -?[\d.e+]+$/.test(said) ? `${said} ${u}` : said;
+};
+
 /**
  * The status message of the service as the canvas wants it: { node id: { lines: [{ text, tone }], on } }. `title(node)`
- * names a node, `time(ms)` writes a moment, `now` is in milliseconds.
+ * names a node, `time(ms)` writes a moment, `unit(id)` is the unit of the data point of a node, `now` is in milliseconds.
  */
-export function liveStatus(rule, status, now, { title, time }) {
+export function liveStatus(rule, status, now, { title, time, unit }) {
   const out = {};
   const put = (id, line) => { (out[id] ||= { lines: [] }).lines.push(line); };
   for (const s of status?.nodes || []) {
@@ -118,17 +140,17 @@ export function liveStatus(rule, status, now, { title, time }) {
     }
   }
   for (const [id, a] of Object.entries(status?.actions || {})) {
-    put(id, { text: `${String(a.said || (a.ok ? 'Done' : 'Failed')).replace(/\.$/, '')}, ${time(a.time)}`, tone: a.ok ? 'ok' : 'bad' });
+    put(id, { text: `${saidWords({ ...a, node: id }, unit).replace(/\.$/, '')}, ${time(a.time)}`, tone: a.ok ? 'ok' : 'bad' });
   }
   return out;
 }
 
 /** A run of the log on the canvas: what stopped it under its node, the result of each action under its own. */
-export function runStatus(row) {
+export function runStatus(row, unit) {
   const out = {};
   const put = (id, line) => { (out[id] ||= { lines: [] }).lines.push(line); };
   for (const s of row?.detail?.stops || []) put(s.node, { text: s.said, tone: 'off' });
-  for (const a of row?.detail?.actions || []) put(a.node, { text: a.said || (a.ok ? 'Done' : 'Failed'), tone: a.ok ? 'ok' : 'bad' });
+  for (const a of row?.detail?.actions || []) put(a.node, { text: saidWords(a, unit), tone: a.ok ? 'ok' : 'bad' });
   return out;
 }
 

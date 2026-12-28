@@ -7,6 +7,7 @@ import { get, post, put, del } from './api.js';
 import { S, onReset } from './state.js';
 import { confirmDialog, formDialog, loading, said, tag, tags, run, unfilled } from './ui.js';
 import { card } from './sheet.js';
+import { formRow, chooser } from './fields.js';
 import { pickDialog, userItems } from './picker.js';
 
 let data = null;
@@ -59,27 +60,25 @@ const whoUses = (used) => [used.admins ? 'Administrators' : null, ...groupNames(
 
 /** The "Used by" of the dialog: `used` is changed by it. Users and user groups are chosen as in the XVideo-Wall node of XRules. */
 function usedByPart(used) {
-  const row = (label, ctl) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, label), h('span', { class: 'grow cam-ctl' }, ctl));
-  const chooser = (label, names, choose) => {
-    const said = h('span', { class: 'grow link-said' });
-    const paint = () => { said.textContent = names().join(', ') || 'None'; };
-    paint();
-    return row(label, h('span', { class: 'link-ctl' }, said, h('button', { class: 'pill tiny', type: 'button', 'aria-label': `Choose the ${label.toLowerCase()}`, onclick: async () => { await choose(); paint(); } }, 'Choose…')));
+  const chosen = (label, names, choose) => {
+    const said = () => names().join(', ') || 'None';
+    const box = chooser(said(), `Choose the ${label.toLowerCase()}`, async () => { await choose(); const el = box.querySelector('.link-said'); el.textContent = el.title = said(); });
+    return formRow(label, box);
   };
   const admins = h('ak-switch', { checked: used.admins || null, 'aria-label': 'Administrators' });
   admins.addEventListener('change', () => { used.admins = !!admins.checked; });
-  const users = chooser('Users', () => used.users.map(userName), async () => {
+  const users = chosen('Users', () => used.users.map(userName), async () => {
     // A chosen user that is gone stays in the list, so that they can be taken out.
     const gone = used.users.filter((sid) => !userOf(sid)).map((sid) => ({ id: sid, name: 'User that is gone', sub: sid, icon: 'user' }));
     const r = await pickDialog({ title: 'Users', many: true, picked: new Set(used.users), items: [...gone, ...userItems(S.data.users || [])], placeholder: 'Search users…', label: 'Users', sort: false });
     if (r) used.users = r.map((x) => x.id);
   });
-  const groups = chooser('User groups', () => groupNames(used.groups), async () => {
+  const groups = chosen('User groups', () => groupNames(used.groups), async () => {
     const items = [...(S.data.groups || [])].sort(byNameOf).map((g) => ({ id: String(g.id), name: g.name, icon: 'group' }));
     const r = await pickDialog({ title: 'User groups', many: true, picked: new Set(used.groups), items, placeholder: 'Search user groups…', label: 'User groups' });
     if (r) used.groups = r.map((x) => x.id);
   });
-  return h('div', { class: 'wiz-part' }, h('span', { class: 'cap' }, 'Used by'), h('div', { class: 'group' }, row('Administrators', admins), groups, users));
+  return h('div', { class: 'wiz-part' }, h('span', { class: 'cap' }, 'Used by'), h('div', { class: 'group' }, formRow('Administrators', admins), groups, users));
 }
 
 // ---------- the dialog of an entry, new or there

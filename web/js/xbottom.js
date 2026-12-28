@@ -4,11 +4,10 @@ import { h, fill, when, matches, plural, dated } from './util.js';
 import { get } from './api.js';
 import { thingsOf, names as linkNames } from './fields.js';
 import { events, titleOf } from './xnode.js';
-import { runFailed } from './xwords.js';
+import { runFailed, lower } from './xwords.js';
 
 const KEPT = 500; // events held in the page
 const KINDS = { cameras: 'Camera', microphones: 'Microphone', speakers: 'Speaker', metadata: 'Metadata', inputEvents: 'Input', outputs: 'Output', hardware: 'Hardware', recordingServers: 'Recording server', userDefinedEvents: 'User-defined event', genericEvents: 'Generic event', analyticsEvents: 'Analytics event' };
-const lower = (id) => String(id).toLowerCase();
 
 /** `use({ group, event, label, source: { type, id } })` puts an incoming event into a rule. */
 export function feedPanel({ use }) {
@@ -41,7 +40,17 @@ export function feedPanel({ use }) {
     h('span', { class: 'xr-at' }, when(r.time, 'time')),
     h('span', { class: 'xr-what', title: eventName(r) }, eventName(r)),
     h('span', { class: 'sec xr-from', title: sourceWords(r) }, sourceWords(r)),
-    h('button', { class: 'pill tiny', type: 'button', onclick: () => use({ group: catalogue.get(lower(r.event))?.group || '', event: lower(r.event), label: catalogue.get(lower(r.event))?.name || '', source: { type: r.sourceKind, id: lower(r.sourceId) } }) }, 'Use in a rule'));
+    h('button', { class: 'pill tiny', type: 'button', onclick: (e) => take(r, e.currentTarget) }, 'Use in a rule'));
+
+  /** The group of an event is in the list of the events: until that is read, the button waits for it. */
+  async function take(r, button) {
+    button.disabled = true;
+    const all = catalogue.size ? catalogue : await events().names().catch(() => catalogue);
+    button.disabled = false;
+    if (gone) return;
+    const known = all.get(lower(r.event));
+    use({ group: known?.group || '', event: lower(r.event), label: known?.name || '', source: { type: r.sourceKind, id: lower(r.sourceId) } });
+  }
 
   function paint() {
     pause.textContent = paused ? 'Resume' : 'Pause';
@@ -113,6 +122,7 @@ export function runsPanel({ rule, rules, show, open, told }) {
   let error = '';
   let asked = 0;
   let gone = false;
+  let shownOf = ''; // the rule whose runs the rows are, '' for all
 
   const list = h('div', { class: 'xr-list' });
   const chip = h('button', { class: 'pill tiny chip', type: 'button', 'aria-pressed': 'false', onclick: () => { only = !only; chip.setAttribute('aria-pressed', String(only)); load(); } }, 'Only this rule');
@@ -134,7 +144,7 @@ export function runsPanel({ rule, rules, show, open, told }) {
 
   function line(r) {
     const open_ = opened === r.id;
-    const head = h('button', { class: 'xr-row xr-run', type: 'button', 'aria-expanded': String(open_), dataset: { id: r.id }, onclick: () => {
+    const head = h('button', { class: 'xr-row xr-run', type: 'button', 'aria-expanded': String(open_), 'aria-current': open_ && rule()?.id === r.rule ? 'true' : null, dataset: { id: r.id }, onclick: () => {
       opened = open_ ? null : r.id;
       paint();
       list.querySelector(`[data-id="${r.id}"]`)?.focus();
@@ -159,13 +169,23 @@ export function runsPanel({ rule, rules, show, open, told }) {
 
   const read = (before) => get(`xrules/log?take=100${filtered() ? `&rule=${encodeURIComponent(filtered())}` : ''}${before ? `&before=${before}` : ''}`);
 
+  /** Newest first, one of each: a row may come by the socket and by the log, in either order. */
+  const merged = (a, b) => [...new Map([...a, ...b].map((r) => [r.id, r])).values()].sort((x, y) => y.id - x.id);
+
   async function load() {
     const mine = ++asked;
+    // "Only this rule" without a stored rule: nothing, not everything.
+    if (only && !rule()) { rows = []; more = false; error = ''; paint(); return; }
+    const of = filtered();
+    if (of !== shownOf) { rows = []; shownOf = of; }
     try {
       const r = await read();
       if (gone || mine !== asked) return;
-      rows = r.rows || [];
-      more = rows.length >= 100;
+      const read_ = r.rows || [];
+      const newest = read_[0]?.id || 0;
+      // What came by the socket while this was read stays.
+      rows = merged(rows.filter((x) => x.id > newest), read_);
+      more = read_.length >= 100;
       error = '';
       told(rows);
     } catch (e) {
@@ -199,7 +219,7 @@ export function runsPanel({ rule, rules, show, open, told }) {
     add(r) {
       if (only && r.rule !== rule()?.id) return;
       if (rows.some((x) => x.id === r.id)) return;
-      rows.unshift(r);
+      rows = merged([r], rows);
       if (rows.length > 500) { rows.length = 500; more = true; }
       // A row that arrives does not move what is being read.
       const at = list.scrollTop;

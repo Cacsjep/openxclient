@@ -27,7 +27,6 @@ export const kindOf = (key) => KINDS.find((k) => k.key === key);
 export const canKind = (k) => can(k.may);
 /** The kind in a sentence ("No rules", "Search rules…"). */
 const many = (k) => k.title.toLowerCase();
-export const kindsShown = () => KINDS;
 const PLAIN = new Set(['timeprofiles', 'notificationprofiles', 'userevents', 'analyticsevents', 'genericevents']);
 
 // ---------- the lists as last read, per kind: read when a kind is first opened and after every change
@@ -93,7 +92,7 @@ export const EVENTS_KEY = 'rx-events';
 
 /** "Rules and events": a node per kind, the kinds of events in the folder "Events"; the items of a kind are read when it is first opened. */
 export function rulesNode() {
-  const kids = kindsShown().map(kindNode);
+  const kids = KINDS.map(kindNode);
   const events = kids.filter((n) => EVENT_KINDS.has(n.rxKind));
   const at = kids.indexOf(events[0]);
   const rest = kids.filter((n) => !EVENT_KINDS.has(n.rxKind));

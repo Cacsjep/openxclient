@@ -1330,7 +1330,7 @@ or two of their recordings each, one of two cameras, every one lifted again and 
   id. **Moving a view to another folder** (dragged onto it, or "Move to…") makes it anew there, whole (every cell as it was,
   each with an id of its own), then deletes the old one (`move_xview`); a name the folder has is refused before anything is sent,
   and when the old one cannot be deleted the answer (502, `made`) and Activity say both are there. Once the new view stands, the
-  rules of XRules that show the old one are pointed at it, under `store.editing()` (`walls_follow`). The service keeps no view
+  rules of XRules that show the old one are pointed at it, under `store.editing()` (`rules_follow`). The service keeps no view
   (2.9), so nothing is forgotten after a write.
 - **Folders** (`create_folder`, `rename_folder`, `delete_folder`, with the user's own login): a new one goes into any group but the private
   group of somebody else, directly into a group at the top too (where the Smart Client keeps its views; a view directly there

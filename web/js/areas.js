@@ -13,7 +13,7 @@ import { serversData, recorderStrip } from './servers.js';
 import { stateWord } from './live.js';
 import { deviceLicences } from './licenses.js';
 import * as devadmin from './devadmin.js';
-import { kindsShown, kindOf, itemsOf, errorOf, needKind, unreadableOf, eventsOf, whyOf, whenRulesChange, nameWords, namingTrouble, EVENT_KINDS } from './rules.js';
+import { KINDS, kindOf, itemsOf, errorOf, needKind, unreadableOf, eventsOf, whyOf, whenRulesChange, nameWords, namingTrouble, EVENT_KINDS } from './rules.js';
 import { usersOf } from './rxlists.js';
 import { dashboardList, dashboardsError, loadDashboards, whenDashboardsChange, roleName, newDashboard } from './viewitems.js';
 import { overviewFigures } from './pages.js';
@@ -124,7 +124,7 @@ export function serversArea(main, { chrome }) {
 const STARTS = [['Event', 'On an event', 'pulse'], ['TimeInterval', 'In a time interval', 'clock'], ['RecurringTime', 'Recurring', 'repeat']];
 
 export function rulesArea(main, { chrome }) {
-  const shown = kindsShown().map((k) => k.key);
+  const shown = KINDS.map((k) => k.key);
   const has = (kind) => shown.includes(kind);
   const count = (kind) => itemsOf(kind)?.length;
   return areaPage(main, chrome, {

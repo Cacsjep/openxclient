@@ -220,6 +220,9 @@ export function matches(text, term) {
   return term.toLowerCase().split(/\s+/).filter(Boolean).every((word) => hay.includes(word));
 }
 
+/** The name of a weekday, 0 being Sunday, in the browser's language. */
+export const dayWord = (i, how = 'short') => new Intl.DateTimeFormat(navigator.language, { weekday: how }).format(new Date(2026, 0, 4 + i));
+
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** The one order of names, everywhere a list has no order of its own: "Camera 2" before "Camera 10", capitals and accents aside. */
 const NATURAL = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });

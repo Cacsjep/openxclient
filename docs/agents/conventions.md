@@ -869,7 +869,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 - Sources: only what the page shows the user: the Viewing mode's reads (`viewing/cameras`,
   `viewing/xprotect`, `viewing/dashboards`, `viewing/maps`, `alarms?state=open`, kept 15 s to 2 min) and `tree.allNodes()`.
   At each opening `needKind` (`rules.js`, the tree's own reading: once, until something changes or F5) for every kind of
-  `kindsShown()`, so the things of "Rules and events" are found without the tree having been opened;
+  `KINDS`, so the things of "Rules and events" are found without the tree having been opened;
   the finds have no route of their own; the assistant has `assistant/chat`.
 - Ranking (`score`): every typed word must match; name equal, starting, a word starting, initials,
   inside, then the grey text, a subsequence last; whole word +10, recent pick +30 minus 2 per place,
@@ -1163,14 +1163,25 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
 remembers are `xrules.rs` (its comments say what each node does); running it is `xengine.rs` (2.2, 2.6). Data
 points are numbers the service keeps (`points.rs`).
 
-- A rule is saved whole; saving forgets what it remembered and what waited.
+- A rule is saved whole; saving forgets what it remembered and what waited, but for when its "Time" nodes last
+  struck: one that is new, changed or in a rule that was off counts as struck in this minute, so saving never fires
+  at once. Ids are kept as lower-case hyphenated text.
+- A rule that is on is refused when what it raises comes back to it over other rules that are on ("trigger each
+  other"). Known limit: what an output sets off at Milestone is not followed; the only brake on such a loop is the
+  60 runs a minute.
 - One row of the run log per run that reached an action ("Ran: 3 actions ok", "Ran, 1 of 3 failed: <first
   sentence>") or was stopped ("Once in", "Only if", "In order", a full "Wait", more than 60 runs in a minute). A
-  run that only waits for more, or is put into a "Wait", writes none; a test by hand always writes one.
-- Actions run one after another with the service account, never with a user's login. A test without acting
-  carries nothing out, also not after a "Wait". An action of one node can be run by itself.
+  run that only waits for more, or is put into a "Wait", writes none; a test by hand always writes one. Of the
+  stopped runs a rule writes at most one row in 10 s for each node; the next one says how many were left out.
+  Tests and actions run by hand are not counted by the limit of a minute, nor stopped by it.
+- Actions run one after another with the service account, never with a user's login. Before each one the rule must
+  still be on and unchanged, or it is not carried out (what was asked for by hand is). The name of what an action
+  acts on is read in 3 s of its own; the write has 15 s. "Nothing was sent" is said only when nothing was.
+- A test without acting runs on a copy of what the rule remembers: it changes nothing, carries nothing out, and
+  puts nothing into a "Wait" (its row says where it would wait). A test with acting is as an event is. A rule that
+  is off finishes the waits of such a test; its "Time" nodes do not strike. An action of one node can be run by itself.
 - An XVideo-Wall entry of an earlier version becomes a rule with the same id at the start: "Event" wired to
-  "XVideo-Wall"; one that the check does not take as complete is switched off.
+  "XVideo-Wall"; one that the check does not take as complete is tidied and switched off.
 
 The service side (`api\xrules.rs`, administrators only; a rule is the JSON of `xrules::Rule`):
 
@@ -1209,11 +1220,23 @@ and watched.
 - A rule is edited as a draft. Save (Ctrl+S) stores it whole; choosing another item or leaving the page asks. The switch On and
   Off of a stored rule writes at once, onto the rule as stored. What the service refuses is shown as its sentence.
   A change by somebody else never replaces an edit: a banner offers to load it.
-- Test and "Run now" act on the stored rule, so they wait for Save. A test with its actions and "Run now" ask first.
-- The page names what was chosen into a node's `label`; the service does not look names up.
+  A new rule as "New rule" made it is left without a question; "Delete…" asks also where it was never saved. A read
+  of the list that failed changes nothing on the page.
+- Undo: what is typed or chosen in one node's panel without a pause of a second is one step. The history stays over
+  the first Save and is forgotten by Discard and "Load it". A node id is not handed out twice while a rule is edited.
+- Test and "Run now" act on the stored rule, so they wait for Save. A test with its actions and "Run now" ask first;
+  a test without them says it changes nothing.
+- Names: the page resolves what a node has chosen from the lists it has (`named` and `learnNames` of `xnode.js`, ids
+  compared without regard to case), for the canvas, the sentence and the menus, and draws again as a list arrives. The
+  `label` the page stored when it was chosen stands in while a list is not there or the thing is gone; the service
+  looks no names up.
+- What a picker, a menu or a question of the panel or the toolbar answers after another rule was opened changes
+  nothing (`end` of `nodePanel`, `closeDialogs` when the page moves or stops).
 - Live: the socket is told which rule is watched; each status becomes lines under the nodes (`liveStatus`), counted
   down every second between the messages; a new row of that rule flashes the nodes it passed. A row of the run log
-  lights its way, with each stop's sentence and each action's result, until "Back to live".
+  lights its way, with each stop's sentence and each action's result, until "Back to live"; its line stands out, and a
+  run older than the rule's `modified` says that the way shown may not match. "Only this rule" without a stored rule
+  shows no runs.
 - Events coming in are asked for while the page is open (`{"feed":true}`), at most 500 kept, newest first; Pause
   holds the list and counts what came; "Use in a rule" adds an "Event" node for that event and source. Nothing of
   the feed is stored anywhere.
