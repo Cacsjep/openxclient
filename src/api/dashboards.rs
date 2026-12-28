@@ -19,6 +19,7 @@ use uuid::Uuid;
 use super::points::{values_of, VALUES_A_MINUTE};
 use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::models::{counted, cut, Dashboard};
+use crate::points::{valid, VALUE_BOUNDS};
 
 /// The type of the plug-in's view item manager the cell names. No plug-in has it: measured on
 /// 2026 R2, Milestone keeps such a cell whole (6.13).
@@ -37,6 +38,14 @@ const PICTURE_AT_MOST: usize = 820 * 1024;
 /// The text sizes of a button and of a clock (13, 20 and 32 px in the page).
 const SIZES: [&str; 3] = ["small", "medium", "large"];
 const COLOURS: [&str; 5] = ["red", "orange", "green", "blue", "grey"];
+/// How a Data point widget shows its point; whether a look fits the point's kind the page says, as
+/// the point may be gone or another.
+const LOOKS: [&str; 6] = ["number", "gauge", "bar", "lamp", "icon", "text"];
+const POINT_COLOURS: [&str; 5] = ["green", "amber", "red", "blue", "grey"];
+/// Coloured ranges of a gauge or bar.
+const RANGES_AT_MOST: usize = 4;
+/// A word for on or off.
+const WORD_AT_MOST: usize = 20;
 const DASHBOARDS_AT_MOST: usize = 200;
 /// Inputs and outputs one widget shows.
 const DEVICES_AT_MOST: usize = 20;
@@ -57,6 +66,8 @@ fn word(key: &str) -> &str {
         "every" => "time until it is loaded again (in seconds)",
         "most" => "number of alarms shown",
         "decimals" => "number of decimals",
+        "onWord" => "word for on",
+        "offWord" => "word for off",
         "x" | "y" => "place",
         "w" => "width",
         "h" => "height",
@@ -111,6 +122,48 @@ pub fn address(raw: &str, own_host: Option<&str>) -> Result<String, String> {
         return Err("A dashboard does not show pages of OpenXClient or of this computer.".into());
     }
     Ok(url.to_string())
+}
+
+/// A colour of a data point's look, `default` when none is given.
+pub(super) fn point_colour(v: Option<&Value>, default: &'static str) -> Result<&'static str, String> {
+    let wanted = match v {
+        None | Some(Value::Null) => return Ok(default),
+        Some(v) => v.as_str(),
+    };
+    POINT_COLOURS.iter().find(|c| Some(**c) == wanted).copied().ok_or_else(|| "A data point is shown in green, amber, red, blue or grey.".to_string())
+}
+
+/// The name of the drawing of a data point shown as an icon; the page owns the drawings, so only
+/// the shape is checked.
+pub(super) fn point_icon(v: Option<&Value>) -> Result<String, String> {
+    v.and_then(Value::as_str)
+        .filter(|s| (1..=30).contains(&s.len()) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+        .map(str::to_string)
+        .ok_or_else(|| "A data point shown as an icon needs the icon.".to_string())
+}
+
+/// The scale of a gauge or bar: `least`, `most` and the coloured `ranges`, by where they begin.
+fn scale(w: &Map<String, Value>) -> Result<(f64, f64, Vec<Value>), String> {
+    let bound = |key: &str, default: f64| match w.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => v.as_f64().filter(|v| valid(*v)).ok_or_else(|| format!("The ends of a gauge or bar are numbers {VALUE_BOUNDS}.")),
+    };
+    let (least, most) = (bound("least", 0.0)?, bound("most", 100.0)?);
+    if least >= most {
+        return Err("The least of a gauge or bar is below its most.".into());
+    }
+    let ranges = match w.get("ranges") {
+        None | Some(Value::Null) => &[][..],
+        Some(v) => v.as_array().filter(|r| r.len() <= RANGES_AT_MOST).map(Vec::as_slice).ok_or_else(|| format!("A gauge or bar has at most {RANGES_AT_MOST} coloured ranges."))?,
+    };
+    let mut kept = vec![];
+    for range in ranges {
+        let from = range.get("from").and_then(Value::as_f64).filter(|n| (least..=most).contains(n)).ok_or("A coloured range begins between the least and the most of its gauge or bar.")?;
+        let colour = range.get("colour").filter(|c| !c.is_null()).ok_or("A coloured range needs its colour.")?;
+        kept.push((from, point_colour(Some(colour), "grey")?));
+    }
+    kept.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Ok((least, most, kept.into_iter().map(|(from, colour)| json!({ "from": from, "colour": colour })).collect()))
 }
 
 /// One widget as it is kept: only the keys of its kind.
@@ -182,6 +235,31 @@ fn widget(w: &Value, own_host: Option<&str>) -> Result<Value, String> {
             put("point", json!(point.to_string()));
             put("label", json!(text(w, "label", 60, false)?));
             put("decimals", json!(number(w, "decimals", 0, 3, 0)?));
+            let look = match w.get("look") {
+                None | Some(Value::Null) => "number",
+                Some(v) => v.as_str().and_then(|l| LOOKS.iter().find(|x| **x == l)).copied().ok_or("A data point is shown as a number, gauge, bar, lamp, icon or text.")?,
+            };
+            put("look", json!(look));
+            match look {
+                "gauge" | "bar" => {
+                    let (least, most, ranges) = scale(w)?;
+                    put("least", json!(least));
+                    put("most", json!(most));
+                    put("ranges", json!(ranges));
+                }
+                "lamp" | "icon" => {
+                    put("onColour", json!(point_colour(w.get("onColour"), "green")?));
+                    put("offColour", json!(point_colour(w.get("offColour"), "grey")?));
+                    for (key, default) in [("onWord", "On"), ("offWord", "Off")] {
+                        let word = text(w, key, WORD_AT_MOST, false)?;
+                        put(key, json!(if word.is_empty() { default.to_string() } else { word }));
+                    }
+                    if look == "icon" {
+                        put("icon", json!(point_icon(w.get("icon"))?));
+                    }
+                }
+                _ => {}
+            }
         }
         "image" => {
             match w.get("picture").and_then(Value::as_str).filter(|p| !p.is_empty()) {
@@ -655,6 +733,53 @@ mod tests {
         }
         let kept = vec![made];
         assert_eq!(for_viewer(kept.clone(), Some(&Default::default())), kept, "a viewer gets it as it is kept");
+    }
+
+    #[test]
+    fn a_data_point_widget_keeps_the_keys_of_its_look_and_no_others() {
+        const POINT: &str = "55555555-0000-4000-8000-00000000000a";
+        let made = |look: Value| {
+            let mut w = json!({ "kind": "point", "point": POINT });
+            w.as_object_mut().unwrap().extend(look.as_object().unwrap().clone());
+            one(w).map(|d| d["widgets"][0].clone())
+        };
+        let every = json!({ "least": -5, "most": 5, "ranges": [{ "from": 3, "colour": "red", "more": 1 }, { "from": -5, "colour": "amber" }], "onColour": "blue", "offColour": "red", "onWord": " Open ", "offWord": "", "icon": "door-2" });
+        let with = |look: &str| {
+            let mut all = every.clone();
+            all["look"] = json!(look);
+            made(all).unwrap()
+        };
+        let keys = |w: &Value| w.as_object().unwrap().keys().filter(|k| !["id", "kind", "x", "y", "w", "h", "point", "label", "decimals"].contains(&k.as_str())).cloned().collect::<std::collections::BTreeSet<_>>();
+        let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(made(json!({})).unwrap()["look"], "number");
+        for look in ["number", "text"] {
+            assert_eq!(keys(&with(look)), set(&["look"]), "{look}");
+        }
+        for look in ["gauge", "bar"] {
+            let w = with(look);
+            assert_eq!(keys(&w), set(&["look", "least", "most", "ranges"]), "{look}");
+            assert_eq!(w["ranges"], json!([{ "from": -5.0, "colour": "amber" }, { "from": 3.0, "colour": "red" }]));
+        }
+        let lamp = with("lamp");
+        assert_eq!(keys(&lamp), set(&["look", "onColour", "offColour", "onWord", "offWord"]));
+        assert_eq!((&lamp["onColour"], &lamp["offColour"], &lamp["onWord"], &lamp["offWord"]), (&json!("blue"), &json!("red"), &json!("Open"), &json!("Off")));
+        let icon = with("icon");
+        assert_eq!((keys(&icon), &icon["icon"]), (set(&["look", "onColour", "offColour", "onWord", "offWord", "icon"]), &json!("door-2")));
+        let bare = made(json!({ "look": "lamp" })).unwrap();
+        assert_eq!((&bare["onColour"], &bare["offColour"], &bare["onWord"]), (&json!("green"), &json!("grey"), &json!("On")));
+        let bare = made(json!({ "look": "gauge" })).unwrap();
+        assert_eq!((&bare["least"], &bare["most"], &bare["ranges"]), (&json!(0.0), &json!(100.0), &json!([])));
+        let range = json!({ "from": 1, "colour": "red" });
+        for bad in [
+            json!({ "look": "dial" }), json!({ "look": 1 }),
+            json!({ "look": "gauge", "least": 5, "most": 5 }), json!({ "look": "bar", "least": "0" }), json!({ "look": "gauge", "most": 2e12 }),
+            json!({ "look": "gauge", "ranges": [range, range, range, range, range] }), json!({ "look": "gauge", "ranges": 1 }),
+            json!({ "look": "gauge", "ranges": [{ "from": 101, "colour": "red" }] }), json!({ "look": "gauge", "ranges": [{ "from": 1, "colour": "orange" }] }), json!({ "look": "gauge", "ranges": [{ "from": 1 }] }),
+            json!({ "look": "lamp", "onColour": "orange" }), json!({ "look": "lamp", "offColour": 1 }), json!({ "look": "lamp", "onWord": "x".repeat(21) }), json!({ "look": "lamp", "offWord": "a\nb" }),
+            json!({ "look": "icon" }), json!({ "look": "icon", "icon": "Door" }), json!({ "look": "icon", "icon": "<b>" }), json!({ "look": "icon", "icon": "x".repeat(31) }),
+        ] {
+            assert!(made(bad.clone()).is_err(), "{bad}");
+        }
     }
 
     #[test]

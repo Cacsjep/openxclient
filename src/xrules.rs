@@ -4,8 +4,8 @@
 //! hands in the moment, so every behaviour is tested without sleeping.
 //!
 //! A wire carries an event (a moment) or a state (a value that stands). "Schedule" and "Compare"
-//! put out a state, and only the inputs 1 to 4 of "Only if" take one. Data points are numbers the
-//! service keeps: none is held or changed here, the caller hands in their values.
+//! put out a state, and only the inputs 1 to 4 of "Only if" take one. Data points are numbers,
+//! switches and texts the service keeps: none is held or changed here, the caller hands in their values.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -14,7 +14,7 @@ use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::points::VALUE_MOST;
+use crate::points::{Now, PointKind, TEXT_MOST, VALUE_MOST};
 use crate::wall::{tidy_for, Show, When, Who};
 
 pub const NAME_AT_MOST: usize = 100;
@@ -127,14 +127,23 @@ pub enum Kind {
         #[serde(default)]
         point: String,
         op: Op,
-        /// Left out: what `tidy_and_check` fills in, 1 to count and 0 to set.
+        /// Of a number; left out: what `tidy_and_check` fills in, 1 to count and 0 to set.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<f64>,
+        /// With "set": what a text is set to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
     },
     Compare {
         #[serde(default)]
         point: String,
         is: Relation,
-        value: f64,
+        /// Of a number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<f64>,
+        /// Of "exactly".
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
     },
     /// Starts by the local clock: every so many minutes, or at a time of day.
     Time {
@@ -149,16 +158,21 @@ pub enum Kind {
     },
 }
 
-/// What a "Data point" action does with its number.
+/// What a "Data point" action does: up, down and set a number; on, off and over (toggle) a
+/// switch; set a text.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Op {
     Up,
     Down,
     Set,
+    On,
+    Off,
+    Toggle,
 }
 
-/// How "Compare" holds a data point against its number.
+/// How "Compare" holds a data point: a number against its number, a switch on or off, a text
+/// exactly as its text.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Relation {
@@ -167,17 +181,30 @@ pub enum Relation {
     Equal,
     Atleast,
     Atmost,
+    On,
+    Off,
+    Exactly,
 }
 
-/// The value of a data point after a "Data point" action, within the limits and never "not a number".
-pub fn applied(op: Op, value: f64, old: f64) -> f64 {
-    let old = if old.is_nan() { 0.0 } else { old };
-    let new = match op {
-        Op::Up => old + value,
-        Op::Down => old - value,
-        Op::Set => value,
-    };
-    if new.is_nan() { old } else { new }.clamp(-VALUE_MOST, VALUE_MOST)
+/// The value of a data point after a "Data point" action, a number within the limits and never
+/// "not a number"; none: the action is not one for a point of this kind.
+pub fn applied(op: Op, value: f64, text: Option<&str>, old: &Now) -> Option<Now> {
+    Some(match (op, text, old) {
+        (Op::Up | Op::Down, _, Now::Number(old)) | (Op::Set, None, Now::Number(old)) => {
+            let old = if old.is_nan() { 0.0 } else { *old };
+            let new = match op {
+                Op::Up => old + value,
+                Op::Down => old - value,
+                _ => value,
+            };
+            Now::Number(if new.is_nan() { old } else { new }.clamp(-VALUE_MOST, VALUE_MOST))
+        }
+        (Op::On, _, Now::Switch(_)) => Now::Switch(true),
+        (Op::Off, _, Now::Switch(_)) => Now::Switch(false),
+        (Op::Toggle, _, Now::Switch(on)) => Now::Switch(!on),
+        (Op::Set, Some(text), Now::Text(_)) => Now::Text(text.to_string()),
+        _ => return None,
+    })
 }
 
 fn before_usual() -> u32 {
@@ -265,15 +292,22 @@ pub(crate) fn words(node: &Node) -> String {
         Kind::Order { within } => format!("{name} within {within} s"),
         Kind::Once { in_s } => format!("{name} {in_s} s"),
         Kind::Wait { for_s } => format!("{name} {for_s} s"),
-        Kind::Compare { is, value, .. } => {
+        Kind::Compare { is, value, text, .. } => {
             let is = match is {
                 Relation::Above => "above",
                 Relation::Below => "below",
                 Relation::Equal => "equal to",
                 Relation::Atleast => "at least",
                 Relation::Atmost => "at most",
+                Relation::On => "on",
+                Relation::Off => "off",
+                Relation::Exactly => "exactly",
             };
-            format!("{name} {is} {value}")
+            match (value, text) {
+                (Some(value), _) => format!("{name} {is} {value}"),
+                (None, Some(text)) => format!("{name} {is} “{text}”"),
+                (None, None) => format!("{name} {is}"),
+            }
         }
         Kind::Time { every: Some(60), .. } => "Every hour".to_string(),
         Kind::Time { every: Some(every), .. } => format!("Every {every} min"),
@@ -332,16 +366,18 @@ fn holds(from: &str, to: &str, days: &[u8], now: Moment) -> bool {
 fn state(kind: &Kind, now: Moment) -> Option<bool> {
     match kind {
         Kind::Schedule { from, to, days } => Some(holds(from, to, days, now)),
-        Kind::Compare { point, is, value } => {
-            let current = *now.points.get(&Uuid::parse_str(point).ok()?)?;
-            Some(match is {
-                Relation::Above => current > *value,
-                Relation::Below => current < *value,
-                Relation::Equal => current == *value,
-                Relation::Atleast => current >= *value,
-                Relation::Atmost => current <= *value,
-            })
-        }
+        Kind::Compare { point, is, value, text } => match (is, now.points.get(&Uuid::parse_str(point).ok()?)?) {
+            (Relation::On, Now::Switch(on)) => Some(*on),
+            (Relation::Off, Now::Switch(on)) => Some(!on),
+            (Relation::Exactly, Now::Text(current)) => Some(Some(current) == text.as_ref()),
+            (Relation::Above, Now::Number(current)) => value.map(|v| *current > v),
+            (Relation::Below, Now::Number(current)) => value.map(|v| *current < v),
+            (Relation::Equal, Now::Number(current)) => value.map(|v| *current == v),
+            (Relation::Atleast, Now::Number(current)) => value.map(|v| *current >= v),
+            (Relation::Atmost, Now::Number(current)) => value.map(|v| *current <= v),
+            // Of another kind than the point: not known.
+            _ => None,
+        },
         _ => Some(false),
     }
 }
@@ -376,6 +412,15 @@ fn seconds(value: u32, least: u32, most: u32, node: &str) -> Result<(), String> 
         return Ok(());
     }
     Err(format!("The seconds of \"{node}\" are from {least} to {most}."))
+}
+
+/// A text a data point is set to or compared with: one line.
+fn one_line(text: &mut String, node: &str) -> Result<(), String> {
+    *text = text.trim().to_string();
+    if text.chars().count() > TEXT_MOST || text.chars().any(char::is_control) {
+        return Err(format!("The text of \"{node}\" is at most {TEXT_MOST} characters, on one line."));
+    }
+    Ok(())
 }
 
 /// An id in its one spelling, small letters with hyphens, so two of them are compared as text.
@@ -475,18 +520,45 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
         }
         Kind::Trigger { event } => chosen(event, "user-defined event", name),
         Kind::Output { output, .. } => chosen(output, "output", name),
-        Kind::Point { point, op, value } => {
+        // Only what the action or the relation goes by is kept.
+        Kind::Point { point, op, value, text } => {
             chosen(point, "data point", name)?;
-            let n = *value.get_or_insert(if *op == Op::Set { 0.0 } else { 1.0 });
-            number(n, name)?;
-            if *op != Op::Set && n <= 0.0 {
-                return Err(format!("The number of \"{name}\" is more than 0."));
+            match (*op, text.as_mut()) {
+                (Op::On | Op::Off | Op::Toggle, _) => {
+                    (*value, *text) = (None, None);
+                    Ok(())
+                }
+                (Op::Set, Some(text)) => {
+                    *value = None;
+                    one_line(text, name)
+                }
+                _ => {
+                    *text = None;
+                    let n = *value.get_or_insert(if *op == Op::Set { 0.0 } else { 1.0 });
+                    number(n, name)?;
+                    if *op != Op::Set && n <= 0.0 {
+                        return Err(format!("The number of \"{name}\" is more than 0."));
+                    }
+                    Ok(())
+                }
             }
-            Ok(())
         }
-        Kind::Compare { point, value, .. } => {
+        Kind::Compare { point, is, value, text } => {
             chosen(point, "data point", name)?;
-            number(*value, name)
+            match is {
+                Relation::On | Relation::Off => {
+                    (*value, *text) = (None, None);
+                    Ok(())
+                }
+                Relation::Exactly => {
+                    *value = None;
+                    one_line(text.get_or_insert_default(), name)
+                }
+                _ => {
+                    *text = None;
+                    number(value.ok_or_else(|| format!("\"{name}\" needs a number."))?, name)
+                }
+            }
         }
     }
 }
@@ -640,6 +712,40 @@ impl Rule {
         Ok(())
     }
 
+    /// Whether what its "Data point" actions and "Compare" nodes ask is for the kind of their
+    /// point, of the points that exist (`points`): else the first that does not fit, as a sentence.
+    pub fn fits(&self, points: &HashMap<Uuid, Now>) -> Result<(), String> {
+        for node in &self.nodes {
+            let (point, asked, compares) = match &node.kind {
+                Kind::Point { point, op, text, .. } => (point, match op {
+                    Op::On | Op::Off | Op::Toggle => PointKind::Switch,
+                    Op::Set if text.is_some() => PointKind::Text,
+                    Op::Up | Op::Down | Op::Set => PointKind::Number,
+                }, false),
+                Kind::Compare { point, is, .. } => (point, match is {
+                    Relation::On | Relation::Off => PointKind::Switch,
+                    Relation::Exactly => PointKind::Text,
+                    Relation::Above | Relation::Below | Relation::Equal | Relation::Atleast | Relation::Atmost => PointKind::Number,
+                }, true),
+                _ => continue,
+            };
+            let Some(kind) = Uuid::parse_str(point).ok().and_then(|id| points.get(&id)).map(Now::kind) else { continue };
+            if kind == asked {
+                continue;
+            }
+            let (is, does) = match (kind, compares) {
+                (PointKind::Number, false) => ("a number", "it is counted up, down or set to a number"),
+                (PointKind::Switch, false) => ("on or off", "it is switched on, off or over"),
+                (PointKind::Text, false) => ("a text", "it is set to a text"),
+                (PointKind::Number, true) => ("a number", "it is compared with a number"),
+                (PointKind::Switch, true) => ("on or off", "it is compared with on or off"),
+                (PointKind::Text, true) => ("a text", "it is compared with a text"),
+            };
+            return Err(format!("The data point of \"{}\" is {is}: {does}.", title(node)));
+        }
+        Ok(())
+    }
+
     /// Whether the rule can do something: else the first thing it lacks. A draft may be kept
     /// incomplete, a rule that is on may not. That every action is reached from an "Event" or "Time"
     /// node follows: only those begin a chain of events, every other node in it needs its input, and
@@ -679,7 +785,7 @@ pub struct Moment<'a> {
     pub at: i64,
     pub weekday: u8,
     pub minute: u16,
-    pub points: &'a HashMap<Uuid, f64>,
+    pub points: &'a HashMap<Uuid, Now>,
 }
 
 /// Where a branch of a run ended, and why, as a sentence for the log.
@@ -1030,7 +1136,7 @@ mod tests {
     const UDE: &str = "aaaaaaaa-0000-4000-8000-000000000002";
     const POINT: &str = "bbbbbbbb-0000-4000-8000-000000000003";
 
-    static NONE: std::sync::LazyLock<HashMap<Uuid, f64>> = std::sync::LazyLock::new(HashMap::new);
+    static NONE: std::sync::LazyLock<HashMap<Uuid, Now>> = std::sync::LazyLock::new(HashMap::new);
 
     fn node(id: &str, y: i32, mut body: Value) -> Node {
         body["id"] = json!(id);
@@ -1095,6 +1201,11 @@ mod tests {
             json!({ "kind": "point", "point": POINT, "op": "up", "value": 2.0 }),
             json!({ "kind": "compare", "point": POINT, "is": "atleast", "value": 3.0 }),
             json!({ "kind": "compare", "point": POINT, "is": "atmost", "value": 3.0, "label": "Gate alarms today" }),
+            json!({ "kind": "compare", "point": POINT, "is": "on" }),
+            json!({ "kind": "compare", "point": POINT, "is": "off" }),
+            json!({ "kind": "compare", "point": POINT, "is": "exactly", "text": "open" }),
+            json!({ "kind": "point", "point": POINT, "op": "toggle" }),
+            json!({ "kind": "point", "point": POINT, "op": "set", "text": "open" }),
         ];
         for body in bodies {
             let read = node("n1", 7, body.clone());
@@ -1416,18 +1527,102 @@ mod tests {
 
     #[test]
     fn a_data_point_is_counted_up_down_and_set_within_its_limits() {
-        assert_eq!(applied(Op::Up, 2.0, 5.0), 7.0);
-        assert_eq!(applied(Op::Down, 2.0, 5.0), 3.0);
-        assert_eq!(applied(Op::Set, 0.0, 5.0), 0.0);
-        assert_eq!(applied(Op::Up, VALUE_MOST, VALUE_MOST), VALUE_MOST);
-        assert_eq!(applied(Op::Down, VALUE_MOST, -5.0), -VALUE_MOST);
-        assert_eq!(applied(Op::Up, 1.0, f64::NAN), 1.0);
-        assert_eq!(applied(Op::Set, f64::NAN, 4.0), 4.0);
+        let number = |op: Op, value: f64, old: f64| match applied(op, value, None, &Now::Number(old)) {
+            Some(Now::Number(new)) => new,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(number(Op::Up, 2.0, 5.0), 7.0);
+        assert_eq!(number(Op::Down, 2.0, 5.0), 3.0);
+        assert_eq!(number(Op::Set, 0.0, 5.0), 0.0);
+        assert_eq!(number(Op::Up, VALUE_MOST, VALUE_MOST), VALUE_MOST);
+        assert_eq!(number(Op::Down, VALUE_MOST, -5.0), -VALUE_MOST);
+        assert_eq!(number(Op::Up, 1.0, f64::NAN), 1.0);
+        assert_eq!(number(Op::Set, f64::NAN, 4.0), 4.0);
+    }
+
+    #[test]
+    fn a_switch_is_switched_and_a_text_set_and_no_action_touches_a_point_of_another_kind() {
+        let (on, off) = (Now::Switch(true), Now::Switch(false));
+        assert_eq!((applied(Op::On, 1.0, None, &off), applied(Op::Off, 1.0, None, &on)), (Some(on.clone()), Some(off.clone())));
+        assert_eq!((applied(Op::Toggle, 1.0, None, &off), applied(Op::Toggle, 1.0, None, &on)), (Some(on.clone()), Some(off.clone())));
+        let text = Now::Text("shut".into());
+        assert_eq!(applied(Op::Set, 0.0, Some("open"), &text), Some(Now::Text("open".into())));
+        assert_eq!(applied(Op::Set, 0.0, Some(""), &text), Some(Now::Text(String::new())));
+        for (op, set, old) in [(Op::Up, None, &on), (Op::Set, None, &on), (Op::Set, None, &text), (Op::Toggle, None, &text), (Op::On, None, &Now::Number(0.0)), (Op::Set, Some("x"), &Now::Number(0.0))] {
+            assert_eq!(applied(op, 1.0, set, old), None, "{op:?} {old:?}");
+        }
+    }
+
+    #[test]
+    fn compare_takes_a_switch_as_on_or_off_and_a_text_exactly_and_knows_nothing_of_another_kind() {
+        let id = Uuid::parse_str(POINT).unwrap();
+        let held = |value: Now| HashMap::from([(id, value)]);
+        let is = |values: &HashMap<Uuid, Now>, mut body: Value| {
+            body["kind"] = json!("compare");
+            body["point"] = json!(POINT);
+            state(&node("c", 0, body).kind, Moment { points: values, ..at(0) })
+        };
+        let (on, open, five) = (held(Now::Switch(true)), held(Now::Text("Open".into())), held(Now::Number(5.0)));
+        assert_eq!((is(&on, json!({ "is": "on" })), is(&on, json!({ "is": "off" }))), (Some(true), Some(false)));
+        assert_eq!((is(&open, json!({ "is": "exactly", "text": "Open" })), is(&open, json!({ "is": "exactly", "text": "open" }))), (Some(true), Some(false)));
+        assert_eq!((is(&five, json!({ "is": "on" })), is(&on, json!({ "is": "above", "value": 0 })), is(&five, json!({ "is": "exactly", "text": "5" }))), (None, None, None));
+    }
+
+    #[test]
+    fn what_a_rule_asks_of_a_data_point_fits_the_kind_of_the_point_that_exists() {
+        let id = Uuid::parse_str(POINT).unwrap();
+        let check = |value: Option<Now>, body: Value| {
+            let mut r = rule(vec![event("a"), node("p", 0, body)], &[]);
+            r.enabled = false;
+            r.tidy_and_check().unwrap();
+            r.fits(&value.map(|v| (id, v)).into_iter().collect())
+        };
+        let act = |op: &str| json!({ "kind": "point", "point": POINT, "op": op });
+        let set_text = json!({ "kind": "point", "point": POINT, "op": "set", "text": "a" });
+        let compare = |is: &str| json!({ "kind": "compare", "point": POINT, "is": is, "value": 1 });
+        let (number, switch, text) = (Now::Number(0.0), Now::Switch(false), Now::Text(String::new()));
+        for (value, body) in [(&number, act("up")), (&number, act("set")), (&switch, act("on")), (&switch, act("off")), (&switch, act("toggle")), (&text, set_text.clone()), (&number, compare("above")), (&switch, compare("on")), (&text, compare("exactly"))] {
+            assert_eq!(check(Some(value.clone()), body.clone()), Ok(()), "{body}");
+        }
+        let said = |value: &Now, body: Value| check(Some(value.clone()), body).unwrap_err();
+        assert_eq!(said(&number, act("toggle")), "The data point of \"Data point\" is a number: it is counted up, down or set to a number.");
+        assert_eq!(said(&switch, act("up")), "The data point of \"Data point\" is on or off: it is switched on, off or over.");
+        assert_eq!(said(&text, act("set")), "The data point of \"Data point\" is a text: it is set to a text.");
+        assert_eq!(said(&number, set_text.clone()), "The data point of \"Data point\" is a number: it is counted up, down or set to a number.");
+        assert_eq!(said(&number, compare("on")), "The data point of \"Compare\" is a number: it is compared with a number.");
+        assert_eq!(said(&switch, compare("equal")), "The data point of \"Compare\" is on or off: it is compared with on or off.");
+        assert_eq!(said(&text, compare("off")), "The data point of \"Compare\" is a text: it is compared with a text.");
+        // A point that does not exist is not judged.
+        assert_eq!(check(None, act("toggle")), Ok(()));
+    }
+
+    #[test]
+    fn a_text_of_a_node_is_one_line_of_at_most_200_characters_and_only_what_is_used_is_kept() {
+        let tidied = |body: Value| {
+            let mut r = rule(vec![event("a"), node("p", 0, body)], &[]);
+            r.enabled = false;
+            r.tidy_and_check().map(|()| serde_json::to_value(&r.nodes[1]).unwrap())
+        };
+        let kept = tidied(json!({ "kind": "point", "point": POINT, "op": "set", "text": " open ", "value": 3 })).unwrap();
+        assert_eq!((kept["text"].as_str(), kept.get("value")), (Some("open"), None));
+        let toggled = tidied(json!({ "kind": "point", "point": POINT, "op": "toggle", "text": "x", "value": 3 })).unwrap();
+        assert_eq!((toggled.get("text"), toggled.get("value")), (None, None));
+        let switched = tidied(json!({ "kind": "compare", "point": POINT, "is": "on", "value": 3 })).unwrap();
+        assert_eq!(switched.get("value"), None);
+        for body in [json!({ "kind": "point", "point": POINT, "op": "set" }), json!({ "kind": "compare", "point": POINT, "is": "exactly" })] {
+            let long = "x".repeat(201);
+            for bad in [long.as_str(), "a\nb"] {
+                let mut body = body.clone();
+                body["text"] = json!(bad);
+                assert!(tidied(body).unwrap_err().ends_with("is at most 200 characters, on one line."), "{bad}");
+            }
+        }
+        assert_eq!(tidied(json!({ "kind": "compare", "point": POINT, "is": "above" })), Err("\"Compare\" needs a number.".to_string()));
     }
 
     #[test]
     fn compare_holds_a_data_point_against_its_number() {
-        let values = HashMap::from([(Uuid::parse_str(POINT).unwrap(), 5.0)]);
+        let values = HashMap::from([(Uuid::parse_str(POINT).unwrap(), Now::Number(5.0))]);
         let now = Moment { points: &values, ..at(0) };
         let is = |relation: &str, number: f64| state(&node("c", 0, json!({ "kind": "compare", "point": POINT, "is": relation, "value": number })).kind, now);
         for (relation, below, same, above) in [("above", true, false, false), ("below", false, false, true), ("equal", false, true, false), ("atleast", true, true, false), ("atmost", false, true, true)] {
@@ -1441,7 +1636,7 @@ mod tests {
         let compare = node("c", 0, json!({ "kind": "compare", "point": POINT, "is": "above", "value": 3, "label": "Gate alarms today" }));
         let r = rule(vec![event("a"), night("s", &[]), compare, node("o", 0, json!({ "kind": "only" })), mark("m", 0)], &[("a", "o", 0), ("s", "o", 1), ("c", "o", 2), ("o", "m", 0)]);
         let run = |value: Option<f64>, hour: u16| {
-            let values: HashMap<Uuid, f64> = value.map(|v| (Uuid::parse_str(POINT).unwrap(), v)).into_iter().collect();
+            let values: HashMap<Uuid, Now> = value.map(|v| (Uuid::parse_str(POINT).unwrap(), Now::Number(v))).into_iter().collect();
             let run = Memory::default().fire(&r, "a", Moment { at: 0, weekday: 1, minute: hour * 60, points: &values }).unwrap();
             (run.actions.len(), run.stops.first().map(|s| s.said.clone()))
         };

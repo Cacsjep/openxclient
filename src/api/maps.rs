@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Map as Object, Value};
 use uuid::Uuid;
 
-use super::dashboards::{role_names, roles_of, PLATFORM_ITEM};
+use super::dashboards::{point_colour, point_icon, role_names, roles_of, PLATFORM_ITEM};
 use super::points::{values_of, VALUES_A_MINUTE};
 use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::dxf;
@@ -174,7 +174,8 @@ fn thing(v: &Value, kind: &str) -> Result<Value, String> {
     Ok(out)
 }
 
-/// A data point on the map: which one, and where. Its name and value are the point's own (`seen_points`).
+/// A data point on the map: which one, where, and how it is drawn (a badge, left out; a lamp or an
+/// icon with its colours). Its name and value are the point's own (`seen_points`).
 fn data_point(v: &Value, kind: &str) -> Result<Value, String> {
     let o = v.as_object().ok_or("A data point of a map is an object.")?;
     let point = o.get("point").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s.trim()).ok()).ok_or("A data point of a map is named by its id.")?;
@@ -182,6 +183,18 @@ fn data_point(v: &Value, kind: &str) -> Result<Value, String> {
     let mut out = json!({ "id": short_id(o), "point": point.to_string(), "x": x, "y": y });
     if let Some(l) = label(o)? {
         out["label"] = json!(l);
+    }
+    let look = match o.get("look") {
+        None | Some(Value::Null) => "badge",
+        Some(v) => v.as_str().filter(|l| ["badge", "lamp", "icon"].contains(l)).ok_or("A data point on a map is a badge, a lamp or an icon.")?,
+    };
+    if look != "badge" {
+        out["look"] = json!(look);
+        out["onColour"] = json!(point_colour(o.get("onColour"), "green")?);
+        out["offColour"] = json!(point_colour(o.get("offColour"), "grey")?);
+        if look == "icon" {
+            out["icon"] = json!(point_icon(o.get("icon"))?);
+        }
     }
     Ok(out)
 }
@@ -1386,6 +1399,17 @@ mod tests {
         assert!(of(json!({ "label": "right" }), "floorplan").unwrap().get("label").is_none());
         assert!(of(json!({ "x": 16.37, "y": 48.2 }), "geo").is_ok());
         for bad in [json!({ "point": "x" }), json!({ "point": null }), json!({ "x": 2 }), json!({ "y": -0.1 }), json!({ "x": "0.5" }), json!({ "label": "middle" })] {
+            assert!(of(bad.clone(), "floorplan").is_err(), "{bad}");
+        }
+        // The look: a badge is the usual one and is not written; a lamp and an icon keep their colours.
+        for none in [json!({}), json!({ "look": "badge", "onColour": "red", "icon": "door" })] {
+            assert_eq!(of(none, "floorplan").unwrap().as_object().unwrap().len(), 4);
+        }
+        let lamp = of(json!({ "id": "p1", "look": "lamp", "icon": "door" }), "floorplan").unwrap();
+        assert_eq!(lamp, json!({ "id": "p1", "point": CAM, "x": 0.5, "y": 0.5, "look": "lamp", "onColour": "green", "offColour": "grey" }));
+        let icon = of(json!({ "id": "p1", "look": "icon", "icon": "door", "onColour": "amber", "offColour": "blue", "onWord": "x" }), "floorplan").unwrap();
+        assert_eq!(icon, json!({ "id": "p1", "point": CAM, "x": 0.5, "y": 0.5, "look": "icon", "icon": "door", "onColour": "amber", "offColour": "blue" }));
+        for bad in [json!({ "look": "gauge" }), json!({ "look": 1 }), json!({ "look": "lamp", "onColour": "#fff" }), json!({ "look": "icon" }), json!({ "look": "icon", "icon": "a b" })] {
             assert!(of(bad.clone(), "floorplan").is_err(), "{bad}");
         }
         assert!(of(json!({ "x": 181 }), "geo").is_err() && of(json!({ "y": 89 }), "geo").is_err());

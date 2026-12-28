@@ -9,7 +9,8 @@ import { confirmDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
 import { view as openInViewing } from './nav.js';
 import { onReset } from './state.js';
-import { POINT_GONE, numberWords, pickPoint, pointsById, readPoints } from './xpoints.js';
+import { POINT_GONE, kindOf, pickPoint, pointsById, readPoints } from './xpoints.js';
+import { drawPoint, fitLook, lookFields, lookProblem } from './xlooks.js';
 
 export const COLS = 48;
 export const ROWS = 48;
@@ -180,11 +181,7 @@ function drawWidget(w, { editing = false, points = 'points' } = {}) {
     box.append(body);
     const show = (got) => {
       const p = pointsById(got).get(w.point);
-      if (!p) { body.replaceChildren(h('div', { class: 'dw-sub dw-said' }, POINT_GONE)); return; }
-      const value = numberWords(p.value, w.decimals || 0);
-      // `--n`: how many figures wide the line is, for the size of the number (app.css).
-      body.replaceChildren(h('div', { class: 'dw-num', style: `--n:${Math.max(2, value.length + (p.unit ? (p.unit.length + 1) * 0.45 : 0))}` }, h('b', {}, value), p.unit ? h('small', {}, p.unit) : null),
-        h('div', { class: 'dw-sub dw-name' }, w.label || p.name));
+      body.replaceChildren(...(p ? drawPoint(w, p) : [h('div', { class: 'dw-sub dw-said' }, POINT_GONE)]));
     };
     if (w.point) stops.push(share(points, 5000, fed(body, show), box));
   } else if (w.kind === 'image') {
@@ -362,7 +359,7 @@ function fresh(kind) {
 /** Why a widget cannot be kept as it is, or ''. */
 function whyNot(w) {
   if (w.kind === 'button') return !w.text?.trim() ? 'A button needs its text.' : !w.action?.id ? `The button “${w.text}” needs something to do.` : '';
-  if (w.kind === 'point') return w.point ? '' : 'A data point widget needs a data point.';
+  if (w.kind === 'point') return w.point ? lookProblem(w) : 'A data point widget needs a data point.';
   if (w.kind === 'io') return w.devices?.length ? '' : 'An inputs and outputs widget needs at least one input or output.';
   if (w.kind === 'image') return w.picture ? '' : addressError(w.url) && `${KINDS[w.kind].word}: ${addressError(w.url)}`;
   return '';
@@ -437,17 +434,19 @@ function settingsOf(w, changed) {
     const name = h('span', { class: 'nm' }, w.point ? 'Data point' : 'Choose a data point…');
     const target = h('button', { type: 'button', class: 'pill dash-target' }, icon('database'), name);
     const named = (text) => { name.textContent = text; target.dataset.tip = text; };
-    if (w.point) readPoints().then((list) => named(list.find((p) => String(p.id).toLowerCase() === w.point)?.name || POINT_GONE), () => {});
+    const looks = h('div', {});
+    const offer = (p) => looks.replaceChildren(...(p ? [lookFields(w, kindOf(p), changed)] : []));
+    if (w.point) readPoints().then((list) => { const p = list.find((x) => String(x.id).toLowerCase() === w.point); named(p?.name || POINT_GONE); offer(p); }, () => {});
     target.addEventListener('click', async () => {
       const p = await pickPoint(w.point);
       if (!p) return;
       w.point = p.id;
       named(p.name);
+      fitLook(w, kindOf(p));
+      offer(p);
       changed();
     });
-    const decimals = h('ak-select', { label: 'Decimals', value: String(w.decimals || 0) }, [0, 1, 2, 3].map((n) => h('option', { value: String(n) }, String(n))));
-    decimals.addEventListener('change', () => { w.decimals = Number(decimals.value); changed(); });
-    return [head, target, text('Label', 'label', 60), decimals];
+    return [head, target, text('Label', 'label', 60), looks];
   }
   // An image: a picture uploaded into the dashboard (kept by the service, shown without any other site), or an address.
   const from = h('ak-seg', { label: 'Picture', value: w.picture || !w.url ? 'upload' : 'address' }, h('option', { value: 'upload' }, 'Uploaded'), h('option', { value: 'address' }, 'From an address'));

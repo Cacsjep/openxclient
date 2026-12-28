@@ -47,7 +47,8 @@ Events:
 States:
 
 - **Schedule**: true between two times of day, on chosen days. One that passes midnight belongs to the day it begins on.
-- **Compare**: true while a data point is above, below, equal to, at least or at most a number.
+- **Compare**: true while a [data point](#data-points) is above, below, equal to, at least or at most a number, is on or
+  off, or is exactly a text.
 
 Logic:
 
@@ -65,7 +66,7 @@ Actions:
 - **Add a bookmark**: on a camera, from some seconds before to some seconds after.
 - **Trigger event**: a [user-defined event](../rules-events/#user-defined-events).
 - **Set an output**: on or off.
-- **Data point**: counts a data point up or down, or sets it.
+- **Data point**: counts a number up or down or sets it, switches an on/off data point on, off or over, or sets a text.
 
 The actions are carried out with the service account.
 
@@ -92,8 +93,10 @@ rule was last saved may not match what is on the canvas, and the page says so. T
 
 ## Data points
 
-**Data points**, the first entry of the folder, are numbers the service keeps. Rules count with them and compare them, and
-you can set a value by hand. A data point that a rule uses cannot be deleted. You can also show one on a
+**Data points**, the first entry of the folder, are values the service keeps. A data point is a **number** (with a unit if
+you like), **on or off**, or a **text** of one line with up to 200 characters. Which of the three is chosen when it is made
+and cannot be changed. Rules change and compare them, and you can set a value by hand: a number with **Set value…**, the
+others in their row. A data point that a rule uses cannot be deleted. You can also show one on a
 [dashboard](../../viewing/dashboards/) or a [map](../../viewing/maps/), where whoever sees it sees the live value;
 deleting it says where it was shown.
 

@@ -13,7 +13,8 @@ import { mi, camGlyph, cameraKind, linkIcon, CAMERA_KINDS, LINK_ICONS, STATE_WOR
 import { dragged } from './tree.js';
 import { get } from './api.js';
 import { share } from './dashboard.js';
-import { POINT_GONE, pointsById, valueWords } from './xpoints.js';
+import { POINT_GONE, kindOf, pointsById, valueWords } from './xpoints.js';
+import { colourVar, iconOf, mapLookFields } from './xlooks.js';
 import { geoSurface } from './geomap.js';
 import { drawingGround, keepOwnLayers, layerPanel, metreGuess, ownLayers, readDrawing, usedLayers, DRAWING_ZOOM } from './drawing.js';
 import { searchBox } from './mapsearch.js';
@@ -499,17 +500,25 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     return box;
   }
 
-  // ---------- data points: a pill with the value and the name, whose values are read every 5 seconds while the map is in sight
+  // ---------- data points: a pill with the value and the name, or for on/off a lamp or an icon; values read every 5 s in sight
 
   const pointOf = (i) => pointValues?.get(String(i.point).toLowerCase());
   function paintPoint(b, i) {
     const p = pointOf(i);
     const lost = !!pointValues && !p;
     const said = p ? `${p.name}, ${valueWords(p)}` : lost ? POINT_GONE : 'Data point';
-    if (b.getAttribute('aria-label') === said) return;
+    // A lamp or icon only for on/off; before the first reading it is drawn as neither on nor off.
+    const sym = (i.look === 'lamp' || i.look === 'icon') && !lost && (!p || kindOf(p) === 'switch') ? i.look : '';
+    const sig = JSON.stringify([said, sym, i.onColour, i.offColour, i.icon]);
+    if (b.dataset.sig === sig) return;
+    b.dataset.sig = sig;
     b.setAttribute('aria-label', said);
     b.classList.toggle('gone', lost);
-    b.replaceChildren(...(p ? [h('b', {}, valueWords(p)), h('span', {}, p.name)] : [h('span', {}, lost ? POINT_GONE : '…')]));
+    b.classList.toggle('sym', !!sym);
+    b.classList.toggle('off', !!sym && !p?.value);
+    b.style.setProperty('--lc', colourVar(!p ? 'grey' : p.value ? i.onColour || 'green' : i.offColour || 'grey'));
+    if (sym) b.replaceChildren(sym === 'icon' ? mi(iconOf(i.icon), 'mp-pico') : h('i', { class: 'mp-lamp' }), nameEl({}, p?.name || 'Data point'));
+    else b.replaceChildren(...(p ? [h('b', {}, valueWords(p)), h('span', {}, p.name)] : [h('span', {}, lost ? POINT_GONE : '…')]));
   }
   function pointMarker(i) {
     const b = h('button', { type: 'button', class: `mp-pt${selected?.id === i.id ? ' sel' : ''}`, dataset: { id: i.id } });
@@ -1127,15 +1136,21 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   function pointPanel(i) {
     const title = h('span', { class: 'grow' });
     const value = h('div', {});
+    let looks = null; // the fields of its look, once it is known to be on/off
+    const holder = h('div', {});
     const sync = () => {
       const p = pointOf(i);
       title.textContent = p?.name || 'Data point';
       value.className = !p && pointValues ? 'mp-note bad' : 'mp-ptv';
       value.textContent = p ? valueWords(p) : pointValues ? POINT_GONE : 'Reading…';
+      if (!looks && p && kindOf(p) === 'switch') {
+        looks = mapLookFields(i, () => { drawMarkers(); tell(); });
+        holder.append(looks);
+      }
     };
     sync();
     const close = h('button', { type: 'button', class: 'mp-x', 'aria-label': 'Close', title: 'Close', onclick: () => choose(null) }, mi('close'));
-    const el = h('div', { class: 'mp-panel mp-ap', role: 'region', 'aria-label': 'Data point' }, h('h4', {}, h('span', { class: 'mp-hic' }, mi('database')), title, close), value,
+    const el = h('div', { class: 'mp-panel mp-ap', role: 'region', 'aria-label': 'Data point' }, h('h4', {}, h('span', { class: 'mp-hic' }, mi('database')), title, close), value, holder,
       h('button', { type: 'button', class: 'pill small danger', onclick: remove }, icon('trash'), geo ? 'Remove from the map' : 'Remove from the plan'));
     return { el, sync, focus: () => {} };
   }
