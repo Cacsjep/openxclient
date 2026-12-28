@@ -9,7 +9,7 @@ import { S, CAM_TONE } from './state.js';
 import { liveView, mirrorView, streamFor, sameStep, sharpest } from './live.js';
 import { client, onClient } from './client.js';
 import { archiveSession, timeline, momentTimeline, pastGap, clockText, dayText } from './archive.js';
-import { bookmarkDialog, bookmarkList } from './bookmarks.js';
+import { bookmarkBeside, bookmarkDialog, bookmarkList } from './bookmarks.js';
 import { lockDialog, lockView, firstSpan, lockList } from './locks.js';
 import { metadataSearch } from './metasearch.js';
 import { objectSearch } from './objectsearch.js';
@@ -80,9 +80,10 @@ const I = {
   markOut: svgAt('M17,4H11V6H15V18H11V20H17V4M5,11H11V13H5V11Z', 11, 12),
 };
 
-// The jumps of the Archive, back and on (owner's choice, 2026-12-20): `ms`, or one picture, or the neighbour recording.
+// The jumps of the Archive, back and on (owner's choice, 2026-12-20): `ms`, or one picture, or the neighbour recording or bookmark.
 const JUMPS = [{ id: 'picture', text: 'Picture', label: 'One picture', key: '' }, { id: '10s', text: '10 s', label: '10 seconds', ms: 10000, key: 'Shift+' }, { id: '1m', text: '1 min', label: '1 minute', ms: 60000 },
-  { id: '10m', text: '10 min', label: '10 minutes', ms: 600000 }, { id: '1h', text: '1 h', label: '1 hour', ms: 3600000 }, { id: '1d', text: '1 day', label: '1 day', ms: 86400000 }, { id: 'recording', text: 'Recording', label: '', key: 'Ctrl+' }];
+  { id: '10m', text: '10 min', label: '10 minutes', ms: 600000 }, { id: '1h', text: '1 h', label: '1 hour', ms: 3600000 }, { id: '1d', text: '1 day', label: '1 day', ms: 86400000 }, { id: 'recording', text: 'Recording', label: '', key: 'Ctrl+' },
+  { id: 'bookmark', text: 'Bookmark', label: '', of: 'camera' }, { id: 'bookmarks', text: 'Bookmark', label: '', of: 'view' }];
 const MOST = GRID_AT_MOST; // cameras a group or a selection puts into a grid
 const NO_LIVE = 'Milestone does not allow you to watch this camera live.';
 /** What was shown last is kept per user: the next one who signs in at this browser does not get it. */
@@ -263,8 +264,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const dial = playDial({ onPlay: () => togglePlay(), onSpeed: (s) => setSpeed(s) });
   // One button a side: a press does the jump used last, which it names; the arrow beside it lists them all.
   let jumpBy = JUMPS.find((j) => j.id === kept('oxc.jump')) || JUMPS.find((j) => j.id === '10m');
-  const jumpLabel = (j, dir) => (j.id === 'recording' ? (dir > 0 ? 'Next recording' : 'Previous recording') : j.label);
-  const jumpIcon = (j, dir) => (j.id === 'picture' ? (dir > 0 ? I.stepOn : I.stepBack) : j.id === 'recording' ? (dir > 0 ? I.seqOn : I.seqBack) : dir > 0 ? I.jumpOn : I.jumpBack);
+  const toNext = (j) => j.id === 'recording' || !!j.of; // to the next one of a kind, not by a length
+  const jumpLabel = (j, dir) => (toNext(j) ? `${dir > 0 ? 'Next' : 'Previous'} ${j.of ? `bookmark in ${j.of}` : 'recording'}` : j.label);
+  const jumpIcon = (j, dir) => (j.id === 'picture' ? (dir > 0 ? I.stepOn : I.stepBack) : toNext(j) ? (dir > 0 ? I.seqOn : I.seqBack) : dir > 0 ? I.jumpOn : I.jumpBack);
   const jumpKey = (j, dir) => (j.key === undefined ? '' : `${j.key}${dir > 0 ? '→' : '←'}`);
   const jumpBtns = [-1, 1].map((dir) => {
     const goBtn = h('button', { class: 'vw-jump', type: 'button', onclick: () => (found() ? found().hop(dir, session.now(), !!session.playing) : jump(jumpBy, dir)) });
@@ -292,7 +294,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         continue;
       }
       const key = jumpKey(jumpBy, dir);
-      const label = `${jumpLabel(jumpBy, dir)}${jumpBy.id === 'recording' ? '' : dir > 0 ? ' on' : ' back'}${key ? ` (${key})` : ''}`;
+      const label = `${jumpLabel(jumpBy, dir)}${toNext(jumpBy) ? '' : dir > 0 ? ' on' : ' back'}${key ? ` (${key})` : ''}`;
       const icon = jumpIcon(jumpBy, dir);
       const sign = h('i', { prop: { innerHTML: icon } });
       const text = h('span', {}, jumpBy.text);
@@ -1966,6 +1968,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (!s) return;
     if (j.id === 'picture') { moved(); step(dir); return; }
     if (j.id === 'recording') { sequence(dir); return; }
+    if (j.of) { hopBookmark(dir, j.of); return; }
     const to = Math.max(0, (aimed?.s === s ? aimed.to : s.now()) + dir * j.ms);
     if (to >= Date.now() - 10000) { toLatest(); return; }
     moved();
@@ -1989,6 +1992,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function jumpMenu(dir) {
     const [back, on] = jumpBtns;
     const b = (dir > 0 ? on : back).el.getBoundingClientRect();
+    // Always all of them: who may see bookmarks is known only with the rows, which a slow recording server holds up (`hopBookmark` says it).
     const items = JUMPS.map((j) => ({ label: `${jumpLabel(j, dir)}${j === jumpBy ? '  ✓' : ''}`, key: jumpKey(j, dir), run: () => { jumpBy = j; keep('oxc.jump', j.id); paintJumps(); jump(j, dir); } }));
     if (dir > 0) items.push({ sep: true }, { label: 'The newest recordings', key: 'End', run: () => toLatest() });
     else items.push({ sep: true }, { label: 'Play backwards (key frames)', run: () => session?.play(-speed) }, { label: 'The first recording', key: 'Home', run: () => sequence(1, 0) });
@@ -2009,6 +2013,27 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (found.time === null || found.time === undefined || (dir > 0 ? found.time <= at : found.time >= at)) { toast(dir > 0 ? 'There is no later recording.' : 'There is no earlier recording.', { kind: 'warn' }); return; }
       s.seek(found.time, true);
       line?.show(found.time);
+    } catch (e) { toast(e.message, { kind: 'bad' }); }
+  }
+  let hopped = null; // { s, at }: the bookmark a jump of this session went to last
+  /** To the next bookmark (1) or the one before (-1): `of` the 'camera' chosen, or of every one of the 'view' that is on the timeline; then a cell of its camera is chosen, as from the search. */
+  async function hopBookmark(dir, of) {
+    const s = session;
+    const ids = of === 'view' ? rowsShown().map((r) => r.id) : lineCam ? [lineCam] : [];
+    if (!s || !ids.length) return;
+    moved();
+    const mine = jumpNo;
+    const now = s.now();
+    // The clock stands on a picture beside the moment, and plays on from it: the bookmark just gone to is not the next one again.
+    const past = s.clock.playing ? 2000 * Math.max(1, Math.abs(s.clock.speed)) : 300;
+    const on = hopped?.s === s && now >= hopped.at - 300 && now - hopped.at < past;
+    const time = on ? (dir > 0 ? Math.max(now, hopped.at) : hopped.at) : dir > 0 ? now + 300 : now - past;
+    try {
+      const { b, may } = await bookmarkBeside(ids, Math.round(time), dir);
+      if (s !== session || mine !== jumpNo || dead) return; // as in `sequence`
+      if (!b) { toast(!may ? `You may not see the bookmarks of ${of === 'view' ? 'these cameras' : 'this camera'}.` : `There is no ${dir > 0 ? 'later' : 'earlier'} bookmark in this ${of} within a year.`, { kind: 'warn' }); return; }
+      hopped = { s, at: b.at };
+      goTo([b.camera], b.at);
     } catch (e) { toast(e.message, { kind: 'bad' }); }
   }
   // ---------- the span for an export
