@@ -9,7 +9,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
-- **XRules**: Build your own rules from events, time, logic and actions on a canvas and watch them work, with data points you can show on maps and dashboards; XVideo-Wall entries are rules now. See the docs for the limits.
+- **XRules**: Build your own rules from events, HTTP requests in and out, time, logic and actions on a canvas, with data points you can show on maps and dashboards; XVideo-Wall entries are rules now. See the docs for the limits.
 - **Jump to bookmarks**: The jump buttons beside Play in the Archive can go to the next or previous bookmark of the camera or of the whole view.
 
 ### Changed

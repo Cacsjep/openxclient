@@ -2349,6 +2349,9 @@ polyline.mp-dshape { fill: none; }
 .set-rows.xr-rows > .row .cam-ctl > :is(ak-select, .cam-in:not(.text)) { flex: 0 1 160px; width: 160px; min-width: 0; }
 .set-rows.xr-rows > .row .cam-ctl .xr-unit > .cam-in { width: 90px; }
 .xr-unit { display: flex; align-items: center; gap: 6px; }
+.xr-address, .xr-pair { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.xr-address code { flex-basis: 100%; min-width: 0; font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+.xr-pair > ak-field { flex: 1 1 90px; min-width: 0; }
 .xr-runbar { display: flex; gap: 8px; margin-top: 12px; }
 .xr-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--sec); }
 .xr-box { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 6px 10px; border-radius: var(--r); background: var(--group); }

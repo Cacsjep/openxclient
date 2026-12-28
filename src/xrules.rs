@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::points::{Now, PointKind, TEXT_MOST, VALUE_MOST};
+use crate::xhttp;
 use crate::wall::{tidy_for, Show, When, Who};
 
 pub const NAME_AT_MOST: usize = 100;
@@ -156,6 +157,10 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         days: Vec<u8>,
     },
+    /// Sends an HTTP request (xhttp.rs).
+    Http(Box<xhttp::Request>),
+    /// Starts when an HTTP request arrives at its own address.
+    Hook(xhttp::Hook),
 }
 
 /// What a "Data point" action does: up, down and set a number; on, off and over (toggle) a
@@ -272,6 +277,8 @@ fn kind_name(kind: &Kind) -> &'static str {
         Kind::Point { .. } => "Data point",
         Kind::Compare { .. } => "Compare",
         Kind::Time { .. } => "Time",
+        Kind::Http(_) => "Send HTTP request",
+        Kind::Hook(_) => "HTTP request arrives",
     }
 }
 
@@ -321,7 +328,7 @@ pub(crate) fn words(node: &Node) -> String {
 }
 
 pub(crate) fn is_action(kind: &Kind) -> bool {
-    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Point { .. })
+    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Point { .. } | Kind::Http(_))
 }
 
 fn is_state(kind: &Kind) -> bool {
@@ -331,7 +338,7 @@ fn is_state(kind: &Kind) -> bool {
 /// How many inputs a kind has.
 fn slots(kind: &Kind) -> u32 {
     match kind {
-        Kind::Event(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => 0,
+        Kind::Event(_) | Kind::Hook(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => 0,
         Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => JOINED_AT_MOST,
         Kind::Only {} => 1 + CONDITIONS_AT_MOST,
         _ => 1,
@@ -445,6 +452,11 @@ fn chosen(id: &mut String, what: &str, node: &str) -> Result<(), String> {
 
 /// The first thing still to be chosen or written in a node; `completeness` asks for it.
 fn lacks(kind: &Kind) -> Option<&'static str> {
+    match kind {
+        Kind::Http(request) => return request.lacks(),
+        Kind::Hook(hook) => return hook.lacks(),
+        _ => {}
+    }
     let (empty, what) = match kind {
         Kind::Wall { who, .. } if who.users.is_empty() && who.groups.is_empty() => (true, "someone who sees it"),
         Kind::Wall { show, .. } => match show.kind.as_str() {
@@ -560,6 +572,8 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
                 }
             }
         }
+        Kind::Http(request) => request.tidy_and_check(name),
+        Kind::Hook(hook) => hook.tidy_and_check(name),
     }
 }
 
@@ -574,6 +588,57 @@ impl Rule {
         slots.sort();
         slots.dedup();
         slots
+    }
+
+    /// Before a rule as a page sent it is checked and saved: what only the stored rule `old` knows
+    /// is taken from it, by node. That is the sealed secrets (a new value stays, one to keep is
+    /// taken over) and the address of an "HTTP request arrives" node, which a page cannot choose.
+    pub fn keep_secrets(&mut self, old: Option<&Rule>) -> Result<(), String> {
+        for node in &mut self.nodes {
+            let name = title(node).to_string();
+            let before = old.and_then(|o| o.node(&node.id)).map(|n| &n.kind);
+            match &mut node.kind {
+                Kind::Http(request) => request.keep(match before {
+                    Some(Kind::Http(b)) => Some(b),
+                    _ => None,
+                }, &name)?,
+                Kind::Hook(hook) => hook.keep(match before {
+                    Some(Kind::Hook(b)) => Some(b),
+                    _ => None,
+                }),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// New secrets are sealed and every "HTTP request arrives" node without an address gets one.
+    pub fn seal_secrets(&mut self) -> Result<(), String> {
+        for node in &mut self.nodes {
+            match &mut node.kind {
+                Kind::Http(request) => request.secret.seal()?,
+                Kind::Hook(hook) => {
+                    hook.secret.seal()?;
+                    if hook.key.is_empty() {
+                        hook.key = xhttp::new_key()?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The rule as a page is told of it: of a secret only that there is one.
+    pub fn shown(mut self) -> Rule {
+        for node in &mut self.nodes {
+            match &mut node.kind {
+                Kind::Http(request) => request.secret.hide(),
+                Kind::Hook(hook) => hook.secret.hide(),
+                _ => {}
+            }
+        }
+        self
     }
 
     /// What is wrong with a rule as the page sent it, as a sentence; ids are made small.
@@ -762,7 +827,7 @@ impl Rule {
             }
             match &node.kind {
                 Kind::Event(when) if when.event.is_empty() => return Err(format!("Choose the event of \"{name}\".")),
-                Kind::Event(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+                Kind::Event(_) | Kind::Hook(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } if inputs.len() < 2 => return Err(format!("\"{name}\" needs at least two events.")),
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => {}
                 Kind::Only {} if !inputs.contains(&0) => return Err(format!("\"{name}\" needs an event.")),
@@ -909,16 +974,16 @@ fn wait_for(rule: &Rule, node: &Node, missing: &[u32], run: &mut Run) {
 }
 
 impl Memory {
-    /// The event of the "Event" node `node` came; none when the rule has no such node.
+    /// The event of the "Event" or "HTTP request arrives" node `node` came; none when the rule has no such node.
     pub fn fire(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_)))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_)))?;
         Some(self.follow(rule, node, now))
     }
 
-    /// For a test by hand: as if the "Event" or "Time" node `node` had fired now; none when the
+    /// For a test by hand: as if the "Event", "HTTP request arrives" or "Time" node `node` had fired now; none when the
     /// rule has no such node. What the run leaves behind in the memory stays.
     pub fn pretend(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Time { .. }))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Time { .. }))?;
         Some(self.follow(rule, node, now))
     }
 
@@ -1036,7 +1101,7 @@ impl Memory {
     fn arrive<'a>(&mut self, rule: &'a Rule, node: &Node, slot: u32, now: Moment, run: &mut Run, line: &mut VecDeque<&'a Wire>) {
         let said = words(node);
         match &node.kind {
-            Kind::Event(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+            Kind::Event(_) | Kind::Hook(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
             Kind::Any {} => send(rule, node, run, line),
             Kind::All { within } => {
                 let inputs = rule.inputs(&node.id);
@@ -1116,7 +1181,7 @@ impl Memory {
                     None => send(rule, node, run, line),
                 }
             }
-            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Point { .. } => {
+            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Point { .. } | Kind::Http(_) => {
                 if !run.actions.contains(&node.id) {
                     run.passed.push(node.id.clone());
                     run.actions.push(node.id.clone());
@@ -1763,5 +1828,73 @@ mod tests {
         assert_eq!(named(json!({ "kind": "time", "at": "06:00" })), "Every day at 06:00");
         assert_eq!(named(json!({ "kind": "time", "at": "06:00", "days": [1, 2] })), "Mon, Tue at 06:00");
         assert_eq!(named(json!({ "kind": "time", "every": 15, "label": "Quarter" })), "Quarter");
+    }
+
+    fn http_rule(hook: Value, call: Value) -> Rule {
+        let node = |id: &str, mut body: Value| {
+            body["id"] = json!(id);
+            body["x"] = json!(0);
+            body["y"] = json!(0);
+            serde_json::from_value::<Node>(body).unwrap()
+        };
+        Rule { id: Uuid::new_v4(), name: "Gate".into(), enabled: true, modified: DateTime::default(), nodes: vec![node("h", hook), node("c", call)], wires: vec![Wire { from: "h".into(), to: "c".into(), slot: 0 }] }
+    }
+
+    #[test]
+    fn a_hook_starts_an_http_request_and_their_secrets_stay_inside() {
+        let mut r = http_rule(
+            json!({ "kind": "hook", "auth": "basic", "user": "device", "secret": { "value": "Hook-Test-2" } }),
+            json!({ "kind": "http", "method": "POST", "url": "https://vms.example/a", "auth": "bearer", "secret": { "value": "Hook-Test-3" } }),
+        );
+        r.keep_secrets(None).unwrap();
+        r.tidy_and_check().unwrap();
+        r.seal_secrets().unwrap();
+        let stored = serde_json::to_string(&r).unwrap();
+        assert!(!stored.contains("Hook-Test"), "{stored}");
+        assert_eq!(serde_json::from_str::<Rule>(&stored).unwrap(), r);
+        let Kind::Hook(hook) = &r.nodes[0].kind else { panic!() };
+        assert!(crate::xhttp::is_key(&hook.key));
+        let key = hook.key.clone();
+
+        // As a page is told of it, and as it sends it back.
+        let shown = serde_json::to_string(&r.clone().shown()).unwrap();
+        assert!(!shown.contains("sealed") && !shown.contains("Hook-Test") && shown.contains(&key), "{shown}");
+        let mut back: Rule = serde_json::from_str(&shown).unwrap();
+        back.keep_secrets(Some(&r)).unwrap();
+        back.tidy_and_check().unwrap();
+        back.seal_secrets().unwrap();
+        assert_eq!(back.nodes, r.nodes);
+        // A copy of the rule has no stored one: no secret, and an address of its own.
+        let mut copy: Rule = serde_json::from_str(&shown).unwrap();
+        copy.keep_secrets(None).unwrap();
+        assert_eq!(copy.tidy_and_check().unwrap_err(), "\"HTTP request arrives\" needs a password.");
+        copy.enabled = false;
+        copy.seal_secrets().unwrap();
+        let Kind::Hook(other) = &copy.nodes[0].kind else { panic!() };
+        assert!(other.key != key && crate::xhttp::is_key(&other.key));
+
+        let mut memory = Memory::default();
+        let points = HashMap::new();
+        let now = Moment { at: 0, weekday: 1, minute: 0, points: &points };
+        assert_eq!(memory.fire(&r, "h", now).unwrap().actions, ["c"]);
+        assert!(is_action(&r.nodes[1].kind) && !is_action(&r.nodes[0].kind));
+    }
+
+    #[test]
+    fn an_http_node_that_lacks_something_keeps_a_rule_off() {
+        let lacks = |call: Value| {
+            let mut r = http_rule(json!({ "kind": "hook" }), call);
+            r.tidy_and_check().unwrap_err()
+        };
+        assert_eq!(lacks(json!({ "kind": "http" })), "\"Send HTTP request\" needs an address.");
+        assert_eq!(lacks(json!({ "kind": "http", "url": "http://vms.example", "auth": "digest", "user": "u" })), "\"Send HTTP request\" needs a password.");
+        assert!(lacks(json!({ "kind": "http", "url": "http://169.254.169.254/" })).contains("cannot be used"));
+        for unknown in [json!({ "kind": "http", "method": "DELETE" }), json!({ "kind": "http", "retries": 3 }), json!({ "kind": "hook", "secret": { "plain": "x" } })] {
+            let mut body = unknown.clone();
+            body["id"] = json!("a");
+            body["x"] = json!(0);
+            body["y"] = json!(0);
+            assert!(serde_json::from_value::<Node>(body).is_err(), "{unknown}");
+        }
     }
 }

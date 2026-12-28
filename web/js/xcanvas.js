@@ -5,7 +5,8 @@
 // is the service's (xrules.rs): kinds, inputs and limits here say the same.
 import { h, icon, toast } from './util.js';
 import { menuAt, closeDialogs } from './ui.js';
-import { copyOf, daysList, nodeKind, quoted, RELATIONS } from './xwords.js';
+import { copyOf, daysList, hostOf, nodeKind, quoted, RELATIONS } from './xwords.js';
+import { bare, isStep, restored } from './xsecret.js';
 
 const NODES_AT_MOST = 40;
 const WIRES_AT_MOST = 80;
@@ -31,6 +32,7 @@ const lower = (text) => text.charAt(0).toLowerCase() + text.slice(1);
 
 const KINDS = {
   event: { name: 'Event', help: 'Starts when Milestone reports the chosen event.', family: 'event', in: null, out: 'event', make: () => ({ group: '', event: '', sources: [] }) },
+  hook: { name: 'HTTP request arrives', help: 'Starts when another program calls the address of this node.', family: 'event', in: null, out: 'event', make: () => ({ key: '', auth: 'none', secret: {} }) },
   time: { name: 'Time', help: 'Starts every so many minutes, or at a time of day.', family: 'event', in: null, out: 'event', make: () => ({ every: 60 }) },
   schedule: { name: 'Schedule', help: 'True between two times of day, on the chosen days.', family: 'state', in: null, out: 'state', make: () => ({ from: '22:00', to: '06:00', days: [] }) },
   compare: { name: 'Compare a data point', help: 'True while a data point is as said.', family: 'state', in: null, out: 'state', make: () => ({ point: '', is: 'atleast', value: 1 }) },
@@ -45,8 +47,9 @@ const KINDS = {
   trigger: { name: 'Trigger an event', help: 'Triggers a user-defined event of Milestone.', family: 'action', in: 'one', out: null, make: () => ({ event: '' }) },
   output: { name: 'Switch an output', help: 'Switches an output on or off.', family: 'action', in: 'one', out: null, make: () => ({ output: '', on: true }) },
   point: { name: 'Change a data point', help: 'Counts, switches or sets a data point.', family: 'action', in: 'one', out: null, make: () => ({ point: '', op: 'up', value: 1 }) },
+  http: { name: 'Send an HTTP request', help: 'Sends a GET or POST to an address.', family: 'action', in: 'one', out: null, make: () => ({ method: 'GET', url: '', content: 'json', auth: 'none', anyCertificate: false, secret: {} }) },
 };
-const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', point: 'database' };
+const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', point: 'database', hook: 'inbound', http: 'send' };
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
@@ -59,6 +62,16 @@ export const kindHelp = (kind) => KINDS[kind]?.help || '';
 export const familyName = (kind) => FAMILIES[KINDS[kind]?.family] || '';
 
 // ---------- words
+
+/** The ways to sign in, as they are called. */
+export const SIGN_INS = { none: 'None', basic: 'Basic', digest: 'Digest', bearer: 'Bearer token', apikey: 'API key in a header', query: 'API key in the address' };
+
+/** What an HTTP node still lacks to sign in, as the service asks for it (xhttp.rs). */
+function signInNeeds(node, need) {
+  if ((node.auth === 'basic' || node.auth === 'digest') && !node.user) need.push('Write the user name');
+  if ((node.auth === 'apikey' || node.auth === 'query') && !node.name) need.push('Write the name of the key');
+  if (node.auth && node.auth !== 'none' && !node.secret?.set && !node.secret?.value) need.push('Type the password, token or key');
+}
 
 /**
  * What stands on a node, in plain words from its parameters: { title, lines (at most three), missing }. The page hands
@@ -74,6 +87,16 @@ export function nodeWords(node) {
       chosen(node.event, 'Choose the event');
       const n = node.sources?.length || 0;
       return say(label || 'Event', node.event ? (n ? `${n} ${n === 1 ? 'source' : 'sources'}` : 'Any source') : '');
+    }
+    case 'hook': {
+      signInNeeds(node, need);
+      return say(label || 'HTTP request arrives', node.auth === 'none' ? 'No sign-in' : SIGN_INS[node.auth] || '');
+    }
+    case 'http': {
+      chosen(node.url, 'Write the address');
+      signInNeeds(node, need);
+      const host = hostOf(node.url);
+      return say(label || 'Send HTTP request', host ? `${node.method} to ${host}` : '');
     }
     case 'time': {
       if (node.at) return say(`${daysList(node.days) || 'Every day'} at ${node.at}`);
@@ -780,7 +803,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   }
 
   function remember(before) {
-    past.push(before);
+    past.push(bare(before));
     if (past.length > STEPS_AT_MOST) past.shift();
     future = [];
   }
@@ -791,8 +814,9 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     stretch = null;
     const before = state();
     alter();
-    if (state() === before) return false;
-    if (!quiet) remember(before);
+    const after = state();
+    if (after === before) return false;
+    if (!quiet && isStep(before, after)) remember(before);
     changed();
     return true;
   }
@@ -802,8 +826,8 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     stretch = null;
     if (!from.length) return;
     const node = picked() && JSON.stringify(picked());
-    to.push(state());
-    Object.assign(data, JSON.parse(from.pop()));
+    to.push(bare(state()));
+    Object.assign(data, restored(from.pop(), data.nodes));
     changed();
     if (picked() && JSON.stringify(picked()) !== node) tell();
   }
@@ -1331,10 +1355,13 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   function update(node) {
     const now = Date.now();
     const more = stretch?.id === node.id && now - stretch.at < 1000 && !future.length;
+    // A keystroke of a secret is no step (xsecret.js), so what follows it starts one of its own.
+    const old = data.nodes.find((n) => n.id === node.id);
+    const step = !old || isStep(JSON.stringify(old), JSON.stringify(node));
     if (change(() => {
       const at = data.nodes.findIndex((n) => n.id === node.id);
       if (at >= 0) data.nodes[at] = copyOf(node);
-    }, more)) stretch = { id: node.id, at: now };
+    }, more) && step) stretch = { id: node.id, at: now };
   }
 
   function setStatus(map) {

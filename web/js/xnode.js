@@ -1,14 +1,16 @@
 // XRules, the settings of one node beside the canvas: what it does in a sentence, its parameters, and the names it is
 // labelled with (the service looks no names up). The events and their sources are read by rule look-aheads, which make
 // nothing; who sees it and what is shown go by the one picker.
-import { h, choiceChips, byName } from './util.js';
+import { h, choiceChips, byName, toast } from './util.js';
+import { unfilled } from './ui.js';
 import { get, post } from './api.js';
 import { S, onReset } from './state.js';
 import { control, names as linkNames, learn, choiceWords, thingsOf, pickLinks, filler, formRow as row, chooser, ALL_GROUPS } from './fields.js';
 import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
-import { nodeWords, kindName, kindHelp, familyName } from './xcanvas.js';
+import { nodeWords, kindName, kindHelp, familyName, SIGN_INS } from './xcanvas.js';
 import { lower, ruleDay, nodeKind, RELATIONS } from './xwords.js';
 import { kindOf } from './xpoints.js';
+import { keeps } from './xsecret.js';
 
 export const LABEL_AT_MOST = 60;
 const cut = (text) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, LABEL_AT_MOST);
@@ -293,8 +295,92 @@ function wallRows(now, set, put, alive) {
   if (s.kind === 'cameras' && s.cameras.some((c) => !nameById(c))) thingsOf('cameras').then(draw, () => {});
 }
 
+// ---------- the two HTTP nodes
+
+const INCOMING = ['none', 'basic', 'digest', 'bearer', 'apikey', 'query'];
+const OUTGOING = ['none', 'basic', 'digest', 'bearer', 'apikey'];
+const BODIES = [['json', 'JSON'], ['text', 'Text'], ['form', 'Form'], ['xml', 'XML']];
+const HEADERS_AT_MOST = 10;
+
+/** A line of text; `set` is told every change. */
+function field(label, value, set, more = {}) {
+  const el = h('ak-field', { 'aria-label': label, class: 'cam-in text', value: value || '', ...more });
+  el.addEventListener('input', () => set(String(el.value || '')));
+  return el;
+}
+
+/** How somebody signs in, with what that way asks for. A secret is never shown: only whether one is set. */
+function signRows(kind, now, set, schemes, draw, stored) {
+  const node = now();
+  const out = [choice('Sign-in', schemes.map((s) => [s, SIGN_INS[s]]), node.auth || 'none', (auth) => {
+    set({ auth, user: undefined, name: undefined, secret: keeps(stored(), { ...now(), auth }) ? { set: true } : {} });
+    draw();
+  })];
+  if (node.auth === 'basic' || node.auth === 'digest') out.push(row('User name', field('User name', node.user, (v) => set({ user: v || undefined }), { maxlength: '100' })));
+  if (node.auth === 'apikey' || node.auth === 'query') {
+    const what = node.auth === 'query' ? 'Parameter' : 'Header';
+    out.push(row(what, field(what, node.name, (v) => set({ name: v || undefined }), { maxlength: '64' })));
+  }
+  if (node.auth && node.auth !== 'none') {
+    const word = node.auth === 'bearer' ? 'Token' : node.auth === 'apikey' || node.auth === 'query' ? 'Key' : 'Password';
+    const kept = () => keeps(stored(), now());
+    out.push(row(word, unfilled(field(word, node.secret?.value, (v) => set({ secret: v ? { value: v } : kept() ? { set: true } : {} }), { type: 'password', maxlength: '500', placeholder: kept() ? 'Set. Type a new one to replace it.' : '' }))));
+  }
+  return out;
+}
+
+function hookRows(now, set, put, stored) {
+  const draw = () => {
+    const key = stored()?.key;
+    const address = key && now().key !== 'new' ? `${location.origin}/api/hook/${key}` : '';
+    const copy = () => navigator.clipboard.writeText(address).then(() => toast('Copied', { kind: 'ok' }), (e) => toast(e.message, { kind: 'bad' }));
+    put(
+      row('Name', field('Name', now().label, (v) => set({ label: v.slice(0, LABEL_AT_MOST) || undefined }), { maxlength: String(LABEL_AT_MOST) })),
+      row('Address', h('span', { class: 'xr-address' },
+        h('code', {}, address || (key ? 'A new address is made when you save.' : 'The address is made when you save.')),
+        address && navigator.clipboard ? h('button', { class: 'pill tiny', type: 'button', onclick: copy }, 'Copy') : null,
+        address ? h('button', { class: 'pill tiny', type: 'button', 'data-tip': 'The address there is stops working when the rule is saved.', onclick: () => { set({ key: 'new' }); draw(); } }, 'New address') : null)),
+      signRows('hook', now, set, INCOMING, draw, stored));
+  };
+  draw();
+}
+
+function httpRows(now, set, put, stored) {
+  const draw = () => {
+    const node = now();
+    const headers = node.headers || [];
+    const change = (list) => set({ headers: list.length ? list : undefined });
+    const alter = (i, patch) => change((now().headers || []).map((x, at) => (at === i ? { ...x, ...patch } : x)));
+    const secure = h('ak-switch', { checked: !!node.anyCertificate || null, 'aria-label': 'Accept any certificate' });
+    secure.addEventListener('change', () => {
+      const anyCertificate = !!secure.checked;
+      const is = now();
+      // A stored secret is not for a server whose certificate is no longer checked: type it again.
+      set({ anyCertificate, secret: is.secret?.value ? is.secret : keeps(stored(), { ...is, anyCertificate }) ? { set: true } : {} });
+      draw();
+    });
+    put(
+      row('Name', field('Name', node.label, (v) => set({ label: v.slice(0, LABEL_AT_MOST) || undefined }), { maxlength: String(LABEL_AT_MOST) })),
+      choice('Method', [['GET', 'GET'], ['POST', 'POST']], node.method, (method) => { set({ method }); draw(); }),
+      row('Address', field('Address', node.url, (v) => set({ url: v }), { maxlength: '2000', placeholder: 'https://vms.example/path?rule={rule}' })),
+      headers.map((x, i) => row(`Header ${i + 1}`, h('span', { class: 'xr-pair' },
+        field(`Name of header ${i + 1}`, x.name, (v) => alter(i, { name: v }), { maxlength: '64', placeholder: 'Name' }),
+        field(`Value of header ${i + 1}`, x.value, (v) => alter(i, { value: v }), { maxlength: '500', placeholder: 'Value' }),
+        h('button', { class: 'pill tiny', type: 'button', 'aria-label': `Remove header ${i + 1}`, onclick: () => { change(now().headers.filter((_, at) => at !== i)); draw(); } }, 'Remove')))),
+      headers.length < HEADERS_AT_MOST ? row('Headers', h('button', { class: 'pill tiny', type: 'button', onclick: () => { change([...(now().headers || []), { name: '', value: '' }]); draw(); } }, 'Add a header')) : null,
+      node.method === 'POST' ? [choice('Body is', BODIES, node.content || 'json', (content) => set({ content })),
+        row('Body', field('Body', node.body, (v) => set({ body: v || undefined }), { rows: '5', maxlength: '8192' }))] : null,
+      signRows('http', now, set, OUTGOING, draw, stored),
+      row('Accept any certificate', secure),
+      h('p', { class: 'xr-note sec' }, 'In the address, the headers and the body: {rule}, {time}, {event}, {source}, {eventId}, {sourceId}, {sourceType}.'));
+  };
+  draw();
+}
+
 /** The rows of one kind; `put(...rows)` fills the card, keeping the focus where it was. */
-function editor(kind, { now, set, put, points, alive }) {
+function editor(kind, { now, set, put, points, alive, stored }) {
+  if (kind === 'hook') return hookRows(now, set, put, stored);
+  if (kind === 'http') return httpRows(now, set, put, stored);
   if (kind === 'event') return eventRows(now, set, put, alive);
   if (kind === 'wall') return wallRows(now, set, put, alive);
   if (kind === 'time') {
@@ -385,10 +471,10 @@ export function nodePanel(node, ctx) {
     last = next;
     ctx.update(next);
   };
-  editor(node.kind, { now, set, put, points: ctx.points, alive });
+  editor(node.kind, { now, set, put, points: ctx.points, alive, stored: () => ctx.stored(node.id) });
   const family = familyName(node.kind);
   const action = family === 'Action';
-  const source = node.kind === 'event' || node.kind === 'time';
+  const source = node.kind === 'event' || node.kind === 'time' || node.kind === 'hook';
   const tip = source ? 'Shows what would happen now and changes nothing.' : '';
   const run = (text, act) => h('button', { class: 'pill small', type: 'button', disabled: !!ctx.blocked(), 'data-tip': ctx.blocked() || tip || null, onclick: act }, text);
   const bar = h('div', { class: 'xr-runbar' }, action ? run('Run now', () => ctx.runNow(node.id)) : null, source ? run('Test', () => ctx.test(node.id, false)) : null);
