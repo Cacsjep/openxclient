@@ -180,7 +180,9 @@ again. When the device answers but says no, such as for an address it does not h
 number is divided by the factor, so the same factor works for reading and writing. A fixed number that does not fit
 the type cannot be saved; a picked value that does not fit is not written, and the run log says so. For the whole
 number types the run log says what was written after rounding, for a floating-point number the number asked for. A
-write is sent once; each is written to [Activity](../activity-log/).
+write is sent once. [Activity](../activity-log/) does not list every write: a node is entered when its write ends
+otherwise than before (it works, it fails, it fails for another reason) and else once an hour, with the number of
+writes in between. A **Run now** and a test with actions are always entered. The run log keeps every run.
 
 For example, an energy meter and a relay box: a "Modbus value" node reads input register 0 of the meter as
 `float32` every 10 seconds, with the value name `power`. "Compare" asks whether `{power}` is above 3000, and "Only if"
