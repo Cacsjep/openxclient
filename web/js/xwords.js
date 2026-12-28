@@ -116,7 +116,8 @@ const saidWords = (a, unit) => {
 };
 
 /**
- * The status message of the service as the canvas wants it: { node id: { lines: [{ text, tone }], on } }. `title(node)`
+ * The status message of the service as the canvas wants it: { node id: { lines: [{ text, tone }], on } }. A line may
+ * have `short`, what a chip says of it, and that of a join's input has `seen`. `title(node)`
  * names a node, `time(ms)` writes a moment, `unit(id)` is the unit of the data point of a node, `now` is in milliseconds.
  */
 export function liveStatus(rule, status, now, { title, time, unit }) {
@@ -128,12 +129,12 @@ export function liveStatus(rule, status, now, { title, time, unit }) {
         const wire = rule.wires.find((w) => w.to === s.node && w.slot === input.slot);
         const from = wire && rule.nodes.find((n) => n.id === wire.from);
         if (!from) continue;
-        put(s.node, input.seen ? { text: `${title(from)}, seen ${ago(now - input.seen)}`, tone: 'ok' } : { text: `${title(from)}, not seen yet`, tone: 'off' });
+        put(s.node, input.seen ? { text: `${title(from)}, seen ${ago(now - input.seen)}`, tone: 'ok', seen: true } : { text: `${title(from)}, not seen yet`, tone: 'off', seen: false });
       }
     } else if ('until' in s) {
-      put(s.node, s.until > now ? { text: `Blocks for ${left(s.until - now)} s` } : { text: 'Ready', tone: 'off' });
+      put(s.node, s.until > now ? { text: `Blocks for ${left(s.until - now)} s`, short: `${left(s.until - now)} s` } : { text: 'Ready', short: 'ready', tone: 'off' });
     } else if ('waiting' in s) {
-      put(s.node, s.waiting ? { text: `${s.waiting} waiting${s.next ? `, next in ${left(s.next - now)} s` : ''}` } : { text: 'Nothing waiting', tone: 'off' });
+      put(s.node, s.waiting ? { text: `${s.waiting} waiting${s.next ? `, next in ${left(s.next - now)} s` : ''}`, short: `${s.waiting} waiting` } : { text: 'Nothing waiting', short: 'none waiting', tone: 'off' });
     } else if ('on' in s) {
       put(s.node, s.on ? { text: 'True now', tone: 'ok' } : { text: 'False now', tone: 'off' });
       out[s.node].on = !!s.on;

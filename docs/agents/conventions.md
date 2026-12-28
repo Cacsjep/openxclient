@@ -1217,6 +1217,16 @@ and watched.
   or of the rule, 300 px (270 up to 1400 px of window); or the data points. Below: the events that come in and the
   runs of the rules. The height between the two is dragged or set with the arrow keys and kept in the browser
   (`oxc.xrules.split`).
+- The canvas (owner's choice of a draft, "logic on the wire"): events, time nodes and actions are pills with the icon in
+  a round badge, the name and one quiet line (the parameters, or the status while there is one). "Once in", "Wait" and
+  "Only if" are chips on the wire, with their live value after a dot. A join is a small box with its inputs on the left.
+  A schedule or a comparison that one "Only if" takes, and nothing else, is not drawn: the chip says it ("only if …"),
+  and while the chip is chosen it stands under it with a cross, beside "+ condition". A state taken by several or by
+  none is a chip of its own with a thin blue wire; only then is there a legend. Deleting an "Only if" deletes the
+  conditions said in it. A node's wires run at the same height below its stored place whatever its shape, so equal
+  `y` is a straight line. A node added after another, or into a wire, lands on that line, and what follows moves on where
+  there is no room. "Tidy up" makes each connected part a row, and continues one that is wider than the canvas in a
+  further line.
 - A rule is edited as a draft. Save (Ctrl+S) stores it whole; choosing another item or leaving the page asks. The switch On and
   Off of a stored rule writes at once, onto the rule as stored. What the service refuses is shown as its sentence.
   A change by somebody else never replaces an edit: a banner offers to load it.

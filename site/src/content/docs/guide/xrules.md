@@ -20,10 +20,18 @@ not chosen yet; switching it on says what is missing.
 
 ## Events and conditions
 
-A wire carries one of two things, and they look different:
+A wire carries one of two things:
 
-- An **event** is a moment: something happened. Its wire is dashed.
-- A **state** is true or false for as long as it lasts. Its wire is solid. Only **Only if** takes a state.
+- An **event** is a moment: something happened. It runs along the wire from left to right.
+- A **state** is true or false for as long as it lasts. Only **Only if** takes a state.
+
+Events and actions are the rounded boxes. **Once in**, **Wait** and **Only if** sit on the wire as small labels, so a
+simple rule reads as one line: "Motion started", "once in 30 s", "only if 22:00 to 06:00", "Add a bookmark". Point at a
+wire and press **+** to put a node into it.
+
+A condition stands inside its **only if**. Press the "only if" to see its conditions under it: press one to set it,
+remove it with its cross, or add one with **+ condition**. A state that several **only if** use, or none yet, is shown by
+itself with a thin blue wire.
 
 ## The nodes
 
