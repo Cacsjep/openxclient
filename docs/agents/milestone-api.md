@@ -1330,7 +1330,7 @@ or two of their recordings each, one of two cameras, every one lifted again and 
   id. **Moving a view to another folder** (dragged onto it, or "Move to…") makes it anew there, whole (every cell as it was,
   each with an id of its own), then deletes the old one (`move_xview`); a name the folder has is refused before anything is sent,
   and when the old one cannot be deleted the answer (502, `made`) and Activity say both are there. Once the new view stands, the
-  XVideo-Wall entries that show the old one are pointed at it, under `store.editing()` (`walls_follow`). The service keeps no view
+  rules of XRules that show the old one are pointed at it, under `store.editing()` (`rules_follow`). The service keeps no view
   (2.9), so nothing is forgotten after a write.
 - **Folders** (`create_folder`, `rename_folder`, `delete_folder`, with the user's own login): a new one goes into any group but the private
   group of somebody else, directly into a group at the top too (where the Smart Client keeps its views; a view directly there
@@ -1813,7 +1813,7 @@ read-only list of source kinds), generic events (`dataSource` an enum of
 `shadowId`). **2026 R2 refuses every expression with the types Search and Match** ("Expression is out of
 range"); a regular expression is taken.
 
-### 6.18 The events socket (XVideo-Wall)
+### 6.18 The events socket (XRules, XVideo-Wall)
 
 `wss://vms.example/api/ws/events/v1` of the management server, with an OAuth token in the `Authorization` header
 (`events.rs`, `wall.rs`). Nothing is written to Milestone: a session and a subscription store nothing.
@@ -1844,7 +1844,11 @@ range"); a regular expression is taken.
   each came on the socket with `type` the event's id and `source` `userDefinedEvents/<the event's id>` (not
   `externals`, as a rule names its source), 6 to 8 ms after the event's own `time`, and before the trigger route had
   answered (that took 18 to 31 ms). The event was deleted through the product afterwards and reads 404.
-- The listener's events are matched by the entries' event type and sources: no source, or `externals`, is any
+- While a page wants the feed of XRules the subscription is `eventTypes: ["*"]`.
+- [U] What a rule of XRules does with the **service account** was never tried against a real system: a bookmark
+  made with the token of the service's `Login` (the calls were measured with a user's own), a user-defined event
+  triggered and an output switched by it. The service account needs those rights in its role.
+- The listener's events are matched by the event type and sources of the rules' "Event" nodes: no source, or `externals`, is any
   source; a kind without an id is all of that kind; the built-in "All cameras" groups and device groups (resolved to
   their members every 5 minutes; a reading that fails keeps those of before and is tried again after 30 s) count for their devices. [U] the `source` of other kinds of events (device
   events are expected as `cameras/<id>`, as the stand-in of the tests has them).

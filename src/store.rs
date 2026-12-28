@@ -106,6 +106,9 @@ impl Store {
              CREATE TABLE IF NOT EXISTS views(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS open_tasks(id TEXT PRIMARY KEY, what TEXT NOT NULL, time TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS walls(id TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS points(id TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS xrules(id TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS xrule_log(id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, rule TEXT NOT NULL, name TEXT NOT NULL, test INTEGER NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS dashboards(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS alarm_views(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS maps(id TEXT PRIMARY KEY, json TEXT NOT NULL);
@@ -400,21 +403,82 @@ impl Store {
         self.delete("work_schedules", "the removal of the work schedule", id)
     }
 
-    // ---------- entries of XVideo-Wall
+    // ---------- what earlier versions kept of XVideo-Wall, to become rules of XRules
 
-    pub fn walls(&self) -> Vec<crate::wall::Entry> {
-        let mut all: Vec<crate::wall::Entry> = self.read("walls");
+    /// What earlier versions kept, until the start has made rules of it (`xengine.rs`).
+    pub fn walls(&self) -> Vec<crate::xengine::WallEntry> {
+        let mut all: Vec<crate::xengine::WallEntry> = self.read("walls");
         all.sort_by_key(|w| w.name.to_lowercase());
         all
     }
 
-    pub fn try_save_wall(&self, w: &mut crate::wall::Entry) -> Result<(), String> {
+    /// Only tests write entries of earlier versions.
+    #[cfg(test)]
+    pub fn try_save_wall(&self, w: &mut crate::xengine::WallEntry) -> Result<(), String> {
         w.modified = Utc::now();
         self.upsert("walls", "the XVideo-Wall entry", w.id, w)
     }
 
     pub fn try_delete_wall(&self, id: Uuid) -> Result<(), String> {
         self.delete("walls", "the removal of the XVideo-Wall entry", id)
+    }
+
+    // ---------- data points (points.rs, which alone writes them: it sets their times)
+
+    pub fn points(&self) -> Vec<crate::points::Point> {
+        self.read("points")
+    }
+
+    pub fn try_save_point(&self, p: &crate::points::Point) -> Result<(), String> {
+        self.upsert("points", "the data point", p.id, p)
+    }
+
+    pub fn try_delete_point(&self, id: Uuid) -> Result<(), String> {
+        self.delete("points", "the removal of the data point", id)
+    }
+
+    // ---------- rules of XRules and their run log (xengine.rs, which alone writes them)
+
+    pub fn xrules(&self) -> Vec<crate::xrules::Rule> {
+        self.read("xrules")
+    }
+
+    pub fn try_save_xrule(&self, r: &crate::xrules::Rule) -> Result<(), String> {
+        self.upsert("xrules", "the rule", r.id, r)
+    }
+
+    pub fn try_delete_xrule(&self, id: Uuid) -> Result<(), String> {
+        self.delete("xrules", "the removal of the rule", id)
+    }
+
+    /// Writes a row of the run log, which gets its id, and takes away the oldest beyond `LOG_KEPT`.
+    pub fn add_rule_log(&self, row: &mut crate::xengine::LogRow) -> Result<(), String> {
+        let db = self.db();
+        let done = (|| -> rusqlite::Result<usize> {
+            let tx = db.unchecked_transaction()?;
+            tx.execute("INSERT INTO xrule_log(time, rule, name, test, outcome, detail) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", params![row.time, row.rule.to_string(), row.name, row.test, row.outcome, row.detail.to_string()])?;
+            let id = tx.last_insert_rowid();
+            tx.execute("DELETE FROM xrule_log WHERE id <= (SELECT id FROM xrule_log ORDER BY id DESC LIMIT 1 OFFSET ?1)", params![crate::xengine::LOG_KEPT])?;
+            tx.commit()?;
+            row.id = id;
+            Ok(1)
+        })();
+        drop(db);
+        wrote("a row of the run log", done)
+    }
+
+    /// At most 200 rows of the run log, newest first: those before the row `before`, of one rule
+    /// when one is named.
+    pub fn rule_log(&self, rule: Option<Uuid>, before: Option<i64>, take: u32) -> Vec<crate::xengine::LogRow> {
+        let db = self.db();
+        let Ok(mut q) = db.prepare("SELECT id, time, rule, name, test, outcome, detail FROM xrule_log WHERE id < ?1 AND (?2 = '' OR rule = ?2) ORDER BY id DESC LIMIT ?3") else { return vec![] };
+        let of = rule.map(|r| r.to_string()).unwrap_or_default();
+        let rows = q.query_map(params![before.unwrap_or(i64::MAX), of, take.min(200)], |r| {
+            Ok(crate::xengine::LogRow { id: r.get(0)?, time: r.get(1)?, rule: Uuid::parse_str(&r.get::<_, String>(2)?).unwrap_or_default(), name: r.get(3)?, test: r.get(4)?, outcome: r.get(5)?, detail: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default() })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default();
+        rows
     }
 
     // ---------- dashboards

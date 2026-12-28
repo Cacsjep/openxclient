@@ -70,6 +70,7 @@ mod loginproviders;
 mod logcsv;
 mod overall;
 mod patrols;
+mod points;
 mod port;
 mod presets;
 pub(crate) mod reasons;
@@ -81,6 +82,12 @@ pub(crate) mod support;
 mod viewing;
 mod walls;
 mod warnings;
+mod xrules;
+
+// What a rule of XRules does at Milestone, as the routes do it (xengine.rs).
+pub(crate) use bookmarks::add as add_bookmark;
+pub(crate) use devadmin::switch_now;
+pub(crate) use events::{not_raised, raise};
 use roles::forget_group_values;
 pub(crate) use streams::meaning as stream_setting;
 
@@ -452,6 +459,10 @@ pub struct AppState {
     pub ptz: Arc<crate::ptz::Ptz>,
     /// XVideo-Wall: the pages that follow it and the events socket it listens to.
     pub wall: Arc<crate::wall::Wall>,
+    /// Data points: named numbers of our own.
+    pub points: Arc<crate::points::Points>,
+    /// The rules of XRules, what they remember and their run log.
+    pub xrules: Arc<crate::xengine::XRules>,
     pub sessions: Mutex<HashMap<String, Session>>,
     /// The sign-ins that were tried lately, and how many may ask Milestone at once.
     pub signins: SignIns,
@@ -614,7 +625,7 @@ pub(crate) fn note_refused(app: &App, who: &str, action: &str, detail: &str, e: 
     app.store.audit(who, action, &with_why(detail, &e.why()), false);
 }
 
-fn with_why(detail: &str, why: &str) -> String {
+pub(crate) fn with_why(detail: &str, why: &str) -> String {
     let mut why = crate::models::cut(crate::log::scrub(why).trim().trim_end_matches('.'), WHY_AT_MOST);
     let mut open = 0i32;
     if why.chars().any(|c| { open += i32::from(c == '(') - i32::from(c == ')'); open < 0 }) || open != 0 {
@@ -792,7 +803,7 @@ pub(crate) fn admin_only(_method: &Method, path: &str) -> bool {
     let under = |top: &str| path == top || path.strip_prefix(top).is_some_and(|rest| rest.starts_with('/'));
     // Removing a rule Milestone cannot read goes past Milestone's own checks (its configuration interface): administrators only.
     let unreadable_rule = path.starts_with("rules/") && path.ends_with("/remove-unreadable");
-    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events", "viewitems", "status/mobile", "status/online"].into_iter().any(under)
+    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "xrules", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events", "viewitems", "status/mobile", "status/online", "points"].into_iter().any(under)
 }
 
 const ADMIN_ONLY: &str = "Only members of the Administrators role in Milestone may do this";
@@ -3887,10 +3898,15 @@ pub fn routes() -> Router<App> {
         .route("/api/status/online", get(crate::mip::get_online))
         .route("/api/status/refresh", post(crate::sysstatus::post_refresh))
         .route("/api/live/{camera}", get(live_view))
-        .route("/api/walls", get(walls::list).post(walls::create))
-        .route("/api/walls/{id}", put(walls::change).delete(walls::remove))
-        .route("/api/walls/{id}/show", post(walls::show_now))
         .route("/api/wall", get(walls::socket))
+        .route("/api/xrules", get(xrules::list).post(xrules::create))
+        .route("/api/xrules/live", get(xrules::live))
+        .route("/api/xrules/log", get(xrules::log))
+        .route("/api/xrules/{id}", put(xrules::change).delete(xrules::remove))
+        .route("/api/xrules/{id}/test", post(xrules::test))
+        .route("/api/xrules/{id}/run", post(xrules::run))
+        .route("/api/points", get(points::list).post(points::create))
+        .route("/api/points/{id}", put(points::change).delete(points::remove))
         .route("/api/warnings/dismiss", post(warnings::dismiss))
         .route("/api/workschedules", post(save_work_schedule))
         .route("/api/workschedules/{id}", delete(delete_work_schedule))
@@ -4179,6 +4195,9 @@ mod tests {
         let conn = Arc::new(Conn::new(store.clone()));
         let recorders = Arc::new(crate::recorders::Recorders::new(conn.clone(), store.clone()));
         let live = crate::live::Live::new(conn.clone(), recorders.clone(), store.clone());
+        let wall = crate::wall::Wall::new(store.clone(), conn.clone());
+        let points = crate::points::Points::new(store.clone());
+        let xrules = crate::xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone());
         let app: App = Arc::new(AppState {
             store: store.clone(),
             conn: conn.clone(),
@@ -4190,7 +4209,9 @@ mod tests {
             searches: crate::metasearch::Searches::new(live.clone()),
             object_searches: crate::objectsearch::ObjectSearches::new(live.clone()),
             ptz: crate::ptz::Ptz::new(live.clone()),
-            wall: crate::wall::Wall::new(store.clone(), conn.clone()),
+            wall,
+            points,
+            xrules,
             live,
             recorders,
             sysstatus: crate::sysstatus::SysStatus::default(),
@@ -4393,7 +4414,7 @@ mod tests {
             let licence = path.starts_with("/api/licenses") && method != "GET";
             let file = path.ends_with("/csv") || path.ends_with("/pdf") || path.ends_with("/file") || path.ends_with("/video") || path.ends_with("/picture") || path.ends_with("/export")
                 || ["/api/reports/{id}/{kind}", "/api/settings/report/{id}"].contains(&path) || path.starts_with("/api/viewing/maptiles/") || path.starts_with("/api/viewing/mapassets/");
-            let socket = ["/api/live/{camera}", "/api/archive", "/api/sound/{camera}", "/api/ptz/{camera}", "/api/archive/search", "/api/archive/objects", "/api/wall"].contains(&path);
+            let socket = ["/api/live/{camera}", "/api/archive", "/api/sound/{camera}", "/api/ptz/{camera}", "/api/archive/search", "/api/archive/objects", "/api/wall", "/api/xrules/live"].contains(&path);
             assert!(!(signs_in || guarded || licence || file || socket), "{}: {method} {path} is never a tool", tool.name);
         }
     }
@@ -4441,7 +4462,7 @@ mod tests {
             // Without a session: nothing, whatever the route.
             assert_eq!(ask(at, method, path, &[json], "{}").await, (401, "Sign in first".into()), "{method} {path} without a session");
             // What is OpenXClient's own: not for who is no administrator, reading included.
-            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events", "/api/viewitems", "/api/status/mobile", "/api/status/online"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
+            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/xrules", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events", "/api/viewitems", "/api/status/mobile", "/api/status/online", "/api/points"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
             let (status, said) = ask(at, method, path, &[("Cookie", "oxc_session=plain"), json], "{}").await;
             assert_eq!(status == 403 && said == ADMIN_ONLY, own, "{method} {path} for who is no administrator: {status} {said}");
         }
@@ -7917,7 +7938,7 @@ mod tests {
         app.store.audit("anna.keller", "Notification profile changed", "Night mail: recipients: [\"night.lead@mail.corp.example\"] -> [\"ward.boss@mail.corp.example\"]", true);
         app.store.audit("anna.keller", "Archive opened", &format!("Gate North Camera{}", reasons::because("Burglary \"case 7\" | told by Peter Pan")), true);
         // A name that Activity alone does not teach: the detail of an entry with many users is too long for it.
-        app.store.try_save_wall(&mut crate::wall::Entry { name: "Westwing Lobby".into(), ..Default::default() }).unwrap();
+        app.xrules.save(crate::xrules::Rule { id: uuid::Uuid::new_v4(), name: "Westwing Lobby".into(), enabled: false, modified: Default::default(), nodes: vec![], wires: vec![] }).unwrap();
         app.store.audit("anna.keller", "XVideo-Wall entry created", &format!("Westwing Lobby: when Motion from Gate; to {}; shows nothing", "somebody, ".repeat(50)), true);
         let json = ("Content-Type", "application/json");
         let admin = [("Cookie", "oxc_session=tok"), json];
@@ -8902,26 +8923,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_xvideo_wall_entry_that_shows_a_view_follows_it_when_the_view_is_moved() {
+    async fn a_rule_that_shows_a_view_follows_it_when_the_view_is_moved() {
         let (base, _milestone) = folders_milestone();
         let (app, at) = served("move-views-wall", Some(&base), true).await;
         sign_in(&app, "shift", "shifter", true, &base);
         let tester = [("Cookie", "oxc_session=shift"), ("Content-Type", "application/json")];
-        let shows = |name: &str, id: &str| crate::wall::Entry { name: name.into(), show: crate::wall::Show { kind: "xview".into(), id: id.into(), ..Default::default() }, ..Default::default() };
-        let mut lobby = shows("Lobby", XV_GATES);
-        let mut other = shows("Yard", VF_NIGHT);
-        app.store.try_save_wall(&mut lobby).unwrap();
-        app.store.try_save_wall(&mut other).unwrap();
+        let shows = |name: &str, id: &str| serde_json::from_value::<crate::xrules::Rule>(json!({ "name": name, "nodes": [{ "id": "w", "x": 0, "y": 0, "kind": "wall", "who": {}, "show": { "kind": "xview", "id": id } }] })).unwrap();
+        let lobby = app.xrules.save(shows("Lobby", XV_GATES)).unwrap();
+        let other = app.xrules.save(shows("Yard", VF_NIGHT)).unwrap();
         let (status, moved, _) = ask_cookie(at, "POST", &format!("/api/viewing/xprotect/views/{XV_GATES}/move"), &tester, &json!({ "group": VF_NIGHT }).to_string()).await;
         assert_eq!(status, 200, "{moved}");
         let new_id = moved["view"]["id"].as_str().unwrap().to_string();
-        let walls = app.store.walls();
-        let now = |name: &str| walls.iter().find(|w| w.name == name).unwrap().clone();
-        assert_eq!(now("Lobby").show.id, new_id);
-        assert!(now("Lobby").modified > lobby.modified);
-        assert_eq!(now("Yard"), other, "an entry of another view stays as it was");
+        let shown = |id: uuid::Uuid| match &app.xrules.get(id).unwrap().nodes[0].kind {
+            crate::xrules::Kind::Wall { show, .. } => show.id.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(shown(lobby.id), new_id);
+        assert!(app.xrules.get(lobby.id).unwrap().modified > lobby.modified);
+        assert_eq!(app.xrules.get(other.id), Some(other), "a rule of another view stays as it was");
         let entries = app.store.audit_page("XProtect view moved", 0, 20).0.into_iter().map(|e| (e.detail, e.success)).collect::<Vec<_>>();
-        assert_eq!(entries, [("Private / Gates -> Night; XVideo-Wall entry “Lobby” follows it".to_string(), true)]);
+        assert_eq!(entries, [("Private / Gates -> Night; XRules rule “Lobby” follows it".to_string(), true)]);
     }
 
     #[tokio::test]
@@ -11361,58 +11382,257 @@ mod tests {
         assert!(drafts.lock().unwrap().iter().all(|b| !b.contains("stopRuleType") && !b.contains("timerTime") && !b.contains("stopActions") && !b.contains("stop.")));
     }
 
+    const RULE_MOTION: &str = "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77";
+
+    /// An "Event" node wired to a data point that counts one.
+    fn counting_rule(point: uuid::Uuid) -> Value {
+        json!({ "name": "Gate", "enabled": true,
+            "nodes": [
+                { "id": "a", "x": 0, "y": 0, "kind": "event", "group": "DevicePredefined", "event": RULE_MOTION },
+                { "id": "p", "x": 300, "y": 0, "kind": "point", "point": point.to_string(), "op": "up" }
+            ],
+            "wires": [{ "from": "a", "to": "p", "slot": 0 }] })
+    }
+
+    /// Writes the waiting rows of the run log until there are `n`.
+    async fn logged(app: &App, n: usize) {
+        for _ in 0..500 {
+            app.xrules.flush();
+            if app.store.rule_log(None, None, 200).len() >= n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("no {n} rows in the log: {:?}", app.store.rule_log(None, None, 200));
+    }
+
     #[tokio::test]
-    async fn xvideo_wall_entries_are_for_administrators_checked_against_milestone_and_audited() {
-        const MOTION: &str = "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77";
-        const CAM: &str = "cccccccc-1111-4000-8000-000000000001";
-        let base = stand_in(|head, _| {
-            let line = head.lines().next().unwrap_or("").to_string();
-            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
-            if line.contains("/API/IDP/connect/token") {
-                return (200, TOKEN.into());
-            }
-            match path.as_str() {
-                "sites" => (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into()),
-                "eventTypes" => (200, json!({ "array": [{ "id": MOTION.to_uppercase(), "displayName": "Motion started" }] }).to_string()),
-                "basicUsers" => (200, json!({ "array": [{ "sid": "S-ANNA", "displayName": "anna", "name": "anna", "status": "Enabled" }] }).to_string()),
-                "cameras?disabled" => (200, json!({ "array": [{ "id": CAM, "name": "Door" }] }).to_string()),
-                p if p.starts_with("roles") => (200, "{\"array\":[]}".into()),
-                _ => (404, String::new()),
-            }
-        });
-        let (app, at) = served("walls", Some(&base), true).await;
-        sign_in(&app, "plain", "plain user", false, &base);
+    async fn rules_of_xrules_are_for_administrators_checked_and_audited() {
+        let (app, at) = served("xrules-routes", None, true).await;
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
         let (json_type, admin, plain) = (("Content-Type", "application/json"), ("Cookie", "oxc_session=tok"), ("Cookie", "oxc_session=plain"));
-        let entry = |name: &str, event: &str, users: &[&str]| json!({ "name": name, "enabled": true, "when": { "group": "DevicePredefined", "event": event, "sources": [] }, "who": { "users": users, "groups": [] }, "show": { "kind": "cameras", "cameras": [CAM], "cell": 2 }, "for": 60 }).to_string();
-        // Not for who is no administrator, reading included.
-        assert_eq!(ask(at, "GET", "/api/walls", &[plain], "").await, (403, ADMIN_ONLY.into()));
-        assert_eq!(ask(at, "POST", "/api/walls", &[plain, json_type], &entry("Door", MOTION, &["S-ANNA"])).await, (403, ADMIN_ONLY.into()));
-        // What it names must be there: the event, the user.
-        assert_eq!(ask(at, "POST", "/api/walls", &[admin, json_type], &entry("Door", "aaaaaaaa-0000-4000-8000-000000000009", &["S-ANNA"])).await, (400, "Milestone does not name this event. Choose it again.".into()));
-        assert_eq!(ask(at, "POST", "/api/walls", &[admin, json_type], &entry("Door", MOTION, &["S-NOBODY"])).await, (400, "The user S-NOBODY is not known to Milestone.".into()));
-        assert!(app.store.walls().is_empty());
-        let (status, made) = ask(at, "POST", "/api/walls", &[admin, json_type], &entry("Door", MOTION, &["s-anna"])).await;
-        assert_eq!(status, 200, "{made}");
-        let id = app.store.walls()[0].id;
-        assert_eq!(ask(at, "POST", "/api/walls", &[admin, json_type], &entry("door", MOTION, &["S-ANNA"])).await, (409, "An XVideo-Wall entry named “door” exists already.".into()));
-        let (status, listed) = ask(at, "GET", "/api/walls", &[admin], "").await;
-        let listed: Value = serde_json::from_str(&listed).unwrap();
-        assert_eq!((status, listed["names"][MOTION].as_str(), listed["names"]["S-ANNA"].as_str(), listed["names"][CAM].as_str()), (200, Some("Motion started"), Some("anna"), Some("Door")));
-        let seen = |name: &str| { let mut e: Value = serde_json::from_str(&entry(name, MOTION, &["S-ANNA"])).unwrap(); e["modified"] = listed["items"][0]["modified"].clone(); e.to_string() };
-        assert_eq!(ask(at, "PUT", &format!("/api/walls/{id}"), &[admin, json_type], &seen("Front door")).await.0, 200);
+        let other = "/api/xrules/c11c11cc-111c-cccc-1111-11c111111111";
+        let (test, run) = (format!("{other}/test"), format!("{other}/run"));
+        for (method, path) in [("GET", "/api/xrules"), ("POST", "/api/xrules"), ("PUT", other), ("DELETE", other), ("GET", "/api/xrules/log"), ("POST", test.as_str()), ("POST", run.as_str())] {
+            assert_eq!(ask(at, method, path, &[plain, json_type], "{}").await, (403, ADMIN_ONLY.into()), "{method} {path}");
+        }
+        let me = [admin, json_type];
+        let point = app.points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        let whole = counting_rule(point);
+        let mut gone = whole.clone();
+        gone["wires"][0]["to"] = json!("zz");
+        assert_eq!(ask(at, "POST", "/api/xrules", &me, &gone.to_string()).await, (400, "A wire joins a node that is gone.".into()));
+        // An incomplete rule is kept only while it is off.
+        let mut draft = whole.clone();
+        draft["nodes"].as_array_mut().unwrap().pop();
+        draft["wires"] = json!([]);
+        assert_eq!(ask(at, "POST", "/api/xrules", &me, &draft.to_string()).await, (400, "A rule needs at least one action.".into()));
+        assert!(app.xrules.list().is_empty());
+        draft["enabled"] = json!(false);
+        let (status, made) = ask_json(at, "POST", "/api/xrules", &me, &draft.to_string()).await;
+        assert_eq!((status, made["name"].as_str(), made["enabled"].as_bool()), (200, Some("Gate"), Some(false)), "{made}");
+        let path = format!("/api/xrules/{}", made["id"].as_str().unwrap());
+        let seen = |enabled: bool, modified: &Value| {
+            let mut asked = whole.clone();
+            asked["enabled"] = json!(enabled);
+            asked["modified"] = modified.clone();
+            asked.to_string()
+        };
+        let (status, full) = ask_json(at, "PUT", &path, &me, &seen(false, &made["modified"])).await;
+        assert_eq!((status, full["nodes"].as_array().map(Vec::len)), (200, Some(2)), "{full}");
         // Somebody else read it before that change: not written over.
-        assert_eq!(ask(at, "PUT", &format!("/api/walls/{id}"), &[admin, json_type], &seen("Back door")).await.0, 409);
-        assert_eq!(app.store.walls()[0].name, "Front door");
-        // "Show now" tells nobody when nobody follows the wall, and says so.
-        let (status, shown) = ask(at, "POST", &format!("/api/walls/{id}/show"), &[admin, json_type], "{}").await;
-        assert_eq!((status, serde_json::from_str::<Value>(&shown).unwrap()["pages"].as_u64()), (200, Some(0)));
-        assert_eq!(ask(at, "DELETE", &format!("/api/walls/{id}"), &[admin], "").await.0, 200);
-        assert_eq!(ask(at, "DELETE", &format!("/api/walls/{id}"), &[admin], "").await.0, 404);
-        let audit: Vec<(String, String)> = app.store.audit_page("XVideo-Wall", 0, 10).0.into_iter().map(|a| (a.action, a.detail)).collect();
-        assert_eq!(audit.iter().map(|(a, _)| a.as_str()).rev().collect::<Vec<_>>(), ["XVideo-Wall entry created", "XVideo-Wall entry changed", "XVideo-Wall shown", "XVideo-Wall entry deleted"], "{audit:?}");
-        assert!(audit.iter().any(|(_, d)| d == "Door: when Motion started; to anna; shows Door into cell 2; for 60 s"), "{audit:?}");
-        assert!(audit.iter().any(|(_, d)| d.starts_with("Front door: name: \"Door\" -> \"Front door\"")), "{audit:?}");
-        assert!(audit.iter().any(|(_, d)| d == "Front door: shown now on 0 open pages"), "{audit:?}");
+        assert_eq!(ask(at, "PUT", &path, &me, &seen(false, &made["modified"])).await, (409, "This rule was changed by somebody else meanwhile. Open it again to see it as it is now, and make the change there.".into()));
+        let (status, on) = ask_json(at, "PUT", &path, &me, &seen(true, &full["modified"])).await;
+        assert_eq!((status, on["enabled"].as_bool()), (200, Some(true)), "{on}");
+        let (status, off) = ask_json(at, "PUT", &path, &me, &seen(false, &on["modified"])).await;
+        assert_eq!((status, off["enabled"].as_bool()), (200, Some(false)), "{off}");
+        let (status, listed) = ask_json(at, "GET", "/api/xrules", &[admin], "").await;
+        assert_eq!((status, listed["rules"].as_array().map(Vec::len), &listed["rules"][0]), (200, Some(1), &off), "{listed}");
+        assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
+        assert_eq!(ask(at, "DELETE", &path, &[admin], "").await, (404, "This rule no longer exists".into()));
+        assert!(app.store.xrules().is_empty());
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("XRule", 0, 20).0.into_iter().rev().map(|a| (a.action, a.detail, a.success)).collect();
+        let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
+        assert_eq!(told, [("XRule created", false), ("XRule created", false), ("XRule created", true), ("XRule changed", true), ("XRule changed", false), ("XRule switched on", true), ("XRule switched off", true), ("XRule deleted", true)], "{audit:?}");
+        assert_eq!((audit[1].1.as_str(), audit[3].1.as_str(), audit[5].1.as_str()), ("Gate (A rule needs at least one action)", "Gate: nodes or wires changed", "Gate"));
+    }
+
+    #[tokio::test]
+    async fn a_rule_is_tried_by_hand_and_its_run_log_is_paged_newest_first() {
+        let (app, at) = served("xrules-try", None, true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let point = app.points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        let rule = app.xrules.save(serde_json::from_value(counting_rule(point)).unwrap()).unwrap();
+        let test = format!("/api/xrules/{}/test", rule.id);
+        let run = format!("/api/xrules/{}/run", rule.id);
+        // Without acting: a row, and the data point stays.
+        assert_eq!(ask(at, "POST", &test, &me, &json!({ "node": "a", "act": false }).to_string()).await.0, 200);
+        logged(&app, 1).await;
+        assert_eq!(app.points.get(point).unwrap().value, 0.0);
+        assert_eq!(ask(at, "POST", &test, &me, &json!({ "node": "zz", "act": true }).to_string()).await, (404, "This node no longer exists".into()));
+        assert_eq!(ask(at, "POST", &run, &me, &json!({ "node": "a" }).to_string()).await, (404, "This node no longer exists".into()));
+        assert_eq!(ask(at, "POST", &run, &me, &json!({ "node": "p" }).to_string()).await.0, 200);
+        logged(&app, 2).await;
+        assert_eq!(app.points.get(point).unwrap().value, 1.0);
+        let (status, all) = ask_json(at, "GET", "/api/xrules/log", &me, "").await;
+        assert_eq!((status, all["rows"].as_array().map(Vec::len), all["rows"][0]["test"].as_bool(), all["rows"][1]["outcome"].as_str()), (200, Some(2), Some(true), Some("Not carried out (test)")), "{all}");
+        let newest = all["rows"][0]["id"].as_i64().unwrap();
+        assert!(newest > all["rows"][1]["id"].as_i64().unwrap());
+        let (_, one) = ask_json(at, "GET", "/api/xrules/log?take=1", &me, "").await;
+        assert_eq!((one["rows"].as_array().map(Vec::len), one["rows"][0]["id"].as_i64()), (Some(1), Some(newest)), "{one}");
+        let (_, older) = ask_json(at, "GET", &format!("/api/xrules/log?rule={}&before={newest}", rule.id), &me, "").await;
+        assert_eq!((older["rows"].as_array().map(Vec::len), &older["rows"][0]["id"]), (Some(1), &all["rows"][1]["id"]), "{older}");
+        let (_, none) = ask_json(at, "GET", "/api/xrules/log?rule=c11c11cc-111c-cccc-1111-11c111111111", &me, "").await;
+        assert_eq!(none["rows"], json!([]));
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("XRule", 0, 20).0.into_iter().rev().map(|a| (a.action, a.detail, a.success)).collect();
+        let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
+        assert_eq!(told, [("XRule tested", true), ("XRule tested", false), ("XRule action run", false), ("XRule action run", true)], "{audit:?}");
+        assert_eq!(audit[0].1, "Gate: without its actions");
+    }
+
+    #[tokio::test]
+    async fn a_data_point_that_a_rule_uses_is_not_deleted() {
+        let (app, at) = served("xrules-point", None, true).await;
+        let admin = [("Cookie", "oxc_session=tok")];
+        let point = app.points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        let rule = app.xrules.save(serde_json::from_value(counting_rule(point)).unwrap()).unwrap();
+        let path = format!("/api/points/{point}");
+        assert_eq!(ask(at, "DELETE", &path, &admin, "").await, (409, "This data point is used by the rule “Gate”. Take it out of the rule first.".into()));
+        assert!(app.points.get(point).is_some());
+        let entry = &app.store.audit_page("Data point deleted", 0, 10).0[0];
+        assert_eq!((entry.detail.as_str(), entry.success), ("Cars (This data point is used by the rule “Gate”. Take it out of the rule first)", false));
+        app.xrules.remove(rule.id).unwrap();
+        assert_eq!(ask(at, "DELETE", &path, &admin, "").await.0, 200);
+    }
+
+    /// The next word of the rules' socket that has `key`; others are passed over.
+    async fn word<S>(socket: &mut S, key: &str) -> Value
+    where
+        S: futures::Stream<Item = Result<tokio_tungstenite::tungstenite::Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+    {
+        use futures::StreamExt;
+        let waited = async {
+            loop {
+                match socket.next().await {
+                    Some(Ok(tokio_tungstenite::tungstenite::Message::Text(text))) => {
+                        let said: Value = serde_json::from_str(text.as_str()).unwrap();
+                        if let Some(value) = said.get(key) {
+                            return value.clone();
+                        }
+                    }
+                    Some(Ok(tokio_tungstenite::tungstenite::Message::Ping(_))) => {}
+                    other => panic!("waiting for {key}: {other:?}"),
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(8), waited).await.unwrap_or_else(|_| panic!("no {key}"))
+    }
+
+    #[tokio::test]
+    async fn the_rules_socket_is_for_administrators_from_the_own_page_and_says_status_rows_events_and_values() {
+        use futures::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        use tokio_tungstenite::tungstenite::Message as Sent;
+        let (app, at) = served("xrules-socket", None, true).await;
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
+        let own = format!("http://{at}");
+        let request = |cookie: &str, origin: &str| {
+            let mut request = format!("ws://{at}/api/xrules/live").into_client_request().unwrap();
+            request.headers_mut().insert("cookie", cookie.parse().unwrap());
+            request.headers_mut().insert("origin", origin.parse().unwrap());
+            request
+        };
+        assert!(tokio_tungstenite::connect_async(request("oxc_session=tok", "https://evil.example")).await.is_err());
+        assert!(tokio_tungstenite::connect_async(request("oxc_session=plain", &own)).await.is_err());
+        let point = app.points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        let rule = app.xrules.save(serde_json::from_value(counting_rule(point)).unwrap()).unwrap();
+        let (mut ws, _) = tokio_tungstenite::connect_async(request("oxc_session=tok", &own)).await.unwrap();
+        let say = |value: Value| Sent::Text(value.to_string().into());
+        assert_eq!(word(&mut ws, "points").await[point.to_string()], json!(0.0));
+        ws.send(say(json!({ "watch": rule.id }))).await.unwrap();
+        let status = word(&mut ws, "status").await;
+        assert_eq!((status["rule"].as_str(), status["nodes"].is_array(), status["actions"].is_object()), (Some(rule.id.to_string().as_str()), true, true), "{status}");
+        app.xrules.test(rule.id, "a", true).unwrap();
+        // The value first: the row is not written before the log is flushed.
+        assert_eq!(word(&mut ws, "points").await[point.to_string()], json!(1.0));
+        logged(&app, 1).await;
+        let row = word(&mut ws, "row").await;
+        assert_eq!((row["rule"].as_str(), row["test"].as_bool()), (Some(rule.id.to_string().as_str()), Some(true)), "{row}");
+        ws.send(say(json!({ "feed": true }))).await.unwrap();
+        for _ in 0..500 {
+            if app.xrules.wanted().is_some_and(|w| w.feed) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let came = crate::events::Event { id: "1".into(), kind: RULE_MOTION.into(), source: "cameras/11111111-2222-3333-4444-555555555555".into(), time: Utc::now().to_rfc3339() };
+        app.xrules.take(&came, &HashMap::new());
+        let event = word(&mut ws, "event").await;
+        assert_eq!((event["event"].as_str(), event["sourceKind"].as_str()), (Some(RULE_MOTION), Some("cameras")), "{event}");
+        let mut second = counting_rule(point);
+        second["name"] = json!("Yard");
+        app.xrules.save(serde_json::from_value(second).unwrap()).unwrap();
+        assert_eq!(word(&mut ws, "rules").await, json!(true));
+        // Four pages of one user, no more.
+        let mut others = vec![];
+        for _ in 0..3 {
+            others.push(tokio_tungstenite::connect_async(request("oxc_session=tok", &own)).await.unwrap().0);
+        }
+        assert!(tokio_tungstenite::connect_async(request("oxc_session=tok", &own)).await.is_err());
+        // Signed out: the socket is closed with the code that tells the page not to come back.
+        app.sessions.lock().unwrap().remove("tok");
+        let closed = loop {
+            match tokio::time::timeout(Duration::from_secs(8), ws.next()).await {
+                Ok(Some(Ok(Sent::Close(frame)))) => break frame.map(|f| u16::from(f.code)),
+                Ok(Some(Ok(_))) => {}
+                other => panic!("no close frame: {other:?}"),
+            }
+        };
+        assert_eq!(closed, Some(4401));
+    }
+
+    #[tokio::test]
+    async fn data_points_are_for_administrators_checked_and_audited() {
+        let (app, at) = served("points", None, true).await;
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
+        let (json_type, admin, plain) = (("Content-Type", "application/json"), ("Cookie", "oxc_session=tok"), ("Cookie", "oxc_session=plain"));
+        let other = "/api/points/c11c11cc-111c-cccc-1111-11c111111111";
+        for (method, path) in [("GET", "/api/points"), ("POST", "/api/points"), ("PUT", other), ("DELETE", other)] {
+            assert_eq!(ask(at, method, path, &[plain, json_type], "{}").await, (403, ADMIN_ONLY.into()), "{method}");
+        }
+        let me = [admin, json_type];
+        let (status, made) = ask_json(at, "POST", "/api/points", &me, &json!({ "name": " Cars ", "unit": "cars" }).to_string()).await;
+        assert_eq!((status, made["name"].as_str(), made["unit"].as_str(), made["value"].as_f64()), (200, Some("Cars"), Some("cars"), Some(0.0)), "{made}");
+        let path = format!("/api/points/{}", made["id"].as_str().unwrap());
+        assert_eq!(ask(at, "POST", "/api/points", &me, &json!({ "name": "cars" }).to_string()).await, (409, "A data point named “cars” exists already.".into()));
+        let no_number = "A value is a number from -1000000000000 to 1000000000000.";
+        for value in [json!("many"), json!(2e12)] {
+            assert_eq!(ask(at, "POST", "/api/points", &me, &json!({ "name": "Bikes", "value": value }).to_string()).await, (400, no_number.into()));
+        }
+        let seen = |name: &str, modified: &Value, value: Option<u32>| {
+            let mut asked = json!({ "name": name, "unit": "cars", "modified": modified });
+            if let Some(value) = value {
+                asked["value"] = json!(value);
+            }
+            asked.to_string()
+        };
+        let (status, renamed) = ask_json(at, "PUT", &path, &me, &seen("Vans", &made["modified"], None)).await;
+        assert_eq!((status, renamed["name"].as_str()), (200, Some("Vans")), "{renamed}");
+        // Somebody else read it before that change: not written over.
+        assert_eq!(ask(at, "PUT", &path, &me, &seen("Trucks", &made["modified"], None)).await, (409, "This data point was changed by somebody else meanwhile. Open it again to see it as it is now, and make the change there.".into()));
+        let (status, set) = ask_json(at, "PUT", &path, &me, &seen("Vans", &renamed["modified"], Some(7))).await;
+        assert_eq!((status, set["value"].as_f64(), &set["modified"]), (200, Some(7.0), &renamed["modified"]), "{set}");
+        let (status, listed) = ask_json(at, "GET", "/api/points", &[admin], "").await;
+        assert_eq!((status, listed["points"].as_array().map(Vec::len), listed["points"][0]["value"].as_f64()), (200, Some(1), Some(7.0)), "{listed}");
+        assert_eq!(app.store.points()[0].value, 7.0);
+        assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
+        assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 404);
+        assert!(app.store.points().is_empty());
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("Data point", 0, 20).0.into_iter().rev().map(|a| (a.action, a.detail, a.success)).collect();
+        let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
+        assert_eq!(told, [("Data point created", true), ("Data point created", false), ("Data point created", false), ("Data point created", false), ("Data point changed", true), ("Data point changed", false), ("Data point value set", true), ("Data point deleted", true)], "{audit:?}");
+        assert_eq!((audit[0].1.as_str(), audit[4].1.as_str(), audit[6].1.as_str()), ("Cars: value 0 cars", "Cars: name: \"Cars\" -> \"Vans\"", "Vans: value: 0 -> 7"));
+        assert_eq!(audit[1].1, "cars (A data point named “cars” exists already)");
     }
 
     #[tokio::test]
@@ -11476,11 +11696,10 @@ mod tests {
         request.headers_mut().insert("origin", own.parse().unwrap());
         let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
         ws.send(tokio_tungstenite::tungstenite::Message::Text(json!({ "type": "mode", "viewing": true }).to_string().into())).await.unwrap();
-        let mut e = crate::wall::Entry { name: "Lobby".into(), who: crate::wall::Who { users: vec!["S-TESTER".into()], groups: vec![] }, show: crate::wall::Show { kind: "blank".into(), ..Default::default() }, for_s: Some(30), ..Default::default() };
-        app.store.try_save_wall(&mut e).unwrap();
+        let mut shown = crate::wall::Shown { id: uuid::Uuid::new_v4(), node: "w".into(), name: "Lobby".into(), who: crate::wall::Who { users: vec!["S-TESTER".into()], groups: vec![] }, show: crate::wall::Show { kind: "blank".into(), ..Default::default() }, for_s: Some(30) };
         let mut told = 0;
         for _ in 0..50 {
-            told = app.wall.fire(&e, true);
+            told = app.wall.tell(&shown, true).unwrap_or(0);
             if told == 1 { break; }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -11490,9 +11709,9 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!((word["type"].as_str(), word["name"].as_str(), word["why"].as_str(), word["show"]["kind"].as_str(), word["for"].as_u64()), (Some("wall"), Some("Lobby"), Some("now"), Some("blank"), Some(30)));
-        // Somebody else's entry reaches nobody here.
-        e.who.users = vec!["S-OTHER".into()];
-        assert_eq!(app.wall.fire(&e, true), 0);
+        // What is shown to somebody else reaches nobody here.
+        shown.who.users = vec!["S-OTHER".into()];
+        assert_eq!(app.wall.tell(&shown, true), Some(0));
     }
 
     // ---------- PTZ presets

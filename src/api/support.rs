@@ -1213,8 +1213,14 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
     for r in overview["reports"].as_array().into_iter().flatten() {
         reports.push(vec![r["id"].as_str().unwrap_or("").to_string(), r["created"].as_str().unwrap_or("").to_string(), match r["kind"].as_str() { Some("cameras") => "camera permissions".into(), Some("inventory") => "device inventory".into(), Some("recordings") => "recordings".into(), _ => "roles and users".into() }, r["pdf"].to_string(), r["xlsx"].to_string(), r["csv"].to_string()]);
     }
-    for w in app.store.walls() {
-        cleaner.name("wall", &w.name);
+    for rule in app.xrules.list() {
+        cleaner.name("rule", &rule.name);
+        for node in rule.nodes.iter().filter(|n| !n.label.is_empty()) {
+            cleaner.name("node", &node.label);
+        }
+    }
+    for p in app.points.list() {
+        cleaner.name("data point", &p.name);
     }
     // The columns that hold names and nothing else, and the lists of who is on which day.
     cleaner.columns(&mut activity, &[1]);
@@ -1437,7 +1443,7 @@ pub(crate) fn pack<W: Write>(out: W, parts: Parts, who: &str, options: Options, 
         env!("CARGO_PKG_VERSION"),
         if cfg!(debug_assertions) { "debug" } else { "release" },
         options.days,
-        if options.anonymise { "yes. Users, computers, IP addresses, cameras, hardware, other devices, roles, groups, views, work schedules and XVideo-Wall entries are named by stand-ins (user-1, host-2, ip-3, camera-17), the same in every file. The list of who is who is not in this report. A name that is a common word too (shorter than four letters, a small number, or a word such as \"admin\", \"test\" or \"total\") is replaced only where a field says that it is a name (user=, \"name\":, the column of a table) and left as it is inside a sentence; ids are left as they are; IPv6 addresses are only replaced where they are the address of something Milestone lists." } else { "no" },
+        if options.anonymise { "yes. Users, computers, IP addresses, cameras, hardware, other devices, roles, groups, views, work schedules, rules of XRules and data points are named by stand-ins (user-1, host-2, ip-3, camera-17), the same in every file. The list of who is who is not in this report. A name that is a common word too (shorter than four letters, a small number, or a word such as \"admin\", \"test\" or \"total\") is replaced only where a field says that it is a name (user=, \"name\":, the column of a table) and left as it is inside a sentence; ids are left as they are; IPv6 addresses are only replaced where they are the address of something Milestone lists." } else { "no" },
     );
     manifest.push_str("Passwords, tokens, session cookies, licence codes and keys are not in this report: every file was checked for them once more before it was packed.\r\n\r\nWhat is inside:\r\n");
     for (name, what) in about {

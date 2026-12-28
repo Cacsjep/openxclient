@@ -5,13 +5,13 @@ description: Rules, alarm definitions, user-defined, analytics and generic event
 
 **Rules and events** in the tree holds seven kinds of Milestone's things: **Rules**, **Time profiles**,
 **Notification profiles**, **User-defined events**, **Analytics events**, **Generic events** (these three in the
-folder **Events**) and **Alarm definitions**. For administrators there is also **[XVideo-Wall](../video-wall/)**, whose
+folder **Events**) and **Alarm definitions**. For administrators there is also **[XRules](../xrules/)**, whose
 entries are OpenXClient's own. A kind lists its items when it is opened. **New …** is in the menu of
 the kind and on its list page; **Copy…** and **Delete…** are in the menu of an item and on its page. In a list, a
 press chooses an item; a double press, **Enter** or **Open** opens its page. A list draws 500 items at most; its search
 looks through all of them, and its last line says how many are left out.
 
-![The page of the area Rules and events: rules, alarm definitions, events and time profiles, the rules Milestone cannot read or name, the rules by how they start, the time profiles and the XVideo-Wall entries](../../../assets/screens/rules-area.png)
+![The page of the area Rules and events: rules, alarm definitions, events and time profiles, the rules Milestone cannot read or name, the rules by how they start, the time profiles](../../../assets/screens/rules-area.png)
 
 Everything here is read and written with your own Milestone login: Milestone decides what you may see and change.
 Every change is written to [Activity](../activity-log/), also when Milestone refused it.

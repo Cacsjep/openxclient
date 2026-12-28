@@ -13,7 +13,7 @@ use axum::{Extension, Json};
 use serde_json::{json, Map, Value};
 
 use super::{bad, fail, not_found, not_too_often, note, refused, shown, ApiError, App, Me, NAME_AT_MOST, R};
-use crate::milestone::MsError;
+use crate::milestone::{Milestone, MsError};
 
 /// One kind: its part of the address of this service, Milestone's resource, and its words.
 pub(crate) struct Thing {
@@ -432,13 +432,24 @@ pub async fn trigger(State(app): State<App>, Extension(me): Extension<Me>, Path(
     let t = &THINGS[0];
     let before = data(me.client.call(Method::GET, &format!("userDefinedEvents/{id}"), None).await.map_err(gone_as(t))?);
     let name = before["name"].as_str().unwrap_or(&id).to_string();
-    let result = me.client.change_once(Method::POST, "events", json!({ "type": id })).await;
+    let result = raise(&me.client, &id).await;
     note(&app, &me.user, "User-defined event triggered", &name, &result);
-    result.map_err(|e| match e.status {
+    result.map_err(not_raised)?;
+    Ok(Json(json!({ "ok": true, "name": name })))
+}
+
+/// Raises a user-defined event now, sent once: what the route does with the user's own login, and
+/// a rule of XRules with the service's.
+pub(crate) async fn raise(client: &Milestone, id: &str) -> Result<Value, MsError> {
+    client.change_once(Method::POST, "events", json!({ "type": id })).await
+}
+
+/// Why Milestone did not raise it.
+pub(crate) fn not_raised(e: MsError) -> ApiError {
+    match e.status {
         Some(400) if e.message.to_lowercase().contains("unknown source") => bad("Milestone is still adding this event to its event server. Try again in a few minutes."),
         _ => refused(e),
-    })?;
-    Ok(Json(json!({ "ok": true, "name": name })))
+    }
 }
 
 #[cfg(test)]

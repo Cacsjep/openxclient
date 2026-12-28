@@ -22,7 +22,7 @@ import { allNodes as treeNodes } from './tree.js';
 import { lastStatus, rereadTree } from './status.js';
 import { serversData, rereadServers } from './servers.js';
 import * as dialogs from './dialogs.js';
-import { KINDS as RX, kindsShown, needKind, whenRulesChange, canKind, create, kindOf, trigger } from './rules.js';
+import { KINDS as RX, needKind, whenRulesChange, canKind, create, kindOf, trigger } from './rules.js';
 import { kindIcon } from './maps.js';
 import { formDialog, momentField } from './ui.js';
 import { AI, ask, attachTalk, chooseEntry, chosenEntry, forgetTalk, offeredEntries, outsideMark, readEntries, talking, talkNode, talkRows, stepTurn, thingNamed, turnSeen, turnTo, working } from './assistant.js';
@@ -104,7 +104,7 @@ function configItems() {
       const kind = n.kind === 'camera' ? 'cam' : n.kind === 'hardware' ? 'hardware' : n.kind === 'user' ? 'user' : n.kind === 'role' ? 'role' : n.kind === 'work' ? 'work'
         : n.kind === 'devgroup' ? 'devgroup' : n.kind === 'server' ? 'server' : n.kind === 'group' ? 'usergroup'
           : n.kind === 'status' ? (n.key === 'overview' ? 'page' : 'recorder') : n.kind === 'rxitem' ? n.rxKind
-            : ['page', 'roles', 'groups', 'works', 'devkind', 'rxkind', 'serverfolder', 'fogroup', 'dashboards', 'dash', 'alarmviews', 'alarmview', 'mapsroot', 'maplist', 'tiles'].includes(n.kind) || (n.kind === 'category' && n.key.startsWith('users:'))
+            : ['page', 'roles', 'groups', 'works', 'devkind', 'rxkind', 'serverfolder', 'fogroup', 'xrfolder', 'dashboards', 'dash', 'alarmviews', 'alarmview', 'mapsroot', 'maplist', 'tiles'].includes(n.kind) || (n.kind === 'category' && n.key.startsWith('users:'))
               || (n.kind === 'category' && !path.length && (n.key !== 'system' || S.admin)) ? 'page' : null; // an area's own page (areas.js)
       if (kind) {
         const id = kind === 'cam' ? n.camera?.id : kind === 'user' ? n.user?.sid : n.key;
@@ -735,7 +735,7 @@ export function openSmartBar() {
   readEntries().then(() => { if (dialog === d) { paintChips(); paint(); } });
   if (!lastStatus()) rereadTree().then(refresh);
   if (!serversData()) rereadServers().then(refresh, () => {});
-  for (const k of kindsShown()) needKind(k.key); // as the tree reads them: what this user's tree would show, once until changed
+  for (const k of RX) needKind(k.key); // as the tree reads them: what this user's tree would show, once until changed
 }
 
 // ---------- its key, everywhere

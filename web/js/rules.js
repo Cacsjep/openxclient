@@ -5,6 +5,7 @@
 import { h, fill, toast, findToggle, byNameOf, when, plural } from './util.js';
 import { get, post, put, del, download } from './api.js';
 import { S, can, onReset } from './state.js';
+import { xrulesNode } from './xstore.js';
 import { go } from './nav.js';
 import { confirmDialog, formDialog, keepFocus, menuAt, said, working } from './ui.js';
 import { rows, label, choiceWords, names as linkNames, forgetThings, rereadThings, learnWhy } from './fields.js';
@@ -20,15 +21,12 @@ export const KINDS = [
   { key: 'analyticsevents', title: 'Analytics events', icon: 'pulse', word: 'analytics event', api: 'events/analyticsevents', may: 'management' },
   { key: 'genericevents', title: 'Generic events', icon: 'input', word: 'generic event', api: 'events/genericevents', may: 'management' },
   { key: 'alarmdefs', title: 'Alarm definitions', icon: 'siren', word: 'alarm definition', api: 'alarmdefs', may: 'alarmDefinitions' },
-  // OpenXClient's own (walls.js): administrators only, also to see.
-  { key: 'walls', title: 'XVideo-Wall', icon: 'wall', word: 'XVideo-Wall entry', many: 'XVideo-Wall entries', api: 'walls', admin: true },
 ];
 export const kindOf = (key) => KINDS.find((k) => k.key === key);
 /** Whether the user may make and change things of a kind. */
-export const canKind = (k) => (k.admin ? !!S.admin : can(k.may));
-/** The kind in a sentence ("No rules", "Search XVideo-Wall entries…"). */
-const many = (k) => k.many || k.title.toLowerCase();
-export const kindsShown = () => KINDS.filter((k) => !k.admin || S.admin);
+export const canKind = (k) => can(k.may);
+/** The kind in a sentence ("No rules", "Search rules…"). */
+const many = (k) => k.title.toLowerCase();
 const PLAIN = new Set(['timeprofiles', 'notificationprofiles', 'userevents', 'analyticsevents', 'genericevents']);
 
 // ---------- the lists as last read, per kind: read when a kind is first opened and after every change
@@ -94,11 +92,13 @@ export const EVENTS_KEY = 'rx-events';
 
 /** "Rules and events": a node per kind, the kinds of events in the folder "Events"; the items of a kind are read when it is first opened. */
 export function rulesNode() {
-  const kids = kindsShown().map(kindNode);
+  const kids = KINDS.map(kindNode);
   const events = kids.filter((n) => EVENT_KINDS.has(n.rxKind));
   const at = kids.indexOf(events[0]);
   const rest = kids.filter((n) => !EVENT_KINDS.has(n.rxKind));
   rest.splice(at, 0, { key: EVENTS_KEY, kind: 'category', title: 'Events', icon: 'folder', kids: events });
+  // OpenXClient's own rule engine (xrules.js, its folder xstore.js): administrators only.
+  if (S.admin) rest.push(xrulesNode());
   return { key: 'rx', kind: 'category', title: 'Rules and events', icon: 'bolt', kids: rest };
 }
 function kindNode(k) {
@@ -216,7 +216,7 @@ export function rxPage(main, ctx) {
 function pageOf(main, ctx) {
   const [kind, id] = ctx.param.split('/');
   const k = kindOf(kind);
-  if (!k || (k.admin && !S.admin)) return null;
+  if (!k) return null;
   if (!id) return listPage(main, ctx, k);
   if (hooks.page[kind]) return hooks.page[kind](main, ctx, id);
   if (PLAIN.has(kind)) return thingPage(main, ctx, k, id);
@@ -227,7 +227,7 @@ function pageOf(main, ctx) {
 function listPage(main, { chrome }, k) {
   let term = '';
   const search = h('ak-field', { type: 'search', placeholder: `Search ${many(k)}…`, oninput: (e) => { term = e.currentTarget.value; paint(); } });
-  // Every kind draws its own list (rulewiz.js, alarmdefs.js, walls.js, rxlists.js), with the search in its own row.
+  // Every kind draws its own list (rulewiz.js, alarmdefs.js, rxlists.js), with the search in its own row.
   const own = hooks.list[k.key]({ repaint: () => paint(), search: findToggle(search, `Search ${many(k)}`), term: () => term });
   chrome({ title: k.title, icon: k.icon, actions: [canKind(k) ? h('button', { class: 'pill primary', type: 'button', onclick: () => create(k.key) }, `New ${k.word}`) : null] });
   const box = h('div', {});

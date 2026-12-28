@@ -1,0 +1,324 @@
+//! XRules (xengine.rs): the rules of nodes and wires. They are OpenXClient's own, so only
+//! administrators list, make, change, delete and try them, read the run log and follow the live
+//! socket (`admin_only` by the path `xrules`).
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use chrono::{DateTime, Utc};
+use futures::StreamExt;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::sync::broadcast::error::RecvError;
+use uuid::Uuid;
+
+use super::{bad, conflict, cookie, fail, kept, must_name_modified, not_found, not_too_often, note, note_refused, same_origin, unchanged_since, ApiError, App, Me, Who, OPEN_AGAIN, R};
+use crate::live::{Allowed, Browser, Recheck, GOING_AWAY, STOPPING};
+use crate::models::cut;
+use crate::points::Points;
+use crate::wall::SIGNED_OUT;
+use crate::xengine::{Feed, Refused, Seat, Seen, Told, XRules, PAGES_PER_USER, RULES_AT_MOST};
+use crate::xrules::{Rule, NAME_AT_MOST};
+
+/// Rules made, changed and deleted by a user in a minute.
+const CHANGES_A_MINUTE: u32 = 30;
+/// Tests and actions run by hand by a user in a minute: they act at Milestone.
+const TRIES_A_MINUTE: u32 = 30;
+const ROWS_USUAL: u32 = 100;
+const ROWS_MOST: u32 = 200;
+
+/// The session and the right of an open socket are asked again, and the page is pinged, this often.
+const RECHECK: Duration = Duration::from_millis(if cfg!(test) { 1000 } else { 20_000 });
+/// The watched rule's status is said again this often, so what counts down on the page stays true.
+const STATUS_EVERY: Duration = Duration::from_secs(2);
+/// The data points' values are said at most this often.
+const POINTS_EVERY: Duration = Duration::from_secs(1);
+/// A message of the page is no longer than this.
+const WORD_AT_MOST: usize = 1024;
+
+const WHAT: &str = "This rule";
+const TOO_SLOW: &str = "the page did not take it";
+
+fn refusal(why: Refused) -> ApiError {
+    match why {
+        Refused::Gone => not_found(WHAT),
+        Refused::Full => conflict(format!("There are {RULES_AT_MOST} rules already, the most there may be.")),
+        Refused::Invalid(said) => bad(said),
+        Refused::Store(said) => fail(StatusCode::INTERNAL_SERVER_ERROR, said),
+    }
+}
+
+/// What a saved change did, for Activity.
+fn changed(before: &Rule, after: &Rule) -> String {
+    let mut parts = vec![];
+    if before.name != after.name {
+        parts.push(format!("name: {} -> {}", json!(before.name), json!(after.name)));
+    }
+    if before.enabled != after.enabled {
+        parts.push(if after.enabled { "off -> on" } else { "on -> off" }.to_string());
+    }
+    if before.nodes != after.nodes || before.wires != after.wires {
+        parts.push("nodes or wires changed".to_string());
+    }
+    cut(&format!("{}: {}", before.name, parts.join("; ")), 600)
+}
+
+/// `GET /api/xrules`: every rule, by name.
+pub async fn list(State(app): State<App>) -> R {
+    Ok(Json(json!({ "rules": app.xrules.list() })))
+}
+
+/// `POST /api/xrules`: a new rule.
+pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Json(mut rule): Json<Rule>) -> R {
+    not_too_often(&me.user, "XRules changes", CHANGES_A_MINUTE)?;
+    rule.id = Uuid::new_v4();
+    let name = cut(rule.name.trim(), NAME_AT_MOST);
+    let _editing = app.store.editing();
+    let saved = app.xrules.save(rule).map_err(refusal);
+    note(&app, &who, "XRule created", &name, &saved);
+    Ok(Json(json!(saved?)))
+}
+
+/// `PUT /api/xrules/{id}`: the whole rule, changed. One that only switches it on or off is said so.
+pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(mut rule): Json<Rule>) -> R {
+    not_too_often(&me.user, "XRules changes", CHANGES_A_MINUTE)?;
+    let _editing = app.store.editing();
+    let before = app.xrules.get(id).ok_or_else(|| not_found(WHAT))?;
+    rule.id = id;
+    let seen = (rule.modified != DateTime::<Utc>::default()).then_some(rule.modified);
+    // What was asked for as it would be kept, without the switch: a draft passes the check whatever it lacks.
+    let mut asked = rule.clone();
+    asked.enabled = false;
+    let checked = asked.tidy_and_check();
+    asked.enabled = before.enabled;
+    asked.modified = before.modified;
+    let same = checked.is_ok() && asked == before;
+    let action = match (same && rule.enabled != before.enabled, rule.enabled) {
+        (true, true) => "XRule switched on",
+        (true, false) => "XRule switched off",
+        _ => "XRule changed",
+    };
+    let refused = |e: ApiError| { note_refused(&app, &who, action, &before.name, &e); e };
+    let seen = must_name_modified(seen).map_err(refused)?;
+    unchanged_since(Some(seen), before.modified, WHAT, OPEN_AGAIN).map_err(refused)?;
+    if same && rule.enabled == before.enabled {
+        return Ok(Json(json!(before)));
+    }
+    let saved = app.xrules.save(rule).map_err(refusal);
+    let detail = match &saved {
+        Ok(after) if !same => changed(&before, after),
+        _ => before.name.clone(),
+    };
+    note(&app, &who, action, &detail, &saved);
+    Ok(Json(json!(saved?)))
+}
+
+/// `DELETE /api/xrules/{id}`.
+pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
+    not_too_often(&me.user, "XRules changes", CHANGES_A_MINUTE)?;
+    let _editing = app.store.editing();
+    let rule = app.xrules.get(id).ok_or_else(|| not_found(WHAT))?;
+    let written = kept(app.xrules.remove(id));
+    note(&app, &who, "XRule deleted", &rule.name, &written);
+    written?;
+    super::done()
+}
+
+#[derive(Deserialize)]
+pub struct LogAsked {
+    rule: Option<Uuid>,
+    /// The id of a row: only older ones.
+    before: Option<i64>,
+    take: Option<u32>,
+}
+
+/// `GET /api/xrules/log`: rows of the run log, the newest first.
+pub async fn log(State(app): State<App>, Query(q): Query<LogAsked>) -> R {
+    let take = q.take.unwrap_or(ROWS_USUAL).min(ROWS_MOST);
+    Ok(Json(json!({ "rows": app.store.rule_log(q.rule, q.before, take) })))
+}
+
+#[derive(Deserialize)]
+pub struct Tested {
+    node: String,
+    act: bool,
+}
+
+/// `POST /api/xrules/{id}/test`: as if an "Event" or "Time" node had fired. What came of it is a row
+/// of the run log.
+pub async fn test(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Tested>) -> R {
+    not_too_often(&me.user, "XRules tries", TRIES_A_MINUTE)?;
+    let rule = app.xrules.get(id).ok_or_else(|| not_found(WHAT))?;
+    // The rule is there: what is gone is a node of the kind asked for.
+    let done = app.xrules.test(id, &asked.node, asked.act).map_err(|why| if why == Refused::Gone { not_found("This node") } else { refusal(why) });
+    let how = if asked.act { "with its actions" } else { "without its actions" };
+    note(&app, &who, "XRule tested", &format!("{}: {how}", rule.name), &done);
+    done?;
+    super::done()
+}
+
+#[derive(Deserialize)]
+pub struct Ran {
+    node: String,
+}
+
+/// `POST /api/xrules/{id}/run`: carries out one action node now.
+pub async fn run(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Ran>) -> R {
+    not_too_often(&me.user, "XRules tries", TRIES_A_MINUTE)?;
+    let rule = app.xrules.get(id).ok_or_else(|| not_found(WHAT))?;
+    let done = app.xrules.run_now(id, &asked.node).map_err(|why| if why == Refused::Gone { not_found("This node") } else { refusal(why) });
+    note(&app, &who, "XRule action run", &rule.name, &done);
+    done?;
+    super::done()
+}
+
+/// `GET /api/xrules/live`: the socket of the page of the rules. The page says which rule it watches
+/// (`{"watch": id | null}`) and whether it wants the incoming events (`{"feed": bool}`); it is told
+/// of rows of the run log, the watched rule's status, events, data point values and that rules
+/// were saved or removed.
+pub async fn live(State(app): State<App>, Extension(me): Extension<Me>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+    if !same_origin(&headers, None, app.secure) {
+        return fail(StatusCode::FORBIDDEN, "This request did not come from the page of this service").into_response();
+    }
+    let Some(seat) = app.xrules.seat(&me.sid().to_uppercase()) else {
+        return fail(StatusCode::TOO_MANY_REQUESTS, format!("At most {PAGES_PER_USER} pages of one user follow XRules at once.")).into_response();
+    };
+    let token = cookie(&headers);
+    let (app_of, me_of) = (app.clone(), me.clone());
+    let allowed: Allowed = Arc::new(move || {
+        let (app, me, token) = (app_of.clone(), me_of.clone(), token.clone());
+        Box::pin(async move { me.still_signed_in(&app, token.as_deref()) && me.is_admin() })
+    });
+    let rid = crate::log::rid();
+    let (hub, points, user) = (app.xrules.clone(), app.points.clone(), me.user.clone());
+    ws.max_message_size(WORD_AT_MOST).max_frame_size(WORD_AT_MOST).on_upgrade(move |socket| crate::log::with(rid, serve(hub, points, socket, user, allowed, seat)))
+}
+
+/// The live status of the rule as a word to the page; none: there is no such rule.
+fn status_of(hub: &XRules, id: Uuid) -> Option<String> {
+    let status = hub.status(id)?;
+    let mut word = json!(status);
+    word["rule"] = json!(id);
+    Some(json!({ "status": word }).to_string())
+}
+
+/// The next event of the feed; never done without one.
+async fn next_seen(feed: &mut Option<Feed>) -> Result<Seen, RecvError> {
+    match feed {
+        Some(feed) => feed.events.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// One open page. What it cannot take in time ends the socket: nothing is queued beyond the
+/// hub's bounded channels, and a page that reads anew has the log to go by.
+async fn serve(hub: Arc<XRules>, points: Arc<Points>, socket: WebSocket, user: String, allowed: Allowed, _seat: Seat) {
+    let (sink, mut source) = socket.split();
+    let mut page = Browser::new(sink, Duration::from_secs(10));
+    let mut door = hub.enter();
+    let started = Instant::now();
+    crate::info!("xrules socket open {}", crate::log::kv("user", &user));
+    let mut told = hub.subscribe();
+    let mut values = points.subscribe();
+    // So that the first second's look, which is at once, says all values.
+    values.mark_changed();
+    let mut watched: Option<Uuid> = None;
+    let mut feed: Option<Feed> = None;
+    let mut feed_full = false;
+    let mut check = Recheck::new(allowed, RECHECK * 3);
+    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + RECHECK, RECHECK);
+    let mut status = tokio::time::interval(STATUS_EVERY);
+    let mut second = tokio::time::interval(POINTS_EVERY);
+    let mut heard = Instant::now();
+    let reason = 'socket: loop {
+        let words: Vec<String> = tokio::select! {
+            said = told.recv() => match said {
+                Ok(Told::Row(row)) => vec![json!({ "row": row.as_ref() }).to_string()],
+                Ok(Told::Status(id)) => watched.filter(|w| *w == id).and_then(|id| status_of(&hub, id)).into_iter().collect(),
+                Ok(Told::Rules) => vec![json!({ "rules": true }).to_string()],
+                Err(RecvError::Lagged(_)) => break TOO_SLOW,
+                Err(RecvError::Closed) => break "the service let go of it",
+            },
+            seen = next_seen(&mut feed) => match seen {
+                Ok(seen) => vec![json!({ "event": seen }).to_string()],
+                Err(RecvError::Lagged(_)) => break TOO_SLOW,
+                Err(RecvError::Closed) => break "the service let go of it",
+            },
+            came = source.next() => match came {
+                Some(Ok(Message::Text(text))) => {
+                    heard = Instant::now();
+                    let said: Value = serde_json::from_str(text.as_str()).unwrap_or(Value::Null);
+                    let mut words = vec![];
+                    match said.get("watch") {
+                        Some(Value::Null) => watched = None,
+                        Some(watch) => {
+                            if let Some(id) = watch.as_str().and_then(|w| Uuid::parse_str(w).ok()) {
+                                watched = Some(id);
+                                words.extend(status_of(&hub, id));
+                            }
+                        }
+                        None => {}
+                    }
+                    match said.get("feed").and_then(Value::as_bool) {
+                        Some(true) if feed.is_none() => {
+                            feed = hub.feed();
+                            if feed.is_none() && !feed_full {
+                                feed_full = true;
+                                words.push(json!({ "feedFull": true }).to_string());
+                            }
+                        }
+                        Some(false) => feed = None,
+                        _ => {}
+                    }
+                    words
+                }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break "the page closed it",
+                Some(Ok(_)) => {
+                    heard = Instant::now();
+                    vec![]
+                }
+            },
+            _ = status.tick() => watched.and_then(|id| status_of(&hub, id)).into_iter().collect(),
+            _ = second.tick() => {
+                if values.has_changed().unwrap_or(false) {
+                    let _ = values.borrow_and_update();
+                    vec![json!({ "points": points.values() }).to_string()]
+                } else {
+                    vec![]
+                }
+            }
+            _ = ping.tick() => {
+                if heard.elapsed() > RECHECK * 3 {
+                    break "the page no longer answers";
+                }
+                check.begin();
+                if !page.ping().await {
+                    break "the page is gone";
+                }
+                vec![]
+            }
+            still = check.answer() => {
+                if !still {
+                    page.close(Some(SIGNED_OUT), &mut source).await;
+                    break "the session is over";
+                }
+                vec![]
+            }
+            _ = door.stopping() => {
+                page.close(Some(GOING_AWAY), &mut source).await;
+                break STOPPING;
+            }
+        };
+        for word in words {
+            if !page.say(word).await {
+                break 'socket TOO_SLOW;
+            }
+        }
+    };
+    crate::info!("xrules socket closed {} s={} sent={} {}", crate::log::kv("user", &user), started.elapsed().as_secs(), page.sent, crate::log::kv("reason", reason));
+}

@@ -91,7 +91,7 @@ search button at the foot of the rail, or **Ctrl+F**, unfolds the tree with its 
 | --- | --- |
 | **Overview** | This page; no tree beside it until you search |
 | **Servers** | **Recording servers** (each with its hardware, and below a hardware its cameras), **Failover servers**, **Mobile servers**. See [Servers](../servers/). |
-| **Rules** | **Rules and events**: Rules, Time profiles, Notification profiles, the folder **Events** (user-defined, analytics and generic events), Alarm definitions and, for administrators, XVideo-Wall. See [Rules and events](../rules-events/) and [XVideo-Wall](../video-wall/). |
+| **Rules** | **Rules and events**: Rules, Time profiles, Notification profiles, the folder **Events** (user-defined, analytics and generic events), Alarm definitions and, for administrators, XRules. See [Rules and events](../rules-events/) and [XRules](../xrules/). |
 | **Visuals** | Administrators only: **Dashboards**, widgets that a tab or a cell of a view shows instead of a camera. See [Dashboards](../../viewing/dashboards/). **Alarm views**: walls of open alarms. See [Alarm views](../../viewing/alarm-views/). **Maps**: floor plans, geographic maps and their tile servers. See [Maps](../../viewing/maps/). |
 | **Devices** | Milestone's device groups: Cameras, Microphones, Speakers, Metadata, Inputs, Outputs. See [Devices](../devices/). |
 | **Security** | **Warnings** (users with a warning, only while there are any), **Users** (Basic users, Windows users and, for administrators, Not in any group and User groups; see [Users](../users/)), **Roles** (every role with its members; see [Roles](../roles/)) and, for administrators, **Work schedules** (see [Work schedules](../work-schedules/)). |
@@ -119,7 +119,7 @@ roles alone.
 | Area | Figures | Cards |
 | --- | --- | --- |
 | **Servers** | Recording servers connected, the fullest storage, failover servers standing in, mobile servers answering (the last two when there are any) | A strip per recording server (state, cameras, every storage, version, the reason when it is not connected), the failover and mobile servers |
-| **Rules and events** | Rules on, with those Milestone cannot read or name; alarm definitions enabled; events by kind; time profiles in use | The rules Milestone cannot read or name, the rules by how they start, the time profiles with the rules and alarm definitions that use them, XVideo-Wall entries (administrators) |
+| **Rules and events** | Rules on, with those Milestone cannot read or name; alarm definitions enabled; events by kind; time profiles in use | The rules Milestone cannot read or name, the rules by how they start, the time profiles with the rules and alarm definitions that use them |
 | **Visuals** | Dashboards, shared with roles, in views | The dashboards with who sees them, the cells of views that name a dashboard, and those that name one that is gone |
 | **Devices** | Cameras online, hardware enabled, other devices enabled, device groups (with one over Milestone's advised size) | The cameras by state (a state opens the Cameras page), hardware by recording server, other devices by kind |
 | **Security** | Users who can sign in, users deactivated by a work schedule now, roles, warnings | Work schedules with who is on shift, the warnings with their roles, the roles with the most members, signing in (the external identity provider, user groups that ask for a reason) |

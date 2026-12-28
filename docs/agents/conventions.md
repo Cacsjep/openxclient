@@ -107,9 +107,11 @@ some failed; the page must show them.
 | Identity provider | "Identity provider created" / "changed" (`<name>; clientId: "old" -> "new", clientSecret: (changed)`) / "deleted", "Claim registered", "Registered claim removed" (`<provider>: <claim>`), "Claim added to role" (`<claim> = <value> → '<role>'`), "Claim removed from role" (`←`). "Signed in" says "Through an external identity provider". |
 | Site | "Site changed" (`<name>: name: "old" -> "new"`). |
 | Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted".. "Storage moved" / "Archive moved" (`<server>: <storage>: <old path> -> <new path>`), "Storage encrypted" (`…: Light`), "Storage encryption changed" / "password changed" / "removed": when the task has ended and was read back, never with a password |
-| XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
+| XRules (the page) | "XRule created", "XRule changed" (`<name before>: name: "old" -> "new"; off -> on; nodes or wires changed`, the parts that apply), "XRule switched on" / "XRule switched off" (a change of nothing but the switch), "XRule deleted", "XRule tested" (`<name>: with its actions` / `without its actions`), "XRule action run" (`<name>`): each also refused (`ok=false`); a save that changes nothing writes none. A deletion of a data point a rule uses is "Data point deleted", refused. Milestone's own rules are "Rule …". |
+| XRules (`xengine.rs`) | What a rule changed at Milestone, under who = `XRules: <rule>`, the failure too (with Milestone's reason): "User-defined event triggered" (the event), "Output activated" / "Output deactivated" (the output), "Bookmark added" (`<camera>: “<header>”, <begin> to <end>`). What a rule shows on XVideo-Wall or counts on a data point writes no entry: the run log has it. Once, at the start: "XVideo-Wall entries moved to XRules" (the rules' names, without a user). |
+| Data points | "Data point created" (`<name>: value 0 cars`), "Data point changed" (`<name before>: name: "old" -> "new"; unit: "" -> "cars"; value: 0 -> 7`), "Data point value set" (only the value: `<name>: value: 0 -> 7`), "Data point deleted" (`<name>`). A value a rule counts writes no entry. |
 | AI Assistant | "Assistant added" (`<name>: <host>, "<model>", apiKey: (changed), untrusted certificate allowed`, the last two as they apply), "Assistant changed" (`<name before>: name: "old" -> "new"; address: "host" -> "host"` or `address changed`; `model`; `untrusted certificate: allowed / not allowed`; `apiKey: (changed)` or `(removed)`; `on -> off` or `off -> on`; last `used by: nobody -> Administrators, groups “A”, “B”, users “x”`, by names; "Assistant added" ends with `used by: …` and `on` as they apply), "Assistant removed" (`<name>: <host>`), "Assistant settings changed" (`answer and open things: off -> on; propose changes: …`). Of an address only the host. A save that changes nothing and a test write none; a turn writes none of its own (what a tool's route writes, it writes: a read of Milestone's logs, the question to the recording servers). A card of the assistant that is pressed writes the entries of the routes it sends to, each marked `via` "assistant" (a tag "Assistant" in the list, the column "Through" of the CSV), never words in the text; a failed item always has its entry: one that no route wrote gets a failed "Camera changed" / "Device changed" |
-| Viewing | "Live sound started", "Recorded sound opened" (the camera; once per ten minutes per user and camera), "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Metadata searched" (cameras and span), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "Privacy mask lift approved" (`<camera>; approved by <approver>`, under who asked; refused: `<camera> (why)`, `ok=false`, without the name typed), "Privacy mask lifted" (`<camera>, live, for 30 minutes` or `, archive, …`, and `; approved by <approver>` for a lift another user approved; one per lift pressed for, a lift a new connection of the same view carries on within ten minutes is a log line only; refused: `ok=false` with why, once a minute per user and camera (each refusal is a log line); the mask coming back is a log line "privacy mask back" with `why`), "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells, cameras and dashboards put in and what was kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "XProtect view moved" (`<folder> / <name> -> <folder>`; when the old one could not be deleted `; made there, but the old view could not be deleted, both are there`, `ok=false`; a name the folder has, the folder it is in, a group at the top: `ok=false` with the sentence, nothing sent; a save that made the view anew and a move end with `; XVideo-Wall entry “<name>” follows it` (`entries “x”, “y” follow it`) when entries showed it), "View group created" (`<folder> / <name>`), "View group renamed" (`<folder> / <name>: name: "old" -> "new"`), "View group deleted" (`<folder> / <name>`; one that is not empty is refused, `ok=false`, with what it holds; the private group is "Private"), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`), "PTZ presets taken over from the camera" (`<camera>: <n> taken over, <n> replaced; named by “<rule>”`; refused or failed before the replacing only `<camera>`, `ok=false`), "Patrolling profile created" (`<camera>: <name>; presets: “x” for 5 s, then speed 1, 3 s, …; at the end: …`; `; it was deleted again` when it could not be made whole), "Patrolling profile changed" (the parts that differ, `presets: … -> …`; nothing changed, no entry), "Patrolling profile deleted" (`; named by “<rule>”`), "PTZ patrolling started" / "PTZ patrolling stopped" (`<camera>: <name>`). "Bookmark added" (`<camera>: “<header>”, <from> to <to>`), "Bookmark changed" (`<camera>: “<header>”; header: "a" -> "b", description: …, time: <from> to <to> -> <from> to <to>`; nothing changed, nothing sent and no entry), "Bookmark deleted". "Evidence lock set" (`<cameras>: “<header>”, <from> to <to>; kept until it is lifted` or `; kept until <moment>`), "Evidence lock lifted" (`<cameras>: “<header>”, <from> to <to>`). "Task stopped" (`<name of the task> (<what it is about>)` or `(task <n>)`; `; it had not ended yet` after 8 s), "Recordings retrieved from the camera" (`<camera>: <from> to <to>`), written when the task ended (or at once when Milestone answered without one), `ok=false` with why when it was refused (no right, edge storage off, disabled), not known or failed; a task still running after 30 minutes is told later as "Task ended". |
+| Viewing | "Live sound started", "Recorded sound opened" (the camera; once per ten minutes per user and camera), "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Metadata searched" (cameras and span), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "Privacy mask lift approved" (`<camera>; approved by <approver>`, under who asked; refused: `<camera> (why)`, `ok=false`, without the name typed), "Privacy mask lifted" (`<camera>, live, for 30 minutes` or `, archive, …`, and `; approved by <approver>` for a lift another user approved; one per lift pressed for, a lift a new connection of the same view carries on within ten minutes is a log line only; refused: `ok=false` with why, once a minute per user and camera (each refusal is a log line); the mask coming back is a log line "privacy mask back" with `why`), "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells, cameras and dashboards put in and what was kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "XProtect view moved" (`<folder> / <name> -> <folder>`; when the old one could not be deleted `; made there, but the old view could not be deleted, both are there`, `ok=false`; a name the folder has, the folder it is in, a group at the top: `ok=false` with the sentence, nothing sent; a save that made the view anew and a move end with `; XRules rule “<name>” follows it` (`rules “x”, “y” follow it`) when entries showed it), "View group created" (`<folder> / <name>`), "View group renamed" (`<folder> / <name>: name: "old" -> "new"`), "View group deleted" (`<folder> / <name>`; one that is not empty is refused, `ok=false`, with what it holds; the private group is "Private"), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`), "PTZ presets taken over from the camera" (`<camera>: <n> taken over, <n> replaced; named by “<rule>”`; refused or failed before the replacing only `<camera>`, `ok=false`), "Patrolling profile created" (`<camera>: <name>; presets: “x” for 5 s, then speed 1, 3 s, …; at the end: …`; `; it was deleted again` when it could not be made whole), "Patrolling profile changed" (the parts that differ, `presets: … -> …`; nothing changed, no entry), "Patrolling profile deleted" (`; named by “<rule>”`), "PTZ patrolling started" / "PTZ patrolling stopped" (`<camera>: <name>`). "Bookmark added" (`<camera>: “<header>”, <from> to <to>`), "Bookmark changed" (`<camera>: “<header>”; header: "a" -> "b", description: …, time: <from> to <to> -> <from> to <to>`; nothing changed, nothing sent and no entry), "Bookmark deleted". "Evidence lock set" (`<cameras>: “<header>”, <from> to <to>; kept until it is lifted` or `; kept until <moment>`), "Evidence lock lifted" (`<cameras>: “<header>”, <from> to <to>`). "Task stopped" (`<name of the task> (<what it is about>)` or `(task <n>)`; `; it had not ended yet` after 8 s), "Recordings retrieved from the camera" (`<camera>: <from> to <to>`), written when the task ended (or at once when Milestone answered without one), `ok=false` with why when it was refused (no right, edge storage off, disabled), not known or failed; a task still running after 30 minutes is told later as "Task ended". |
 | Object Tools | "Objects searched" (`<camera>, <from> to <to>`, with `; reason: "…"`, written when a connection begins, one by each with its own times, so one search is up to 2 entries, and one more refused when the second connection is one too many; refused: `ok=false` with why; a search refused for too many starts a minute or a missing reason writes none), "Object Tools changed" (`on: off -> on, model: yolox, 416 px, 80 kinds`; refused `switch on (why)` or `model (why)`), "Object model uploaded" (`<name>, <size>`, with `; on: on -> off`; refused: `<name> (why)`), "Object model removed" (`<name>`, the same). |
 | Export | One entry per outcome. "Export created" ("<cameras>: <format>, recordings from <span>, <size>"; format "MP4", "Matroska", both with " with sound" behind when a file has some, "still images (JPEG), one every 10 s", or "XProtect format" with ", signed", ", with a password", ", re-export prevented", ", with the Smart Client Player" as they apply (no SHA-256 list, as for still images); the folder of that Player: "Settings", "Smart Client folder: the usual place -> <folder>"; of a time-lapse with what behind, "MP4, time-lapse: a picture every 10 minutes, 10 pictures a second, only between 08:00 and 17:00" or "…, time-lapse: up to 10 pictures of each event, one every 5 seconds, …", also in "Export failed"; `<cameras>` those exported, the others after the size as "; not exported: <camera> (<why>), …"; then of video "; SHA-256: <sum>, …", one per file in the order of `export.txt`, without the names of the files: the server report does not know a camera's name in the form a file gets; then the reason), "Export failed" (the same with the reason, also of each camera that could not be read), "Export cancelled", "Export deleted" (by its owner, without a download), "Export downloaded" (written when the download ends, with its request id; `<name>` is the export's name): "<name>: <size>; the export is deleted 10 minutes after its first download" (one entry for every download that took all of it), "<name>: <size>; the export was deleted by its owner meanwhile", not ok "<name>: the download stopped after <n> of <size>; the export is kept", or "… the export was deleted by its owner meanwhile". An export that goes by itself, ten minutes after its download or after its 24 hours, is no entry. |
 | Alarm views | "Alarm view created" (`<name>: seen by <roles>; <order>, <new alarms>, <definitions>, grid up to 4×4`), "Alarm view changed" (`<name>: <what>: "<old>" -> "<new>"; …`), "Alarm view deleted" (`<name>`). |
@@ -504,8 +506,8 @@ see: Visuals and System are for administrators only, and Security shows others t
   (`otherServersCard`). `status/system` every 5 s, `servers` as the tree reads it.
 - **Rules and events**: rules on of all (with those Milestone cannot read or name), alarm definitions enabled, events by
   kind, time profiles in use; the rules Milestone cannot read (`unreadable`) or name (`why` and `events` of the list), the
-  rules by how they start, the time profiles with what uses them (`usersOf` of `rxlists.js`), XVideo-Wall entries
-  (administrators). The lists of the tree (`needKind`), shared with it.
+  rules by how they start, the time profiles with what uses them (`usersOf` of `rxlists.js`). The lists of the tree
+  (`needKind`), shared with it.
 - **Visuals**: dashboards (of 200, widgets), shared with roles, in views (the cells of the views of XProtect that name
   one, read once from `viewing/xprotect` with the administrator's own login, and those that name one that is gone); the
   dashboards as cards, the cells by dashboard. No shape: a dashboard is always 16:9.
@@ -867,7 +869,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 - Sources: only what the page shows the user: the Viewing mode's reads (`viewing/cameras`,
   `viewing/xprotect`, `viewing/dashboards`, `viewing/maps`, `alarms?state=open`, kept 15 s to 2 min) and `tree.allNodes()`.
   At each opening `needKind` (`rules.js`, the tree's own reading: once, until something changes or F5) for every kind of
-  `kindsShown()`, so the things of "Rules and events" are found without the tree having been opened;
+  `KINDS`, so the things of "Rules and events" are found without the tree having been opened;
   the finds have no route of their own; the assistant has `assistant/chat`.
 - Ranking (`score`): every typed word must match; name equal, starting, a word starting, initials,
   inside, then the grey text, a subsequence last; whole word +10, recent pick +30 minus 2 per place,
@@ -876,20 +878,17 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 
 #### 4.5.9 XVideo-Wall
 
-**XVideo-Wall** (`walls.js`, `wall.js`, owner's decisions 2026-12-16):
+**XVideo-Wall** (`wall.js`, owner's decisions 2026-12-16) shows cameras or a view in the Viewing mode of chosen
+users. What is shown, to whom, when and for how long is the node "Show on the XVideo-Wall" of an XRules rule (4.5.16).
 
-- The last kind under "Rules and events", for administrators only (others do not see it). The list is strips
-  Entry, When → Who → Shows, For; the page a card of those four blocks, each opening its step of the wizard (Entry,
-  When, Who, Shows, For); page actions Show now and Delete; Show now is in the row's menu too. The event is chosen
-  as a rule's (`pickEvent`), its sources by the rule look-ahead's `startEventSources`; users and user groups by the
-  one picker; no conditions in an entry (a rule that triggers a user-defined event does that).
-- What an entry shows is one tab of its own, kind `wall`, never kept in the browser and never in the hash. In Live
+- What a rule shows is one tab of its own, kind `wall`, never kept in the browser and never in the hash. In Live
   with no dialog open it is shown; in the Archive, with a dialog open or in the Configuration it is only added, with
   a toast ("… is in a tab of its own", "… is waiting in the Viewing mode"). When "For" ends the tab goes and the tab
-  shown before comes back; the same entry again starts its time anew; "What showed before" takes the tab away at
+  shown before comes back; the same node again starts its time anew; "What showed before" takes the tab away at
   once. A sequence waits while the wall's tab shows. Cameras with "Into cell" go into the grid shown last, from that
-  cell on; where it has too few cells it becomes one of equal cells with room for all (none is dropped); cameras the user may not see are empty cells that say so; "Nothing" is one empty cell without text. The
-  wall's tab takes no drops.
+  cell on; where it has too few cells it becomes one of equal cells with room for all (none is dropped); cameras the
+  user may not see are empty cells that say so; "Nothing" is one empty cell without text. The wall's tab takes no
+  drops.
 
 #### 4.5.10 Dashboards
 
@@ -1157,6 +1156,102 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 - **Keys**: arrows move the selection, Enter opens the alarm's dialog (double press too), `A` accept, `H` hold, `R` resume, `G`
   give back, `C` clear, Escape shows the whole picture of a zoomed tile and then deselects, the menu key opens More; only with the focus on the wall or nowhere, never over a dialog,
   a menu or a field.
+
+#### 4.5.15 XRules (the service's side)
+
+**XRules** is a rule engine of nodes and wires, for administrators. The model, its checks and what a rule
+remembers are `xrules.rs` (its comments say what each node does); running it is `xengine.rs` (2.2, 2.6). Data
+points are numbers the service keeps (`points.rs`).
+
+- A rule is saved whole; saving forgets what it remembered and what waited, but for when its "Time" nodes last
+  struck: one that is new, changed or in a rule that was off counts as struck in this minute, so saving never fires
+  at once. Ids are kept as lower-case hyphenated text.
+- A rule that is on is refused when what it raises comes back to it over other rules that are on ("trigger each
+  other"). Known limit: what an output sets off at Milestone is not followed; the only brake on such a loop is the
+  60 runs a minute.
+- One row of the run log per run that reached an action ("Ran: 3 actions ok", "Ran, 1 of 3 failed: <first
+  sentence>") or was stopped ("Once in", "Only if", "In order", a full "Wait", more than 60 runs in a minute). A
+  run that only waits for more, or is put into a "Wait", writes none; a test by hand always writes one. Of the
+  stopped runs a rule writes at most one row in 10 s for each node; the next one says how many were left out.
+  Tests and actions run by hand are not counted by the limit of a minute, nor stopped by it.
+- Actions run one after another with the service account, never with a user's login. Before each one the rule must
+  still be on and unchanged, or it is not carried out (what was asked for by hand is). The name of what an action
+  acts on is read in 3 s of its own; the write has 15 s. "Nothing was sent" is said only when nothing was.
+- A test without acting runs on a copy of what the rule remembers: it changes nothing, carries nothing out, and
+  puts nothing into a "Wait" (its row says where it would wait). A test with acting is as an event is. A rule that
+  is off finishes the waits of such a test; its "Time" nodes do not strike. An action of one node can be run by itself.
+- An XVideo-Wall entry of an earlier version becomes a rule with the same id at the start: "Event" wired to
+  "XVideo-Wall"; one that the check does not take as complete is tidied and switched off.
+
+The service side (`api\xrules.rs`, administrators only; a rule is the JSON of `xrules::Rule`):
+
+| Request | Answer |
+| --- | --- |
+| `GET /api/xrules` | `{"rules":[…]}` by name |
+| `POST /api/xrules` (a rule without `id` and `modified`) | the stored rule |
+| `PUT /api/xrules/{id}` (the whole rule with the `modified` it was read with) | the stored rule; 409 when changed meanwhile, 404 "This rule no longer exists" |
+| `DELETE /api/xrules/{id}` | `{"ok":true}` |
+| `GET /api/xrules/log?rule=&before=&take=` (100 rows, 200 at most) | `{"rows":[…]}` newest first, each an `xengine::LogRow` |
+| `POST /api/xrules/{id}/test` `{"node","act"}`, `…/run` `{"node"}` | `{"ok":true}`; what came of it arrives as a row. 404 "This node no longer exists" for a node of another kind |
+| `GET /api/xrules/live` | a WebSocket |
+
+The page sends `{"watch":"<rule id>"|null}` and `{"feed":true|false}`; anything else is ignored, a message over 1 KiB
+ends the socket. The service sends `{"row":…}` for every new row (all rules); `{"status":{"rule","nodes","actions"}}`
+of the watched rule after `watch`, at each change and every 2 s; `{"event":…}` (an `xengine::Seen`) while the feed is
+wanted, or `{"feedFull":true}` once when 32 pages have it; `{"points":{"<id>":value}}` at the start and at most once a
+second while values change; `{"rules":true}` when a rule was saved or removed, also by this page. A page that does not
+take what it is sent, or falls behind the hub, is closed. Deleting a data point a rule uses is refused (409).
+
+#### 4.5.16 The XRules page
+
+**XRules** (under "Rules and events", administrators only; `xrules.js`, `xstore.js`, `xnode.js`, `xbottom.js`,
+`xpoints.js`, `xwords.js`, the canvas `xcanvas.js`, styles `xr-` in `app.css`) is where rules of 4.5.15 are built
+and watched.
+
+- The rules are items of the tree (owner): the folder "XRules" holds "Data points" and then the rules in natural order,
+  one that is off as a switched-off rule of Milestone; no mark for a failed run. "New rule" is in the folder's menu,
+  in the toolbar's More and on the start. Keys: `xrules` (the start), `xrules/<id>`, `xrules/new`, `xrules/points`;
+  the page stays from one to another, so its socket and the events that came in stay too.
+- The page: above, the chosen rule's toolbar (it spans canvas and panel), the sentence that reads it back (`sentence`
+  of `xwords.js`: a shape it cannot say well it says less of), the canvas and beside it the panel of the selected node
+  or of the rule, 300 px (270 up to 1400 px of window); or the data points. Below: the events that come in and the
+  runs of the rules. The height between the two is dragged or set with the arrow keys and kept in the browser
+  (`oxc.xrules.split`).
+- The canvas (owner's choice of a draft, "logic on the wire"): events, time nodes and actions are pills with the icon in
+  a round badge, the name and one quiet line (the parameters, or the status while there is one). "Once in", "Wait" and
+  "Only if" are chips on the wire, with their live value after a dot. A join is a small box with its inputs on the left.
+  A schedule or a comparison that one "Only if" takes, and nothing else, is not drawn: the chip says it ("only if …"),
+  and while the chip is chosen it stands under it with a cross, beside "+ condition". A state taken by several or by
+  none is a chip of its own with a thin blue wire; only then is there a legend. Deleting an "Only if" deletes the
+  conditions said in it. A node's wires run at the same height below its stored place whatever its shape, so equal
+  `y` is a straight line. A node added after another, or into a wire, lands on that line, and what follows moves on where
+  there is no room. "Tidy up" makes each connected part a row, and continues one that is wider than the canvas in a
+  further line.
+- A rule is edited as a draft. Save (Ctrl+S) stores it whole; choosing another item or leaving the page asks. The switch On and
+  Off of a stored rule writes at once, onto the rule as stored. What the service refuses is shown as its sentence.
+  A change by somebody else never replaces an edit: a banner offers to load it.
+  A new rule as "New rule" made it is left without a question; "Delete…" asks also where it was never saved. A read
+  of the list that failed changes nothing on the page.
+- Undo: what is typed or chosen in one node's panel without a pause of a second is one step. The history stays over
+  the first Save and is forgotten by Discard and "Load it". A node id is not handed out twice while a rule is edited.
+- Test and "Run now" act on the stored rule, so they wait for Save. A test with its actions and "Run now" ask first;
+  a test without them says it changes nothing.
+- Names: the page resolves what a node has chosen from the lists it has (`named` and `learnNames` of `xnode.js`, ids
+  compared without regard to case), for the canvas, the sentence and the menus, and draws again as a list arrives. The
+  `label` the page stored when it was chosen stands in while a list is not there or the thing is gone; the service
+  looks no names up.
+- What a picker, a menu or a question of the panel or the toolbar answers after another rule was opened changes
+  nothing (`end` of `nodePanel`, `closeDialogs` when the page moves or stops).
+- Live: the socket is told which rule is watched; each status becomes lines under the nodes (`liveStatus`), counted
+  down every second between the messages; a new row of that rule flashes the nodes it passed. A row of the run log
+  lights its way, with each stop's sentence and each action's result, until "Back to live"; its line stands out, and a
+  run older than the rule's `modified` says that the way shown may not match. "Only this rule" without a stored rule
+  shows no runs.
+- Events coming in are asked for while the page is open (`{"feed":true}`), at most 500 kept, newest first; Pause
+  holds the list and counts what came; "Use in a rule" adds an "Event" node for that event and source. Nothing of
+  the feed is stored anywhere.
+- Names of events are read once per sign-in with the look-ahead `rules/draft`, group by group (there is no list of
+  event types); names of sources with `rules/things`. An id without a name is never shown as the main words.
 
 ### 4.6 Tests
 

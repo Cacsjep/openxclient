@@ -1,7 +1,7 @@
 // Fields built from Milestone's own definitions (`valueType`, `options`, bounds, the kinds a link may name):
 // one control per key, for the pages and wizards of rules, alarm definitions, time profiles and events.
 // What a link names (cameras, groups, events, time profiles…) is chosen in a picker that lists what Milestone has.
-import { h, fill } from './util.js';
+import { h, fill, dayWord } from './util.js';
 import { keepFocus, typedIn, confirmDialog } from './ui.js';
 import { get } from './api.js';
 import { pickDialog } from './picker.js';
@@ -101,7 +101,12 @@ export function firstDay() {
   try { const l = new Intl.Locale(navigator.language); const w = l.getWeekInfo?.() || l.weekInfo; return w?.firstDay ? w.firstDay % 7 : 1; } catch { return 1; }
 }
 /** Day `i` (0 Sunday) as the browser's language writes it: "Mon", "Mo." or "lun." short, "M" narrow, "Monday" long (2026-01-04 is a Sunday). */
-export const dayWord = (i, how = 'short') => new Intl.DateTimeFormat(navigator.language, { weekday: how }).format(new Date(2026, 0, 4 + i));
+export { dayWord };
+
+/** A row of a form: its label and its control. */
+export const formRow = (label, ctl) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, label), h('span', { class: 'grow cam-ctl' }, ctl));
+/** What is chosen, in words, with the button that chooses anew; `label` names the button. */
+export const chooser = (said, label, run) => h('span', { class: 'link-ctl' }, h('span', { class: 'grow link-said', title: said }, said), h('button', { class: 'pill tiny', type: 'button', 'aria-label': label, onclick: run }, 'Choose…'));
 
 /** Whether Milestone's bounds of a number say something: both given, and not the ends of a 32-bit number it names for "any" (measured: -2147482800 to 2147482800 for a delay). */
 const bounded = (def) => [def.MinValue, def.MaxValue].every((v) => v !== undefined && v !== null && v !== '' && Math.abs(Number(String(v).replace(',', '.'))) < 2e9);

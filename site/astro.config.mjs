@@ -97,6 +97,7 @@ export default defineConfig({
 					collapsed: true,
 					items: [
 						{ label: 'Rules and events', slug: 'guide/rules-events' },
+						{ label: 'XRules', slug: 'guide/xrules' },
 						{ label: 'XVideo-Wall', slug: 'guide/video-wall' },
 						{ label: 'Tile servers', slug: 'guide/tile-servers' },
 					],

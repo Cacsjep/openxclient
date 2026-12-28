@@ -11,6 +11,18 @@ export function go(key, options = {}) {
   handler(key, options);
 }
 
+let renamer = () => {};
+
+/** The shell says how the page that shows gets another key. */
+export function onRekey(fn) {
+  renamer = fn;
+}
+
+/** The page that shows is another one now without being drawn anew (a new rule that was saved). */
+export function rekey(key) {
+  renamer(key);
+}
+
 let viewer = () => {};
 
 /** The shell says how the Viewing mode is opened. */

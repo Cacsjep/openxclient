@@ -35,14 +35,14 @@ The keys are at the foot of the bar.
 | Views, dashboards, alarm views, maps | The view, or the [dashboard](../../viewing/dashboards/), [alarm view](../../viewing/alarm-views/) or map in a tab of its own, in the Viewing mode (all of them under the chip **Views**) |
 | Alarms | The open alarms you may see; an alarm opens with its cameras ([Alarms](../../viewing/alarms/#an-alarm)) |
 | Pages | Overview, servers, device groups, rules, alarm definitions, maps, tile servers, roles, users, logs, licences and the other pages of the tree of the Configuration |
-| Rules, time profiles, notification profiles, user-defined, analytics and generic events, alarm definitions, XVideo-Wall entries | Found by name, under a heading of their own; the page of that one in the Configuration (under the chip **Configuration**) |
+| Rules, time profiles, notification profiles, user-defined, analytics and generic events, alarm definitions | Found by name, under a heading of their own; the page of that one in the Configuration (under the chip **Configuration**) |
 | Recording servers, hardware, failover and mobile servers | Their page in the Configuration |
 | Users, roles, user groups, work schedules | Their page in the Configuration; a user group opens its dialog |
 | Commands | See below |
 
 You see only what OpenXClient shows you elsewhere: the cameras and views Milestone lets you see, and the pages
 of the tree of the Configuration. Pages of OpenXClient itself (user groups, work schedules, Activity, Log, Reports,
-General, Maps, Tile Servers, XVideo-Wall) are there for administrators only. A map is found by who it is shared
+General, Maps, Tile Servers, XRules) are there for administrators only. A map is found by who it is shared
 with.
 
 A camera says how it is as the trees do: by its icon, with the word (offline, not licensed, disabled or unknown) in

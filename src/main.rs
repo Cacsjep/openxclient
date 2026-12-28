@@ -30,6 +30,7 @@ mod models;
 mod mslog_names;
 mod mslogs;
 mod onvifcheck;
+mod points;
 mod port;
 mod privacy;
 mod ptz;
@@ -46,8 +47,10 @@ mod subservice;
 mod sysstatus;
 mod tls;
 mod wall;
+mod xrules;
 mod win;
 mod windows_login;
+mod xengine;
 mod xprotect;
 
 use std::collections::HashMap;
@@ -370,6 +373,9 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     let recorders = Arc::new(recorders::Recorders::new(conn.clone(), store.clone()));
     let reports = Arc::new(report::Reports::new(data.join("reports"), store.clone(), conn.clone(), recorders.clone()));
     let live = live::Live::new(conn.clone(), recorders.clone(), store.clone());
+    let wall = wall::Wall::new(store.clone(), conn.clone());
+    let points = points::Points::new(store.clone());
+    let xrules = xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone());
     let state = Arc::new(AppState {
         store: store.clone(),
         conn: conn.clone(),
@@ -381,7 +387,9 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         searches: metasearch::Searches::new(live.clone()),
         object_searches: objectsearch::ObjectSearches::new(live.clone()),
         ptz: ptz::Ptz::new(live.clone()),
-        wall: wall::Wall::new(store.clone(), conn.clone()),
+        wall,
+        points,
+        xrules,
         live,
         recorders,
         sysstatus: sysstatus::SysStatus::default(),
@@ -442,8 +450,14 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     log::background("tidying", move || api::keep_tidy(app.clone()));
     let app = state.clone();
     log::background("check for a new release", move || api::updates::run(app.clone()));
-    let wall = state.wall.clone();
-    log::background("XVideo-Wall", move || wall.clone().run());
+    let (wall, rules) = (state.wall.clone(), state.xrules.clone());
+    log::background("events of Milestone", move || wall.clone().run(rules.clone()));
+    let xrules = state.xrules.clone();
+    let ruling = xrules.clone();
+    log::background("XRules", move || ruling.clone().run());
+    let points = state.points.clone();
+    let saving = points.clone();
+    log::background("data points", move || saving.clone().run());
     let conn = state.conn.clone();
     log::background("configuration changes", move || changes::run(conn.clone()));
     let app = state.clone();
@@ -466,7 +480,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         // The sockets end by themselves now, each through its own closing (a moving camera is told
         // to stop, a view gets its entry in Activity), while the listener lets its connections go.
         let asked = std::time::Instant::now();
-        tokio::join!(running.ptz.close_all(SOCKETS_WAIT), running.archive.close_all(SOCKETS_WAIT), running.sounds.close_all(SOCKETS_WAIT), running.searches.close_all(SOCKETS_WAIT), running.object_searches.close_all(SOCKETS_WAIT), running.live.close_all(SOCKETS_WAIT), running.wall.close_all(SOCKETS_WAIT), running.mobile.close_all(SOCKETS_WAIT), running.mip.close_all(SOCKETS_WAIT));
+        tokio::join!(running.ptz.close_all(SOCKETS_WAIT), running.archive.close_all(SOCKETS_WAIT), running.sounds.close_all(SOCKETS_WAIT), running.searches.close_all(SOCKETS_WAIT), running.object_searches.close_all(SOCKETS_WAIT), running.live.close_all(SOCKETS_WAIT), running.wall.close_all(SOCKETS_WAIT), running.xrules.close_all(SOCKETS_WAIT), running.mobile.close_all(SOCKETS_WAIT), running.mip.close_all(SOCKETS_WAIT));
         let _ = sockets_ended.send(asked);
     });
     crate::info!("listening {} encrypted={}", log::kv("address", &format!("{}://{address}", if plain { "http" } else { "https" })), !plain);
@@ -481,6 +495,9 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         let asked = tokio::time::timeout(SOCKETS_WAIT + std::time::Duration::from_secs(1), sockets_end).await.ok().and_then(Result::ok);
         api::finish_jobs(left_for_requests(asked.map(|at| at.elapsed()))).await;
     }
+    // What was counted since the last save, when nobody is answered any more.
+    points.persist();
+    xrules.flush();
     crate::info!("stopped {} uptime_s={}", log::kv("clean", &served.is_ok().to_string()), started.elapsed().as_secs());
     served
 }
