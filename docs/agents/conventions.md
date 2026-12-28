@@ -1217,16 +1217,22 @@ and watched.
   or of the rule, 300 px (270 up to 1400 px of window); or the data points. Below: the events that come in and the
   runs of the rules. The height between the two is dragged or set with the arrow keys and kept in the browser
   (`oxc.xrules.split`).
-- The canvas (owner's choice of a draft, "logic on the wire"): events, time nodes and actions are pills with the icon in
-  a round badge, the name and one quiet line (the parameters, or the status while there is one). "Once in", "Wait" and
-  "Only if" are chips on the wire, with their live value after a dot. A join is a small box with its inputs on the left.
-  A schedule or a comparison that one "Only if" takes, and nothing else, is not drawn: the chip says it ("only if …"),
-  and while the chip is chosen it stands under it with a cross, beside "+ condition". A state taken by several or by
-  none is a chip of its own with a thin blue wire; only then is there a legend. Deleting an "Only if" deletes the
-  conditions said in it. A node's wires run at the same height below its stored place whatever its shape, so equal
-  `y` is a straight line. A node added after another, or into a wire, lands on that line, and what follows moves on where
-  there is no room. "Tidy up" makes each connected part a row, and continues one that is wider than the canvas in a
-  further line.
+- The canvas (owner's choice of a draft, "logic on the wire"; top to bottom by the owner's word): a rule runs from
+  events and time nodes at the top to actions at the bottom; an output is at the bottom middle, inputs are on top, wires
+  leave and enter upright. Events, time nodes and actions are pills with the icon in a round badge, the name and one
+  quiet line (the parameters, or the status while there is one). "Once in", "Wait" and "Only if" are chips on the wire,
+  with their live value after a dot. A join is a small box with its inputs along its top, numbered from the left for
+  "In order". A schedule or a comparison that one "Only if" takes, and nothing else, is not drawn: the chip says it
+  ("only if …"), and while the chip is chosen it stands to the right of it with a cross, above "+ condition" (below is
+  where the wire goes on). A state taken by several or by none is a chip of its own, to the right of what it feeds, with
+  a thin blue wire into the right side of the "Only if"; only then is there a legend. Deleting an "Only if" deletes the
+  conditions said in it. A node is centred on one point right of and below its stored place whatever its shape, so
+  nodes with equal `x` stand on one upright wire. A node added after another goes below it, or beside what is there; one
+  put into a wire lands on it, and what follows moves down where there is no room. "Tidy up" makes each connected part a
+  column of rows: a chain straight down, what follows one output side by side, several events above their join, actions
+  that do not fit side by side into the canvas in a second row, separate parts beside each other; a long rule grows
+  downwards. A rule stored as arranged from left to right (wider than high, most wires running to the right) is drawn as
+  stored, with a line above the canvas that offers "Tidy up" and can be closed; nothing is moved on opening.
 - A rule is edited as a draft. Save (Ctrl+S) stores it whole; choosing another item or leaving the page asks. The switch On and
   Off of a stored rule writes at once, onto the rule as stored. What the service refuses is shown as its sentence.
   A change by somebody else never replaces an edit: a banner offers to load it.

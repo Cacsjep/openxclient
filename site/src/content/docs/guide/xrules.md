@@ -22,16 +22,20 @@ not chosen yet; switching it on says what is missing.
 
 A wire carries one of two things:
 
-- An **event** is a moment: something happened. It runs along the wire from left to right.
+- An **event** is a moment: something happened. It runs down the wire, from top to bottom.
 - A **state** is true or false for as long as it lasts. Only **Only if** takes a state.
 
+A rule reads from top to bottom: what starts it is at the top, what it does at the bottom.
+
 Events and actions are the rounded boxes. **Once in**, **Wait** and **Only if** sit on the wire as small labels, so a
-simple rule reads as one line: "Motion started", "once in 30 s", "only if 22:00 to 06:00", "Add a bookmark". Point at a
+simple rule reads as one column: "Motion started", "once in 30 s", "only if 22:00 to 06:00", "Add a bookmark". Point at a
 wire and press **+** to put a node into it.
 
-A condition stands inside its **only if**. Press the "only if" to see its conditions under it: press one to set it,
+A condition stands inside its **only if**. Press the "only if" to see its conditions to the right of it: press one to set it,
 remove it with its cross, or add one with **+ condition**. A state that several **only if** use, or none yet, is shown by
 itself with a thin blue wire.
+
+A rule that was arranged from left to right is shown as it was left; **Tidy up** arranges it from top to bottom.
 
 ## The nodes
 
@@ -49,7 +53,7 @@ Logic:
 
 - **All within**: goes on when every wired event has come within the time.
 - **Any of**: goes on at each of the wired events.
-- **In order**: goes on when the wired events come one after the other, from the top input down, within the time.
+- **In order**: goes on when the wired events come one after the other, from the left input to the right, within the time.
 - **Once in**: lets one event through and then none for the time.
 - **Wait**: passes an event on after the time.
 - **Only if**: lets an event through while every wired condition is true.

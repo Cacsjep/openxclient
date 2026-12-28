@@ -2200,8 +2200,7 @@ polyline.mp-dshape { fill: none; }
 .xr-node { --xr-family: var(--xr-event); position: absolute; z-index: 1; box-sizing: border-box; display: flex; align-items: center; width: max-content; border: 1px solid color-mix(in srgb, var(--xr-family) 55%, var(--sep)); background: var(--surface); color: var(--text); cursor: grab; touch-action: none; }
 .xr-f-state { --xr-family: var(--xr-state); } .xr-f-logic { --xr-family: var(--xr-logic); } .xr-f-action { --xr-family: var(--xr-action); }
 .xr-pill { min-width: 180px; max-width: 260px; gap: 9px; padding: 0 16px 0 5px; border-radius: 999px; }
-.xr-join { min-width: 110px; max-width: 230px; justify-content: center; padding: 0 16px; border-radius: 22px; }
-.xr-join.xr-k-order { padding-left: 22px; }
+.xr-join { max-width: 240px; justify-content: center; padding: 0 16px; border-radius: 22px; }
 .xr-chip { max-width: 340px; gap: 6px; padding: 0 10px; border-radius: 8px; font-size: 13px; white-space: nowrap; }
 .xr-badge { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--xr-family); color: var(--panel); }
 .xr-badge svg { width: 18px; height: 18px; }
@@ -2219,7 +2218,7 @@ polyline.mp-dshape { fill: none; }
 .xr-title, .xr-line, .xr-said > span, .xr-chip .xr-said, .xr-subtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .xr-title { font-size: 13px; font-weight: 600; line-height: 17px; }
 .xr-chip > .xr-title { flex: 0 1 auto; font-weight: 500; } .xr-chip:not(.xr-k-only) > .xr-title { flex: none; }
-.xr-chip > .xr-status { flex: 0 1000 auto; min-width: 0; display: flex; max-width: 170px; margin-left: -6px; } .xr-chip > .xr-status:empty, .xr-chip > .xr-status[hidden] { display: none; }
+.xr-chip > .xr-status { flex: 0 1000 auto; min-width: 0; display: flex; max-width: 150px; margin-left: -6px; } .xr-chip > .xr-status:empty { display: none; }
 .xr-line { font-size: 12px; line-height: 16px; color: var(--sec); }
 .xr-line[hidden] { display: none; }
 .xr-missing .xr-line { color: var(--orange); }
@@ -2228,24 +2227,23 @@ polyline.mp-dshape { fill: none; }
 .xr-chip .xr-said { display: block; white-space: pre; font-size: 13px; }
 .xr-said.xr-ok, .xr-truth.xr-true { color: var(--green); } .xr-said.xr-bad { color: var(--red); } .xr-truth { color: var(--sec); font-weight: 400; white-space: pre; }
 /* A dot where a wire meets a node: filled where one does, a ring where one can start or end. */
-.xr-port { position: absolute; box-sizing: border-box; width: 10px; height: 10px; margin-top: -5px; border: 2px solid var(--xr-signal); border-radius: 50%; background: var(--panel); cursor: crosshair; }
-.xr-port::before { content: ''; position: absolute; inset: -7px; border-radius: 50%; }
-.xr-in { left: -6px; } .xr-out { right: -6px; }
-.xr-below { margin-left: -5px; }
-.xr-below:not(.xr-taken) { opacity: 0; pointer-events: none; }
+/* Where a port lies the canvas says, along the side it is on; here its middle is put there. */
+.xr-port { position: absolute; box-sizing: border-box; width: 10px; height: 10px; margin: -5px 0 0 -5px; border: 2px solid var(--xr-signal); border-radius: 50%; background: var(--panel); cursor: crosshair; }
+.xr-port::before { content: ''; position: absolute; inset: -5px; border-radius: 50%; }
+.xr-cond:not(.xr-taken) { opacity: 0; pointer-events: none; }
 .xr-in:not(.xr-taken) { border-style: dashed; }
 .xr-taken, .xr-out:hover { background: var(--xr-signal); }
 .xr-in.xr-fits { opacity: 1; box-shadow: 0 0 0 4px color-mix(in srgb, var(--xr-signal) 35%, transparent); }
 .xr-in.xr-over { background: var(--xr-signal); border-style: solid; box-shadow: 0 0 0 6px color-mix(in srgb, var(--xr-signal) 50%, transparent); }
-.xr-in.xr-no { opacity: 0.25; } .xr-below.xr-no:not(.xr-taken) { opacity: 0; }
-.xr-portcap { position: absolute; left: 7px; margin-top: -8px; font-size: 11px; line-height: 16px; color: var(--sec); pointer-events: none; }
-/* The conditions of the chosen "Only if", under it. */
+.xr-in.xr-no { opacity: 0.25; } .xr-cond.xr-no:not(.xr-taken) { opacity: 0; }
+.xr-portcap { position: absolute; margin: -16px 0 0 -12px; font-size: 11px; line-height: 16px; color: var(--sec); pointer-events: none; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel); }
+/* The conditions of the chosen "Only if", beside it. */
 .xr-subs { position: absolute; z-index: 4; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: max-content; }
 .xr-subs[hidden] { display: none; }
 .xr-sub { --xr-family: var(--xr-state); position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 26px; max-width: 300px; padding: 0 6px 0 10px; border: 1px solid color-mix(in srgb, var(--xr-family) 55%, var(--sep)); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .xr-sub.xr-sel { box-shadow: 0 0 0 2px var(--text); }
 .xr-sub.xr-missing { border-color: var(--orange); border-style: dashed; }
-.xr-sub > .xr-port { top: 50%; }
+.xr-sub > .xr-port { top: 50%; left: 100%; }
 .xr-x { flex: none; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--sec); cursor: pointer; }
 .xr-x:hover { background: var(--surface-hover); color: var(--text); } .xr-x svg { width: 12px; height: 12px; }
 .xr-addcond { height: 24px; padding: 0 10px; border: 1px dashed var(--sec); border-radius: 8px; background: var(--panel); color: var(--sec); font: 12px var(--font); cursor: pointer; }
@@ -2258,6 +2256,14 @@ polyline.mp-dshape { fill: none; }
 .xr-hint { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--sec); pointer-events: none; }
 .xr-hint p { margin: 0 0 8px; } .xr-hint button { pointer-events: auto; }
 .xr-legend { position: absolute; left: 14px; bottom: 14px; display: flex; gap: 16px; padding: 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--panel) 85%, transparent); font-size: 11px; color: var(--sec); pointer-events: none; }
+/* Said above the canvas of a rule that was arranged from left to right. */
+.xr-old { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 10px; min-height: 36px; box-sizing: border-box; padding: 4px 8px 4px 14px; border-bottom: 1px solid var(--sep); font-size: 12px; color: var(--sec); }
+.xr-old[hidden] { display: none; } .xr-old > span { flex: 1; min-width: 0; } .xr-old > button { flex: none; }
+.xr-sideways > .xr-scroll { top: 52px; }
+.xr-stage:has(.xr-sideways) .xr-replay { top: 62px; }
+/* While a run is shown, its bar lies above the drawing, not over the events at its top. */
+.xr-stage:has(> .xr-replay:not([hidden])) .xr-scroll { top: 56px; }
+.xr-stage:has(> .xr-replay:not([hidden])) .xr-sideways > .xr-scroll { top: 108px; }
 .xr-legend[hidden] { display: none; } .xr-legend span { display: flex; align-items: center; gap: 6px; } .xr-legend i { width: 22px; border-top: 1.5px solid var(--xr-state); }
 .xr-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
