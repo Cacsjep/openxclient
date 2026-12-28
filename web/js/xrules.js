@@ -270,7 +270,7 @@ export function xrulesPage(main, { chrome, param }) {
   }
 
   /** A node a rule starts at, which is what can be tried. */
-  const isStart = (n) => n.kind === 'event' || n.kind === 'time' || n.kind === 'hook';
+  const isStart = (n) => n.kind === 'event' || n.kind === 'time' || n.kind === 'hook' || n.kind === 'modbus';
 
   const body = (rule) => {
     const { name, enabled, nodes, wires, modified, id } = rule;
@@ -436,6 +436,7 @@ export function xrulesPage(main, { chrome, param }) {
         nodes: () => canvas.getRule().nodes,
         test: (id, act) => test(id, act),
         runNow,
+        readNow: (id) => post(`xrules/${draft.id}/read`, { node: id }),
         blocked,
       });
       fill(panelBox, panel.el);
@@ -499,7 +500,8 @@ export function xrulesPage(main, { chrome, param }) {
     if (blocked()) return;
     const id = draft.id;
     const n = draft.nodes.find((x) => x.id === node);
-    await confirmDialog(n?.kind === 'http' ? 'The request is sent now.' : 'The action is carried out now, at Milestone.', { title: `Run “${titleOf(n)}” now?`, ok: 'Run now', run: async () => { if (!gone && draft?.id === id) await post(`xrules/${id}/run`, { node }); } });
+    const what = { http: 'The request is sent now.', modbusWrite: 'The device is written now.' }[n?.kind] || 'The action is carried out now, at Milestone.';
+    await confirmDialog(what, { title: `Run “${titleOf(n)}” now?`, ok: 'Run now', run: async () => { if (!gone && draft?.id === id) await post(`xrules/${id}/run`, { node }); } });
   }
 
   /** An event of the feed becomes an "Event" node of the open rule, or of a new one. */

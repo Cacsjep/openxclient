@@ -3938,6 +3938,7 @@ pub fn routes() -> Router<App> {
         .route("/api/xrules/{id}", put(xrules::change).delete(xrules::remove))
         .route("/api/xrules/{id}/test", post(xrules::test))
         .route("/api/xrules/{id}/run", post(xrules::run))
+        .route("/api/xrules/{id}/read", post(xrules::read))
         .route("/api/hook/{key}", get(xrules::hook).post(xrules::hook))
         .route("/api/points", get(points::list).post(points::create))
         .route("/api/points/{id}", put(points::change).delete(points::remove))
@@ -11494,9 +11495,22 @@ mod tests {
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await, (404, "This rule no longer exists".into()));
         assert!(app.store.xrules().is_empty());
+        // "Read now": the node as it is saved, for administrators only.
+        let device = crate::xmodbus::tests::stand_in().await;
+        device.registers.lock().unwrap().insert(0, 42);
+        let reads = json!({ "name": "Meter", "enabled": false, "nodes": [{ "id": "m", "x": 0, "y": 0, "kind": "modbus", "host": "127.0.0.1", "port": device.port, "name": "" }, { "id": "d", "x": 0, "y": 90, "kind": "modbus" }] });
+        let (status, meter) = ask_json(at, "POST", "/api/xrules", &me, &reads.to_string()).await;
+        assert_eq!(status, 200, "{meter}");
+        let read = format!("/api/xrules/{}/read", meter["id"].as_str().unwrap());
+        assert_eq!(ask(at, "POST", &read, &[plain, json_type], r#"{"node":"m"}"#).await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask_json(at, "POST", &read, &me, r#"{"node":"m"}"#).await, (200, json!({ "ok": true, "said": "42" })));
+        assert_eq!(ask(at, "POST", &read, &me, r#"{"node":"zz"}"#).await, (404, "This node no longer exists".into()));
+        assert_eq!(ask(at, "POST", &read, &me, r#"{"node":"d"}"#).await, (400, "This node needs a host.".into()));
+        *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Refuses;
+        assert_eq!(ask_json(at, "POST", &read, &me, r#"{"node":"m"}"#).await, (200, json!({ "ok": false, "said": "The device says: there is no such address" })));
         let audit: Vec<(String, String, bool)> = app.store.audit_page("XRule", 0, 20).0.into_iter().rev().map(|a| (a.action, a.detail, a.success)).collect();
         let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
-        assert_eq!(told, [("XRule created", false), ("XRule created", false), ("XRule created", true), ("XRule changed", true), ("XRule changed", false), ("XRule switched on", true), ("XRule switched off", true), ("XRule deleted", true)], "{audit:?}");
+        assert_eq!(told, [("XRule created", false), ("XRule created", false), ("XRule created", true), ("XRule changed", true), ("XRule changed", false), ("XRule switched on", true), ("XRule switched off", true), ("XRule deleted", true), ("XRule created", true)], "{audit:?}");
         assert_eq!((audit[1].1.as_str(), audit[3].1.as_str(), audit[5].1.as_str()), ("Gate (A rule needs at least one action)", "Gate: nodes or wires changed", "Gate"));
     }
 

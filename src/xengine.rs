@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
+use futures::stream::{FuturesUnordered, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, Notify, Semaphore};
@@ -25,7 +26,8 @@ use crate::store::Store;
 use crate::sync::Conn;
 use crate::wall::{Link, Show, Shown, Wall, When, Who};
 use crate::xhttp::{self, Picked};
-use crate::xrules::{applied, is_action, set_from, words, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
+use crate::xmodbus::{self, Fault, Fires};
+use crate::xrules::{applied, is_action, set_from, title, words, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
 
 pub const RULES_AT_MOST: usize = 200;
 /// The rows of the run log that are kept.
@@ -47,6 +49,18 @@ const FEED_A_SECOND: u32 = 50;
 const FEEDS_AT_MOST: usize = 32;
 /// Live sockets of the page of the rules one user may hold.
 pub const PAGES_PER_USER: usize = 4;
+/// "Modbus value" nodes of rules that are on that are read, service-wide.
+pub const POLLED_AT_MOST: usize = 200;
+/// Different Modbus devices (`host:port`) the rules that are on may name.
+const NAMED_AT_MOST: usize = xmodbus::DEVICES_AT_MOST;
+/// A second as `every` of a "Modbus value" node counts it.
+const SECOND: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1000 });
+/// After this many readings in a row that failed, this many seconds lie between tries: of a unit
+/// that gives no answer for all its nodes together, of a node the device says no to for that one.
+const FAILED_TIMES: u32 = 3;
+const FAILING_EVERY: u32 = 30;
+/// The reading of a device looks at least this often at what it is to read.
+const LOOK: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1000 });
 
 /// Of the picked values of a run its row in the log keeps so many characters of each, and in all.
 const SHOWN_AT_MOST: usize = 60;
@@ -207,11 +221,55 @@ struct Live {
     /// How each wait of `memory` was started, by the id of the wait. At most as many as the core
     /// lets wait.
     waiting: HashMap<u64, How>,
-    /// By action node.
+    /// By action node, what was last done; by "Modbus value" node, what it reads and since when.
     last: HashMap<String, Last>,
+    /// By "Modbus value" node.
+    polls: HashMap<String, Polled>,
     /// By the node a run stopped at: when a row last said so, and how many more were left out
     /// since. At most one entry a node of the rule.
     quiet: HashMap<String, (i64, u64)>,
+}
+
+/// What is kept of a "Modbus value" node from one reading to the next.
+#[derive(Default)]
+struct Polled {
+    /// The last value that was read.
+    value: Option<String>,
+    /// Readings in a row that the device answered with no.
+    fails: u32,
+    /// When it is read next; none: at once.
+    due: Option<tokio::time::Instant>,
+}
+
+/// One reading that is due.
+struct Job {
+    rule: Uuid,
+    /// Of the rule the node was taken from.
+    modified: DateTime<Utc>,
+    node: String,
+    reading: xmodbus::Reading,
+}
+
+/// What the reading of a device keeps of one of its units: readings in a row that got no answer,
+/// and until when none of its nodes is read.
+#[derive(Default)]
+struct Unit {
+    fails: u32,
+    until: Option<tokio::time::Instant>,
+}
+
+/// The devices the Modbus nodes of a rule name.
+fn devices_of(rule: &Rule) -> impl Iterator<Item = String> + '_ {
+    rule.nodes.iter().filter_map(|n| match &n.kind {
+        Kind::Modbus(reading) if !reading.host.is_empty() => Some(reading.device()),
+        Kind::ModbusWrite(writing) if !writing.host.is_empty() => Some(writing.device()),
+        _ => None,
+    })
+}
+
+/// How many "Modbus value" nodes a rule has.
+fn polls_of(rule: &Rule) -> usize {
+    rule.nodes.iter().filter(|n| matches!(n.kind, Kind::Modbus(_))).count()
 }
 
 /// A run that came out of the memory, with what was decided about it under the lock.
@@ -227,7 +285,7 @@ struct Due {
 
 impl Live {
     fn new(rule: Rule) -> Live {
-        Live { rule: Arc::new(rule), memory: Memory::default(), waiting: HashMap::new(), last: HashMap::new(), quiet: HashMap::new() }
+        Live { rule: Arc::new(rule), memory: Memory::default(), waiting: HashMap::new(), last: HashMap::new(), polls: HashMap::new(), quiet: HashMap::new() }
     }
 
     fn settle(&mut self, run: Run, how: How, now: i64) -> Due {
@@ -429,6 +487,10 @@ pub struct XRules {
     /// Open live sockets of the pages of the rules, by the SID of their user.
     pages: Mutex<HashMap<String, usize>>,
     sockets: crate::live::Sockets,
+    /// The connections to Modbus devices.
+    modbus: xmodbus::Devices,
+    /// A rule changed: the reading of Modbus devices looks which there are.
+    poll: Notify,
 }
 
 impl XRules {
@@ -453,6 +515,8 @@ impl XRules {
             running: Arc::new(Semaphore::new(RUNS_AT_ONCE)),
             pages: Mutex::new(HashMap::new()),
             sockets: crate::live::Sockets::default(),
+            modbus: xmodbus::Devices::default(),
+            poll: Notify::new(),
         })
     }
 
@@ -473,6 +537,7 @@ impl XRules {
     fn changed(&self, id: Uuid) {
         self.wall.listen_anew();
         self.clock.notify_one();
+        self.poll.notify_one();
         self.tell(Told::Status(id));
     }
 
@@ -503,6 +568,17 @@ impl XRules {
                 return Err(Refused::Full);
             }
             if rule.enabled {
+                let others_read: usize = held.values().filter(|l| l.rule.enabled && l.rule.id != rule.id).map(|l| polls_of(&l.rule)).sum();
+                if polls_of(&rule) > 0 && others_read + polls_of(&rule) > POLLED_AT_MOST {
+                    return Err(Refused::Invalid(format!("At most {POLLED_AT_MOST} \"Modbus value\" nodes of rules that are on are read. Switch a rule that has some off.")));
+                }
+                let mut devices: HashSet<String> = devices_of(&rule).collect();
+                if !devices.is_empty() {
+                    devices.extend(held.values().filter(|l| l.rule.enabled && l.rule.id != rule.id).flat_map(|l| devices_of(&l.rule)));
+                    if devices.len() > NAMED_AT_MOST {
+                        return Err(Refused::Invalid(format!("Rules that are on name at most {NAMED_AT_MOST} different Modbus devices. Switch a rule that names others off.")));
+                    }
+                }
                 let mut others: Vec<&Rule> = held.values().map(|l| l.rule.as_ref()).collect();
                 others.sort_by(|a, b| crate::report::natural(&a.name, &b.name));
                 if let Some(other) = rule.loop_through(&others) {
@@ -738,6 +814,135 @@ impl XRules {
         self.carry(due);
     }
 
+    // ---------- Modbus devices
+
+    /// One reading of a "Modbus value" node by hand: it starts no run and keeps nothing.
+    pub async fn read_now(&self, reading: &xmodbus::Reading) -> Result<String, String> {
+        self.modbus.read(reading).await.map_err(Fault::said)
+    }
+
+    /// The devices rules that are on read.
+    fn polled_devices(&self) -> HashSet<String> {
+        let held = self.held();
+        let readings = held.values().filter(|l| l.rule.enabled).flat_map(|l| l.rule.nodes.iter()).filter_map(|n| match &n.kind {
+            Kind::Modbus(reading) if reading.lacks().is_none() => Some(reading.device()),
+            _ => None,
+        });
+        readings.collect()
+    }
+
+    /// The node of `device` that is due longest, else how long until one is; none: no rule that
+    /// is on reads this device. A unit that is left alone holds all its nodes back.
+    fn next_reading(&self, device: &str, units: &HashMap<u32, Unit>) -> Option<Result<Job, Duration>> {
+        let held = self.held();
+        let mut first: Option<(Option<tokio::time::Instant>, Job)> = None;
+        for live in held.values().filter(|l| l.rule.enabled) {
+            for node in &live.rule.nodes {
+                let Kind::Modbus(reading) = &node.kind else { continue };
+                if reading.lacks().is_some() || reading.device() != device {
+                    continue;
+                }
+                let due = live.polls.get(&node.id).and_then(|p| p.due).max(units.get(&reading.unit).and_then(|u| u.until));
+                // None, never read, goes before every time.
+                if first.as_ref().is_none_or(|(before, _)| due < *before) {
+                    first = Some((due, Job { rule: live.rule.id, modified: live.rule.modified, node: node.id.clone(), reading: (**reading).clone() }));
+                }
+            }
+        }
+        let (due, job) = first?;
+        let wait = due.map_or(Duration::ZERO, |due| due.saturating_duration_since(tokio::time::Instant::now()));
+        Some(if wait.is_zero() { Ok(job) } else { Err(wait) })
+    }
+
+    /// Reads the nodes of one device one after another, as long as there are any.
+    async fn follow_device(self: Arc<Self>, device: String) -> String {
+        let trouble = |unit: u32| format!("modbus {device} unit {unit}");
+        let mut units: HashMap<u32, Unit> = HashMap::new();
+        while let Some(next) = self.next_reading(&device, &units) {
+            match next {
+                Err(wait) => tokio::time::sleep(wait.min(LOOK)).await,
+                Ok(job) => {
+                    let started = tokio::time::Instant::now();
+                    let got = self.modbus.read(&job.reading).await;
+                    let number = job.reading.unit;
+                    let unit = units.entry(number).or_default();
+                    match &got {
+                        Err(Fault::Link(said)) => {
+                            unit.fails = unit.fails.saturating_add(1);
+                            unit.until = (unit.fails >= FAILED_TIMES).then(|| started + SECOND * FAILING_EVERY);
+                            crate::log::trouble("xrules", &trouble(number), &format!("a Modbus device cannot be read {} unit={number} {}", crate::log::kv("device", &device), crate::log::kv("said", said)));
+                        }
+                        // A device that says no still answers: that is the node's matter, and the
+                        // log says nothing of it.
+                        Err(Fault::Device(_)) => *unit = Unit::default(),
+                        Ok(_) => {
+                            *unit = Unit::default();
+                            crate::log::recovered("xrules", &trouble(number), &format!("reading the Modbus device {device} unit {number}"));
+                        }
+                    }
+                    self.was_read(job, started, got);
+                }
+            }
+        }
+        for unit in units.into_keys() {
+            crate::log::forget("xrules", &trouble(unit));
+        }
+        device
+    }
+
+    /// What came of a reading: it is kept for the node, and starts a run where the node says so.
+    fn was_read(self: &Arc<Self>, job: Job, started: tokio::time::Instant, got: Result<String, Fault>) {
+        let values = self.points.values();
+        let now = now_at(Utc::now().timestamp_millis(), &values);
+        let (due, told) = {
+            let mut held = self.held();
+            // Not for a rule that was switched off or saved meanwhile.
+            let Some(live) = held.get_mut(&job.rule).filter(|l| l.rule.enabled && l.rule.modified == job.modified) else { return };
+            let state = live.polls.entry(job.node.clone()).or_default();
+            let fires = match &got {
+                Ok(value) => {
+                    state.fails = 0;
+                    let before = state.value.replace(value.clone());
+                    job.reading.fires == Fires::Always || before.is_some_and(|before| before != *value)
+                }
+                Err(Fault::Device(_)) => {
+                    state.fails = state.fails.saturating_add(1);
+                    false
+                }
+                // Counted for the unit, by who reads.
+                Err(Fault::Link(_)) => false,
+            };
+            let every = if state.fails >= FAILED_TIMES { job.reading.every.max(FAILING_EVERY) } else { job.reading.every };
+            state.due = Some(started + SECOND * every);
+            let (ok, said) = match &got {
+                Ok(value) => (true, value.clone()),
+                Err(fault) => (false, fault.clone().said()),
+            };
+            // The time is that of the last change: since when it is this.
+            let told = live.last.get(&job.node).is_none_or(|last| last.ok != ok || last.said != said);
+            if told {
+                live.last.insert(job.node.clone(), Last { time: now.at, ok, said });
+            }
+            let due = got.ok().filter(|_| fires).and_then(|value| {
+                let rule = live.rule.clone();
+                let node = rule.node(&job.node)?;
+                let label = if node.label.is_empty() { rule.name.clone() } else { node.label.clone() };
+                let by = Came { event: String::new(), source: String::new(), said: Some(("Modbus value".to_string(), label)) };
+                let picks = [(job.reading.name.clone(), Some(value))];
+                let run = live.memory.fire(&rule, &job.node, Moment { picks: &picks, ..now })?;
+                Some(live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at))
+            });
+            (due, told)
+        };
+        if told {
+            self.tell(Told::Status(job.rule));
+        }
+        if let Some(due) = due {
+            crate::debug!("rule fired {} event=modbus node={}", crate::log::kv("rule", &due.rule.name), job.node);
+            self.carry(due);
+        }
+    }
+
     // ---------- time
 
     /// Time went on to `now`: the waits that are over, and the "Time" nodes whose minute it is.
@@ -771,7 +976,8 @@ impl XRules {
         until.map_or(TICK, |u| u.clamp(Duration::from_millis(10), TICK))
     }
 
-    /// The clock and the writer of the run log: run as long as the service.
+    /// The clock, the writer of the run log and the reading of Modbus devices: run as long as the
+    /// service.
     pub async fn run(self: Arc<Self>) {
         let clock = async {
             loop {
@@ -782,6 +988,23 @@ impl XRules {
                 }
                 let values = self.points.values();
                 self.tick(now_at(Utc::now().timestamp_millis(), &values));
+                self.modbus.tidy();
+            }
+        };
+        // One future for each device, so a silent one holds up no other. They end with this one.
+        let poller = async {
+            let mut devices = FuturesUnordered::new();
+            let mut followed = HashSet::new();
+            loop {
+                for device in self.polled_devices() {
+                    if followed.insert(device.clone()) {
+                        devices.push(self.clone().follow_device(device));
+                    }
+                }
+                tokio::select! {
+                    _ = self.poll.notified() => {}
+                    Some(device) = devices.next(), if !devices.is_empty() => { followed.remove(&device); }
+                }
             }
         };
         let writer = async {
@@ -793,7 +1016,7 @@ impl XRules {
                 }
             }
         };
-        tokio::join!(clock, writer);
+        tokio::join!(clock, writer, poller);
     }
 
     // ---------- tests of a rule by hand
@@ -813,6 +1036,7 @@ impl XRules {
             // A test carries nothing: every value of its node is missing.
             let picks = match rule.node(node).map(|n| &n.kind) {
                 Some(Kind::Hook(hook)) => hook.pick(&xhttp::Arrived::default()),
+                Some(Kind::Modbus(reading)) => vec![(reading.name.clone(), None)],
                 _ => vec![],
             };
             let now = Moment { picks: &picks, ..now };
@@ -1052,6 +1276,22 @@ impl XRules {
                 let values = self.values_of(rule, how, picks, |place| request.uses(place)).await;
                 all_there(&values, |place| request.uses(place))?;
                 xhttp::send(request, &values).await
+            }
+            // A device is not Milestone: Activity says what was written, with a picked value as
+            // its place. What is refused before it is sent is in the run log only.
+            Kind::ModbusWrite(writing) => {
+                // A draft may be run by hand: nothing is sent of one that lacks something.
+                if let Some(what) = writing.lacks() {
+                    return Err(format!("\"{}\" needs {what}.", title(node)));
+                }
+                let picked = match &writing.from {
+                    Some(from) => Some(picks.iter().find(|(name, _)| name == from).and_then(|(_, v)| v.as_deref()).ok_or_else(|| missing(from))?),
+                    None => None,
+                };
+                let (ask, said) = writing.ask(picked)?;
+                let result = self.modbus.write(writing, &ask).await;
+                self.audit(rule, "Modbus written", &writing.detail(), &result);
+                result.map(|_| said)
             }
             // Only actions are in a run's actions.
             _ => Err("This node is no action".to_string()),
@@ -1706,6 +1946,286 @@ mod tests {
         let (said, calls) = said_against(&["GET /api/rest/v1/outputs/"], json!({ "kind": "output", "output": CAM, "on": true })).await;
         assert_eq!(said, Err(NOTHING_SENT.into()));
         assert!(!calls.iter().any(|c| c.starts_with("POST /api/rest/v1/outputs")), "{calls:?}");
+    }
+
+    /// A rule whose "Modbus value" node "a" reads holding register 0 of the stand-in device and
+    /// sets the data point from it.
+    fn reading_rule(point: Uuid, port: u16, fires: &str) -> Rule {
+        let mut rule = counting(point, json!({ "kind": "modbus", "host": "127.0.0.1", "port": port, "every": 2, "fires": fires, "factor": 0.1 }), None);
+        let set = json!({ "id": "p", "x": 0, "y": 0, "kind": "point", "point": point.to_string(), "op": "set", "from": "value" });
+        rule.nodes[1] = serde_json::from_value(set).unwrap();
+        rule
+    }
+
+    fn requests(device: &crate::xmodbus::tests::Device) -> usize {
+        device.got.lock().unwrap().len()
+    }
+
+    /// Waits until the device was asked `more` times again.
+    async fn asked_again(device: &crate::xmodbus::tests::Device, more: usize) {
+        let want = requests(device) + more;
+        for _ in 0..500 {
+            if requests(device) >= want {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the device is not read");
+    }
+
+    #[tokio::test]
+    async fn a_modbus_value_fires_on_change_and_not_on_the_first_reading_and_a_draft_is_not_read() {
+        let device = crate::xmodbus::tests::stand_in().await;
+        device.registers.lock().unwrap().insert(0, 215);
+        let (_, _, points, hub) = hub_on(temp_store("xrules-modbus"));
+        let point = points.add("Level".into(), String::new(), 0.0).unwrap().id;
+        tokio::spawn(hub.clone().run());
+        let mut rule = reading_rule(point, device.port, "change");
+        rule.enabled = false;
+        let mut rule = hub.save(rule).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(requests(&device), 0, "a rule that is off is not read");
+        rule.enabled = true;
+        let rule = hub.save(rule).unwrap();
+        asked_again(&device, 4).await;
+        let first = hub.status(rule.id).unwrap().actions["a"].clone();
+        assert_eq!(first.said, "21.5");
+        asked_again(&device, 2).await;
+        assert_eq!(hub.status(rule.id).unwrap().actions["a"], first, "the time is that of the last change");
+        hub.flush();
+        assert!(hub.store.rule_log(None, None, 10).is_empty(), "neither the first reading nor the same again");
+        device.registers.lock().unwrap().insert(0, 217);
+        let log = rows(&hub, 1).await;
+        assert_eq!((log[0].outcome.as_str(), &log[0].detail["values"]), ("Ran: 1 action ok", &json!(["value = 21.7"])));
+        assert_eq!(points.values().get(&point), Some(&Now::Number(21.7)));
+        asked_again(&device, 3).await;
+        assert_eq!(rows(&hub, 1).await.len(), 1);
+        // Switched off, it is not read any more.
+        let mut off = rule.clone();
+        off.enabled = false;
+        hub.save(off).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let asked = requests(&device);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(requests(&device), asked);
+    }
+
+    #[tokio::test]
+    async fn a_modbus_value_that_always_fires_starts_a_run_at_every_reading() {
+        let device = crate::xmodbus::tests::stand_in().await;
+        let (_, _, points, hub) = hub_on(temp_store("xrules-modbus-always"));
+        let point = points.add("Level".into(), String::new(), 0.0).unwrap().id;
+        tokio::spawn(hub.clone().run());
+        hub.save(reading_rule(point, device.port, "always")).unwrap();
+        assert!(rows(&hub, 3).await.iter().all(|r| r.outcome == "Ran: 1 action ok" && !r.test));
+    }
+
+    #[tokio::test]
+    async fn a_modbus_device_that_fails_starts_no_run_is_said_on_the_node_and_is_asked_more_seldom() {
+        let device = crate::xmodbus::tests::stand_in().await;
+        *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Refuses;
+        let (_, _, points, hub) = hub_on(temp_store("xrules-modbus-fail"));
+        let point = points.add("Level".into(), String::new(), 0.0).unwrap().id;
+        tokio::spawn(hub.clone().run());
+        let rule = hub.save(reading_rule(point, device.port, "always")).unwrap();
+        asked_again(&device, FAILED_TIMES as usize).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let last = hub.status(rule.id).unwrap().actions["a"].clone();
+        assert_eq!((last.ok, last.said.as_str()), (false, "The device says: there is no such address"));
+        // The next try is after `FAILING_EVERY`, which is 600 ms here.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(requests(&device), FAILED_TIMES as usize);
+        hub.flush();
+        assert!(hub.store.rule_log(None, None, 10).is_empty());
+        *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Good;
+        rows(&hub, 1).await;
+    }
+
+    #[tokio::test]
+    async fn modbus_is_written_as_the_node_says_and_not_by_a_test_without_acting() {
+        let device = crate::xmodbus::tests::stand_in().await;
+        let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-write"));
+        let write = |body: Value| {
+            let mut body = body;
+            (body["kind"], body["host"], body["port"]) = (json!("modbusWrite"), json!("127.0.0.1"), json!(device.port));
+            then(body)
+        };
+        for (n, (body, said, frame)) in [
+            (json!({ "table": "coil", "address": 3, "to": "on" }), "Switched on", vec![5, 0, 3, 0xFF, 0]),
+            (json!({ "address": 7, "value": 21.5, "factor": 0.1 }), "Written: 21.5", vec![6, 0, 7, 0, 215]),
+            (json!({ "address": 8, "type": "uint32", "order": "low", "value": 65538 }), "Written: 65538", vec![16, 0, 8, 0, 2, 4, 0, 2, 0, 1]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = hub.save(write(body)).unwrap().id;
+            hub.test(id, "a", false).unwrap();
+            rows(&hub, 2 * n + 1).await;
+            assert_eq!(requests(&device), n, "a test without acting writes nothing");
+            hub.run_now(id, "p").unwrap();
+            let log = rows(&hub, 2 * n + 2).await;
+            assert_eq!(log[2 * n + 1].detail["actions"][0]["said"], said);
+            assert_eq!(device.got.lock().unwrap()[n][7..], frame[..]);
+        }
+        assert_eq!(hub.store.audit_page("Modbus written", 0, 10).1, 3);
+        assert_eq!(hub.save(write(json!({ "address": 7, "value": 70000 }))), Err(Refused::Invalid("In \"Write to Modbus\", 70000 does not fit uint16.".into())));
+        // A draft without a host, run by hand.
+        let mut draft = then(json!({ "kind": "modbusWrite" }));
+        draft.enabled = false;
+        let id = hub.save(draft).unwrap().id;
+        hub.run_now(id, "p").unwrap();
+        assert_eq!(rows(&hub, 7).await[6].outcome, "Ran, 1 of 1 failed: \"Write to Modbus\" needs a host.");
+        assert_eq!((requests(&device), hub.store.audit_page("Modbus written", 0, 10).1), (3, 3));
+    }
+
+    #[tokio::test]
+    async fn a_write_that_is_not_answered_is_sent_once_and_may_have_been_done() {
+        let device = crate::xmodbus::tests::stand_in().await;
+        *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Late;
+        let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-late"));
+        let id = hub.save(then(json!({ "kind": "modbusWrite", "host": "127.0.0.1", "port": device.port, "value": 1 }))).unwrap().id;
+        hub.run_now(id, "p").unwrap();
+        assert_eq!(rows(&hub, 1).await[0].outcome, "Ran, 1 of 1 failed: The device did not answer in time. It may have been written all the same");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(requests(&device), 1);
+        let (entries, count) = hub.store.audit_page("Modbus written", 0, 10);
+        assert_eq!((count, entries[0].success), (1, false));
+    }
+
+    #[tokio::test]
+    async fn a_test_of_a_rule_with_a_modbus_node_has_no_value_and_writes_nothing() {
+        let device = crate::xmodbus::tests::stand_in().await;
+        let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-test"));
+        let mut rule = reading_rule(Uuid::new_v4(), device.port, "change");
+        rule.nodes[1] = serde_json::from_value(json!({ "id": "p", "x": 0, "y": 0, "kind": "modbusWrite", "host": "127.0.0.1", "port": device.port, "from": "value" })).unwrap();
+        let id = hub.save(rule).unwrap().id;
+        hub.test(id, "a", false).unwrap();
+        rows(&hub, 1).await;
+        hub.test(id, "a", true).unwrap();
+        let log = rows(&hub, 2).await;
+        assert_eq!((log[0].outcome.as_str(), log[1].outcome.as_str()), (TEST_ONLY, "Ran, 1 of 1 failed: “value” is missing in what arrived"));
+        assert_eq!(requests(&device), 0);
+    }
+
+    /// Waits until the node "a" of the rule says this.
+    async fn says(hub: &Arc<XRules>, id: Uuid, said: &str) {
+        for _ in 0..500 {
+            if hub.status(id).unwrap().actions.get("a").is_some_and(|last| last.said == said) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the node does not say {said}: {:?}", hub.status(id).unwrap().actions);
+    }
+
+    #[tokio::test]
+    async fn a_failure_between_two_readings_is_no_change_of_the_value() {
+        use crate::xmodbus::tests::Mood;
+        let device = crate::xmodbus::tests::stand_in().await;
+        device.registers.lock().unwrap().insert(0, 50);
+        let (_, _, points, hub) = hub_on(temp_store("xrules-modbus-across"));
+        let point = points.add("Level".into(), String::new(), 0.0).unwrap().id;
+        tokio::spawn(hub.clone().run());
+        let id = hub.save(reading_rule(point, device.port, "change")).unwrap().id;
+        says(&hub, id, "5").await;
+        *device.mood.lock().unwrap() = Mood::Refuses;
+        says(&hub, id, "The device says: there is no such address").await;
+        *device.mood.lock().unwrap() = Mood::Good;
+        says(&hub, id, "5").await;
+        hub.flush();
+        assert!(hub.store.rule_log(None, None, 10).is_empty());
+        device.registers.lock().unwrap().insert(0, 60);
+        assert_eq!(rows(&hub, 1).await[0].detail["values"], json!(["value = 6"]));
+    }
+
+    /// A rule with one "Modbus value" node for each unit named, each read every 2 and wired to
+    /// nothing but the first.
+    fn units_rule(port: u16, units: &[u32]) -> Rule {
+        let node = |body: Value| serde_json::from_value::<Node>(body).unwrap();
+        let mut nodes: Vec<Node> = units.iter().enumerate().map(|(n, unit)| node(json!({ "id": format!("m{n}"), "x": 0, "y": 0, "kind": "modbus", "host": "127.0.0.1", "port": port, "unit": unit, "address": n, "every": 2 }))).collect();
+        nodes.push(node(json!({ "id": "t", "x": 0, "y": 0, "kind": "modbusWrite", "host": "127.0.0.1", "port": port, "table": "coil", "address": 99 })));
+        let wires = vec![Wire { from: "m0".into(), to: "t".into(), slot: 0 }];
+        Rule { id: Uuid::new_v4(), name: "Units".into(), enabled: true, modified: DateTime::default(), nodes, wires }
+    }
+
+    #[tokio::test]
+    async fn the_nodes_of_a_dead_unit_wait_together() {
+        let device = crate::xmodbus::tests::stand_in().await;
+        *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Drops;
+        let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-dead"));
+        tokio::spawn(hub.clone().run());
+        hub.save(units_rule(device.port, &[1, 1])).unwrap();
+        for tries in [FAILED_TIMES as usize, FAILED_TIMES as usize + 1] {
+            for _ in 0..500 {
+                if requests(&device) >= tries {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            // The time between tries is 600 ms here.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(requests(&device), tries, "one try for both nodes");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_silent_unit_does_not_change_what_the_log_says_of_the_one_beside_it() {
+        let device = crate::xmodbus::tests::stand_in().await;
+        *device.dead_unit.lock().unwrap() = Some(2);
+        let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-units"));
+        tokio::spawn(hub.clone().run());
+        hub.save(units_rule(device.port, &[1, 2])).unwrap();
+        let key = |unit: u32| format!("modbus 127.0.0.1:{} unit {unit}", device.port);
+        asked_again(&device, 12).await;
+        assert!(crate::log::in_trouble("xrules", &key(2)));
+        assert!(!crate::log::in_trouble("xrules", &key(1)));
+    }
+
+    #[test]
+    fn rules_that_are_on_name_so_many_modbus_devices_and_no_more() {
+        let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-devices"));
+        let named = |hosts: &[String]| {
+            let node = |body: Value| serde_json::from_value::<Node>(body).unwrap();
+            let mut nodes: Vec<Node> = hosts.iter().enumerate().map(|(n, host)| node(json!({ "id": format!("w{n}"), "x": 0, "y": 0, "kind": "modbusWrite", "host": host }))).collect();
+            nodes.push(node(json!({ "id": "a", "x": 0, "y": 0, "kind": "event", "event": MOTION })));
+            let wires = (0..hosts.len()).map(|n| Wire { from: "a".into(), to: format!("w{n}"), slot: 0 }).collect();
+            Rule { id: Uuid::new_v4(), name: "Devices".into(), enabled: true, modified: DateTime::default(), nodes, wires }
+        };
+        let mut hosts: Vec<String> = (1..NAMED_AT_MOST).map(|n| format!("192.0.2.{n}")).collect();
+        hosts.push("::1".into());
+        hub.save(named(&hosts)).unwrap();
+        // One of them written another way is no further one.
+        hub.save(named(&["0::1".to_string()])).unwrap();
+        let mut more = named(&["198.51.100.1".to_string()]);
+        assert_eq!(hub.save(more.clone()), Err(Refused::Invalid("Rules that are on name at most 32 different Modbus devices. Switch a rule that names others off.".into())));
+        more.enabled = false;
+        let mut more = hub.save(more).unwrap();
+        more.enabled = true;
+        assert!(matches!(hub.save(more), Err(Refused::Invalid(_))), "switching on");
+    }
+
+    #[test]
+    fn so_many_modbus_values_of_rules_that_are_on_are_read_and_no_more() {
+        let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-most"));
+        let full = |name: &str, count: usize| {
+            let node = |body: Value| serde_json::from_value::<Node>(body).unwrap();
+            let mut nodes: Vec<Node> = (0..count).map(|n| node(json!({ "id": format!("m{n}"), "x": 0, "y": 0, "kind": "modbus", "host": "vms.example" }))).collect();
+            nodes.push(node(json!({ "id": "t", "x": 0, "y": 0, "kind": "modbusWrite", "host": "vms.example" })));
+            let wires = vec![Wire { from: "m0".into(), to: "t".into(), slot: 0 }];
+            Rule { id: Uuid::new_v4(), name: name.into(), enabled: true, modified: DateTime::default(), nodes, wires }
+        };
+        // 39 nodes and the action are a full rule.
+        for n in 0..5 {
+            hub.save(full(&format!("r{n}"), 39)).unwrap();
+        }
+        let last = hub.save(full("fits", 5)).unwrap();
+        let said = Err(Refused::Invalid("At most 200 \"Modbus value\" nodes of rules that are on are read. Switch a rule that has some off.".into()));
+        let mut over = full("over", 1);
+        assert_eq!(hub.save(over.clone()), said);
+        over.enabled = false;
+        hub.save(over).unwrap();
+        // A rule counts once, not also as it was stored.
+        hub.save(last).unwrap();
     }
 
     #[tokio::test]

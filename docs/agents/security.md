@@ -306,7 +306,7 @@ certificate (it sends nothing and follows no redirect).
 
 ### 5.9 Outbound calls to tile providers
 
-- **The only outbound calls that are not to Milestone** (beside the checks of a device, 5.11, and the requests of XRules, 5.12) are those of `tiles.rs`, the geocoder among them, the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit), and the calls to the address of an assistant (5.10). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
+- **The only outbound calls that are not to Milestone** (beside the checks of a device, 5.11, and the requests and Modbus connections of XRules, 5.12, 5.13) are those of `tiles.rs`, the geocoder among them, the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit), and the calls to the address of an assistant (5.10). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
 - **Every address is checked twice**, when it is saved and again before each call (`tileservers::may_be_called`): http or https, no user name or password, never the service itself (`Own`: the name the page was opened with, and `localhost` or any loopback address, on the port it was opened with or the port the service listens on), never an address that is link-local (169.254/16, fe80::/10: where clouds answer with their secrets), multicast, reserved or names no single computer, also inside an IPv6 form that carries an IPv4 address (mapped, IPv4-compatible, NAT64, 6to4) and in any spelling of an IPv4 address. **A server of the customer's own network or of this computer, `localhost` with another port, may be named** (owner's decision, 2026-12-19: an administrator sets it). A **name** is resolved by the service's own resolver (`tiles::Reachable`), which leaves out the addresses that may not be called (loopback too, unless the name is `localhost`: its port was checked), and the call goes to what it answered. What keeps a provider's name that begins to answer with an address of the own network harmless: nothing but a tile, a glyph, a sprite or parsed JSON is passed on, and over https the certificate must be valid for that name. Over http, or with "Allow untrusted certificate", only the first holds, and over http the key of the entry crosses the network readable: the administrator's choice.
 - **The test of an entry** (`viewitems/tileservers/test`, administrators only, 30 a minute) calls an address of the request, as `settings/assistant/test` does (5.10): it passes the same checks as a save (`shaped`, `may_be_called`, `Reachable`) and the same client, keeps nothing, and answers a sentence of ours for each part and, for a raster tile, the picture as a `data:` address (PNG, JPEG, WebP or AVIF by its declared type, at most 2 MiB), never the key, a text of the provider or a part of a style. The page shows it in an `img` only. A save does not trust it and tests again.
 - **Two shared clients** (`CLIENTS`), no redirect followed (a 3xx is an error), one that checks the certificate and one that takes any: the second only for an entry with "Allow untrusted certificate" (`allow_untrusted`, off by default, in Activity; the setting "Accept untrusted certificates" belongs to Milestone alone), 10 s for a call and 5 s to connect, an answer of at most 2 MiB (refused while it is read, not after; a gzip answer is unpacked here and counts unpacked too, another `Content-Encoding` is refused), no system proxy (`no_proxy`, which would resolve the name itself and go past `Reachable`), a generic client name (`OpenXClient`) and nothing of the user in the call but an `If-None-Match` the browser sent.
@@ -480,5 +480,23 @@ different ways, and must come out the same; what follows `://` starts with the n
 - No redirect, no proxy, 10 s for the whole, 64 KB of the answer read and thrown away, never retried. The
   certificate is checked unless the node says "Accept any certificate" (off by default).
 - Of the answer only the status number is kept. The run log and the log hold no address, header or body.
+
+### 5.13 Modbus devices
+
+The two Modbus nodes of XRules (`xmodbus.rs`, 4.5.15). **Modbus TCP has no sign-in and no encryption**: whoever
+reaches the device can read and write it, and whoever is on the way can read and change what is sent. The docs
+say so.
+
+- The device is chosen by an administrator in a rule; the address is always the saved node's, never a request's
+  ("Read now" takes a rule id and a node id). The host is checked as that of an HTTP request (5.12): a written
+  address, and again what a name resolves to, never link-local, multicast or what names no single computer; this
+  computer and the network are allowed. No proxy, nothing is followed or passed on.
+- **A device's answer is hostile input**: the header is checked (transaction id, protocol id, length 3 to 254,
+  unit) before the rest is read, never more than 260 bytes, function, byte count and the echo of a write exactly.
+  After anything but an answer the connection is closed, and one with something unread or an end on it is not
+  used again, so a late answer is never taken for the next request.
+- Time limits and upper ends: 4.5.15; at most 32 different devices named by rules that are on. A write is never
+  retried. A node that lacks something (no host) sends nothing, and an empty host is never looked up. Nothing a model of the assistant can call reads
+  or writes a device (`NOT_TOOLS`).
 
 End of the guide.

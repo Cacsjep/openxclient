@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::points::{Now, PointKind, TEXT_MOST, VALUE_MOST};
 use crate::xhttp::{self, Picked};
+use crate::xmodbus;
 use crate::wall::{tidy_for, Show, When, Who};
 
 pub const NAME_AT_MOST: usize = 100;
@@ -168,6 +169,11 @@ pub enum Kind {
     Http(Box<xhttp::Request>),
     /// Starts when an HTTP request arrives at its own address.
     Hook(xhttp::Hook),
+    /// Starts when a Modbus TCP device is read (xmodbus.rs).
+    Modbus(Box<xmodbus::Reading>),
+    /// Writes a coil or a register of a Modbus TCP device.
+    #[serde(rename = "modbusWrite")]
+    ModbusWrite(Box<xmodbus::Writing>),
 }
 
 /// What a "Data point" action does: up, down and set a number; on, off and over (toggle) a
@@ -222,7 +228,7 @@ pub fn applied(op: Op, value: f64, text: Option<&str>, old: &Now) -> Option<Now>
 }
 
 /// A picked value as a number: finite, written with a decimal point.
-fn as_number(text: &str) -> Option<f64> {
+pub(crate) fn as_number(text: &str) -> Option<f64> {
     text.trim().parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
@@ -306,11 +312,13 @@ fn kind_name(kind: &Kind) -> &'static str {
         Kind::Time { .. } => "Time",
         Kind::Http(_) => "Send HTTP request",
         Kind::Hook(_) => "HTTP request arrives",
+        Kind::Modbus(_) => "Modbus value",
+        Kind::ModbusWrite(_) => "Write to Modbus",
     }
 }
 
 /// How a sentence of the check names a node: by its label, else by its kind.
-fn title(node: &Node) -> &str {
+pub(crate) fn title(node: &Node) -> &str {
     if node.label.is_empty() { kind_name(&node.kind) } else { &node.label }
 }
 
@@ -360,7 +368,7 @@ pub(crate) fn words(node: &Node) -> String {
 }
 
 pub(crate) fn is_action(kind: &Kind) -> bool {
-    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Point { .. } | Kind::Http(_))
+    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::ModbusWrite(_))
 }
 
 fn is_state(kind: &Kind) -> bool {
@@ -370,7 +378,7 @@ fn is_state(kind: &Kind) -> bool {
 /// How many inputs a kind has.
 fn slots(kind: &Kind) -> u32 {
     match kind {
-        Kind::Event(_) | Kind::Hook(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => 0,
+        Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => 0,
         Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => JOINED_AT_MOST,
         Kind::Only {} => 1 + CONDITIONS_AT_MOST,
         _ => 1,
@@ -513,6 +521,8 @@ fn lacks(kind: &Kind) -> Option<&'static str> {
     match kind {
         Kind::Http(request) => return request.lacks(),
         Kind::Hook(hook) => return hook.lacks(),
+        Kind::Modbus(reading) => return reading.lacks(),
+        Kind::ModbusWrite(writing) => return writing.lacks(),
         _ => {}
     }
     let (empty, what) = match kind {
@@ -655,6 +665,8 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
         }
         Kind::Http(request) => request.tidy_and_check(name),
         Kind::Hook(hook) => hook.tidy_and_check(name),
+        Kind::Modbus(reading) => reading.tidy_and_check(name),
+        Kind::ModbusWrite(writing) => writing.tidy_and_check(name),
     }
 }
 
@@ -663,14 +675,19 @@ impl Rule {
         self.nodes.iter().find(|n| n.id == id)
     }
 
-    /// The names of the values its "HTTP request arrives" nodes pick, each once.
+    /// The names of the values its "HTTP request arrives" nodes pick and its "Modbus value" nodes
+    /// give, each once.
     pub fn pick_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = vec![];
         for node in &self.nodes {
-            let Kind::Hook(hook) = &node.kind else { continue };
-            for pick in &hook.picks {
-                if !names.contains(&pick.name.as_str()) {
-                    names.push(&pick.name);
+            let given: Vec<&str> = match &node.kind {
+                Kind::Hook(hook) => hook.picks.iter().map(|pick| pick.name.as_str()).collect(),
+                Kind::Modbus(reading) => vec![reading.name.as_str()],
+                _ => continue,
+            };
+            for name in given {
+                if !names.contains(&name) {
+                    names.push(name);
                 }
             }
         }
@@ -924,14 +941,21 @@ impl Rule {
             if let Some(what) = lacks(&node.kind) {
                 return Err(format!("\"{name}\" needs {what}."));
             }
-            if let Kind::Compare { pick: Some(pick), .. } | Kind::Point { from: Some(pick), .. } = &node.kind {
+            let named = match &node.kind {
+                Kind::Compare { pick, .. } => pick.as_ref(),
+                Kind::Point { from, .. } => from.as_ref(),
+                Kind::ModbusWrite(writing) => writing.from.as_ref(),
+                _ => None,
+            };
+            if let Some(pick) = named {
                 if !self.pick_names().contains(&pick.as_str()) {
-                    return Err(format!("\"{name}\" uses “{pick}”, which no \"HTTP request arrives\" node of this rule picks."));
+                    let givers = if self.nodes.iter().any(|n| matches!(n.kind, Kind::Modbus(_))) { "\"HTTP request arrives\" or \"Modbus value\"" } else { "\"HTTP request arrives\"" };
+                    return Err(format!("\"{name}\" uses “{pick}”, which no {givers} node of this rule picks."));
                 }
             }
             match &node.kind {
                 Kind::Event(when) if when.event.is_empty() => return Err(format!("Choose the event of \"{name}\".")),
-                Kind::Event(_) | Kind::Hook(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+                Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } if inputs.len() < 2 => return Err(format!("\"{name}\" needs at least two events.")),
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => {}
                 Kind::Only {} if !inputs.contains(&0) => return Err(format!("\"{name}\" needs an event.")),
@@ -1086,16 +1110,17 @@ fn wait_for(rule: &Rule, node: &Node, missing: &[u32], run: &mut Run) {
 }
 
 impl Memory {
-    /// The event of the "Event" or "HTTP request arrives" node `node` came; none when the rule has no such node.
+    /// The event of the "Event", "HTTP request arrives" or "Modbus value" node `node` came; none when
+    /// the rule has no such node.
     pub fn fire(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_)))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_)))?;
         Some(self.follow(rule, node, now))
     }
 
-    /// For a test by hand: as if the "Event", "HTTP request arrives" or "Time" node `node` had fired now; none when the
+    /// For a test by hand: as if the "Event", "HTTP request arrives", "Modbus value" or "Time" node `node` had fired now; none when the
     /// rule has no such node. What the run leaves behind in the memory stays.
     pub fn pretend(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Time { .. }))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Time { .. }))?;
         Some(self.follow(rule, node, now))
     }
 
@@ -1215,7 +1240,7 @@ impl Memory {
     fn arrive<'a>(&mut self, rule: &'a Rule, node: &Node, slot: u32, now: Moment, run: &mut Run, line: &mut VecDeque<&'a Wire>) {
         let said = words(node);
         match &node.kind {
-            Kind::Event(_) | Kind::Hook(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+            Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
             Kind::Any {} => send(rule, node, run, line),
             Kind::All { within } => {
                 let inputs = rule.inputs(&node.id);
@@ -1295,7 +1320,7 @@ impl Memory {
                     None => send(rule, node, run, line),
                 }
             }
-            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Point { .. } | Kind::Http(_) => {
+            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::ModbusWrite(_) => {
                 if !run.actions.contains(&node.id) {
                     run.passed.push(node.id.clone());
                     run.actions.push(node.id.clone());
@@ -1745,6 +1770,24 @@ mod tests {
         assert_eq!((is(&on, json!({ "is": "on" })), is(&on, json!({ "is": "off" }))), (Some(true), Some(false)));
         assert_eq!((is(&open, json!({ "is": "exactly", "text": "Open" })), is(&open, json!({ "is": "exactly", "text": "open" }))), (Some(true), Some(false)));
         assert_eq!((is(&five, json!({ "is": "on" })), is(&on, json!({ "is": "above", "value": 0 })), is(&five, json!({ "is": "exactly", "text": "5" }))), (None, None, None));
+    }
+
+    #[test]
+    fn the_value_of_a_modbus_node_is_named_like_a_picked_one() {
+        let meter = node("m", 0, json!({ "kind": "modbus", "host": "vms.example", "name": "power" }));
+        let relay = |from: &str| node("w", 90, json!({ "kind": "modbusWrite", "host": "vms.example", "table": "coil", "to": "from", "from": from }));
+        let wired = |from: &str| {
+            let mut rule = rule(vec![meter.clone(), relay(from)], &[("m", "w", 0)]);
+            rule.enabled = true;
+            rule
+        };
+        let mut good = wired("power");
+        assert_eq!((good.tidy_and_check(), good.pick_names()), (Ok(()), vec!["power"]));
+        assert_eq!(wired("other").tidy_and_check(), Err("\"Write to Modbus\" uses “other”, which no \"HTTP request arrives\" or \"Modbus value\" node of this rule picks.".to_string()));
+        assert_eq!(wired("").tidy_and_check(), Err("\"Write to Modbus\" needs a picked value.".to_string()));
+        let written = serde_json::to_value(&good.nodes[1]).unwrap();
+        assert_eq!((written["kind"].as_str(), written["to"].as_str(), written.get("value")), (Some("modbusWrite"), Some("from"), None));
+        assert!(serde_json::from_value::<Node>(json!({ "id": "m", "x": 0, "y": 0, "kind": "modbus", "url": "x" })).is_err());
     }
 
     #[test]

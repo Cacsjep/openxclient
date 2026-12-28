@@ -549,6 +549,7 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("DELETE", "/api/xrules/{id}", "a change: stage 3"),
     ("POST", "/api/xrules/{id}/test", "a test acts at Milestone"),
     ("POST", "/api/xrules/{id}/run", "an action at Milestone"),
+    ("POST", "/api/xrules/{id}/read", "asks a device on the network"),
     ("GET", "/api/hook/{key}", "a foreign program calls it, with the secret address of a rule"),
     ("POST", "/api/hook/{key}", "a foreign program calls it, with the secret address of a rule"),
     ("GET", "/api/xrules/live", "a socket"),
