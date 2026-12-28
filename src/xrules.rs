@@ -1,0 +1,1423 @@
+//! XRules: a rule of OpenXClient's own as a graph of nodes and wires (events and conditions in,
+//! actions out). Here only data and logic: the model, its check, and what one rule remembers
+//! between events. Nothing is read, written or waited for, and there is no clock: whoever calls
+//! hands in the moment, so every behaviour is tested without sleeping.
+//!
+//! A wire carries an event (a moment) or a state (a value that stands). "Schedule" and "Compare"
+//! put out a state, and only the inputs 1 to 4 of "Only if" take one. Data points are numbers the
+//! service keeps: none is held or changed here, the caller hands in their values.
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+
+use chrono::{DateTime, Utc};
+use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+use crate::wall::{guid, tidy_for, Show, When, Who};
+
+pub const NAME_AT_MOST: usize = 100;
+pub const NODES_AT_MOST: usize = 40;
+pub const WIRES_AT_MOST: usize = 80;
+/// Events a rule may hold in its "Wait" nodes at once.
+pub const WAITING_AT_MOST: usize = 100;
+/// At most this many runs of one rule reach an action within `STORM_MS`.
+pub const ACTS_AT_MOST: usize = 60;
+const STORM_MS: i64 = 60_000;
+const PLACE_AT_MOST: i32 = 100_000;
+const LABEL_AT_MOST: usize = 60;
+/// A data point and every number named with one stay within this, above and below zero.
+pub const VALUE_AT_MOST: f64 = 1e12;
+/// Inputs of "All within", "Any of" and "In order".
+const JOINED_AT_MOST: u32 = 8;
+/// Conditions of "Only if", in the inputs 1 to this.
+const CONDITIONS_AT_MOST: u32 = 4;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    #[serde(default = "Uuid::new_v4")]
+    pub id: Uuid,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub modified: DateTime<Utc>,
+    #[serde(default)]
+    pub nodes: Vec<Node>,
+    #[serde(default)]
+    pub wires: Vec<Wire>,
+}
+
+/// `x` and `y` are only the place on the page's canvas, and the order actions are carried out in.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Node {
+    pub id: String,
+    pub x: i32,
+    pub y: i32,
+    /// The name the page gives the node, of the thing chosen in it; empty: none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    #[serde(flatten)]
+    pub kind: Kind,
+}
+
+/// From a node's output into the input `slot` of another.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Wire {
+    pub from: String,
+    pub to: String,
+    pub slot: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Kind {
+    Event(When),
+    Schedule {
+        from: String,
+        to: String,
+        /// 1 (Monday) to 7; empty: every day.
+        #[serde(default)]
+        days: Vec<u8>,
+    },
+    All { within: u32 },
+    // With braces: serde lets a variant without them take any field.
+    Any {},
+    Order { within: u32 },
+    Once {
+        #[serde(rename = "in")]
+        in_s: u32,
+    },
+    Wait {
+        #[serde(rename = "for")]
+        for_s: u32,
+    },
+    Only {},
+    // What is chosen from a list in an action or "Compare" may be left empty (or out) in a draft.
+    Wall {
+        #[serde(default)]
+        who: Who,
+        #[serde(default)]
+        show: Show,
+        #[serde(rename = "for")]
+        for_s: Option<u32>,
+    },
+    Bookmark {
+        #[serde(default)]
+        camera: String,
+        #[serde(default)]
+        header: String,
+        #[serde(default = "before_usual")]
+        before: u32,
+        #[serde(default = "after_usual")]
+        after: u32,
+    },
+    Trigger {
+        #[serde(default)]
+        event: String,
+    },
+    Output {
+        #[serde(default)]
+        output: String,
+        on: bool,
+    },
+    Point {
+        #[serde(default)]
+        point: String,
+        op: Op,
+        /// Left out: what `tidy_and_check` fills in, 1 to count and 0 to set.
+        value: Option<f64>,
+    },
+    Compare {
+        #[serde(default)]
+        point: String,
+        is: Relation,
+        value: f64,
+    },
+    /// Starts by the local clock: every so many minutes, or at a time of day.
+    Time {
+        /// Fires at the minutes of the day that are a multiple of this.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        every: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<String>,
+        /// With `at`: 1 (Monday) to 7; empty: every day.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        days: Vec<u8>,
+    },
+}
+
+/// What a "Data point" action does with its number.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Op {
+    Up,
+    Down,
+    Set,
+}
+
+/// How "Compare" holds a data point against its number.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Relation {
+    Above,
+    Below,
+    Equal,
+    Atleast,
+    Atmost,
+}
+
+/// The value of a data point after a "Data point" action, within the limits and never "not a number".
+pub fn applied(op: Op, value: f64, old: f64) -> f64 {
+    let old = if old.is_nan() { 0.0 } else { old };
+    let new = match op {
+        Op::Up => old + value,
+        Op::Down => old - value,
+        Op::Set => value,
+    };
+    if new.is_nan() { old } else { new }.clamp(-VALUE_AT_MOST, VALUE_AT_MOST)
+}
+
+fn before_usual() -> u32 {
+    10
+}
+
+fn after_usual() -> u32 {
+    30
+}
+
+/// Refuses a field not named here. The wall's types take any field (entries of earlier versions
+/// are read with them), so what a node takes over from them is looked at by name.
+fn only(object: Option<&Value>, known: &[&str]) -> Result<(), String> {
+    match object.and_then(Value::as_object).and_then(|o| o.keys().find(|k| !known.contains(&k.as_str()))) {
+        Some(k) => Err(format!("unknown field `{}`", k.chars().take(40).collect::<String>())),
+        None => Ok(()),
+    }
+}
+
+impl<'de> Deserialize<'de> for Node {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Node, D::Error> {
+        let mut rest = Map::<String, Value>::deserialize(from)?;
+        let mut take = |key: &'static str| rest.remove(key).ok_or_else(|| D::Error::missing_field(key));
+        let id: String = serde_json::from_value(take("id")?).map_err(D::Error::custom)?;
+        let x: i32 = serde_json::from_value(take("x")?).map_err(D::Error::custom)?;
+        let y: i32 = serde_json::from_value(take("y")?).map_err(D::Error::custom)?;
+        let label: String = match rest.remove("label") {
+            Some(v) => serde_json::from_value(v).map_err(D::Error::custom)?,
+            None => String::new(),
+        };
+        let rest = Value::Object(rest);
+        match rest.get("kind").and_then(Value::as_str) {
+            Some("event") => {
+                only(Some(&rest), &["kind", "group", "event", "sources"]).map_err(D::Error::custom)?;
+                for source in rest.get("sources").and_then(Value::as_array).into_iter().flatten() {
+                    only(Some(source), &["type", "id"]).map_err(D::Error::custom)?;
+                }
+            }
+            Some("wall") => {
+                only(rest.get("who"), &["users", "groups"]).map_err(D::Error::custom)?;
+                only(rest.get("show"), &["kind", "id", "cameras", "cell"]).map_err(D::Error::custom)?;
+            }
+            _ => {}
+        }
+        let kind = serde_json::from_value(rest).map_err(D::Error::custom)?;
+        Ok(Node { id, x, y, label, kind })
+    }
+}
+
+/// What a kind of node is called.
+fn kind_name(kind: &Kind) -> &'static str {
+    match kind {
+        Kind::Event(_) => "Event",
+        Kind::Schedule { .. } => "Schedule",
+        Kind::All { .. } => "All within",
+        Kind::Any {} => "Any of",
+        Kind::Order { .. } => "In order",
+        Kind::Once { .. } => "Once in",
+        Kind::Wait { .. } => "Wait",
+        Kind::Only {} => "Only if",
+        Kind::Wall { .. } => "XVideo-Wall",
+        Kind::Bookmark { .. } => "Bookmark",
+        Kind::Trigger { .. } => "Trigger event",
+        Kind::Output { .. } => "Output",
+        Kind::Point { .. } => "Data point",
+        Kind::Compare { .. } => "Compare",
+        Kind::Time { .. } => "Time",
+    }
+}
+
+/// How a sentence of the check names a node: by its label, else by its kind.
+fn title(node: &Node) -> &str {
+    if node.label.is_empty() { kind_name(&node.kind) } else { &node.label }
+}
+
+/// How the log names a node: by its label, else by its kind with what tells it from others.
+fn words(node: &Node) -> String {
+    if !node.label.is_empty() {
+        return node.label.clone();
+    }
+    let name = kind_name(&node.kind);
+    match &node.kind {
+        Kind::Schedule { from, to, .. } => format!("{name} {from} to {to}"),
+        Kind::All { within } => format!("{name} {within} s"),
+        Kind::Order { within } => format!("{name} within {within} s"),
+        Kind::Once { in_s } => format!("{name} {in_s} s"),
+        Kind::Wait { for_s } => format!("{name} {for_s} s"),
+        Kind::Compare { is, value, .. } => {
+            let is = match is {
+                Relation::Above => "above",
+                Relation::Below => "below",
+                Relation::Equal => "equal to",
+                Relation::Atleast => "at least",
+                Relation::Atmost => "at most",
+            };
+            format!("{name} {is} {value}")
+        }
+        Kind::Time { every: Some(60), .. } => "Every hour".to_string(),
+        Kind::Time { every: Some(every), .. } => format!("Every {every} min"),
+        Kind::Time { at: Some(at), days, .. } => {
+            const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+            let named: Vec<&str> = (1u8..).zip(DAYS).filter(|(day, _)| days.contains(day)).map(|(_, n)| n).collect();
+            if named.is_empty() { format!("Every day at {at}") } else { format!("{} at {at}", named.join(", ")) }
+        }
+        _ => name.to_string(),
+    }
+}
+
+fn is_action(kind: &Kind) -> bool {
+    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Point { .. })
+}
+
+fn is_state(kind: &Kind) -> bool {
+    matches!(kind, Kind::Schedule { .. } | Kind::Compare { .. })
+}
+
+/// How many inputs a kind has.
+fn slots(kind: &Kind) -> u32 {
+    match kind {
+        Kind::Event(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => 0,
+        Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => JOINED_AT_MOST,
+        Kind::Only {} => 1 + CONDITIONS_AT_MOST,
+        _ => 1,
+    }
+}
+
+/// The minute of the day of "HH:MM".
+fn minute_of(text: &str) -> Option<u32> {
+    let (h, m) = text.split_once(':')?;
+    let two = |t: &str| (t.len() == 2 && t.bytes().all(|b| b.is_ascii_digit())).then(|| t.parse::<u32>().ok()).flatten();
+    let (h, m) = (two(h)?, two(m)?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// Whether a schedule is true. One that passes midnight belongs to the day it begins on: "Friday,
+/// 22:00 to 06:00" holds on Saturday at 02:00.
+fn holds(from: &str, to: &str, days: &[u8], now: Moment) -> bool {
+    let (Some(from), Some(to)) = (minute_of(from), minute_of(to)) else { return false };
+    let on = |day: u8| days.is_empty() || days.contains(&day);
+    let minute = u32::from(now.minute);
+    if from == to {
+        on(now.weekday)
+    } else if from < to {
+        (from..to).contains(&minute) && on(now.weekday)
+    } else {
+        let yesterday = if now.weekday <= 1 { 7 } else { now.weekday - 1 };
+        (minute >= from && on(now.weekday)) || (minute < to && on(yesterday))
+    }
+}
+
+/// Whether the state a node puts out is true; none: its data point is not known.
+fn state(kind: &Kind, now: Moment) -> Option<bool> {
+    match kind {
+        Kind::Schedule { from, to, days } => Some(holds(from, to, days, now)),
+        Kind::Compare { point, is, value } => {
+            let current = *now.points.get(&Uuid::parse_str(point).ok()?)?;
+            Some(match is {
+                Relation::Above => current > *value,
+                Relation::Below => current < *value,
+                Relation::Equal => current == *value,
+                Relation::Atleast => current >= *value,
+                Relation::Atmost => current <= *value,
+            })
+        }
+        _ => Some(false),
+    }
+}
+
+/// Whether a "Time" node fires in the minute of `now`.
+fn strikes(every: Option<u32>, at: Option<&str>, days: &[u8], now: Moment) -> bool {
+    match (every, at) {
+        (Some(every), None) => u32::from(now.minute).checked_rem(every) == Some(0),
+        (None, Some(at)) => minute_of(at) == Some(u32::from(now.minute)) && (days.is_empty() || days.contains(&now.weekday)),
+        _ => false,
+    }
+}
+
+fn tidy_days(days: &mut Vec<u8>, node: &str) -> Result<(), String> {
+    if days.iter().any(|d| !(1..=7).contains(d)) {
+        return Err(format!("A day of \"{node}\" is not valid."));
+    }
+    days.sort();
+    days.dedup();
+    Ok(())
+}
+
+fn number(value: f64, node: &str) -> Result<(), String> {
+    if value.is_finite() && value.abs() <= VALUE_AT_MOST {
+        return Ok(());
+    }
+    Err(format!("The number of \"{node}\" is from -1000000000000 to 1000000000000."))
+}
+
+fn seconds(value: u32, least: u32, most: u32, node: &str) -> Result<(), String> {
+    if (least..=most).contains(&value) {
+        return Ok(());
+    }
+    Err(format!("The seconds of \"{node}\" are from {least} to {most}."))
+}
+
+/// An id chosen from a list: empty (a draft) or one.
+fn chosen(id: &mut String, what: &str, node: &str) -> Result<(), String> {
+    *id = id.trim().to_lowercase();
+    if id.is_empty() || guid(id) {
+        return Ok(());
+    }
+    Err(format!("The {what} of \"{node}\" is not valid."))
+}
+
+/// The first thing still to be chosen or written in a node; `completeness` asks for it.
+fn lacks(kind: &Kind) -> Option<&'static str> {
+    let (empty, what) = match kind {
+        Kind::Wall { who, .. } if who.users.is_empty() && who.groups.is_empty() => (true, "someone who sees it"),
+        Kind::Wall { show, .. } => match show.kind.as_str() {
+            "xview" => (show.id.is_empty(), "a view"),
+            "cameras" => (show.cameras.is_empty(), "a camera"),
+            kind => (kind.is_empty(), "something to show"),
+        },
+        Kind::Bookmark { camera, .. } if camera.is_empty() => (true, "a camera"),
+        Kind::Bookmark { header, .. } => (header.is_empty(), "a headline"),
+        Kind::Trigger { event } => (event.is_empty(), "a user-defined event"),
+        Kind::Output { output, .. } => (output.is_empty(), "an output"),
+        Kind::Point { point, .. } | Kind::Compare { point, .. } => (point.is_empty(), "a data point"),
+        _ => (false, ""),
+    };
+    empty.then_some(what)
+}
+
+/// The parameters of one node, trimmed and in range. What is not chosen yet passes.
+fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
+    match kind {
+        Kind::Event(when) => when.tidy_and_check("event", true),
+        Kind::Schedule { from, to, days } => {
+            *from = from.trim().to_string();
+            *to = to.trim().to_string();
+            if minute_of(from).is_none() || minute_of(to).is_none() {
+                return Err(format!("The times of \"{name}\" are written as hours and minutes, like 06:30."));
+            }
+            tidy_days(days, name)
+        }
+        Kind::Time { every, at, days } => match (every, at) {
+            (Some(every), None) => {
+                if !(1..=1440).contains(every) {
+                    return Err(format!("\"{name}\" runs every 1 to 1440 minutes."));
+                }
+                if !days.is_empty() {
+                    return Err(format!("The days of \"{name}\" go with a time of day, not with minutes."));
+                }
+                Ok(())
+            }
+            (None, Some(at)) => {
+                *at = at.trim().to_string();
+                if minute_of(at).is_none() {
+                    return Err(format!("The time of \"{name}\" is written as hours and minutes, like 06:30."));
+                }
+                tidy_days(days, name)
+            }
+            _ => Err(format!("\"{name}\" runs either every so many minutes or at a time of day.")),
+        },
+        Kind::All { within } | Kind::Order { within } => seconds(*within, 1, 3600, name),
+        Kind::Once { in_s } => seconds(*in_s, 1, 86_400, name),
+        Kind::Wait { for_s } => seconds(*for_s, 1, 3600, name),
+        Kind::Any {} | Kind::Only {} => Ok(()),
+        Kind::Wall { who, show, for_s } => {
+            who.tidy_and_check("action", true)?;
+            show.tidy_and_check("action", true)?;
+            tidy_for(show, for_s)
+        }
+        Kind::Bookmark { camera, header, before, after } => {
+            chosen(camera, "camera", name)?;
+            *header = header.trim().to_string();
+            if header.chars().count() > 100 || header.chars().any(char::is_control) {
+                return Err(format!("The headline of \"{name}\" is at most 100 characters, on one line."));
+            }
+            seconds(*before, 0, 3600, name)?;
+            seconds(*after, 0, 3600, name)
+        }
+        Kind::Trigger { event } => chosen(event, "user-defined event", name),
+        Kind::Output { output, .. } => chosen(output, "output", name),
+        Kind::Point { point, op, value } => {
+            chosen(point, "data point", name)?;
+            let n = *value.get_or_insert(if *op == Op::Set { 0.0 } else { 1.0 });
+            number(n, name)?;
+            if *op != Op::Set && n <= 0.0 {
+                return Err(format!("The number of \"{name}\" is more than 0."));
+            }
+            Ok(())
+        }
+        Kind::Compare { point, value, .. } => {
+            chosen(point, "data point", name)?;
+            number(*value, name)
+        }
+    }
+}
+
+impl Rule {
+    pub fn node(&self, id: &str) -> Option<&Node> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+
+    /// The connected inputs of a node, in the order of their slots.
+    fn inputs(&self, id: &str) -> Vec<u32> {
+        let mut slots: Vec<u32> = self.wires.iter().filter(|w| w.to == id).map(|w| w.slot).collect();
+        slots.sort();
+        slots.dedup();
+        slots
+    }
+
+    /// What is wrong with a rule as the page sent it, as a sentence; ids are made small.
+    pub fn tidy_and_check(&mut self) -> Result<(), String> {
+        self.name = self.name.trim().to_string();
+        if self.name.is_empty() {
+            return Err("A name is needed.".into());
+        }
+        if self.name.chars().count() > NAME_AT_MOST || self.name.chars().any(char::is_control) {
+            return Err(format!("The name is at most {NAME_AT_MOST} characters, on one line."));
+        }
+        if self.nodes.len() > NODES_AT_MOST {
+            return Err(format!("A rule has at most {NODES_AT_MOST} nodes."));
+        }
+        if self.wires.len() > WIRES_AT_MOST {
+            return Err(format!("A rule has at most {WIRES_AT_MOST} wires."));
+        }
+        let mut ids = HashSet::new();
+        for node in &mut self.nodes {
+            node.label = node.label.trim().to_string();
+            if node.label.chars().count() > LABEL_AT_MOST || node.label.chars().any(char::is_control) {
+                return Err(format!("The label of \"{}\" is at most {LABEL_AT_MOST} characters, on one line.", kind_name(&node.kind)));
+            }
+            let name = title(node).to_string();
+            if node.id.is_empty() || node.id.len() > 16 || !node.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                return Err(format!("The id of \"{name}\" is not valid."));
+            }
+            if !ids.insert(node.id.clone()) {
+                return Err("Two nodes have the same id.".into());
+            }
+            let place = -PLACE_AT_MOST..=PLACE_AT_MOST;
+            if !place.contains(&node.x) || !place.contains(&node.y) {
+                return Err(format!("\"{name}\" lies too far out."));
+            }
+            tidy_node(&mut node.kind, &name)?;
+        }
+        self.check_wires()?;
+        self.check_circle()?;
+        self.check_own_trigger()?;
+        if self.enabled {
+            self.completeness()?;
+        }
+        Ok(())
+    }
+
+    fn check_wires(&self) -> Result<(), String> {
+        let mut taken = HashSet::new();
+        for wire in &self.wires {
+            let (Some(from), Some(to)) = (self.node(&wire.from), self.node(&wire.to)) else {
+                return Err("A wire joins a node that is gone.".into());
+            };
+            if wire.from == wire.to {
+                return Err(format!("\"{}\" cannot be wired into itself.", title(from)));
+            }
+            if is_action(&from.kind) {
+                return Err(format!("\"{}\" puts out nothing to wire from.", title(from)));
+            }
+            let name = title(to);
+            if wire.slot >= slots(&to.kind) {
+                return Err(format!("\"{name}\" has no such input."));
+            }
+            let takes_state = matches!(to.kind, Kind::Only {}) && wire.slot > 0;
+            match (is_state(&from.kind), takes_state) {
+                (true, false) => return Err(format!("\"{name}\" takes an event there, not a condition.")),
+                (false, true) => return Err(format!("\"{name}\" takes a condition there, not an event.")),
+                _ => {}
+            }
+            if !taken.insert((wire.to.as_str(), wire.slot)) {
+                return Err(format!("\"{name}\" has two wires into one input."));
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes away, again and again, the nodes nothing left leads into: what stays lies on a circle.
+    fn check_circle(&self) -> Result<(), String> {
+        let mut left: HashSet<&str> = self.nodes.iter().map(|n| n.id.as_str()).collect();
+        loop {
+            let led: HashSet<&str> = self.wires.iter().filter(|w| left.contains(w.from.as_str())).map(|w| w.to.as_str()).collect();
+            let before = left.len();
+            left.retain(|id| led.contains(id));
+            if left.is_empty() {
+                return Ok(());
+            }
+            if left.len() == before {
+                return Err("The wires go round in a circle.".into());
+            }
+        }
+    }
+
+    /// No loop inside one rule. A user-defined event that is triggered comes on the events socket with
+    /// its own id as the event type and `userDefinedEvents/<id>` as the source (measured on 2026 R2,
+    /// 6.18), so an "Event" node waits for it when either of the two names the triggered id. Loops
+    /// over several rules are left to the storm limit.
+    fn check_own_trigger(&self) -> Result<(), String> {
+        for node in &self.nodes {
+            let Kind::Trigger { event } = &node.kind else { continue };
+            // Not chosen yet: it would match every "Event" node without one.
+            if event.is_empty() {
+                continue;
+            }
+            let waited = self.nodes.iter().any(|n| match &n.kind {
+                Kind::Event(when) => &when.event == event || when.sources.iter().any(|s| s.kind == "userDefinedEvents" && s.id.as_ref() == Some(event)),
+                _ => false,
+            });
+            if waited {
+                return Err(format!("\"{}\" fires an event this rule waits for, so it would never end.", title(node)));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the rule can do something: else the first thing it lacks. A draft may be kept
+    /// incomplete, a rule that is on may not. That every action is reached from an "Event" or "Time"
+    /// node follows: only those begin a chain of events, every other node in it needs its input, and
+    /// there is no circle.
+    pub fn completeness(&self) -> Result<(), String> {
+        if !self.nodes.iter().any(|n| is_action(&n.kind)) {
+            return Err("A rule needs at least one action.".into());
+        }
+        for node in &self.nodes {
+            let name = title(node);
+            let inputs = self.inputs(&node.id);
+            if let Some(what) = lacks(&node.kind) {
+                return Err(format!("\"{name}\" needs {what}."));
+            }
+            match &node.kind {
+                Kind::Event(when) if when.event.is_empty() => return Err(format!("Choose the event of \"{name}\".")),
+                Kind::Event(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+                Kind::All { .. } | Kind::Any {} | Kind::Order { .. } if inputs.len() < 2 => return Err(format!("\"{name}\" needs at least two events.")),
+                Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => {}
+                Kind::Only {} if !inputs.contains(&0) => return Err(format!("\"{name}\" needs an event.")),
+                Kind::Only {} if !inputs.iter().any(|s| *s > 0) => return Err(format!("\"{name}\" needs a condition.")),
+                Kind::Only {} => {}
+                _ if !inputs.contains(&0) => return Err(format!("\"{name}\" needs an event.")),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+// ---------- what a rule remembers while it runs
+
+/// Now, as the caller knows it: milliseconds since 1970, the local weekday (1 Monday to 7) and
+/// minute of the day for schedules, and the current values of the data points for "Compare".
+#[derive(Clone, Copy, Debug)]
+pub struct Moment<'a> {
+    pub at: i64,
+    pub weekday: u8,
+    pub minute: u16,
+    pub points: &'a HashMap<Uuid, f64>,
+}
+
+/// Where a branch of a run ended, and why, as a sentence for the log.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Stop {
+    pub node: String,
+    pub said: String,
+}
+
+/// An event held by a "Wait" node until `due`.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Waits {
+    pub node: String,
+    pub due: i64,
+}
+
+/// What came of one event.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct Run {
+    /// The node it began at: an "Event" or "Time" node, or a "Wait" node whose time was over.
+    pub from: String,
+    /// The nodes it passed, in order.
+    pub passed: Vec<String>,
+    pub stops: Vec<Stop>,
+    /// The action nodes to carry out now, from the top of the page down, then from the left.
+    pub actions: Vec<String>,
+    pub waiting: Vec<Waits>,
+}
+
+/// Whether the actions of a run may be carried out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Storm {
+    Act,
+    /// Too many: drop this run and the rest, and log it now, once.
+    TooMany,
+    /// Drop it without a word.
+    Dropped,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Input {
+    pub slot: u32,
+    pub seen: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum Status {
+    /// "All within", "In order": when each connected input was last seen, while it still counts.
+    Joined { inputs: Vec<Input> },
+    Once { until: Option<i64> },
+    Wait { waiting: usize, next: Option<i64> },
+    /// "Schedule" and "Compare": whether it is true.
+    State { on: bool },
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct NodeStatus {
+    pub node: String,
+    #[serde(flatten)]
+    pub status: Status,
+}
+
+/// What one rule remembers between events. It is of one version of the rule: a rule that was
+/// changed starts with a new one. Whether the rule is on is the caller's to ask.
+#[derive(Debug, Default)]
+pub struct Memory {
+    /// "All within" and "In order": by node, when each slot was last seen.
+    seen: HashMap<String, BTreeMap<u32, i64>>,
+    /// "Once in": by node, until when it blocks.
+    blocked: HashMap<String, i64>,
+    waiting: Vec<Waits>,
+    /// "Time": by node, the minute since 1970 it last fired in.
+    struck: HashMap<String, i64>,
+    /// When the runs that acted within the last minute did.
+    acted: VecDeque<i64>,
+    silent_until: Option<i64>,
+}
+
+/// Whether a time seen still counts `within` seconds at `now`.
+fn counts(seen: i64, within: u32, now: i64) -> bool {
+    now.saturating_sub(seen) <= i64::from(within) * 1000
+}
+
+/// Puts the wires out of `node` in line. A node puts out once in a run, so a run takes each wire
+/// once at most: that is its end, also for a rule with a circle that was never checked.
+fn send<'a>(rule: &'a Rule, node: &Node, run: &mut Run, line: &mut VecDeque<&'a Wire>) {
+    if run.passed.contains(&node.id) {
+        return;
+    }
+    run.passed.push(node.id.clone());
+    let mut out: Vec<&Wire> = rule.wires.iter().filter(|w| w.from == node.id).collect();
+    out.sort_by_key(|w| (rule.node(&w.to).map(|n| (n.y, n.x)), w.slot));
+    line.extend(out);
+}
+
+fn stop(run: &mut Run, node: &Node, said: String) {
+    run.stops.push(Stop { node: node.id.clone(), said });
+}
+
+/// "All within" and "In order" while inputs are missing.
+fn wait_for(rule: &Rule, node: &Node, missing: &[u32], run: &mut Run) {
+    let names: Vec<String> = missing
+        .iter()
+        .filter_map(|slot| rule.wires.iter().find(|w| w.to == node.id && w.slot == *slot))
+        .filter_map(|w| rule.node(&w.from))
+        .map(words)
+        .collect();
+    // A later input of the same run says it anew.
+    run.stops.retain(|s| s.node != node.id);
+    stop(run, node, format!("Waiting at \"{}\" for {}", words(node), names.join(" and ")));
+}
+
+impl Memory {
+    /// The event of the "Event" node `node` came; none when the rule has no such node.
+    pub fn fire(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_)))?;
+        Some(self.follow(rule, node, now))
+    }
+
+    /// Time went on: a run for every wait that is over, the earliest first, then one for every "Time"
+    /// node whose minute it is, and what ran out is forgotten. To be called a few times a minute: a
+    /// minute nobody called in (the service was not running) is not made up for later. By the local
+    /// clock, so an hour that is set back strikes again and one that is skipped does not.
+    pub fn time_passed(&mut self, rule: &Rule, now: Moment) -> Vec<Run> {
+        self.seen.retain(|id, seen| {
+            match rule.node(id).map(|n| &n.kind) {
+                Some(Kind::All { within }) => seen.retain(|_, t| counts(*t, *within, now.at)),
+                // The first input decides: what followed it goes with it.
+                Some(Kind::Order { within }) if seen.values().all(|t| counts(*t, *within, now.at)) => {}
+                _ => seen.clear(),
+            }
+            !seen.is_empty()
+        });
+        self.blocked.retain(|_, until| *until > now.at);
+        let (mut due, later): (Vec<Waits>, Vec<Waits>) = std::mem::take(&mut self.waiting).into_iter().partition(|w| w.due <= now.at);
+        self.waiting = later;
+        due.sort_by_key(|w| w.due);
+        let mut runs: Vec<Run> = due.iter().filter_map(|w| rule.node(&w.node)).map(|node| self.follow(rule, node, now)).collect();
+        let minute = now.at.div_euclid(60_000);
+        for node in &rule.nodes {
+            let Kind::Time { every, at, days } = &node.kind else { continue };
+            if strikes(*every, at.as_deref(), days, now) && self.struck.insert(node.id.clone(), minute) != Some(minute) {
+                runs.push(self.follow(rule, node, now));
+            }
+        }
+        runs
+    }
+
+    /// When the next "Wait" is over; "Time" nodes are not in this.
+    pub fn next_due(&self) -> Option<i64> {
+        self.waiting.iter().map(|w| w.due).min()
+    }
+
+    /// Asked for a run that reaches an action. After one too many nothing acts for a minute.
+    pub fn may_act(&mut self, at: i64) -> Storm {
+        if self.silent_until.is_some_and(|until| at < until) {
+            return Storm::Dropped;
+        }
+        self.acted.retain(|t| at.saturating_sub(*t) < STORM_MS);
+        if self.acted.len() < ACTS_AT_MOST {
+            self.acted.push_back(at);
+            return Storm::Act;
+        }
+        self.silent_until = Some(at.saturating_add(STORM_MS));
+        Storm::TooMany
+    }
+
+    /// How each node that remembers or stands for something is at `now`.
+    pub fn status(&self, rule: &Rule, now: Moment) -> Vec<NodeStatus> {
+        rule.nodes
+            .iter()
+            .filter_map(|node| {
+                let status = match &node.kind {
+                    Kind::All { within } | Kind::Order { within } => {
+                        let seen = self.seen.get(&node.id);
+                        // Of "In order" the whole chain ran out with its first input.
+                        let out = matches!(node.kind, Kind::Order { .. }) && seen.is_some_and(|s| s.values().any(|t| !counts(*t, *within, now.at)));
+                        let inputs = rule
+                            .inputs(&node.id)
+                            .into_iter()
+                            .map(|slot| Input { slot, seen: seen.and_then(|s| s.get(&slot)).copied().filter(|t| !out && counts(*t, *within, now.at)) })
+                            .collect();
+                        Status::Joined { inputs }
+                    }
+                    Kind::Once { .. } => Status::Once { until: self.blocked.get(&node.id).copied().filter(|until| *until > now.at) },
+                    Kind::Wait { .. } => {
+                        let mine = self.waiting.iter().filter(|w| w.node == node.id);
+                        Status::Wait { waiting: mine.clone().count(), next: mine.map(|w| w.due).min() }
+                    }
+                    Kind::Schedule { .. } | Kind::Compare { .. } => Status::State { on: state(&node.kind, now) == Some(true) },
+                    _ => return None,
+                };
+                Some(NodeStatus { node: node.id.clone(), status })
+            })
+            .collect()
+    }
+
+    fn follow(&mut self, rule: &Rule, from: &Node, now: Moment) -> Run {
+        let mut run = Run { from: from.id.clone(), ..Run::default() };
+        let mut line = VecDeque::new();
+        send(rule, from, &mut run, &mut line);
+        while let Some(wire) = line.pop_front() {
+            if let Some(node) = rule.node(&wire.to) {
+                self.arrive(rule, node, wire.slot, now, &mut run, &mut line);
+            }
+        }
+        run.actions.sort_by_cached_key(|id| (rule.node(id).map(|n| (n.y, n.x)), id.clone()));
+        run
+    }
+
+    /// An event enters the input `slot` of `node`.
+    fn arrive<'a>(&mut self, rule: &'a Rule, node: &Node, slot: u32, now: Moment, run: &mut Run, line: &mut VecDeque<&'a Wire>) {
+        let said = words(node);
+        match &node.kind {
+            Kind::Event(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+            Kind::Any {} => send(rule, node, run, line),
+            Kind::All { within } => {
+                let inputs = rule.inputs(&node.id);
+                let seen = self.seen.entry(node.id.clone()).or_default();
+                seen.insert(slot, now.at);
+                seen.retain(|_, t| counts(*t, *within, now.at));
+                let missing: Vec<u32> = inputs.into_iter().filter(|s| !seen.contains_key(s)).collect();
+                if missing.is_empty() {
+                    self.seen.remove(&node.id);
+                    run.stops.retain(|s| s.node != node.id);
+                    send(rule, node, run, line);
+                } else {
+                    wait_for(rule, node, &missing, run);
+                }
+            }
+            Kind::Order { within } => {
+                let inputs = rule.inputs(&node.id);
+                let Some(place) = inputs.iter().position(|s| *s == slot) else { return };
+                let seen = self.seen.entry(node.id.clone()).or_default();
+                if place == 0 {
+                    seen.clear();
+                } else {
+                    let in_turn = seen.len() == place && inputs.iter().take(place).all(|s| seen.contains_key(s));
+                    let in_time = seen.values().all(|t| counts(*t, *within, now.at));
+                    if !in_turn || !in_time {
+                        self.seen.remove(&node.id);
+                        run.stops.retain(|s| s.node != node.id);
+                        let why = if in_turn { "too late" } else { "out of order" };
+                        stop(run, node, format!("Stopped at \"{said}\": an event came {why}"));
+                        return;
+                    }
+                }
+                seen.insert(slot, now.at);
+                let missing: Vec<u32> = inputs.into_iter().skip(place + 1).collect();
+                if missing.is_empty() {
+                    self.seen.remove(&node.id);
+                    run.stops.retain(|s| s.node != node.id);
+                    send(rule, node, run, line);
+                } else {
+                    wait_for(rule, node, &missing, run);
+                }
+            }
+            Kind::Once { in_s } => {
+                if self.blocked.get(&node.id).is_some_and(|until| *until > now.at) {
+                    stop(run, node, format!("Stopped at \"{said}\""));
+                } else {
+                    self.blocked.insert(node.id.clone(), now.at.saturating_add(i64::from(*in_s) * 1000));
+                    send(rule, node, run, line);
+                }
+            }
+            Kind::Wait { for_s } => {
+                if self.waiting.len() >= WAITING_AT_MOST {
+                    stop(run, node, format!("Stopped at \"{said}\": {WAITING_AT_MOST} events wait already"));
+                } else {
+                    let waits = Waits { node: node.id.clone(), due: now.at.saturating_add(i64::from(*for_s) * 1000) };
+                    self.waiting.push(waits.clone());
+                    run.waiting.push(waits);
+                }
+            }
+            Kind::Only {} => {
+                if slot != 0 {
+                    return;
+                }
+                let untrue = rule
+                    .wires
+                    .iter()
+                    .filter(|w| w.to == node.id && w.slot > 0)
+                    .filter_map(|w| rule.node(&w.from))
+                    .map(|n| (n, state(&n.kind, now)))
+                    .find(|(_, on)| *on != Some(true));
+                match untrue {
+                    Some((condition, on)) => {
+                        let why = if on.is_none() { "is not known" } else { "was false" };
+                        stop(run, node, format!("Stopped at \"{said}\": {} {why}", words(condition)));
+                    }
+                    None => send(rule, node, run, line),
+                }
+            }
+            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Point { .. } => {
+                if !run.actions.contains(&node.id) {
+                    run.passed.push(node.id.clone());
+                    run.actions.push(node.id.clone());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const MOTION: &str = "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77";
+    const CAM: &str = "11111111-2222-3333-4444-555555555555";
+    const UDE: &str = "aaaaaaaa-0000-4000-8000-000000000002";
+    const POINT: &str = "bbbbbbbb-0000-4000-8000-000000000003";
+
+    static NONE: std::sync::LazyLock<HashMap<Uuid, f64>> = std::sync::LazyLock::new(HashMap::new);
+
+    fn node(id: &str, y: i32, mut body: Value) -> Node {
+        body["id"] = json!(id);
+        body["x"] = json!(0);
+        body["y"] = json!(y);
+        serde_json::from_value(body).unwrap()
+    }
+
+    fn event(id: &str) -> Node {
+        node(id, 0, json!({ "kind": "event", "group": "DevicePredefined", "event": MOTION }))
+    }
+
+    fn mark(id: &str, y: i32) -> Node {
+        node(id, y, json!({ "kind": "bookmark", "camera": CAM, "header": "Door" }))
+    }
+
+    fn night(id: &str, days: &[u8]) -> Node {
+        node(id, 0, json!({ "kind": "schedule", "from": "22:00", "to": "06:00", "days": days }))
+    }
+
+    fn rule(nodes: Vec<Node>, wires: &[(&str, &str, u32)]) -> Rule {
+        let wires = wires.iter().map(|(from, to, slot)| Wire { from: from.to_string(), to: to.to_string(), slot: *slot }).collect();
+        Rule { id: Uuid::new_v4(), name: "Door".into(), enabled: true, modified: DateTime::default(), nodes, wires }
+    }
+
+    /// Two events into one node, and a bookmark after it.
+    fn joined(body: Value) -> Rule {
+        rule(vec![event("a"), event("b"), node("j", 0, body), mark("m", 0)], &[("a", "j", 0), ("b", "j", 1), ("j", "m", 0)])
+    }
+
+    /// An event through one node into a bookmark.
+    fn through(body: Value) -> Rule {
+        rule(vec![event("a"), node("n", 0, body), mark("m", 0)], &[("a", "n", 0), ("n", "m", 0)])
+    }
+
+    fn at(second: i64) -> Moment<'static> {
+        Moment { at: second * 1000, weekday: 1, minute: 720, points: &NONE }
+    }
+
+    fn acts(memory: &mut Memory, rule: &Rule, node: &str, second: i64) -> Vec<String> {
+        memory.fire(rule, node, at(second)).unwrap().actions
+    }
+
+    #[test]
+    fn the_json_of_every_kind_of_node_reads_back_as_it_was_written() {
+        let bodies = [
+            json!({ "kind": "event", "group": "DevicePredefined", "event": MOTION, "sources": [{ "type": "cameras", "id": CAM }] }),
+            json!({ "kind": "schedule", "from": "22:00", "to": "06:00", "days": [1, 5] }),
+            json!({ "kind": "all", "within": 10 }),
+            json!({ "kind": "any" }),
+            json!({ "kind": "order", "within": 10 }),
+            json!({ "kind": "once", "in": 30 }),
+            json!({ "kind": "wait", "for": 5 }),
+            json!({ "kind": "only" }),
+            json!({ "kind": "wall", "who": { "users": ["S-1-2"], "groups": [] }, "show": { "kind": "blank", "id": "", "cameras": [], "cell": null }, "for": 10 }),
+            json!({ "kind": "bookmark", "camera": CAM, "header": "Door", "before": 10, "after": 30 }),
+            json!({ "kind": "trigger", "event": UDE }),
+            json!({ "kind": "output", "output": CAM, "on": true }),
+            json!({ "kind": "time", "every": 60 }),
+            json!({ "kind": "time", "at": "06:00", "days": [1, 2] }),
+            json!({ "kind": "time", "at": "06:00" }),
+            json!({ "kind": "point", "point": POINT, "op": "up", "value": 2.0 }),
+            json!({ "kind": "compare", "point": POINT, "is": "atleast", "value": 3.0 }),
+            json!({ "kind": "compare", "point": POINT, "is": "atmost", "value": 3.0, "label": "Gate alarms today" }),
+        ];
+        for body in bodies {
+            let read = node("n1", 7, body.clone());
+            let written = serde_json::to_value(&read).unwrap();
+            let mut expected = body;
+            expected["id"] = json!("n1");
+            expected["x"] = json!(0);
+            expected["y"] = json!(7);
+            assert_eq!(written, expected);
+            assert_eq!(serde_json::from_value::<Node>(written).unwrap(), read);
+        }
+        assert!(matches!(node("n", 0, json!({ "kind": "bookmark", "camera": CAM, "header": "D" })).kind, Kind::Bookmark { before: 10, after: 30, .. }));
+        let whole = joined(json!({ "kind": "all", "within": 10 }));
+        assert_eq!(serde_json::from_value::<Rule>(serde_json::to_value(&whole).unwrap()).unwrap(), whole);
+    }
+
+    #[test]
+    fn an_unknown_kind_or_field_is_refused_when_read() {
+        let refused = |body: Value| {
+            let mut body = body;
+            body["id"] = json!("n");
+            body["x"] = json!(0);
+            body["y"] = json!(0);
+            assert!(serde_json::from_value::<Node>(body.clone()).is_err(), "{body}");
+        };
+        refused(json!({ "kind": "shout" }));
+        refused(json!({ "kind": "point", "point": POINT, "op": "times" }));
+        refused(json!({ "kind": "compare", "point": POINT, "is": "near", "value": 1 }));
+        refused(json!({ "kind": "compare", "point": POINT, "is": "above", "value": 1, "more": 1 }));
+        refused(json!({ "kind": "any", "within": 1 }));
+        refused(json!({ "kind": "only", "more": 1 }));
+        refused(json!({ "kind": "all", "within": 1, "more": 1 }));
+        refused(json!({ "kind": "event", "event": MOTION, "more": 1 }));
+        refused(json!({ "kind": "event", "event": MOTION, "sources": [{ "type": "cameras", "more": 1 }] }));
+        refused(json!({ "kind": "wall", "who": { "more": 1 }, "show": { "kind": "blank" } }));
+        refused(json!({ "kind": "wall", "who": {}, "show": { "kind": "blank", "more": 1 } }));
+        assert!(serde_json::from_value::<Rule>(json!({ "name": "x", "more": 1 })).is_err());
+        assert!(serde_json::from_value::<Wire>(json!({ "from": "a", "to": "b", "slot": 0, "more": 1 })).is_err());
+    }
+
+    #[test]
+    fn a_rule_is_checked_before_it_is_kept() {
+        let good = || joined(json!({ "kind": "all", "within": 10 }));
+        assert_eq!(good().tidy_and_check(), Ok(()));
+        let wrong = |change: &dyn Fn(&mut Rule), said: &str| {
+            let mut r = good();
+            change(&mut r);
+            assert_eq!(r.tidy_and_check(), Err(said.to_string()));
+        };
+        let wire = |from: &str, to: &str, slot: u32| Wire { from: from.into(), to: to.into(), slot };
+        wrong(&|r| r.name = " ".into(), "A name is needed.");
+        wrong(&|r| r.name = "x".repeat(101), "The name is at most 100 characters, on one line.");
+        wrong(&|r| r.nodes = vec![event("a"); 41], "A rule has at most 40 nodes.");
+        wrong(&|r| r.wires = vec![wire("a", "j", 0); 81], "A rule has at most 80 wires.");
+        wrong(&|r| r.nodes.push(event("bad id")), "The id of \"Event\" is not valid.");
+        wrong(&|r| r.nodes.push(event(&"x".repeat(17))), "The id of \"Event\" is not valid.");
+        wrong(&|r| r.nodes.push(event("a")), "Two nodes have the same id.");
+        wrong(&|r| r.nodes.push(node("far", 100_001, json!({ "kind": "any" }))), "\"Any of\" lies too far out.");
+        wrong(&|r| r.wires.push(wire("a", "gone", 0)), "A wire joins a node that is gone.");
+        wrong(&|r| r.wires.push(wire("j", "j", 2)), "\"All within\" cannot be wired into itself.");
+        wrong(&|r| r.wires.push(wire("m", "j", 2)), "\"Bookmark\" puts out nothing to wire from.");
+        wrong(&|r| r.wires.push(wire("a", "j", 8)), "\"All within\" has no such input.");
+        wrong(&|r| r.wires.push(wire("a", "b", 0)), "\"Event\" has no such input.");
+        wrong(&|r| r.wires.push(wire("b", "j", 0)), "\"All within\" has two wires into one input.");
+        wrong(&|r| { r.nodes.push(night("s", &[])); r.wires.push(wire("s", "j", 2)); }, "\"All within\" takes an event there, not a condition.");
+        wrong(&|r| { r.nodes.push(node("o", 0, json!({ "kind": "only" }))); r.wires.push(wire("a", "o", 1)); }, "\"Only if\" takes a condition there, not an event.");
+        wrong(&|r| { r.nodes.push(node("y", 0, json!({ "kind": "any" }))); r.wires.push(wire("j", "y", 0)); r.wires.push(wire("y", "j", 2)); }, "The wires go round in a circle.");
+        wrong(&|r| r.nodes.push(node("t", 0, json!({ "kind": "trigger", "event": MOTION.to_uppercase() }))), "\"Trigger event\" fires an event this rule waits for, so it would never end.");
+        wrong(
+            &|r| {
+                r.nodes.push(node("u", 0, json!({ "kind": "event", "event": MOTION, "sources": [{ "type": "userDefinedEvents", "id": UDE }] })));
+                r.nodes.push(node("t", 0, json!({ "kind": "trigger", "event": UDE })));
+            },
+            "\"Trigger event\" fires an event this rule waits for, so it would never end.",
+        );
+        let add = |body: Value, said: &str| wrong(&|r| r.nodes.push(node("p", 0, body.clone())), said);
+        add(json!({ "kind": "event", "event": "motion" }), "Choose the event.");
+        add(json!({ "kind": "schedule", "from": "24:00", "to": "06:00" }), "The times of \"Schedule\" are written as hours and minutes, like 06:30.");
+        add(json!({ "kind": "schedule", "from": "22:00", "to": "06:00", "days": [8] }), "A day of \"Schedule\" is not valid.");
+        let either = "\"Time\" runs either every so many minutes or at a time of day.";
+        add(json!({ "kind": "time" }), either);
+        add(json!({ "kind": "time", "every": 60, "at": "06:00" }), either);
+        add(json!({ "kind": "time", "every": 0 }), "\"Time\" runs every 1 to 1440 minutes.");
+        add(json!({ "kind": "time", "every": 1441 }), "\"Time\" runs every 1 to 1440 minutes.");
+        add(json!({ "kind": "time", "every": 60, "days": [1] }), "The days of \"Time\" go with a time of day, not with minutes.");
+        add(json!({ "kind": "time", "at": "6:00" }), "The time of \"Time\" is written as hours and minutes, like 06:30.");
+        add(json!({ "kind": "time", "at": "06:00", "days": [0] }), "A day of \"Time\" is not valid.");
+        add(json!({ "kind": "all", "within": 0 }), "The seconds of \"All within\" are from 1 to 3600.");
+        add(json!({ "kind": "order", "within": 3601 }), "The seconds of \"In order\" are from 1 to 3600.");
+        add(json!({ "kind": "once", "in": 86401 }), "The seconds of \"Once in\" are from 1 to 86400.");
+        add(json!({ "kind": "wait", "for": 0 }), "The seconds of \"Wait\" are from 1 to 3600.");
+        add(json!({ "kind": "wall", "who": { "users": ["S-1; x"] }, "show": { "kind": "blank" } }), "A user of this action is not valid.");
+        add(json!({ "kind": "wall", "who": { "users": ["S-1"] }, "show": { "kind": "x" } }), "Choose what it shows.");
+        add(json!({ "kind": "wall", "who": { "users": ["S-1"] }, "show": { "kind": "blank" }, "for": 2 }), "“For” is from 5 seconds to a day.");
+        add(json!({ "kind": "bookmark", "camera": "x", "header": "D" }), "The camera of \"Bookmark\" is not valid.");
+        add(json!({ "kind": "bookmark", "camera": CAM, "header": "x".repeat(101) }), "The headline of \"Bookmark\" is at most 100 characters, on one line.");
+        add(json!({ "kind": "bookmark", "camera": CAM, "header": "D", "after": 3601 }), "The seconds of \"Bookmark\" are from 0 to 3600.");
+        add(json!({ "kind": "trigger", "event": "x" }), "The user-defined event of \"Trigger event\" is not valid.");
+        add(json!({ "kind": "output", "output": "x", "on": true }), "The output of \"Output\" is not valid.");
+        add(json!({ "kind": "point", "point": "x", "op": "up" }), "The data point of \"Data point\" is not valid.");
+        add(json!({ "kind": "point", "point": POINT, "op": "down", "value": 0 }), "The number of \"Data point\" is more than 0.");
+        add(json!({ "kind": "point", "point": POINT, "op": "set", "value": 2e12 }), "The number of \"Data point\" is from -1000000000000 to 1000000000000.");
+        add(json!({ "kind": "compare", "point": "x", "is": "above", "value": 1, "label": " Visitors " }), "The data point of \"Visitors\" is not valid.");
+        add(json!({ "kind": "compare", "point": POINT, "is": "above", "value": -2e12 }), "The number of \"Compare\" is from -1000000000000 to 1000000000000.");
+        add(json!({ "kind": "any", "label": "x".repeat(61) }), "The label of \"Any of\" is at most 60 characters, on one line.");
+    }
+
+    #[test]
+    fn an_incomplete_rule_is_kept_only_while_it_is_off() {
+        let lacks = |mut r: Rule, said: &str| {
+            assert_eq!(r.completeness(), Err(said.to_string()));
+            assert_eq!(r.tidy_and_check(), Err(said.to_string()));
+            r.enabled = false;
+            assert_eq!(r.tidy_and_check(), Ok(()));
+        };
+        lacks(rule(vec![event("a")], &[]), "A rule needs at least one action.");
+        lacks(rule(vec![mark("m", 0)], &[]), "\"Bookmark\" needs an event.");
+        lacks(rule(vec![node("a", 0, json!({ "kind": "event" })), mark("m", 0)], &[("a", "m", 0)]), "Choose the event of \"Event\".");
+        lacks(rule(vec![event("a"), node("j", 0, json!({ "kind": "all", "within": 5 })), mark("m", 0)], &[("a", "j", 0), ("j", "m", 0)]), "\"All within\" needs at least two events.");
+        lacks(through(json!({ "kind": "only" })), "\"Only if\" needs a condition.");
+        lacks(rule(vec![night("s", &[]), node("o", 0, json!({ "kind": "only" })), mark("m", 0)], &[("s", "o", 1), ("o", "m", 0)]), "\"Only if\" needs an event.");
+    }
+
+    #[test]
+    fn what_is_not_chosen_yet_is_kept_in_a_rule_that_is_off_and_asked_for_when_it_is_switched_on() {
+        let who = json!({ "users": ["S-1-2"] });
+        let cases = [
+            (json!({ "kind": "wall" }), "\"XVideo-Wall\" needs someone who sees it."),
+            (json!({ "kind": "wall", "who": who }), "\"XVideo-Wall\" needs something to show."),
+            (json!({ "kind": "wall", "who": who, "show": { "kind": "xview" } }), "\"XVideo-Wall\" needs a view."),
+            (json!({ "kind": "wall", "who": who, "show": { "kind": "cameras" } }), "\"XVideo-Wall\" needs a camera."),
+            (json!({ "kind": "bookmark" }), "\"Bookmark\" needs a camera."),
+            (json!({ "kind": "bookmark", "camera": CAM, "header": " " }), "\"Bookmark\" needs a headline."),
+            (json!({ "kind": "trigger" }), "\"Trigger event\" needs a user-defined event."),
+            (json!({ "kind": "output", "on": true }), "\"Output\" needs an output."),
+            (json!({ "kind": "point", "op": "up" }), "\"Data point\" needs a data point."),
+        ];
+        let mut all = vec![node("a", 0, json!({ "kind": "event" })), node("c", 0, json!({ "kind": "compare", "is": "above", "value": 1 }))];
+        for (n, (body, said)) in cases.into_iter().enumerate() {
+            let mut r = rule(vec![event("a"), node("x", 0, body.clone())], &[("a", "x", 0)]);
+            assert_eq!(r.tidy_and_check(), Err(said.to_string()));
+            r.enabled = false;
+            assert_eq!(r.tidy_and_check(), Ok(()), "{said}");
+            all.push(node(&format!("x{n}"), 0, body));
+        }
+        // All of them at once, beside an event and a data point not chosen either.
+        let mut draft = rule(all, &[]);
+        draft.enabled = false;
+        assert_eq!(draft.tidy_and_check(), Ok(()));
+        let mut compared = through(json!({ "kind": "only" }));
+        compared.nodes.push(node("c", 0, json!({ "kind": "compare", "is": "above", "value": 1 })));
+        compared.wires.push(Wire { from: "c".into(), to: "n".into(), slot: 1 });
+        assert_eq!(compared.tidy_and_check(), Err("\"Compare\" needs a data point.".to_string()));
+    }
+
+    #[test]
+    fn all_within_fires_for_its_inputs_in_any_order_and_then_forgets_them() {
+        let r = joined(json!({ "kind": "all", "within": 10 }));
+        for (first, second) in [("a", "b"), ("b", "a")] {
+            let mut memory = Memory::default();
+            let waiting = memory.fire(&r, first, at(0)).unwrap();
+            assert!(waiting.actions.is_empty());
+            assert_eq!(waiting.stops, vec![Stop { node: "j".into(), said: "Waiting at \"All within 10 s\" for Event".into() }]);
+            let fired = memory.fire(&r, second, at(10)).unwrap();
+            assert_eq!((fired.actions, fired.passed, fired.stops), (vec!["m".to_string()], vec![second.to_string(), "j".into(), "m".into()], vec![]));
+            assert!(acts(&mut memory, &r, first, 11).is_empty(), "what fired it does not count again");
+        }
+    }
+
+    #[test]
+    fn all_within_does_not_fire_for_inputs_too_far_apart() {
+        let r = joined(json!({ "kind": "all", "within": 10 }));
+        let mut memory = Memory::default();
+        assert!(acts(&mut memory, &r, "a", 0).is_empty());
+        assert!(acts(&mut memory, &r, "b", 11).is_empty());
+        assert_eq!(acts(&mut memory, &r, "a", 12), ["m"], "the later one still counts");
+    }
+
+    #[test]
+    fn in_order_fires_only_for_its_inputs_in_the_order_of_their_slots_and_in_time() {
+        let r = joined(json!({ "kind": "order", "within": 10 }));
+        let mut memory = Memory::default();
+        assert!(acts(&mut memory, &r, "a", 0).is_empty());
+        assert_eq!(acts(&mut memory, &r, "b", 10), ["m"]);
+        let wrong = memory.fire(&r, "b", at(11)).unwrap();
+        assert_eq!(wrong.stops[0].said, "Stopped at \"In order within 10 s\": an event came out of order");
+        assert!(acts(&mut memory, &r, "a", 12).is_empty());
+        let late = memory.fire(&r, "b", at(23)).unwrap();
+        assert_eq!((late.actions.len(), late.stops[0].said.as_str()), (0, "Stopped at \"In order within 10 s\": an event came too late"));
+        assert!(acts(&mut memory, &r, "b", 24).is_empty(), "it starts anew");
+    }
+
+    #[test]
+    fn once_in_lets_one_pass_and_blocks_until_its_time_is_over() {
+        let r = through(json!({ "kind": "once", "in": 30 }));
+        let mut memory = Memory::default();
+        assert_eq!(acts(&mut memory, &r, "a", 0), ["m"]);
+        let held = memory.fire(&r, "a", at(29)).unwrap();
+        assert_eq!((held.actions.len(), held.stops), (0, vec![Stop { node: "n".into(), said: "Stopped at \"Once in 30 s\"".into() }]));
+        assert_eq!(acts(&mut memory, &r, "a", 30), ["m"]);
+    }
+
+    #[test]
+    fn wait_passes_an_event_on_when_its_time_is_over() {
+        let r = through(json!({ "kind": "wait", "for": 5 }));
+        let mut memory = Memory::default();
+        let first = memory.fire(&r, "a", at(0)).unwrap();
+        assert_eq!((first.actions.len(), first.waiting), (0, vec![Waits { node: "n".into(), due: 5000 }]));
+        memory.fire(&r, "a", at(2)).unwrap();
+        assert_eq!(memory.next_due(), Some(5000));
+        assert!(memory.time_passed(&r, at(4)).is_empty());
+        let due = memory.time_passed(&r, at(5));
+        assert_eq!(due.len(), 1);
+        assert_eq!((due[0].from.as_str(), due[0].actions.clone()), ("n", vec!["m".to_string()]));
+        assert_eq!(memory.time_passed(&r, at(100)).len(), 1);
+        assert_eq!(memory.next_due(), None);
+    }
+
+    #[test]
+    fn wait_holds_no_more_events_than_its_limit() {
+        let r = through(json!({ "kind": "wait", "for": 5 }));
+        let mut memory = Memory::default();
+        for _ in 0..WAITING_AT_MOST {
+            memory.fire(&r, "a", at(0)).unwrap();
+        }
+        let over = memory.fire(&r, "a", at(0)).unwrap();
+        assert_eq!((over.waiting.len(), over.stops.len(), memory.waiting.len()), (0, 1, WAITING_AT_MOST));
+    }
+
+    #[test]
+    fn only_if_passes_while_its_schedule_is_true_also_over_midnight_and_by_weekday() {
+        // Friday nights: from Friday 22:00 to Saturday 06:00.
+        let r = rule(vec![event("a"), night("s", &[5]), node("o", 0, json!({ "kind": "only" })), mark("m", 0)], &[("a", "o", 0), ("s", "o", 1), ("o", "m", 0)]);
+        let passes = |weekday: u8, hour: u16| !Memory::default().fire(&r, "a", Moment { at: 0, weekday, minute: hour * 60, points: &NONE }).unwrap().actions.is_empty();
+        assert!(passes(5, 22) && passes(5, 23) && passes(6, 0) && passes(6, 5));
+        assert!(!passes(5, 21) && !passes(5, 5) && !passes(6, 6) && !passes(6, 22) && !passes(4, 23));
+        let held = Memory::default().fire(&r, "a", at(0)).unwrap();
+        assert_eq!(held.stops, vec![Stop { node: "o".into(), said: "Stopped at \"Only if\": Schedule 22:00 to 06:00 was false".into() }]);
+        // Monday morning after a Sunday night, and equal times for all day.
+        assert!(holds("22:00", "06:00", &[7], Moment { at: 0, weekday: 1, minute: 0, points: &NONE }));
+        assert!(holds("08:00", "08:00", &[1], at(0)) && !holds("08:00", "08:00", &[2], at(0)));
+    }
+
+    #[test]
+    fn any_of_passes_each_of_its_inputs() {
+        let r = joined(json!({ "kind": "any" }));
+        let mut memory = Memory::default();
+        assert_eq!(acts(&mut memory, &r, "a", 0), ["m"]);
+        assert_eq!(acts(&mut memory, &r, "b", 0), ["m"]);
+    }
+
+    #[test]
+    fn an_event_follows_every_branch_and_its_actions_go_from_the_top_down() {
+        let r = rule(vec![event("a"), mark("low", 200), mark("high", 100)], &[("a", "low", 0), ("a", "high", 0)]);
+        let run = Memory::default().fire(&r, "a", at(0)).unwrap();
+        assert_eq!(run.actions, ["high", "low"]);
+        assert_eq!(run.passed, ["a", "high", "low"]);
+        assert!(Memory::default().fire(&r, "low", at(0)).is_none(), "only an event node is fired");
+    }
+
+    #[test]
+    fn a_circle_in_a_rule_never_checked_ends() {
+        let r = rule(vec![event("a"), node("p", 0, json!({ "kind": "any" })), node("q", 0, json!({ "kind": "any" }))], &[("a", "p", 0), ("p", "q", 0), ("q", "p", 1)]);
+        assert_eq!(Memory::default().fire(&r, "a", at(0)).unwrap().passed, ["a", "p", "q"]);
+    }
+
+    #[test]
+    fn at_most_sixty_runs_of_a_rule_act_within_a_minute_and_the_first_dropped_one_is_told() {
+        let mut memory = Memory::default();
+        for n in 0..60 {
+            assert_eq!(memory.may_act(n), Storm::Act);
+        }
+        assert_eq!(memory.may_act(100), Storm::TooMany);
+        assert_eq!(memory.may_act(101), Storm::Dropped);
+        assert_eq!(memory.may_act(60_099), Storm::Dropped);
+        assert_eq!(memory.may_act(60_100), Storm::Act);
+    }
+
+    #[test]
+    fn the_status_says_what_every_node_remembers() {
+        let r = rule(
+            vec![event("a"), event("b"), night("s", &[]), node("j", 0, json!({ "kind": "all", "within": 10 })), node("c", 0, json!({ "kind": "once", "in": 30 })), node("w", 0, json!({ "kind": "wait", "for": 5 }))],
+            &[("a", "j", 0), ("b", "j", 1), ("a", "c", 0), ("a", "w", 0)],
+        );
+        let mut memory = Memory::default();
+        memory.fire(&r, "a", at(1)).unwrap();
+        let of = |memory: &Memory, second: i64| serde_json::to_value(memory.status(&r, at(second))).unwrap();
+        assert_eq!(
+            of(&memory, 2),
+            json!([
+                { "node": "s", "on": false },
+                { "node": "j", "inputs": [{ "slot": 0, "seen": 1000 }, { "slot": 1, "seen": null }] },
+                { "node": "c", "until": 31000 },
+                { "node": "w", "waiting": 1, "next": 6000 },
+            ])
+        );
+        memory.time_passed(&r, at(40));
+        assert_eq!(
+            of(&memory, 40),
+            json!([
+                { "node": "s", "on": false },
+                { "node": "j", "inputs": [{ "slot": 0, "seen": null }, { "slot": 1, "seen": null }] },
+                { "node": "c", "until": null },
+                { "node": "w", "waiting": 0, "next": null },
+            ])
+        );
+        assert!(memory.seen.is_empty() && memory.blocked.is_empty(), "what ran out is forgotten");
+    }
+
+    #[test]
+    fn a_data_point_action_counts_one_and_sets_nothing_when_no_number_is_given() {
+        for (op, usual) in [("up", 1.0), ("down", 1.0), ("set", 0.0)] {
+            let mut r = rule(vec![event("a"), node("p", 0, json!({ "kind": "point", "point": POINT.to_uppercase(), "op": op }))], &[("a", "p", 0)]);
+            assert_eq!(r.tidy_and_check(), Ok(()));
+            assert!(matches!(&r.nodes[1].kind, Kind::Point { point, value: Some(v), .. } if point == POINT && *v == usual), "{op}");
+            assert_eq!(Memory::default().fire(&r, "a", at(0)).unwrap().actions, ["p"]);
+        }
+    }
+
+    #[test]
+    fn a_data_point_is_counted_up_down_and_set_within_its_limits() {
+        assert_eq!(applied(Op::Up, 2.0, 5.0), 7.0);
+        assert_eq!(applied(Op::Down, 2.0, 5.0), 3.0);
+        assert_eq!(applied(Op::Set, 0.0, 5.0), 0.0);
+        assert_eq!(applied(Op::Up, VALUE_AT_MOST, VALUE_AT_MOST), VALUE_AT_MOST);
+        assert_eq!(applied(Op::Down, VALUE_AT_MOST, -5.0), -VALUE_AT_MOST);
+        assert_eq!(applied(Op::Up, 1.0, f64::NAN), 1.0);
+        assert_eq!(applied(Op::Set, f64::NAN, 4.0), 4.0);
+    }
+
+    #[test]
+    fn compare_holds_a_data_point_against_its_number() {
+        let values = HashMap::from([(Uuid::parse_str(POINT).unwrap(), 5.0)]);
+        let now = Moment { points: &values, ..at(0) };
+        let is = |relation: &str, number: f64| state(&node("c", 0, json!({ "kind": "compare", "point": POINT, "is": relation, "value": number })).kind, now);
+        for (relation, below, same, above) in [("above", true, false, false), ("below", false, false, true), ("equal", false, true, false), ("atleast", true, true, false), ("atmost", false, true, true)] {
+            assert_eq!((is(relation, 4.0), is(relation, 5.0), is(relation, 6.0)), (Some(below), Some(same), Some(above)), "{relation}");
+        }
+        assert_eq!(state(&node("c", 0, json!({ "kind": "compare", "point": UDE, "is": "equal", "value": 5.0 })).kind, now), None);
+    }
+
+    #[test]
+    fn only_if_needs_its_data_point_and_its_schedule_both_true() {
+        let compare = node("c", 0, json!({ "kind": "compare", "point": POINT, "is": "above", "value": 3, "label": "Gate alarms today" }));
+        let r = rule(vec![event("a"), night("s", &[]), compare, node("o", 0, json!({ "kind": "only" })), mark("m", 0)], &[("a", "o", 0), ("s", "o", 1), ("c", "o", 2), ("o", "m", 0)]);
+        let run = |value: Option<f64>, hour: u16| {
+            let values: HashMap<Uuid, f64> = value.map(|v| (Uuid::parse_str(POINT).unwrap(), v)).into_iter().collect();
+            let run = Memory::default().fire(&r, "a", Moment { at: 0, weekday: 1, minute: hour * 60, points: &values }).unwrap();
+            (run.actions.len(), run.stops.first().map(|s| s.said.clone()))
+        };
+        let said = |why: &str| (0, Some(format!("Stopped at \"Only if\": {why}")));
+        assert_eq!(run(Some(4.0), 23), (1, None));
+        assert_eq!(run(Some(3.0), 23), said("Gate alarms today was false"));
+        assert_eq!(run(None, 23), said("Gate alarms today is not known"));
+        assert_eq!(run(Some(4.0), 12), said("Schedule 22:00 to 06:00 was false"));
+    }
+
+    /// A "Time" node that sets a data point to 0.
+    fn reset(time: Value) -> Rule {
+        rule(vec![node("t", 0, time), node("p", 0, json!({ "kind": "point", "point": POINT, "op": "set" }))], &[("t", "p", 0)])
+    }
+
+    /// Seconds after a full hour that is `minute` of a local day.
+    fn clock(weekday: u8, minute: u16, second: i64) -> Moment<'static> {
+        Moment { at: (i64::from(minute) * 60 + second) * 1000, weekday, minute, points: &NONE }
+    }
+
+    #[test]
+    fn a_time_node_and_an_action_are_a_complete_rule() {
+        assert_eq!(reset(json!({ "kind": "time", "at": "00:00" })).tidy_and_check(), Ok(()));
+    }
+
+    #[test]
+    fn every_hour_fires_once_in_its_minute_however_often_time_is_told() {
+        let r = reset(json!({ "kind": "time", "every": 60 }));
+        let mut memory = Memory::default();
+        assert!(memory.time_passed(&r, clock(1, 359, 59)).is_empty());
+        let runs = memory.time_passed(&r, clock(1, 360, 0));
+        assert_eq!(runs.len(), 1);
+        assert_eq!((runs[0].from.as_str(), runs[0].actions.clone()), ("t", vec!["p".to_string()]));
+        assert!(memory.time_passed(&r, clock(1, 360, 20)).is_empty() && memory.time_passed(&r, clock(1, 360, 59)).is_empty());
+        assert!(memory.time_passed(&r, clock(1, 361, 0)).is_empty());
+        assert_eq!(memory.time_passed(&r, clock(1, 420, 5)).len(), 1);
+        assert!(memory.fire(&r, "t", clock(1, 480, 0)).is_none(), "only the clock starts it");
+    }
+
+    #[test]
+    fn a_time_of_day_fires_on_its_weekdays_only() {
+        let r = reset(json!({ "kind": "time", "at": "06:00", "days": [1, 2] }));
+        let fires = |weekday: u8, minute: u16| Memory::default().time_passed(&r, clock(weekday, minute, 0)).len();
+        assert_eq!((fires(1, 360), fires(2, 360), fires(3, 360), fires(1, 361), fires(1, 0)), (1, 1, 0, 0, 0));
+        let daily = reset(json!({ "kind": "time", "at": "06:00" }));
+        assert_eq!(Memory::default().time_passed(&daily, clock(7, 360, 0)).len(), 1);
+    }
+
+    #[test]
+    fn a_time_node_is_named_by_when_it_fires() {
+        let named = |body: Value| words(&node("t", 0, body));
+        assert_eq!(named(json!({ "kind": "time", "every": 15 })), "Every 15 min");
+        assert_eq!(named(json!({ "kind": "time", "every": 60 })), "Every hour");
+        assert_eq!(named(json!({ "kind": "time", "at": "06:00" })), "Every day at 06:00");
+        assert_eq!(named(json!({ "kind": "time", "at": "06:00", "days": [1, 2] })), "Mon, Tue at 06:00");
+        assert_eq!(named(json!({ "kind": "time", "every": 15, "label": "Quarter" })), "Quarter");
+    }
+}

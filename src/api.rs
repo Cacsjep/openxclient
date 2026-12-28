@@ -70,6 +70,7 @@ mod loginproviders;
 mod logcsv;
 mod overall;
 mod patrols;
+mod points;
 mod port;
 mod presets;
 pub(crate) mod reasons;
@@ -452,6 +453,8 @@ pub struct AppState {
     pub ptz: Arc<crate::ptz::Ptz>,
     /// XVideo-Wall: the pages that follow it and the events socket it listens to.
     pub wall: Arc<crate::wall::Wall>,
+    /// Data points: named numbers of our own.
+    pub points: Arc<crate::points::Points>,
     pub sessions: Mutex<HashMap<String, Session>>,
     /// The sign-ins that were tried lately, and how many may ask Milestone at once.
     pub signins: SignIns,
@@ -792,7 +795,7 @@ pub(crate) fn admin_only(_method: &Method, path: &str) -> bool {
     let under = |top: &str| path == top || path.strip_prefix(top).is_some_and(|rest| rest.starts_with('/'));
     // Removing a rule Milestone cannot read goes past Milestone's own checks (its configuration interface): administrators only.
     let unreadable_rule = path.starts_with("rules/") && path.ends_with("/remove-unreadable");
-    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events", "viewitems", "status/mobile", "status/online"].into_iter().any(under)
+    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events", "viewitems", "status/mobile", "status/online", "points"].into_iter().any(under)
 }
 
 const ADMIN_ONLY: &str = "Only members of the Administrators role in Milestone may do this";
@@ -3891,6 +3894,8 @@ pub fn routes() -> Router<App> {
         .route("/api/walls/{id}", put(walls::change).delete(walls::remove))
         .route("/api/walls/{id}/show", post(walls::show_now))
         .route("/api/wall", get(walls::socket))
+        .route("/api/points", get(points::list).post(points::create))
+        .route("/api/points/{id}", put(points::change).delete(points::remove))
         .route("/api/warnings/dismiss", post(warnings::dismiss))
         .route("/api/workschedules", post(save_work_schedule))
         .route("/api/workschedules/{id}", delete(delete_work_schedule))
@@ -4191,6 +4196,7 @@ mod tests {
             object_searches: crate::objectsearch::ObjectSearches::new(live.clone()),
             ptz: crate::ptz::Ptz::new(live.clone()),
             wall: crate::wall::Wall::new(store.clone(), conn.clone()),
+            points: crate::points::Points::new(store.clone()),
             live,
             recorders,
             sysstatus: crate::sysstatus::SysStatus::default(),
@@ -4441,7 +4447,7 @@ mod tests {
             // Without a session: nothing, whatever the route.
             assert_eq!(ask(at, method, path, &[json], "{}").await, (401, "Sign in first".into()), "{method} {path} without a session");
             // What is OpenXClient's own: not for who is no administrator, reading included.
-            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events", "/api/viewitems", "/api/status/mobile", "/api/status/online"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
+            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events", "/api/viewitems", "/api/status/mobile", "/api/status/online", "/api/points"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
             let (status, said) = ask(at, method, path, &[("Cookie", "oxc_session=plain"), json], "{}").await;
             assert_eq!(status == 403 && said == ADMIN_ONLY, own, "{method} {path} for who is no administrator: {status} {said}");
         }
@@ -11413,6 +11419,50 @@ mod tests {
         assert!(audit.iter().any(|(_, d)| d == "Door: when Motion started; to anna; shows Door into cell 2; for 60 s"), "{audit:?}");
         assert!(audit.iter().any(|(_, d)| d.starts_with("Front door: name: \"Door\" -> \"Front door\"")), "{audit:?}");
         assert!(audit.iter().any(|(_, d)| d == "Front door: shown now on 0 open pages"), "{audit:?}");
+    }
+
+    #[tokio::test]
+    async fn data_points_are_for_administrators_checked_and_audited() {
+        let (app, at) = served("points", None, true).await;
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
+        let (json_type, admin, plain) = (("Content-Type", "application/json"), ("Cookie", "oxc_session=tok"), ("Cookie", "oxc_session=plain"));
+        let other = "/api/points/c11c11cc-111c-cccc-1111-11c111111111";
+        for (method, path) in [("GET", "/api/points"), ("POST", "/api/points"), ("PUT", other), ("DELETE", other)] {
+            assert_eq!(ask(at, method, path, &[plain, json_type], "{}").await, (403, ADMIN_ONLY.into()), "{method}");
+        }
+        let me = [admin, json_type];
+        let (status, made) = ask_json(at, "POST", "/api/points", &me, &json!({ "name": " Cars ", "unit": "cars" }).to_string()).await;
+        assert_eq!((status, made["name"].as_str(), made["unit"].as_str(), made["value"].as_f64()), (200, Some("Cars"), Some("cars"), Some(0.0)), "{made}");
+        let path = format!("/api/points/{}", made["id"].as_str().unwrap());
+        assert_eq!(ask(at, "POST", "/api/points", &me, &json!({ "name": "cars" }).to_string()).await, (409, "A data point named “cars” exists already.".into()));
+        let no_number = "A value is a number from -1000000000000 to 1000000000000.";
+        for value in [json!("many"), json!(2e12)] {
+            assert_eq!(ask(at, "POST", "/api/points", &me, &json!({ "name": "Bikes", "value": value }).to_string()).await, (400, no_number.into()));
+        }
+        let seen = |name: &str, modified: &Value, value: Option<u32>| {
+            let mut asked = json!({ "name": name, "unit": "cars", "modified": modified });
+            if let Some(value) = value {
+                asked["value"] = json!(value);
+            }
+            asked.to_string()
+        };
+        let (status, renamed) = ask_json(at, "PUT", &path, &me, &seen("Vans", &made["modified"], None)).await;
+        assert_eq!((status, renamed["name"].as_str()), (200, Some("Vans")), "{renamed}");
+        // Somebody else read it before that change: not written over.
+        assert_eq!(ask(at, "PUT", &path, &me, &seen("Trucks", &made["modified"], None)).await, (409, "This data point was changed by somebody else meanwhile. Open it again to see it as it is now, and make the change there.".into()));
+        let (status, set) = ask_json(at, "PUT", &path, &me, &seen("Vans", &renamed["modified"], Some(7))).await;
+        assert_eq!((status, set["value"].as_f64(), &set["modified"]), (200, Some(7.0), &renamed["modified"]), "{set}");
+        let (status, listed) = ask_json(at, "GET", "/api/points", &[admin], "").await;
+        assert_eq!((status, listed["points"].as_array().map(Vec::len), listed["points"][0]["value"].as_f64()), (200, Some(1), Some(7.0)), "{listed}");
+        assert_eq!(app.store.points()[0].value, 7.0);
+        assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
+        assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 404);
+        assert!(app.store.points().is_empty());
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("Data point", 0, 20).0.into_iter().rev().map(|a| (a.action, a.detail, a.success)).collect();
+        let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
+        assert_eq!(told, [("Data point created", true), ("Data point created", false), ("Data point created", false), ("Data point created", false), ("Data point changed", true), ("Data point changed", false), ("Data point value set", true), ("Data point deleted", true)], "{audit:?}");
+        assert_eq!((audit[0].1.as_str(), audit[4].1.as_str(), audit[6].1.as_str()), ("Cars: value 0 cars", "Cars: name: \"Cars\" -> \"Vans\"", "Vans: value: 0 -> 7"));
+        assert_eq!(audit[1].1, "cars (A data point named “cars” exists already)");
     }
 
     #[tokio::test]

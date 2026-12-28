@@ -1216,6 +1216,9 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
     for w in app.store.walls() {
         cleaner.name("wall", &w.name);
     }
+    for p in app.points.list() {
+        cleaner.name("data point", &p.name);
+    }
     // The columns that hold names and nothing else, and the lists of who is on which day.
     cleaner.columns(&mut activity, &[1]);
     cleaner.columns(&mut tasks, &[4]);

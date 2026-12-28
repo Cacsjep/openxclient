@@ -455,6 +455,19 @@ pub static TOOLS: &[Tool] = &[
         hide: &[],
         core: false,
     },
+    // Data points
+    Tool {
+        name: "points_list",
+        area: "rules",
+        about: "All data points: named numbers of OpenXClient that rules count on, with unit and value. Administrators only.",
+        says: "Data points read",
+        class: Read,
+        method: "GET",
+        path: "/api/points",
+        takes: &[],
+        hide: &[],
+        core: false,
+    },
 ];
 
 pub static NOT_TOOLS: &[NotTool] = &[
@@ -519,4 +532,8 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("PUT", "/api/walls/{id}", "a change: stage 3"),
     ("DELETE", "/api/walls/{id}", "a change: stage 3"),
     ("POST", "/api/walls/{id}/show", "an action: stage 3"),
+    // Data points
+    ("POST", "/api/points", "a change: stage 3"),
+    ("PUT", "/api/points/{id}", "a change: stage 3"),
+    ("DELETE", "/api/points/{id}", "a change: stage 3"),
 ];

@@ -135,27 +135,23 @@ pub(crate) fn sid_like(text: &str) -> bool {
     !text.is_empty() && text.len() <= 200 && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-impl Entry {
-    /// What is wrong with an entry as the page sent it, as a sentence; ids are made small.
-    pub fn tidy_and_check(&mut self) -> Result<(), String> {
-        self.name = self.name.trim().to_string();
-        if self.name.is_empty() {
-            return Err("A name is needed.".into());
-        }
-        if self.name.chars().count() > 200 || self.name.chars().any(char::is_control) {
-            return Err("The name is at most 200 characters, on one line.".into());
-        }
-        self.when.event = self.when.event.trim().to_lowercase();
-        if !guid(&self.when.event) {
+// The checks of an entry's parts, which a rule of XRules (xrules.rs) holds too; `what` is the word
+// for who holds the part, one that takes "an". `may_be_unchosen`: a draft may still lack what is
+// chosen from a list, what is there is checked all the same.
+
+impl When {
+    pub(crate) fn tidy_and_check(&mut self, what: &str, may_be_unchosen: bool) -> Result<(), String> {
+        self.event = self.event.trim().to_lowercase();
+        if !(may_be_unchosen && self.event.is_empty()) && !guid(&self.event) {
             return Err("Choose the event.".into());
         }
-        if self.when.group.chars().count() > 100 || self.when.group.chars().any(char::is_control) {
+        if self.group.chars().count() > 100 || self.group.chars().any(char::is_control) {
             return Err("The event group is not valid.".into());
         }
-        if self.when.sources.len() > SOURCES_AT_MOST {
-            return Err(format!("An entry names at most {SOURCES_AT_MOST} sources."));
+        if self.sources.len() > SOURCES_AT_MOST {
+            return Err(format!("An {what} names at most {SOURCES_AT_MOST} sources."));
         }
-        for s in &mut self.when.sources {
+        for s in &mut self.sources {
             if !SOURCE_KINDS.contains(&s.kind.as_str()) {
                 return Err(format!("{} cannot be a source here.", s.kind.chars().take(40).collect::<String>()));
             }
@@ -166,57 +162,90 @@ impl Entry {
                 s.id = Some(id.trim().to_lowercase());
             }
         }
-        self.when.sources.dedup();
-        self.who.users = self.who.users.iter().map(|u| u.trim().to_uppercase()).collect();
-        self.who.users.sort();
-        self.who.users.dedup();
-        self.who.groups.sort();
-        self.who.groups.dedup();
-        if self.who.users.iter().any(|u| !sid_like(u)) {
-            return Err("A user of this entry is not valid.".into());
+        self.sources.dedup();
+        Ok(())
+    }
+}
+
+impl Who {
+    pub(crate) fn tidy_and_check(&mut self, what: &str, may_be_unchosen: bool) -> Result<(), String> {
+        self.users = self.users.iter().map(|u| u.trim().to_uppercase()).collect();
+        self.users.sort();
+        self.users.dedup();
+        self.groups.sort();
+        self.groups.dedup();
+        if self.users.iter().any(|u| !sid_like(u)) {
+            return Err(format!("A user of this {what} is not valid."));
         }
-        if self.who.users.is_empty() && self.who.groups.is_empty() {
+        if !may_be_unchosen && self.users.is_empty() && self.groups.is_empty() {
             return Err("Choose who sees it: users or user groups.".into());
         }
-        if self.who.users.len() + self.who.groups.len() > TARGETS_AT_MOST {
-            return Err(format!("An entry names at most {TARGETS_AT_MOST} users and user groups."));
+        if self.users.len() + self.groups.len() > TARGETS_AT_MOST {
+            return Err(format!("An {what} names at most {TARGETS_AT_MOST} users and user groups."));
         }
-        let s = &mut self.show;
-        if s.kind == "view" {
-            return Err("The own view this entry showed is gone. Choose what it shows.".into());
+        Ok(())
+    }
+}
+
+impl Show {
+    pub(crate) fn tidy_and_check(&mut self, what: &str, may_be_unchosen: bool) -> Result<(), String> {
+        if self.kind == "view" {
+            return Err(format!("The own view this {what} showed is gone. Choose what it shows."));
         }
-        if !KINDS_OF_SHOW.contains(&s.kind.as_str()) {
+        if !(may_be_unchosen && self.kind.is_empty()) && !KINDS_OF_SHOW.contains(&self.kind.as_str()) {
             return Err("Choose what it shows.".into());
         }
-        s.id = s.id.trim().to_lowercase();
-        s.cameras = s.cameras.iter().map(|c| c.trim().to_lowercase()).collect();
-        match s.kind.as_str() {
-            "xview" if !guid(&s.id) => return Err("Choose the view.".into()),
-            "xview" => { s.cameras.clear(); s.cell = None; }
+        self.id = self.id.trim().to_lowercase();
+        self.cameras = self.cameras.iter().map(|c| c.trim().to_lowercase()).collect();
+        match self.kind.as_str() {
+            "xview" if !(may_be_unchosen && self.id.is_empty()) && !guid(&self.id) => return Err("Choose the view.".into()),
+            "xview" => { self.cameras.clear(); self.cell = None; }
             "cameras" => {
-                s.id.clear();
-                if s.cameras.is_empty() {
+                self.id.clear();
+                if !may_be_unchosen && self.cameras.is_empty() {
                     return Err("Choose at least one camera.".into());
                 }
-                if s.cameras.len() > CAMERAS_AT_MOST {
-                    return Err(format!("An entry shows at most {CAMERAS_AT_MOST} cameras."));
+                if self.cameras.len() > CAMERAS_AT_MOST {
+                    return Err(format!("An {what} shows at most {CAMERAS_AT_MOST} cameras."));
                 }
-                if s.cameras.iter().any(|c| !guid(c)) {
+                if self.cameras.iter().any(|c| !guid(c)) {
                     return Err("A camera is not valid.".into());
                 }
-                if s.cell.is_some_and(|c| !(1..=64).contains(&c)) {
+                if self.cell.is_some_and(|c| !(1..=64).contains(&c)) {
                     return Err("The cell is a number from 1 to 64.".into());
                 }
             }
-            _ => { s.id.clear(); s.cameras.clear(); s.cell = None; }
-        }
-        if self.show.kind == "back" {
-            self.for_s = None;
-        }
-        if self.for_s.is_some_and(|f| !(FOR_LEAST..=FOR_MOST).contains(&f)) {
-            return Err(format!("“For” is from {FOR_LEAST} seconds to a day."));
+            _ => { self.id.clear(); self.cameras.clear(); self.cell = None; }
         }
         Ok(())
+    }
+}
+
+/// "For" of what is shown: "back" has no time of its own.
+pub(crate) fn tidy_for(show: &Show, for_s: &mut Option<u32>) -> Result<(), String> {
+    if show.kind == "back" {
+        *for_s = None;
+    }
+    if for_s.is_some_and(|f| !(FOR_LEAST..=FOR_MOST).contains(&f)) {
+        return Err(format!("“For” is from {FOR_LEAST} seconds to a day."));
+    }
+    Ok(())
+}
+
+impl Entry {
+    /// What is wrong with an entry as the page sent it, as a sentence; ids are made small.
+    pub fn tidy_and_check(&mut self) -> Result<(), String> {
+        self.name = self.name.trim().to_string();
+        if self.name.is_empty() {
+            return Err("A name is needed.".into());
+        }
+        if self.name.chars().count() > 200 || self.name.chars().any(char::is_control) {
+            return Err("The name is at most 200 characters, on one line.".into());
+        }
+        self.when.tidy_and_check("entry", false)?;
+        self.who.tidy_and_check("entry", false)?;
+        self.show.tidy_and_check("entry", false)?;
+        tidy_for(&self.show, &mut self.for_s)
     }
 
     /// The SIDs (in capitals) of who sees it: its users and the members of its user groups.

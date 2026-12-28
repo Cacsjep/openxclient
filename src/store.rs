@@ -106,6 +106,7 @@ impl Store {
              CREATE TABLE IF NOT EXISTS views(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS open_tasks(id TEXT PRIMARY KEY, what TEXT NOT NULL, time TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS walls(id TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS points(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS dashboards(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS alarm_views(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS maps(id TEXT PRIMARY KEY, json TEXT NOT NULL);
@@ -415,6 +416,20 @@ impl Store {
 
     pub fn try_delete_wall(&self, id: Uuid) -> Result<(), String> {
         self.delete("walls", "the removal of the XVideo-Wall entry", id)
+    }
+
+    // ---------- data points (points.rs, which alone writes them: it sets their times)
+
+    pub fn points(&self) -> Vec<crate::points::Point> {
+        self.read("points")
+    }
+
+    pub fn try_save_point(&self, p: &crate::points::Point) -> Result<(), String> {
+        self.upsert("points", "the data point", p.id, p)
+    }
+
+    pub fn try_delete_point(&self, id: Uuid) -> Result<(), String> {
+        self.delete("points", "the removal of the data point", id)
     }
 
     // ---------- dashboards

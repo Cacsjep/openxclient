@@ -30,6 +30,7 @@ mod models;
 mod mslog_names;
 mod mslogs;
 mod onvifcheck;
+mod points;
 mod port;
 mod privacy;
 mod ptz;
@@ -46,6 +47,7 @@ mod subservice;
 mod sysstatus;
 mod tls;
 mod wall;
+mod xrules;
 mod win;
 mod windows_login;
 mod xprotect;
@@ -382,6 +384,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         object_searches: objectsearch::ObjectSearches::new(live.clone()),
         ptz: ptz::Ptz::new(live.clone()),
         wall: wall::Wall::new(store.clone(), conn.clone()),
+        points: points::Points::new(store.clone()),
         live,
         recorders,
         sysstatus: sysstatus::SysStatus::default(),
@@ -444,6 +447,9 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     log::background("check for a new release", move || api::updates::run(app.clone()));
     let wall = state.wall.clone();
     log::background("XVideo-Wall", move || wall.clone().run());
+    let points = state.points.clone();
+    let saving = points.clone();
+    log::background("data points", move || saving.clone().run());
     let conn = state.conn.clone();
     log::background("configuration changes", move || changes::run(conn.clone()));
     let app = state.clone();
@@ -481,6 +487,8 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         let asked = tokio::time::timeout(SOCKETS_WAIT + std::time::Duration::from_secs(1), sockets_end).await.ok().and_then(Result::ok);
         api::finish_jobs(left_for_requests(asked.map(|at| at.elapsed()))).await;
     }
+    // What was counted since the last save, when nobody is answered any more.
+    points.persist();
     crate::info!("stopped {} uptime_s={}", log::kv("clean", &served.is_ok().to_string()), started.elapsed().as_secs());
     served
 }
