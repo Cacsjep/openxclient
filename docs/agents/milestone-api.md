@@ -1845,9 +1845,10 @@ range"); a regular expression is taken.
   `externals`, as a rule names its source), 6 to 8 ms after the event's own `time`, and before the trigger route had
   answered (that took 18 to 31 ms). The event was deleted through the product afterwards and reads 404.
 - While a page wants the feed of XRules the subscription is `eventTypes: ["*"]`.
-- [U] What a rule of XRules does with the **service account** was never tried against a real system: a bookmark
-  made with the token of the service's `Login` (the calls were measured with a user's own), a user-defined event
-  triggered and an output switched by it. The service account needs those rights in its role.
+- [M] 2026 R2, 2026-12-28: what a rule of XRules does with the **service account** is taken by Milestone: a bookmark
+  made with the token of the service's `Login` was there and was deleted through the product, a user-defined event
+  was triggered, and an output was activated and deactivated (each run as one action of a rule that was off, by an
+  administrator of the service account's role). The service account needs those rights in its role.
 - The listener's events are matched by the event type and sources of the rules' "Event" nodes: no source, or `externals`, is any
   source; a kind without an id is all of that kind; the built-in "All cameras" groups and device groups (resolved to
   their members every 5 minutes; a reading that fails keeps those of before and is tried again after 30 s) count for their devices. [U] the `source` of other kinds of events (device
