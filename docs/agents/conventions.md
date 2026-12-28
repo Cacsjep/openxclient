@@ -1030,7 +1030,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   `$EventName$`, `$TriggerTime$`, `$RuleName$`, as the Management Client's "Add system information" 2026 R2 writes them;
   [U] the one of "Recording server name", so it is not offered).
 - The event of a rule and of an alarm definition is chosen in one tree, a folder per event group
-  (plug-in groups too); a folder's events are one look-ahead of that group, read when it is opened or
+  (plug-in groups too), the groups in natural order like their events (owner, 2026-12-28); a folder's events are one look-ahead of that group, read when it is opened or
   when a search reaches it, one group at a time and once while the wizard or page lives; a group without
   events is not shown (owner's wish, 2026-12-28; `noEmpty` of `picker`: the groups are read one after another
   from the opening on, and an empty one leaves the tree when its answer is there); an ONVIF event

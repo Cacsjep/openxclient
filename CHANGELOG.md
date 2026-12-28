@@ -13,7 +13,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Changed
 
-- **Choosing an event**: Event groups without events are no longer listed where a rule, an alarm definition or an XVideo-Wall entry chooses its event.
+- **Choosing an event**: Where a rule, an alarm definition or an XVideo-Wall entry chooses its event, the event groups are in alphabetical order and groups without events are no longer listed.
 
 ## [1.5.0] - 2026-12-27
 

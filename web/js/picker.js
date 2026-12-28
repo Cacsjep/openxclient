@@ -157,7 +157,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
     sub ? h('span', { class: 'pk-sub' }, sub) : null);
   };
 
-  // `sort: false` keeps the order of the top rows (kinds of actions, event groups as Milestone has them); what a folder
+  // `sort: false` keeps the order of the top rows (kinds of actions); what a folder
   // holds is always in natural order (owner's rule: everything chosen from is sorted naturally).
   const sorted = (l, top = true) => {
     let out = l;
@@ -365,7 +365,7 @@ export function topicOf(label) {
 /**
  * The event of a rule or an alarm definition, in one tree: a folder per event group (`groups`: [{ value, label }]), its events
  * read by `eventsOf(group)` ([{ value, label }]) when the folder is opened or a search needs it, each group once while `cache`
- * lives. A group without events is not shown (`noEmpty`). `now` is { group, type }. Resolves to { group, type, label } or null.
+ * lives. The groups are in natural order, as their events are; a group without events is not shown (`noEmpty`). `now` is { group, type }. Resolves to { group, type, label } or null.
  */
 export async function pickEvent({ title = 'Event', groups, eventsOf, cache = new Map(), now = {} }) {
   const kids = (g) => async () => {
@@ -378,7 +378,7 @@ export async function pickEvent({ title = 'Event', groups, eventsOf, cache = new
   };
   const items = groups.map((g) => ({ id: `group\n${g.value}`, name: g.label, kids: kids(g.value), icon: 'folder' }));
   const picked = new Set(now.group && now.type ? [`${now.group}\n${now.type}`] : []);
-  const r = await pickDialog({ title, items, many: false, picked, open: now.group ? [`group\n${now.group}`] : [], sort: false, noEmpty: true, placeholder: 'Search events…', empty: 'No event matches.', label: 'Events', need: 'Choose an event.' });
+  const r = await pickDialog({ title, items, many: false, picked, open: now.group ? [`group\n${now.group}`] : [], noEmpty: true, placeholder: 'Search events…', empty: 'No event matches.', label: 'Events', need: 'Choose an event.' });
   if (!r?.[0]) return null;
   const [group, type] = r[0].id.split('\n');
   return { group, type, label: r[0].name };
