@@ -11,6 +11,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 - **Jump to bookmarks**: The jump buttons beside Play in the Archive can go to the next or previous bookmark of the camera or of the whole view.
 
+### Changed
+
+- **Choosing an event**: Event groups without events are no longer listed where a rule, an alarm definition or an XVideo-Wall entry chooses its event.
+
 ## [1.5.0] - 2026-12-27
 
 ### Added

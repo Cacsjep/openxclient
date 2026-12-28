@@ -1031,7 +1031,9 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   [U] the one of "Recording server name", so it is not offered).
 - The event of a rule and of an alarm definition is chosen in one tree, a folder per event group
   (plug-in groups too); a folder's events are one look-ahead of that group, read when it is opened or
-  when a search reaches it, one group at a time and once while the wizard or page lives; an ONVIF event
+  when a search reaches it, one group at a time and once while the wizard or page lives; a group without
+  events is not shown (owner's wish, 2026-12-28; `noEmpty` of `picker`: the groups are read one after another
+  from the opening on, and an empty one leaves the tree when its answer is there); an ONVIF event
   ("VideoSource/ABR (Average bitrate degradation) Falling") stands under the heading of its topic without
   the last part ("Video source / …", `topicOf` in `picker.js`) and is named by the camera's words in the
   brackets with Rising / Falling, the whole name in search and tip; "Add events" on the Events tab of a camera, a device and a hardware

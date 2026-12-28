@@ -27,9 +27,10 @@ const text = (it) => `${it.name} ${it.sub || ''} ${it.search || ''}`;
  * `confirm()` is Enter and a double press. `foot` goes at the end of the lower bar. `change(picked)` is told every change.
  * `tickFolders` (with `many`): a folder whose `kids` are a list has a tick of its own, which ticks or unticks all it holds
  * (a press on the tick, or Space; while searching only what of it is shown); the rest of its row still opens it. `divide` draws a line under the rows of `top`.
+ * `noEmpty`: a folder that holds nothing is not shown; the folders are read for it one at a time from the opening on, and each leaves when it is known to be empty.
  */
 export function picker({ items, kinds = null, many = true, picked = new Set(), open = [], top = () => [], again = () => false, pickedFirst = false, onlyPicked = false, tickAll = many,
-  placeholder = 'Search…', empty = 'Nothing matches.', none = empty, most = 300, label = '', foot = null, sort = true, tickFolders = false, divide = false, change = () => {}, confirm = () => {} }) {
+  placeholder = 'Search…', empty = 'Nothing matches.', none = empty, most = 300, label = '', foot = null, sort = true, tickFolders = false, divide = false, noEmpty = false, change = () => {}, confirm = () => {} }) {
   const first = new Set(picked);
   let kind = kinds?.[0]?.value ?? '';
   let term = '';
@@ -205,8 +206,9 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
     for (const it of sorted(all)) {
       if (!isFolder(it)) { if (fits(it)) shown.push([it, 0, null]); continue; }
       if (opened.has(it.id) || Array.isArray(it.kids)) readKids(it);
-      else if (term && !kidsOf.has(it.id)) unread.push(it);
+      else if ((term || noEmpty) && !kidsOf.has(it.id)) unread.push(it);
       const inside = kidsOf.get(it.id);
+      if (noEmpty && Array.isArray(inside) && !inside.length) continue;
       if (!term) {
         shown.push([it, 0, null]);
         if (!opened.has(it.id)) continue;
@@ -220,7 +222,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
       const kids = Array.isArray(inside) ? sorted(inside, false).filter((k) => (own || matches(text(k), term)) && (!only || picked.has(k.id) || first.has(k.id))) : [];
       if (own || kids.length) { shown.push([it, 0, null]); for (const k of kids) shown.push([k, 1, it]); }
     }
-    if (term && unread.length && !reading.size) readKids(unread[0]);
+    if ((term || noEmpty) && unread.length && !reading.size) readKids(unread[0]);
     if (term && reading.size) notes.push(h('p', { class: 'pk-note' }, h('ak-spinner', { size: 'small', label: 'Reading' }), ' Reading…'));
     const rest = shown.length;
     if (rest > most) { more = rest - most; shown.length = most; }
@@ -363,7 +365,7 @@ export function topicOf(label) {
 /**
  * The event of a rule or an alarm definition, in one tree: a folder per event group (`groups`: [{ value, label }]), its events
  * read by `eventsOf(group)` ([{ value, label }]) when the folder is opened or a search needs it, each group once while `cache`
- * lives. `now` is { group, type }. Resolves to { group, type, label } or null.
+ * lives. A group without events is not shown (`noEmpty`). `now` is { group, type }. Resolves to { group, type, label } or null.
  */
 export async function pickEvent({ title = 'Event', groups, eventsOf, cache = new Map(), now = {} }) {
   const kids = (g) => async () => {
@@ -376,7 +378,7 @@ export async function pickEvent({ title = 'Event', groups, eventsOf, cache = new
   };
   const items = groups.map((g) => ({ id: `group\n${g.value}`, name: g.label, kids: kids(g.value), icon: 'folder' }));
   const picked = new Set(now.group && now.type ? [`${now.group}\n${now.type}`] : []);
-  const r = await pickDialog({ title, items, many: false, picked, open: now.group ? [`group\n${now.group}`] : [], sort: false, placeholder: 'Search events…', empty: 'No event matches.', label: 'Events', need: 'Choose an event.' });
+  const r = await pickDialog({ title, items, many: false, picked, open: now.group ? [`group\n${now.group}`] : [], sort: false, noEmpty: true, placeholder: 'Search events…', empty: 'No event matches.', label: 'Events', need: 'Choose an event.' });
   if (!r?.[0]) return null;
   const [group, type] = r[0].id.split('\n');
   return { group, type, label: r[0].name };
