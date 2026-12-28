@@ -9,11 +9,12 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
+- **XRules**: Build your own rules from events, time, logic and actions on a canvas and watch them work; XVideo-Wall entries are rules now. See the docs for the limits.
 - **Jump to bookmarks**: The jump buttons beside Play in the Archive can go to the next or previous bookmark of the camera or of the whole view.
 
 ### Changed
 
-- **Choosing an event**: Where a rule, an alarm definition or an XVideo-Wall entry chooses its event, the event groups are in alphabetical order and groups without events are no longer listed.
+- **Choosing an event**: Where a rule, an alarm definition or an XRules node chooses its event, the event groups are in alphabetical order and groups without events are no longer listed.
 
 ## [1.5.0] - 2026-12-27
 

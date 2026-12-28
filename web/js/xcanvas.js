@@ -42,6 +42,8 @@ const KINDS = {
   point: { name: 'Change a data point', family: 'action', in: 'one', out: null, make: () => ({ point: '', op: 'up', value: 1 }) },
 };
 const FAMILIES = { event: 'Event', state: 'State', logic: 'Logic', action: 'Action' };
+/** What a kind of node is called in menus and panels. */
+export const kindName = (kind) => KINDS[kind]?.name || kind;
 
 // ---------- words
 
@@ -498,11 +500,11 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   /** The slot a new wire from `from` takes on `to`: the first that fits. */
   const slotFor = (from, to) => portsOf(data, nodeOf(to)).find((slot) => fits(data, from, to, slot));
 
-  function add(kind, at, from) {
+  function add(kind, at, from, params) {
     if (!KINDS[kind] || full()) return null;
     const before = picked();
     const near = before ? { x: before.x + COLUMN, y: before.y } : { x: origin.x + scroll.scrollLeft + 40, y: origin.y + scroll.scrollTop + 40 };
-    const node = make(kind, at || freePlace(near));
+    const node = { ...make(kind, at || freePlace(near)), ...params };
     change(() => {
       data.nodes.push(node);
       const slot = from ? slotFor(from, node.id) : undefined;
@@ -965,7 +967,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     redo,
     canUndo: () => past.length > 0,
     canRedo: () => future.length > 0,
-    add: (kind, at) => add(kind, at),
+    add: (kind, at, params) => add(kind, at, undefined, params),
     focus: () => scroll.focus({ preventScroll: true }),
     stop: () => { sized.disconnect(); stop(); },
   };

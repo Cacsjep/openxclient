@@ -1,0 +1,93 @@
+---
+title: XRules
+description: Build your own rules from events, time, logic and actions on a canvas and watch them work.
+---
+
+**XRules** is a folder under **Rules and events** in the tree. It is OpenXClient's own rule engine: rules of boxes joined by
+wires, run by the service. Only administrators see and use it. It is not Milestone's [rules](../rules-events/#rules),
+which stay as they are.
+
+## The page
+
+The folder holds **Data points** and your rules; a rule that is off is dimmed. Press a rule to see its canvas, with one
+sentence above it that reads the rule back. At the right are the settings of the node you press. Below are the events
+that come in from Milestone and the runs of the rules; drag the line between to give one of the two more room.
+
+**New rule** (in the menu of the folder, under **More** in the toolbar, or on the start page) starts with one "Event" node. **Add** puts another node on the canvas, and dragging from the dot of a
+node into empty space offers what may follow it. **Tidy up**, **Undo** and **Redo** work on the canvas. A change is
+kept with **Save** (Ctrl+S); the switch **On** of a stored rule is written at once. A rule that is off may have things
+not chosen yet; switching it on says what is missing.
+
+## Events and conditions
+
+A wire carries one of two things, and they look different:
+
+- An **event** is a moment: something happened. Its wire is dashed.
+- A **state** is true or false for as long as it lasts. Its wire is solid. Only **Only if** takes a state.
+
+## The nodes
+
+Events:
+
+- **Event**: an event of Milestone, of chosen sources or of any.
+- **Time**: every so many minutes, or at a time of day on chosen days.
+
+States:
+
+- **Schedule**: true between two times of day, on chosen days. One that passes midnight belongs to the day it begins on.
+- **Compare**: true while a data point is above, below, equal to, at least or at most a number.
+
+Logic:
+
+- **All within**: goes on when every wired event has come within the time.
+- **Any of**: goes on at each of the wired events.
+- **In order**: goes on when the wired events come one after the other, from the top input down, within the time.
+- **Once in**: lets one event through and then none for the time.
+- **Wait**: passes an event on after the time.
+- **Only if**: lets an event through while every wired condition is true.
+
+Actions:
+
+- **Show on the XVideo-Wall**: cameras, a view or nothing for chosen users and user groups, see
+  [XVideo-Wall](../video-wall/).
+- **Add a bookmark**: on a camera, from some seconds before to some seconds after.
+- **Trigger event**: a [user-defined event](../rules-events/#user-defined-events).
+- **Set an output**: on or off.
+- **Data point**: counts a data point up or down, or sets it.
+
+The actions are carried out with the service account.
+
+## Watch a rule work
+
+The chosen rule shows its state on the nodes: which inputs have been seen, how long a node still blocks or waits,
+whether a condition is true, and the last result of each action. The nodes a run passed light up for a moment.
+
+The events that come in are listed below, newest first. **Pause** holds the list, and **Use in a rule** adds an
+"Event" node for that event and source to the chosen rule. The list is not stored.
+
+## Test
+
+**Test** in the toolbar acts as if an "Event" or "Time" node had fired, with or without carrying out the actions.
+**Run now** on an action node carries out that one action. Both use the stored rule, so save first. What came of it
+is a line of the run log.
+
+## The run log
+
+Each run that reached an action, or that a node stopped, is a line with its outcome. Press it to see it on the
+canvas: the way it took, why it stopped and what each action said. **Back to live** returns. The newest 2000 lines
+are kept.
+
+## Data points
+
+**Data points**, the first entry of the folder, are numbers the service keeps. Rules count with them and compare them, and
+you can set a value by hand. A data point that a rule uses cannot be deleted.
+
+## Limits
+
+- 200 rules, 40 nodes in a rule, 500 data points.
+- A rule that reaches its actions more than 60 times in a minute pauses for a minute.
+- What a rule remembers, such as an event that is waiting, is forgotten when the rule is saved and when the service
+  restarts.
+- 30 changes and 30 tests and runs by hand a minute for each person.
+
+Making, changing, deleting and testing a rule and running an action are written to [Activity](../activity-log/).

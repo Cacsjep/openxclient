@@ -57,7 +57,7 @@ const userName = (sid) => userOf(sid)?.displayName || (S.loaded ? `User that is 
 const groupNames = (ids) => (S.data.groups || []).filter((g) => ids.includes(String(g.id))).map((g) => g.name).sort();
 const whoUses = (used) => [used.admins ? 'Administrators' : null, ...groupNames(used.groups), ...used.users.map(userName).sort()].filter(Boolean).join(', ') || 'nobody';
 
-/** The "Used by" of the dialog: `used` is changed by it. Users and user groups are chosen as for an XVideo-Wall entry. */
+/** The "Used by" of the dialog: `used` is changed by it. Users and user groups are chosen as in the XVideo-Wall node of XRules. */
 function usedByPart(used) {
   const row = (label, ctl) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, label), h('span', { class: 'grow cam-ctl' }, ctl));
   const chooser = (label, names, choose) => {

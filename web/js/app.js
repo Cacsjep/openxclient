@@ -3,7 +3,7 @@ import '../kit/kit.js';
 import { h, fill, ic, icon, byName, matches, plural, kept, keep, toast, findToggle, moreLine } from './util.js';
 import { get, post, isOutdated, whenSignedOut, whenHeld, whenRefusedAsNoAdmin } from './api.js';
 import { S, watch, reloadAll, refreshStatus, resetAll, signedIn, warningsOf, sortedUsers, groupsOf, membershipsOf, role, user, isAdminRole, isOffShift, isDisabled } from './state.js';
-import { onGo, go, onView } from './nav.js';
+import { onGo, onRekey, go, onView } from './nav.js';
 import { mountViewing } from './view.js';
 import { openSettings, closeSettings, client } from './client.js';
 import { smartBar, openSmartBar, closeSmartBar } from './smartbar.js';
@@ -28,7 +28,6 @@ import { manyPage } from './many.js';
 import { deviceKindPage, deviceGroupPage, whenGroupsChange, reloadGroups } from './devadmin.js';
 import { rxPage, whenRulesChange } from './rules.js';
 import './alarmdefs.js';
-import './walls.js'; // hangs XVideo-Wall into rules.js
 import './rulewiz.js'; // hangs its pages into rules.js
 import { unsavedDialog, closeDialogs, menuAt, divider, initials, said, tag, tags, rowKeys, brandMark } from './ui.js';
 import { licensePage } from './licenses.js';
@@ -41,6 +40,8 @@ import { assistantsPage } from './assistants.js';
 import { objectToolsPage } from './objecttools.js';
 import { recorderFrame, serverFolderPage, failoverGroupPage, failoverServerPage, mobilePage, whenServersChange, watchServers, stopServers } from './servers.js';
 import { areaOf, mapsFolderPage } from './areas.js';
+import { xrulesPage } from './xrules.js';
+import { whenXRulesChange } from './xstore.js';
 
 const app = document.getElementById('app');
 let page = null; // { key, options, view }
@@ -387,6 +388,7 @@ function route(key) {
   if (areaOf(key)) return [areaOf(key), '']; // the page of an area (Servers, Rules and events, Visuals, Devices, Security, System)
   if (key.startsWith('dev:')) return [deviceKindPage, key.slice(4)];
   if (key.startsWith('rx:')) return [rxPage, key.slice(3)];
+  if (key.startsWith('xrules/')) return S.admin ? [xrulesPage, key.slice(7)] : [overview, ''];
   if (key.startsWith('status/') && last.startsWith('hw:')) return [hardwarePage, last.slice(3)];
   if (key.startsWith('status/recorder:')) return [(box, ctx) => recorderPage(box, { ...ctx, frame: recorderFrame }), key.slice(16)];
   if (key.startsWith('fo:group:')) return [failoverGroupPage, key.slice(9)];
@@ -409,7 +411,7 @@ function route(key) {
   if (key.startsWith('map:')) return S.admin ? [mapPage, key.slice(4)] : [overview, ''];
   if (key.startsWith('mslog:')) return [pages.milestoneLogPage, key.slice(6)];
   // A Map, not an object: a key that came from the address or the browser's storage never reaches a property of Object ("constructor").
-  const plain = new Map([['overview', overview], ['status', overview], ['roles', rolesPage], ['licenses', licensePage], ...(S.admin ? [['groups', pages.groupsPage], ['activity', pages.activityPage], ['reports', pages.reportsPage], ['works', workList], ['log', pages.logPage], ['connection', pages.settingsPage], ['assistants', assistantsPage], ['objecttools', objectToolsPage], ['statistics', statisticsPage], ['idp', idp.mount]] : [])]);
+  const plain = new Map([['overview', overview], ['status', overview], ['roles', rolesPage], ['licenses', licensePage], ...(S.admin ? [['groups', pages.groupsPage], ['activity', pages.activityPage], ['reports', pages.reportsPage], ['works', workList], ['log', pages.logPage], ['connection', pages.settingsPage], ['assistants', assistantsPage], ['objecttools', objectToolsPage], ['statistics', statisticsPage], ['idp', idp.mount], ['xrules', xrulesPage]] : [])]);
   return [plain.get(key) || overview, ''];
 }
 
@@ -559,14 +561,21 @@ async function shell({ fresh = false } = {}) {
       if (!how || (how === 'save' && !(await page.view.save()))) return false;
     }
     if (push && history.state?.oxc !== key) history[history.state?.oxc ? 'pushState' : 'replaceState']({ oxc: key }, '', location.pathname + location.search);
-    try { page?.view?.stop?.(); } catch { /* the next page comes all the same */ }
     const [mount, param] = route(key);
     keepPage(key);
-    const box = h('div', { class: `page stagger${key.startsWith('work:') || key.startsWith('mslog:') || key.startsWith('status') || key.startsWith('dg:') || key.startsWith('many:') || key.startsWith('dash:') || key.startsWith('alarmview:') || key.startsWith('map:') || key === 'overview' || key === 'log' || key === 'activity' || areaOf(key) ? ' wide' : ''}` });
+    // A page that can take another of its keys stays: XRules goes from rule to rule with its socket and its lists.
+    if (page?.view?.move && page.mount === mount) {
+      page.key = key;
+      tree.select(key);
+      page.view.move(param);
+      return true;
+    }
+    try { page?.view?.stop?.(); } catch { /* the next page comes all the same */ }
+    const box = h('div', { class: `page stagger${key.startsWith('work:') || key.startsWith('mslog:') || key.startsWith('status') || key.startsWith('dg:') || key.startsWith('many:') || key.startsWith('dash:') || key.startsWith('alarmview:') || key.startsWith('map:') || key === 'overview' || key === 'log' || key === 'activity' || key === 'xrules' || key.startsWith('xrules/') || areaOf(key) ? ' wide' : ''}` });
     fill(main, banner, missed, box);
     main.scrollTop = 0;
     const again = page?.key === key && !page.asked;
-    page = { key, options };
+    page = { key, options, mount };
     tree.select(key, { follow: !again }); // the same page drawn anew leaves the rail where the user put it
     // A late answer of a page that is gone puts no title and no buttons on the one that shows now.
     page.view = mount(box, { chrome: (x) => { if (box.isConnected) chrome(x); }, param, options, signOut }) || null;
@@ -586,12 +595,20 @@ async function shell({ fresh = false } = {}) {
     if (page?.key === key && page.view?.dirty?.()) return; // the open page with unsaved changes is not drawn anew
     open(key, options, !(page && page.key === key));
   });
+  onRekey((key) => {
+    if (!page) return;
+    page.key = key;
+    keepPage(key);
+    history.replaceState({ oxc: key }, '', location.pathname + location.search);
+    tree.select(key, { follow: false });
+  });
   tree.mount(treeBox, (key) => go(key), railBox, () => { search.value = ''; });
   whenRecordersChange(() => tree.paint()); // the recording servers and cameras under Servers
   whenServersChange(() => tree.paint()); // the failover and mobile servers
   watchServers();
   if (!shell.groups) shell.groups = whenGroupsChange(() => tree.paint()); // the device groups under Devices
   if (!shell.rules) shell.rules = whenRulesChange(() => tree.paint()); // what is under Rules and events
+  if (!shell.xrules) shell.xrules = whenXRulesChange(() => tree.paint());
   if (!shell.dashboards) shell.dashboards = whenDashboardsChange(() => tree.paint()); // the dashboards under Visuals
   if (!shell.alarmViews) shell.alarmViews = whenAlarmViewsChange(() => tree.paint());
   if (!shell.maps) shell.maps = whenMapsChange(() => tree.paint()); // and the maps

@@ -61,7 +61,8 @@
   "no administrator".** Only no answer (timeout, 5xx, no connection) keeps the last answer, for 15
   minutes at most (`ADMIN_KEPT_FOR`). A refusal of an administrators-only route asks again at once. A
   live, archive or PTZ socket asks at each rights check (`Me::still_signed_in`, every 20 s) and ends
-  when its session is over or signed out. A socket with recordings (archive, metadata search) ends when a camera that
+  when its session is over or signed out. The live socket of XRules (`/api/xrules/live`, 4 a user) asks at the same pace and
+  also ends when its user is no administrator any more. A socket with recordings (archive, metadata search) ends when a camera that
   could be played back at its start no longer can (`still_played` of `api\viewing.rs`): for who was an administrator
   at the start and is none any more that is every camera of it.
 
@@ -118,7 +119,7 @@
 Everything that is OpenXClient's own (not Milestone's) is for administrators only, **reads included**.
 Decided by path in `admin_only(method, path)`, whatever the method: `settings` (server report and
 certificate included), `statistics`, `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,
-`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards, maps and tile servers made, changed, copied, deleted and read whole with their roles; a tile-server entry is never read with its key), `walls` (XVideo-Wall entries and Show now; the page socket `/api/wall` is
+`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards, maps and tile servers made, changed, copied, deleted and read whole with their roles; a tile-server entry is never read with its key), `xrules` (the rules of XRules, their run log, tests, actions by hand and live socket; the XVideo-Wall socket `/api/wall` is
 open to every signed-in user), `points` (data points), `viewing/viewgroups` (Milestone's top-level view groups and deleting an
 empty one), `status/mobile` (who uses the mobile app is personal), `status/online` (who is connected: the same), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
 `rules.unreadable`, 409 otherwise; the one exception, undoing a look-ahead Milestone took as a rule, is

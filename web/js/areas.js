@@ -161,7 +161,6 @@ export function rulesArea(main, { chrome }) {
         known.length !== used.length ? 'Not known who uses them' : idle.length === 1 ? `“${idle[0][0].name}” is used by nothing` : idle.length ? `${n(idle.length)} used by nothing` : profiles.length ? 'All in use' : 'None yet') : null;
       const trouble = [...unreadable.map((x) => line(`go:rx:rules/${x.id}`, mark('warn', 'bad'), two(x.name || 'A rule without a name', 'Milestone cannot read it'))),
         ...named.filter(([x]) => !unreadable.some((u) => u.id === x.id)).map(([x, w]) => line(`go:rx:rules/${x.id}`, mark('warn', 'warn'), two(nameWords(x), w[0])))];
-      const walls = has('walls') ? itemsOf('walls') : null;
       return h('div', { class: 'ov' },
         band(rulesFig, defsFig, evFig, tpFig),
         cols([
@@ -171,11 +170,10 @@ export function rulesArea(main, { chrome }) {
           profiles ? card('Time profiles', ['go:rx:timeprofiles', 'All time profiles'], profiles.length ? rows(used.map(([x, u]) => line(`go:rx:timeprofiles/${x.id}`, null,
             two(x.name, x.timeProfileType === 'Sunclock' ? 'Day length' : 'Calendar'),
             u.rules === null || u.defs === null ? null : u.rules.length + u.defs.length ? [u.rules.length ? plural(u.rules.length, 'rule') : null, u.defs.length ? plural(u.defs.length, 'alarm definition') : null].filter(Boolean).join(', ') : 'Not used', 'ov-plain'))) : calm('No time profiles yet.')) : null,
-          walls ? card('XVideo-Wall', ['go:rx:walls', 'All entries'], walls.length ? rows(walls.map((x) => line(`go:rx:walls/${x.id}`, mark(x.enabled ? 'check' : 'pause', x.enabled ? 'ok' : 'off'), two(x.name, x.enabled ? 'On' : 'Off')))) : calm('No XVideo-Wall entries yet.')) : null,
         ]));
     },
     start: (paint) => {
-      for (const k of ['rules', 'alarmdefs', 'timeprofiles', ...EVENT_KINDS, 'walls']) if (has(k)) needKind(k);
+      for (const k of ['rules', 'alarmdefs', 'timeprofiles', ...EVENT_KINDS]) if (has(k)) needKind(k);
       return whenRulesChange(paint);
     },
   });

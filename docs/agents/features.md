@@ -82,9 +82,13 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   deleted (6.17). The four settings of a Sunclock time profile were changed on a throwaway profile.
 - Rules exported to a JSON file and imported from one, also of another system, with what this system lacks chosen anew, every
   imported rule switched off (6.17).
-- XVideo-Wall (6.18, 4.5): entries for administrators; the events socket; the wall's tab in the Viewing mode of the
-  users named. Seen working against a real system with a throwaway user-defined event (2026-12-16); views, a cell,
-  nothing and "what showed before" with Show now.
+- XVideo-Wall (6.18, 4.5.9): the wall's tab in the Viewing mode of the users named by a rule. Seen working against a
+  real system with a throwaway user-defined event (2026-12-16); views, a cell, nothing and "what showed before" run
+  by hand.
+- XRules (4.5.15, 4.5.16), for administrators: rules of events, time, logic and actions built on a canvas, watched
+  live, tested and logged; the events that come in. Built, not yet seen working against a real system.
+- Data points (4.5.15): numbers the service keeps, which rules count with and compare. Built, not yet seen working
+  against a real system.
 - Installable as an app (no service worker).
 - Alarm statistics (4.5), read, counted and saved against a real system (2026-12-17).
 - Smart bar (Ctrl+K, key a Client Setting) in both modes.

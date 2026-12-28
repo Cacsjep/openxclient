@@ -834,13 +834,13 @@ function linkChips(list) {
     .map((x) => ({ icon: linkIcon(x), text: nameOf(x), tip: tipOf(x) })));
 }
 /** One line of a block: an icon, its words, a grey line under them and what more belongs to it (chips, texts). */
-export function cardLine(iconName, main, sub = '', more = [], tip = '') {
+function cardLine(iconName, main, sub = '', more = [], tip = '') {
   return h('div', { class: 'rc-line', title: tip || null }, typeof iconName === 'string' ? icon(iconName) : iconName,
     h('div', { class: 'rc-words' }, h('span', { class: 'm' }, main), sub ? h('span', { class: 's' }, sub) : null, more));
 }
 const lineOf = (iconName, main, ...more) => cardLine(iconName, cap1(main), ...more);
 /** A block of a card: its head and its lines; with `press` it is a button. */
-export function cardBlock(head, lines, press = null, attrs = {}) {
+function cardBlock(head, lines, press = null, attrs = {}) {
   const el = h('div', { class: `rc-block${press ? ' open' : ''}`, ...(press ? { role: 'button', tabindex: '0' } : {}), ...attrs }, h('span', { class: 'rc-head' }, head), h('div', { class: 'rc-body' }, lines));
   if (press) {
     el.addEventListener('click', press);
@@ -849,8 +849,8 @@ export function cardBlock(head, lines, press = null, attrs = {}) {
   return el;
 }
 /** The blocks side by side, an arrow between each two. */
-export const cardFlow = (blocks) => h('div', { class: 'rc-flow' }, blocks.flatMap((b, i) => (i ? [icon('arrow', 'i rc-arrow'), b] : [b])));
-export const noLine = (text) => h('div', { class: 'rc-none' }, text);
+const cardFlow = (blocks) => h('div', { class: 'rc-flow' }, blocks.flatMap((b, i) => (i ? [icon('arrow', 'i rc-arrow'), b] : [b])));
+const noLine = (text) => h('div', { class: 'rc-none' }, text);
 const actionLines = (st, side) => listOf(st.v[`${side}Actions`]).map((a) => {
   const { display, delay, targets, texts } = actionParts(st, side, a);
   return lineOf(h('span', { class: 'rx-act' }, icon(actionIcon(a))), display, delay > 0 ? `After ${span(delay)}` : delay < 0 ? `From ${span(-delay)} before` : '', [...texts.map((t) => h('span', { class: 'rc-text' }, `“${t}”`)), linkChips(targets)]);
@@ -905,13 +905,13 @@ const actionWord = (a) => (ofPlugin(a) ? 'Plug-in action' : strip(choiceWords({ 
 const eventWord = (st, k) => { const raw = opt(st, k); return strip(choiceWords({ displayName: raw ? topicOf(String(raw)).name : raw })); };
 
 /** One part of a strip: an icon, a main line and a grey one under it. */
-export function stripStep(iconName, main, sub = '', cls = '') {
+function stripStep(iconName, main, sub = '', cls = '') {
   return h('span', { class: `rx-step ${cls}`, title: [main, sub].filter(Boolean).join('\n') }, icon(iconName),
     h('span', { class: 'grow' }, h('span', { class: 'm' }, main), sub ? h('span', { class: 's' }, sub) : null));
 }
 const stepOf = (iconName, main, ...more) => stripStep(iconName, cap1(main), ...more);
 const noStep = (text) => h('span', { class: 'rx-step none' }, text);
-export const arrowOf = (cls = '') => icon('arrow', `i rx-arrow ${cls}`);
+const arrowOf = (cls = '') => icon('arrow', `i rx-arrow ${cls}`);
 
 /** The names of events the list of rules came with, learned once per reading (strips are also drawn outside the list). */
 let eventsLearned = null;

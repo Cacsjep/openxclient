@@ -55,7 +55,7 @@ and not Milestone's:
 
 - [user groups](../../guide/user-groups/) and [work schedules](../../guide/work-schedules/),
 - [reports](../../guide/reports/),
-- [XVideo-Wall](../../guide/video-wall/) entries,
+- [XRules](../../guide/xrules/) and their data points,
 - [statistics](../../guide/statistics/) and their settings,
 - making [dashboards](../../viewing/dashboards/) under Visuals (others see the ones shared with their roles),
 - **System > OpenXClient**: Reports, [Activity, Log](../../guide/activity-log/) and General (service account,
@@ -71,7 +71,7 @@ Somebody who is not an administrator sees what their role lets them read, and no
 - The **Viewing** mode with the cameras they may see.
 - In **Configuration**: the Overview, servers, devices, users, roles, rules and events and **System > Milestone**
   (audit log, system log, licence information), each cut down to their permissions. A role opens read-only.
-- **Not shown at all**: user groups, work schedules, XVideo-Wall and the whole section **System > OpenXClient**. The service
+- **Not shown at all**: user groups, work schedules, XRules and the whole section **System > OpenXClient**. The service
   refuses these to non-administrators, reading included, whatever a page asks for.
 - A button for something Milestone would refuse anyway is hidden where OpenXClient knows it. Where it does not
   know, the button is there and Milestone's refusal is said in a sentence.
@@ -175,7 +175,7 @@ service account: one Milestone user for OpenXClient itself, stored once at the
 | Reads users, roles and cameras for the [reports](../../guide/reports/) | Every day at the time you set, and when an administrator creates one |
 | Reads what everybody shares: the tree of servers and cameras, the status, some lists of names. It is read once for all, then cut down to what each user may see in Milestone. | While somebody works with OpenXClient |
 | Opens the connection to the recording servers for live pictures and recordings. Whether you may see the camera is checked with your own permissions first, and again while you watch. | While somebody watches |
-| Listens for the events of [XVideo-Wall](../../guide/video-wall/) and for changes of Milestone's configuration | While they are needed |
+| Listens for the events of [XRules](../../guide/xrules/) and for changes of Milestone's configuration | While they are needed |
 | Clears finished tasks at Milestone, which would otherwise keep device passwords | Every few minutes |
 
 **What it does not do:** it signs nobody in and gives nobody more rights. What you change goes to Milestone with

@@ -152,7 +152,9 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Patrolling profiles: read | 120 |
 | Patrolling profiles: new, changed, deleted | 60 |
 | Patrolling started or stopped | 30 |
-| XVideo-Wall entries: new, changed, deleted, shown now | 30 |
+| XRules: new, changed, deleted | 30 |
+| XRules: tests and actions run by hand | 30 |
+| Data points: new, changed, deleted | 30 |
 | Bookmarks and evidence locks of a part of the timeline, read | 120 each |
 | Every evidence lock of the cameras played (the button with their number) | 20 |
 | Dashboards shown: the list and each one opened, together | 120 |
@@ -193,7 +195,8 @@ More than this is refused, not cut:
 | Rules, events, profiles or alarm definitions drawn in a list | 500; the search looks through all, and the list says how many it leaves out |
 | Cameras in the tree and on the Cameras page | 5000; a line says how many are left out |
 | Comment on an alarm | 1000 characters |
-| XVideo-Wall | 200 entries; in one entry 64 sources, 500 users and user groups, 16 cameras; 8 open pages of one user follow it |
+| XRules | 200 rules, 40 nodes in a rule, 500 data points; 2000 lines of the run log; 4 pages of one user watch at once |
+| XVideo-Wall | In one node 500 users and user groups and 16 cameras, 64 sources of an event; 8 open pages of one user follow it |
 | Reason before recordings are opened or exported | 500 characters, one line; more is cut |
 | A bookmark | A header of 100 characters, a description of 2000; at most a day long |
 | An evidence lock | 16 cameras, at most 31 days; a header of 100 characters, a description of 2000 |

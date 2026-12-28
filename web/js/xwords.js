@@ -1,0 +1,149 @@
+// XRules in words, as pure functions (no imports, no page): the sentence that reads a rule back, the live lines under a
+// node, the lines of a run that is shown again. The days of a rule are 1 (Monday) to 7, as the service has them.
+
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const daysList = (days) => (days?.length ? [...days].sort((a, b) => a - b).map((d) => DAYS[d - 1]).join(', ') : '');
+const listed = (words, last) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} ${last} ${words[words.length - 1]}`);
+const RELATIONS = { above: 'above', below: 'below', equal: 'equal to', atleast: 'at least', atmost: 'at most' };
+
+const eventName = (n) => n.label || (n.event ? 'an event' : 'an event not chosen yet');
+const every = (n) => (n.every === 60 ? 'Every hour' : n.every === 1 ? 'Every minute' : `Every ${n.every} minutes`);
+const timeHead = (n) => (n.at ? `At ${n.at}${daysList(n.days) ? ` on ${daysList(n.days)}` : ' every day'}` : every(n));
+
+function conditionWords(n) {
+  if (n.kind === 'schedule') return `it is between ${n.from} and ${n.to}${daysList(n.days) ? ` on ${daysList(n.days)}` : ''}`;
+  return `${n.point ? n.label || 'a data point' : 'a data point not chosen yet'} is ${RELATIONS[n.is] || n.is} ${n.value}`;
+}
+
+const actionWords = (n) => {
+  const named = (words) => n.label || words;
+  switch (n.kind) {
+    case 'wall': return 'show on the XVideo-Wall';
+    case 'bookmark': return 'add a bookmark';
+    case 'trigger': return n.event ? `trigger ${named('an event')}` : 'trigger an event';
+    case 'output': return `switch ${n.on ? 'on' : 'off'} ${n.output ? named('an output') : 'an output'}`;
+    case 'point': {
+      const what = n.point ? named('a data point') : 'a data point';
+      const value = n.value ?? (n.op === 'set' ? 0 : 1);
+      return n.op === 'set' ? `set ${what} to ${value}` : `count ${what} ${n.op === 'down' ? 'down' : 'up'} by ${value}`;
+    }
+    default: return '';
+  }
+};
+const ACTIONS = new Set(['wall', 'bookmark', 'trigger', 'output', 'point']);
+
+/**
+ * What leads into `id` as { head, mods }, or null when the wiring has a shape that cannot be said in one breath. A join
+ * is said only of plain events; everything that stands between is a modifier in the order of the way.
+ */
+function headOf(rule, id, depth = 0) {
+  const node = rule.nodes.find((n) => n.id === id);
+  if (!node || depth > 40) return null;
+  const into = rule.wires.filter((w) => w.to === id).sort((a, b) => a.slot - b.slot);
+  if (node.kind === 'event') return { head: `When ${eventName(node)} comes`, mods: [] };
+  if (node.kind === 'time') return { head: timeHead(node), mods: [] };
+  if (node.kind === 'any' || node.kind === 'all' || node.kind === 'order') {
+    const from = into.map((w) => rule.nodes.find((n) => n.id === w.from));
+    if (!from.length || from.some((n) => n?.kind !== 'event')) return null;
+    const names = from.map(eventName);
+    if (names.length === 1) return { head: `When ${names[0]} comes`, mods: [] };
+    if (node.kind === 'any') return { head: `When ${listed(names, 'or')} comes`, mods: [] };
+    if (node.kind === 'all') return { head: `When ${listed(names, 'and')} ${names.length === 2 ? 'both' : 'all'} come within ${node.within} s`, mods: [] };
+    return { head: `When ${names[0]} comes and then ${names.slice(1).join(' and then ')} within ${node.within} s`, mods: [] };
+  }
+  const main = into.find((w) => w.slot === 0);
+  const before = main && headOf(rule, main.from, depth + 1);
+  if (!before) return null;
+  if (node.kind === 'once') return { head: before.head, mods: [...before.mods, `at most once in ${node.in} s`] };
+  if (node.kind === 'wait') return { head: before.head, mods: [...before.mods, `after ${node.for} s`] };
+  if (node.kind === 'only') {
+    const conditions = into.filter((w) => w.slot > 0).map((w) => rule.nodes.find((n) => n.id === w.from)).filter(Boolean);
+    if (!conditions.length) return before;
+    return { head: before.head, mods: [...before.mods, `only while ${conditions.map(conditionWords).join(' and ')}`] };
+  }
+  return null;
+}
+
+/** The sentence that reads a rule back. It says less rather than something wrong. */
+export function sentence(rule) {
+  const nodes = rule?.nodes || [];
+  if (!nodes.length) return '';
+  const wired = nodes.filter((n) => ACTIONS.has(n.kind) && rule.wires.some((w) => w.to === n.id))
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+  if (!wired.length) return 'This rule does nothing yet: no action is wired.';
+  // Actions behind the same node make one sentence.
+  const groups = new Map();
+  for (const n of wired) {
+    const from = rule.wires.find((w) => w.to === n.id).from;
+    groups.set(from, [...(groups.get(from) || []), actionWords(n)]);
+  }
+  const said = [...groups].slice(0, 3).map(([from, actions]) => {
+    const h = headOf(rule, from);
+    const head = h ? [h.head, ...h.mods].join(', ') : 'When the events of this rule come as wired';
+    return `${head}: ${actions.join(', ')}.`;
+  });
+  if (groups.size > 3) said.push('There is more on the canvas.');
+  return said.join(' ');
+}
+
+/** "3 s ago", "4 min ago", "2 h ago". */
+export function ago(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s} s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`;
+}
+const left = (ms) => Math.max(1, Math.ceil(ms / 1000));
+
+/**
+ * The status message of the service as the canvas wants it: { node id: { lines: [{ text, tone }], on } }. `title(node)`
+ * names a node, `time(ms)` writes a moment, `now` is in milliseconds.
+ */
+export function liveStatus(rule, status, now, { title, time }) {
+  const out = {};
+  const put = (id, line) => { (out[id] ||= { lines: [] }).lines.push(line); };
+  for (const s of status?.nodes || []) {
+    if (s.inputs) {
+      for (const input of s.inputs) {
+        const wire = rule.wires.find((w) => w.to === s.node && w.slot === input.slot);
+        const from = wire && rule.nodes.find((n) => n.id === wire.from);
+        if (!from) continue;
+        put(s.node, input.seen ? { text: `${title(from)}, seen ${ago(now - input.seen)}`, tone: 'ok' } : { text: `${title(from)}, not seen yet`, tone: 'off' });
+      }
+    } else if ('until' in s) {
+      put(s.node, s.until > now ? { text: `Blocks for ${left(s.until - now)} s` } : { text: 'Ready', tone: 'off' });
+    } else if ('waiting' in s) {
+      put(s.node, s.waiting ? { text: `${s.waiting} waiting${s.next ? `, next in ${left(s.next - now)} s` : ''}` } : { text: 'Nothing waiting', tone: 'off' });
+    } else if ('on' in s) {
+      put(s.node, s.on ? { text: 'True now', tone: 'ok' } : { text: 'False now', tone: 'off' });
+      out[s.node].on = !!s.on;
+    }
+  }
+  for (const [id, a] of Object.entries(status?.actions || {})) {
+    put(id, { text: `${String(a.said || (a.ok ? 'Done' : 'Failed')).replace(/\.$/, '')}, ${time(a.time)}`, tone: a.ok ? 'ok' : 'bad' });
+  }
+  return out;
+}
+
+/** A run of the log on the canvas: what stopped it under its node, the result of each action under its own. */
+export function runStatus(row) {
+  const out = {};
+  const put = (id, line) => { (out[id] ||= { lines: [] }).lines.push(line); };
+  for (const s of row?.detail?.stops || []) put(s.node, { text: s.said, tone: 'off' });
+  for (const a of row?.detail?.actions || []) put(a.node, { text: a.said || (a.ok ? 'Done' : 'Failed'), tone: a.ok ? 'ok' : 'bad' });
+  return out;
+}
+
+/** The nodes a run went through or ended at. */
+export const runNodes = (row) => [...new Set([...(row?.detail?.passed || []), ...(row?.detail?.stops || []).map((s) => s.node), ...(row?.detail?.actions || []).map((a) => a.node)])];
+
+export const runFailed = (row) => (row?.detail?.actions || []).some((a) => !a.ok);
+
+/** A rule as it would be stored, in one order, to tell whether something changed: an empty label and no "for" are none. */
+export function canonical(rule) {
+  const sorted = (v) => {
+    if (Array.isArray(v)) return v.map(sorted);
+    if (!v || typeof v !== 'object') return v;
+    return Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined && v[k] !== null && !(k === 'label' && !v[k])).map((k) => [k, sorted(v[k])]));
+  };
+  const { name, enabled, nodes, wires } = rule;
+  return JSON.stringify(sorted({ name, enabled: !!enabled, nodes, wires: [...(wires || [])].sort((a, b) => `${a.to}:${a.slot}`.localeCompare(`${b.to}:${b.slot}`)) }));
+}
