@@ -1190,7 +1190,7 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
   other"). Known limit: what an output sets off at Milestone is not followed; the only brake on such a loop is the
   60 runs a minute.
 - One row of the run log per run that reached an action ("Ran: 3 actions ok", "Ran, 1 of 3 failed: <first
-  sentence>") or was stopped ("Once in", "Only if", "In order", a full "Wait", more than 60 runs in a minute). A
+  sentence>") or was stopped ("Once in", "Only if", "In order", a full "Wait"; more than 60 runs in a minute: "Paused for a minute: …"). A
   run that only waits for more, or is put into a "Wait", writes none; a test by hand always writes one. Of the
   stopped runs a rule writes at most one row in 10 s for each node; the next one says how many were left out.
   Tests and actions run by hand are not counted by the limit of a minute, nor stopped by it.
@@ -1340,8 +1340,8 @@ The service side (`api\xrules.rs`, administrators only but for the hook; a rule 
 | `GET`, `POST /api/hook/{key}` (no session, 5.4) | 204, the rule runs after; 404 "There is no such address" for an unknown key and a rule that is off; 401 with `WWW-Authenticate`; 405 for other methods; 429 |
 
 The page sends `{"watch":"<rule id>"|null}` and `{"feed":true|false}`; anything else is ignored, a message over 1 KiB
-ends the socket. The service sends `{"row":…}` for every new row (all rules); `{"status":{"rule","nodes","actions"}}`
-of the watched rule after `watch`, at each change and every 2 s; `{"event":…}` (an `xengine::Seen`) while the feed is
+ends the socket. The service sends `{"row":…}` for every new row (all rules); `{"status":{"rule","nodes","actions","paused"}}`
+(`paused`: until when it carries nothing out after 60 runs in a minute, or null; the page says it with the reason beside the switch, in place of the last run) of the watched rule after `watch`, at each change and every 2 s; `{"event":…}` (an `xengine::Seen`) while the feed is
 wanted, or `{"feedFull":true}` once when 32 pages have it; `{"points":{"<id>":value}}` (a number, of a switch 1 or 0; of a text point its text, a string)
 at the start and at most once a second while values change; `{"rules":true}` when a rule was saved or removed, also by this page; `{"cleared":true}` when the run log was cleared. A page that does not
 take what it is sent, or falls behind the hub, is closed. Deleting a data point a rule uses is refused (409).

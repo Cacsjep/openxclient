@@ -2380,6 +2380,7 @@ ak-dialog.xr-add dialog.ak-dialog { width: min(560px, calc(100vw - 32px)); heigh
 .xr-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .xr-bar svg { width: 16px; height: 16px; }
 /* The rule's facts take the room between its switch and the buttons, cut where it is short. */
+.xr-facts.xr-paused { color: var(--orange); } .xr-paused .i { vertical-align: middle; margin-top: -2px; }
 .xr-facts { flex: 1 1 0; min-width: 0; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .xr-mirrored { transform: scaleX(-1); }
 .xr-name { flex: 0 1 260px; min-width: 120px; }

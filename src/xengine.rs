@@ -140,6 +140,8 @@ pub struct RuleStatus {
     pub nodes: Vec<NodeStatus>,
     /// By action node; only those carried out since the rule was saved or the service started.
     pub actions: BTreeMap<String, Last>,
+    /// Until when the rule carries nothing out, as it ran too often (`Memory::may_act`).
+    pub paused: Option<i64>,
 }
 
 /// What `subscribe` hears.
@@ -746,7 +748,7 @@ impl XRules {
         let now = now_at(Utc::now().timestamp_millis(), &values);
         let held = self.held();
         let live = held.get(&id)?;
-        Some(RuleStatus { nodes: live.memory.status(&live.rule, now), actions: live.last.iter().map(|(n, l)| (n.clone(), l.clone())).collect() })
+        Some(RuleStatus { nodes: live.memory.status(&live.rule, now), actions: live.last.iter().map(|(n, l)| (n.clone(), l.clone())).collect(), paused: live.memory.paused(now.at) })
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Told> {
@@ -1436,8 +1438,8 @@ impl XRules {
         match storm {
             Storm::Dropped => return,
             Storm::TooMany => {
-                let said = format!("Stopped: more than {ACTS_AT_MOST} runs in a minute");
-                crate::warn!("rule stopped for a minute {} {}", crate::log::kv("rule", &rule.name), crate::log::kv("said", &said));
+                let said = format!("Paused for a minute: more than {ACTS_AT_MOST} runs in a minute");
+                crate::warn!("rule paused for a minute {} {}", crate::log::kv("rule", &rule.name), crate::log::kv("said", &said));
                 run.actions.clear();
                 self.row(&rule, &how, said, &run, &[]);
                 return;
@@ -1989,7 +1991,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_rule_that_fires_too_often_is_stopped_with_one_row() {
+    async fn a_rule_that_fires_too_often_is_paused_with_one_row_and_says_until_when() {
         let (_, _, points, hub) = hub_on(temp_store("xrules-storm"));
         let point = points.add("Cars".into(), String::new(), 0.0).unwrap().id;
         hub.save(counting(point, motion(), None)).unwrap();
@@ -2000,7 +2002,12 @@ mod tests {
         hub.take(&ev("over"), &HashMap::new());
         hub.take(&ev("dropped"), &HashMap::new());
         let log = rows(&hub, ACTS_AT_MOST + 1).await;
-        assert_eq!((log.len(), log[ACTS_AT_MOST].outcome.as_str()), (ACTS_AT_MOST + 1, "Stopped: more than 60 runs in a minute"));
+        assert_eq!((log.len(), log[ACTS_AT_MOST].outcome.as_str()), (ACTS_AT_MOST + 1, "Paused for a minute: more than 60 runs in a minute"));
+        // The page is told until when, and a rule that is saved anew is not paused.
+        let rule = hub.list().remove(0);
+        assert!(hub.status(rule.id).unwrap().paused.is_some_and(|until| until > Utc::now().timestamp_millis()));
+        let saved = hub.save(rule).unwrap();
+        assert_eq!(hub.status(saved.id).unwrap().paused, None);
         assert_eq!(points.get(point).unwrap().value, ACTS_AT_MOST as f64);
     }
 
@@ -2210,7 +2217,7 @@ mod tests {
         }
         hub.test(id, "a", true).unwrap();
         let log = rows(&hub, 2 * ACTS_AT_MOST + 2).await;
-        assert_eq!((log[2 * ACTS_AT_MOST - 1].outcome.as_str(), log[2 * ACTS_AT_MOST].outcome.as_str()), ("Ran: 1 action ok", "Stopped: more than 60 runs in a minute"));
+        assert_eq!((log[2 * ACTS_AT_MOST - 1].outcome.as_str(), log[2 * ACTS_AT_MOST].outcome.as_str()), ("Ran: 1 action ok", "Paused for a minute: more than 60 runs in a minute"));
         assert_eq!((log[2 * ACTS_AT_MOST + 1].outcome.as_str(), points.get(point).unwrap().value), ("Ran: 1 action ok", (2 * ACTS_AT_MOST + 1) as f64));
     }
 

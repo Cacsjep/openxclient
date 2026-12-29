@@ -307,7 +307,8 @@ deleting it says where it was shown.
 - 200 rules, 40 nodes in a rule, 500 data points.
 - 200 "Modbus value" nodes in rules that are on, and 32 different Modbus devices named by rules that are on.
 - 32 different metadata devices named by rules that are on.
-- A rule that reaches its actions more than 60 times in a minute pauses for a minute.
+- A rule that reaches its actions more than 60 times in a minute pauses for a minute. It stays switched on; beside the switch stands until when it is paused, and
+  the log has one line for it.
 - What a rule remembers, such as an event that is waiting, is forgotten when the rule is saved and when the service
   restarts.
 - 30 changes and 30 tests and runs by hand a minute for each person.

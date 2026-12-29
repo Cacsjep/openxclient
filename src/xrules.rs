@@ -1201,6 +1201,11 @@ impl Memory {
         Storm::TooMany
     }
 
+    /// Until when nothing acts, after one run too many; none: it is not paused.
+    pub fn paused(&self, at: i64) -> Option<i64> {
+        self.silent_until.filter(|until| at < *until)
+    }
+
     /// How each node that remembers or stands for something is at `now`.
     pub fn status(&self, rule: &Rule, now: Moment) -> Vec<NodeStatus> {
         rule.nodes
@@ -1696,8 +1701,10 @@ mod tests {
         for n in 0..60 {
             assert_eq!(memory.may_act(n), Storm::Act);
         }
+        assert_eq!(memory.paused(99), None);
         assert_eq!(memory.may_act(100), Storm::TooMany);
         assert_eq!(memory.may_act(101), Storm::Dropped);
+        assert_eq!((memory.paused(60_099), memory.paused(60_100)), (Some(60_100), None));
         assert_eq!(memory.may_act(60_099), Storm::Dropped);
         assert_eq!(memory.may_act(60_100), Storm::Act);
     }

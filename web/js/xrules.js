@@ -14,6 +14,7 @@ import { liveStatus, runStatus, runNodes, canonical, copyOf } from './xwords.js'
 import { describe, titleOf, learnNames, usePoints, pointSays } from './xnode.js';
 import { nodeDialog, STARTS } from './xdialog.js';
 import { logPanel } from './xbottom.js';
+import { N } from './xhelp.js';
 import { pointsView, editPoint } from './xpoints.js';
 
 const SPLIT = 'oxc.xrules.split'; // the share of the height the rules take, in per cent
@@ -457,6 +458,15 @@ export function xrulesPage(main, { chrome, param }) {
 
   function paintFacts() {
     if (!draft) return;
+    // Whether it is paused is the service's word: the clock of this computer may be another.
+    const paused = base && status?.paused;
+    facts.classList.toggle('xr-paused', !!paused);
+    if (paused) {
+      const text = `Paused until ${when(paused, 'time')}: more than ${N.acts} runs in a minute`;
+      fill(facts, icon('warn'), ' ', text);
+      facts.title = text;
+      return;
+    }
     const run = base && lastRun.get(base.id);
     facts.textContent = `${plural(draft.nodes.length, 'node')} · ${run ? `last run ${when(run.time, 'stamp')}: ${dated(run.outcome)}` : 'no run among the newest runs'}`;
     facts.title = facts.textContent;
@@ -615,6 +625,7 @@ export function xrulesPage(main, { chrome, param }) {
       if (word.status.rule !== base?.id) return;
       status = word.status;
       paintLive();
+      paintFacts();
     } else if (word.cleared) log.cleared();
     else if (word.event) log.addEvent(word.event);
     else if (word.points) pointList.values(word.points);
