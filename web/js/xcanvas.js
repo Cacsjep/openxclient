@@ -55,7 +55,7 @@ const KINDS = {
   modbusWrite: { name: 'Write to Modbus', help: 'Writes a coil or a register of a Modbus TCP device.', family: 'action', in: 'one', out: null, make: () => ({ host: '', port: 502, unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, value: 0 }) },
   http: { name: 'Send an HTTP request', help: 'Sends a GET or POST to an address.', family: 'action', in: 'one', out: null, make: () => ({ method: 'GET', url: '', content: 'json', auth: 'none', anyCertificate: false, secret: {} }) },
 };
-const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', point: 'database', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip', button: 'play' };
+export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', point: 'database', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip', button: 'play' };
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
@@ -473,7 +473,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
   const draft = svgEl('path', 'xr-wire xr-draft');
   const boxes = h('div', {});
   const subs = h('div', { class: 'xr-subs', hidden: true });
-  const plus = h('button', { class: 'xr-plus', type: 'button', tabindex: '-1', hidden: true, 'aria-label': 'Add a node into this wire', title: 'Add a node into this wire' }, '+');
+  const plus = h('button', { class: 'xr-plus', type: 'button', tabindex: '-1', hidden: true, 'aria-label': 'Add a node into this wire', title: 'Add a node into this wire' }, icon('plus'));
   const world = h('div', { class: 'xr-world' });
   world.append(svg, boxes, subs, plus);
   const space = h('div', { class: 'xr-space' }, world);
@@ -649,7 +649,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
       const side = kind.out === 'state' ? 'left' : 'bottom';
       out = put(h('i', { class: `xr-port xr-out xr-s-${kind.out}${taken ? ' xr-taken' : ''}` }), side, 0.5);
       // Below the port, aside where a wire already runs down from it. Before the port, which lies on top of its stub.
-      after = put(h('span', { class: `xr-after${taken ? ' xr-aside' : ''}` }, h('button', { type: 'button', tabindex: '-1', title: 'Add a node after this one', 'aria-label': 'Add a node after this one', onclick: () => { scroll.focus({ preventScroll: true }); openAfter(node.id); } }, '+')), side, 0.5);
+      after = put(h('span', { class: `xr-after${taken ? ' xr-aside' : ''}` }, h('button', { type: 'button', tabindex: '-1', title: 'Add a node after this one', 'aria-label': 'Add a node after this one', onclick: () => { scroll.focus({ preventScroll: true }); openAfter(node.id); } }, icon('plus'))), side, 0.5);
     }
     const pressed = node.kind === 'button' ? h('button', { class: 'xr-press', type: 'button', tabindex: '-1', onclick: () => press?.(node.id) }, 'Press') : null;
     // A pill has its icon on a tint, a state chip the icon alone, logic only its words.

@@ -212,20 +212,21 @@ the log.
 
 ## The log
 
-Below the canvas one list shows, newest first, the events that come in from Milestone and the runs of the rules. A run
-that an event started stands right under that event. Any other run says at the right what started it, such as
-**Its time**, **Button** or an event and its source. **All**, **Events** and **Runs** choose what is listed, **Only
-this rule** keeps the runs of the open rule and the events that started them, and the filter matches events, sources,
-rule names and outcomes. The pause button holds new lines back.
+Below the canvas a table, built like [Activity](../activity-log/), shows, newest first, the events that come in from
+Milestone and the runs of the rules. **Source / started by** gives an event's source, and for a run what started it,
+such as **Its time**, **Button** or an event and its source. Point at a run whose event is listed and both rows are
+marked. **All**, **Events** and **Runs** choose what is listed, **Only this rule** keeps the runs of the open rule and
+the events that started them, and the search looks in events, sources, rule names and outcomes. Turn **Follow** off to
+hold new rows back. **Columns** chooses what is shown.
 
 Press an event to see all that is known of it; **Use in a rule** there adds an "Event" node for that event and source to
 the chosen rule. Events are not stored: the page lists those that came since it was opened.
 
-Each run that reached an action, or that a node stopped, is a run line with its outcome. Press it to see it on the
-canvas: the way it took, why it stopped and what each action said. **Back to live** returns. A run from before the
-rule was last saved may not match what is on the canvas, and the page says so. The newest 2000 runs are kept;
-**Show older** reads more of them. The bin empties the events with **Events** chosen. With **Runs** or **All** it
-deletes the runs of all rules for everybody, after asking.
+Each run that reached an action, or that a node stopped, is a row with its outcome. Press it to read why it stopped
+and what each action said. **Show** in the column **Canvas** shows the way it took on the canvas, and **Back to live**
+returns. A run from before the rule was last saved may not match what is on the canvas, and the page says so. The newest
+2000 runs are kept; **Show older** reads more of them. **Clear** empties the events with **Events** chosen. With
+**Runs** or **All** it deletes the runs of all rules for everybody, after asking.
 
 ## Data points
 

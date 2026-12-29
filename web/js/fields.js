@@ -216,7 +216,7 @@ export const forgetThings = () => { era += 1; things.clear(); names.clear(); why
 
 const KIND_ICONS = { cameras: 'cctv', microphones: 'mic', speakers: 'sound', metadata: 'tag', inputEvents: 'input', outputs: 'output', hardware: 'chip', recordingServers: 'server',
   userDefinedEvents: 'bolt', genericEvents: 'bolt', analyticsEvents: 'bolt', timeProfiles: 'calendar', mailNotificationProfiles: 'mail', ptzPresets: 'pin', externals: 'bolt', layouts: 'dashboard', archiveStorages: 'database', videoWalls: 'wall' };
-const kindIcon = (k) => KIND_ICONS[k] || (/Groups$/.test(k) ? 'folder' : '');
+export const kindIcon = (k) => KIND_ICONS[k] || (/Groups$/.test(k) ? 'folder' : '');
 
 /**
  * A dialog to choose what a link names: a tab per kind it may name, a search, ticks (or one choice). Resolves to the
