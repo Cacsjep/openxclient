@@ -26,7 +26,7 @@
 | Sign-in gives up after 20 s | A person waiting for a busy management server gets a sentence, not a minute of nothing. |
 | Cookie `__Host-` over HTTPS; nosniff; no redirects followed | Cheap, and each closes a door. |
 | No `Strict-Transport-Security` header | A browser holds it for the whole host name on every port; the host is usually the management server, whose pages over plain HTTP it would break. |
-| Firewall rule for the Domain and Private profiles only; `FIREWALLPUBLIC=1` adds Public | A laptop on a public network does not offer the page; a stand-alone server whose network Windows holds for public is reached again by a choice. |
+| Firewall rule for every network profile, Public too, without a choice | Owner's decision (2026-12-29): Windows holds the network of many a server for public, and the page was not reachable there. |
 | The firewall rule names the program, not the port | Owner's wish: the port is changed in the page, and the service account may not change the firewall. |
 | The port is changed at once, not at the next start | The new port is bound before anything is stored, so a port that cannot be had costs nothing; the service account cannot restart the service. |
 | A port set in the page stands in for one port of `--listen`, and falls back to it | An upgrade keeps it, a new `PORT=` wins, and a port that is taken at the start locks nobody out (`--reset-port` forgets it). |

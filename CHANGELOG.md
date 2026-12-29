@@ -9,13 +9,13 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
-- **Metadata in XRules**: A rule can start from what a camera's metadata says, with its values picked from recorded metadata.
-- **XRules**: Build your own rules from events, HTTP requests in and out, Modbus, time, logic and actions on a canvas, with data points you can show on maps and dashboards; XVideo-Wall entries are rules now. See the docs for the limits.
+- **XRules**: Build your own rules from events, HTTP requests in and out,Metadata, Modbus, time, logic and actions on a canvas, with data points you can show on maps and dashboards; XVideo-Wall entries are rules now. See the docs for the limits.
 - **Jump to bookmarks**: The jump buttons beside Play in the Archive can go to the next or previous bookmark of the camera or of the whole view.
 
 ### Changed
 
 - **Choosing an event**: Where a rule, an alarm definition or an XRules node chooses its event, the event groups are in alphabetical order and groups without events are no longer listed.
+- **Firewall on public networks**: The installer opens the Windows firewall on networks Windows holds for public too, also with an update.
 
 ## [1.5.0] - 2026-12-27
 

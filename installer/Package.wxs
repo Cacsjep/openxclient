@@ -7,10 +7,8 @@
   Settings on the msiexec command line:
     PORT=5290          the port of the page (HTTPS), a number from 1 to 65535
     INSTALLFOLDER=...  where the program goes
-    FIREWALLPUBLIC=1   open the port on networks Windows holds for public too (a server that
-                       stands alone, without a domain); without it: Domain and Private only
     DESKTOPSHORTCUT=0  no "OpenXClient" on the desktop (of all users); without it there is one
-  All four are remembered in the registry, so an upgrade keeps them; a value on the command line of an
+  All three are remembered in the registry, so an upgrade keeps them; a value on the command line of an
   installation or an upgrade wins over the remembered one. Running the
   installer that is installed already once more is a repair, which changes none of them, whatever its command line says.
   The port is changed in the page (System, General), which keeps it in the database: PORT is what the
@@ -61,21 +59,8 @@
     <!-- A text that is no number compares false with a number. -->
     <Launch Condition="Installed OR (PORT &gt;= 1 AND PORT &lt;= 65535)" Message="PORT must be a number from 1 to 65535." />
 
-    <!-- Whether the firewall rule holds for public networks too: remembered like the port, so an
-         upgrade does not close what was opened on purpose; FIREWALLPUBLIC=0 on the command line
-         of an upgrade closes it again. -->
-    <Property Id="FIREWALLPUBLIC" Secure="yes">
-      <RegistrySearch Id="FindFirewallPublic" Root="HKLM" Key="SOFTWARE\OpenXClient" Name="FirewallPublic" Type="raw" />
-    </Property>
-    <Property Id="CMDFIREWALLPUBLIC" Secure="yes" />
-    <SetProperty Action="KeepFirewallPublic" Id="CMDFIREWALLPUBLIC" Value="[FIREWALLPUBLIC]" Before="AppSearch" Sequence="both" Condition="FIREWALLPUBLIC AND NOT Installed" />
-    <SetProperty Action="GivenFirewallPublic" Id="FIREWALLPUBLIC" Value="[CMDFIREWALLPUBLIC]" After="AppSearch" Sequence="both" Condition="CMDFIREWALLPUBLIC AND NOT Installed" />
-    <SetProperty Action="DefaultFirewallPublic" Id="FIREWALLPUBLIC" Value="0" After="GivenFirewallPublic" Sequence="both" Condition="NOT FIREWALLPUBLIC" />
-    <Property Id="FWPROFILES" Value="domain,private" />
-    <SetProperty Action="PublicProfile" Id="FWPROFILES" Value="domain,private,public" After="DefaultFirewallPublic" Sequence="both" Condition="FIREWALLPUBLIC=&quot;1&quot;" />
-
-    <!-- What the rule of the installed version is like, whatever the command line gives now: an installation that fails
-         puts that one back (FirewallBack below). Empty where nothing is installed. -->
+    <!-- What the rule of the installed version is like: an installation that fails puts that one back (FirewallBack
+         below). Empty where nothing is installed. 1.5.0 and older left Public out unless asked, and wrote 0 then. -->
     <Property Id="WASFOLDER" Secure="yes">
       <RegistrySearch Id="FindWasFolder" Root="HKLM" Key="SOFTWARE\OpenXClient" Name="InstallFolder" Type="raw" />
     </Property>
@@ -124,7 +109,7 @@
           </ServiceInstall>
           <ServiceControl Id="ServiceControl" Name="OpenXClient" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
           <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="Port" Type="string" Value="[PORT]" />
-          <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="FirewallPublic" Type="string" Value="[FIREWALLPUBLIC]" />
+          <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="FirewallPublic" Type="string" Value="1" />
           <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="DesktopShortcut" Type="string" Value="[DESKTOPSHORTCUT]" />
           <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" />
         </Component>
@@ -163,13 +148,12 @@
       </Component>
     </StandardDirectory>
 
-    <!-- The firewall rule for the program, whatever port it listens on, for the Domain and Private profiles: on a network
-         Windows holds for public the page is not reachable from other computers, unless the
-         installer was started with FIREWALLPUBLIC=1 (FWPROFILES above).
+    <!-- The firewall rule for the program, whatever port it listens on, in every network profile (Domain, Private and
+         Public): Windows holds the network of many a server for public.
          The old rule goes first, so an upgrade leaves one rule (that of 0.6.0 and before named the port). Both run from
          the folder of Windows: at a removal the folder of the program is gone before them. -->
     <CustomAction Id="FirewallRemove" Directory="System64Folder" ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall delete rule name=&quot;OpenXClient&quot;" Execute="deferred" Impersonate="no" Return="ignore" />
-    <CustomAction Id="FirewallAdd" Directory="System64Folder" ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall add rule name=&quot;OpenXClient&quot; dir=in action=allow program=&quot;[INSTALLFOLDER]openxclient.exe&quot; protocol=TCP profile=[FWPROFILES]" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="FirewallAdd" Directory="System64Folder" ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall add rule name=&quot;OpenXClient&quot; dir=in action=allow program=&quot;[INSTALLFOLDER]openxclient.exe&quot; protocol=TCP profile=any" Execute="deferred" Impersonate="no" Return="ignore" />
 
     <!-- Windows Installer puts files and services back when an installation, an upgrade or a removal fails, but not what netsh
          did. So the rule there is goes (FirewallUndo), then that of the version before comes back (FirewallBack). What is

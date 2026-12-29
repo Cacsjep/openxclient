@@ -240,7 +240,7 @@ jobs:
           $program = Join-Path $env:ProgramFiles 'OpenXClient'
           if ((Test-Path $data) -or (Products).Count -ne 0) { throw 'The runner has an OpenXClient already.' }
 
-          Install $old[0].FullName @('PORT=5393', 'FIREWALLPUBLIC=1') 'released.log'
+          Install $old[0].FullName @('PORT=5393') 'released.log'
           Answers 5393
           Set-Content (Join-Path $data 'kept.txt') 'kept'
           $db = (Get-Item (Join-Path $data 'openxclient.db')).CreationTimeUtc
@@ -268,7 +268,7 @@ jobs:
           # The runner ends this step with the code of the last program, which need not be 0 (netsh finds no rule: 1).
           exit 0
       # Installed for real on the runner, asked once, removed again: the service starts, the page and the docs
-      # answer, the firewall rule is there with the two profiles and gone after the removal. Then a second MSI
+      # answer, the firewall rule is there with all three profiles and gone after the removal. Then a second MSI
       # of the same version (built anew, so another product code) with another port: it replaces the first
       # instead of standing beside it, and the port of its command line wins over the remembered one.
       # The first installation finds a data folder as any user could have planted it, the last one a link in its
@@ -356,14 +356,14 @@ jobs:
           ShortcutsOpen 'OpenXClient'
           SubServiceIn 'OpenXClient'
           $rule = Rule
-          if ($LASTEXITCODE -ne 0 -or -not (RuleIsFor $rule 'OpenXClient') -or $rule -notmatch 'Profiles:\s+Domain,Private\s') { throw "The firewall rule is not as expected: $rule" }
+          if ($LASTEXITCODE -ne 0 -or -not (RuleIsFor $rule 'OpenXClient') -or $rule -notmatch 'Profiles:\s+Domain,Private,Public\s') { throw "The firewall rule is not as expected: $rule" }
 
-          # The same version once more, as another product, with another port, the Public profile and another folder.
+          # The same version once more, as another product, with another port and another folder.
           $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
           $again = Join-Path $PWD 'again.msi'
           wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext -d "Version=$(($version -split '-')[0])" -d "Exe=$(Join-Path $PWD 'target\release\openxclient.exe')" -d "Docs=1" -d "Mip=$PWD\services\mip\dist" -o $again
           if ($LASTEXITCODE -ne 0) { throw 'The second installer did not build.' }
-          Install $again @('PORT=5391', 'FIREWALLPUBLIC=1', 'DESKTOPSHORTCUT=0', "INSTALLFOLDER=`"$env:ProgramFiles\OpenXClient elsewhere`"") 'again.log'
+          Install $again @('PORT=5391', 'DESKTOPSHORTCUT=0', "INSTALLFOLDER=`"$env:ProgramFiles\OpenXClient elsewhere`"") 'again.log'
           if ((Products).Count -ne 1) { throw "There are $((Products).Count) products named OpenXClient after the same version was installed again" }
           Answers 5391
           $desktop = (Shortcuts)[2]
@@ -386,7 +386,7 @@ jobs:
           $rule = Rule
           if (-not (RuleIsFor $rule 'OpenXClient elsewhere') -or $rule -notmatch 'Public' -or ([regex]::Matches($rule, 'Rule Name:')).Count -ne 1) { throw "The firewall rule is not as expected after the second installation: $rule" }
           # The product that is installed, run once more, is a repair: it keeps the port and the rule whatever is given.
-          Install $again @('REINSTALL=ALL', 'REINSTALLMODE=omus', 'PORT=5392', 'FIREWALLPUBLIC=0') 'repair.log'
+          Install $again @('REINSTALL=ALL', 'REINSTALLMODE=omus', 'PORT=5392') 'repair.log'
           Answers 5391
           $rule = Rule
           if (-not (RuleIsFor $rule 'OpenXClient elsewhere') -or $rule -notmatch 'Public') { throw "A repair changed the firewall rule: $rule" }
@@ -395,7 +395,7 @@ jobs:
           icacls $data /setowner '*S-1-5-32-545' /Q | Out-Null
           $open = [IO.File]::Open((Join-Path $data 'kept.txt'), 'Open', 'Read', 'None')
           try {
-            $p = Start-Process msiexec -ArgumentList '/i', "`"$third`"", '/qn', '/norestart', '/l*v', 'failed.log', 'FIREWALLPUBLIC=0', "INSTALLFOLDER=`"$env:ProgramFiles\OpenXClient failed`"" -Wait -PassThru
+            $p = Start-Process msiexec -ArgumentList '/i', "`"$third`"", '/qn', '/norestart', '/l*v', 'failed.log', "INSTALLFOLDER=`"$env:ProgramFiles\OpenXClient failed`"" -Wait -PassThru
           } finally {
             $open.Dispose()
             icacls $data /setowner '*S-1-5-32-544' /Q | Out-Null

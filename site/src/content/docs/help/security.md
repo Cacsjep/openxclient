@@ -91,8 +91,8 @@ name is written, and a login that failed as a Windows account is never tried as 
   key of the certificate has these rights of its own. At its start the service writes a warning to its log when
   anybody else may read the folder. The installer does not use a folder of that name that somebody else could have
   made or changed: it [sets it aside](../../start/installation/#a-data-folder-that-is-there-already).
-- The firewall rule is for the program, on the port it listens on, in the network profiles Domain and Private; Public only if you ask for it
-  ([FIREWALLPUBLIC](../../start/installation/#options-on-the-command-line)).
+- The firewall rule is for the program, on the port it listens on, in every network profile, Public too
+  ([Firewall and port](../../start/installation/#firewall-and-port)).
 - Data of a build under the earlier name is [taken over](../../start/installation/#coming-from-a-build-under-the-earlier-name)
   only after every folder and file was checked: each must belong to SYSTEM, the Administrators or the account
   of the service, and nobody else may be allowed to write there. A PFX file or its password is never taken,

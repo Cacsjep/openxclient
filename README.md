@@ -44,15 +44,14 @@ server) and a Milestone basic user in the Administrators role as the service acc
 1. **Run the installer.** Download `OpenXClient-<version>-win-x64.msi` from the
    [releases](https://github.com/Cacsjep/openxclient/releases) (the newest one that is not a pre-release)
    and run it. It installs the service
-   `OpenXClient` on port 5290, opens the firewall for it on Domain and Private networks and puts
+   `OpenXClient` on port 5290, opens the firewall for it on every network and puts
    "OpenXClient" into the Start menu and onto the desktop. The installer is
    not signed yet; check your download against `SHA256SUMS.txt` of the release.
 2. **Store the service account.** On that computer open `https://localhost:5290` and enter the address of the
    management server and the service account.
 3. **Sign in.** From any computer open `https://<computer>:5290` and sign in with your own Milestone user.
 
-Settings on the `msiexec` command line: `PORT=5290` (changed later in the page), `INSTALLFOLDER=...`, `FIREWALLPUBLIC=1` (open the port on
-networks Windows holds for public too), `DESKTOPSHORTCUT=0` (no entry on the desktop). Details, the certificate, update and uninstall:
+Settings on the `msiexec` command line: `PORT=5290` (changed later in the page), `INSTALLFOLDER=...`, `DESKTOPSHORTCUT=0` (no entry on the desktop). Details, the certificate, update and uninstall:
 [Installation](site/src/content/docs/start/installation.md).
 
 ## What is built

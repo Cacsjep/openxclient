@@ -310,13 +310,13 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
   - What lies inside a trusted folder is not judged: an administrator's PFX in `tls\` must not cost the data.
   - The installed service makes a default data folder that was deleted with the same rights (`datafolder::make`).
 - Firewall rule for the program (`openxclient.exe`, TCP, any port), so it holds after a change of the port in the
-  page, for the Domain and Private profiles; `FIREWALLPUBLIC=1` adds Public. The firewall
+  page, in every network profile (Domain, Private, Public), also after an upgrade from 1.5.0 or older, which left Public out. The firewall
   actions run from the Windows folder, so the rule goes at a removal. When an installation, an upgrade or a removal fails, the rule of the
   version before is put back (`FirewallUndo`, then `FirewallBack`, from the values in the registry before anything changed); Windows
   Installer itself does not undo what netsh did. A removal of 1.0.0 or older that fails by itself is not covered: its MSI has no such actions.
-- `PORT`, `FIREWALLPUBLIC`, `DESKTOPSHORTCUT` and `INSTALLFOLDER` are remembered for upgrades; given on the command line
+- `PORT`, `DESKTOPSHORTCUT` and `INSTALLFOLDER` are remembered for upgrades; given on the command line
   of an installation or upgrade they win (put aside before `AppSearch`, put back after). Running the
-  installed MSI again is a repair and changes neither port nor profiles. `PORT` is only what the service is started
+  installed MSI again is a repair and does not change the port. `PORT` is only what the service is started
   with (`--listen 0.0.0.0:<PORT>`); a port set in the page stands in for it (settings key `port`). An installer of the same
   version built anew replaces the installed one (`AllowSameVersionUpgrades`). It refuses Windows before
   10 / Server 2016 and a `PORT` that is not a number from 1 to 65535.

@@ -160,7 +160,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   output switched by hand (only against a stand-in, 6.8).
 - Licence activation in every one of its ways: no task was ever called (6.9); the owner tries it.
 - Installer and Windows service (installed and set up with a real Milestone system; these were not looked at there): the log and server
-  report under the installed service, `FIREWALLPUBLIC`, `PrepareData` as SYSTEM
+  report under the installed service, `PrepareData` as SYSTEM
   (its code is tested in temporary folders with junctions), command-line values over remembered ones, launch conditions, the same-version upgrade,
   the stop within the 30 s of Windows Installer, the take-over of the data of the earlier name under
   the installed service's own account.

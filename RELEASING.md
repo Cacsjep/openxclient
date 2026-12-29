@@ -83,12 +83,12 @@ artifact `installer-win-x64` for 7 days. Do it before the first tag and after ev
    checked (nothing from another host, no inline script, no broken link).
 3. **installer**: puts the offline docs into `web/docs/`, builds the sub services (`tools/build-services.ps1`, with the version of `Cargo.toml`) and the release program (which carries `web/`
    inside), builds the MSI with WiX 5 from `installer/Package.wxs`; **installs the installer of the latest release** (downloaded and
-   checked against its `SHA256SUMS.txt`; with another port and the Public profile) **and the new one over it**: one product of the new
+   checked against its `SHA256SUMS.txt`; with another port) **and the new one over it**: one product of the new
    version, the page and the docs answer on the port of before, one firewall rule for the program with the Public profile, the data
    folder with its file and the same database, the sub service there; removed again, data folder too (without an earlier release
    this part says so and is passed over); then installs the new MSI on the runner by itself, asks the page and
    `/docs/index.html` once and the installed sub service for its version and looks at the firewall rule; builds the MSI a second time (same version, another
-   product code) and installs it over the first with another port, folder and the Public profile and without the
+   product code) and installs it over the first with another port and folder and without the
    desktop entry: one product, the new port, one rule (for the program, on any port); a third one without any property keeps all of that; the
    installed one run again with another port is a repair and changes nothing; an upgrade that is made to fail leaves the version before with its own rule, running by itself (nothing restarts it); `PORT=http` is refused; then removes it and checks that service, product
    and firewall rule are gone. The first installation finds a planted data folder (owned by the users, with a
@@ -178,7 +178,7 @@ clean Windows runner; a build of the day before ran beside a real Milestone syst
 - `icacls %ProgramData%\OpenXClient` names SYSTEM, the Administrators and the service only; so does
   `tls\key.pem`. The folder belongs to the Administrators or SYSTEM (`(Get-Acl C:\ProgramData\OpenXClient).Owner`), also when
   an ordinary user had made it before the installation: that one stands beside it as `OpenXClient.set-aside-…`.
-  After an upgrade and a repair of an installation there is none. The firewall rule "OpenXClient" has the profiles Domain and Private
+  After an upgrade and a repair of an installation there is none. The firewall rule "OpenXClient" has the profiles Domain, Private and Public
   and names the program, not a port (`netsh advfirewall firewall show rule name=OpenXClient verbose`).
 - The Start menu folder "OpenXClient" has "OpenXClient" and "OpenXClient documentation", the desktop has
   "OpenXClient"; all three show the icon of the product and open the page (the documentation) on the port.
@@ -191,10 +191,9 @@ clean Windows runner; a build of the day before ran beside a real Milestone syst
 - Sign in, the tree loads, one live picture, the Log page, a server report, a report into the report folder.
 - `Stop-Service OpenXClient`: the log ends with `stopped clean=true`.
 - The installer of a higher version (or of the same version, built anew) over it keeps port, data, rights
-  and the stored connection; `FIREWALLPUBLIC=1` adds the Public profile and the next upgrade keeps it;
-  `PORT=...` on the command line of an upgrade moves the page to that port, and the upgrade after it keeps that. **The same MSI run again is a repair**: it changes
-  neither port nor profiles, also with `PORT=...` on its command line. The profiles of the installed version are changed by
-  uninstalling and installing again; the data folder stays.
+  and the stored connection; an upgrade from 1.5.0 or older adds the Public profile to the firewall rule;
+  `PORT=...` on the command line of an upgrade moves the page to that port, and the upgrade after it keeps that. **The same MSI run again is a repair**: it does
+  not change the port, also with `PORT=...` on its command line.
 - Change the port under *System > OpenXClient > Connection*: the page moves there, also from another computer, the
   three entries open the new port, signed in as an ordinary Windows user too, and an upgrade without `PORT=` keeps it.
   An upgrade from 0.6.0 leaves one firewall rule, the new one, and no `.url` entries.

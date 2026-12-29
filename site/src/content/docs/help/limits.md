@@ -266,5 +266,5 @@ hand.
 | `--service` | | Run under the Windows service manager. Set by the installer. |
 | `--help` | | Print these |
 
-The installer has properties of its own: `PORT`, `FIREWALLPUBLIC`, `DESKTOPSHORTCUT`, `INSTALLFOLDER`; see
+The installer has properties of its own: `PORT`, `DESKTOPSHORTCUT`, `INSTALLFOLDER`; see
 [Installation](../../start/installation/#options-on-the-command-line).
