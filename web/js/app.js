@@ -426,7 +426,7 @@ async function shell({ fresh = false } = {}) {
   // A link that names something (more than the mode) brought the user for that: the first-start tour waits for a start without one.
   const linked = location.hash.length > 1 && location.hash !== '#viewing';
   startWall();
-  startTasks();
+  if (!S.viewingOnly) startTasks();
   startWatches();
   startAlerts();
   const search = h('ak-field', { type: 'search', placeholder: 'Search users, groups, roles… (Ctrl+F)' });
@@ -469,6 +469,7 @@ async function shell({ fresh = false } = {}) {
       actions),
   ));
   const config = app.firstElementChild;
+  config.hidden = S.viewingOnly; // they have the Viewing mode alone: this screen is never shown, and reads nothing
 
   // The two modes: Configuration is this screen, Viewing is one of its own (view.js) that is
   // built when it is asked for and taken down when it is left. Remembered per browser; a link
@@ -490,6 +491,7 @@ async function shell({ fresh = false } = {}) {
     reloadAll();
   };
   const setMode = async (mode, target = '') => {
+    if (S.viewingOnly && mode !== 'viewing') return;
     closeDial();
     closeSettings();
     if (mode === 'viewing') {
@@ -503,7 +505,7 @@ async function shell({ fresh = false } = {}) {
         }
       }
       if (viewing || !S.user) return;
-      keep(MODE, mode);
+      if (!S.viewingOnly) keep(MODE, mode); // no choice of theirs: the next user of this browser starts where they were
       rest();
       tree.endSearch();
       config.hidden = true;
@@ -511,7 +513,7 @@ async function shell({ fresh = false } = {}) {
       app.append(viewing.el);
       wallViewing(viewing.wall);
       // An entry of its own, so that Back returns to the page of the Configuration.
-      if (!location.hash.startsWith('#viewing')) history.pushState(null, '', '#viewing');
+      if (!location.hash.startsWith('#viewing')) history[S.viewingOnly ? 'replaceState' : 'pushState'](null, '', '#viewing');
     } else {
       keep(MODE, mode);
       const was = viewing;
@@ -529,7 +531,7 @@ async function shell({ fresh = false } = {}) {
     // The documentation is the copy of the website that came with the service, when this build carries it. The settings
     // offer "Install as app" when the browser says the page can be installed (a secure address, and not installed yet).
     return [watchButton(), taskButton(), dial(() => [
-      mode === 'viewing' ? { label: 'Configuration', icon: 'cog', run: () => setMode('config') } : { label: 'Viewing', icon: 'camera', run: () => setMode('viewing') },
+      S.viewingOnly ? null : mode === 'viewing' ? { label: 'Configuration', icon: 'cog', run: () => setMode('config') } : { label: 'Viewing', icon: 'camera', run: () => setMode('viewing') },
       { label: `Smart bar (${client.keys})`, icon: 'search', run: openSmartBar },
       mode === 'viewing' ? { label: 'Client Settings', icon: 'tune', run: () => openSettings({ install: installPrompt ? installApp : null }) } : null,
       S.docs ? { label: 'Documentation', icon: 'help', href: 'docs/index.html' } : null,
@@ -584,13 +586,14 @@ async function shell({ fresh = false } = {}) {
   // Back and Forward: the page of that entry. Kept from leaving unsaved changes, the entry of the page that stays comes back.
   window.onpopstate = async (e) => {
     const key = e.state?.oxc;
-    if (!S.user || !key) return; // the Viewing mode's own entries are its hash (onhashchange)
+    if (!S.user || !key || S.viewingOnly) return; // the Viewing mode's own entries are its hash (onhashchange)
     if (viewing) { page = { key, options: {}, view: null, asked: true }; setMode('config'); return; }
     if (page?.key === key) return;
     if (!(await open(key, {}, true, false)) && page) history.pushState({ oxc: page.key }, '', location.pathname + location.search);
   };
   // A page asked for while the Viewing mode shows (the smart bar): the Configuration comes back with that page.
   onGo((key, options) => {
+    if (S.viewingOnly) return;
     if (viewing) { page = { key, options, view: null, asked: true }; setMode('config'); return; }
     if (page?.key === key && page.view?.dirty?.()) return; // the open page with unsaved changes is not drawn anew
     open(key, options, !(page && page.key === key));
@@ -605,7 +608,7 @@ async function shell({ fresh = false } = {}) {
   tree.mount(treeBox, (key) => go(key), railBox, () => { search.value = ''; });
   whenRecordersChange(() => tree.paint()); // the recording servers and cameras under Servers
   whenServersChange(() => tree.paint()); // the failover and mobile servers
-  watchServers();
+  if (!S.viewingOnly) watchServers();
   if (!shell.groups) shell.groups = whenGroupsChange(() => tree.paint()); // the device groups under Devices
   if (!shell.rules) shell.rules = whenRulesChange(() => tree.paint()); // what is under Rules and events
   if (!shell.xrules) shell.xrules = whenXRulesChange(() => tree.paint());
@@ -613,8 +616,8 @@ async function shell({ fresh = false } = {}) {
   if (!shell.dashboards) shell.dashboards = whenDashboardsChange(() => tree.paint()); // the dashboards under Visuals
   if (!shell.alarmViews) shell.alarmViews = whenAlarmViewsChange(() => tree.paint());
   if (!shell.maps) shell.maps = whenMapsChange(() => tree.paint()); // and the maps
-  watchTree();
-  reloadGroups(); // after signing in again: the device groups that could not be read meanwhile
+  if (!S.viewingOnly) watchTree();
+  if (!S.viewingOnly) reloadGroups(); // after signing in again: the device groups that could not be read meanwhile
 
   search.addEventListener('input', () => tree.search(search.value));
   // Reloading or closing the tab with unsaved changes: the browser asks in its own words.
@@ -669,10 +672,10 @@ async function shell({ fresh = false } = {}) {
 
   chrome({ title: 'OpenXClient' });
   fill(main, h('ak-empty', { kind: 'loading', heading: 'Reading Milestone' }));
-  await Promise.all([refreshStatus(), reloadAll()]);
+  await Promise.all([refreshStatus(), S.viewingOnly ? null : reloadAll()]);
   if (!S.user) return; // signed out while it was read
   // Where this browser was, or what the link asks for.
-  const was = kept(MODE);
+  const was = S.viewingOnly ? 'viewing' : kept(MODE);
   // Straight into the Viewing mode: the page of the Configuration is only noted, and built when that mode is left.
   if (!page && (location.hash.startsWith('#viewing') || was === 'viewing')) page = { key: keptPage() || 'overview', options: {}, view: null };
   if (!page) open(keptPage() || 'overview');
@@ -720,7 +723,7 @@ async function rights() {
     S.reason = !!session.reason;
     S.assistant = !!session.assistant;
     const mayChanged = JSON.stringify(session.may || {}) !== JSON.stringify(S.may || {});
-    if (!!session.admin !== S.admin) {
+    if (!!session.admin !== S.admin || !!session.viewingOnly !== S.viewingOnly) {
       // Not under somebody's hands: unsaved changes and an open dialog are finished first (the
       // service goes by the rights there are now all the same), and a quiet line says why.
       if (page?.view?.dirty?.() || document.querySelector('dialog[open]')) {
@@ -733,7 +736,7 @@ async function rights() {
       rightsNote.remove();
       leave();
       signedIn(session);
-      toast(S.admin ? 'You are in the Administrators role of Milestone now.' : 'You are no longer in the Administrators role of Milestone.', { kind: 'warn' });
+      toast(S.admin ? 'You are in the Administrators role of Milestone now.' : S.viewingOnly ? 'Milestone no longer lets you read the configuration: you have the Viewing mode.' : 'You are no longer in the Administrators role of Milestone.', { kind: 'warn' });
       await shell();
       return;
     }
@@ -741,7 +744,7 @@ async function rights() {
     if (mayChanged) { S.may = session.may || {}; shell.onData?.(); }
   } catch { /* asked again with the next round */ } finally { asking = false; }
 }
-whenRefusedAsNoAdmin(() => { if (S.admin) rights(); });
+whenRefusedAsNoAdmin(() => { if (!S.viewingOnly) rights(); });
 whenSignedOut((said) => { if (S.user) { signedIn({}); get('session').then((session) => login(session, said), () => login({}, said)); } });
 // The kit takes a tip away when the pointer leaves its element. An element that is drawn anew or hidden under a pointer that
 // rests is never left, and its tip would lie over whatever comes next: it is told so then. For the life of the page.

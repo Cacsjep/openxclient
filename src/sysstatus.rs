@@ -1212,7 +1212,8 @@ fn sentence(status: StatusCode, sentence: &str) -> Response {
 pub async fn get_system(State(app): State<Arc<AppState>>, Extension(me): Extension<Me>) -> Json<Value> {
     app.sysstatus.touch();
     let seen = me.sees(&app, false).await;
-    Json(app.sysstatus.system(seen.as_deref()))
+    let all = app.sysstatus.system(seen.as_deref());
+    Json(if me.viewing_only() { crate::api::viewonly::system_for_viewing(&all) } else { all })
 }
 
 /// `GET /api/status/devices`: the cameras, filtered, sorted and cut into pages here.
@@ -1220,7 +1221,13 @@ pub async fn get_devices(State(app): State<Arc<AppState>>, Extension(me): Extens
     app.sysstatus.touch();
     let seen = me.sees(&app, false).await;
     match Ask::parse(&q) {
-        Ok(ask) => Json(app.sysstatus.devices(&ask, seen.as_deref())).into_response(),
+        Ok(ask) => {
+            let mut all = app.sysstatus.devices(&ask, seen.as_deref());
+            if me.viewing_only() {
+                all["rows"].as_array_mut().into_iter().flatten().for_each(crate::api::viewonly::camera_for_viewing);
+            }
+            Json(all).into_response()
+        }
         Err(said) => sentence(StatusCode::BAD_REQUEST, &said),
     }
 }
@@ -1245,7 +1252,13 @@ pub async fn get_device(State(app): State<Arc<AppState>>, Extension(me): Extensi
         app.sysstatus.refresh_device(&app.conn, &app.recorders, &id).await;
     }
     match app.sysstatus.device(&id).filter(|_| seen.is_none_or(|s| s.cameras.contains(&id.to_lowercase()))) {
-        Some(row) => Json(json!(row)).into_response(),
+        Some(row) => {
+            let mut row = json!(row);
+            if me.viewing_only() {
+                crate::api::viewonly::camera_for_viewing(&mut row);
+            }
+            Json(row).into_response()
+        }
         None => sentence(StatusCode::NOT_FOUND, "This camera is not known (yet)"),
     }
 }

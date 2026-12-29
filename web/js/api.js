@@ -19,7 +19,7 @@ export function whenHeld(fn) {
 }
 
 let onNoAdmin = () => {};
-/** Called when the service refuses something as "for administrators only": the page may think the user still is one. */
+/** Called when the service refuses something as "for administrators only" or to who is "viewing only": the page may not know yet. */
 export function whenRefusedAsNoAdmin(fn) {
   onNoAdmin = fn;
 }
@@ -90,7 +90,7 @@ function failure(res, body, id, path) {
   err.ref = ref;
   lastFailed = ref;
   if (held) onHeld(body.retryIn);
-  if (res.status === 403 && /^Only members of the Administrators role/.test(text)) onNoAdmin();
+  if (res.status === 403 && /^(Only members of the Administrators role|You are signed in for viewing only)/.test(text)) onNoAdmin();
   if (res.status === 401 && path !== 'login' && path !== 'setup') onSignedOut(err.message === 'Sign in first' ? '' : err.message);
   return err;
 }

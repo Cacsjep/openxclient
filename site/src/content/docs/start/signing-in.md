@@ -33,14 +33,12 @@ its name. You sign in there with the account of your organisation. An administra
 
 ## Who may sign in
 
-Whoever may read the configuration of the management server. Your user needs a role with these permissions under
-**Overall security > Management Server**:
+Whoever may see at least one camera in Milestone, or read the configuration of the management server. Milestone decides
+which of the two modes you get; there is nothing to choose:
 
-- **Connect**
-- **Read**
-
-Members of the **Administrators** role have both. Without them OpenXClient says: "You cannot sign in here: your
-Milestone account may not read the configuration. It needs a role that allows Read under Management Server."
+- With **Connect** and **Read** under **Overall security > Management Server** you get both modes, Viewing and
+  Configuration. Members of the **Administrators** role have both permissions.
+- Without **Read** you get [the Viewing mode alone](#viewing-only), as with the Smart Client.
 
 ## What you may do
 
@@ -64,6 +62,15 @@ and not Milestone's:
 Milestone lets only administrators change users and roles, so the buttons for that (new, edit, delete, members,
 copy) are theirs too.
 
+### Viewing only
+
+Somebody who may see cameras but not read the configuration signs in as everybody does and is in the **Viewing** mode:
+live pictures, recordings, exports, bookmarks, views, dashboards and maps shared with their roles, and alarms, each as far
+as their role allows. Where the role allows no alarms, they are left out.
+
+There is no **Configuration** and no assistant. The service refuses them everything else too, whatever a page asks for: the
+names of other servers and devices, users, roles and licences.
+
 ### Everyone else
 
 Somebody who is not an administrator sees what their role lets them read, and no more:
@@ -80,7 +87,8 @@ What a role needs, measured on XProtect 2026 R2:
 
 | To do this | The role needs |
 | --- | --- |
-| Sign in; see users, roles and their members | Management Server: *Connect* and *Read* |
+| Sign in to the Viewing mode | Cameras: *Read* of at least one camera |
+| Sign in with the Configuration; see users, roles and their members | Management Server: *Connect* and *Read* |
 | See cameras in the trees, the Overview and on their pages | Cameras: *Read* (overall, or on single cameras or device groups) |
 | Watch live pictures | Cameras: *View live* |
 | Watch recordings | Cameras: *Playback*; for the timeline and previous / next recording also *Read sequences* |
@@ -102,6 +110,7 @@ every five minutes of use. When it changed:
   changed"),
 - the page follows within a minute and says "You are in the Administrators role of Milestone now." or "You are
   no longer in the Administrators role of Milestone.",
+- who may no longer read the configuration keeps the Viewing mode; who may read it now signs in again to see it,
 - while you have changes that are not saved or a dialog open, the page waits: "Your rights changed; the page
   updates when you are done".
 
@@ -153,7 +162,7 @@ For the button of an identity provider see [there](../external-identity-provider
 | "Milestone does not take this Windows account. It needs a role in Milestone." | The password was right, but no role in Milestone has the account. |
 | "The management server does not offer sign-in with Windows accounts." | Sign-in with Windows accounts is switched off at the web server of the management server. |
 | "Too many wrong attempts. Wait a minute" | Too many wrong passwords in a minute: 5 for one user name from one address, 20 from one address, or 100 from everywhere together. A right password never counts. Wait a minute. |
-| "You cannot sign in here: …" | Your role needs *Connect* and *Read* under Management Server. |
+| "You cannot sign in here: …" | Your role lets you see no camera. It needs *Read* on cameras, or *Connect* and *Read* under Management Server. |
 | "The service account is not set up yet. …" | Do the [first setup](../installation/#first-setup) on the computer of the service. |
 | "The Milestone management server did not answer. The log of the service says more." | The management server is down, busy or not reachable. The sign-in gives up after 20 seconds. An administrator finds the cause in the [log](../../guide/activity-log/#log). |
 

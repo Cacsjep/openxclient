@@ -66,7 +66,7 @@ const newer = (a, b) => (Date.parse(a.time) || 0) - (Date.parse(b.time) || 0);
 const fits = (act, a) => (a.alert ? (act === 'acknowledge' || act === 'close') && a.state.level === 1
   : act === 'acknowledge' ? ![4, 11].includes(a.state.level) : act === 'hold' ? ![9, 11].includes(a.state.level) : act === 'close' ? a.state.level !== 11 : true);
 
-export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onPanel = () => {}, onStats = () => {}, onGiven = () => {}, onChanged = () => {}, onArchive = () => {}, quiet = () => false } = {}) {
+export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onPanel = () => {}, onStats = () => {}, onGiven = () => {}, onChanged = () => {}, onArchive = () => {}, onDenied = () => {}, quiet = () => false } = {}) {
   let dead = false;
   const open = new Map(); // id → alarm: the open ones, as read and then followed
   let given = null; // { title, alarms }: what a bar of the statistics counts, listed instead of the panel's own
@@ -76,6 +76,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   let first = true; // the alarms there are when the page comes are no news
   let since = Date.now();
   let error = '';
+  let denied = false; // Milestone does not let this user see alarms
   let filter = FILTERS.some(([v]) => v === kept('oxc.alarms.filter')) ? kept('oxc.alarms.filter') : 'open';
   let term = '';
   let picked = new Set();
@@ -606,6 +607,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   const announce = () => { if (!watchers.size) return; const s = snapshot(); for (const fn of [...watchers]) fn(s); };
 
   function count() {
+    onDenied(denied && !alertRows().length); // the finds of an object watch are listed here too
     let n = 0;
     let newest = null;
     let top = null;
@@ -663,8 +665,9 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       priorities = r.priorities || [];
       error = '';
       trouble = '';
+      denied = false;
       readAt = Date.now();
-    } catch (e) { error = trouble = e.message; }
+    } catch (e) { error = trouble = e.message; denied = e.status === 403; }
   }
 
   async function readChanges(now = false) {

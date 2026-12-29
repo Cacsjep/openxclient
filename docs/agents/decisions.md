@@ -6,6 +6,7 @@
 | --- | --- |
 | XProtect 2026 only | One version to measure and test; older systems get a sentence, not a fallback. |
 | Everyone signs in with their own Milestone login | Milestone decides what each person may do; no second permission system. |
+| Who may see cameras but not read the configuration signs in to the Viewing mode alone; decided by Milestone's answer at the sign-in, never chosen; the routes open to them are a list, not what Milestone lets through | Operators of the Smart Client have no "Read" under Management Server, and giving it to them shows them every user and role. Milestone names every hardware and recording server to everybody, so its refusals are no fence for the Configuration. |
 | Service account only for background work and shared reads | Needed without a user present; results are filtered per user. |
 | The typed name decides between Windows account and basic user (backslash or "@"), no switch on the sign-in card; never one way after the other | Nothing to choose for anybody; a second try with the same password is a second guess and can lock an account. A basic user whose name has an "@" is looked up first, so nobody is locked out. |
 | A new password Milestone asks for is set on our sign-in page, by the service account | Owner's decision (2026-12-16): nobody should need another client for it; the old password, taken by Milestone in the same request, is the proof of who asks. |

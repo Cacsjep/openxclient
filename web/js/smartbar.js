@@ -83,8 +83,8 @@ function readViewing() {
     const had = cache[k];
     if (had && (had.busy || now - had.at < AGE[k])) return had.busy;
     const who = S.user;
-    const busy = get(PATH[k]).then((body) => { if (S.user === who) cache[k] = { at: Date.now(), body }; }, () => { if (S.user === who) cache[k] = { at: had?.at || 0, body: had?.body || null }; });
-    cache[k] = { at: had?.at || 0, body: had?.body || null, busy };
+    const busy = get(PATH[k]).then((body) => { if (S.user === who) cache[k] = { at: Date.now(), body }; }, (e) => { if (S.user === who) cache[k] = { at: had?.at || 0, body: had?.body || null, denied: e.status === 403 }; });
+    cache[k] = { at: had?.at || 0, body: had?.body || null, denied: had?.denied, busy };
     return busy;
   }));
 }
@@ -96,6 +96,7 @@ const lower = (s) => String(s || '').toLowerCase();
 /** The pages of the Configuration, out of the tree it shows this user, and the camera pages by camera. */
 function configItems() {
   const out = [];
+  if (S.viewingOnly) return { out, camPage: new Map() };
   const camPage = new Map(); // camera id → { key, path }
   const seen = new Set();
   const walk = (list, path) => {
@@ -215,12 +216,12 @@ function commands() {
   const full = !!document.fullscreenElement;
   const cmd = (name, icon, run, search = '') => ({ id: `cmd:${name}`, kind: 'cmd', title: name, sub: '', icon, run, search });
   return [
-    mode === 'viewing' ? cmd('Configuration', ic('cog'), () => shell.setMode('config'), 'mode switch settings') : cmd('Viewing', ic('camera'), () => shell.setMode('viewing'), 'mode switch live cameras'),
+    S.viewingOnly ? null : mode === 'viewing' ? cmd('Configuration', ic('cog'), () => shell.setMode('config'), 'mode switch settings') : cmd('Viewing', ic('camera'), () => shell.setMode('viewing'), 'mode switch live cameras'),
     now && now.archive ? cmd('Live', ic('camera'), () => view(now.what), 'mode') : null,
     now && !now.archive ? cmd('Archive', ic('history'), () => view(`${now.what}/archive`), 'recordings playback mode') : null,
     now ? cmd('Go to a time…', ic('clock'), () => goToTime(now), 'archive recordings playback date jump') : null,
-    { ...cmd('Alarms', ic('bell'), () => view('alarms'), 'panel sheet'), title: mode === 'viewing' ? 'Alarms (Alt+A)' : 'Alarms' }, // the key works in the Viewing mode
-    cmd('Alarm statistics', ic('chart'), () => view('alarmstats'), 'count time camera priority state'),
+    cache.alarms?.denied ? null : { ...cmd('Alarms', ic('bell'), () => view('alarms'), 'panel sheet'), title: mode === 'viewing' ? 'Alarms (Alt+A)' : 'Alarms' }, // the key works in the Viewing mode
+    cache.alarms?.denied ? null : cmd('Alarm statistics', ic('chart'), () => view('alarmstats'), 'count time camera priority state'),
     mode === 'viewing' ? cmd('Sync views', ic('sync'), syncViews, 'refresh reload update folders dashboards maps milestone') : null,
     mode === 'viewing' ? cmd('Client Settings', ic('tune'), () => shell.settings(), 'options preferences key') : null, // as in the corner: in the Viewing mode only (owner's decision)
     ...(mode === 'viewing' ? viewingSettings(cmd) : []),
@@ -732,6 +733,7 @@ export function openSmartBar() {
   paint(false);
   // What is read for it comes in a moment later; the rows follow and the chosen one stays.
   readViewing().then(refresh);
+  if (S.viewingOnly) return; // the rest is of the assistant and the Configuration
   readEntries().then(() => { if (dialog === d) { paintChips(); paint(); } });
   if (!lastStatus()) rereadTree().then(refresh);
   if (!serversData()) rereadServers().then(refresh, () => {});

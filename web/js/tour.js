@@ -51,7 +51,7 @@ const docsLine = () => (S.docs ? [h('p', {}, 'The documentation lists every item
 const signs = 'You sign in with your own Milestone login, so Milestone decides what you may see and change. OpenXClient works beside the Management Client and the Smart Client and replaces neither.';
 const key = () => `${client.keys} opens the smart bar in either mode: type a few letters of a camera, a view, an alarm or a page and press Enter.`;
 
-/** The pages for who sees them: administrators, and everybody else (sub-administrators too). */
+/** The pages for who sees them: administrators, and everybody else (sub-administrators too; who has the Viewing mode alone is told of no other). */
 function pages(admin) {
   if (admin) {
     return [
@@ -64,7 +64,8 @@ function pages(admin) {
   }
   return [
     { title: 'OpenXClient', art: 'browser', text: ['OpenXClient shows the cameras of Milestone XProtect 2026 live and recorded, with their alarms and exports, in a browser.', signs] },
-    { title: 'Two modes, one key', art: 'modes', text: ['Viewing holds cameras live and recorded, alarms and exports. Configuration shows what Milestone lets you see and change. The round button at the top right switches between them.', key()] },
+    S.viewingOnly ? { title: 'One key', art: 'modes', text: [`${client.keys} opens the smart bar: type a few letters of a camera, a view or an alarm and press Enter.`] }
+      : { title: 'Two modes, one key', art: 'modes', text: ['Viewing holds cameras live and recorded, alarms and exports. Configuration shows what Milestone lets you see and change. The round button at the top right switches between them.', key()] },
     { title: 'Live, archive and export', art: 'archive', text: ['Several cameras play back on one clock, with a timeline of recordings and motion. Everything you pick opens in a tab, and a sequence shows the tabs in turn.', 'An export writes MP4, Matroska or still images of up to 16 cameras and 24 hours.'] },
     { title: 'Alarms beside the pictures', art: 'alarms', text: ['In the Viewing mode a strip at the foot of the side names the newest new alarm and how many there are; a press on it, or Alt+A, shows the alarms you may see over the cameras.', 'An alarm opens with its cameras, live or from its moment, and your grid stays as it is. Acknowledge, put on hold, close, assign or comment, one alarm or many at once.'] },
     { title: 'What stays in Milestone’s clients', art: 'beside', text: ['Audio, smart search and maps stay in the Smart Client. Exports here carry no audio, and the XProtect format with its signature and password is made there too.', ...docsLine()] },

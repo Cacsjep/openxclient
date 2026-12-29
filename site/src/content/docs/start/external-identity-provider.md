@@ -83,7 +83,7 @@ value: `roles` and `vms-guards`. Everybody who comes with that value has the rol
 ![The tab Claims of a role](../../../assets/screens/role-claims.png)
 
 Do this for every role, also for **Administrators** if somebody shall administer Milestone this way. Whoever comes
-without a fitting claim has no role and cannot sign in. The role needs *Connect* and *Read* under Management Server, as
+without a fitting claim has no role and cannot sign in. The role needs *Read* on cameras, or *Connect* and *Read* under Management Server, as
 for [everybody else](../signing-in/#who-may-sign-in).
 
 ## 3. At Milestone, once
@@ -128,7 +128,7 @@ Keep the window you configure in open until it works, and keep at least one admi
 | An error page of the provider that names the redirect address (Entra ID: AADSTS50011) | The address at the provider is not the one under **At the identity provider**, letter by letter. |
 | Milestone's own page says "An unexpected error has occurred." | The management server cannot reach the provider or does not trust its certificate, or the **Authority** is wrong. Open `<authority>/.well-known/openid-configuration` in a browser **on the management server**: it must show a text without a certificate warning. |
 | The provider accepts you, then Milestone shows an error | Mostly the client secret: wrong, its ID copied instead of its value, or past its end date. Type a new one. |
-| "You cannot sign in here: …" | No role goes by what the provider said about you. Compare the claim and its value with the tab **Claims** of the role, capital letters too, and check that the role allows *Connect* and *Read* under Management Server. |
+| "You cannot sign in here: …" | No role goes by what the provider said about you. Compare the claim and its value with the tab **Claims** of the role, capital letters too, and check that the role allows *Read* on cameras, or *Connect* and *Read* under Management Server. |
 | "This sign-in is not known here any more: …" | You took longer than ten minutes, went back in the browser, or began in another browser. Start again. |
 | "The sign-in through … was cancelled." | You pressed Cancel at the provider. |
 | "Milestone did not finish the sign-in through …" | An administrator finds more in the [log](../../guide/activity-log/#log), in the lines with `external sign-in`. |

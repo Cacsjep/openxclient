@@ -381,7 +381,7 @@ Rules and alarm definitions in detail:
   roles, devices, servers, rules and events), "Two modes, one key", "User groups and work schedules",
   "Roles at a glance", "What stays in Milestone’s clients"; everybody else (sub-administrators too)
   "OpenXClient", "Two modes, one key", "Live, archive and export", "Alarms beside the pictures" (always
-  shown) and "What stays in Milestone’s clients". The smart bar's key is said as `client.keys`. Pictures
+  shown) and "What stays in Milestone’s clients"; who is viewing only (5.1) gets "One key" in place of "Two modes, one key". The smart bar's key is said as `client.keys`. Pictures
   are drawings of kit tokens (`currentColor`, `--accent`), no screenshots; text 13 px, only the title
   larger. **Every sentence must be true in the code**: a change that makes one false changes the tour.
 - **No hint paragraphs.** A consequence belongs in the confirm or form dialog of the action
@@ -965,6 +965,7 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
   the pill) or Alt+A again lets it down, and so does **Escape** while the focus is in the sheet, after a menu, a list's
   selection and a search with text in it had it; the focus goes back to the strip. Opened by a key the focus goes to the
   list, by a press to the head. Open or not is kept in `oxc.view.panel` (`alarms` or nothing).
+- **Where Milestone refuses the alarms to this user** (403) there is no strip, no Alt+A and no command of the smart bar for them (`onDenied`), unless an object watch has finds to list; they are asked for again once a minute.
 - Panel: search (name, message, source), state filter (Open, New, In progress, On hold, Closed;
   `oxc.alarms.filter`), newest first, **one line per alarm** (owner's decision): state icon (bell New,
   tick In progress, pause On hold, ticked circle Closed) in the priority's colour, name (bold while New),
