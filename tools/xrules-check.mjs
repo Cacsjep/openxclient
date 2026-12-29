@@ -180,6 +180,8 @@ const typeSel = line1('Type').text.sel;
 const twoRows = { what: 'object', topic: '', where: [{ path: 'a', is: 'there' }, { path: '', is: 'contains', value: '' }], picks: [{ name: 'mine', path: 'b' }, { name: '', path: '' }] };
 assert.deepEqual(fillRow(twoRows, { list: 'where', at: 1 }, typeSel, 'Human').where, [{ path: 'a', is: 'there' }, { path: typeSel.path, is: 'contains', value: 'Human' }]);
 assert.deepEqual(fillRow(twoRows, { list: 'where', at: 0 }, typeSel, 'Human').where[0], { path: typeSel.path, is: 'there' });
+// A text a condition cannot hold leaves no value of before.
+assert.equal(fillRow({ ...twoRows, where: [{ path: 'a', is: 'is', value: 'old' }] }, { list: 'where', at: 0 }, typeSel, 'x'.repeat(201)).where[0].value, '');
 assert.equal(fillRow(twoRows, { list: 'picks', at: 0 }, typeSel, 'Human').picks[0].name, 'mine');
 assert.deepEqual(fillRow(twoRows, { list: 'picks', at: 1 }, typeSel, 'Human').picks[1], { name: proposed(typeSel), path: typeSel.path });
 assert.deepEqual(fillRow(twoRows, { list: 'picks', at: 1 }, item, 'x'), { what: 'event', topic: item.topic, where: [], picks: [{ name: proposed(item), path: item.path }] });

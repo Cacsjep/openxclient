@@ -94,7 +94,8 @@ pub struct Watch {
     pub fires: Fires,
 }
 
-/// What a packet says to a node: the values of the first item that meets every condition, in the order of the picks.
+/// What a packet says to a node: the values of the first item that meets every condition, in the order of the picks. An
+/// event that only tells how things stand gives way to one that happened.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Match {
     pub values: Vec<Picked>,
@@ -385,6 +386,7 @@ impl Watch {
         let mut budget = Budget { left: VISITS_AT_MOST, over: false };
         let objects = (self.what == What::Object).then(|| frames(doc).flat_map(|frame| named(frame, "Object")));
         let events = (self.what == What::Event).then(|| notifications(doc).filter(|n| topic_of(*n) == Some(self.topic.as_str())));
+        let mut standing = None;
         for item in objects.into_iter().flatten().chain(events.into_iter().flatten()) {
             let meets = conditions.iter().all(|(condition, path)| path.as_ref().is_some_and(|path| condition.holds(path, item, &mut budget)));
             // Half read, "is not" would hold: nothing is said at all.
@@ -407,9 +409,16 @@ impl Watch {
                     (name.to_string(), first)
                 })
                 .collect();
-            return (!budget.over).then(|| Match { values, initialized: self.what == What::Event && initialized(item) });
+            if budget.over {
+                return None;
+            }
+            let found = Match { values, initialized: self.what == What::Event && initialized(item) };
+            if !found.initialized {
+                return Some(found);
+            }
+            standing.get_or_insert(found);
         }
-        None
+        standing
     }
 }
 
@@ -514,6 +523,13 @@ mod tests {
         assert_eq!(found("tns:a/Plates", "Changed"), Some(Match { values: vec![], initialized: false }));
         assert!(found("tns:a/Plates", "Initialized").unwrap().initialized);
         assert_eq!((found("tns:a/Other", "Changed"), said(&w, &frame(&object(1, "Human", "1")))), (None, None));
+    }
+
+    #[test]
+    fn an_event_that_happened_is_found_behind_one_that_only_tells_how_things_stand() {
+        let w = watch(json!({ "what": "event", "topic": "t" }));
+        let both = [event("t", "Initialized", ""), event("t", "Changed", "")].concat();
+        assert!(!said(&w, &stream(&both)).unwrap().initialized);
     }
 
     #[test]

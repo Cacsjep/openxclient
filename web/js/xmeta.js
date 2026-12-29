@@ -121,7 +121,7 @@ export function fillRow(draft, row, sel, text) {
   const was = draft[row.list][row.at] || {};
   const names = other ? [] : draft.picks.filter((_, at) => at !== row.at).map((p) => p.name);
   const now = row.list === 'picks' ? { name: was.name || nameFor(proposed(sel), names), path: sel.path }
-    : { ...was, path: sel.path, is: was.is || 'is', ...(was.is !== 'there' && oneLine(text) ? { value: text } : {}) };
+    : { ...was, path: sel.path, is: was.is || 'is', ...(was.is !== 'there' ? { value: oneLine(text) ? text : '' } : {}) };
   if (other) return { what: sel.what, topic: sel.topic, where: [], picks: [], [row.list]: [now] };
   return { ...draft, [row.list]: draft[row.list].map((x, at) => (at === row.at ? now : x)) };
 }
@@ -154,7 +154,7 @@ export function pickFromRecordings({ node, apply, row = null }) {
   let found = false; // the packets asked for last are there
   let ended = false;
   let dialog = null;
-  let painting = null; // indented and painted of metadata.js, which needs a document to be read
+  let painting = null; // milliseconds, indented and painted of metadata.js, which needs a document to be read
 
   const range = h('ak-seg', { value: minutes, label: 'Time range' }, RANGES.map(([v, text]) => h('option', { value: v }, text)));
   const search = h('ak-field', { type: 'search', 'aria-label': 'Search in the XML', placeholder: 'Search in the XML…', class: 'grow', maxlength: '200' });
@@ -212,7 +212,7 @@ export function pickFromRecordings({ node, apply, row = null }) {
       const caption = of === day ? null : h('div', { class: 'md-day sec' }, when(p.time, 'weekshort'));
       day = of;
       return [caption, h('button', { class: 'xr-meta-row mono', type: 'button', 'aria-current': String(p === chosen), onclick: () => { chosen = p; paintPackets(); paintPacket(); } },
-        `${when(p.time, 'time')}.${String(new Date(p.time).getMilliseconds()).padStart(3, '0')}`)];
+        painting.milliseconds(p.time))];
     });
     // Nothing at all in the time is told from nothing that matches by what the left column heard.
     const empty = packets.length ? null : note(kinds && !kinds.packets ? 'Nothing was recorded in this time.' : older ? 'Nothing matches so far.' : 'Nothing matches in this time.');

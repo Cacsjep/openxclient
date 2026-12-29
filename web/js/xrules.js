@@ -600,6 +600,7 @@ export function xrulesPage(main, { chrome, param }) {
       socket = null;
       status = null;
       paintLive();
+      paintFacts();
       // 4401: the session is over, the next request says so.
       if (!gone && e.code !== 4401) later();
     };
