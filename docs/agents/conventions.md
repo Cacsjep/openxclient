@@ -1311,7 +1311,7 @@ take what it is sent, or falls behind the hub, is closed. Deleting a data point 
   another kind starts them anew. Where the point is not known, the fields of the node say the kind (`nodeKind`).
 
 **XRules** (under "Rules and events", administrators only; `xrules.js`, `xstore.js`, `xnode.js`, `xbottom.js`,
-`xpoints.js`, `xwords.js`, the canvas `xcanvas.js`, styles `xr-` in `app.css`) is where rules of 4.5.15 are built
+`xpoints.js`, `xwords.js`, the canvas `xcanvas.js` with `xadd.js`, styles `xr-` in `app.css`) is where rules of 4.5.15 are built
 and watched.
 
 - The rules are items of the tree (owner): the folder "XRules" holds "Data points" and then the rules in natural order,
@@ -1332,6 +1332,13 @@ and watched.
   wider, up to 40 % of the page, a double press goes back, and the width is kept in the browser (`oxc.xrules.panel`).
   Below: the events that come in and the runs of the rules. The height between the two is dragged or set with the arrow
   keys and kept in the browser (`oxc.xrules.split`). The data points have the whole height, with nothing below.
+- **Adding a node** (owner's choice of a draft, "search first"): "Add a node" of the tools, `A` with no chosen node that
+  puts something out, and "Add…" of an empty canvas open one dialog (`xadd.js`): a search that has the focus, chips of
+  the families, the kinds by family and beside them the marked one as a new node looks, with what it takes, puts out,
+  asks for, gives and holds. The search matches the name, the description and a few other words per kind; a name that
+  begins with what is typed stands first in its family and is marked. ↑ ↓ mark, Enter and one press add, Escape empties
+  the search and then closes; hovering only marks. "+" on a wire, a wire let go on empty canvas and "+ condition" keep
+  small menus of what fits. A fact of a kind in `FACTS` must be true of the service (`lacks`, `values_of`).
 - The canvas (owner's choice of a draft, "logic on the wire"; top to bottom by the owner's word): a rule runs from
   events and time nodes at the top to actions at the bottom; an output is at the bottom middle, inputs are on top, wires
   leave and enter upright. Events, time nodes and actions are pills with the icon in a round badge, the name and one

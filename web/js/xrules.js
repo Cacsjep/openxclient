@@ -52,7 +52,7 @@ export function xrulesPage(main, { chrome, param }) {
   const under = (e) => { const r = e.currentTarget.getBoundingClientRect(); return [r.left, r.bottom + 4]; };
   // The tools of the canvas float in it, in the look of those of a map.
   const tool = (label, drawing, run) => h('button', { type: 'button', class: 'mp-tb', 'aria-label': label, 'data-tip': label, onclick: run }, drawing);
-  const addButton = tool('Add a node', icon('plus'), (e) => canvas.addMenu(...under(e)));
+  const addButton = tool('Add a node', icon('plus'), () => canvas.openAdd());
   const tidyButton = h('button', { type: 'button', class: 'mp-tb xr-word', onclick: () => canvas.tidy() }, 'Tidy up');
   const undoButton = tool('Undo', icon('undo'), () => canvas.undo());
   const redoButton = tool('Redo', icon('undo', 'i xr-mirrored'), () => canvas.redo());

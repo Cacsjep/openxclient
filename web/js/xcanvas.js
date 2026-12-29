@@ -5,6 +5,7 @@
 // is the service's (xrules.rs): kinds, inputs and limits here say the same.
 import { h, icon, toast } from './util.js';
 import { menuAt, closeDialogs } from './ui.js';
+import { addDialog } from './xadd.js';
 import { copyOf, daysList, hostOf, modbusWrites, nodeKind, quoted, RELATIONS, TABLES } from './xwords.js';
 import { bare, isStep, restored } from './xsecret.js';
 
@@ -470,7 +471,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   const space = h('div', { class: 'xr-space' }, world);
   const scroll = h('div', { class: 'xr-scroll', tabindex: '0', role: 'application', 'aria-label': 'The nodes of the rule. Arrow keys choose a node, A adds one, C starts a wire.' }, space);
   const hint = h('div', { class: 'xr-hint', hidden: true }, h('p', {}, 'Add an event to start a rule.'),
-    h('button', { class: 'pill small', type: 'button', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); addMenu(r.left, r.bottom + 4); } }, 'Add…'));
+    h('button', { class: 'pill small', type: 'button', onclick: () => openAdd() }, 'Add…'));
   const legend = h('div', { class: 'xr-legend', 'aria-hidden': 'true' }, h('span', {}, h('i', {}), 'State, true or false'));
   const live = h('div', { class: 'xr-live', 'aria-live': 'polite' });
   const notice = h('div', { class: 'xr-old', hidden: true }, h('span', {}, 'This rule was arranged from left to right. Tidy up arranges it from top to bottom.'),
@@ -999,9 +1000,20 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   const LOGIC = ofFamily('logic');
   const ACTIONS = ofFamily('action');
 
-  /** "Add a node": the four families, each with its kinds. */
-  function addMenu(x, y, at) {
-    openMenu(x, y, Object.entries(FAMILIES).map(([family, label]) => ({ label, items: entries(ofFamily(family), (k) => add(k, at)) })), 'Add a node');
+  /** A new node of a kind as a canvas draws it, by itself. */
+  function look(kind) {
+    const canvas = ruleCanvas({ rule: { nodes: [{ id: 'n1', kind, x: 0, y: 0, ...KINDS[kind].make() }], wires: [] }, describe });
+    const node = canvas.el.querySelector('.xr-node');
+    canvas.stop();
+    node.removeAttribute('id');
+    node.style.left = '';
+    node.style.top = '';
+    return node;
+  }
+
+  /** "Add a node": the dialog of every kind (xadd.js). */
+  function openAdd() {
+    menu = addDialog({ kinds: KINDS, families: FAMILIES, icons: ICONS, full: data.nodes.length >= NODES_AT_MOST, look, add: (k) => add(k) });
   }
 
   const conditionMenu = (x, y, only) => openMenu(x, y, entries(ofFamily('state'), (k) => addCondition(only, k)), 'Add a condition');
@@ -1325,7 +1337,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       const at = menuPlace();
       const n = picked();
       if (n && KINDS[n.kind].out) followMenu(at.x, at.y, n.id);
-      else addMenu(at.x, at.y);
+      else openAdd();
     } else return;
     e.preventDefault();
     e.stopPropagation();
@@ -1432,7 +1444,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     forget,
     /** The words of the nodes are drawn again: a name has arrived. */
     repaint: () => render(),
-    addMenu: (x, y) => addMenu(x, y),
+    openAdd,
     getRule: () => copyOf(data),
     update,
     select,
