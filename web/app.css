@@ -2341,14 +2341,8 @@ ak-dialog.xr-add dialog.ak-dialog { width: min(560px, calc(100vw - 32px)); heigh
 .xr-add-keys { flex: none; display: flex; gap: 14px; padding: 8px 10px 0; border-top: 1px solid var(--sep); font-size: 12px; color: var(--sec); }
 .xr-add-keys kbd { font: 11px var(--mono, monospace); border: 1px solid var(--sep); border-radius: 4px; padding: 0 5px; }
 .xr-legend { position: absolute; left: 14px; bottom: 14px; display: flex; gap: 16px; padding: 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--panel) 85%, transparent); font-size: 11px; color: var(--sec); pointer-events: none; }
-/* Said above the canvas of a rule that was arranged from left to right. */
-.xr-old { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 10px; min-height: 36px; box-sizing: border-box; padding: 4px 8px 4px 14px; border-bottom: 1px solid var(--sep); font-size: 12px; color: var(--sec); }
-.xr-old[hidden] { display: none; } .xr-old > span { flex: 1; min-width: 0; } .xr-old > button { flex: none; }
-.xr-sideways > .xr-scroll { top: 52px; }
-.xr-stage:has(.xr-sideways) .xr-replay { top: 62px; }
 /* While a run is shown, its bar lies above the drawing, not over the events at its top. */
 .xr-stage:has(> .xr-replay:not([hidden])) .xr-scroll { top: 56px; }
-.xr-stage:has(> .xr-replay:not([hidden])) .xr-sideways > .xr-scroll { top: 108px; }
 .xr-legend[hidden] { display: none; } .xr-legend span { display: flex; align-items: center; gap: 6px; } .xr-legend i { width: 22px; border-top: 1.5px solid var(--xr-state); }
 .xr-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
@@ -2380,14 +2374,12 @@ ak-dialog.xr-add dialog.ak-dialog { width: min(560px, calc(100vw - 32px)); heigh
 .xr-onoff { display: flex; align-items: center; gap: 6px; }
 .xr-stage { flex: 1; min-width: 0; min-height: 0; position: relative; }
 .xr-stage > .xr { min-height: 0; border: 1px solid var(--sep); }
-.xr-replay { position: absolute; z-index: 5; left: 0; right: 190px; margin-inline: auto; top: 10px; display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 14px; border: 1px solid var(--accent); border-radius: 999px; background: var(--surface); font-size: 13px; white-space: nowrap; }
+.xr-replay { position: absolute; z-index: 5; left: 0; right: 140px; margin-inline: auto; top: 10px; display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 14px; border: 1px solid var(--accent); border-radius: 999px; background: var(--surface); font-size: 13px; white-space: nowrap; }
 .xr-replay[hidden] { display: none; }
-.xr-replay { width: fit-content; max-width: calc(100% - 200px); box-sizing: border-box; white-space: normal; border-radius: 16px; } /* centred in what the tools leave */
-/* The tools of the canvas, at its top right, clear of its scroll bar; below the line about a sideways rule where that shows. */
+.xr-replay { width: fit-content; max-width: calc(100% - 150px); box-sizing: border-box; white-space: normal; border-radius: 16px; } /* centred in what the tools leave */
+/* The tools of the canvas, at its top right, clear of its scroll bar. */
 .xr-tools { position: absolute; z-index: 5; top: 10px; right: 18px; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: var(--r); background: var(--group); box-shadow: var(--shadow); }
-.xr-stage:has(.xr-sideways) .xr-tools { top: 62px; }
 .xr-tools svg { width: 16px; height: 16px; display: block; }
-.xr-tools > .xr-word { width: auto; padding: 0 8px; font: inherit; font-size: 13px; }
 .xr-older-said { color: var(--orange); }
 /* The dialog of a node (xdialog.js): its form, and at its right the help while that is open. */
 ak-dialog.xr-dlg dialog.ak-dialog { width: min(560px, calc(100vw - 32px)); transition: width var(--t2) var(--ease-out), opacity var(--t2) var(--ease-out), transform var(--t2) var(--ease-out), overlay var(--t2) allow-discrete, display var(--t2) allow-discrete; }

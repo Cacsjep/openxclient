@@ -25,8 +25,6 @@ const PILL_H = 30;
 const CHIP_H = 22; // chips and joins
 const GRID = 10;
 const GAP = 30; // between a node and the one below it: room for the "+" on the wire
-const BESIDE = 20; // between nodes side by side
-const APART = 32; // between chains that are not joined
 
 const snap = (v) => Math.round(v / GRID) * GRID;
 const lower = (text) => text.charAt(0).toLowerCase() + text.slice(1);
@@ -230,175 +228,6 @@ function foldsOf(rule) {
   return out;
 }
 
-/**
- * Nodes of one row, in their order, each as near to where it wants to be as the others let it: those that would cover
- * each other are moved together, around the middle of what they want. `items` are { want, width, gap } by their centre;
- * the answer is the centres.
- */
-function spread(items) {
-  const blocks = [];
-  for (const item of items) {
-    let block = { at: [0], items: [item], mid: item.want };
-    for (let before = blocks.at(-1); before; before = blocks.at(-1)) {
-      const last = before.items.at(-1);
-      const step = before.at.at(-1) + (last.width + block.items[0].width) / 2 + last.gap;
-      if (before.mid + step <= block.mid) break;
-      const at = [...before.at, ...block.at.map((a) => a + step)];
-      const all = [...before.items, ...block.items];
-      block = { at, items: all, mid: all.reduce((sum, x, i) => sum + x.want - at[i], 0) / all.length };
-      blocks.pop();
-    }
-    blocks.push(block);
-  }
-  return blocks.flatMap((b) => b.at.map((a) => b.mid + a));
-}
-
-/**
- * Where "Tidy up" puts the nodes that are drawn: Map id → { x, y }. Each connected part is a column of its own, in rows
- * from top to bottom: a chain stands straight, what follows the same output side by side below it, what leads into the
- * same join side by side above it, and a state that is drawn to the right of what takes it. Actions that do not fit
- * side by side into `room` take a further row.
- */
-function layout(rule, { folded, widthOf, room }) {
-  const nodes = rule.nodes.filter((n) => !folded.has(n.id)).sort((a, b) => a.x - b.x || a.y - b.y);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const into = new Map(nodes.map((n) => [n.id, []]));
-  const outOf = new Map(nodes.map((n) => [n.id, []]));
-  for (const w of [...rule.wires].sort((a, b) => a.slot - b.slot)) {
-    if (!byId.has(w.from) || !byId.has(w.to)) continue;
-    into.get(w.to).push(w.from);
-    outOf.get(w.from).push(w.to);
-  }
-  const isState = (id) => KINDS[byId.get(id).kind].out === 'state';
-  const tallOf = (id) => heightFor(byId.get(id).kind);
-  const before = (id) => into.get(id).filter((f) => !isState(f));
-  const depth = new Map();
-  const deep = (id, on) => {
-    if (depth.has(id)) return depth.get(id);
-    if (on.has(id)) return 0; // a circle cannot be made here; a stored one must not hang the page
-    on.add(id);
-    const d = Math.max(0, ...before(id).map((from) => deep(from, on) + 1));
-    depth.set(id, d);
-    return d;
-  };
-  for (const n of nodes) deep(n.id, new Set());
-  // What starts something stands right above what it starts.
-  for (const n of nodes) {
-    if (!into.get(n.id).length && outOf.get(n.id).length) depth.set(n.id, Math.max(0, Math.min(...outOf.get(n.id).map((to) => depth.get(to))) - 1));
-  }
-
-  const seen = new Set();
-  const places = new Map();
-  let left = 0;
-  const parts = [];
-  for (const first of nodes) {
-    if (seen.has(first.id)) continue;
-    const part = [first.id];
-    seen.add(first.id);
-    for (const id of part) {
-      for (const next of [...into.get(id), ...outOf.get(id)]) if (!seen.has(next)) { seen.add(next); part.push(next); }
-    }
-    parts.push(part);
-  }
-  for (const part of parts) {
-    // The order from left to right: that of the inputs, followed back from the ends.
-    const order = new Map();
-    const visit = (id) => {
-      if (order.has(id)) return;
-      order.set(id, 0);
-      for (const from of into.get(id)) visit(from);
-      order.set(id, order.size);
-    };
-    part.filter((id) => !outOf.get(id).length).sort((a, b) => byId.get(a).x - byId.get(b).x).forEach(visit);
-    part.forEach(visit);
-
-    const flow = part.filter((id) => !isState(id)).sort((a, b) => order.get(a) - order.get(b));
-    const byDepth = [];
-    for (const id of flow) (byDepth[depth.get(id)] ||= []).push(id);
-    const rows = []; // { ids, split }
-    for (const ids of byDepth.filter(Boolean)) {
-      const wide = ids.reduce((sum, id) => sum + widthOf(id) + BESIDE, -BESIDE);
-      if (wide <= room || ids.some((id) => outOf.get(id).length)) { rows.push({ ids }); continue; }
-      let row = [];
-      let used = 0;
-      for (const id of ids) {
-        if (row.length && used + 12 + widthOf(id) > room) { rows.push({ ids: row, split: true }); row = []; used = 0; }
-        used += (row.length ? 12 : 0) + widthOf(id);
-        row.push(id);
-      }
-      rows.push({ ids: row, split: true });
-    }
-
-    const at = new Map(); // id → centre
-    const gapOf = (row) => (row.split ? 12 : BESIDE);
-    const settle = (row, want) => {
-      const items = row.ids.map((id) => ({ want: want(id), width: widthOf(id), gap: gapOf(row) }));
-      spread(items).forEach((x, i) => at.set(row.ids[i], x));
-    };
-    const mean = (ids, or) => (ids.length ? ids.reduce((sum, id) => sum + at.get(id), 0) / ids.length : or);
-    for (const row of rows) {
-      let x = 0;
-      for (const id of row.ids) { at.set(id, x + widthOf(id) / 2); x += widthOf(id) + gapOf(row); }
-    }
-    const down = () => { for (const row of rows) settle(row, (id) => mean(before(id), at.get(id))); };
-    for (let pass = 0; pass < 4; pass += 1) {
-      down();
-      for (const row of [...rows].reverse()) settle(row, (id) => mean(outOf.get(id), at.get(id)));
-    }
-    down();
-    // The wire to a further row of actions runs down between two of the row above it.
-    for (const row of rows) {
-      if (!row.split || row.ids.length !== 2) continue;
-      const axis = mean(before(row.ids[0]), null);
-      if (axis === null) continue;
-      at.set(row.ids[0], axis - 6 - widthOf(row.ids[0]) / 2);
-      at.set(row.ids[1], axis + 6 + widthOf(row.ids[1]) / 2);
-    }
-
-    const mid = new Map(); // id → height of its centre
-    let bottom = 20;
-    rows.forEach((row, i) => {
-      const tall = Math.max(...row.ids.map(tallOf));
-      const top = bottom + (!i ? 0 : row.split && rows[i - 1].split ? 12 : GAP);
-      for (const id of row.ids) mid.set(id, top + tall / 2);
-      bottom = top + tall;
-    });
-    // A state that is drawn stands beside what takes it, below another that is there.
-    let under = -Infinity;
-    for (const id of part.filter(isState).sort((a, b) => order.get(a) - order.get(b))) {
-      const takers = outOf.get(id).filter((to) => mid.has(to));
-      let y = takers.length ? takers.reduce((sum, to) => sum + mid.get(to), 0) / takers.length : 20 + CHIP_H / 2;
-      y = Math.max(y, under + CHIP_H + 12);
-      const beside = [...mid.keys()].filter((o) => Math.abs(mid.get(o) - y) < (tallOf(o) + CHIP_H) / 2 + 4);
-      const right = Math.max(...beside.map((o) => at.get(o) + widthOf(o) / 2), ...takers.map((o) => at.get(o) + widthOf(o) / 2), -30);
-      at.set(id, right + 30 + widthOf(id) / 2);
-      mid.set(id, y);
-      under = y;
-    }
-
-    const least = Math.min(...part.map((id) => at.get(id) - widthOf(id) / 2));
-    for (const id of part) places.set(id, { x: left + at.get(id) - least, y: Math.round(mid.get(id) - LINE) });
-    left += Math.max(...part.map((id) => at.get(id) + widthOf(id) / 2)) - least + APART;
-  }
-  // A margin at the left, a small one where the drawing needs the whole width.
-  const margin = left - APART > room - 14 ? 6 : 20;
-  for (const p of places.values()) p.x = snap(p.x + margin - AXIS);
-  return places;
-}
-
-/**
- * Whether a rule was arranged from left to right: it is wider than high, its wires run mostly to the right and none runs
- * straight down (what follows one output side by side, from top to bottom, has one of those).
- */
-function sideways(rule) {
-  const at = new Map(rule.nodes.map((n) => [n.id, n]));
-  const wires = rule.wires.filter((w) => at.has(w.from) && at.has(w.to) && KINDS[at.get(w.from).kind].out === 'event')
-    .map((w) => ({ dx: at.get(w.to).x - at.get(w.from).x, dy: at.get(w.to).y - at.get(w.from).y }));
-  const span = (key) => Math.max(...rule.nodes.map((n) => n[key])) - Math.min(...rule.nodes.map((n) => n[key]));
-  return wires.filter((w) => w.dx > Math.abs(w.dy)).length * 2 > wires.length
-    && !wires.some((w) => Math.abs(w.dx) < 60 && w.dy > 40) && span('x') > span('y');
-}
-
 /** The entry of `list` ({ key, x, y }) nearest to `at` in the direction of an arrow key, or null. */
 function nearest(list, at, key) {
   const [ax, ay] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[key];
@@ -461,7 +290,6 @@ export function ruleCanvas({ rule, onChange, onSettings, describe = nodeWords, p
   const wires = new Map(); // key → { line, hit, group, wire }, those that are drawn
   let folded = new Map(); // state node → the "Only if" it is said in (foldsOf), as last drawn
   let subsDrawn = ''; // what the conditions beside the chosen "Only if" were drawn from
-  let old = false; // the rule was opened arranged from left to right, and nothing was said to that yet
   const flashing = new Map(); // element → timer
   let plusKey = null;
   let plusTimer = 0;
@@ -482,10 +310,7 @@ export function ruleCanvas({ rule, onChange, onSettings, describe = nodeWords, p
     h('button', { class: 'pill small', type: 'button', onclick: () => openAdd() }, 'Add…'));
   const legend = h('div', { class: 'xr-legend', 'aria-hidden': 'true' }, h('span', {}, h('i', {}), 'State, true or false'));
   const live = h('div', { class: 'xr-live', 'aria-live': 'polite' });
-  const notice = h('div', { class: 'xr-old', hidden: true }, h('span', {}, 'This rule was arranged from left to right. Tidy up arranges it from top to bottom.'),
-    h('button', { class: 'pill tiny', type: 'button', onclick: () => { tidy(); scroll.focus({ preventScroll: true }); } }, 'Tidy up'),
-    h('button', { class: 'xr-x', type: 'button', 'aria-label': 'Close', title: 'Close', onclick: () => { noticed(false); scroll.focus({ preventScroll: true }); } }, icon('close')));
-  const el = h('div', { class: 'xr' }, notice, scroll, hint, legend, live);
+  const el = h('div', { class: 'xr' }, scroll, hint, legend, live);
 
   const nodeOf = (id) => data.nodes.find((n) => n.id === id);
   const keyOf = (w) => `${w.from}>${w.to}:${w.slot}`;
@@ -753,12 +578,6 @@ export function ruleCanvas({ rule, onChange, onSettings, describe = nodeWords, p
     v.el.style.setProperty('--xr-w', `${b.w}px`);
   }
 
-  function noticed(on) {
-    old = on;
-    notice.hidden = !on;
-    el.classList.toggle('xr-sideways', on);
-  }
-
   function drawWire(view) {
     const from = nodeOf(view.wire.from);
     const to = nodeOf(view.wire.to);
@@ -1020,16 +839,6 @@ export function ruleCanvas({ rule, onChange, onSettings, describe = nodeWords, p
       data.wires = data.wires.filter((w) => !gone.has(w.from) && !gone.has(w.to) && keyOf(w) !== wire);
       closeSlots(data);
     });
-  }
-
-  function tidy() {
-    noticed(false);
-    change(() => {
-      const places = layout(data, { folded, widthOf, room: (scroll.clientWidth || 10000) - 10 });
-      for (const n of data.nodes) Object.assign(n, places.get(n.id));
-    });
-    scroll.scrollLeft = 0;
-    scroll.scrollTop = 0;
   }
 
   // ---------- menus
@@ -1420,7 +1229,6 @@ export function ruleCanvas({ rule, onChange, onSettings, describe = nodeWords, p
       selected = null;
       scroll.scrollLeft = 0;
       scroll.scrollTop = 0;
-      noticed(sideways(data));
     } else if ((selected?.node && !nodeOf(selected.node)) || (selected?.wire && !data.wires.some((w) => keyOf(w) === selected.wire))) {
       selected = null;
     }
@@ -1493,7 +1301,6 @@ export function ruleCanvas({ rule, onChange, onSettings, describe = nodeWords, p
     setStatus,
     flash,
     light,
-    tidy,
     undo,
     redo,
     canUndo: () => past.length > 0,
