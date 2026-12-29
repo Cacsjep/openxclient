@@ -1318,6 +1318,19 @@ point" action, but for a `value` that is `writable`) and shown everywhere as `<c
   `{source}` the shown name. A test by hand carries the present value. A rule that writes the point it waits for is refused, and over several rules it counts in
   the check for rules that trigger each other.
 
+**A value of an MQTT topic is a data point of the broker's connector** (`xmqtt.rs` `Topic`), with `mqtt`: `topic` (one, without `+` and `#`), `qos`
+(0 or 1), `path` (a JSON path as a pick's; empty: the whole message) and `stale` (minutes without a value after which it is `old`; 0: never, at most
+10080). Its kind is chosen when it is made; a message becomes the value as a picked one does. Never written by rules. It counts in the 500 of the Modbus ones.
+
+- Heard while the connector is on, whether a rule uses it or not; its topic is subscribed with those of the nodes. A new or changed one whose topic is covered
+  by a subscription that is there has that one sent again, so that a kept message comes.
+- **A kept (retained) message fills it, but its value is no event**; that an `old` one is current again is.
+- A message of another kind is a trouble of the point ("The message is not a number") and leaves value and state. So is a JSON message without the path, but only until
+  the first value came: many devices send only what changed.
+- When "Connected" goes off all of them are `old`; a short break changes nothing. Each is good again with its next message.
+- A rule that sends to the topic (without places) of a point it waits for is refused, and it counts in the check for rules that trigger each other. Checked when a
+  rule is saved, not when a point is.
+
 Two kinds speak MQTT 3.1.1 (`xmqtt.rs`, 5.14):
 
 - **`mqtt`, "MQTT message arrives"** (starts a rule, as an event): `connector`, `topic` (1 to 300 characters, `+` and `#`,
@@ -1340,7 +1353,7 @@ Two kinds speak MQTT 3.1.1 (`xmqtt.rs`, 5.14):
 - A `mqttSend` with a topic without places that an `mqtt` node of the same connector hears counts in the check for rules
   that trigger each other, as an event does.
 
-**A value of a Modbus TCP device is a data point of its connector** (`source.what` `value`, `points.rs` `add_register`; `xmodbus.rs`, 5.13), with
+**A value of a Modbus TCP device is a data point of its connector** (`source.what` `value`, `points.rs` `add_read_point`; `xmodbus.rs`, 5.13), with
 `modbus` (`Register`): `unit` (0 to 255, 1), `table` (`coil`, `input` (discrete input), `holding`, `inputRegister`), `address`
 (0 to 65535 as sent on the wire, zero-based), of registers `type` (`uint16`, `int16`, `uint32`, `int32`, `float32`), `order` of
 the two words of a 32-bit value (`high` first, or `low`) and `factor` (finite, not 0; the number read is multiplied with
@@ -1396,8 +1409,8 @@ The service side (`api\xrules.rs`, administrators only but for the hook; a rule 
 | `POST /api/xrules/{id}/press` `{"node"}` | `{"ok":true}`: the "Button" node of the rule **as saved** is pressed; the run arrives as a row. 404 "This node no longer exists" for a node of another kind, 400 for a rule that is off or paused by the limit. 30 a minute, with tests and runs by hand |
 | `POST /api/xrules/{id}/test` `{"node","act"}`, `…/run` `{"node"}` | `{"ok":true}`; what came of it arrives as a row. 404 "This node no longer exists" for a node of another kind |
 | `GET /api/connectors` | `{"connectors":[{…, "rules":["name"], "state":{"ok","said","time"} or null, "errors":[{"time","last","times","doing","of","said"}]}]}` by name; `state` is null while it is off or not used since the start or a change |
-| `POST /api/connectors/{id}/points` `{name, unit, modbus}`, `PUT` and `DELETE /api/connectors/{id}/points/{point}` (`PUT` with `modified`) | the data point as `GET /api/points` has it; `{"ok":true}`, with `shown` where dashboards or maps showed it. 409 when changed meanwhile, a name is taken, 500 are there or a rule uses it; 400 for an MQTT connector. 30 a minute |
-| `POST /api/connectors/{id}/points/read` `{modbus}` | `{"ok","said"}`: that register read once (the value, or why not); nothing kept, no Activity entry. 30 a minute |
+| `POST /api/connectors/{id}/points` `{name, unit, modbus}` or, of an MQTT one, `{name, kind, unit, mqtt}`, `PUT` and `DELETE /api/connectors/{id}/points/{point}` (`PUT` with `modified`) | the data point as `GET /api/points` has it; `{"ok":true}`, with `shown` where dashboards or maps showed it. 409 when changed meanwhile, a name is taken, 500 are there or a rule uses it; 400 for what the other kind of connector reads. 30 a minute |
+| `POST /api/connectors/{id}/points/read` `{modbus}` or `{kind, mqtt}` | `{"ok","said"}`: that register read once, or one message of the topic waited for 8 s over a connection of its own (the value, or why not), then with `message`, its first 2000 characters; nothing kept, no Activity entry. 30 a minute |
 | `POST /api/connectors`, `PUT …/{id}` (with `modified`), `DELETE …/{id}` | the stored one, `{"ok":true}`; 409 for a name that is taken, one changed meanwhile, the 33rd, and the deletion of one a rule uses. 30 a minute |
 | `POST /api/connectors/{id}/test` | `{"ok","said"}`: connected to the stored address, at a broker with the sign-in, and closed again; no Activity entry. 30 a minute |
 | `POST /api/xrules/metadata/sends` `{device, minutes}` (3 days at most) | `{sends:[{what, name, packets, last}], from, to, packets}`: what a metadata device recorded, by class and topic; `from` is how far back 15 s or 50 000 packets reached. 30 a minute, with `try` |
@@ -1597,7 +1610,7 @@ and watched.
 - A value that is not current is dimmed (`markOld`) with "No current value since …", on a widget "since …" beside the name; one never read is "Not read yet".
 - A new connector asks for its kind (Modbus TCP, MQTT); from a node it is that of the node. The port of a broker follows the
   switch "Encryption (TLS)" while it is the usual one.
-- **A value of a Modbus connector** (`xregister.js`): "New data point" on the page of the connector, "Edit…" and "Delete…" in its row; the
+- **A value of a connector** (`xconnpoint.js`; of a broker: what it holds, topic, JSON path, QoS, "Old after", and "Read now" shows the message that came): "New data point" on the page of the connector, "Edit…" and "Delete…" in its row; the
   form shows type, word order (32-bit types only) and factor for registers only, "Rules may write it" for a coil and a holding register;
   "Read now" reads what the form says and writes the value or the sentence at the buttons. In an action such a point stands with its name ("Set Power to 20").
 - Names of events are read once per sign-in with the look-ahead `rules/draft`, group by group (there is no list of

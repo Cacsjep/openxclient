@@ -1,5 +1,6 @@
-//! MQTT 3.1.1 for the two MQTT nodes of XRules (xrules.rs): the parameters of "MQTT message arrives"
-//! and "Send MQTT message" with their check, the topics, the packets and the connection to a broker.
+//! MQTT 3.1.1 for XRules: the parameters of the two MQTT nodes ("MQTT message arrives" and "Send MQTT message",
+//! xrules.rs) and of a data point that hears a topic (points.rs) with their check, the topics, the packets and the
+//! connection to a broker.
 //! What a broker sends is read as that of a stranger: never more than a packet may have, every
 //! length checked. The connection that is held open is in xengine.rs.
 
@@ -14,15 +15,20 @@ use tokio::net::TcpStream;
 use uuid::Uuid;
 
 use crate::imageserver::Io;
+use crate::points::{Now, PointKind};
 use crate::xhttp::{self, Picked, PICKS_AT_MOST};
 use crate::xmodbus::device_of;
-use crate::xrules::chosen;
+use crate::xrules::{chosen, set_from};
 
 pub const TOPIC_AT_MOST: usize = 300;
 /// A packet that arrives, whole.
 pub const PACKET_AT_MOST: usize = 128 * 1024;
 /// The look-up, the connection and the CONNACK together, a write, and one sending.
 pub const WITHIN: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
+/// How long the one message is waited for that is read by hand.
+const HEARD_WITHIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 8 });
+pub const NONE_CAME: &str = "No message came within 8 s";
+pub const REFUSED_TOPIC: &str = "The broker refused the topic";
 /// After how many seconds without a packet a broker takes a connection for broken (times 1.5).
 const KEEP_ALIVE: u16 = 30;
 
@@ -39,7 +45,7 @@ const CANNOT_READ: &str = "The stored password cannot be read. Type it again at 
 pub const NOT_CONFIRMED: &str = "The broker did not confirm in time. It may have arrived all the same";
 pub const ENDED: &str = "The connection ended before the broker confirmed. It may have arrived all the same";
 
-// ---------- the parameters of the two nodes
+// ---------- the parameters of the two nodes and of a data point
 
 /// Where a picked value of a message is taken from.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -91,6 +97,18 @@ pub struct Sending {
     pub retain: bool,
     pub content: Content,
     pub body: String,
+}
+
+/// What a data point of a broker's connector hears.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct Topic {
+    pub topic: String,
+    pub qos: u8,
+    /// Where in a JSON message the value is; empty: it is the whole message.
+    pub path: String,
+    /// Minutes without a message after which the value is not current; 0: never.
+    pub stale: u32,
 }
 
 /// A message as it is sent.
@@ -190,6 +208,50 @@ impl Waiting {
             }
         };
         self.picks.iter().map(|p| (p.name.clone(), one(p))).collect()
+    }
+}
+
+impl Topic {
+    /// `name` is that of the data point.
+    pub fn tidy_and_check(&mut self, name: &str) -> Result<(), String> {
+        self.topic = self.topic.trim().to_string();
+        self.path = self.path.trim().to_string();
+        if !topic_ok(&self.topic) {
+            return Err(format!("The topic of \"{name}\" is one topic of 1 to {TOPIC_AT_MOST} characters, without + and #."));
+        }
+        if self.topic.split('/').next() == Some("$share") {
+            return Err(format!("The topic of \"{name}\" cannot begin with $share."));
+        }
+        tidy_qos(self.qos, name)?;
+        if !self.path.is_empty() {
+            xhttp::check_pick_path("value", &self.path, name)?;
+        }
+        if self.stale > 10_080 {
+            return Err(format!("\"{name}\" is old after 0 to 10080 minutes without a message."));
+        }
+        Ok(())
+    }
+
+    /// Whether a JSON message says nothing of the value: many devices send only what changed.
+    pub fn left_out(&self, message: &Arrived) -> bool {
+        !self.path.is_empty() && message.json.as_ref().is_some_and(|json| xhttp::json_value(json, &self.path).is_none())
+    }
+
+    /// The value of a data point of `kind` out of a message; else what the message is not, never what it says.
+    pub fn value(&self, message: &Arrived, kind: PointKind) -> Result<Now, String> {
+        let text = message.text.ok_or("The message is empty or not text")?;
+        let found = if self.path.is_empty() {
+            xhttp::picked(text)
+        } else {
+            let json = message.json.as_ref().ok_or("The message is not JSON")?;
+            xhttp::json_value(json, &self.path).ok_or_else(|| format!("The message has no “{}”", self.path))?
+        };
+        let like = match kind {
+            PointKind::Number => Now::Number(0.0),
+            PointKind::Switch => Now::Switch(false),
+            PointKind::Text => Now::Text(String::new()),
+        };
+        set_from(&like, &found).map_err(|why| format!("The message {why}"))
     }
 }
 
@@ -710,14 +772,43 @@ async fn sent(open: &mut Open, message: &Message) -> Result<(), String> {
     }
 }
 
-/// A connection of its own for one try or one message, without a last will and status topic.
-pub async fn once(broker: &Broker, message: Option<&Message>) -> Result<(), String> {
-    let by = tokio::time::Instant::now() + WITHIN;
+/// Signed in over a connection of its own, without a last will and status topic.
+async fn own(broker: &Broker, by: tokio::time::Instant) -> Result<Open, String> {
     let mut broker = broker.clone();
     // Beside a held connection of the connector, which a broker would end for one of the same id.
     let own = Uuid::new_v4().simple().to_string();
     broker.client_id = format!("{}-{}", broker.client_id, own.get(..4).unwrap_or(&own));
-    let mut open = tokio::time::timeout_at(by, opening(&broker, false)).await.unwrap_or_else(|_| Err(SILENT.into())).map_err(|f| f.said)?;
+    tokio::time::timeout_at(by, opening(&broker, false)).await.unwrap_or_else(|_| Err(SILENT.into())).map_err(|f| f.said)
+}
+
+async fn first_of(open: &mut Open, topic: &str, qos: u8) -> Result<Vec<u8>, String> {
+    let id = open.id();
+    open.write(&subscribe(id, topic, qos)).await?;
+    loop {
+        while let Some(packet) = open.packet()? {
+            match packet {
+                Packet::Publish { topic: of, payload, .. } if of == topic => return Ok(payload),
+                Packet::TooLarge { .. } => return Err(format!("The message is larger than {} KB", PACKET_AT_MOST / 1024)),
+                Packet::Suback { codes, .. } if codes.first() == Some(&0x80) => return Err(REFUSED_TOPIC.to_string()),
+                _ => {}
+            }
+        }
+        open.read().await?;
+    }
+}
+
+/// The next message of one topic, kept or new, over a connection of its own.
+pub async fn hear(broker: &Broker, topic: &str, qos: u8) -> Result<Vec<u8>, String> {
+    let mut open = own(broker, tokio::time::Instant::now() + WITHIN).await?;
+    let heard = tokio::time::timeout(HEARD_WITHIN, first_of(&mut open, topic, qos)).await.unwrap_or_else(|_| Err(NONE_CAME.to_string()));
+    open.close().await;
+    heard
+}
+
+/// A connection of its own for one try or one message.
+pub async fn once(broker: &Broker, message: Option<&Message>) -> Result<(), String> {
+    let by = tokio::time::Instant::now() + WITHIN;
+    let mut open = own(broker, by).await?;
     if let Some(message) = message {
         tokio::time::timeout_at(by, sent(&mut open, message)).await.unwrap_or_else(|_| Err(NOT_CONFIRMED.to_string()))?;
     }
@@ -1018,6 +1109,48 @@ pub(crate) mod tests {
         assert_eq!(Sending { topic: "a/+".into(), ..Sending::default() }.tidy_and_check("N"), Err("The topic of \"N\" is one topic: + and # are only for listening.".into()));
         assert_eq!(Waiting::default().lacks(), Some("a connector"));
         assert_eq!(Waiting { connector: CONNECTOR.into(), ..Waiting::default() }.lacks(), Some("a topic"));
+    }
+
+    #[test]
+    fn the_topic_of_a_data_point_is_checked_and_a_message_read_by_its_kind() {
+        let checked = |topic: &str, qos, path: &str, stale| Topic { topic: topic.into(), qos, path: path.into(), stale }.tidy_and_check("N");
+        assert_eq!(checked(" site/a ", 1, " a.b[0] ", 10_080), Ok(()));
+        let one = "The topic of \"N\" is one topic of 1 to 300 characters, without + and #.";
+        for wrong in ["", "a/+", "a/#", "a\nb", &"a".repeat(301)] {
+            assert_eq!(checked(wrong, 0, "", 0), Err(one.into()), "{wrong:?}");
+        }
+        assert_eq!(checked("$share/g/a", 0, "", 0), Err("The topic of \"N\" cannot begin with $share.".into()));
+        assert_eq!(checked("a", 2, "", 0), Err("The quality of service of \"N\" is 0 or 1.".into()));
+        assert!(checked("a", 0, "a..b", 0).unwrap_err().starts_with("The path of “value” of \"N\" is written like"));
+        assert_eq!(checked("a", 0, "", 10_081), Err("\"N\" is old after 0 to 10080 minutes without a message.".into()));
+        assert!(serde_json::from_value::<Topic>(serde_json::json!({ "topic": "a", "retain": true })).is_err());
+
+        let value = |path: &str, kind, payload: &str| Topic { path: path.into(), ..Topic::default() }.value(&Arrived::new("a", payload.as_bytes()), kind);
+        assert_eq!(value("", PointKind::Number, " 21.5\n"), Ok(Now::Number(21.5)));
+        assert_eq!(value("", PointKind::Switch, "ON"), Ok(Now::Switch(true)));
+        assert_eq!(value("a.b", PointKind::Switch, r#"{"a":{"b":false}}"#), Ok(Now::Switch(false)));
+        assert_eq!(value("", PointKind::Text, &"x".repeat(300)), Ok(Now::Text("x".repeat(200))));
+        for (path, kind, payload, said) in [("", PointKind::Number, "warm", "The message is not a number"), ("", PointKind::Switch, "2", "The message is not on or off"), ("battery", PointKind::Number, r#"{"a":1}"#, "The message has no “battery”"), ("battery", PointKind::Number, "7", "The message has no “battery”"), ("a", PointKind::Number, "{", "The message is not JSON"), ("", PointKind::Text, "", "The message is empty or not text")] {
+            assert_eq!(value(path, kind, payload), Err(said.into()), "{path} {payload}");
+        }
+    }
+
+    #[tokio::test]
+    async fn one_message_is_read_over_a_connection_of_its_own() {
+        let stand = broker::stand_in().await;
+        let settings = at(stand.port);
+        let teller = stand.clone();
+        let told = tokio::spawn(async move {
+            while !teller.subscribed().contains(&"a/b".to_string()) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            teller.send("a/b", "7", true);
+        });
+        assert_eq!(hear(&settings, "a/b", 0).await, Ok(b"7".to_vec()));
+        told.await.unwrap();
+        assert_eq!(hear(&settings, "quiet", 0).await, Err(NONE_CAME.to_string()));
+        assert_eq!(hear(&settings, "refused/a", 0).await, Err(REFUSED_TOPIC.to_string()));
+        assert_eq!((stand.published(), stand.disconnects()), (vec![], 3), "no status topic");
     }
 
     #[test]

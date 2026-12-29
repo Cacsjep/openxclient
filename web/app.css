@@ -2506,4 +2506,6 @@ p.bad.xr-none, .xr-note.bad { color: var(--red); }
   .xr-chead .xr-acts { display: flex; gap: 6px; } .xr-chead .xr-acts .pill { margin: 0; } .xr-chead h2 { margin: 0; font-size: 18px; } .xr-connector h3 { margin: 20px 0 6px; font-size: 14px; } .xr-connector .said { white-space: normal; }
   .xr-connector td:is(:nth-child(1), :nth-child(3)) { white-space: nowrap; } .xr-connector td:nth-child(2) { white-space: normal; } .xr-ptv { overflow-wrap: anywhere; }
   .xr-cpoints td:nth-child(n+3) { white-space: nowrap; }
-  .xr-register { display: flex; flex-direction: column; gap: 14px; --xr-label: 104px; } /* the dialog of a data point of a device */
+  .xr-topic { display: inline-block; max-width: 340px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+  .xr-register > .xr-came { flex: none; max-height: calc(9em + 16px); overflow: auto; margin: 0; color: var(--sec); }
+  .xr-register { display: flex; flex-direction: column; gap: 14px; --xr-label: 104px; } /* the dialog of a data point of a connector */

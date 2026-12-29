@@ -12000,7 +12000,7 @@ mod tests {
         assert_eq!(ask(at, "POST", &points, &me, &asked("power", json!({}))).await, (409, "A data point named “Meter / power” exists already.".into()));
         assert_eq!(ask(at, "POST", &points, &me, &asked("Slow", json!({ "every": 0 }))).await, (400, "\"Slow\" is read every 1 to 3600 seconds.".into()));
         assert_eq!(ask(at, "POST", &points, &me, &asked("Odd", json!({ "table": "lamp" }))).await, (400, "What this data point reads is not filled in as it must be.".into()));
-        assert_eq!(ask(at, "POST", &other, &me, &asked("Power", json!({}))).await, (400, "Data points of an MQTT connector cannot be made yet.".into()));
+        assert_eq!(ask(at, "POST", &other, &me, &asked("Power", json!({}))).await, (400, "A data point of an MQTT connector hears a topic, it reads no register.".into()));
         // Read once, by hand: nothing is kept of it.
         assert_eq!(ask_json(at, "POST", &read, &me, &asked("Try", json!({ "address": 0 }))).await, (200, json!({ "ok": true, "said": "42" })));
         *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Refuses;
@@ -12030,6 +12030,62 @@ mod tests {
         let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
         assert_eq!(told, [("Data point created", true), ("Data point created", false), ("Data point created", false), ("Data point created", false), ("Data point changed", true), ("Data point changed", false), ("Data point changed", false), ("Data point deleted", false), ("Data point deleted", false), ("Data point deleted", true)], "{audit:?}");
         assert_eq!((audit[0].1.as_str(), audit[4].1.as_str()), ("Meter / Power: unit 1, holding 0", "Meter / Power: name: \"Power\" -> \"Load\"; address: 0 -> 1"));
+    }
+
+    #[tokio::test]
+    async fn a_data_point_that_hears_a_topic_is_made_changed_and_read_once_by_administrators() {
+        let (app, at) = served("connector-topics", None, true).await;
+        // An administrator of its own: the changes a minute are counted by the user's name, over all tests.
+        sign_in(&app, "hearer", "topic owner", true, "http://127.0.0.1:9");
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
+        let (json_type, admin, plain) = (("Content-Type", "application/json"), ("Cookie", "oxc_session=hearer"), ("Cookie", "oxc_session=plain"));
+        let me = [admin, json_type];
+        let stand = crate::xmqtt::tests::broker::stand_in().await;
+        let (_, broker) = ask_json(at, "POST", "/api/connectors", &me, &json!({ "name": "Broker", "kind": "mqtt", "host": "127.0.0.1", "port": stand.port }).to_string()).await;
+        let (_, meter) = ask_json(at, "POST", "/api/connectors", &me, &json!({ "name": "Meter", "kind": "modbus", "host": "192.0.2.1", "port": 502 }).to_string()).await;
+        let (points, other) = (format!("/api/connectors/{}/points", broker["id"].as_str().unwrap()), format!("/api/connectors/{}/points", meter["id"].as_str().unwrap()));
+        let read = format!("{points}/read");
+        for path in [&points, &read] {
+            assert_eq!(ask(at, "POST", path, &[plain, json_type], "{}").await, (403, ADMIN_ONLY.into()), "{path}");
+        }
+        let asked = |name: &str, mqtt: Value| json!({ "name": name, "kind": "number", "unit": "%", "mqtt": mqtt }).to_string();
+        let (status, made) = ask_json(at, "POST", &points, &me, &asked("Battery", json!({ "topic": "site/a", "path": "battery" }))).await;
+        assert_eq!((status, &made["shown"], &made["kind"], &made["state"], &made["unit"], &made["mqtt"]), (200, &json!("Broker / Battery"), &json!("number"), &json!("waiting"), &json!("%"), &json!({ "topic": "site/a", "qos": 0, "path": "battery", "stale": 0 })), "{made}");
+        assert!(made.get("modbus").is_none());
+        assert_eq!(ask(at, "POST", &points, &me, &json!({ "name": "Odd", "modbus": {} }).to_string()).await, (400, "A data point of an MQTT connector hears a topic, it reads no register.".into()));
+        assert_eq!(ask(at, "POST", &other, &me, &asked("Odd", json!({ "topic": "a" }))).await, (400, "A data point of a Modbus connector reads a register, it hears no topic.".into()));
+        assert_eq!(ask(at, "POST", &points, &me, &json!({ "name": "Odd" }).to_string()).await, (400, "What this data point reads is not filled in as it must be.".into()));
+        assert_eq!(ask(at, "POST", &points, &me, &asked("Odd", json!({ "topic": "a/+" }))).await, (400, "The topic of \"Odd\" is one topic of 1 to 300 characters, without + and #.".into()));
+
+        let path = format!("{points}/{}", made["id"].as_str().unwrap());
+        let change = |kind: &str, field: &str| json!({ "name": "Battery", "kind": kind, "unit": "%", "mqtt": { "topic": "site/a", "path": field }, "modified": made["modified"] }).to_string();
+        assert_eq!(ask(at, "PUT", &path, &me, &change("switch", "battery")).await, (400, "The kind of a data point cannot be changed. Make a new one.".into()));
+        let (status, changed) = ask_json(at, "PUT", &path, &me, &change("number", "level")).await;
+        assert_eq!((status, &changed["mqtt"]["path"]), (200, &json!("level")), "{changed}");
+        let (_, listed) = ask_json(at, "GET", "/api/points", &[admin], "").await;
+        assert!(listed["points"].as_array().unwrap().iter().any(|p| p["mqtt"]["path"] == "level"), "{listed}");
+
+        // Read once, by hand: the message comes with the answer, also when it does not fit.
+        let tell = |nth: usize| {
+            let stand = stand.clone();
+            tokio::spawn(async move {
+                while stand.subscribed().len() < nth {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                stand.send("site/a", r#"{"level":21.5}"#, true);
+            })
+        };
+        let once = |field: &str| json!({ "kind": "number", "mqtt": { "topic": "site/a", "path": field } }).to_string();
+        tell(1);
+        assert_eq!(ask_json(at, "POST", &read, &me, &once("level")).await, (200, json!({ "ok": true, "said": "21.5", "message": r#"{"level":21.5}"# })));
+        tell(2);
+        assert_eq!(ask_json(at, "POST", &read, &me, &once("volts")).await, (200, json!({ "ok": false, "said": "The message has no “volts”", "message": r#"{"level":21.5}"# })));
+        assert_eq!(ask_json(at, "POST", &read, &me, &once("level")).await, (200, json!({ "ok": false, "said": "No message came within 8 s" })));
+        assert_eq!(app.points.list().iter().filter(|p| p.mqtt.is_some()).count(), 1);
+
+        assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
+        let audit: Vec<String> = app.store.audit_page("Data point ", 0, 20).0.into_iter().rev().filter(|a| a.success && a.detail.starts_with("Broker / ")).map(|a| a.detail).collect();
+        assert_eq!(audit, ["Broker / Battery: topic site/a, path battery", "Broker / Battery: path: \"battery\" -> \"level\"", "Broker / Battery"]);
     }
 
     #[tokio::test]

@@ -1,7 +1,7 @@
 //! Connectors: a connection to a device that is set up once and that the nodes of XRules choose
 //! from a list: Modbus TCP (xmodbus.rs) and MQTT brokers (xmqtt.rs). How a connector is comes from real use only (`said`,
 //! `state`); nothing of that is kept in the database, but for its two data points (points.rs): "Connected" and "Last
-//! error". The values of a Modbus device are data points of its connector too. The troubles of the last hours are in memory.
+//! error". The values of a Modbus device and of a broker's topics are data points of its connector too. The troubles of the last hours are in memory.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
@@ -419,7 +419,7 @@ impl Connectors {
                     self.points.switched_off(connected);
                 }
             }
-            for point in self.points.registers(id) {
+            for point in self.points.read_points(id) {
                 self.points.not_current(point.id, true);
             }
         }
@@ -471,6 +471,12 @@ impl Connectors {
                 (reach.fails >= FAILED_TIMES).then_some(false)
             }
         };
+        // The values of a broker come over its one connection: without it none of them is current.
+        if !modbus && connected == Some(false) {
+            for point in self.points.read_points(id) {
+                self.points.not_current(point.id, false);
+            }
+        }
         if let Some((on, point)) = connected.zip(self.points.of(id, What::Connected)) {
             self.points.tell_value(point, Now::Switch(on));
         }
@@ -492,7 +498,7 @@ impl Connectors {
             if let Some(connected) = self.points.of(c.id, What::Connected) {
                 self.points.not_current(connected, true);
             }
-            for point in self.points.registers(c.id) {
+            for point in self.points.read_points(c.id) {
                 self.points.not_current(point.id, true);
             }
         }

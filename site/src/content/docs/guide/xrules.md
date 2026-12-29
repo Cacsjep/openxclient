@@ -66,7 +66,7 @@ Events:
 - **HTTP request arrives**: another program or a device calls the address of the node, see
   [HTTP requests](#http-requests).
 - **MQTT message arrives**: a message of a topic at a broker, see [MQTT](#mqtt).
-- **Data point changes**: the value of a [data point](#data-points), also one read from a [Modbus](#modbus) device, changes, an on/off one goes on or off, or the value of
+- **Data point changes**: the value of a [data point](#data-points), also one of a [Modbus](#modbus) device or an [MQTT](#mqtt) topic, changes, an on/off one goes on or off, or the value of
   a point of a connector is lost or there again. It gives the value under a name of your choice.
 - **Metadata arrives**: follows a metadata device and starts when it sends an object or an event you chose, see
   [Metadata arrives](#metadata-arrives).
@@ -366,7 +366,26 @@ An MQTT [connector](#connectors) names the broker:
 One connection is held open for each connector that is on, and made again when it breaks. Its client id is `openxclient-`
 and eight characters that stay the same.
 
+### Values of topics
+
+A value that comes with a topic, such as a temperature, is a [data point](#data-points) of the connector. **New data point** on the
+page of the connector asks for:
+
+- **Holds**: a number, on or off, or a text. It cannot be changed later.
+- **Topic**: one topic, without `+` and `#`.
+- **JSON path**: where the value is in a JSON message, such as `battery`. Empty takes the whole message.
+- **Old after**: after so many minutes without a value it is no longer current. 0 is never. Set it for a sensor
+  that sends regularly, or its last value looks current when its battery is empty.
+
+**Read now** waits up to 8 seconds for a message and shows it, so you can see which path to use. The value is heard as long as the connector
+is on. A message the broker kept (retained) fills it, but starts no rule. When the connection is lost, the values are
+no longer current until their next message. Rules cannot write them; send a message instead.
+
 ### A message starts a rule
+
+Use the node below for a message that is an event, or for many topics with `+` and `#`. For a value to show, compare or wait for,
+use a data point.
+
 
 "MQTT message arrives" names the connector and the **Topic**, such as `site/north/door`. `+` stands for one level and
 `#` at the end for everything below: `site/+/door` hears the door of every site.
@@ -408,7 +427,7 @@ deleting it says where it was shown.
 
 ## Limits
 
-- 200 rules, 40 nodes in a rule, 500 data points of your own and 500 values read from devices.
+- 200 rules, 40 nodes in a rule, 500 data points of your own and 500 values of connectors.
 - 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus and 32 MQTT connectors.
 - MQTT: a topic of 300 characters, a sent message of 8 KB, an arriving one of 128 KB.
 - 32 different metadata devices named by rules that are on.

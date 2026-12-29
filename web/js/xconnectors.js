@@ -20,7 +20,8 @@ export const addressOf = (c) => `${String(c.host).includes(':') && !String(c.hos
 /** The data points of a connector among `points`: its values, then "Connected" and "Last error". */
 export function pointsOf(id, points = xpointsList() || []) {
   const own = points.filter((p) => String(p.source?.connector).toLowerCase() === String(id).toLowerCase());
-  return [...own.filter((p) => p.modbus), ...own.filter((p) => !p.modbus)];
+  const value = (p) => !!(p.modbus || p.mqtt);
+  return [...own.filter(value), ...own.filter((p) => !value(p))];
 }
 
 /** { icon, word, tone, tip } of the state: off, not used yet, or what the last exchange with the device said. */

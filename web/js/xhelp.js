@@ -36,6 +36,7 @@ export const N = {
   around: 3600, // xrules.rs (tidy_node, Bookmark)
   recordFor: 86400, // xrules.rs (tidy_node, Record)
   modbusEvery: 3600, // xmodbus.rs (Register)
+  mqttStale: 10080, // xmqtt.rs (Topic)
   devicePoints: 500, // points.rs CONNECTOR_POINTS_AT_MOST
   connectors: 32, // connectors.rs AT_MOST_OF_A_KIND
   mqttTopic: 300, // xmqtt.rs TOPIC_AT_MOST
@@ -240,19 +241,20 @@ export const HELP = {
   },
   changed: {
     doc: 'data-points',
-    does: () => [{ p: 'Starts when a **data point** changes: by a rule, by hand or told by its connector. A value of a Modbus device is a data point of its connector.' }],
+    does: () => [{ p: 'Starts when a **data point** changes: by a rule, by hand or told by its connector. A value of a Modbus device or of an MQTT topic is a data point of its connector.' }],
     use: (node) => [
       { ul: ['A number or a text is waited for to change, a switch also to go on or off.', 'A data point of a connector can also be waited for to be no longer current, or current again.'] },
       { p: ['The new value goes by the name in **Value name**: write ', { code: `{${node.name || 'value'}}` }, ' in a text or ask about it in “Compare”.'] },
       { quiet: 'The first value after the service starts or a connector is edited is no change.' },
     ],
-    limits: () => [{ lim: `A rule acts ${N.acts} times a minute, all nodes together · up to ${N.devicePoints} data points of Modbus connectors, each read every 1 to ${N.modbusEvery} s · ${N.connectors} Modbus connectors.` }],
+    limits: () => [{ lim: `A rule acts ${N.acts} times a minute, all nodes together · up to ${N.devicePoints} data points of Modbus and MQTT connectors together · a Modbus one is read every 1 to ${N.modbusEvery} s · an MQTT one can be old after up to ${N.mqttStale} minutes without a message · ${N.connectors} connectors of each kind.` }],
   },
   mqtt: {
     doc: 'mqtt',
     does: () => [
       { p: 'Listens to a topic of an **MQTT broker** and starts the rule at each message that comes on it. The connector is set up once under XRules, Connectors.' },
       { quiet: 'A message the broker kept (**retained**) starts nothing: it comes at every connect and says how it was, not that something happened.' },
+      { quiet: 'For a value to show, compare and wait for, make a **data point** of the connector. This node is for a message that is an event, or for topics with `+` and `#`.' },
     ],
     use: () => [
       { h: 'Which topic' },

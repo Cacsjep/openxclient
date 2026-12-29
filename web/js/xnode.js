@@ -369,7 +369,7 @@ function connectorRows(kind, now, set, connectors, alive, draw) {
 // ---------- the two MQTT nodes
 
 const MQTT_PICKED_FROM = [['json', 'JSON path'], ['text', 'Whole message'], ['topic', 'Topic level']];
-const QOS = [['0', '0: at most once'], ['1', '1: at least once']];
+export const QOS = [['0', '0: at most once'], ['1', '1: at least once']];
 const MQTT_BODIES = [['text', 'Text'], ['json', 'JSON']];
 
 /** A switch in a row of the form. */

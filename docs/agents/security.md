@@ -529,6 +529,8 @@ The two MQTT nodes of XRules (`xmqtt.rs`, 4.5.15) and their connector.
   the 60 runs a minute; its values are cut and cleaned as those of an HTTP request.
 - **Whoever may publish at the broker can start those rules**: rights are the broker's matter.
 - A value from outside never adds a level or a wildcard to a topic that is sent to.
+- "Read now" of a topic is an administrator's, over a connection of its own to that broker; the message goes to the page (2000 characters) and
+  never into a log or an error.
 - Nothing a model of the assistant can call makes, tries or uses a connector (`NOT_TOOLS`).
 
 End of the guide.

@@ -9,13 +9,15 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::points::{showing, told, unit_of};
+use super::points::{kind_of, showing, told, unit_of};
 use super::{bad, conflict, fail, kept, must_name_modified, name_of, not_found, not_too_often, note, note_refused, unchanged_since, ApiError, App, Me, Who, OPEN_AGAIN, R};
 use crate::connectors::{Connector, Kind, Mqtt, Refused, AT_MOST_OF_A_KIND, MODBUS_PORT, MQTTS_PORT, MQTT_PORT, NAME_MOST};
 use crate::models::cut;
-use crate::points::{Point, Refused as PointRefused, Source, What, CONNECTOR_POINTS_AT_MOST, NAME_MOST as POINT_NAME_MOST};
+use crate::points::{Point, PointKind, Reads, Refused as PointRefused, Source, What, CONNECTOR_POINTS_AT_MOST, NAME_MOST as POINT_NAME_MOST};
 use crate::xhttp::Secret;
+use crate::xengine::text_of;
 use crate::xmodbus::Register;
+use crate::xmqtt::{Arrived, Topic};
 use crate::{xmodbus, xmqtt};
 
 /// Changes of connectors, and apart from those tries of them, by a user in a minute.
@@ -26,6 +28,8 @@ const POINT_CHANGES_A_MINUTE: u32 = 30;
 const READINGS_A_MINUTE: u32 = 30;
 
 const WHAT: &str = "This connector";
+/// The characters of a message that was read by hand which the page gets, so that a path can be written from it.
+const MESSAGE_SHOWN: usize = 2000;
 
 /// What a page sends to make or change a connector.
 #[derive(Deserialize)]
@@ -249,26 +253,32 @@ pub async fn test(State(app): State<App>, Extension(me): Extension<Me>, Path(id)
 #[derive(Deserialize)]
 pub struct PointAsked {
     name: Option<String>,
+    /// What a value of a broker is taken as, chosen when the point is made; a register's follows from its table.
+    kind: Option<String>,
     unit: Option<String>,
-    /// Read as it came, so that what does not fit is refused with a sentence of our own.
+    /// Read as they came, so that what does not fit is refused with a sentence of our own.
     modbus: Option<Value>,
+    mqtt: Option<Value>,
     modified: Option<DateTime<Utc>>,
 }
 
-/// What the point is to read, checked; `name` is in the sentences.
-fn register_of(asked: Option<Value>, name: &str) -> Result<Register, ApiError> {
-    let mut register: Register = asked.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(|| bad("What this data point reads is not filled in as it must be."))?;
-    register.tidy_and_check(name).map_err(bad)?;
-    Ok(register)
-}
-
-/// The connector, which has to be a Modbus one.
-fn of_modbus(app: &App, id: Uuid) -> Result<Connector, ApiError> {
-    let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
-    if c.modbus().is_none() {
-        return Err(bad("Data points of an MQTT connector cannot be made yet."));
+/// What the point is to read, checked: the block of the kind of its connector and no other. `name` is in the sentences.
+fn reads_of(c: &Connector, modbus: Option<Value>, mqtt: Option<Value>, kind: PointKind, name: &str) -> Result<Reads, ApiError> {
+    let unfilled = || bad("What this data point reads is not filled in as it must be.");
+    if c.mqtt().is_some() {
+        if modbus.is_some() {
+            return Err(bad("A data point of an MQTT connector hears a topic, it reads no register."));
+        }
+        let mut topic: Topic = mqtt.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
+        topic.tidy_and_check(name).map_err(bad)?;
+        return Ok(Reads::Mqtt(kind, topic));
     }
-    Ok(c)
+    if mqtt.is_some() {
+        return Err(bad("A data point of a Modbus connector reads a register, it hears no topic."));
+    }
+    let mut register: Register = modbus.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
+    register.tidy_and_check(name).map_err(bad)?;
+    Ok(Reads::Modbus(register))
 }
 
 /// The data point of this connector that reads a value.
@@ -292,15 +302,23 @@ pub async fn add_point(State(app): State<App>, Extension(Who(who)): Extension<Wh
     not_too_often(&me.user, "data point changes", POINT_CHANGES_A_MINUTE)?;
     let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST)?;
     let _editing = app.store.editing();
-    let shown = format!("{} / {name}", app.connectors.get(id).ok_or_else(|| not_found(WHAT))?.name);
+    let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
+    let shown = format!("{} / {name}", c.name);
     let refused = |e: ApiError| { note_refused(&app, &who, "Data point created", &shown, &e); e };
-    of_modbus(&app, id).map_err(refused)?;
+    let kind = kind_of(asked.kind.as_deref()).map_err(refused)?;
     let unit = unit_of(asked.unit.as_deref().unwrap_or("")).map_err(refused)?;
-    let register = register_of(asked.modbus, &name).map_err(refused)?;
-    let p = app.points.add_register(id, name, unit, register).map_err(|why| refused(point_refusal(why, &shown)))?;
+    let reads = reads_of(&c, asked.modbus, asked.mqtt, kind, &name).map_err(refused)?;
+    let p = app.points.add_read_point(id, name, unit, reads).map_err(|why| refused(point_refusal(why, &shown)))?;
     app.xrules.points_changed();
-    let read = json!(p.modbus);
-    app.store.audit(&who, "Data point created", &format!("{}: unit {}, {} {}", p.shown, read["unit"], read["table"].as_str().unwrap_or(""), read["address"]), true);
+    let detail = match &p.mqtt {
+        Some(t) if t.path.is_empty() => format!("topic {}", t.topic),
+        Some(t) => format!("topic {}, path {}", t.topic, t.path),
+        None => {
+            let read = json!(p.modbus);
+            format!("unit {}, {} {}", read["unit"], read["table"].as_str().unwrap_or(""), read["address"])
+        }
+    };
+    app.store.audit(&who, "Data point created", &format!("{}: {detail}", p.shown), true);
     Ok(Json(told(&p)))
 }
 
@@ -314,9 +332,14 @@ pub async fn change_point(State(app): State<App>, Extension(Who(who)): Extension
     unchanged_since(Some(seen), before.modified, "This data point", OPEN_AGAIN).map_err(refused)?;
     let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST).map_err(refused)?;
     let unit = asked.unit.as_deref().map_or_else(|| Ok(before.unit.clone()), unit_of).map_err(refused)?;
-    let register = register_of(asked.modbus, &name).map_err(refused)?;
-    let shown = format!("{} / {name}", app.connectors.get(id).map(|c| c.name).unwrap_or_default());
-    let after = app.points.edit_register(point, name, unit, register).map_err(|why| refused(point_refusal(why, &shown)))?;
+    let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
+    let kind = asked.kind.as_deref().map_or(Ok(before.kind), |kind| kind_of(Some(kind))).map_err(refused)?;
+    if kind != before.kind {
+        return Err(refused(point_refusal(PointRefused::Kind, &before.shown)));
+    }
+    let reads = reads_of(&c, asked.modbus, asked.mqtt, kind, &name).map_err(refused)?;
+    let shown = format!("{} / {name}", c.name);
+    let after = app.points.edit_read_point(point, name, unit, reads).map_err(|why| refused(point_refusal(why, &shown)))?;
     if after.modified == before.modified {
         return Ok(Json(told(&after)));
     }
@@ -328,7 +351,8 @@ pub async fn change_point(State(app): State<App>, Extension(Who(who)): Extension
     if before.unit != after.unit {
         parts.push(format!("unit: {} -> {}", json!(before.unit), json!(after.unit)));
     }
-    let (old, new) = (json!(before.modbus), json!(after.modbus));
+    let read = |p: &Point| p.mqtt.as_ref().map_or_else(|| json!(p.modbus), |t| json!(t));
+    let (old, new) = (read(&before), read(&after));
     // Of what is read the unit is the device's, not the one a number is shown with.
     for (key, value) in new.as_object().into_iter().flatten() {
         if old[key] != *value {
@@ -353,7 +377,7 @@ pub async fn remove_point(State(app): State<App>, Extension(Who(who)): Extension
         note_refused(&app, &who, "Data point deleted", &p.shown, &refused);
         return Err(refused);
     }
-    let written = app.points.remove_register(point).map_err(|why| point_refusal(why, &p.shown));
+    let written = app.points.remove_read_point(point).map_err(|why| point_refusal(why, &p.shown));
     let detail = if on.is_empty() { p.shown.clone() } else { format!("{}; shown on {}", p.shown, cut(&on.join(", "), 600)) };
     note(&app, &who, "Data point deleted", &detail, &written);
     written?;
@@ -365,14 +389,25 @@ pub async fn remove_point(State(app): State<App>, Extension(Who(who)): Extension
 }
 
 /// `POST /api/connectors/{id}/points/read`: reads the value once and keeps nothing. `{ok, said}` is the value, or why
-/// there is none.
+/// there is none; of a broker also `message`, the one that came.
 pub async fn read_point(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<PointAsked>) -> R {
-    not_too_often(&me.user, "XRules Modbus readings", READINGS_A_MINUTE)?;
-    let c = of_modbus(&app, id)?;
-    let register = register_of(asked.modbus, asked.name.as_deref().map_or(&c.name, |n| n.trim()))?;
-    let (ok, said) = match app.xrules.read_now(id, &register).await {
-        Ok(value) => (true, value),
-        Err(said) => (false, said),
+    not_too_often(&me.user, "XRules value readings", READINGS_A_MINUTE)?;
+    let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
+    let kind = kind_of(asked.kind.as_deref())?;
+    let name = asked.name.as_deref().map_or(c.name.as_str(), str::trim);
+    let answer = |read: Result<String, String>| match read {
+        Ok(value) => json!({ "ok": true, "said": value }),
+        Err(said) => json!({ "ok": false, "said": said }),
     };
-    Ok(Json(json!({ "ok": ok, "said": said })))
+    Ok(Json(match reads_of(&c, asked.modbus, asked.mqtt, kind, name)? {
+        Reads::Modbus(register) => answer(app.xrules.read_now(id, &register).await),
+        Reads::Mqtt(kind, topic) => match app.xrules.hear_now(id, &topic).await {
+            Ok(payload) => {
+                let mut out = answer(topic.value(&Arrived::new(&topic.topic, &payload), kind).map(|value| text_of(&value)));
+                out["message"] = json!(String::from_utf8_lossy(&payload).chars().take(MESSAGE_SHOWN).collect::<String>());
+                out
+            }
+            Err(said) => answer(Err(said)),
+        },
+    }))
 }

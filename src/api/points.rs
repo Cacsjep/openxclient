@@ -51,7 +51,7 @@ pub(super) fn unit_of(asked: &str) -> Result<String, ApiError> {
     Ok(unit.to_string())
 }
 
-fn kind_of(asked: Option<&str>) -> Result<PointKind, ApiError> {
+pub(super) fn kind_of(asked: Option<&str>) -> Result<PointKind, ApiError> {
     match asked {
         None | Some("number") => Ok(PointKind::Number),
         Some("switch") => Ok(PointKind::Switch),

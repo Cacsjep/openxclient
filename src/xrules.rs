@@ -969,6 +969,20 @@ impl Rule {
         })
     }
 
+    /// Whether a "Data point changes" node of it waits for a point that hears the topic at the connector (`heard`:
+    /// connector, topic and point).
+    fn waits_on(&self, heard: &[(String, String, String)], connector: &str, topic: &str) -> bool {
+        heard.iter().any(|(c, t, point)| c == connector && t == topic && self.watches(point))
+    }
+
+    /// No action of it sends what a data point hears that it waits for.
+    pub fn check_heard(&self, heard: &[(String, String, String)]) -> Result<(), String> {
+        match self.sends().find(|(_, connector, topic)| self.waits_on(heard, connector, topic)) {
+            Some((node, _, _)) => Err(format!("\"{}\" changes a data point this rule waits for, so it would never end.", title(node))),
+            None => Ok(()),
+        }
+    }
+
     /// The data points its "Data point" actions write, each with the action.
     fn writes(&self) -> impl Iterator<Item = (&Node, &str)> {
         self.nodes.iter().filter_map(|n| match &n.kind {
@@ -983,21 +997,21 @@ impl Rule {
     }
 
     /// Whether an action of it starts `other`.
-    fn leads_to(&self, other: &Rule) -> bool {
-        self.raises().any(|e| other.waits_for(e)) || self.sends().any(|(_, connector, topic)| other.hears(connector, topic)) || self.writes().any(|(_, point)| other.watches(point))
+    fn leads_to(&self, other: &Rule, heard: &[(String, String, String)]) -> bool {
+        self.raises().any(|e| other.waits_for(e)) || self.sends().any(|(_, connector, topic)| other.hears(connector, topic) || other.waits_on(heard, connector, topic)) || self.writes().any(|(_, point)| other.watches(point))
     }
 
     /// Whether what this rule raises comes back to it over the rules of `others` that are on: then
     /// the first of them on that way. Each rule is walked from once. What an "Output" action sets
     /// off at Milestone is not followed.
-    pub fn loop_through<'a>(&self, others: &[&'a Rule]) -> Option<&'a Rule> {
+    pub fn loop_through<'a>(&self, others: &[&'a Rule], heard: &[(String, String, String)]) -> Option<&'a Rule> {
         let next = |from: &Rule, seen: &mut HashSet<Uuid>| -> Vec<&'a Rule> {
-            others.iter().copied().filter(|o| o.enabled && o.id != self.id && from.leads_to(o) && seen.insert(o.id)).collect()
+            others.iter().copied().filter(|o| o.enabled && o.id != self.id && from.leads_to(o, heard) && seen.insert(o.id)).collect()
         };
         let mut seen = HashSet::new();
         let mut line: VecDeque<(&'a Rule, &'a Rule)> = next(self, &mut seen).into_iter().map(|r| (r, r)).collect();
         while let Some((rule, first)) = line.pop_front() {
-            if rule.leads_to(self) {
+            if rule.leads_to(self, heard) {
                 return Some(first);
             }
             line.extend(next(rule, &mut seen).into_iter().map(|r| (r, first)));
@@ -2144,7 +2158,7 @@ mod tests {
         assert_eq!(lost.tidy_and_check(), Ok(()));
         let first = rule(vec![node("w", 0, waits("value")), counts(UDE)], &[("w", "p", 0)]);
         let second = rule(vec![node("w", 0, json!({ "kind": "changed", "point": UDE })), counts(POINT)], &[("w", "p", 0)]);
-        assert_eq!(second.loop_through(&[&first]).map(|r| r.id), Some(first.id));
+        assert_eq!(second.loop_through(&[&first], &[]).map(|r| r.id), Some(first.id));
     }
 
     #[test]
@@ -2297,13 +2311,13 @@ mod tests {
         let ude = |n: u8| format!("aaaaaaaa-0000-4000-8000-{n:012}");
         let chain = |from: u8, to: u8| rule(vec![node("a", 0, json!({ "kind": "event", "event": ude(from) })), node("t", 0, json!({ "kind": "trigger", "event": ude(to) }))], &[("a", "t", 0)]);
         let (a, b, mut c) = (chain(1, 2), chain(2, 3), chain(3, 1));
-        assert_eq!(a.loop_through(&[&b, &c]).map(|r| r.id), Some(b.id));
-        assert_eq!(a.loop_through(&[&b]), None);
+        assert_eq!(a.loop_through(&[&b, &c], &[]).map(|r| r.id), Some(b.id));
+        assert_eq!(a.loop_through(&[&b], &[]), None);
         c.enabled = false;
-        assert_eq!(a.loop_through(&[&b, &c]), None);
+        assert_eq!(a.loop_through(&[&b, &c], &[]), None);
         // A circle the rule is not part of ends the walk.
         let (d, e) = (chain(2, 4), chain(4, 2));
-        assert_eq!(a.loop_through(&[&d, &e]), None);
+        assert_eq!(a.loop_through(&[&d, &e], &[]), None);
     }
 
     #[test]

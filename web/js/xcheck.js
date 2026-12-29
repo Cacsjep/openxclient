@@ -2,7 +2,7 @@
 // and the node on the canvas warns with it (`nodeWords`). The service is the judge and checks everything again; this is
 // only a help, so where a rule changes in Rust, change it here: xrules.rs (`tidy_node`, `check_own_trigger`,
 // `completeness`), xhttp.rs (`Request`, `Hook`, `tidy_sign_in`), xmodbus.rs (`Register`), xmqtt.rs
-// (`Waiting`, `Sending`), connectors.rs,
+// (`Waiting`, `Sending`, `Topic`), connectors.rs,
 // wall.rs, xmeta.rs (`Watch::tidy_and_check`). What is still to be chosen or written is not here: `nodeWords` says that. `node tools\xrules-check.mjs` runs it.
 import { pickNames, lower, onBits } from './xwords.js';
 
@@ -61,8 +61,8 @@ function origin(url) {
   return of('2') === one ? one : null;
 }
 
-/** The limits of the MQTT nodes and connectors (xmqtt.rs). */
-export const MQTT = { topic: 300 };
+/** The limits of the MQTT nodes, connectors and data points (xmqtt.rs). */
+export const MQTT = { topic: 300, stale: 10080 };
 const PLACE = /\{(?:[A-Za-z][A-Za-z0-9_]{0,23}|point:[^{}]*)\}/g;
 
 /**
@@ -147,6 +147,21 @@ export function registerProblems(m) {
     if (!(Number.isFinite(m.factor) && m.factor !== 0)) out.push({ field: 'factor', said: 'The factor is a number other than 0.' });
   }
   whole('every', 1, 3600, 'It is read every 1 to 3600 seconds.');
+  return out;
+}
+
+/** The topic of a new data point of an MQTT connector (xmqtt.rs `Topic`). */
+export const TOPIC = { topic: '', qos: 0, path: '', stale: 0 };
+
+/** What is wrong with the topic of the data point `name`, in the service's words: [{ field: 'topic', 'path' or 'stale', said }]. */
+export function topicProblems(m, name = '') {
+  const out = [];
+  const topic = trim(m.topic);
+  const path = trim(m.path);
+  if (!topic || !line(topic, MQTT.topic) || /[+#]/.test(topic)) out.push({ field: 'topic', said: `The topic of "${name}" is one topic of 1 to ${MQTT.topic} characters, without + and #.` });
+  else if (topic.split('/')[0] === '$share') out.push({ field: 'topic', said: `The topic of "${name}" cannot begin with $share.` });
+  if (path && !pathOk(path)) out.push({ field: 'path', said: `The path of “value” of "${name}" is written like sensors.temp or items[0].id, at most 200 characters and 16 steps.` });
+  if (!(Number.isInteger(m.stale) && m.stale >= 0 && m.stale <= MQTT.stale)) out.push({ field: 'stale', said: `"${name}" is old after 0 to ${MQTT.stale} minutes without a message.` });
   return out;
 }
 

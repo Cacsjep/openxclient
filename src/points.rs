@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use crate::store::Store;
 use crate::xmodbus::Register;
+use crate::xmqtt::Topic;
 
 pub const POINTS_AT_MOST: usize = 500;
 /// The points that read a value of a connector; "Connected" and "Last error" are not counted.
@@ -42,7 +43,7 @@ const CHANGES_AT_MOST: usize = 1024;
 pub enum What {
     Connected,
     Error,
-    /// A coil or a register that is read (`Point::modbus`).
+    /// A value the connector reads or hears (`Point::modbus`, `Point::mqtt`).
     Value,
 }
 
@@ -69,6 +70,40 @@ impl What {
 pub struct Source {
     pub connector: Uuid,
     pub what: What,
+}
+
+/// What a point of `What::Value` takes of its connector: a register, or the messages of a topic as a value of the kind.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reads {
+    Modbus(Register),
+    Mqtt(PointKind, Topic),
+}
+
+impl Reads {
+    pub fn kind(&self) -> PointKind {
+        match self {
+            Reads::Modbus(register) if register.bits() => PointKind::Switch,
+            Reads::Modbus(_) => PointKind::Number,
+            Reads::Mqtt(kind, _) => *kind,
+        }
+    }
+
+    /// Whether both take the same: then a value of one is one of the other.
+    fn same_thing(&self, other: &Reads) -> bool {
+        match (self, other) {
+            (Reads::Modbus(a), Reads::Modbus(b)) => a.same_thing(b),
+            (Reads::Mqtt(_, a), Reads::Mqtt(_, b)) => (&a.topic, &a.path) == (&b.topic, &b.path),
+            _ => false,
+        }
+    }
+
+    /// As a point holds it.
+    fn split(self) -> (Option<Register>, Option<Topic>) {
+        match self {
+            Reads::Modbus(register) => (Some(register), None),
+            Reads::Mqtt(_, topic) => (None, Some(topic)),
+        }
+    }
 }
 
 /// How current the value of a point with a source is; internal points are always good.
@@ -181,6 +216,9 @@ pub struct Point {
     /// What it reads of the device of its connector, of a point of `What::Value`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modbus: Option<Register>,
+    /// What it hears at the broker of its connector, of such a point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mqtt: Option<Topic>,
     /// Whether it ever had a value; says nothing of an internal one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read: bool,
@@ -248,6 +286,15 @@ impl Point {
         }
     }
 
+    /// What it takes of its connector; none: it is no point of a value.
+    fn reads(&self) -> Option<Reads> {
+        match (&self.modbus, &self.mqtt) {
+            (Some(register), _) => Some(Reads::Modbus(register.clone())),
+            (None, Some(topic)) => Some(Reads::Mqtt(self.kind, topic.clone())),
+            (None, None) => None,
+        }
+    }
+
     /// Takes a value of its own kind, kept within the bounds; false: it is of another kind.
     fn put(&mut self, value: Now) -> bool {
         match (self.kind, value) {
@@ -303,7 +350,7 @@ impl Held {
     }
 }
 
-/// The hub. `add`, `edit`, `remove`, `add_register`, `edit_register`, `remove_register`, `make` and `unmake` are called with `store.editing()` held;
+/// The hub. `add`, `edit`, `remove`, `add_read_point`, `edit_read_point`, `remove_read_point`, `make` and `unmake` are called with `store.editing()` held;
 /// `persist` takes it itself. It is always taken before the hub's own lock.
 pub struct Points {
     store: Arc<Store>,
@@ -428,7 +475,7 @@ impl Points {
         let now = Utc::now();
         let kind = value.kind();
         let unit = if kind == PointKind::Number { unit } else { String::new() };
-        let mut p = Point { id: Uuid::new_v4(), shown: name.clone(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source: None, modbus: None, read: false, state: State::Good, fresh: true, since: None };
+        let mut p = Point { id: Uuid::new_v4(), shown: name.clone(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source: None, modbus: None, mqtt: None, read: false, state: State::Good, fresh: true, since: None };
         p.put(value);
         self.store.try_save_point(&p).map_err(Refused::Store)?;
         self.held().points.insert(p.id, p.clone());
@@ -543,6 +590,7 @@ impl Points {
             changed: now,
             source: Some(Source { connector, what }),
             modbus: None,
+            mqtt: None,
             read: kept,
             state: if kept { State::Good } else { State::Waiting },
             fresh: kept,
@@ -557,22 +605,35 @@ impl Points {
     }
 
     /// The points that read a value of the connector.
-    pub fn registers(&self, connector: Uuid) -> Vec<Point> {
+    pub fn read_points(&self, connector: Uuid) -> Vec<Point> {
         let held = self.held();
         let source = Some(Source { connector, what: What::Value });
         held.points.values().filter(|p| p.source == source).map(|p| held.out(p)).collect()
     }
 
-    /// A new point that reads a value of the connector: it waits for its first reading.
-    pub fn add_register(&self, connector: Uuid, name: String, unit: String, register: Register) -> Result<Point, Refused> {
+    /// Those of them that hear `topic`.
+    pub fn of_topic(&self, connector: Uuid, topic: &str) -> Vec<Point> {
+        let held = self.held();
+        let source = Some(Source { connector, what: What::Value });
+        held.points.values().filter(|p| p.source == source && p.mqtt.as_ref().is_some_and(|m| m.topic == topic)).map(|p| held.out(p)).collect()
+    }
+
+    /// Every point that hears a topic: its connector, the topic and itself, as the nodes of a rule name them.
+    pub fn heard(&self) -> Vec<(String, String, String)> {
+        self.held().points.values().filter_map(|p| Some((p.source?.connector.to_string(), p.mqtt.as_ref()?.topic.clone(), p.id.to_string()))).collect()
+    }
+
+    /// A new point that reads a value of the connector: it waits for its first one.
+    pub fn add_read_point(&self, connector: Uuid, name: String, unit: String, reads: Reads) -> Result<Point, Refused> {
         let now = Utc::now();
-        let kind = if register.bits() { PointKind::Switch } else { PointKind::Number };
+        let kind = reads.kind();
         let unit = if kind == PointKind::Number { unit } else { String::new() };
         let source = Some(Source { connector, what: What::Value });
-        let mut p = Point { id: Uuid::new_v4(), shown: String::new(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source, modbus: Some(register), read: false, state: State::Waiting, fresh: false, since: None };
+        let (modbus, mqtt) = reads.split();
+        let mut p = Point { id: Uuid::new_v4(), shown: String::new(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source, modbus, mqtt, read: false, state: State::Waiting, fresh: false, since: None };
         {
             let held = self.held();
-            if held.points.values().filter(|p| p.modbus.is_some()).count() >= CONNECTOR_POINTS_AT_MOST {
+            if held.points.values().filter(|p| p.source.is_some_and(|s| s.what == What::Value)).count() >= CONNECTOR_POINTS_AT_MOST {
                 return Err(Refused::Full);
             }
             p.shown = held.shown(&p);
@@ -588,25 +649,27 @@ impl Points {
 
     /// Name, unit and what is read of such a point. What reads another thing than before starts over:
     /// the value it has is not one of that.
-    pub fn edit_register(&self, id: Uuid, name: String, unit: String, register: Register) -> Result<Point, Refused> {
+    pub fn edit_read_point(&self, id: Uuid, name: String, unit: String, reads: Reads) -> Result<Point, Refused> {
         let mut p = {
             let held = self.held();
-            let Some(p) = held.points.get(&id).filter(|p| p.modbus.is_some()) else { return Err(Refused::Gone) };
+            let Some(p) = held.points.get(&id).filter(|p| p.reads().is_some()) else { return Err(Refused::Gone) };
             if p.name != name && held.taken(Some(id), &held.shown(&Point { name: name.clone(), ..p.clone() })) {
                 return Err(Refused::Name);
             }
             p.clone()
         };
-        if (p.kind == PointKind::Switch) != register.bits() {
+        if p.kind != reads.kind() {
             return Err(Refused::Kind);
         }
         let unit = if p.kind == PointKind::Number { unit } else { String::new() };
-        let another = !p.modbus.as_ref().is_some_and(|m| m.same_thing(&register));
-        if p.name != name || p.unit != unit || p.modbus.as_ref() != Some(&register) {
-            (p.name, p.unit, p.modbus, p.modified) = (name, unit, Some(register), Utc::now());
+        let before = p.reads();
+        let another = !before.as_ref().is_some_and(|b| b.same_thing(&reads));
+        if p.name != name || p.unit != unit || before.as_ref() != Some(&reads) {
+            let (modbus, mqtt) = reads.split();
+            (p.name, p.unit, p.modbus, p.mqtt, p.modified) = (name, unit, modbus, mqtt, Utc::now());
         }
         if another {
-            (p.value, p.read, p.state, p.fresh, p.since, p.changed) = (0.0, false, State::Waiting, false, None, p.modified);
+            (p.value, p.text, p.read, p.state, p.fresh, p.since, p.changed) = (0.0, String::new(), false, State::Waiting, false, None, p.modified);
         }
         self.store.try_save_point(&p).map_err(Refused::Store)?;
         {
@@ -617,7 +680,7 @@ impl Points {
             if another {
                 dirty.remove(&id);
             } else {
-                (p.value, p.changed, p.read, p.state, p.fresh, p.since) = (held_now.value, held_now.changed, held_now.read, held_now.state, held_now.fresh, held_now.since);
+                (p.value, p.text, p.changed, p.read, p.state, p.fresh, p.since) = (held_now.value, held_now.text.clone(), held_now.changed, held_now.read, held_now.state, held_now.fresh, held_now.since);
             }
             *held_now = p;
         }
@@ -625,8 +688,8 @@ impl Points {
         self.get(id).ok_or(Refused::Gone)
     }
 
-    pub fn remove_register(&self, id: Uuid) -> Result<(), Refused> {
-        if !self.held().points.get(&id).is_some_and(|p| p.modbus.is_some()) {
+    pub fn remove_read_point(&self, id: Uuid) -> Result<(), Refused> {
+        if !self.held().points.get(&id).is_some_and(|p| p.reads().is_some()) {
             return Err(Refused::Gone);
         }
         self.delete(id).map_err(Refused::Store)
@@ -643,15 +706,21 @@ impl Points {
 
     /// A value the connector read: the point is good.
     pub fn tell_value(&self, id: Uuid, value: Now) {
-        self.take_read(id, None, value);
+        self.take_read(id, None, value, false);
     }
 
     /// As `tell_value`, of a reading of the point as it was at `modified`: one edited meanwhile does not take it.
     pub fn tell_read(&self, id: Uuid, modified: DateTime<Utc>, value: Now) {
-        self.take_read(id, Some(modified), value);
+        self.take_read(id, Some(modified), value, false);
     }
 
-    fn take_read(&self, id: Uuid, modified: Option<DateTime<Utc>>, value: Now) {
+    /// As `tell_read`, of a message. A `kept` one says how something was, not that something happened: its value is
+    /// no event, that the point is current again is.
+    pub fn tell_heard(&self, id: Uuid, modified: DateTime<Utc>, value: Now, kept: bool) {
+        self.take_read(id, Some(modified), value, kept);
+    }
+
+    fn take_read(&self, id: Uuid, modified: Option<DateTime<Utc>>, value: Now, quiet: bool) {
         let mut held = self.held();
         let Held { points, dirty, .. } = &mut *held;
         let Some(p) = points.get_mut(&id).filter(|p| p.source.is_some() && modified.is_none_or(|m| p.modified == m)) else { return };
@@ -671,7 +740,7 @@ impl Points {
             if was == State::Old {
                 self.send(id, Happened::Back, now.clone());
             }
-            if differs {
+            if differs && !quiet {
                 self.send(id, Happened::Value, now);
             }
         }
@@ -942,20 +1011,20 @@ mod tests {
         points.name_connector(connector, "Meter");
         points.make(connector, What::Connected).unwrap();
         let register = Register::default();
-        let p = points.add_register(connector, "Power".into(), "kW".into(), register.clone()).unwrap();
+        let p = points.add_read_point(connector, "Power".into(), "kW".into(), Reads::Modbus(register.clone())).unwrap();
         assert_eq!((p.shown.as_str(), p.kind, p.state, p.unit.as_str()), ("Meter / Power", PointKind::Number, State::Waiting, "kW"));
-        assert_eq!(points.add_register(connector, "power".into(), String::new(), register.clone()), Err(Refused::Name));
-        assert_eq!(points.add_register(connector, "Connected".into(), String::new(), register.clone()), Err(Refused::Name));
+        assert_eq!(points.add_read_point(connector, "power".into(), String::new(), Reads::Modbus(register.clone())), Err(Refused::Name));
+        assert_eq!(points.add_read_point(connector, "Connected".into(), String::new(), Reads::Modbus(register.clone())), Err(Refused::Name));
         assert_eq!(points.add("meter / power".into(), String::new(), 0.0), Err(Refused::Name));
         let coil = Register { table: crate::xmodbus::Table::Coil, ..register.clone() };
-        assert_eq!(points.edit_register(p.id, "Power".into(), String::new(), coil.clone()), Err(Refused::Kind));
-        let relay = points.add_register(connector, "Relay".into(), "kW".into(), coil).unwrap();
+        assert_eq!(points.edit_read_point(p.id, "Power".into(), String::new(), Reads::Modbus(coil.clone())), Err(Refused::Kind));
+        let relay = points.add_read_point(connector, "Relay".into(), "kW".into(), Reads::Modbus(coil)).unwrap();
         assert_eq!((relay.kind, relay.unit.as_str()), (PointKind::Switch, ""));
         points.tell_value(p.id, Now::Number(5.0));
         // A new name or how often it is read keeps the value; another address is another thing.
-        let renamed = points.edit_register(p.id, "Load".into(), "kW".into(), Register { every: 60, ..register.clone() }).unwrap();
+        let renamed = points.edit_read_point(p.id, "Load".into(), "kW".into(), Reads::Modbus(Register { every: 60, ..register.clone() })).unwrap();
         assert_eq!((renamed.value, renamed.state), (5.0, State::Good));
-        let moved = points.edit_register(p.id, "Load".into(), "kW".into(), Register { address: 1, ..register.clone() }).unwrap();
+        let moved = points.edit_read_point(p.id, "Load".into(), "kW".into(), Reads::Modbus(Register { address: 1, ..register.clone() })).unwrap();
         assert_eq!((moved.value, moved.state, points.values().get(&p.id)), (0.0, State::Waiting, None));
         // A reading of the point as it was is not taken.
         points.tell_read(p.id, renamed.modified, Now::Number(7.0));
@@ -963,13 +1032,18 @@ mod tests {
         let mut rx = points.changes();
         points.tell_read(p.id, moved.modified, Now::Number(7.0));
         assert_eq!((heard(&mut rx), points.get(p.id).unwrap().value), (vec![], 7.0));
-        for n in 2..CONNECTOR_POINTS_AT_MOST {
-            points.add_register(connector, format!("R{n}"), String::new(), register.clone()).unwrap();
+        // The limit is one for what is read and what is heard, of all connectors.
+        let topic = || Reads::Mqtt(PointKind::Text, Topic { topic: "site/a".into(), ..Topic::default() });
+        for n in 2..CONNECTOR_POINTS_AT_MOST - 1 {
+            points.add_read_point(connector, format!("R{n}"), String::new(), Reads::Modbus(register.clone())).unwrap();
         }
-        assert_eq!(points.add_register(connector, "One more".into(), String::new(), register), Err(Refused::Full));
-        points.remove_register(relay.id).unwrap();
+        points.add_read_point(Uuid::new_v4(), "Heard".into(), String::new(), topic()).unwrap();
+        for one_more in [Reads::Modbus(register), topic()] {
+            assert_eq!(points.add_read_point(connector, "One more".into(), String::new(), one_more), Err(Refused::Full));
+        }
+        points.remove_read_point(relay.id).unwrap();
         points.unmake(connector).unwrap();
-        assert!(points.list().is_empty() && store.points().is_empty());
+        assert_eq!((points.list().len(), store.points().len()), (1, 1));
     }
 
     #[test]

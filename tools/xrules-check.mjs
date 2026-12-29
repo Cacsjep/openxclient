@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { bare, isStep, restored, keeps, draftOf, retype, connectorFields } from '../web/js/xsecret.js';
 import { differs } from '../web/js/xwords.js';
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
-import { problems, connectorProblems, registerProblems, REGISTER, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches } from '../web/js/xcheck.js';
+import { problems, connectorProblems, registerProblems, REGISTER, topicProblems, TOPIC, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches } from '../web/js/xcheck.js';
 import { pickNames, liveStatus, runStatus, changeWords, CHANGES, readsFrom } from '../web/js/xwords.js';
 import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
@@ -219,6 +219,15 @@ assert.deepEqual(connectorFields({ kind: 'modbus', host: 'h', port: 502, unit: 1
 assert.deepEqual(message({}).gets, [['state', '21.5'], ['room', 'a1']]);
 assert.deepEqual(message({ topic: 'a/+/#', picks: [{ name: 't', from: 'topic', path: '' }, { name: 'u', from: 'topic', path: '9' }, { name: 'v', from: 'text', path: '' }] }).gets, [['t', 'a/a1/a1'], ['u', null], ['v', 'Door 2 is open']]);
 
+// The topic of a data point of an MQTT connector.
+const heard = (patch) => topicProblems({ ...TOPIC, topic: 'site/a', ...patch }).map((p) => p.field);
+for (const good of [{}, { path: 'items[0].id' }, { stale: 10080 }, { topic: ' site/<b>"x" ' }]) assert.deepEqual(heard(good), [], JSON.stringify(good));
+for (const topic of ['', ' ', 'site/+', 'site/#', '$share/g/a', 'x'.repeat(301), 'a\nb']) assert.deepEqual(heard({ topic }), ['topic'], topic);
+assert.deepEqual(heard({ path: 'a..b' }), ['path']);
+for (const stale of [-1, 1.5, 10081, NaN]) assert.deepEqual(heard({ stale }), ['stale'], String(stale));
+
+assert.equal(topicProblems(TOPIC, 'Door')[0].said, 'The topic of "Door" is one topic of 1 to 300 characters, without + and #.');
+
 console.log('XRules MQTT: in order.');
 
 // ---------- "Metadata arrives": paths, checks and what "Pick from recordings" makes of a packet
@@ -317,6 +326,7 @@ const service = {
   recordFor: rust('src/xrules.rs', /for_s\.map_or\(Ok\(\(\)\), \|s\| seconds\(s, 1, ([\d_]+),/),
   around: rust('src/xrules.rs', /seconds\(\*before, 0, ([\d_]+),/),
   modbusEvery: rust('register', /\(1\.\.=(\d+)\)\.contains\(&self\.every\)/),
+  mqttStale: rust('src/xmqtt.rs', /self\.stale > ([\d_]+)/),
   devicePoints: constant('register', 'CONNECTOR_POINTS_AT_MOST'),
   connectors: constant('src/connectors.rs', 'AT_MOST_OF_A_KIND'),
   mqttTopic: constant('src/xmqtt.rs', 'TOPIC_AT_MOST'), mqttPacketKb: constant('src/xmqtt.rs', 'PACKET_AT_MOST') / 1024, listened: constant('src/xengine.rs', 'LISTENED_AT_MOST'),
@@ -334,7 +344,11 @@ const struct = /struct Register \{([\s\S]*?)\n\}/.exec(sources.register);
 assert.ok(struct, 'no struct Register');
 assert.deepEqual([...struct[1].matchAll(/^\s*pub (\w+):/gm)].map((m) => (m[1] === 'value_type' ? 'type' : m[1])).sort(), Object.keys(REGISTER).sort());
 assert.equal(rust('register', /impl Default for Register \{[\s\S]*?\bevery: (\d+)/), REGISTER.every);
-assert.equal(MQTT.topic, N.mqttTopic);
+assert.deepEqual(MQTT, { topic: N.mqttTopic, stale: N.mqttStale });
+// And a new topic of a data point: the same fields.
+const topicStruct = /struct Topic \{([\s\S]*?)\n\}/.exec(sources['src/xmqtt.rs']);
+assert.ok(topicStruct, 'no struct Topic');
+assert.deepEqual([...topicStruct[1].matchAll(/^\s*pub (\w+):/gm)].map((m) => m[1]).sort(), Object.keys(TOPIC).sort());
 assert.deepEqual(META, { where: N.metaWhere, path: N.metaPath, steps: N.metaSteps, value: N.metaValue, picks: N.picks, topic: N.metaTopic });
 
 // Every "Read more" goes to a heading the documentation has.

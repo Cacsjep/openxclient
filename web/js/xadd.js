@@ -7,7 +7,7 @@ const WORDS = {
   hook: 'webhook api rest incoming url call',
   mqtt: 'mqtt broker subscribe topic zigbee sensor iot',
   metadata: 'onvif person vehicle plate analytics object',
-  changed: 'value state connected disconnected error lost offline changes modbus plc register coil sensor connector',
+  changed: 'value state connected disconnected error lost offline changes modbus plc register coil sensor connector mqtt topic',
   time: 'timer cron interval daily every',
   button: 'manual test press start',
   schedule: 'hours night weekday condition',

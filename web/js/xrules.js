@@ -19,7 +19,7 @@ import { N } from './xhelp.js';
 import { pointsView, editPoint } from './xpoints.js';
 import { connectorsView, editConnector } from './xconnectors.js';
 import { connectorView } from './xconnector.js';
-import { editRegister } from './xregister.js';
+import { editConnectorPoint } from './xconnpoint.js';
 
 const SPLIT = 'oxc.xrules.split'; // the share of the height the rules take, in per cent
 
@@ -29,7 +29,7 @@ export function xrulesPage(main, { chrome, param }) {
   let rules = xrulesList() || [];
   let wanted = null; // the id of the rule the key names, until the list has it
   let copying = false; // it is a copy of that rule that is wanted
-  let offered = ''; // whose button is in the cut-out: 'rule', 'point', 'connector', the id of the Modbus connector that is shown, or none
+  let offered = ''; // whose button is in the cut-out: 'rule', 'point', 'connector', the id of the connector that is shown, or none
   let pending = null; // a run to show once its rule is open
   let base = null; // the open rule as stored, null while it is new
   let draft = null; // the open rule as it is edited
@@ -431,16 +431,16 @@ export function xrulesPage(main, { chrome, param }) {
 
   // ---------- the editor
 
-  /** The button of the cut-out: a new rule on the start, a new data point or connector beside their lists and on the page of a Modbus connector. */
+  /** The button of the cut-out: a new rule on the start, a new data point or connector beside their lists and on the page of a connector. */
   function offer() {
-    const device = section === 'connector' ? connectorPage.modbus() : '';
-    const what = section === 'points' ? 'point' : section === 'connectors' ? 'connector' : section === 'rules' && !draft && !wanted && xrulesList() ? 'rule' : device;
+    const shownOne = section === 'connector' ? connectorPage.takes() : '';
+    const what = section === 'points' ? 'point' : section === 'connectors' ? 'connector' : section === 'rules' && !draft && !wanted && xrulesList() ? 'rule' : shownOne;
     if (what === offered) return;
     offered = what;
     const add = (label, run) => h('button', { class: 'pill primary', type: 'button', onclick: run }, label);
     const actions = what === 'point' ? [pointList.finder(), add('New data point', () => editPoint(null))]
       : what === 'connector' ? [connectorList.finder(), add('New connector', () => editConnector(null))]
-        : what === 'rule' ? [add('New rule', () => newRule())] : what ? [add('New data point', () => editRegister(device))] : [];
+        : what === 'rule' ? [add('New rule', () => newRule())] : what ? [add('New data point', () => editConnectorPoint(shownOne))] : [];
     chrome({ title: 'XRules', icon: 'flow', actions });
   }
 
