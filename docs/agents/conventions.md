@@ -1381,7 +1381,8 @@ and watched.
   in steps of 10 % from 40 to 200 %; the page does not scroll with it. The canvas has no scroll bars: the stage is moved
   and scaled by one transform, the dots of the background with it, and every place is reckoned in canvas units
   (`toWorld`). At least 80 px of the rule stay in sight. The view is of the open page alone, not stored in the rule, no
-  undo step and nothing unsaved; a rule is opened at 100 % with it in sight, and the view stays while that rule does.
+  undo step and nothing unsaved; a rule is opened at 100 % at the top middle (one too wide for it
+  at the left, clear of the tools also when live values widen its nodes), and the view stays while that rule does.
   Below: the log, one table of the events that come in and the runs of the rules. The height between the two is dragged or set with the arrow
   keys and kept in the browser (`oxc.xrules.split`). The data points have the whole height, with nothing below.
 - **Adding a node** (owner's choice of a draft, "search first"): "Add a node" of the tools, `A` with no chosen node that

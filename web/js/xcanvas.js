@@ -30,6 +30,9 @@ const ZOOM_LEAST = 40;
 const ZOOM_MOST = 200;
 const ZOOM_STEP = 10;
 const SEEN = 80;
+// Where an opened rule begins: at the top, and at the left where it is too wide for the middle.
+const HOME_TOP = 50;
+const HOME_LEFT = 140;
 
 const snap = (v) => Math.round(v / GRID) * GRID;
 const lower = (text) => text.charAt(0).toLowerCase() + text.slice(1);
@@ -442,17 +445,15 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
     viewport.focus({ preventScroll: true }); // the button that was pressed is gone
   }
 
-  /** The view a rule is opened in: at 100 %, its places as stored, and moved only where it would not be in sight. */
+  /**
+   * The view a rule is opened in: at 100 %, at the top middle, where its first node was put too. One that is too wide for that
+   * begins at the left, clear of the tools also when its nodes grow by the live values that come later.
+   */
   function home() {
     const b = bounds();
-    const { clientWidth: w, clientHeight: tall } = viewport;
-    const along = (lo, margin, size) => {
-      const at = -Math.min(0, Math.floor(lo - margin));
-      return size && lo + at > size - SEEN ? 20 - lo : at;
-    };
+    const w = viewport.clientWidth;
     zoom = 100;
-    // Clear of the tools at the top left.
-    pan = b ? { x: along(b.left, 64, w), y: along(b.top, 20, tall) } : { x: 0, y: 0 };
+    pan = b ? { x: Math.round(Math.max(HOME_LEFT - b.left, (w - b.left - b.right) / 2)), y: HOME_TOP - b.top } : { x: 0, y: 0 };
     unaimed = !w;
     applyView();
     onZoom?.(zoom);
@@ -836,7 +837,7 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
     if (!KINDS[kind] || full() || (from && wiresFull())) return null;
     const before = picked() && (folded.has(picked().id) ? nodeOf(folded.get(picked().id)) : picked());
     // Below what was chosen; beside it where nothing can follow it; else at the top middle of what is in sight, clear of the tools.
-    const near = !before ? { x: snap((viewport.clientWidth / 2 - pan.x) * 100 / zoom - AXIS), y: snap((40 - pan.y) * 100 / zoom) }
+    const near = !before ? { x: snap((viewport.clientWidth / 2 - pan.x) * 100 / zoom - AXIS), y: snap((HOME_TOP - pan.y) * 100 / zoom) }
       : KINDS[before.kind].out === 'event' ? belowOf(before, kind) : { x: before.x, y: before.y };
     const node = { ...make(kind, at || freePlace(near, kind)), ...params };
     change(() => {
