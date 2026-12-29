@@ -1,8 +1,8 @@
 // XRules: the canvas of one rule, nodes joined by wires that run from top to bottom: events and actions are pills of one
 // line, the logic with one input is a small pill (a chip) on the wire, a join is one with its inputs, and a state that
 // only one "Only if" takes is said inside that chip and drawn beside it only while it is chosen. What stands in a node
-// is chosen beside the canvas by the page, which hands in the words (`describe`) and hears of every change and
-// selection. The shape of a rule is the service's (xrules.rs): kinds, inputs and limits here say the same.
+// is set in a dialog of the page, which hands in the words (`describe`), hears of every change and is asked for the
+// dialog of a node (`onSettings`). The shape of a rule is the service's (xrules.rs): kinds, inputs and limits here say the same.
 import { h, icon, toast } from './util.js';
 import { menuAt, closeDialogs, isMenuKey } from './ui.js';
 import { addDialog } from './xadd.js';
@@ -62,9 +62,8 @@ const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].fa
 const widthGuess = (kind) => (shapeOf(kind) === 'pill' ? 150 : 90);
 const heightFor = (kind) => (shapeOf(kind) === 'pill' ? PILL_H : CHIP_H);
 const FAMILIES = { event: 'Event', state: 'State', logic: 'Logic', action: 'Action' };
-/** What a kind of node is called in menus and panels, what it does in a line, and its family. */
+/** What a kind of node is called in menus and dialogs, and its family. */
 export const kindName = (kind) => KINDS[kind]?.name || kind;
-export const kindHelp = (kind) => KINDS[kind]?.help || '';
 export const familyName = (kind) => FAMILIES[KINDS[kind]?.family] || '';
 
 // ---------- words
@@ -443,12 +442,12 @@ const svgEl = (tag, cls) => {
 let canvases = 0; // how many canvases this page has made: each gets element ids of its own
 
 /**
- * The canvas of a rule. `onChange(rule)` after every change, `onSelect(node | null, { enter })` when another node is
- * selected or the selected one was changed by undo or redo, and with `enter` when Enter asks for its settings.
+ * The canvas of a rule. `onChange(rule)` after every change, `onSettings(id)` when the dialog of a node is asked for
+ * (a double press, Enter, the pencil beside it, its menu, or a node just added that lacks something).
  * `describe(node)` gives { title, lines, missing }. `press(id)` presses a "Button" node, `pressBlocked()` says why that
  * is not possible now, or ''. `nodeEntries(node)` are the page's own entries of the menu of a node.
  */
-export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, press, pressBlocked = () => '', nodeEntries = () => [] } = {}) {
+export function ruleCanvas({ rule, onChange, onSettings, describe = nodeWords, press, pressBlocked = () => '', nodeEntries = () => [] } = {}) {
   const uid = `xr${++canvases}`; // the prefix of this canvas's element ids, nothing secret
   let data = null; // the rule, a copy of our own
   let past = []; // earlier { nodes, wires } as text, for undo
@@ -468,7 +467,6 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
   let plusTimer = 0;
   let menu = null;
   let highest = 0; // the highest number of a node id the rule has had while it is edited: none is handed out again
-  let stretch = null; // { id, at } of the last change the page made to one node: more of the same is one step
 
   const svg = svgEl('svg', 'xr-wires');
   svg.setAttribute('aria-hidden', 'true');
@@ -653,11 +651,12 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
       // Below the port, aside where a wire already runs down from it. Before the port, which lies on top of its stub.
       after = put(h('span', { class: `xr-after${taken ? ' xr-aside' : ''}` }, h('button', { type: 'button', tabindex: '-1', title: 'Add a node after this one', 'aria-label': 'Add a node after this one', onclick: () => { scroll.focus({ preventScroll: true }); openAfter(node.id); } }, icon('plus'))), side, 0.5);
     }
+    const pencil = h('button', { class: 'xr-set', type: 'button', tabindex: '-1', title: 'Settings', 'aria-label': 'Settings', onclick: () => { scroll.focus({ preventScroll: true }); settings(node.id); } }, icon('edit'));
     const pressed = node.kind === 'button' ? h('button', { class: 'xr-press', type: 'button', tabindex: '-1', onclick: () => press?.(node.id) }, 'Press') : null;
     // A pill has its icon on a tint, a state chip the icon alone, logic only its words.
     const drawing = shape === 'pill' ? h('span', { class: 'xr-tint' }, icon(ICONS[node.kind])) : kind.family === 'state' ? icon(ICONS[node.kind], 'xr-ico') : null;
     const inside = [drawing, v.title, warn, v.line, v.status, pressed];
-    v.el.replaceChildren(...[...inside, ...ports, after, out].filter(Boolean));
+    v.el.replaceChildren(...[...inside, ...ports, after, out, pencil].filter(Boolean));
     drawStatus(node.id);
     if (pressed) paintPress();
   }
@@ -735,6 +734,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
       subsDrawn = from;
       subs.replaceChildren(...list.map((c) => h('div', { class: `xr-sub${c.missing ? ' xr-missing' : ''}${selected.node === c.id ? ' xr-sel' : ''}`, id: `${uid}-${c.id}`, dataset: { id: c.id }, title: c.text },
         icon(ICONS[c.kind], 'xr-ico'), h('span', { class: 'xr-subtext' }, c.text), truth(c.on),
+        h('button', { class: 'xr-x', type: 'button', tabindex: '-1', 'aria-label': `Settings of the condition ${c.text}`, title: 'Settings', onclick: () => { scroll.focus({ preventScroll: true }); settings(c.id); } }, icon('edit')),
         h('button', { class: 'xr-x', type: 'button', 'aria-label': `Remove the condition ${c.text}`, title: 'Remove this condition', onclick: () => removeCondition(c.id) }, icon('close')),
         h('i', { class: 'xr-port xr-out xr-s-state xr-taken' }))),
       ...(more ? [h('button', { class: 'xr-addcond', type: 'button', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); conditionMenu(r.left, r.bottom + 4, id); } }, '+ condition')] : []));
@@ -841,24 +841,27 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
   // ---------- selection and changes
 
   const picked = () => (selected?.node ? nodeOf(selected.node) : null);
-  const tell = (more) => onSelect?.(picked() ? copyOf(picked()) : null, more || {});
 
   function choose(next) {
-    const before = selected?.node || null;
     if (selected?.wire && next?.wire !== selected.wire) plusHide();
     selected = next;
-    if ((next?.node || null) !== before) stretch = null;
     marks();
-    if ((next?.node || null) !== before) tell();
   }
+
+  /** The node is chosen and its dialog asked for. */
+  function settings(id) {
+    if (!nodeOf(id)) return;
+    choose({ node: id });
+    onSettings?.(id);
+  }
+
+  /** A node just added opens its dialog where something of it must be chosen or typed before the rule can be on. */
+  const settle = (id) => { if (nodeOf(id) && describe(nodeOf(id), data.nodes).missing) onSettings?.(id); };
 
   /** After the rule was altered: a selection of what is gone ends, the canvas is drawn, the page hears of it. */
   function changed() {
-    const gone = (selected?.node && !nodeOf(selected.node)) || (selected?.wire && !data.wires.some((w) => keyOf(w) === selected.wire));
-    const was = !!selected?.node;
-    if (gone) selected = null;
+    if ((selected?.node && !nodeOf(selected.node)) || (selected?.wire && !data.wires.some((w) => keyOf(w) === selected.wire))) selected = null;
     render();
-    if (gone && was) tell();
     onChange?.(copyOf(data));
   }
 
@@ -871,7 +874,6 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
   /** One step: what `alter` does to the rule can be undone at once. `quiet` adds it to the step before. */
   function change(alter, quiet) {
     stopAct();
-    stretch = null;
     const before = state();
     alter();
     const after = state();
@@ -883,13 +885,10 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
 
   function step(from, to) {
     stopAct();
-    stretch = null;
     if (!from.length) return;
-    const node = picked() && JSON.stringify(picked());
     to.push(bare(state()));
     Object.assign(data, restored(from.pop(), data.nodes));
     changed();
-    if (picked() && JSON.stringify(picked()) !== node) tell();
   }
   const undo = () => step(past, future);
   const redo = () => step(future, past);
@@ -954,6 +953,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     });
     choose({ node: node.id });
     reveal(node.id);
+    settle(node.id);
     return node.id;
   }
 
@@ -976,6 +976,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     });
     choose({ node: node.id });
     reveal(node.id);
+    settle(node.id);
   }
 
   /** A new state node as a condition of an "Only if", said in its chip from the start. */
@@ -992,6 +993,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     });
     choose({ node: node.id });
     reveal(node.id);
+    settle(node.id);
   }
 
   function removeCondition(id) {
@@ -1067,11 +1069,11 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     });
   }
 
-  /** The menu of a node: the page's entries and "Delete", which does what the Delete key does. */
+  /** The menu of a node: "Settings…", the page's entries and "Delete", which does what the Delete key does. */
   function nodeMenu(id, x, y) {
     choose({ node: id });
     const del = () => { if (!nodeOf(id)) return; choose({ node: id }); remove(); scroll.focus({ preventScroll: true }); };
-    openMenu(x, y, [...nodeEntries(copyOf(nodeOf(id))), { label: 'Delete', icon: 'trash', danger: true, run: del }], describe(nodeOf(id)).title);
+    openMenu(x, y, [{ label: 'Settings…', icon: 'edit', run: () => settings(id) }, ...nodeEntries(copyOf(nodeOf(id))), { label: 'Delete', icon: 'trash', danger: true, run: del }], describe(nodeOf(id)).title);
   }
 
   // ---------- the "+" on a wire
@@ -1286,7 +1288,6 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     if (was.type === 'pan') {
       if (!was.moved) choose(null);
     } else if (was.moved && state() !== was.before) {
-      stretch = null;
       remember(was.before);
       measure();
       onChange?.(copyOf(data));
@@ -1294,6 +1295,12 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
   }
 
   scroll.addEventListener('pointerdown', down);
+  scroll.addEventListener('dblclick', (e) => {
+    const on = e.target.closest('.xr-node, .xr-sub');
+    if (!on || e.target.closest('button, .xr-port')) return;
+    stopAct();
+    settings(on.dataset.id);
+  });
   scroll.addEventListener('contextmenu', (e) => {
     const on = e.target.closest('.xr-node, .xr-sub');
     if (!on) return;
@@ -1360,7 +1367,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
       }
     } else if (k === 'Enter') {
       if (e.target !== scroll || !picked()) return;
-      tell({ enter: true });
+      settings(picked().id);
     } else if (isMenuKey(e)) {
       if (!picked()) return;
       const at = menuPlace();
@@ -1401,7 +1408,6 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
    */
   function setRule(next, { same = !!data && data.id === next?.id } = {}) {
     stopAct();
-    stretch = null;
     data = copyOf(next || {});
     data.nodes = (data.nodes || []).filter((n) => KINDS[n.kind]);
     data.wires = data.wires || [];
@@ -1427,20 +1433,12 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     future = [];
   }
 
-  /**
-   * New parameters or a new label of one node. Wires stay as they are. Changes to the same node that follow each other
-   * within a second (typing in a field) are one step to undo.
-   */
+  /** New parameters or a new label of one node, one step to undo. Wires stay as they are. */
   function update(node) {
-    const now = Date.now();
-    const more = stretch?.id === node.id && now - stretch.at < 1000 && !future.length;
-    // A keystroke of a secret is no step (xsecret.js), so what follows it starts one of its own.
-    const old = data.nodes.find((n) => n.id === node.id);
-    const step = !old || isStep(JSON.stringify(old), JSON.stringify(node));
-    if (change(() => {
+    change(() => {
       const at = data.nodes.findIndex((n) => n.id === node.id);
       if (at >= 0) data.nodes[at] = copyOf(node);
-    }, more) && step) stretch = { id: node.id, at: now };
+    });
   }
 
   function setStatus(map) {
@@ -1468,11 +1466,6 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     marks();
   }
 
-  function select(id) {
-    choose(id && nodeOf(id) ? { node: id } : null);
-    if (id) reveal(id);
-  }
-
   function stop() {
     stopAct();
     clearTimeout(plusTimer);
@@ -1497,7 +1490,6 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     paintPress,
     getRule: () => copyOf(data),
     update,
-    select,
     setStatus,
     flash,
     light,
@@ -1507,6 +1499,8 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     canUndo: () => past.length > 0,
     canRedo: () => future.length > 0,
     add: (kind, at, params) => add(kind, at, undefined, params),
+    /** A copy of node `id`, or null. */
+    node: (id) => { const n = nodeOf(id); return n ? copyOf(n) : null; },
     focus: () => scroll.focus({ preventScroll: true }),
     stop: () => { sized.disconnect(); stop(); },
   };

@@ -2,7 +2,7 @@
 // recorded, the packets newest first and the XML of the chosen one. The packets come 50 at a time from the service
 // (metadata.rs); the filter and the search look through those that are loaded only. At the newest the list follows by itself.
 //   recordedMetadata(id, main) → { el, stop() }; `main` is the page it is on, in the document already
-import { h, fill, when, icon, bytes, labelled, toast, debounce, isoDay } from './util.js';
+import { h, fill, when, icon, bytes, labelled, copyText, debounce, isoDay } from './util.js';
 import { get } from './api.js';
 import { rowKeys } from './ui.js';
 import { EVERY, poll } from './status.js';
@@ -106,7 +106,7 @@ export function recordedMetadata(id, main) {
   const nothing = h('div', { class: 'md-none', hidden: true });
   const el = h('section', { class: 'md', 'aria-label': 'Recorded metadata' }, h('div', { class: 'md-tools' }, h('div', { class: 'cap grow' }, 'Recorded metadata'), range, newest), there, nothing);
 
-  const copyShown = () => chosen && navigator.clipboard.writeText(indented(chosen.xml)).then(() => toast('Copied', { kind: 'ok' }), (e) => toast(e.message, { kind: 'bad' }));
+  const copyShown = () => chosen && copyText(indented(chosen.xml));
   const title = (p) => `${when(p.time, 'date')}, ${milliseconds(p.time)}, ${bytes(p.size)}${p.cut ? ', only its begin is shown' : ''}`;
 
   function enlarge() {

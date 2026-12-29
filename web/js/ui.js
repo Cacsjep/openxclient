@@ -79,15 +79,17 @@ export function unfilled(field) {
 /**
  * A dialog with a form. `primary.run({ say })` saves: when it throws, the sentence is shown and the
  * dialog stays; `remove.run()` is a red button on the left that must be pressed twice.
- * Resolves to "saved", "removed" or "" when it was closed. `ready({ save })` is given the saving
- * button once it is there, for a dialog that enables it only when something was typed.
+ * Resolves to "saved", "removed" or "" when it was closed. `ready({ save, dialog })` is given the saving
+ * button and the dialog before it opens, for one that enables the button only when something was typed.
  * While a job runs its button turns and the dialog cannot be closed: what was sent is not taken
  * for cancelled, and nothing is started twice. A job ends when Milestone has answered and the page
  * shows it; `say(text)` tells under the form how far it is. `enter: false` leaves saving to the
  * button alone. `cancel: null` leaves the second button out (a dialog that only shows).
+ * With `discard` (`{ changed: () => bool, title }`) Cancel, ✕ and Escape ask `title` first while something was
+ * changed, and a press beside it does not close then.
  * Passwords typed into it go when it closes.
  */
-export function formDialog({ title, wide = false, body, primary, remove = null, ready = null, enter = true, cancel: cancelText = 'Cancel' }) {
+export function formDialog({ title, wide = false, body, primary, remove = null, ready = null, enter = true, cancel: cancelText = 'Cancel', discard = null }) {
   return new Promise((resolve) => {
     const error = h('p', { class: 'form-error', hidden: true, role: 'alert' });
     const far = h('p', { class: 'form-busy', hidden: true, role: 'status' });
@@ -143,9 +145,22 @@ export function formDialog({ title, wide = false, body, primary, remove = null, 
     });
     // What was typed is not lost to a press beside the dialog: from then on it closes by its buttons and Escape only.
     const typed = typedIn(d);
-    d.addEventListener('click', (e) => { if (typed() && e.target === d.querySelector('dialog')) e.stopPropagation(); }, true); // before the kit's own listener, which closes on it
+    let asking = false;
+    const drop = async () => {
+      if (busy || asking) return;
+      asking = true;
+      try { if (await confirmDialog('', { title: discard.title, ok: 'Discard', danger: true })) d.close(); } finally { asking = false; }
+    };
+    d.addEventListener('click', (e) => { // before the kit's own listener, which closes
+      const beside = e.target === d.querySelector('dialog');
+      const closing = e.target.closest?.('[data-close]');
+      if (!beside && !closing) return;
+      if (discard?.changed()) { e.stopPropagation(); if (closing) drop(); }
+      else if (beside && typed()) e.stopPropagation();
+    }, true);
+    if (discard) d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && discard.changed()) { e.preventDefault(); drop(); } });
     document.body.append(d);
-    ready?.({ save });
+    ready?.({ save, dialog: d });
     d.open();
     setTimeout(() => (d.querySelector('.ak-body input:not([type=checkbox])') || (primary.danger ? cancel : save)).focus(), 50);
   });

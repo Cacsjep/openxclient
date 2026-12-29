@@ -6,6 +6,12 @@ const KEPT = (k, v) => (k === 'secret' && v ? (v.set ? { set: true } : {}) : v);
 /** A rule's state as it may lie in the undo history: typed secrets are left out. */
 export const bare = (state) => JSON.stringify(JSON.parse(state), KEPT);
 
+/**
+ * A node as its dialog works on it: a copy of its own, so that what is typed there reaches the rule by "Apply" alone
+ * and "Cancel" leaves nothing of it behind.
+ */
+export const draftOf = (node) => JSON.parse(JSON.stringify(node));
+
 const rest = (value) => JSON.stringify(value, (k, v) => (k === 'secret' ? undefined : v));
 
 /** Whether there is something to undo between two states: typing a secret alone is no step. */
