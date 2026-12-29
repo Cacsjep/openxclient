@@ -1192,6 +1192,9 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
   at most 200 characters on one line, its ends trimmed. A node keeps only what its `op` or `is` goes by. A save
   is refused when they do not fit the kind of a point that exists; should a stored rule not fit all the same,
   the action fails in the run log and "Compare" is not known.
+- **"Quiet for"** (`quiet`, `for` 1 to 86400 s) is a debounce: it holds one event, a new one takes its place and starts
+  the time over, and the last goes on with its picked values. It uses what "Wait" uses (`Waits`, the 100 of a rule, its
+  live status); `Run::replaced` tells the hub which waits are gone. An event that gave way writes no row.
 - **"Record a camera"** (`record`: `camera`, `on`, `for` 1 to 86400 s only with `on`; `xrecord.rs`) is Milestone's
   manual recording (6.5). With `for` the service sends the stop itself: the end is kept in the settings
   (`xrulesRecordings`) before the start is sent, so a restart, a save or switching the rule off leaves no camera
@@ -1204,7 +1207,7 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
   60 runs a minute.
 - One row of the run log per run that reached an action ("Ran: 3 actions ok", "Ran, 1 of 3 failed: <first
   sentence>") or was stopped ("Once in", "Only if", "In order", a full "Wait"; more than 60 runs in a minute: "Paused for a minute: …"). A
-  run that only waits for more, or is put into a "Wait", writes none; a test by hand always writes one. Of the
+  run that only waits for more, or is put into a "Wait" or "Quiet for", writes none; a test by hand always writes one. Of the
   stopped runs a rule writes at most one row in 10 s for each node; the next one says how many were left out.
   Tests and actions run by hand are not counted by the limit of a minute, nor stopped by it.
 - A row's `detail` is `passed`, `stops`, `actions`, `values` where the run carried picked ones, and `cause`, what
@@ -1427,7 +1430,7 @@ and watched.
   from events and time nodes at the top to actions at the bottom; an output is at the bottom middle, inputs are on top,
   wires leave and enter upright. Every node is one line. Events, time nodes and actions are pills 30 px high with their
   icon and the name; what they are set to stands after it only while the node is
-  pointed at or chosen, a live value (and "Press" of a button) always. "Once in", "Wait" and "Only if" are chips on the
+  pointed at or chosen, a live value (and "Press" of a button) always. "Once in", "Wait", "Quiet for" and "Only if" are chips on the
   wire and a join is one with its inputs along its top, both small pills of 22 px, numbered from the left for
   "In order"; their live value follows a dot. A node is as wide as what it shows, 10 px free at its right, its content
   centred (a join has a least width for its inputs). A node is placed and wired by its width at rest and grows to the right.

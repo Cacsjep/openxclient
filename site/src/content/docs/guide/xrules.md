@@ -49,7 +49,7 @@ A wire carries one of two things:
 A rule reads from top to bottom: what starts it is at the top, what it does at the bottom.
 
 Events and actions are the rounded boxes, one line each: point at one, or press it, to read what it is set to.
-**Once in**, **Wait** and **Only if** sit on the wire as small labels, so a
+**Once in**, **Wait**, **Quiet for** and **Only if** sit on the wire as small labels, so a
 simple rule reads as one column: "Motion started", "once in 30 s", "only if 22:00 to 06:00", "Add a bookmark". Point at a
 wire and press **+** to put a node into it.
 
@@ -85,7 +85,10 @@ Logic:
 - **Any of**: goes on at each of the wired events.
 - **In order**: goes on when the wired events come one after the other, from the left input to the right, within the time.
 - **Once in**: lets one event through and then none for the time.
-- **Wait**: passes an event on after the time.
+- **Wait**: passes an event on after the time. Each event waits on its own.
+- **Quiet for**: holds an event until no other came for the time, then passes the last one on (a debounce). "Motion
+  started" and "Motion stopped" into "Any of", then "Quiet for" 60 s and "Set an output" off turn the light off a minute
+  after the last motion.
 - **Only if**: lets an event through while every wired condition is true.
 
 Actions:

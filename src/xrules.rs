@@ -24,7 +24,7 @@ use crate::wall::{tidy_for, Show, When, Who};
 pub const NAME_AT_MOST: usize = 100;
 pub const NODES_AT_MOST: usize = 40;
 pub const WIRES_AT_MOST: usize = 80;
-/// Events a rule may hold in its "Wait" nodes at once.
+/// Events a rule may hold in its "Wait" and "Quiet for" nodes at once.
 pub const WAITING_AT_MOST: usize = 100;
 /// At most this many runs of one rule reach an action within `STORM_MS`.
 pub const ACTS_AT_MOST: usize = 60;
@@ -95,6 +95,11 @@ pub enum Kind {
         in_s: u32,
     },
     Wait {
+        #[serde(rename = "for")]
+        for_s: u32,
+    },
+    /// The last of several events, once none came for so long (a debounce).
+    Quiet {
         #[serde(rename = "for")]
         for_s: u32,
     },
@@ -315,6 +320,7 @@ fn kind_name(kind: &Kind) -> &'static str {
         Kind::Order { .. } => "In order",
         Kind::Once { .. } => "Once in",
         Kind::Wait { .. } => "Wait",
+        Kind::Quiet { .. } => "Quiet for",
         Kind::Only {} => "Only if",
         Kind::Wall { .. } => "XVideo-Wall",
         Kind::Bookmark { .. } => "Bookmark",
@@ -349,7 +355,7 @@ pub(crate) fn words(node: &Node) -> String {
         Kind::All { within } => format!("{name} {within} s"),
         Kind::Order { within } => format!("{name} within {within} s"),
         Kind::Once { in_s } => format!("{name} {in_s} s"),
-        Kind::Wait { for_s } => format!("{name} {for_s} s"),
+        Kind::Wait { for_s } | Kind::Quiet { for_s } => format!("{name} {for_s} s"),
         Kind::Compare { pick, is, value, text, .. } => {
             let name = match pick {
                 Some(pick) if !pick.is_empty() => format!("{name} {pick}"),
@@ -601,6 +607,7 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
         Kind::All { within } | Kind::Order { within } => seconds(*within, 1, 3600, name),
         Kind::Once { in_s } => seconds(*in_s, 1, 86_400, name),
         Kind::Wait { for_s } => seconds(*for_s, 1, 3600, name),
+        Kind::Quiet { for_s } => seconds(*for_s, 1, 86_400, name),
         Kind::Any {} | Kind::Only {} | Kind::Button {} => Ok(()),
         Kind::Wall { who, show, for_s } => {
             who.tidy_and_check("action", true)?;
@@ -1017,7 +1024,7 @@ pub struct Stop {
     pub said: String,
 }
 
-/// An event held by a "Wait" node until `due`.
+/// An event held by a "Wait" or "Quiet for" node until `due`.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Waits {
     pub node: String,
@@ -1033,7 +1040,7 @@ pub struct Waits {
 /// What came of one event.
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct Run {
-    /// The node it began at: an "Event" or "Time" node, or a "Wait" node whose time was over.
+    /// The node it began at: an "Event" or "Time" node, or a "Wait" or "Quiet for" node whose time was over.
     pub from: String,
     /// The nodes it passed, in order.
     pub passed: Vec<String>,
@@ -1041,6 +1048,9 @@ pub struct Run {
     /// The action nodes to carry out now, from the top of the page down, then from the left.
     pub actions: Vec<String>,
     pub waiting: Vec<Waits>,
+    /// The ids of the waits its event took the place of ("Quiet for").
+    #[serde(skip)]
+    pub replaced: Vec<u64>,
     /// The id of the wait it came out of, when its time was over.
     #[serde(skip)]
     pub wait: Option<u64>,
@@ -1199,7 +1209,7 @@ impl Memory {
         runs
     }
 
-    /// When the next "Wait" is over; "Time" nodes are not in this.
+    /// When the next "Wait" or "Quiet for" is over; "Time" nodes are not in this.
     pub fn next_due(&self) -> Option<i64> {
         self.waiting.iter().map(|w| w.due).min()
     }
@@ -1241,7 +1251,7 @@ impl Memory {
                         Status::Joined { inputs }
                     }
                     Kind::Once { .. } => Status::Once { until: self.blocked.get(&node.id).copied().filter(|until| *until > now.at) },
-                    Kind::Wait { .. } => {
+                    Kind::Wait { .. } | Kind::Quiet { .. } => {
                         let mine = self.waiting.iter().filter(|w| w.node == node.id);
                         Status::Wait { waiting: mine.clone().count(), next: mine.map(|w| w.due).min() }
                     }
@@ -1323,7 +1333,17 @@ impl Memory {
                     send(rule, node, run, line);
                 }
             }
-            Kind::Wait { for_s } => {
+            Kind::Wait { for_s } | Kind::Quiet { for_s } => {
+                if matches!(node.kind, Kind::Quiet { .. }) {
+                    // One whose time is over already was quiet for long enough: it is passed on all the same.
+                    self.waiting.retain(|w| {
+                        let gives_way = w.node == node.id && w.due > now.at;
+                        if gives_way {
+                            run.replaced.push(w.id);
+                        }
+                        !gives_way
+                    });
+                }
                 if self.waiting.len() >= WAITING_AT_MOST {
                     stop(run, node, format!("Stopped at \"{said}\": {WAITING_AT_MOST} events wait already"));
                 } else {
@@ -1426,6 +1446,7 @@ mod tests {
             json!({ "kind": "order", "within": 10 }),
             json!({ "kind": "once", "in": 30 }),
             json!({ "kind": "wait", "for": 5 }),
+            json!({ "kind": "quiet", "for": 30 }),
             json!({ "kind": "only" }),
             json!({ "kind": "wall", "who": { "users": ["S-1-2"], "groups": [] }, "show": { "kind": "blank", "id": "", "cameras": [], "cell": null }, "for": 10 }),
             json!({ "kind": "bookmark", "camera": CAM, "header": "Door", "before": 10, "after": 30 }),
@@ -1539,6 +1560,7 @@ mod tests {
         add(json!({ "kind": "order", "within": 3601 }), "The seconds of \"In order\" are from 1 to 3600.");
         add(json!({ "kind": "once", "in": 86401 }), "The seconds of \"Once in\" are from 1 to 86400.");
         add(json!({ "kind": "wait", "for": 0 }), "The seconds of \"Wait\" are from 1 to 3600.");
+        add(json!({ "kind": "quiet", "for": 86401 }), "The seconds of \"Quiet for\" are from 1 to 86400.");
         add(json!({ "kind": "wall", "who": { "users": ["S-1; x"] }, "show": { "kind": "blank" } }), "A user of this action is not valid.");
         add(json!({ "kind": "wall", "who": { "users": ["S-1"] }, "show": { "kind": "x" } }), "Choose what it shows.");
         add(json!({ "kind": "wall", "who": { "users": ["S-1"] }, "show": { "kind": "blank" }, "for": 2 }), "“For” is from 5 seconds to a day.");
@@ -1667,6 +1689,27 @@ mod tests {
         assert_eq!((due[0].from.as_str(), due[0].actions.clone()), ("n", vec!["m".to_string()]));
         assert_eq!(memory.time_passed(&r, at(100)).len(), 1);
         assert_eq!(memory.next_due(), None);
+    }
+
+    #[test]
+    fn quiet_for_passes_the_last_event_on_once_none_came_for_its_time() {
+        let r = rule(vec![node("h", 0, json!({ "kind": "hook" })), node("q", 0, json!({ "kind": "quiet", "for": 5 })), mark("m", 0)], &[("h", "q", 0), ("q", "m", 0)]);
+        let pick = |v: &str| vec![("t".to_string(), Some(v.to_string()))];
+        let mut memory = Memory::default();
+        for (second, value) in [(0, "1"), (3, "2"), (6, "3")] {
+            assert!(memory.time_passed(&r, at(second)).is_empty());
+            let run = memory.fire(&r, "h", Moment { picks: &pick(value), ..at(second) }).unwrap();
+            assert_eq!((run.actions.len(), run.waiting.len(), run.stops.len(), run.replaced.len()), (0, 1, 0, usize::from(second > 0)));
+        }
+        assert_eq!((memory.waiting.len(), memory.next_due()), (1, Some(11_000)));
+        assert!(memory.time_passed(&r, at(10)).is_empty());
+        let runs = memory.time_passed(&r, at(11));
+        assert_eq!(runs.iter().map(|run| (run.actions.len(), run.picks.to_vec())).collect::<Vec<_>>(), [(1, pick("3"))]);
+        // An event that comes when the time is over, before the clock looked, takes nothing away.
+        memory.fire(&r, "h", at(20)).unwrap();
+        memory.fire(&r, "h", at(25)).unwrap();
+        assert_eq!(memory.time_passed(&r, at(25)).len(), 1);
+        assert_eq!(memory.time_passed(&r, at(30)).len(), 1);
     }
 
     #[test]

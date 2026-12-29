@@ -14,7 +14,7 @@ const NODES_AT_MOST = 40;
 const WIRES_AT_MOST = 80;
 const JOINED_AT_MOST = 8; // inputs of "All within", "Any of" and "In order"
 const CONDITIONS_AT_MOST = 4; // slots 1 to 4 of "Only if"
-const INTO_WIRE = ['once', 'wait', 'only', 'all', 'any', 'order']; // what fits into an event wire
+const INTO_WIRE = ['once', 'wait', 'quiet', 'only', 'all', 'any', 'order']; // what fits into an event wire
 const STEPS_AT_MOST = 100;
 
 // Places on the canvas, in its own pixels. A node is centred on the point `AXIS` right of its `x` and `LINE` below its
@@ -53,6 +53,7 @@ const KINDS = {
   order: { name: 'In order within', help: 'Passes when the inputs come one after the other within the time.', family: 'logic', in: 'joined', out: 'event', make: () => ({ within: 10 }) },
   once: { name: 'Once in', help: 'Lets one event through, then blocks for a while.', family: 'logic', in: 'one', out: 'event', make: () => ({ in: 30 }) },
   wait: { name: 'Wait', help: 'Holds an event for a while, then passes it on.', family: 'logic', in: 'one', out: 'event', make: () => ({ for: 5 }) },
+  quiet: { name: 'Quiet for', help: 'Passes the last event on once no other came for a while (debounce).', family: 'logic', in: 'one', out: 'event', make: () => ({ for: 30 }) },
   only: { name: 'Only if', help: 'Passes an event only while its conditions are true.', family: 'logic', in: 'only', out: 'event', make: () => ({}) },
   wall: { name: 'Show on the XVideo-Wall', help: 'Shows cameras or a view in the Viewing mode of chosen users.', family: 'action', in: 'one', out: null, make: () => ({ who: { users: [], groups: [] }, show: { kind: 'cameras', id: '', cameras: [], cell: null } }) },
   bookmark: { name: 'Add a bookmark', help: 'Adds a bookmark on a camera.', family: 'action', in: 'one', out: null, make: () => ({ camera: '', header: '', before: 10, after: 30 }) },
@@ -63,7 +64,7 @@ const KINDS = {
   modbusWrite: { name: 'Write to Modbus', help: 'Writes a coil or a register of a Modbus TCP device.', family: 'action', in: 'one', out: null, make: () => ({ host: '', port: 502, unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, value: 0 }) },
   http: { name: 'Send an HTTP request', help: 'Sends a GET or POST to an address.', family: 'action', in: 'one', out: null, make: () => ({ method: 'GET', url: '', content: 'json', auth: 'none', anyCertificate: false, secret: {} }) },
 };
-export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', record: 'radioon', point: 'database', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip', button: 'play', metadata: 'shapes' };
+export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', record: 'radioon', point: 'database', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip', button: 'play', metadata: 'shapes' };
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
@@ -155,6 +156,7 @@ export function nodeWords(node, nodes = []) {
     case 'order': return say(`In order within ${node.within} s`, label);
     case 'once': return say(`Once in ${node.in} s`, label);
     case 'wait': return say(`Wait ${node.for} s`, label);
+    case 'quiet': return say(`Quiet for ${node.for} s`, label);
     case 'only': return say('Only if', label);
     case 'wall': {
       const show = node.show || {};

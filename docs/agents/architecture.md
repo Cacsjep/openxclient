@@ -667,7 +667,7 @@ After any 409 or 502 read the alarms again.
   the nearest wait is over (`Memory::time_passed`, local weekday and minute, the data points' values), and one
   writer takes the run log's waiting rows to the database off the listener's path. The actions of one run are
   carried out one after another in a task of their own (`log::spawn`, 32 at once, each action at most 15 s; it ends
-  with its last action or with the service). What waits in a "Wait" node, what rules remember and the last result of
+  with its last action or with the service). What waits in a "Wait" or "Quiet for" node, what rules remember and the last result of
   each action are in memory only: **a restart drops what waits**, and so does saving the rule; only the ends of
   recordings (`xrecord.rs`) are kept in the settings and sent after a restart. The stop of the
   service writes the rows that still wait (`flush`). Modbus devices are read inside `run`, one future a device

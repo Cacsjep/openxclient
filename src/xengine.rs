@@ -3,7 +3,7 @@
 //! listens), the clock, the actions and the run log.
 //!
 //! What a rule does at Milestone it does with the service's own connection, and writes it in
-//! Activity as "XRules: <rule>". What waits in a "Wait" node is in memory only: a restart drops it.
+//! Activity as "XRules: <rule>". What waits in a "Wait" or "Quiet for" node is in memory only: a restart drops it.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -355,6 +355,9 @@ impl Live {
     }
 
     fn settle(&mut self, run: Run, how: How, now: i64) -> Due {
+        for gone in &run.replaced {
+            self.waiting.remove(gone);
+        }
         for wait in &run.waiting {
             self.waiting.insert(wait.id, how.clone());
         }
@@ -2146,6 +2149,22 @@ mod tests {
         let log = rows(&hub, 4).await;
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!((rows(&hub, 4).await.len(), log[3].outcome.as_str(), log[3].test, points.get(point).unwrap().value), (4, "Would wait at “Wait 5 s”", true, 2.0));
+    }
+
+    #[tokio::test]
+    async fn events_before_it_is_quiet_leave_nothing_behind_and_the_last_runs_once() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-quiet"));
+        let point = points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        let id = hub.save(counting(point, motion(), Some(json!({ "kind": "quiet", "for": 5 })))).unwrap().id;
+        for _ in 0..200 {
+            hub.take(&ev(CAM), &HashMap::new());
+        }
+        assert_eq!(hub.held()[&id].waiting.len(), 1);
+        let none = HashMap::new();
+        hub.tick(moment(Utc::now().timestamp_millis() + 6000, &none));
+        assert_eq!(rows(&hub, 1).await[0].outcome, "Ran: 1 action ok");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!((rows(&hub, 1).await.len(), points.get(point).unwrap().value, hub.held()[&id].waiting.len()), (1, 1.0, 0));
     }
 
     /// A moment `ms` since 1970, for what is told the time.

@@ -709,6 +709,7 @@ function editor(kind, { now, set, put, points, nodes, wires, alive, stored, ui }
   const n = now();
   if (kind === 'all' || kind === 'order') return put(sect(null, number(ui, 'Within', 'within', n.within, (v) => set({ within: v }), { min: 1, max: 3600, unit: 's' })));
   if (kind === 'once') return put(sect(null, number(ui, 'Once in', 'in', n.in, (v) => set({ in: v }), { min: 1, max: 86400, unit: 's' })));
+  if (kind === 'quiet') return put(sect(null, number(ui, 'Quiet for', 'for', n.for, (v) => set({ for: v }), { min: 1, max: 86400, unit: 's' })));
   if (kind === 'wait') return put(sect(null, number(ui, 'Wait', 'for', n.for, (v) => set({ for: v }), { min: 1, max: 3600, unit: 's' })));
   if (kind === 'bookmark') {
     return put(sect('Bookmark', oneThing({ label: 'Camera', type: 'cameras', id: n.camera, pick: (id, name) => set({ camera: id, label: cut(`Bookmark on ${name}`) }), alive }),

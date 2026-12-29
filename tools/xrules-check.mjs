@@ -110,7 +110,7 @@ assert.deepEqual(bad(write({ type: 'int16', value: -32769 })), ['value']);
 assert.deepEqual(bad(write({ from: 'gone', value: undefined })), ['from']);
 
 // Numbers and texts of the other kinds.
-for (const [kind, key, good, wrong] of [['time', 'every', 1440, 1441], ['all', 'within', 3600, 0], ['order', 'within', 1, 3601], ['once', 'in', 86400, 86401], ['wait', 'for', 1, 1.5]]) {
+for (const [kind, key, good, wrong] of [['time', 'every', 1440, 1441], ['all', 'within', 3600, 0], ['order', 'within', 1, 3601], ['once', 'in', 86400, 86401], ['wait', 'for', 1, 1.5], ['quiet', 'for', 86400, 86401]]) {
   assert.deepEqual(bad({ kind, [key]: good }), [], kind);
   assert.deepEqual(bad({ kind, [key]: wrong }), [key], kind);
 }
@@ -218,6 +218,7 @@ const service = {
   timeEvery: rust('src/xrules.rs', /if !\(1\.\.=(\d+)\)\.contains\(every\)/),
   within: rust('src/xrules.rs', /Kind::Order \{ within \} => seconds\(\*within, 1, ([\d_]+),/),
   once: rust('src/xrules.rs', /seconds\(\*in_s, 1, ([\d_]+),/),
+  quiet: rust('src/xrules.rs', /Kind::Quiet \{ for_s \} => seconds\(\*for_s, 1, ([\d_]+),/),
   wait: rust('src/xrules.rs', /seconds\(\*for_s, 1, ([\d_]+),/),
   recordFor: rust('src/xrules.rs', /for_s\.map_or\(Ok\(\(\)\), \|s\| seconds\(s, 1, ([\d_]+),/),
   around: rust('src/xrules.rs', /seconds\(\*before, 0, ([\d_]+),/),

@@ -32,6 +32,7 @@ export const N = {
   within: 3600, // xrules.rs (tidy_node, All and Order)
   once: 86400, // xrules.rs (tidy_node, Once)
   wait: 3600, // xrules.rs (tidy_node, Wait)
+  quiet: 86400, // xrules.rs (tidy_node, Quiet)
   around: 3600, // xrules.rs (tidy_node, Bookmark)
   recordFor: 86400, // xrules.rs (tidy_node, Record)
   modbusEvery: 3600, // xmodbus.rs (Reading)
@@ -357,8 +358,14 @@ export const HELP = {
   wait: {
     doc: 'the-nodes',
     does: (node) => [{ p: `Holds the event for **${node.for ?? 5} s**, then passes it on with its values.` }],
-    wiring: () => [{ h: 'Good to know' }, { ul: ['Each event waits on its own; a new one does not restart the time.', 'An “Only if” after it looks at its conditions when the time is over, so “wait 60 s, only if the door is still open” works.', 'Saving the rule or restarting the service forgets what is waiting.'] }],
+    wiring: () => [{ h: 'Good to know' }, { ul: ['Each event waits on its own; a new one does not restart the time. For that take “Quiet for”.', 'An “Only if” after it looks at its conditions when the time is over, so “wait 60 s, only if the door is still open” works.', 'Saving the rule or restarting the service forgets what is waiting.'] }],
     limits: () => [{ lim: `1 to ${N.wait} s · up to ${N.waiting} events wait at once in a rule.` }],
+  },
+  quiet: {
+    doc: 'the-nodes',
+    does: (node) => [{ p: `Holds the event until no other came for **${node.for ?? 30} s**, then passes the last one on with its values. Every new event starts the time over (a debounce).` }],
+    wiring: () => [{ h: 'How it is wired' }, { p: 'Example: “Motion started” and “Motion stopped” into “Any of” → “Quiet for” 60 s → “Switch an output” off turns the light off a minute after the last motion.' }, { ul: ['While events keep coming in less than this time, nothing goes on.', 'For one at once and then none for a while take “Once in”.', 'Saving the rule or restarting the service forgets what is waiting.'] }],
+    limits: () => [{ lim: `1 to ${N.quiet} s.` }],
   },
   schedule: {
     doc: 'events-and-conditions',

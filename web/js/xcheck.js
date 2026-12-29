@@ -148,6 +148,7 @@ export function problems(node, nodes = [], stored) {
     case 'time': range('every', node.every, 1, 1440, 'It runs every 1 to 1440 minutes.'); break;
     case 'all': case 'order': range('within', node.within, 1, 3600, 'The seconds are from 1 to 3600.'); break;
     case 'once': range('in', node.in, 1, 86400, 'The seconds are from 1 to 86400.'); break;
+    case 'quiet': range('for', node.for, 1, 86400, 'The seconds are from 1 to 86400.'); break;
     case 'wait': range('for', node.for, 1, 3600, 'The seconds are from 1 to 3600.'); break;
     case 'wall':
       bad('who', (node.who?.users?.length || 0) + (node.who?.groups?.length || 0) > 500 ? 'An action names at most 500 users and user groups.' : '');
