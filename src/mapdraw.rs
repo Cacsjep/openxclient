@@ -436,6 +436,8 @@ impl Feature {
 }
 
 struct Data {
+    /// Version 2 of the format says by the direction of a ring whether it begins an area or is a hole.
+    version: u64,
     extent: u32,
     keys: Vec<String>,
     values: Vec<Value>,
@@ -484,7 +486,7 @@ fn decode(data: &[u8], style: &Style, budget: &mut Budget) -> Option<HashMap<Str
 }
 
 fn layer_of(fields: Vec<(u64, Field<'_>)>, budget: &mut Budget) -> Option<Data> {
-    let mut data = Data { extent: 4096, keys: Vec::new(), values: Vec::new(), features: Vec::new() };
+    let mut data = Data { version: 1, extent: 4096, keys: Vec::new(), values: Vec::new(), features: Vec::new() };
     for (number, field) in fields {
         match (number, field) {
             (2, Field::Bytes(bytes)) if budget.features > 0 && budget.points > 0 => {
@@ -501,6 +503,7 @@ fn layer_of(fields: Vec<(u64, Field<'_>)>, budget: &mut Budget) -> Option<Data> 
                 budget.values -= 1;
                 data.values.push(value_of(bytes)?);
             }
+            (15, Field::Varint(version)) => data.version = version,
             (5, Field::Varint(extent)) => data.extent = u32::try_from(extent).ok()?,
             _ => {}
         }
@@ -766,17 +769,36 @@ fn dashed(lines: Vec<Path>, pattern: &[f64]) -> Vec<Path> {
     dashes
 }
 
+/// Twice the area of a ring, below 0 when it goes round the other way.
+fn turning(ring: &[(i32, i32)]) -> f64 {
+    let ahead = ring.iter().cycle().skip(1);
+    ring.iter().zip(ahead).map(|(a, b)| f64::from(a.0) * f64::from(b.1) - f64::from(b.0) * f64::from(a.1)).sum()
+}
+
+/// The rings of a feature by the areas they make, each outer ring with the holes that follow it. A file may hold all
+/// the woods of a region as one feature, and GDI takes far more than twice as long for twice as many rings. In
+/// version 1 the direction says nothing: the rings stay together.
+fn areas(rings: &[Vec<(i32, i32)>], version: u64) -> Vec<&[Vec<(i32, i32)>]> {
+    if version < 2 {
+        return vec![rings];
+    }
+    rings.chunk_by(|_, next| turning(next) <= 0.0).collect()
+}
+
 fn fill(canvas: &mut Canvas, background: u32, layer: &Layer, tile: &Drawn, data: &Data, zoom: f64) {
     let color = Property::new(&layer.paint, "fill-color", zoom);
     let opacity = Property::new(&layer.paint, "fill-opacity", zoom);
     for (feature, seen) in data.matching(layer, zoom).filter(|(f, _)| f.kind == 3) {
-        let rings: Vec<Dots> = feature.parts.iter().filter_map(|ring| {
-            let cut = ring_in(ring.iter().map(|&p| tile.at(data.extent, p)).collect(), tile.bounds());
-            let ring = thinned(&cut);
-            (ring.len() >= 3).then_some(ring)
-        }).collect();
-        if !rings.is_empty() {
-            canvas.polygons(&rings, blend(background, color.colour(&seen), opacity.number(&seen, 1.0)));
+        let rgb = blend(background, color.colour(&seen), opacity.number(&seen, 1.0));
+        for area in areas(&feature.parts, data.version) {
+            let rings: Vec<Dots> = area.iter().filter_map(|ring| {
+                let cut = ring_in(ring.iter().map(|&p| tile.at(data.extent, p)).collect(), tile.bounds());
+                let ring = thinned(&cut);
+                (ring.len() >= 3).then_some(ring)
+            }).collect();
+            if !rings.is_empty() {
+                canvas.polygons(&rings, rgb);
+            }
         }
     }
 }
@@ -1387,6 +1409,15 @@ mod tests {
     fn read_as_tile(data: &[u8]) {
         let mut budget = Budget { points: POINTS_AT_MOST, features: FEATURES_AT_MOST, values: VALUES_AT_MOST };
         decode(data, &STYLES[0], &mut budget);
+    }
+
+    #[test]
+    fn every_area_of_a_feature_is_drawn_on_its_own_with_its_holes() {
+        let square = |x: i32, side: i32| vec![(x, 0), (x + side, 0), (x + side, side), (x, side)];
+        let hole = |x: i32| square(x, 2).into_iter().rev().collect::<Vec<_>>();
+        let rings = vec![square(0, 10), hole(2), hole(6), square(20, 10), square(40, 10), hole(42)];
+        assert_eq!(areas(&rings, 2).iter().map(|a| a.len()).collect::<Vec<_>>(), [3, 1, 2]);
+        assert_eq!(areas(&rings, 1).len(), 1, "version 1 does not say which ring is a hole");
     }
 
     #[test]
