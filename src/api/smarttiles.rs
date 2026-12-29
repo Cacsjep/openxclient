@@ -30,24 +30,29 @@ const CALLS_A_MINUTE: u32 = 6000;
 static CALLS: LazyLock<Mutex<Callers>> = LazyLock::new(Default::default);
 /// The tiles of a raster file that are read at once, counted as of one user; no account name has a slash.
 const READERS: &str = "smart client/";
-const BLOCKS_KEPT: usize = 192;
-/// Blocks drawn at once, each of which takes a processor and some 50 MB: half the processors, 2 to 6. A view of the
-/// map needs several blocks at the same moment.
+/// Blocks that were asked for, and apart from them those only drawn ahead: these never push out what was looked at.
+const BLOCKS_KEPT: usize = 160;
+const AHEAD_KEPT: usize = 176;
+/// Blocks drawn at once, each of which takes a processor and some 50 MB: half the processors, 2 to 4. A view of the
+/// map needs several blocks at the same moment, but GDI makes them wait for each other: 24 blocks took 6.2 s one by one,
+/// 1.9 s with 4 at once, 2.3 s with 6 and 3.4 s with 12.
 static DRAWING: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(drawings()));
-/// Blocks drawn at once that nobody asked for yet (`draw_ahead`): half of the places, so that a request finds one.
-static AHEAD: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(drawings() / 2));
+/// Blocks drawn at once that nobody asked for yet (`draw_ahead`): one place stays free for a request.
+static AHEAD: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(drawings() - 1));
 /// Blocks asked for within this time of the last one are what the Smart Client shows.
 const VIEW: Duration = Duration::from_secs(3);
-/// The blocks of a view, the last ones asked for, that are looked at for what to draw ahead. Each has 4 closer ones and a wider one: all of
-/// them together fit into `BLOCKS_KEPT`, or drawing ahead would push out its own work and never end.
+/// The blocks of a view, the last ones asked for, that are looked at for what to draw ahead, and the most of a wider
+/// level. With `WIDER` levels and the 4 closer ones of each block all fits into `AHEAD_KEPT`, or drawing ahead would
+/// push out its own work and never end.
 const VIEW_BLOCKS: usize = 24;
+const WIDER: u32 = 3;
 const DRAWN_WITHIN: Duration = Duration::from_secs(30);
 const NOTHING: &str = "There is nothing at this address.";
 const STILL_DRAWN: &str = "The map is being drawn. Ask again in a moment.";
 const NOT_DRAWN: &str = "The map could not be drawn.";
 
 fn drawings() -> usize {
-    (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).clamp(2, 6)
+    (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).clamp(2, 4)
 }
 
 /// The switch and the key, one settings row.
@@ -77,18 +82,40 @@ fn across(z: u32) -> u32 {
     (1 << z) / mapdraw::side(z)
 }
 
-/// What a zoom from this block may show next: the block it lies in one level wider, and those in it one level closer.
-fn beside((stamp, look, z, bx, by): Block) -> Vec<Block> {
-    let mut all = vec![];
-    if z > 0 {
-        all.push((stamp, look, z - 1, bx / 2, by / 2));
+/// The blocks in this one, one zoom level closer.
+fn closer(&(stamp, look, z, bx, by): &Block) -> Vec<Block> {
+    if z >= mapdraw::ZOOM_AT_MOST {
+        return vec![];
     }
-    if z < mapdraw::ZOOM_AT_MOST {
-        let end = across(z + 1);
-        let closer = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(x, y)| (bx * 2 + x, by * 2 + y));
-        all.extend(closer.into_iter().filter(|&(x, y)| x < end && y < end).map(|(x, y)| (stamp, look, z + 1, x, y)));
-    }
+    let end = across(z + 1);
+    let all = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(x, y)| (bx * 2 + x, by * 2 + y));
+    all.into_iter().filter(|&(x, y)| x < end && y < end).map(|(x, y)| (stamp, look, z + 1, x, y)).collect()
+}
+
+/// A view of the same size around the same middle, some zoom levels wider: it shows more than the blocks this view
+/// lies in. The blocks nearest to the middle, at most `VIEW_BLOCKS`.
+fn wider(view: &[Block], (x, y): (f64, f64), levels: u32) -> Vec<Block> {
+    let Some(&(stamp, look, z, ..)) = view.first() else { return vec![] };
+    let Some(z) = z.checked_sub(levels) else { return vec![] };
+    let end = across(z);
+    // From the first to the last block that a view as wide as `of` touches around `at`.
+    let touched = |at: f64, of: fn(&Block) -> u32| {
+        let (low, high) = view.iter().map(of).fold((u32::MAX, 0), |(low, high), b| (low.min(b), high.max(b)));
+        let half = f64::from(high - low + 1) / 2.0;
+        let at = at * f64::from(end);
+        // Below 0 becomes 0.
+        (at - half) as u32..=((at + half) as u32).min(end - 1)
+    };
+    let (columns, rows) = (touched(x, |b| b.3), touched(y, |b| b.4));
+    let mut all: Vec<Block> = rows.take(VIEW_BLOCKS).flat_map(|by| columns.clone().take(VIEW_BLOCKS).map(move |bx| (stamp, look, z, bx, by))).collect();
+    all.sort_by(|a, b| far(a, (x, y)).total_cmp(&far(b, (x, y))));
+    all.truncate(VIEW_BLOCKS);
     all
+}
+
+fn far(block: &Block, (x, y): (f64, f64)) -> f64 {
+    let at = middle(block);
+    (at.0 - x).hypot(at.1 - y)
 }
 
 /// The middle of a block, the whole map being 1 wide.
@@ -126,22 +153,25 @@ impl Smart {
         (pictures, first)
     }
 
-    /// The next block to draw before it is asked for: around the view asked for last, the wider level first (few
-    /// blocks), then the closer one from the middle outwards. None when all of them are there.
+    /// The next block to draw before it is asked for, around the view asked for last: one level wider first, then one
+    /// closer; for somebody who is zooming out all the wider levels before the closer one. Each from the middle
+    /// outwards. None when all of them are there.
     fn ahead(&self) -> Option<(Block, Pictures)> {
         let mut all = self.blocks();
-        let (last, (stamp, look, z, ..)) = all.iter().filter_map(|k| Some((k.asked?, k.block))).max_by_key(|(asked, _)| *asked)?;
-        let shown = |k: &&Kept| (k.block.0, k.block.1, k.block.2) == (stamp, look, z) && k.asked.is_some_and(|at| last.duration_since(at) < VIEW);
-        // From the newest on: what is drawn ahead cannot push these out, so the view stays the same until it is done.
-        let view: Vec<Block> = all.iter().rev().filter(shown).take(VIEW_BLOCKS).map(|k| k.block).collect();
+        let mut asked: Vec<(Instant, Block)> = all.iter().filter_map(|k| Some((k.asked?, k.block))).collect();
+        asked.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        let &(last, (stamp, look, z, ..)) = asked.first()?;
+        let zooming_out = asked.iter().find(|(_, b)| b.2 != z).is_some_and(|(_, b)| b.2 > z);
+        let shown = |(at, b): &&(Instant, Block)| (b.0, b.1, b.2) == (stamp, look, z) && last.duration_since(*at) < VIEW;
+        // The newest: what is drawn ahead pushes none of them out, so the view stays the same until it is done.
+        let view: Vec<Block> = asked.iter().filter(shown).take(VIEW_BLOCKS).map(|(_, b)| *b).collect();
         let count = view.len() as f64;
-        let (x, y) = view.iter().map(middle).fold((0.0, 0.0), |sum, at| (sum.0 + at.0 / count, sum.1 + at.1 / count));
-        let far = |block: &Block| {
-            let at = middle(block);
-            (at.0 - x).hypot(at.1 - y)
-        };
-        let missing = view.into_iter().flat_map(beside).filter(|b| !all.iter().any(|k| k.block == *b));
-        let block = missing.min_by(|a, b| a.2.cmp(&b.2).then(far(a).total_cmp(&far(b))))?;
+        let at = view.iter().map(middle).fold((0.0, 0.0), |sum, at| (sum.0 + at.0 / count, sum.1 + at.1 / count));
+        let mut nearer: Vec<Block> = view.iter().flat_map(closer).collect();
+        nearer.sort_by(|a, b| far(a, at).total_cmp(&far(b, at)));
+        let mut levels: Vec<Vec<Block>> = (1..=WIDER).map(|levels| wider(&view, at, levels)).collect();
+        levels.insert(if zooming_out { levels.len() } else { 1 }, nearer);
+        let block = levels.into_iter().flatten().find(|b| !all.iter().any(|k| k.block == *b))?;
         let pictures = Pictures::default();
         keep(&mut all, Kept { block, pictures: pictures.clone(), asked: None });
         Some((block, pictures))
@@ -154,9 +184,13 @@ impl Smart {
 }
 
 fn keep(all: &mut VecDeque<Kept>, kept: Kept) {
+    let ahead = kept.asked.is_none();
     all.push_back(kept);
-    while all.len() > BLOCKS_KEPT {
-        all.pop_front();
+    let same = |k: &Kept| k.asked.is_none() == ahead;
+    if all.iter().filter(|k| same(k)).count() > if ahead { AHEAD_KEPT } else { BLOCKS_KEPT } {
+        if let Some(oldest) = all.iter().position(same) {
+            all.remove(oldest);
+        }
     }
 }
 
@@ -336,7 +370,14 @@ mod tests {
     use super::*;
 
     fn all_ahead(smart: &Smart) -> Vec<Block> {
-        std::iter::from_fn(|| smart.ahead()).take(BLOCKS_KEPT * 2).map(|(block, _)| block).collect()
+        std::iter::from_fn(|| smart.ahead()).take(1000).map(|(block, _)| block).collect()
+    }
+
+    /// Somebody looks at 3 by 3 blocks.
+    fn look_at(smart: &Smart, z: u32, (x, y): (u32, u32), at: Instant) {
+        for i in 0..9 {
+            smart.block((1, Look::Light, z, x + i % 3, y + i / 3), at);
+        }
     }
 
     #[test]
@@ -344,18 +385,32 @@ mod tests {
         let smart = Smart::default();
         assert!(smart.ahead().is_none(), "nobody looked at anything");
         let start = Instant::now();
-        // An earlier view elsewhere, then one of 3 by 3 blocks.
-        smart.block((1, Look::Light, 9, 2, 2), start);
-        for (x, y) in (0..9).map(|i| (100 + i % 3, 60 + i / 3)) {
-            assert!(smart.block((1, Look::Light, 10, x, y), start + VIEW * 2).1);
-        }
+        look_at(&smart, 9, (2, 2), start);
+        look_at(&smart, 10, (100, 60), start + VIEW * 2);
         let ahead = all_ahead(&smart);
-        assert_eq!(ahead.len(), 4 + 36);
-        assert!(ahead[..4].iter().all(|b| b.2 == 9), "the wider level first: {ahead:?}");
-        assert!(ahead[4..8].iter().all(|b| b.2 == 11 && (202..=203).contains(&b.3) && (122..=123).contains(&b.4)), "then from the middle: {ahead:?}");
-        let (_, first) = smart.block(ahead[4], start + VIEW * 3);
-        assert!(first, "drawn ahead is not asked for");
-        assert!(!smart.block(ahead[4], start + VIEW * 3).1);
+        let level = |z: u32| ahead.iter().filter(|b| b.2 == z).copied().collect::<Vec<_>>();
+        assert_eq!(level(11).len(), 36);
+        // A view of this size one level wider, not only the 4 blocks this one lies in.
+        for (x, y) in (0..9).map(|i| (49 + i % 3, 29 + i / 3)) {
+            assert!(level(9).contains(&(1, Look::Light, 9, x, y)), "{x} {y}: {ahead:?}");
+        }
+        let order: Vec<u32> = ahead.iter().map(|b| b.2).fold(vec![], |mut all, z| { if all.last() != Some(&z) { all.push(z) } all });
+        assert_eq!(order, [9, 11, 8, 7]);
+        assert!(level(11)[..4].iter().all(|b| (202..=203).contains(&b.3) && (122..=123).contains(&b.4)), "from the middle: {ahead:?}");
+        let block = level(11)[0];
+        assert!(smart.block(block, start + VIEW * 3).1, "drawn ahead is not asked for");
+        assert!(!smart.block(block, start + VIEW * 3).1);
+    }
+
+    #[test]
+    fn who_zooms_out_gets_the_wider_levels_first() {
+        let smart = Smart::default();
+        let start = Instant::now();
+        look_at(&smart, 11, (200, 120), start);
+        look_at(&smart, 10, (100, 60), start + VIEW);
+        let first: Vec<u32> = all_ahead(&smart).iter().map(|b| b.2).collect();
+        assert!(first.is_sorted_by(|a, b| a >= b || *b == 11), "{first:?}");
+        assert_eq!((first[0], first.last()), (9, Some(&11)));
     }
 
     #[test]
@@ -365,9 +420,13 @@ mod tests {
         for i in 0..BLOCKS_KEPT as u32 {
             smart.block((1, Look::Dark, 12, 300 + i % 16 * 3, 300 + i / 16 * 3), now);
         }
-        assert!(all_ahead(&smart).len() <= VIEW_BLOCKS * 5);
-        assert_eq!(beside((1, Look::Dark, 0, 0, 0)), [(1, Look::Dark, 1, 0, 0)]);
-        assert_eq!(beside((1, Look::Dark, 1, 0, 0)), [(1, Look::Dark, 0, 0, 0), (1, Look::Dark, 2, 0, 0)]);
-        assert_eq!(beside((1, Look::Dark, mapdraw::ZOOM_AT_MOST, 9, 9)), [(1, Look::Dark, mapdraw::ZOOM_AT_MOST - 1, 4, 4)]);
+        assert!(all_ahead(&smart).len() <= AHEAD_KEPT);
+        assert_eq!(smart.blocks().iter().filter(|k| k.asked.is_some()).count(), BLOCKS_KEPT, "what was looked at stays");
+        for (z, x) in [(0, 0), (1, 0), (2, 0), (3, 1), (mapdraw::ZOOM_AT_MOST, (1 << mapdraw::ZOOM_AT_MOST) / 4 - 1)] {
+            let smart = Smart::default();
+            smart.block((1, Look::Dark, z, x, x), now);
+            let ahead = all_ahead(&smart);
+            assert!(!ahead.is_empty() && ahead.iter().all(|b| b.2 <= mapdraw::ZOOM_AT_MOST && b.3 < across(b.2) && b.4 < across(b.2)), "{z}: {ahead:?}");
+        }
     }
 }

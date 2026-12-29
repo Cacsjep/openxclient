@@ -6,6 +6,7 @@
 //! in use is none, and the listener takes the new one without a restart.
 //! The key is never returned, logged or written into Activity.
 
+use std::net::{IpAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -39,18 +40,44 @@ impl Files {
     }
 }
 
-/// The names the page is reached by: this computer's names and the loopback addresses.
+/// Addresses of this computer in a self-signed certificate: more are left out.
+const ADDRESSES_AT_MOST: usize = 32;
+
+/// The names the page is reached by: the loopback addresses, this computer's names and its addresses in the network.
 fn names() -> Vec<String> {
     let mut all = vec!["localhost".to_string(), "127.0.0.1".to_string(), "::1".to_string()];
     let host = std::env::var("COMPUTERNAME").unwrap_or_default().to_lowercase();
     if !host.is_empty() {
         all.push(host.clone());
-        let domain = std::env::var("USERDNSDOMAIN").unwrap_or_default().to_lowercase();
-        if !domain.is_empty() {
-            all.push(format!("{host}.{domain}"));
+        let full = crate::win::full_computer_name().unwrap_or_default().to_lowercase();
+        if full.starts_with(&format!("{host}.")) {
+            all.push(full);
         }
+        // Windows answers its own name with the addresses of all its network adapters.
+        let found = (host.as_str(), 0).to_socket_addrs().map(|a| a.map(|a| a.ip()).collect()).unwrap_or_default();
+        all.extend(addresses(found));
     }
     all
+}
+
+/// The addresses somebody may open the page by. IPv4 only: Windows gives itself new IPv6 addresses all the time.
+fn addresses(found: Vec<IpAddr>) -> Vec<String> {
+    let mut all: Vec<_> = found.into_iter().filter_map(|a| if let IpAddr::V4(a) = a { Some(a) } else { None }).filter(|a| !a.is_loopback() && !a.is_link_local() && !a.is_unspecified()).collect();
+    all.sort();
+    all.dedup();
+    all.truncate(ADDRESSES_AT_MOST);
+    all.iter().map(|a| a.to_string()).collect()
+}
+
+fn in_network(names: &[String]) -> bool {
+    names.iter().any(|n| n.parse::<IpAddr>().is_ok_and(|a| !a.is_loopback()))
+}
+
+/// Whether the certificate in use is one of our own without any address of the network, as versions up to 1.5.0 made
+/// them, while this computer has one: replaced at the start, once. An address that changes later is no reason: every
+/// new certificate has to be trusted again on each computer.
+fn lacks_addresses(data: &Path, now: &[String]) -> bool {
+    paths(data).2.is_file() && in_network(now) && current_info(data).is_ok_and(|info| !in_network(&info.names))
 }
 
 fn paths(data: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
@@ -106,13 +133,14 @@ fn due(mark: &Path, today: NaiveDate) -> bool {
     mark.is_file() && last_day.map(|day| day - today < Duration::days(RENEW_BEFORE_DAYS)).unwrap_or(true)
 }
 
-/// A new self-signed certificate with its key: (certificate, key, last day, names).
-fn self_made(today: NaiveDate) -> Result<(String, String, NaiveDate, Vec<String>), String> {
-    let names = names();
+/// A new self-signed certificate for these names with its key: (certificate, key, last day).
+fn self_made(today: NaiveDate, names: &[String]) -> Result<(String, String, NaiveDate), String> {
     let wrong = |e: rcgen::Error| format!("Cannot make a certificate: {e}");
-    let mut params = CertificateParams::new(names.clone()).map_err(wrong)?;
+    let mut params = CertificateParams::new(names).map_err(wrong)?;
     let mut subject = DistinguishedName::new();
-    subject.push(DnType::CommonName, names.last().cloned().unwrap_or_else(|| "localhost".into()));
+    // The longest name of the computer, which comes last of the names.
+    let called = names.iter().rfind(|n| n.parse::<IpAddr>().is_err());
+    subject.push(DnType::CommonName, called.cloned().unwrap_or_else(|| "localhost".into()));
     subject.push(DnType::OrganizationName, "OpenXClient (self-signed)");
     params.distinguished_name = subject;
     let (first, last) = (today - Duration::days(1), today + Duration::days(VALID_DAYS));
@@ -120,7 +148,7 @@ fn self_made(today: NaiveDate) -> Result<(String, String, NaiveDate, Vec<String>
     params.not_after = rcgen::date_time_ymd(last.year(), last.month() as u8, last.day() as u8);
     let pair = KeyPair::generate().map_err(wrong)?;
     let made = params.self_signed(&pair).map_err(wrong)?;
-    Ok((made.pem(), pair.serialize_pem(), last, names))
+    Ok((made.pem(), pair.serialize_pem(), last))
 }
 
 /// Puts a pair in place of the one in use, whole or not at all. Both are written beside the old
@@ -234,9 +262,9 @@ pub fn previous_kept_until(data: &Path) -> Option<DateTime<Utc>> {
 }
 
 /// Makes a self-signed certificate and puts it in place. Gives both as PEM and what to say.
-fn renew(data: &Path, today: NaiveDate) -> Result<(String, String, String), String> {
+fn renew(data: &Path, today: NaiveDate, names: &[String]) -> Result<(String, String, String), String> {
     let (cert, _, mark, dir) = paths(data);
-    let (cert_pem, key_pem, last, names) = self_made(today)?;
+    let (cert_pem, key_pem, last) = self_made(today, names)?;
     swap(&dir, &cert_pem, &key_pem, move_file)?;
     // The pair is in place: a mark that cannot be written must not make this a failure, or the
     // listener would go on with the certificate that is no longer on the disk.
@@ -254,6 +282,10 @@ fn renew(data: &Path, today: NaiveDate) -> Result<(String, String, String), Stri
 /// selfsigned.txt, and they are used as they are. A pair that is none (see `recover`) is put
 /// aside, never overwritten. What a replace left half way (.new files) goes.
 pub fn ensure(data: &Path) -> Result<Files, String> {
+    ensure_for(data, &names())
+}
+
+fn ensure_for(data: &Path, names: &[String]) -> Result<Files, String> {
     let (cert, key, mark, dir) = paths(data);
     let today = Local::now().date_naive();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
@@ -266,7 +298,10 @@ pub fn ensure(data: &Path) -> Result<Files, String> {
     }
     forget_old_bak(&dir, std::time::SystemTime::now());
     if !(cert.is_file() && key.is_file()) || due(&mark, today) {
-        said.push(renew(data, today)?.2);
+        said.push(renew(data, today, names)?.2);
+    } else if lacks_addresses(data, names) {
+        said.push("The self-signed certificate of an earlier version named no address of this computer in the network and is replaced once: trust the new one on each computer that trusted it.".to_string());
+        said.push(renew(data, today, names)?.2);
     }
     guard_key(&key);
     Ok(Files { cert, key, made: (!said.is_empty()).then(|| said.join(" ")) })
@@ -282,7 +317,7 @@ pub fn renew_if_due(data: &Path) -> Option<Result<Renewed, String>> {
     let (_, _, mark, dir) = paths(data);
     forget_old_bak(&dir, std::time::SystemTime::now());
     let today = Local::now().date_naive();
-    due(&mark, today).then(|| renew(data, today).map(|(cert, key, said)| (cert.into_bytes(), key.into_bytes(), said)))
+    due(&mark, today).then(|| renew(data, today, &names()).map(|(cert, key, said)| (cert.into_bytes(), key.into_bytes(), said)))
 }
 
 // ---------- an own certificate
@@ -467,7 +502,7 @@ pub fn install(data: &Path, new: &Checked) -> Result<(Vec<u8>, Vec<u8>), String>
 pub fn self_signed_again(data: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
     let (.., dir) = paths(data);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
-    let (cert, key, _) = renew(data, Local::now().date_naive())?;
+    let (cert, key, _) = renew(data, Local::now().date_naive(), &names())?;
     forget_unused(&dir);
     Ok((cert.into_bytes(), key.into_bytes()))
 }
@@ -684,6 +719,39 @@ pub(crate) mod tests {
         }
         assert!(ensure(&data).unwrap().made.is_none(), "nothing to recover");
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_self_signed_certificate_without_an_address_of_the_network_is_replaced_once_at_the_start() {
+        let data = folder("addresses");
+        let named = |more: &[&str]| -> Vec<String> { ["localhost", "127.0.0.1", "::1", "server", "server.vms.example"].iter().chain(more).map(|n| n.to_string()).collect() };
+        let print = || current(&data).unwrap().0.fingerprint;
+        ensure_for(&data, &named(&[])).unwrap();
+        let old = print();
+        assert!(ensure_for(&data, &named(&[])).unwrap().made.is_none(), "a computer without a network keeps it");
+        let said = ensure_for(&data, &named(&["192.0.2.7"])).unwrap().made.unwrap();
+        assert!(said.contains("replaced once"), "{said}");
+        let (info, ours) = current(&data).unwrap();
+        assert!(ours && info.fingerprint != old && info.subject.contains("server.vms.example"), "{info:?}");
+        assert_eq!(info.names, named(&["192.0.2.7"]));
+        assert!(previous_kept_until(&data).is_some());
+        // Another address later is no reason, and neither is an own certificate without one.
+        let new = print();
+        assert!(ensure_for(&data, &named(&["198.51.100.9"])).unwrap().made.is_none());
+        assert_eq!(print(), new);
+        let (own, own_key, _) = made(&["vms.example"], -1, 300);
+        install(&data, &check_pem(&own, &own_key, Utc::now()).unwrap()).unwrap();
+        assert!(ensure_for(&data, &named(&["192.0.2.7"])).unwrap().made.is_none());
+        assert_eq!(current(&data).unwrap().0.names, ["vms.example"]);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_certificate_names_the_addresses_somebody_can_open() {
+        let found = ["203.0.113.5", "127.0.0.1", "192.0.2.7", "169.254.3.4", "2001:db8::7", "192.0.2.7"].map(|a| a.parse().unwrap());
+        assert_eq!(addresses(found.to_vec()), ["192.0.2.7", "203.0.113.5"]);
+        let all = names();
+        assert!(all.len() > 3 && all.iter().all(|n| CertificateParams::new(vec![n.clone()]).is_ok()));
     }
 
     #[test]

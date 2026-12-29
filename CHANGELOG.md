@@ -17,6 +17,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Changed
 
 - **Choosing an event**: Where a rule, an alarm definition or an XRules node chooses its event, the event groups are in alphabetical order and groups without events are no longer listed.
+- **Self-signed certificate**: It names the IP addresses of the computer too; an update replaces it once, so trust the new one on each computer that trusted the old one.
 - **Firewall on public networks**: The installer opens the Windows firewall on networks Windows holds for public too, also with an update.
 
 ## [1.5.0] - 2026-12-27

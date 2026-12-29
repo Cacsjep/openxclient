@@ -335,6 +335,21 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetComputerNameExW(kind: i32, buffer: *mut u16, len: *mut u32) -> i32;
+}
+
+/// The full DNS name of this computer (`server.vms.example`), the plain name where it has no domain. Asked of Windows:
+/// the variable USERDNSDOMAIN belongs to somebody who signed in, a service has none.
+pub fn full_computer_name() -> Option<String> {
+    let mut buffer = [0u16; 512];
+    let mut len = buffer.len() as u32;
+    // SAFETY: `len` is the room of the buffer in characters. 3 is ComputerNameDnsFullyQualified.
+    let ok = unsafe { GetComputerNameExW(3, buffer.as_mut_ptr(), &mut len) };
+    Some(text(&buffer)).filter(|name| ok != 0 && !name.is_empty())
+}
+
 fn text(buffer: &[u16]) -> String {
     let end = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..end])

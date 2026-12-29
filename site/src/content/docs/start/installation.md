@@ -147,7 +147,7 @@ wait a minute, or activate the users in Management Client.
 ## Certificate and HTTPS
 
 The page is served over HTTPS only. At the first start the service makes a certificate of its own (self-signed)
-for `localhost` and the names of the computer. It is valid for a bit more than two years; the service renews it
+for `localhost`, the names of the computer and the IPv4 addresses it has at that moment. It is valid for a bit more than two years; the service renews it
 a month before it runs out, also while it runs.
 
 A browser does not trust a self-signed certificate, so it warns. Two ways to end the warning:
@@ -187,9 +187,16 @@ not be taken is renamed to `<name>.rejected`, and `openxclient.log` says why.
 1. Copy `C:\ProgramData\OpenXClient\tls\cert.pem` to the computer of the browser and name it `openxclient.cer`.
 2. Double-click it, *Install Certificate*, **Local Machine**, *Place all certificates in the following store*:
    **Trusted Root Certification Authorities**.
-3. Open the page with the **name of the computer**, not its IP address: the certificate is made for the names.
+3. Open the page with the name of the computer or one of its IP addresses.
 
 Repeat this after the service renewed the certificate (about every two years).
+
+- **After an update from version 1.5.0 or older** the service replaces its self-signed certificate once, because the
+  earlier one did not name the IP addresses. Trust the new one on each computer that trusted the old one. A certificate
+  of your own is not touched.
+- **When the IP address of the computer changes**, the certificate stays as it is: open the page with the name. For a
+  new certificate with the new address, stop the service, delete `cert.pem` and `key.pem` in
+  `C:\ProgramData\OpenXClient\tls` and start it again.
 
 A certificate the browser trusts is also what [Install as app](../install-as-app/) needs.
 
