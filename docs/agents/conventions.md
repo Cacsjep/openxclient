@@ -640,6 +640,12 @@ see: Visuals and System are for administrators only, and Security shows others t
   and Save only by the rights). "Add a bookmark here" (B) after the search in the control row, for the selected camera where the role lets the
   user add one: from 10 s before the time shown to 30 s after (as a rule sets one), changed before it is added. Read
   with the rows, for the same part; when they cannot be read the rows are drawn without them.
+- **Links to bookmarks**: `#viewing/bookmark/<id>` opens the bookmark's camera in the Archive at its moment,
+  `#viewing/bookmark/<id>/xview/<view>` the view, with the camera's cell chosen (`openBookmarkLink` of `view.js`). The view is opened only when it
+  holds that camera as Milestone has it, and plays it (a view beyond the cameras played at once does not); else a message
+  says so and the camera is shown alone. The link holds ids only, never the camera or the time, and nothing is shown before the service has
+  answered (5.2). "Copy link" and, in a view that holds the camera, "Copy link with this view" stand in `bookmarkDialog` where the browser
+  has a clipboard (HTTPS).
 - **Evidence locks on the Archive timeline** (2026-12-17): a round badge in orange (`--tl-lock`) with a black lock in it on each row of a camera the lock
   holds, at its begin, and a 2 px line along its span under the row; the pointer on it shows its card (header, time, how long
   it is kept, description, who set it), a press opens it (`lockView`, Lift by the right on every camera of the lock,
