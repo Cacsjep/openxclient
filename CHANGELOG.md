@@ -14,7 +14,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Jump to bookmarks**: The jump buttons beside Play in the Archive can go to the next or previous bookmark of the camera or of the whole view.
 - **Examples for the assistant**: Ask the assistant "help" or "what can you do" and it shows questions to press, some with the names of your cameras, groups and roles.
 - **Links to bookmarks**: Copy a link to a bookmark, alone or with its view; it opens only for who may see the bookmark in Milestone.
-- **Viewing only**: Users who may see cameras but not read Milestone's configuration can sign in and get the Viewing mode alone.
+- **Operators can sign in**: Users who may not read Milestone's configuration get the Viewing mode with the cameras of their role; see the docs for the limits.
 
 ### Changed
 

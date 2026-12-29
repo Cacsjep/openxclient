@@ -1476,7 +1476,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       for (const m of maps) m.destroy();
       for (const v of spare.values()) v.live.destroy();
       for (const p of plays.values()) p.destroy();
-      fill(grid, emptyMark('Pick a camera, a group or a view'));
+      fill(grid, emptyMark(!cams.size && !S.admin ? 'Your role in Milestone shows you no cameras' : 'Pick a camera, a group or a view'));
       paintBar();
       return;
     }
@@ -2390,7 +2390,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     fill(grid, h('ak-empty', { kind: 'loading', heading: 'Reading the cameras' }));
     for (let wait = 5000; !loaded; wait = Math.min(wait * 2, 60000)) {
       try {
-        const c = await get('viewing/cameras');
+        // Milestone refuses the list to who has no role at all: they see no camera.
+        const c = await get('viewing/cameras').catch((e) => { if (e.status !== 403) throw e; return { cameras: [], groups: [] }; });
         if (dead) return;
         cams = new Map(c.cameras.map((x) => [x.id, x]));
         tab.hidden = !configure && !c.cameras.some((x) => x.playback); // Live is all there is for this user: nothing to switch

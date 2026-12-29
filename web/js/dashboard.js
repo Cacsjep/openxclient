@@ -154,7 +154,8 @@ function drawWidget(w, { editing = false, points = 'points' } = {}) {
       if (!s?.ready) { list.replaceChildren(h('div', { class: 'dw-sub' }, 'Reading…')); return; }
       const c = s.counts;
       if (w.of === 'cameras') list.replaceChildren(...[line('ok', 'done', `${c.online} online`), c.offline ? line('bad', 'error', `${c.offline} offline`) : null, c.unlicensed ? line('warn', 'error', `${c.unlicensed} not licensed`) : null, line('off', 'pulse', `${c.recording} recording`)].filter(Boolean));
-      else list.replaceChildren(...(s.recorders || []).map((r) => line(r.ok ? 'ok' : 'bad', r.ok ? 'done' : 'error', `${r.name}${r.ok ? '' : ' – not connected'}`)));
+      else if (!s.recorders) list.replaceChildren(h('div', { class: 'dw-sub' }, 'Not for your role')); // viewing only
+      else list.replaceChildren(...s.recorders.map((r) => line(r.ok ? 'ok' : 'bad', r.ok ? 'done' : 'error', `${r.name}${r.ok ? '' : ' – not connected'}`)));
     };
     stops.push(share('status/system', 15000, fed(list, show)));
   } else if (w.kind === 'io') {

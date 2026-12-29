@@ -2180,6 +2180,17 @@ impl Milestone {
         Ok(list(&self.get("roles").await?).iter().map(|r| MilestoneRole { id: s(r, "id"), name: s(r, "name"), description: s(r, "description"), role_type: s(r, "roleType") }).collect())
     }
 
+    /// Whether a role this user is in by their own account asks for a second person at every sign-in (dual
+    /// authorization). A role through a Windows group is not told.
+    pub async fn asks_second_person(&self, sid: &str) -> Res<bool> {
+        for role in list(&self.get("roles").await?).iter().filter(|r| r["dualAuthorizationRequired"] == true) {
+            if self.role_members(&s(role, "id")).await?.iter().any(|m| m.sid.eq_ignore_ascii_case(sid)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub async fn basic_users(&self) -> Res<Vec<UserRef>> {
         let mut users: Vec<UserRef> = list(&self.get("basicUsers").await?)
             .iter()

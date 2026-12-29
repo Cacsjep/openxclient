@@ -268,6 +268,11 @@ impl Conn {
         self.directory.cache.try_lock().is_ok_and(|cache| cache.users.iter().any(|u| u.account.eq_ignore_ascii_case(name.trim())))
     }
 
+    /// `Milestone::asks_second_person`, with the login of the service: who signs in may often not read the roles.
+    pub async fn asks_second_person(&self, sid: &str) -> Result<bool, MsError> {
+        self.own()?.asks_second_person(sid).await
+    }
+
     pub async fn memberships(&self) -> Result<Vec<RoleMembership>, MsError> {
         let changes = self.changes();
         self.directory.memberships(&*self.own()?, changes).await

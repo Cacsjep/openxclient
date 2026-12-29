@@ -33,12 +33,16 @@ its name. You sign in there with the account of your organisation. An administra
 
 ## Who may sign in
 
-Whoever may see at least one camera in Milestone, or read the configuration of the management server. Milestone decides
-which of the two modes you get; there is nothing to choose:
+Whoever has a login of Milestone. Milestone decides which of the two modes you get; there is nothing to choose:
 
 - With **Connect** and **Read** under **Overall security > Management Server** you get both modes, Viewing and
   Configuration. Members of the **Administrators** role have both permissions.
-- Without **Read** you get [the Viewing mode alone](#viewing-only), as with the Smart Client.
+- Without **Read** you get [the Viewing mode alone](#viewing-only), as with the Smart Client. If your role lets you see
+  no camera, you get in and the page says so.
+
+A role with **Dual authorization** needs a second person to confirm each sign-in. OpenXClient cannot ask for one, so
+members of such a role cannot sign in here; administrators can. This does not see a role you have only through a Windows
+group, and it does not end a session that is open when the setting is switched on.
 
 ## What you may do
 
@@ -87,7 +91,7 @@ What a role needs, measured on XProtect 2026 R2:
 
 | To do this | The role needs |
 | --- | --- |
-| Sign in to the Viewing mode | Cameras: *Read* of at least one camera |
+| Sign in to the Viewing mode | Nothing more. To see a camera there: *Read* of it |
 | Sign in with the Configuration; see users, roles and their members | Management Server: *Connect* and *Read* |
 | See cameras in the trees, the Overview and on their pages | Cameras: *Read* (overall, or on single cameras or device groups) |
 | Watch live pictures | Cameras: *View live* |
@@ -162,7 +166,7 @@ For the button of an identity provider see [there](../external-identity-provider
 | "Milestone does not take this Windows account. It needs a role in Milestone." | The password was right, but no role in Milestone has the account. |
 | "The management server does not offer sign-in with Windows accounts." | Sign-in with Windows accounts is switched off at the web server of the management server. |
 | "Too many wrong attempts. Wait a minute" | Too many wrong passwords in a minute: 5 for one user name from one address, 20 from one address, or 100 from everywhere together. A right password never counts. Wait a minute. |
-| "You cannot sign in here: …" | Your role lets you see no camera. It needs *Read* on cameras, or *Connect* and *Read* under Management Server. |
+| "You cannot sign in here: …" | Your role has **Dual authorization**: a second person must confirm each sign-in. OpenXClient cannot ask for one. Use XProtect Smart Client. |
 | "The service account is not set up yet. …" | Do the [first setup](../installation/#first-setup) on the computer of the service. |
 | "The Milestone management server did not answer. The log of the service says more." | The management server is down, busy or not reachable. The sign-in gives up after 20 seconds. An administrator finds the cause in the [log](../../guide/activity-log/#log). |
 

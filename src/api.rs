@@ -1728,6 +1728,7 @@ pub(crate) fn unencrypted(server_url: &str) -> Option<&'static str> {
     })
 }
 
+const SECOND_PERSON: &str = "You cannot sign in here: your role in Milestone needs a second person to confirm each sign-in, and OpenXClient cannot ask for one. Use XProtect Smart Client.";
 const NOT_AN_ADMINISTRATOR: &str = "This account is not a member of the Administrators role in Milestone. The service account must be one: work schedules, reports and the status are read and applied with it.";
 
 /// Signs in with the user's own Milestone account, at the server of the service. Whoever may
@@ -1857,8 +1858,9 @@ async fn sign_in(app: App, mut req: Login, peer: String, passed_on: bool, set: &
 
 /// What every sign-in ends with, once Milestone said who it is, whichever way: the user is a
 /// built-in administrator or not, may read the configuration or gets the Viewing mode only
-/// (`viewonly`), and gets a session. Only a clear no of Milestone makes it viewing only: without an
-/// answer nobody is signed in. Who may neither read the configuration nor see a camera is refused.
+/// (`viewonly`), and gets a session, also one who may see no camera. Only a clear no of Milestone makes it
+/// viewing only: without an answer nobody is signed in. A role that asks for a second person at the sign-in is
+/// refused: Milestone gives out the token without one and leaves it to the client to ask [M, 2026 R2].
 /// The answer carries the cookie. `server`: the management server that was asked.
 async fn begin_session(app: &App, client: Milestone, name: String, sid: String, server: &str, remember: bool) -> Result<Response, ApiError> {
     let no_configuration = match client.roles().await {
@@ -1867,16 +1869,9 @@ async fn begin_session(app: &App, client: Milestone, name: String, sid: String, 
         Err(e) => return Err(no_milestone(server)(e)),
     };
     let admin = client.is_administrator(&sid).await.map_err(no_milestone(server))?;
-    if no_configuration && !admin {
-        let some = match client.visible().await {
-            Ok(seen) => !seen.cameras.is_empty(),
-            Err(e) if matches!(e.status, Some(401 | 403)) => false,
-            Err(e) => return Err(no_milestone(server)(e)),
-        };
-        if !some {
-            app.store.audit(&name, "Sign-in refused", "May not read the configuration of Milestone nor see a camera", false);
-            return refused_login(StatusCode::FORBIDDEN, viewonly::NO_CAMERA).await;
-        }
+    if !admin && app.conn.asks_second_person(&sid).await.map_err(no_milestone(server))? {
+        app.store.audit(&name, "Sign-in refused", "A role of this user asks for a second person at every sign-in (dual authorization)", false);
+        return refused_login(StatusCode::FORBIDDEN, SECOND_PERSON).await;
     }
     let external = client.is_external();
 
@@ -4979,6 +4974,8 @@ mod tests {
         changed: Arc<Mutex<Vec<String>>>,
         /// What was sent to change a basic user.
         written: Arc<Mutex<Vec<Value>>>,
+        /// Whether the role Guards ("sub") asks for a second person at the sign-in.
+        second: Arc<std::sync::atomic::AtomicBool>,
     }
 
     impl Fake {
@@ -4990,7 +4987,8 @@ mod tests {
     fn fake_milestone() -> Fake {
         let (asked, tokens, changed) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(HashMap::new())), Arc::new(Mutex::new(Vec::<String>::new())));
         let written = Arc::new(Mutex::new(Vec::<Value>::new()));
-        let (a, t, c, w) = (asked.clone(), tokens.clone(), changed.clone(), written.clone());
+        let second = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (a, t, c, w, two) = (asked.clone(), tokens.clone(), changed.clone(), written.clone(), second.clone());
         let forbidden = || (403, json!({ "error": { "httpCode": 403, "details": [{ "errorText": "You do not have sufficient permissions to complete the operation.", "errorTextId": "VMO61008" }] } }).to_string());
         let member = |name: &str| json!({ "sid": format!("S-{name}"), "displayName": name, "name": name, "identityType": "BasicUser", "relations": { "self": { "id": format!("id-{name}") } } });
         let base = stand_in(move |head, body| {
@@ -5023,7 +5021,7 @@ mod tests {
                 "roles" | "basicUsers" if user == "op" || user == "blind" => forbidden(),
                 "roles" if user == "mute" => (500, String::new()),
                 p if user == "blind" && p == format!("effectivePermissions/{CAMERA_NS}") => masks(&[]),
-                "roles" => (200, json!({ "array": [{ "id": ADMINS, "name": "Administrators", "roleType": "Adminstrative" }, { "id": GUARDS, "name": "Guards", "roleType": "UserDefined" }] }).to_string()),
+                "roles" => (200, json!({ "array": [{ "id": ADMINS, "name": "Administrators", "roleType": "Adminstrative" }, { "id": GUARDS, "name": "Guards", "roleType": "UserDefined", "dualAuthorizationRequired": two.load(std::sync::atomic::Ordering::Relaxed) }] }).to_string()),
                 p if p.starts_with("basicUsers/s-mute") => { w.lock().unwrap().push(json!([user, p, serde_json::from_str::<Value>(body).unwrap_or_default()])); (200, "{\"state\":\"Success\"}".into()) }
                 p if p.starts_with("basicUsers/s-sub") && body.contains("Weak") => (400, json!({ "error": { "httpCode": 400, "details": [{ "errorText": format!("The password {body} is too weak") }] } }).to_string()),
                 p if p.starts_with("basicUsers/s-sub") => { w.lock().unwrap().push(json!([user, p, serde_json::from_str::<Value>(body).unwrap_or_default()])); (200, "{\"state\":\"Success\"}".into()) }
@@ -5079,7 +5077,7 @@ mod tests {
                 _ => (404, String::new()),
             }
         });
-        Fake { base, asked, tokens, changed, written }
+        Fake { base, asked, tokens, changed, written, second }
     }
 
     /// As `ask`, with what the answer says about the cookie: its `Set-Cookie` line, when it has one.
@@ -5307,6 +5305,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_role_that_asks_for_a_second_person_keeps_its_members_out_and_nobody_else() {
+        let fake = fake_milestone();
+        let (app, at) = served("second-person", Some(&fake.base), true).await;
+        fake.second.store(true, std::sync::atomic::Ordering::Relaxed);
+        let (status, answer, _, set) = log_in(at, "sub", "pw", true).await;
+        assert_eq!((status, answer["error"].as_str(), set.as_str()), (403, Some(SECOND_PERSON), ""));
+        assert_eq!(app.store.audit_page("Sign-in refused", 0, 10).0.iter().map(|a| (a.user.as_str(), a.success)).collect::<Vec<_>>(), [("sub", false)]);
+        assert_eq!((log_in(at, "op", "pw", false).await.0, log_in(at, "boss", "pw", false).await.0), (200, 200));
+        fake.second.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(log_in(at, "sub", "pw", false).await.0, 200);
+    }
+
+    #[tokio::test]
     async fn who_may_not_read_the_configuration_gets_the_viewing_mode_and_nothing_else() {
         let fake = fake_milestone();
         let (app, at) = served("viewing-only", Some(&fake.base), true).await;
@@ -5353,7 +5364,8 @@ mod tests {
         // What it may ask is answered, without the recording servers Milestone names to everybody.
         let (status, said, _) = ask_cookie(at, "GET", "/api/status/system", &[("Cookie", &op)], "").await;
         assert_eq!((status, said["ready"].is_boolean(), said["sources"]["inventory"]["ok"].is_boolean()), (200, true, true), "{said}");
-        assert!(said.get("recorders").is_none() && said.get("problems").is_none() && said.get("counts").is_none(), "{said}");
+        assert!(said.get("recorders").is_none() && said.get("problems").is_none(), "{said}");
+        assert!(said["counts"]["online"].is_u64() && said["counts"].get("recorders").is_none() && said["counts"].get("storageAlerts").is_none(), "{said}");
         assert!(ask_cookie(at, "GET", "/api/status/system", &[("Cookie", &sub)], "").await.1["recorders"].is_array());
         let mut row = json!({ "id": CAM1, "name": "Gate", "recorderName": "Recorder", "hardwareName": "Camera (192.0.2.7)", "address": "192.0.2.7", "state": "online" });
         viewonly::camera_for_viewing(&mut row);
@@ -5383,10 +5395,11 @@ mod tests {
         let fake = fake_milestone();
         let (app, at) = served("own-login", Some(&fake.base), true).await;
         let json = ("Content-Type", "application/json");
-        // Neither the configuration nor a camera is theirs to see. Said plainly, and written down.
-        let (status, answer, _, set) = log_in(at, "blind", "pw", true).await;
-        assert_eq!((status, answer["error"].as_str(), set.as_str()), (403, Some(viewonly::NO_CAMERA), ""));
-        assert_eq!(app.store.audit_page("Sign-in refused", 0, 10).0.iter().map(|a| (a.user.as_str(), a.success)).collect::<Vec<_>>(), [("blind", false)]);
+        // Neither the configuration nor a camera is theirs to see: they get in and see none.
+        let (status, answer, blind, _) = log_in(at, "blind", "pw", false).await;
+        assert_eq!((status, &answer["viewingOnly"]), (200, &json!(true)));
+        let (status, seen, _) = ask_cookie(at, "GET", "/api/status/devices", &[("Cookie", &blind)], "").await;
+        assert_eq!((status, &seen["total"]), (200, &json!(0)), "{seen}");
         assert_eq!(log_in(at, "sub", "wrong", false).await.0, 401);
         // A sub-administrator gets in, as no administrator. Not remembered: the cookie goes with the browser.
         let (status, answer, sub, set) = log_in(at, "sub", "pw", false).await;

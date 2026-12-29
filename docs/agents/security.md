@@ -17,15 +17,21 @@
   domain). The service asks Milestone for a token with it, reads who it is and its roles, and decides `admin` (member of Administrators, per
   `effectivePermissions` `isAdministrator`). Without Management Server "Read" the session is **viewing only** (below).
 - **Viewing only** (`api\viewonly.rs`, `Me::viewing_only`): Milestone answers the read of the roles at the sign-in with 401 or
-  403, and the user may read at least one camera (none: 403 `NO_CAMERA`, audited; an account without any role ends there too).
+  403. Whoever may read no camera gets in too and sees none (owner's decision).
   Any other failure of that read signs nobody in. Such a session reaches only the routes of the list `OPEN`; the guard
   refuses everything else with 403 `VIEWING_ONLY`, also what Milestone itself would answer (it names every recording server and
   hardware to everybody, 6.5). **A new route is closed to them until it is written into the list**; it goes in only when it is
   the Viewing mode's and goes with the user's own login or is filtered by `Me::sees` (5.2). A test walks through every route.
-  `status/system` tells them only whether the states of cameras are known, and `status/devices` names no recording server,
+  `status/system` tells them only whether the states of cameras are known and how many of theirs have which, and `status/devices` names no recording server,
   hardware or address. No assistant (`may_use`), no current tasks, `may` is `null`. The page (`S.viewingOnly`) has no
   Configuration and never reads for it. Who loses the right while signed in becomes viewing only when `admin` is asked again
   (403 only, audited "Rights changed"); who gets it signs in again; who becomes an administrator is one within five minutes.
+- **Dual authorization of a role is honoured by refusing** (`Milestone::asks_second_person`, owner's decision): Milestone gives out the token
+  and serves the API without a second person [M] 2026 R2, and leaves it to its clients to ask. Who is no administrator and a member of a role
+  with `dualAuthorizationRequired` gets 403 `SECOND_PERSON`, audited; asked with the service account at each sign-in, and without an answer
+  nobody is signed in. One such role is enough, whatever the others say (how Milestone's clients weigh several: [U]). Not told: a role held
+  through a Windows group; sessions that are there stay. The role's switches for Smart Client, Web Client and Mobile and a missing
+  Management Server "Connect" are not enforced by the API either [M], nor by us: none of them names this client.
 - **The typed name says which of the two it is** (`whose_login`): with a backslash (`DOMAIN\name`,
   `.\name` for an account of the management server) a Windows account, `name@domain` too, unless Milestone has a
   basic user of just that name (looked up with the service account after the attempt is counted; when it

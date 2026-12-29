@@ -1,4 +1,4 @@
-//! The viewing-only sign-in: who may see cameras in Milestone but not read its configuration (no "Read" under
+//! The viewing-only sign-in: who may sign in to Milestone but not read its configuration (no "Read" under
 //! Management Server) gets the Viewing mode and nothing else. This module says what that is: a list of
 //! routes, asked by the guard for every request of such a session. What does not stand here is refused, so a
 //! new route is closed to them until somebody writes it down on purpose.
@@ -7,7 +7,6 @@ use axum::http::Method;
 use serde_json::{json, Value};
 
 pub(crate) const VIEWING_ONLY: &str = "You are signed in for viewing only: your Milestone account may not read the configuration.";
-pub(super) const NO_CAMERA: &str = "You cannot sign in here: your Milestone account may not see any camera. It needs a role that allows Read on cameras.";
 
 /// Methods and address, as `routes()` writes it. Everything here goes with the user's own login or is
 /// filtered by what they may see (5.2).
@@ -118,11 +117,12 @@ pub(super) fn open(method: &Method, path: &str) -> bool {
     OPEN.iter().any(|(methods, template)| methods.split(' ').any(|m| m == method) && fits(template, path))
 }
 
-/// `status/system` for the Viewing mode: whether the states of the cameras are known. The recording servers,
+/// `status/system` for the Viewing mode: whether the states of the cameras are known, and how many of those they see have which. The recording servers,
 /// their storages and what is wrong with them are the configuration's: Milestone names every one of them even
 /// to a user who may see three cameras [M, 2026 R1].
 pub(crate) fn system_for_viewing(whole: &Value) -> Value {
-    json!({ "at": whole["at"], "ready": whole["ready"], "sources": { "inventory": { "ok": whole["sources"]["inventory"]["ok"] } } })
+    let counts: serde_json::Map<String, Value> = ["cameras", "online", "offline", "unlicensed", "disabled", "unknown", "recording"].iter().map(|k| (k.to_string(), whole["counts"][k].clone())).collect();
+    json!({ "at": whole["at"], "ready": whole["ready"], "counts": counts, "sources": { "inventory": { "ok": whole["sources"]["inventory"]["ok"] } } })
 }
 
 /// A camera of `status/devices` without the names and the address of what it hangs on.
