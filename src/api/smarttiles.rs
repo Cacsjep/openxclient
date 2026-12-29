@@ -30,9 +30,10 @@ const CALLS_A_MINUTE: u32 = 6000;
 static CALLS: LazyLock<Mutex<Callers>> = LazyLock::new(Default::default);
 /// The tiles of a raster file that are read at once, counted as of one user; no account name has a slash.
 const READERS: &str = "smart client/";
-const BLOCKS_KEPT: usize = 48;
-/// Blocks drawn at once: drawing takes a processor.
-static DRAWING: Semaphore = Semaphore::const_new(2);
+const BLOCKS_KEPT: usize = 128;
+/// Blocks drawn at once, each of which takes a processor and some 50 MB: half the processors, 2 to 6. A view of the
+/// map needs several blocks at the same moment.
+static DRAWING: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new((std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).clamp(2, 6)));
 const DRAWN_WITHIN: Duration = Duration::from_secs(30);
 const NOTHING: &str = "There is nothing at this address.";
 const STILL_DRAWN: &str = "The map is being drawn. Ask again in a moment.";

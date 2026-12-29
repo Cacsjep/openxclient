@@ -268,7 +268,7 @@ async function smartClient() {
   const paint = () => {
     if (!local?.external?.on) return fill(under);
     const address = () => `${location.origin}/api/tiles/${local?.external?.key}/${look}/`;
-    const field = h('ak-field', { label: 'Address', value: address(), readonly: true, hint: 'Enter it in Management Client under Smart Client Profiles > Smart map > OpenStreetMap server. Whoever has the address can load the map.' });
+    const field = h('ak-field', { label: 'Address', value: address(), readonly: true, hint: `Enter it in Management Client under Smart Client Profiles > Smart map > OpenStreetMap server. Whoever has the address can load the map.${location.protocol === 'https:' ? ' The computer of the Smart Client must trust the certificate of OpenXClient.' : ''}` });
     let seg = null;
     if (local.file?.kind === 'vector') {
       seg = h('ak-seg', { label: 'Look', value: look }, h('option', { value: 'light' }, 'Light'), h('option', { value: 'dark' }, 'Dark'));

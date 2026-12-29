@@ -92,7 +92,11 @@ The Smart Map of Milestone's Smart Client can draw its background from the same 
 - **One address for everybody who has it.** Smart Client cannot sign in to the service, so the address carries a secret
   key, and whoever has it can load the map. It gives the uploaded file only, never a tile of another tile server.
   **New address…** makes the earlier one stop working.
-- The computer of the Smart Client should trust the certificate of the service (not tried yet).
+- **The computer of the Smart Client must trust the certificate of the service.** If it does not, the map shows red
+  crosses with "An error occurred while sending the request." Give the service a certificate your computers trust, or
+  trust its own one on each of them, then start Smart Client again; see
+  [Certificate and HTTPS](../../start/installation/#certificate-and-https). The name in the address has to be one the
+  certificate is made for.
 - Smart Client keeps tiles itself, so a new map file may show late.
 - Switching off keeps the key: switched on again, the address is the same.
 - A vector file is drawn by the service, so a part of the map that was not asked for lately takes a moment.

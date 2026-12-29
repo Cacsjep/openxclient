@@ -133,7 +133,7 @@
   What guards it: **off at first**; a key of 128 random bits from the system's generator, compared in constant time,
   with one 404 for an unknown key and a switch that is off; an administrator switches it on and can make another
   address. It gives **only the one uploaded map file** (Local), never a tile of a provider and nothing else of the
-  service. 6000 requests a minute from one address; 16 raster readings and 2 drawings at once. The log shows the first
+  service. 6000 requests a minute from one address; 16 raster readings and 2 to 6 drawings at once. The log shows the first
   four characters of the key and nothing of the query; Activity and the assistant's model never get the key. Whoever
   has the address can load the map, and over `http` whoever can read the traffic has it.
 - An external sign-in (5.8) needs no exception: the browser comes back to the static page, which posts `code` and `state` from

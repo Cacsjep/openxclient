@@ -58,6 +58,8 @@ const TAGS_AT_MOST: usize = 256;
 const NAMES_AT_MOST: usize = 20_000;
 const NAME_AT_MOST: usize = 200;
 const DASHES_AT_MOST: f64 = 20_000.0;
+/// Lines handed to GDI in one call.
+const LINES_AT_ONCE: usize = 16;
 /// Points of one road or river looked at for its name.
 const RUN_POINTS_AT_MOST: usize = 5_000;
 
@@ -647,6 +649,18 @@ fn rounded(path: &[Spot]) -> Dots {
     path.iter().map(|&(x, y)| (x.round() as i32, y.round() as i32)).collect()
 }
 
+/// A path rounded for GDI without the points nobody could tell apart: one nearer than half a pixel of the
+/// finished map to the point kept before it goes; the ends stay.
+fn thinned(path: &[Spot]) -> Dots {
+    let mut kept: Path = Vec::with_capacity(path.len());
+    for (i, &point) in path.iter().enumerate() {
+        if i + 1 == path.len() || kept.last().is_none_or(|&last| length(last, point) >= SCALE / 2.0) {
+            kept.push(point);
+        }
+    }
+    rounded(&kept)
+}
+
 /// A ring cut to a box (Sutherland and Hodgman).
 fn ring_in(ring: Path, [left, top, right, bottom]: [f64; 4]) -> Path {
     // Each edge: which coordinate, the limit, and whether what is kept lies above it.
@@ -758,7 +772,8 @@ fn fill(canvas: &mut Canvas, background: u32, layer: &Layer, tile: &Drawn, data:
     for (feature, seen) in data.matching(layer, zoom).filter(|(f, _)| f.kind == 3) {
         let rings: Vec<Dots> = feature.parts.iter().filter_map(|ring| {
             let cut = ring_in(ring.iter().map(|&p| tile.at(data.extent, p)).collect(), tile.bounds());
-            (cut.len() >= 3).then(|| rounded(&cut))
+            let ring = thinned(&cut);
+            (ring.len() >= 3).then_some(ring)
         }).collect();
         if !rings.is_empty() {
             canvas.polygons(&rings, blend(background, color.colour(&seen), opacity.number(&seen, 1.0)));
@@ -795,15 +810,18 @@ fn stroke(canvas: &mut Canvas, background: u32, layer: &Layer, tile: &Drawn, dat
             let pattern: Vec<f64> = dashes.iter().map(|d| d.max(0.0) * wide).collect();
             lines = dashed(lines, &pattern);
         }
-        let drawn = lines.iter().map(|l| rounded(l));
+        let drawn = lines.iter().map(|l| thinned(l));
         match pens.iter_mut().find(|(had, _)| *had == pen) {
             Some((_, all)) => all.extend(drawn),
             None => pens.push((pen, drawn.collect())),
         }
     }
     for ((wide, rgb), lines) in pens {
-        // Dashes have flat ends, as their pattern counts their whole length.
-        canvas.lines(&lines, wide, rgb, round_caps && dashes.is_empty(), round_joins);
+        // Of all lines of one call GDI makes one outline, which takes far more than twice as long for twice as many.
+        for few in lines.chunks(LINES_AT_ONCE) {
+            // Dashes have flat ends, as their pattern counts their whole length.
+            canvas.lines(few, wide, rgb, round_caps && dashes.is_empty(), round_joins);
+        }
     }
 }
 
@@ -1369,6 +1387,15 @@ mod tests {
     fn read_as_tile(data: &[u8]) {
         let mut budget = Budget { points: POINTS_AT_MOST, features: FEATURES_AT_MOST, values: VALUES_AT_MOST };
         decode(data, &STYLES[0], &mut budget);
+    }
+
+    #[test]
+    fn a_line_loses_the_points_nobody_can_tell_apart_and_keeps_its_ends() {
+        let fine: Path = (0..=1000).map(|i| (f64::from(i) / 100.0, 0.0)).collect();
+        let kept = thinned(&fine);
+        assert!(kept.len() <= 8 && kept.first() == Some(&(0, 0)) && kept.last() == Some(&(10, 0)), "{kept:?}");
+        assert_eq!(thinned(&[(0.0, 0.0), (9.0, 0.0), (9.0, 9.0)]), vec![(0, 0), (9, 0), (9, 9)]);
+        assert_eq!(thinned(&[(5.0, 5.0), (5.1, 5.0)]).len(), 2, "a line is never less than its two ends");
     }
 
     #[test]
