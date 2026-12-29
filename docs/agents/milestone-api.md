@@ -1681,6 +1681,19 @@ only.
   lists every plug-in item under "<plug-in> › <kind>" (and every kind under its plug-in); an existing value
   passes the check (a link of an allowed kind). [M] An item of a kind the action does not take is refused at the `POST`,
   nothing made: 400 "… Object with id … does not match allowed item types of parameter Items2".
+- **The sources of an event** [M] 2026 R2: `GET eventTypes` (604 types on the test system; `GET eventTypes/<id>` answers the
+  same object) gives each with `generatorType` (seen: DriverDevice, Recorder, DriverHardware, Hardware, Server,
+  SystemDashboard, System, Device, MIP, External, RecorderPlugin, MIPDevice), `generatorName` (a plug-in's name for its
+  events), `generatorGroupName` / `generatorGroupId` (the look-ahead's `startEventGroup`), `sourceArray` (the kinds of source
+  as words: Camera, CameraGroup, RecordingServer, Hardware, System, Microphone, MicrophoneGroup, Speaker, SpeakerGroup,
+  Metadata, MetadataGroup, InputEvent, InputEventGroup, Output, OutputGroup, MIPItem, UserDefinedEvent) and
+  `sourceFilterArray`. For a plug-in event (`generatorType` "MIP", 24 there) `sourceArray` is `["MIPItem"]` and
+  `sourceFilterArray` holds the id of the plug-in kind (`mipKinds/<id>`) whose items can be the source, then an empty
+  string. The rule look-ahead says only `type: ["mipItems","mipKinds"]` for the same event, so `rules/draft` adds `kinds`
+  to `definitions.startEventSources` from the kept event types (`event_kinds`, also asked for the event that ends a rule)
+  and the picker keeps to them (4.5). The service refuses no other source: [U] whether Milestone refuses a rule whose
+  source is an item of another kind, whether `sourceFilterArray` can hold several kinds, and what it holds for events
+  that are not a plug-in's.
 - **Plug-in items and kinds** [M] 2026 R2: `GET mipItems` (no kind) lists the items of every kind (84 on the
   test system, 123 KB, 0.2 to 0.4 s; `?disabled` answered the same; each with `Id`, `Name`, `displayName`,
   `FQID.Kind`, plug-in fields and an encrypted `Payload`), `GET mipKinds` every kind (123, 14 ms; `name`,

@@ -11205,6 +11205,49 @@ mod tests {
         // The picker lists plug-in items under their plug-in and kind.
         let (status, things) = ask_json(at, "GET", "/api/rules/things/mipItems", &me, "").await;
         assert_eq!((status, &things["items"][0]["name"], &things["items"][0]["sub"]), (200, &json!("Relay 1"), &json!("Commend › Subscriber")), "{things}");
+        assert_eq!(things["items"][0]["kind"], json!(COMMEND), "{things}");
+    }
+
+    #[tokio::test]
+    async fn the_sources_of_a_plugin_event_are_narrowed_to_the_kinds_its_event_type_names() {
+        const KIND: &str = "aaaaaaaa-0000-4000-8000-0000000000a1";
+        const OF_PLUGIN: &str = "eeeeeeee-0000-4000-8000-0000000000a1";
+        const OF_CAMERA: &str = "eeeeeeee-0000-4000-8000-0000000000a2";
+        const JUNK: &str = "eeeeeeee-0000-4000-8000-0000000000a3";
+        const ENDLESS: &str = "eeeeeeee-0000-4000-8000-0000000000a4";
+        let reads = Arc::new(Mutex::new(0));
+        let counted = reads.clone();
+        let milestone = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/");
+            match path {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                "eventTypes" => {
+                    *counted.lock().unwrap() += 1;
+                    let event = |id: &str, sources: &str, filter: Value| json!({ "id": id.to_uppercase(), "displayName": "Call", "sourceArray": [sources], "sourceFilterArray": filter });
+                    (200, json!({ "array": [event(OF_PLUGIN, "MIPItem", json!([KIND.to_uppercase(), ""])), event(OF_CAMERA, "Camera", json!([KIND])),
+                        event(JUNK, "MIPItem", json!([5, null, {}, "nonsense", ""])), event(ENDLESS, "MIPItem", json!(vec![KIND; 10_000]))] }).to_string())
+                }
+                "rules?definitions" => {
+                    let given: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+                    (400, json!({ "error": { "httpCode": 400, "details": [{ "errorText": "Bad request: parameters missing" }] },
+                        "params": { "name": given["name"], "startEventType": given["startEventType"], "startEventSources": "" },
+                        "definitions": { "startEventSources": { "canSet": true, "valueType": "pathList", "type": ["mipItems", "mipKinds"] } } }).to_string())
+                }
+                _ => (404, String::new()),
+            }
+        });
+        let (_app, at) = served("event-kinds", Some(&milestone), true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        for (event, kinds) in [(OF_PLUGIN, json!([KIND])), (OF_CAMERA, Value::Null), (JUNK, Value::Null), (ENDLESS, Value::Null)] {
+            let asked = json!({ "values": { "name": "x", "startRuleType": "Event", "startEventType": event.to_uppercase() } }).to_string();
+            let (status, said) = ask_json(at, "POST", "/api/rules/draft", &me, &asked).await;
+            assert_eq!((status, &said["definitions"]["startEventSources"]["kinds"]), (200, &kinds), "{event} {said}");
+        }
+        assert_eq!(*reads.lock().unwrap(), 1);
     }
 
     #[tokio::test]

@@ -1031,6 +1031,11 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
   (`CreateLogEntry`, start and stop) "Add to the text" puts a name where the cursor is (`LOG_VARS`: `$DeviceName$`,
   `$EventName$`, `$TriggerTime$`, `$RuleName$`, as the Management Client's "Add system information" 2026 R2 writes them;
   [U] the one of "Recording server name", so it is not offered).
+- The sources of a plug-in event (the look-ahead's definition carries `kinds`, 6.17): "Plug-in items" lists only the
+  items of those kinds and "Plug-in kinds" only those kinds, under a line that names them ("Only <kind> items of
+  <plug-in> can be the source of this event."). There is no "show all": an item of another kind cannot raise the event.
+  One already chosen stays listed, marked in red as "Cannot be the source of this event", to be taken out. A
+  definition without `kinds` lists everything.
 - The event of a rule and of an alarm definition is chosen in one tree, a folder per event group
   (plug-in groups too), the groups in natural order like their events (owner, 2026-12-28); a folder's events are one look-ahead of that group, read when it is opened or
   when a search reaches it, one group at a time and once while the wizard or page lives; a group without
@@ -1491,7 +1496,8 @@ and watched.
   node's face shows what it reads and since when, or why it fails; "Read now" is off while a reading runs. The
   title of a node without a label names the register ("Modbus holding 100", "Write coil 5").
 - Names of events are read once per sign-in with the look-ahead `rules/draft`, group by group (there is no list of
-  event types); names of sources with `rules/things`. An id without a name is never shown as the main words.
+  event types); names of sources with `rules/things`. An id without a name is never shown as the main words. The
+  picker of the sources keeps to the plug-in kinds of the event, as on the rules page (`pluginKinds`).
 
 ### 4.6 Tests
 
