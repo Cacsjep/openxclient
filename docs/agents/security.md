@@ -498,12 +498,13 @@ different ways, and must come out the same; what follows `://` starts with the n
 
 ### 5.13 Modbus devices
 
-The two Modbus nodes of XRules (`xmodbus.rs`, 4.5.15). **Modbus TCP has no sign-in and no encryption**: whoever
+The data points of a Modbus connector (`xmodbus.rs`, 4.5.15). **Modbus TCP has no sign-in and no encryption**: whoever
 reaches the device can read and write it, and whoever is on the way can read and change what is sent. The docs
 say so.
 
 - The device is a connector (`connectors.rs`, 4.5.15) an administrator made; the address is always the saved connector's, never a request's
-  ("Read now" takes a rule id and a node id, "Test" the id of a connector: it connects and closes, nothing is read or written). The host is checked as that of an HTTP request (5.12): a written
+  ("Read now" takes the id of a connector and a register, "Test" the id: it connects and closes, nothing is read or written). A rule writes only
+  a data point an administrator made writable. The host is checked as that of an HTTP request (5.12): a written
   address, and again what a name resolves to, never link-local, multicast or what names no single computer; this
   computer and the network are allowed. No proxy, nothing is followed or passed on.
 - **A device's answer is hostile input**: the header is checked (transaction id, protocol id, length 3 to 254,
@@ -511,7 +512,7 @@ say so.
   After anything but an answer the connection is closed, and one with something unread or an end on it is not
   used again, so a late answer is never taken for the next request.
 - Time limits and upper ends: 4.5.15; at most 32 Modbus connectors. A write is never
-  retried. A node that lacks something (no connector), or whose connector is off, sends nothing, and an empty host is never looked up. Nothing a model of the assistant can call reads
+  retried. A connector that is off sends nothing, and an empty host is never looked up. Nothing a model of the assistant can call reads
   or writes a device (`NOT_TOOLS`).
 
 ### 5.14 MQTT brokers

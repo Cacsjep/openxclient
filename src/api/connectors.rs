@@ -1,5 +1,5 @@
-//! Connectors (connectors.rs): OpenXClient's own, so only administrators list, make, change, try
-//! and delete them (`admin_only` by the path `connectors`).
+//! Connectors (connectors.rs) and the data points that read their values: OpenXClient's own, so only administrators list,
+//! make, change, try and delete them (`admin_only` by the path `connectors`).
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -9,16 +9,21 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::points::showing;
-use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, OPEN_AGAIN, R};
+use super::points::{showing, told, unit_of};
+use super::{bad, conflict, fail, kept, must_name_modified, name_of, not_found, not_too_often, note, note_refused, unchanged_since, ApiError, App, Me, Who, OPEN_AGAIN, R};
 use crate::connectors::{Connector, Kind, Mqtt, Refused, AT_MOST_OF_A_KIND, MODBUS_PORT, MQTTS_PORT, MQTT_PORT, NAME_MOST};
 use crate::models::cut;
+use crate::points::{Point, Refused as PointRefused, Source, What, CONNECTOR_POINTS_AT_MOST, NAME_MOST as POINT_NAME_MOST};
 use crate::xhttp::Secret;
+use crate::xmodbus::Register;
 use crate::{xmodbus, xmqtt};
 
 /// Changes of connectors, and apart from those tries of them, by a user in a minute.
 const CHANGES_A_MINUTE: u32 = 30;
 const TESTS_A_MINUTE: u32 = 30;
+/// Changes of their data points, and apart from those readings of a value by hand.
+const POINT_CHANGES_A_MINUTE: u32 = 30;
+const READINGS_A_MINUTE: u32 = 30;
 
 const WHAT: &str = "This connector";
 
@@ -139,8 +144,8 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         _ => "Connector changed",
     };
     let refused = |e: ApiError| { note_refused(&app, &who, action, &before.name, &e); e };
-    let seen = super::must_name_modified(asked.modified).map_err(refused)?;
-    super::unchanged_since(Some(seen), before.modified, WHAT, OPEN_AGAIN).map_err(refused)?;
+    let seen = must_name_modified(asked.modified).map_err(refused)?;
+    unchanged_since(Some(seen), before.modified, WHAT, OPEN_AGAIN).map_err(refused)?;
     if asked.kind.as_deref().is_some_and(|kind| kind != before.kind.tag()) {
         return Err(refused(bad("The kind of a connector cannot be changed. Make a new one.")));
     }
@@ -233,6 +238,140 @@ pub async fn test(State(app): State<App>, Extension(me): Extension<Me>, Path(id)
     };
     let (ok, said) = match tried {
         Ok(said) => (true, said.to_string()),
+        Err(said) => (false, said),
+    };
+    Ok(Json(json!({ "ok": ok, "said": said })))
+}
+
+// ---------- data points that read a value
+
+/// What a page sends to make or change such a point, or to read its value once.
+#[derive(Deserialize)]
+pub struct PointAsked {
+    name: Option<String>,
+    unit: Option<String>,
+    /// Read as it came, so that what does not fit is refused with a sentence of our own.
+    modbus: Option<Value>,
+    modified: Option<DateTime<Utc>>,
+}
+
+/// What the point is to read, checked; `name` is in the sentences.
+fn register_of(asked: Option<Value>, name: &str) -> Result<Register, ApiError> {
+    let mut register: Register = asked.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(|| bad("What this data point reads is not filled in as it must be."))?;
+    register.tidy_and_check(name).map_err(bad)?;
+    Ok(register)
+}
+
+/// The connector, which has to be a Modbus one.
+fn of_modbus(app: &App, id: Uuid) -> Result<Connector, ApiError> {
+    let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
+    if c.modbus().is_none() {
+        return Err(bad("Data points of an MQTT connector cannot be made yet."));
+    }
+    Ok(c)
+}
+
+/// The data point of this connector that reads a value.
+fn value_point(app: &App, connector: Uuid, id: Uuid) -> Result<Point, ApiError> {
+    let source = Some(Source { connector, what: What::Value });
+    app.points.get(id).filter(|p| p.source == source).ok_or_else(|| not_found("This data point"))
+}
+
+fn point_refusal(why: PointRefused, shown: &str) -> ApiError {
+    match why {
+        PointRefused::Full => conflict(format!("There are {CONNECTOR_POINTS_AT_MOST} data points of connectors already, the most there may be.")),
+        PointRefused::Name => conflict(format!("A data point named “{shown}” exists already.")),
+        PointRefused::Kind => bad("The kind of a data point cannot be changed. Make a new one."),
+        PointRefused::Store(said) => fail(StatusCode::INTERNAL_SERVER_ERROR, said),
+        _ => not_found("This data point"),
+    }
+}
+
+/// `POST /api/connectors/{id}/points`: a new data point that reads a value of the device.
+pub async fn add_point(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<PointAsked>) -> R {
+    not_too_often(&me.user, "data point changes", POINT_CHANGES_A_MINUTE)?;
+    let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST)?;
+    let _editing = app.store.editing();
+    let shown = format!("{} / {name}", app.connectors.get(id).ok_or_else(|| not_found(WHAT))?.name);
+    let refused = |e: ApiError| { note_refused(&app, &who, "Data point created", &shown, &e); e };
+    of_modbus(&app, id).map_err(refused)?;
+    let unit = unit_of(asked.unit.as_deref().unwrap_or("")).map_err(refused)?;
+    let register = register_of(asked.modbus, &name).map_err(refused)?;
+    let p = app.points.add_register(id, name, unit, register).map_err(|why| refused(point_refusal(why, &shown)))?;
+    app.xrules.points_changed();
+    let read = json!(p.modbus);
+    app.store.audit(&who, "Data point created", &format!("{}: unit {}, {} {}", p.shown, read["unit"], read["table"].as_str().unwrap_or(""), read["address"]), true);
+    Ok(Json(told(&p)))
+}
+
+/// `PUT /api/connectors/{id}/points/{point}`: name, unit and what is read.
+pub async fn change_point(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path((id, point)): Path<(Uuid, Uuid)>, Json(asked): Json<PointAsked>) -> R {
+    not_too_often(&me.user, "data point changes", POINT_CHANGES_A_MINUTE)?;
+    let _editing = app.store.editing();
+    let before = value_point(&app, id, point)?;
+    let refused = |e: ApiError| { note_refused(&app, &who, "Data point changed", &before.shown, &e); e };
+    let seen = must_name_modified(asked.modified).map_err(refused)?;
+    unchanged_since(Some(seen), before.modified, "This data point", OPEN_AGAIN).map_err(refused)?;
+    let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST).map_err(refused)?;
+    let unit = asked.unit.as_deref().map_or_else(|| Ok(before.unit.clone()), unit_of).map_err(refused)?;
+    let register = register_of(asked.modbus, &name).map_err(refused)?;
+    let shown = format!("{} / {name}", app.connectors.get(id).map(|c| c.name).unwrap_or_default());
+    let after = app.points.edit_register(point, name, unit, register).map_err(|why| refused(point_refusal(why, &shown)))?;
+    if after.modified == before.modified {
+        return Ok(Json(told(&after)));
+    }
+    app.xrules.points_changed();
+    let mut parts = vec![];
+    if before.name != after.name {
+        parts.push(format!("name: {} -> {}", json!(before.name), json!(after.name)));
+    }
+    if before.unit != after.unit {
+        parts.push(format!("unit: {} -> {}", json!(before.unit), json!(after.unit)));
+    }
+    let (old, new) = (json!(before.modbus), json!(after.modbus));
+    // Of what is read the unit is the device's, not the one a number is shown with.
+    for (key, value) in new.as_object().into_iter().flatten() {
+        if old[key] != *value {
+            let what = if key == "unit" { "Modbus unit" } else { key };
+            parts.push(format!("{what}: {} -> {value}", old[key]));
+        }
+    }
+    app.store.audit(&who, "Data point changed", &format!("{}: {}", before.shown, cut(&parts.join("; "), 600)), true);
+    Ok(Json(told(&after)))
+}
+
+/// `DELETE /api/connectors/{id}/points/{point}`. One that a rule uses stays; a dashboard or a map that shows one is named
+/// by the answer and Activity (`shown`).
+pub async fn remove_point(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path((id, point)): Path<(Uuid, Uuid)>) -> R {
+    not_too_often(&me.user, "data point changes", POINT_CHANGES_A_MINUTE)?;
+    let store = app.store.clone();
+    let on = tokio::task::spawn_blocking(move || showing(&store, &[point])).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The dashboards and maps could not be read"))?;
+    let _editing = app.store.editing();
+    let p = value_point(&app, id, point)?;
+    if let Some(rule) = app.xrules.uses_point(point) {
+        let refused = conflict(format!("This data point is used by the rule “{rule}”. Take it out of the rule first."));
+        note_refused(&app, &who, "Data point deleted", &p.shown, &refused);
+        return Err(refused);
+    }
+    let written = app.points.remove_register(point).map_err(|why| point_refusal(why, &p.shown));
+    let detail = if on.is_empty() { p.shown.clone() } else { format!("{}; shown on {}", p.shown, cut(&on.join(", "), 600)) };
+    note(&app, &who, "Data point deleted", &detail, &written);
+    written?;
+    app.xrules.points_changed();
+    if on.is_empty() {
+        return super::done();
+    }
+    Ok(Json(json!({ "ok": true, "shown": on })))
+}
+
+/// `POST /api/connectors/{id}/points/read`: reads the value once and keeps nothing. `{ok, said}` is the value, or why
+/// there is none.
+pub async fn read_point(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<PointAsked>) -> R {
+    not_too_often(&me.user, "XRules Modbus readings", READINGS_A_MINUTE)?;
+    let c = of_modbus(&app, id)?;
+    let register = register_of(asked.modbus, asked.name.as_deref().map_or(&c.name, |n| n.trim()))?;
+    let (ok, said) = match app.xrules.read_now(id, &register).await {
+        Ok(value) => (true, value),
         Err(said) => (false, said),
     };
     Ok(Json(json!({ "ok": ok, "said": said })))

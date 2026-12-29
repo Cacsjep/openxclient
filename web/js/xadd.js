@@ -5,10 +5,9 @@ import { h, icon, fill, matches, choiceChips } from './util.js';
 const WORDS = {
   event: 'milestone motion alarm trigger camera input',
   hook: 'webhook api rest incoming url call',
-  modbus: 'plc register coil sensor read connector',
   mqtt: 'mqtt broker subscribe topic zigbee sensor iot',
   metadata: 'onvif person vehicle plate analytics object',
-  changed: 'value state connected disconnected error lost offline changes',
+  changed: 'value state connected disconnected error lost offline changes modbus plc register coil sensor connector',
   time: 'timer cron interval daily every',
   button: 'manual test press start',
   schedule: 'hours night weekday condition',
@@ -25,8 +24,7 @@ const WORDS = {
   trigger: 'alarm raise milestone rule',
   output: 'relay door gate light siren',
   record: 'recording start stop video manual rec',
-  point: 'counter count increment variable set',
-  modbusWrite: 'plc relay coil register set connector',
+  point: 'counter count increment variable set write modbus plc register coil relay connector',
   http: 'webhook api rest call notify outgoing url',
   mqttSend: 'mqtt broker publish send topic message zigbee sensor iot',
 };

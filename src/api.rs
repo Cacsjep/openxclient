@@ -3959,7 +3959,6 @@ pub fn routes() -> Router<App> {
         .route("/api/xrules/{id}/test", post(xrules::test))
         .route("/api/xrules/{id}/run", post(xrules::run))
         .route("/api/xrules/{id}/press", post(xrules::press))
-        .route("/api/xrules/{id}/read", post(xrules::read))
         .route("/api/xrules/metadata/sends", post(xrules::metadata_sends))
         .route("/api/xrules/metadata/find", post(xrules::metadata_find))
         .route("/api/xrules/metadata/try", post(xrules::metadata_try))
@@ -3970,6 +3969,9 @@ pub fn routes() -> Router<App> {
         .route("/api/connectors", get(connectors::list).post(connectors::create))
         .route("/api/connectors/{id}", put(connectors::change).delete(connectors::remove))
         .route("/api/connectors/{id}/test", post(connectors::test))
+        .route("/api/connectors/{id}/points", post(connectors::add_point))
+        .route("/api/connectors/{id}/points/{point}", put(connectors::change_point).delete(connectors::remove_point))
+        .route("/api/connectors/{id}/points/read", post(connectors::read_point))
         .route("/api/warnings/dismiss", post(warnings::dismiss))
         .route("/api/workschedules", post(save_work_schedule))
         .route("/api/workschedules/{id}", delete(delete_work_schedule))
@@ -11578,23 +11580,9 @@ mod tests {
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await, (404, "This rule no longer exists".into()));
         assert!(app.store.xrules().is_empty());
-        // "Read now": the node as it is saved, for administrators only.
-        let device = crate::xmodbus::tests::stand_in().await;
-        device.registers.lock().unwrap().insert(0, 42);
-        let connector = app.connectors.add("Meter".into(), true, crate::connectors::Kind::Modbus { host: "127.0.0.1".into(), port: device.port.into() }).unwrap().id;
-        let reads = json!({ "name": "Meter", "enabled": false, "nodes": [{ "id": "m", "x": 0, "y": 0, "kind": "modbus", "connector": connector, "name": "" }, { "id": "d", "x": 0, "y": 90, "kind": "modbus" }] });
-        let (status, meter) = ask_json(at, "POST", "/api/xrules", &me, &reads.to_string()).await;
-        assert_eq!(status, 200, "{meter}");
-        let read = format!("/api/xrules/{}/read", meter["id"].as_str().unwrap());
-        assert_eq!(ask(at, "POST", &read, &[plain, json_type], r#"{"node":"m"}"#).await, (403, ADMIN_ONLY.into()));
-        assert_eq!(ask_json(at, "POST", &read, &me, r#"{"node":"m"}"#).await, (200, json!({ "ok": true, "said": "42" })));
-        assert_eq!(ask(at, "POST", &read, &me, r#"{"node":"zz"}"#).await, (404, "This node no longer exists".into()));
-        assert_eq!(ask(at, "POST", &read, &me, r#"{"node":"d"}"#).await, (400, "This node needs a connector.".into()));
-        *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Refuses;
-        assert_eq!(ask_json(at, "POST", &read, &me, r#"{"node":"m"}"#).await, (200, json!({ "ok": false, "said": "The device says: there is no such address" })));
         let audit: Vec<(String, String, bool)> = app.store.audit_page("XRule", 0, 20).0.into_iter().rev().map(|a| (a.action, a.detail, a.success)).collect();
         let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
-        assert_eq!(told, [("XRule created", false), ("XRule created", false), ("XRule created", true), ("XRule changed", true), ("XRule changed", false), ("XRule switched on", true), ("XRule switched off", true), ("XRule deleted", true), ("XRule created", true)], "{audit:?}");
+        assert_eq!(told, [("XRule created", false), ("XRule created", false), ("XRule created", true), ("XRule changed", true), ("XRule changed", false), ("XRule switched on", true), ("XRule switched off", true), ("XRule deleted", true)], "{audit:?}");
         assert_eq!((audit[1].1.as_str(), audit[3].1.as_str(), audit[5].1.as_str()), ("Gate (A rule needs at least one action)", "Gate: nodes or wires changed", "Gate"));
     }
 
@@ -11973,7 +11961,9 @@ mod tests {
         // Saved as it is: nothing is written and nothing entered.
         let (status, same) = ask_json(at, "PUT", &path, &me, &change("Meter room", false, &off["modified"])).await;
         assert_eq!((status, &same["modified"]), (200, &off["modified"]), "{same}");
-        let rule = json!({ "name": "Gate", "enabled": false, "nodes": [{ "id": "w", "x": 0, "y": 0, "kind": "modbusWrite", "connector": made["id"] }] });
+        let (status, point) = ask_json(at, "POST", &format!("{path}/points"), &me, &json!({ "name": "Relay", "modbus": { "table": "coil" } }).to_string()).await;
+        assert_eq!(status, 200, "{point}");
+        let rule = json!({ "name": "Gate", "enabled": false, "nodes": [{ "id": "w", "x": 0, "y": 0, "kind": "changed", "point": point["id"] }] });
         let (status, rule) = ask_json(at, "POST", "/api/xrules", &me, &rule.to_string()).await;
         assert_eq!(status, 200, "{rule}");
         let (_, listed) = ask_json(at, "GET", "/api/connectors", &[admin], "").await;
@@ -11985,6 +11975,61 @@ mod tests {
         let audit: Vec<(String, bool)> = app.store.audit_page("Connector ", 0, 20).0.into_iter().rev().map(|a| (a.action, a.success)).collect();
         let told: Vec<(&str, bool)> = audit.iter().map(|(action, ok)| (action.as_str(), *ok)).collect();
         assert_eq!(told, [("Connector created", true), ("Connector created", false), ("Connector created", false), ("Connector switched off", true), ("Connector changed", false), ("Connector deleted", false), ("Connector deleted", true)], "{audit:?}");
+    }
+
+    #[tokio::test]
+    async fn a_data_point_that_reads_a_value_is_made_changed_read_and_deleted_by_administrators() {
+        let (app, at) = served("connector-values", None, true).await;
+        // An administrator of its own: the changes a minute are counted by the user's name, over all tests.
+        sign_in(&app, "meters", "meter owner", true, "http://127.0.0.1:9");
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
+        let (json_type, admin, plain) = (("Content-Type", "application/json"), ("Cookie", "oxc_session=meters"), ("Cookie", "oxc_session=plain"));
+        let me = [admin, json_type];
+        let device = crate::xmodbus::tests::stand_in().await;
+        device.registers.lock().unwrap().insert(0, 42);
+        let (_, meter) = ask_json(at, "POST", "/api/connectors", &me, &json!({ "name": "Meter", "kind": "modbus", "host": "127.0.0.1", "port": device.port }).to_string()).await;
+        let (_, broker) = ask_json(at, "POST", "/api/connectors", &me, &json!({ "name": "Broker", "kind": "mqtt", "host": "192.0.2.9", "enabled": false }).to_string()).await;
+        let (points, other) = (format!("/api/connectors/{}/points", meter["id"].as_str().unwrap()), format!("/api/connectors/{}/points", broker["id"].as_str().unwrap()));
+        let (read, one) = (format!("{points}/read"), format!("{points}/c11c11cc-111c-cccc-1111-11c111111111"));
+        for (method, path) in [("POST", points.as_str()), ("PUT", one.as_str()), ("DELETE", one.as_str()), ("POST", read.as_str())] {
+            assert_eq!(ask(at, method, path, &[plain, json_type], "{}").await, (403, ADMIN_ONLY.into()), "{method} {path}");
+        }
+        let asked = |name: &str, modbus: Value| json!({ "name": name, "unit": "kW", "modbus": modbus }).to_string();
+        let (status, made) = ask_json(at, "POST", &points, &me, &asked("Power", json!({ "address": 0 }))).await;
+        assert_eq!((status, &made["shown"], &made["kind"], &made["state"], &made["modbus"]["every"], &made["modbus"]["writable"]), (200, &json!("Meter / Power"), &json!("number"), &json!("waiting"), &json!(5), &json!(false)), "{made}");
+        assert_eq!(ask(at, "POST", &points, &me, &asked("power", json!({}))).await, (409, "A data point named “Meter / power” exists already.".into()));
+        assert_eq!(ask(at, "POST", &points, &me, &asked("Slow", json!({ "every": 0 }))).await, (400, "\"Slow\" is read every 1 to 3600 seconds.".into()));
+        assert_eq!(ask(at, "POST", &points, &me, &asked("Odd", json!({ "table": "lamp" }))).await, (400, "What this data point reads is not filled in as it must be.".into()));
+        assert_eq!(ask(at, "POST", &other, &me, &asked("Power", json!({}))).await, (400, "Data points of an MQTT connector cannot be made yet.".into()));
+        // Read once, by hand: nothing is kept of it.
+        assert_eq!(ask_json(at, "POST", &read, &me, &asked("Try", json!({ "address": 0 }))).await, (200, json!({ "ok": true, "said": "42" })));
+        *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Refuses;
+        assert_eq!(ask_json(at, "POST", &read, &me, &asked("Try", json!({ "address": 0 }))).await, (200, json!({ "ok": false, "said": "The device says: there is no such address" })));
+        assert_eq!(app.points.list().iter().filter(|p| p.modbus.is_some()).count(), 1);
+
+        let path = format!("{points}/{}", made["id"].as_str().unwrap());
+        let change = |name: &str, table: &str, address: u32, modified: &Value| json!({ "name": name, "unit": "kW", "modbus": { "table": table, "address": address }, "modified": modified }).to_string();
+        let (status, changed) = ask_json(at, "PUT", &path, &me, &change("Load", "holding", 1, &made["modified"])).await;
+        assert_eq!((status, &changed["shown"], &changed["modbus"]["address"]), (200, &json!("Meter / Load"), &json!(1)), "{changed}");
+        assert_eq!(ask(at, "PUT", &path, &me, &change("Load", "holding", 2, &made["modified"])).await, (409, "This data point was changed by somebody else meanwhile. Open it again to see it as it is now, and make the change there.".into()));
+        assert_eq!(ask(at, "PUT", &path, &me, &change("Load", "coil", 1, &changed["modified"])).await, (400, "The kind of a data point cannot be changed. Make a new one.".into()));
+        // Saved as it is: nothing is written and nothing entered.
+        let (status, same) = ask_json(at, "PUT", &path, &me, &change("Load", "holding", 1, &changed["modified"])).await;
+        assert_eq!((status, &same["modified"]), (200, &changed["modified"]), "{same}");
+        // The routes of our own data points do not touch it.
+        let ours = format!("/api/points/{}", made["id"].as_str().unwrap());
+        assert_eq!(ask(at, "DELETE", &ours, &[admin], "").await.0, 409);
+
+        let waits = json!({ "name": "Gate", "enabled": false, "nodes": [{ "id": "w", "x": 0, "y": 0, "kind": "changed", "point": made["id"] }] });
+        let rule = app.xrules.save(serde_json::from_value(waits).unwrap()).unwrap();
+        assert_eq!(ask(at, "DELETE", &path, &[admin], "").await, (409, "This data point is used by the rule “Gate”. Take it out of the rule first.".into()));
+        app.xrules.remove(rule.id).unwrap();
+        assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
+        assert_eq!(ask(at, "DELETE", &path, &[admin], "").await, (404, "This data point no longer exists".into()));
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("Data point ", 0, 20).0.into_iter().rev().filter(|a| a.detail.starts_with("Meter / ")).map(|a| (a.action, a.detail, a.success)).collect();
+        let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
+        assert_eq!(told, [("Data point created", true), ("Data point created", false), ("Data point created", false), ("Data point created", false), ("Data point changed", true), ("Data point changed", false), ("Data point changed", false), ("Data point deleted", false), ("Data point deleted", false), ("Data point deleted", true)], "{audit:?}");
+        assert_eq!((audit[0].1.as_str(), audit[4].1.as_str()), ("Meter / Power: unit 1, holding 0", "Meter / Power: name: \"Power\" -> \"Load\"; address: 0 -> 1"));
     }
 
     #[tokio::test]

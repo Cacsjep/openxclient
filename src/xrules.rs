@@ -184,11 +184,6 @@ pub enum Kind {
     Http(Box<xhttp::Request>),
     /// Starts when an HTTP request arrives at its own address.
     Hook(xhttp::Hook),
-    /// Starts when a Modbus TCP device is read (xmodbus.rs).
-    Modbus(Box<xmodbus::Reading>),
-    /// Writes a coil or a register of a Modbus TCP device.
-    #[serde(rename = "modbusWrite")]
-    ModbusWrite(Box<xmodbus::Writing>),
     /// Starts when an MQTT broker sends a message of a topic (xmqtt.rs).
     Mqtt(Box<xmqtt::Waiting>),
     /// Sends a message to an MQTT broker.
@@ -388,8 +383,6 @@ fn kind_name(kind: &Kind) -> &'static str {
         Kind::Time { .. } => "Time",
         Kind::Http(_) => "Send HTTP request",
         Kind::Hook(_) => "HTTP request arrives",
-        Kind::Modbus(_) => "Modbus value",
-        Kind::ModbusWrite(_) => "Write to Modbus",
         Kind::Mqtt(_) => "MQTT message arrives",
         Kind::MqttSend(_) => "Send MQTT message",
         Kind::Metadata(_) => "Metadata arrives",
@@ -449,7 +442,7 @@ pub(crate) fn words(node: &Node) -> String {
 }
 
 pub(crate) fn is_action(kind: &Kind) -> bool {
-    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::ModbusWrite(_) | Kind::MqttSend(_))
+    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::MqttSend(_))
 }
 
 fn is_state(kind: &Kind) -> bool {
@@ -459,7 +452,7 @@ fn is_state(kind: &Kind) -> bool {
 /// How many inputs a kind has.
 fn slots(kind: &Kind) -> u32 {
     match kind {
-        Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => 0,
+        Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => 0,
         Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => JOINED_AT_MOST,
         Kind::Only {} => 1 + CONDITIONS_AT_MOST,
         _ => 1,
@@ -602,8 +595,6 @@ fn lacks(kind: &Kind) -> Option<&'static str> {
     match kind {
         Kind::Http(request) => return request.lacks(),
         Kind::Hook(hook) => return hook.lacks(),
-        Kind::Modbus(reading) => return reading.lacks(),
-        Kind::ModbusWrite(writing) => return writing.lacks(),
         Kind::Mqtt(waiting) => return waiting.lacks(),
         Kind::MqttSend(sending) => return sending.lacks(),
         Kind::Metadata(watch) => return watch.lacks(),
@@ -764,8 +755,6 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
         }
         Kind::Http(request) => request.tidy_and_check(name),
         Kind::Hook(hook) => hook.tidy_and_check(name),
-        Kind::Modbus(reading) => reading.tidy_and_check(name),
-        Kind::ModbusWrite(writing) => writing.tidy_and_check(name),
         Kind::Mqtt(waiting) => waiting.tidy_and_check(name),
         Kind::MqttSend(sending) => sending.tidy_and_check(name),
         Kind::Metadata(watch) => watch.tidy_and_check(name),
@@ -778,13 +767,12 @@ impl Rule {
     }
 
     /// The names of the values its "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and its
-    /// "Modbus value" nodes give, each once.
+    /// "Data point changes" nodes give, each once.
     pub fn pick_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = vec![];
         for node in &self.nodes {
             let given: Vec<&str> = match &node.kind {
                 Kind::Hook(hook) => hook.picks.iter().map(|pick| pick.name.as_str()).collect(),
-                Kind::Modbus(reading) => vec![reading.name.as_str()],
                 Kind::Mqtt(waiting) => waiting.picks.iter().map(|pick| pick.name.as_str()).collect(),
                 Kind::Metadata(watch) => watch.picks.iter().map(|pick| pick.name.as_str()).collect(),
                 Kind::Changed { name, .. } => vec![name.as_str()],
@@ -1041,7 +1029,7 @@ impl Rule {
         for node in &self.nodes {
             let shape = point_of(node).and_then(|id| points.get(&id));
             match (&node.kind, shape) {
-                (Kind::Point { .. }, Some(shape)) if shape.source => return Err(format!("The data point of \"{}\" belongs to a connector and is only read.", title(node))),
+                (Kind::Point { .. }, Some(shape)) if shape.source && !shape.writable => return Err(format!("The data point of \"{}\" belongs to a connector and is only read.", title(node))),
                 (Kind::Changed { on: Edge::On | Edge::Off, .. }, Some(shape)) if shape.kind != PointKind::Switch => {
                     let is = if shape.kind == PointKind::Number { "a number" } else { "a text" };
                     return Err(format!("The data point of \"{}\" is {is}: it is waited for to go on or off.", title(node)));
@@ -1102,14 +1090,13 @@ impl Rule {
             let named = match &node.kind {
                 Kind::Compare { pick, .. } => pick.as_ref(),
                 Kind::Point { from, .. } => from.as_ref(),
-                Kind::ModbusWrite(writing) => writing.from.as_ref(),
                 _ => None,
             };
             if let Some(pick) = named {
                 if !self.pick_names().contains(&pick.as_str()) {
                     let mut givers = vec!["\"HTTP request arrives\""];
-                    if self.nodes.iter().any(|n| matches!(n.kind, Kind::Modbus(_) | Kind::Metadata(_))) {
-                        givers.extend(["\"Modbus value\"", "\"Metadata arrives\""]);
+                    if self.nodes.iter().any(|n| matches!(n.kind, Kind::Metadata(_))) {
+                        givers.push("\"Metadata arrives\"");
                     }
                     if self.nodes.iter().any(|n| matches!(n.kind, Kind::Mqtt(_))) {
                         givers.push("\"MQTT message arrives\"");
@@ -1124,7 +1111,7 @@ impl Rule {
             }
             match &node.kind {
                 Kind::Event(when) if when.event.is_empty() => return Err(format!("Choose the event of \"{name}\".")),
-                Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+                Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } if inputs.len() < 2 => return Err(format!("\"{name}\" needs at least two events.")),
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => {}
                 Kind::Only {} if !inputs.contains(&0) => return Err(format!("\"{name}\" needs an event.")),
@@ -1282,17 +1269,17 @@ fn wait_for(rule: &Rule, node: &Node, missing: &[u32], run: &mut Run) {
 }
 
 impl Memory {
-    /// The event of the "Event", "HTTP request arrives", "Modbus value", "MQTT message arrives", "Metadata arrives", "Data point
+    /// The event of the "Event", "HTTP request arrives", "MQTT message arrives", "Metadata arrives", "Data point
     /// changes" or "Button" node `node` came; none when the rule has no such node.
     pub fn fire(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. }))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. }))?;
         Some(self.follow(rule, node, now))
     }
 
-    /// For a test by hand: as if the "Event", "HTTP request arrives", "Modbus value", "Metadata arrives", "Data point changes", "Button" or
+    /// For a test by hand: as if the "Event", "HTTP request arrives", "Metadata arrives", "Data point changes", "Button" or
     /// "Time" node `node` had fired now; none when the rule has no such node. What the run leaves behind in the memory stays.
     pub fn pretend(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. }))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. }))?;
         Some(self.follow(rule, node, now))
     }
 
@@ -1417,7 +1404,7 @@ impl Memory {
     fn arrive<'a>(&mut self, rule: &'a Rule, node: &Node, slot: u32, now: Moment, run: &mut Run, line: &mut VecDeque<&'a Wire>) {
         let said = words(node);
         match &node.kind {
-            Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+            Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
             Kind::Any {} => send(rule, node, run, line),
             Kind::All { within } => {
                 let inputs = rule.inputs(&node.id);
@@ -1513,7 +1500,7 @@ impl Memory {
                     None => send(rule, node, run, line),
                 }
             }
-            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::ModbusWrite(_) | Kind::MqttSend(_) => {
+            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::MqttSend(_) => {
                 if !run.actions.contains(&node.id) {
                     run.passed.push(node.id.clone());
                     run.actions.push(node.id.clone());
@@ -2001,31 +1988,24 @@ mod tests {
     }
 
     #[test]
-    fn the_value_of_a_modbus_node_is_named_like_a_picked_one() {
-        let meter = node("m", 0, json!({ "kind": "modbus", "connector": CAM, "name": "power" }));
-        let relay = |from: &str| node("w", 90, json!({ "kind": "modbusWrite", "connector": CAM, "table": "coil", "to": "from", "from": from }));
-        let wired = |from: &str| {
-            let mut rule = rule(vec![meter.clone(), relay(from)], &[("m", "w", 0)]);
-            rule.enabled = true;
-            rule
-        };
+    fn the_value_of_a_data_point_changes_node_is_named_like_a_picked_one() {
+        let meter = node("m", 0, json!({ "kind": "changed", "point": UDE, "name": "power" }));
+        let relay = |from: &str| node("w", 90, json!({ "kind": "point", "point": POINT, "op": "set", "from": from }));
+        let wired = |from: &str| rule(vec![meter.clone(), relay(from)], &[("m", "w", 0)]);
         let mut good = wired("power");
         assert_eq!((good.tidy_and_check(), good.pick_names()), (Ok(()), vec!["power"]));
-        assert_eq!(wired("other").tidy_and_check(), Err("\"Write to Modbus\" uses “other”, which no \"HTTP request arrives\", \"Modbus value\" or \"Metadata arrives\" node of this rule picks.".to_string()));
-        assert_eq!(wired("").tidy_and_check(), Err("\"Write to Modbus\" needs a picked value.".to_string()));
-        let written = serde_json::to_value(&good.nodes[1]).unwrap();
-        assert_eq!((written["kind"].as_str(), written["to"].as_str(), written.get("value")), (Some("modbusWrite"), Some("from"), None));
-        assert!(serde_json::from_value::<Node>(json!({ "id": "m", "x": 0, "y": 0, "kind": "modbus", "url": "x" })).is_err());
+        assert_eq!(wired("other").tidy_and_check(), Err("\"Data point\" uses “other”, which no \"HTTP request arrives\" or \"Data point changes\" node of this rule picks.".to_string()));
+        assert_eq!(wired("").tidy_and_check(), Err("\"Data point\" needs a picked value.".to_string()));
     }
 
     #[test]
     fn a_metadata_node_starts_a_rule_and_gives_the_values_it_picks() {
         let seen = node("m", 0, json!({ "kind": "metadata", "device": CAM, "picks": [{ "name": "plate", "path": "@ObjectId" }] }));
-        let relay = |from: &str| node("w", 90, json!({ "kind": "modbusWrite", "connector": CAM, "table": "coil", "to": "from", "from": from }));
+        let relay = |from: &str| node("w", 90, json!({ "kind": "point", "point": POINT, "op": "set", "from": from }));
         let wired = |from: &str| rule(vec![seen.clone(), relay(from)], &[("m", "w", 0)]);
         let mut good = wired("plate");
         assert_eq!((good.tidy_and_check(), good.pick_names()), (Ok(()), vec!["plate"]));
-        assert_eq!(wired("other").tidy_and_check(), Err("\"Write to Modbus\" uses “other”, which no \"HTTP request arrives\", \"Modbus value\" or \"Metadata arrives\" node of this rule picks.".to_string()));
+        assert_eq!(wired("other").tidy_and_check(), Err("\"Data point\" uses “other”, which no \"HTTP request arrives\" or \"Metadata arrives\" node of this rule picks.".to_string()));
         assert_eq!(acts(&mut Memory::default(), &good, "m", 0), ["w"]);
         let mut draft = rule(vec![node("m", 0, json!({ "kind": "metadata" })), mark("b", 0)], &[("m", "b", 0)]);
         assert_eq!(draft.tidy_and_check(), Err("\"Metadata arrives\" needs a metadata device.".to_string()));
@@ -2113,7 +2093,7 @@ mod tests {
             let mut r = rule(vec![event("a"), node("p", 0, body)], &[]);
             r.enabled = false;
             r.tidy_and_check().unwrap();
-            r.fits(&value.map(|v| (id, Shape { kind: v.kind(), source: false })).into_iter().collect())
+            r.fits(&value.map(|v| (id, Shape { kind: v.kind(), source: false, writable: false })).into_iter().collect())
         };
         let act = |op: &str| json!({ "kind": "point", "point": POINT, "op": op });
         let set_text = json!({ "kind": "point", "point": POINT, "op": "set", "text": "a" });
@@ -2147,12 +2127,15 @@ mod tests {
         assert_eq!(acts(&mut Memory::default(), &good, "w", 0), ["m"]);
         let mut empty = rule(vec![node("w", 0, json!({ "kind": "changed" })), mark("m", 90)], &[("w", "m", 0)]);
         assert_eq!(empty.tidy_and_check(), Err("\"Data point changes\" needs a data point.".to_string()));
-        let fits = |on: &str, kind, source| rule(vec![node("w", 0, waits(on))], &[]).fits(&HashMap::from([(id, Shape { kind, source })]));
+        let fits = |on: &str, kind, source| rule(vec![node("w", 0, waits(on))], &[]).fits(&HashMap::from([(id, Shape { kind, source, writable: false })]));
         assert_eq!((fits("value", PointKind::Text, false), fits("on", PointKind::Switch, false), fits("lost", PointKind::Number, true)), (Ok(()), Ok(()), Ok(())));
         assert_eq!(fits("off", PointKind::Number, false), Err("The data point of \"Data point changes\" is a number: it is waited for to go on or off.".to_string()));
         assert_eq!(fits("back", PointKind::Switch, false), Err("The data point of \"Data point changes\" belongs to no connector: its value is always current.".to_string()));
         let write = rule(vec![node("p", 0, json!({ "kind": "point", "point": POINT, "op": "set", "from": "x" }))], &[]);
-        assert_eq!(write.fits(&HashMap::from([(id, Shape { kind: PointKind::Number, source: true })])), Err("The data point of \"Data point\" belongs to a connector and is only read.".to_string()));
+        let of_a_device = |writable| write.fits(&HashMap::from([(id, Shape { kind: PointKind::Number, source: true, writable })]));
+        assert_eq!(of_a_device(false), Err("The data point of \"Data point\" belongs to a connector and is only read.".to_string()));
+        // A value of a device that rules may write is written as one of our own.
+        assert_eq!(of_a_device(true), Ok(()));
         // What it writes and waits for itself would never end; over two rules it is found too.
         let counts = |point: &str| node("p", 90, json!({ "kind": "point", "point": point, "op": "up" }));
         let mut own = rule(vec![node("w", 0, waits("value")), counts(POINT)], &[("w", "p", 0)]);

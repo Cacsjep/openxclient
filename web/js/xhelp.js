@@ -35,13 +35,12 @@ export const N = {
   quiet: 86400, // xrules.rs (tidy_node, Quiet)
   around: 3600, // xrules.rs (tidy_node, Bookmark)
   recordFor: 86400, // xrules.rs (tidy_node, Record)
-  modbusEvery: 3600, // xmodbus.rs (Reading)
-  alwaysLeast: 2, // xmodbus.rs (Reading, at every reading)
+  modbusEvery: 3600, // xmodbus.rs (Register)
+  devicePoints: 500, // points.rs CONNECTOR_POINTS_AT_MOST
   connectors: 32, // connectors.rs AT_MOST_OF_A_KIND
   mqttTopic: 300, // xmqtt.rs TOPIC_AT_MOST
   mqttPacketKb: 128, // xmqtt.rs PACKET_AT_MOST
   listened: 200, // xengine.rs LISTENED_AT_MOST
-  polled: 200, // xengine.rs POLLED_AT_MOST
   wallCameras: 16, // wall.rs CAMERAS_AT_MOST
   wallSources: 64, // wall.rs SOURCES_AT_MOST
   wallCell: 64, // wall.rs (check of `cell`)
@@ -163,24 +162,6 @@ export function gets(node) {
   });
 }
 
-// ---------- Modbus
-
-/** `n` written as a decimal number, without the noise of a binary one. */
-const plain = (n) => String(Number(n.toPrecision(12)));
-const WIDE = { uint32: ['100000', [1, 34464]], int32: ['-100000', [65534, 31072]], float32: ['21.5', [16812, 0]] };
-/** How a number of 32 bits lies in its two registers. */
-function wordExample(node) {
-  const [value, [high, low]] = WIDE[node.type];
-  return [{ code: `${value} as ${node.type}\nHigh word first:  ${high}, ${low}\nLow word first:   ${low}, ${high}` }];
-}
-const bits = (node) => node.table === 'coil' || node.table === 'input';
-const factorOf = (node) => (Number.isFinite(node.factor) && node.factor !== 0 ? node.factor : 1);
-const deviceTerms = [
-  ['Connector', 'the device, set up once under XRules, Connectors'],
-  ['Unit', 'the number of the device behind the connector’s address, often 1'],
-  ['Address', 'as it is sent: the first is **0**. Many manuals count from 1, or write 40001 for holding register 0: if a value looks wrong, try one less.'],
-];
-
 // ---------- MQTT
 
 const MQTT_PICKS = [{ name: 'state', from: 'json', path: 'state' }, { name: 'room', from: 'topic', path: '2' }];
@@ -239,7 +220,7 @@ export const HELP = {
         ] },
         ...(!picks.length ? [] : body === undefined ? [{ quiet: 'The rule then has' }, { gets: gets(node) }]
           : [{ pair: [[{ quiet: 'This arrives' }, { marked: marked(body, picks) }], [{ quiet: 'The rule then has' }, { gets: gets(node) }]] }]),
-        { p: [`A name is a letter, then letters, digits and \`_\`, at most ${N.pickName}. Write `, { code: `{${first}}` }, ' where a text takes places: the address, headers or body of “Send an HTTP request”, a bookmark’s headline, the text a data point is set to. “Compare”, “Change a data point” and “Write to Modbus” can take the value directly.'] },
+        { p: [`A name is a letter, then letters, digits and \`_\`, at most ${N.pickName}. Write `, { code: `{${first}}` }, ' where a text takes places: the address, headers or body of “Send an HTTP request”, a bookmark’s headline, the text a data point is set to. “Compare” and “Change a data point” can take the value directly.'] },
         { quiet: 'Text, numbers, true and false are values; an object, a list or null is missing. An action that names a missing value is not carried out, and the run log says so. “Test” has no values.' },
       ];
     },
@@ -259,61 +240,13 @@ export const HELP = {
   },
   changed: {
     doc: 'data-points',
-    does: () => [{ p: 'Starts when a **data point** changes: by a rule, by hand or told by its connector.' }],
+    does: () => [{ p: 'Starts when a **data point** changes: by a rule, by hand or told by its connector. A value of a Modbus device is a data point of its connector.' }],
     use: (node) => [
       { ul: ['A number or a text is waited for to change, a switch also to go on or off.', 'A data point of a connector can also be waited for to be no longer current, or current again.'] },
       { p: ['The new value goes by the name in **Value name**: write ', { code: `{${node.name || 'value'}}` }, ' in a text or ask about it in “Compare”.'] },
       { quiet: 'The first value after the service starts or a connector is edited is no change.' },
     ],
-    limits: () => [{ lim: `A rule acts ${N.acts} times a minute, all nodes together.` }],
-  },
-  modbus: {
-    doc: 'read-a-value',
-    does: () => [{ p: 'Reads one value from a **Modbus TCP** device every few seconds. The rule starts when the value changes, or at every reading.' }],
-    use: () => [
-      { h: 'Which value' },
-      { kv: [deviceTerms[0], ['Table', 'coil and discrete input give `on` or `off`; holding and input registers give a number'], deviceTerms[1]] },
-    ],
-    values: (node) => {
-      const name = node.name || 'value';
-      const f = factorOf(node);
-      return [
-        ...(bits(node) ? [] : [
-          { h: 'From registers to a number' },
-          { p: '**Type**: 16 bit takes one register, 32 bit two. **Word order** says which of the two comes first; it differs from maker to maker.' },
-          ...(WIDE[node.type] ? wordExample(node) : []),
-          { p: `The number is then multiplied by **Factor**: with ${plain(f)}, a device that says 215 gives ${plain(215 * f)}.` },
-        ]),
-        { h: 'Use the value' },
-        { p: ['It goes by the name in **Value name**: write ', { code: `{${name}}` }, ' in a text, ask in “Compare” whether it is above or below a number, or keep it with “Change a data point”.'] },
-        { quiet: ['Example: read ', { code: name }, ' from a meter, “Compare” ', { code: `{${name}}` }, ' above 3000, “Only if”, then “Write to Modbus” switches a relay off.'] },
-        { h: 'Check it' },
-        { p: 'Save, then **Read now**: it reads once and shows what it got, without running the rule.' },
-        { quiet: 'The first reading after a save or a restart is not a change. Modbus has no sign-in and no encryption: keep devices on a network you trust.' },
-      ];
-    },
-    limits: () => [{ lim: `Every 1 to ${N.modbusEvery} s, at every reading ${N.alwaysLeast} s or more · a rule acts ${N.acts} times a minute, all nodes together · ${N.polled} such nodes in rules that are on, ${N.connectors} Modbus connectors.` }],
-  },
-  modbusWrite: {
-    doc: 'write-a-value',
-    does: () => [{ p: 'Switches a coil or writes a holding register of a **Modbus TCP** device: a fixed number or a picked value.' }],
-    use: () => [
-      { h: 'Where it writes' },
-      { kv: [deviceTerms[0], ['Table', 'a coil is switched on or off, a holding register takes a number'], deviceTerms[1]] },
-    ],
-    values: (node) => {
-      const f = factorOf(node);
-      return [
-        ...(bits(node) ? [] : [
-          { h: 'From a number to registers' },
-          { p: `The number is divided by **Factor** before it is written: with ${plain(f)}, 21.5 is written as ${plain(21.5 / f)}, so the same factor reads and writes. Whole number types take it rounded.` },
-          ...(WIDE[node.type] ? wordExample(node) : []),
-        ]),
-        { quiet: 'A fixed number that does not fit the type cannot be saved; a picked value that does not fit is not written, and the run log says so. A write is sent once.' },
-        { quiet: 'Modbus has no sign-in and no encryption: keep devices on a network you trust.' },
-      ];
-    },
-    limits: () => [{ lim: `A rule acts ${N.acts} times a minute · ${N.connectors} Modbus connectors.` }],
+    limits: () => [{ lim: `A rule acts ${N.acts} times a minute, all nodes together · up to ${N.devicePoints} data points of Modbus connectors, each read every 1 to ${N.modbusEvery} s · ${N.connectors} Modbus connectors.` }],
   },
   mqtt: {
     doc: 'mqtt',
@@ -399,7 +332,7 @@ export const HELP = {
   },
   point: {
     doc: 'data-points',
-    does: () => [{ p: 'Changes a data point: counts a number up or down or sets it, switches an on/off point, or sets a text.' }],
+    does: () => [{ p: 'Changes a data point: counts a number up or down or sets it, switches an on/off point, or sets a text. A value of a Modbus device is a data point of its connector, and one that may be written is written to the device.' }],
     use: () => [
       { ul: ['**Set** takes what is written here, or a value the event picked.', 'A picked value must suit the data point: a number for a number, `on`, `true`, `1`, `off`, `false` or `0` for a switch. Else the action is not carried out, and the run log says so.'] },
       { quiet: 'Data points are kept by the service. A rule’s “Compare” asks about them, and you can show one on a dashboard or a map.' },

@@ -10,8 +10,8 @@ export const lower = (id) => String(id ?? '').toLowerCase();
 export const ruleDay = (d, how) => dayWord(d % 7, how);
 export const daysList = (days) => (days?.length ? [...days].sort((a, b) => a - b).map((d) => ruleDay(d)).join(', ') : '');
 export const RELATIONS = { above: 'Above', below: 'Below', equal: 'Equal to', atleast: 'At least', atmost: 'At most' };
-/** The names of the values the "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and the "Modbus value" and "Data point changes" nodes give, each once. */
-export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (['hook', 'mqtt', 'metadata'].includes(n.kind) ? (n.picks || []).map((p) => p.name) : n.kind === 'modbus' || n.kind === 'changed' ? [n.name] : [])).filter(Boolean))];
+/** The names of the values the "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and the "Data point changes" nodes give, each once. */
+export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (['hook', 'mqtt', 'metadata'].includes(n.kind) ? (n.picks || []).map((p) => p.name) : n.kind === 'changed' ? [n.name] : [])).filter(Boolean))];
 /** What "Data point changes" waits for, as it stands after the name of the point. */
 export const CHANGES = { value: 'changes', on: 'goes on', off: 'goes off', lost: 'has no current value', back: 'is current again' };
 /** What a "Data point changes" node waits for, once its data point is known: of the two points every connector has, by the connector's name. */
@@ -22,8 +22,10 @@ export function changeWords(n) {
 }
 /** The tables of a Modbus device, as the page calls them. */
 export const TABLES = { coil: 'coil', input: 'input', holding: 'holding', inputRegister: 'input register' };
-/** What "Write to Modbus" writes: `on`, `off`, a number, or the place of a picked value. */
-export const modbusWrites = (n) => (n.from !== undefined ? (n.from ? `{${n.from}}` : 'a picked value') : n.table === 'coil' ? n.to || 'on' : String(n.value ?? 0));
+/** Whether a table of a Modbus device holds bits, which are read as on or off. */
+export const onBits = (table) => table === 'coil' || table === 'input';
+/** Where a data point of a Modbus connector is read from: "Unit 1 · holding 5 · uint16". */
+export const readsFrom = (m) => [`Unit ${m.unit}`, `${TABLES[m.table] || m.table} ${m.address}`, onBits(m.table) ? '' : m.type].filter(Boolean).join(' · ');
 /** A text of a data point in quotes, cut when long. */
 export const quoted = (text, most = 30) => `"${String(text ?? '').length > most ? `${String(text).slice(0, most - 1)}…` : text ?? ''}"`;
 /** The kind of the data point of a node: as the page knows the point (`of`), else as what the node holds says. */
@@ -80,8 +82,8 @@ export function liveStatus(rule, status, now, { title, time, point }) {
     }
   }
   for (const [id, a] of Object.entries(status?.actions || {})) {
-    // Of a "Modbus value", "MQTT message arrives" or "Metadata arrives" node the time is since when it reads this.
-    const since = ['modbus', 'mqtt', 'metadata'].includes(rule.nodes.find((n) => n.id === id)?.kind) ? ' since' : ',';
+    // Of a "MQTT message arrives" or "Metadata arrives" node the time is since when it reads this.
+    const since = ['mqtt', 'metadata'].includes(rule.nodes.find((n) => n.id === id)?.kind) ? ' since' : ',';
     put(id, { text: `${saidWords({ ...a, node: id }, point).replace(/\.$/, '')}${since} ${time(a.time)}`, tone: a.ok ? 'ok' : 'bad' });
   }
   return out;

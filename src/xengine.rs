@@ -25,7 +25,7 @@ use crate::connectors::{Connector, Connectors, Doing, Miss, FAILED_TIMES};
 use crate::events::Event;
 use crate::imageserver::{self, Client};
 use crate::milestone::Milestone;
-use crate::points::{Change, Now, Points, Refused as PointRefused, State};
+use crate::points::{Change, Now, Point, PointKind, Points, Refused as PointRefused, State};
 use crate::ptz::UserToken;
 use crate::recorders::{OwnToken, Recorders};
 use crate::store::Store;
@@ -33,9 +33,9 @@ use crate::sync::Conn;
 use crate::wall::{Link, Show, Shown, Wall, When, Who};
 use crate::xhttp::{self, Picked};
 use crate::xmeta;
-use crate::xmodbus::{self, Fault, Fires};
+use crate::xmodbus::{self, Fault, Register};
 use crate::xmqtt;
-use crate::xrules::{applied, is_action, point_of, set_from, title, words, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
+use crate::xrules::{applied, as_number, is_action, point_of, set_from, title, words, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
 
 pub const RULES_AT_MOST: usize = 200;
 /// The rows of the run log that are kept.
@@ -57,8 +57,6 @@ const FEED_A_SECOND: u32 = 50;
 const FEEDS_AT_MOST: usize = 32;
 /// Live sockets of the page of the rules one user may hold.
 pub const PAGES_PER_USER: usize = 4;
-/// "Modbus value" nodes of rules that are on that are read, service-wide.
-pub const POLLED_AT_MOST: usize = 200;
 /// "MQTT message arrives" nodes of rules that are on that are listened for, service-wide.
 pub const LISTENED_AT_MOST: usize = 200;
 /// Messages that wait to be handed to a held connection of a broker.
@@ -80,12 +78,14 @@ const SILENT_FOR: Duration = Duration::from_millis(if cfg!(test) { 2000 } else {
 const RETRY: [Duration; 5] = if cfg!(test) { [Duration::from_millis(50); 5] } else { [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10), Duration::from_secs(30)] };
 /// What a "Metadata arrives" node says while its device is followed.
 const FOLLOWING: &str = "Following";
-/// A second as `every` of a "Modbus value" node counts it.
+/// A second as `every` of a data point that reads a value of a device counts it.
 const SECOND: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1000 });
+/// After a reading that failed the next try comes after this long at most, until `FAILED_TIMES` in a row failed.
+const RETRY_EVERY: u32 = 5;
 /// After `FAILED_TIMES` readings in a row that failed, this many seconds lie between tries: of a unit
-/// that gives no answer for all its nodes together, of a node the device says no to for that one.
+/// that gives no answer for all its points together, of a point the device says no to for that one.
 const FAILING_EVERY: u32 = 30;
-/// Writes of a "Write to Modbus" node that end as the one before are entered in Activity again
+/// Writes of a "Data point" action to a device that end as the one before are entered in Activity again
 /// only after this long.
 const ENTERED_ANEW: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 3_600_000 });
 /// The reading of a device looks at least this often at what it is to read.
@@ -242,7 +242,7 @@ struct How {
 
 /// What started a run, for the places in braces of an HTTP request and for its row in the log.
 /// `said`: what the event and its source are called where Milestone has no item for them. `kind`:
-/// "event", "hook", "button", "modbus", "mqtt" or "metadata". `id`: the event's, as the feed has it; empty where none.
+/// "event", "hook", "button", "point", "mqtt" or "metadata". `id`: the event's, as the feed has it; empty where none.
 struct Came {
     kind: &'static str,
     id: String,
@@ -264,17 +264,15 @@ struct Live {
     /// How each wait of `memory` was started, by the id of the wait. At most as many as the core
     /// lets wait.
     waiting: HashMap<u64, How>,
-    /// By action node, what was last done; by "Modbus value" node, what it reads and since when; by "Metadata
+    /// By action node, what was last done; by "MQTT message arrives" node, whether it listens; by "Metadata
     /// arrives" node, whether its device is followed.
     last: HashMap<String, Last>,
-    /// By "Modbus value" node.
-    polls: HashMap<String, Polled>,
     /// By "Metadata arrives" node, what it remembers from one packet to the next.
     metas: HashMap<String, xmeta::Memory>,
     /// By the node a run stopped at: when a row last said so, and how many more were left out
     /// since. At most one entry a node of the rule.
     quiet: HashMap<String, (i64, u64)>,
-    /// By "Write to Modbus" node, what Activity last said of it.
+    /// By "Data point" action that writes to a device, what Activity last said of it.
     written: HashMap<String, Entered>,
 }
 
@@ -287,11 +285,11 @@ struct Entered {
     more: u64,
 }
 
-/// What is kept of a "Modbus value" node from one reading to the next.
+/// What the reading of a device keeps of a point from one reading to the next.
 #[derive(Default)]
 struct Polled {
-    /// The last value that was read.
-    value: Option<String>,
+    /// The point and its connector as they were: what was changed is read anew.
+    stamp: (DateTime<Utc>, DateTime<Utc>),
     /// Readings in a row that the device answered with no.
     fails: u32,
     /// When it is read next; none: at once.
@@ -300,47 +298,38 @@ struct Polled {
 
 /// One reading that is due.
 struct Job {
-    rule: Uuid,
-    /// Of the rule the node was taken from.
+    point: Uuid,
+    /// Of the point as it was when the reading began.
     modified: DateTime<Utc>,
-    node: String,
-    reading: xmodbus::Reading,
-    /// What the node is called.
+    register: Register,
+    /// What the point is called.
     of: String,
-    /// Of the node's connector, as it was when the reading began.
+    /// The point's connector, as it was when the reading began.
     connector: Uuid,
     connector_modified: DateTime<Utc>,
     target: xmodbus::Target,
 }
 
 /// What the reading of a device keeps of one of its units: readings in a row that got no answer,
-/// and until when none of its nodes is read.
+/// and until when none of its points is read.
 #[derive(Default)]
 struct Unit {
     fails: u32,
     until: Option<tokio::time::Instant>,
 }
 
-/// The connector a Modbus or MQTT node names, with the unit it speaks to; a broker has none, 0.
-fn connector_of(node: &Node) -> Option<(Uuid, u32)> {
-    let (connector, unit) = match &node.kind {
-        Kind::Modbus(reading) => (&reading.connector, reading.unit),
-        Kind::ModbusWrite(writing) => (&writing.connector, writing.unit),
-        Kind::Mqtt(waiting) => (&waiting.connector, 0),
-        Kind::MqttSend(sending) => (&sending.connector, 0),
+/// The connector an MQTT node names.
+fn connector_of(node: &Node) -> Option<Uuid> {
+    let connector = match &node.kind {
+        Kind::Mqtt(waiting) => &waiting.connector,
+        Kind::MqttSend(sending) => &sending.connector,
         _ => return None,
     };
-    Uuid::parse_str(connector).ok().map(|connector| (connector, unit))
+    Uuid::parse_str(connector).ok()
 }
 
 fn uses(node: &Node, connector: Uuid) -> bool {
-    connector_of(node).is_some_and(|(used, _)| used == connector)
-}
-
-/// Whether the connector of a node is of its kind.
-fn fits(node: &Kind, connector: &crate::connectors::Kind) -> bool {
-    use crate::connectors::Kind as Of;
-    matches!((node, connector), (Kind::Modbus(_) | Kind::ModbusWrite(_), Of::Modbus { .. }) | (Kind::Mqtt(_) | Kind::MqttSend(_), Of::Mqtt(_)))
+    connector_of(node) == Some(connector)
 }
 
 /// What an "MQTT message arrives" node waits for, when it is complete.
@@ -430,11 +419,6 @@ pub(crate) fn service_token(recorders: Arc<Recorders>) -> UserToken {
     })
 }
 
-/// How many "Modbus value" nodes a rule has.
-fn polls_of(rule: &Rule) -> usize {
-    rule.nodes.iter().filter(|n| matches!(n.kind, Kind::Modbus(_))).count()
-}
-
 /// A run that came out of the memory, with what was decided about it under the lock.
 struct Due {
     rule: Arc<Rule>,
@@ -448,7 +432,7 @@ struct Due {
 
 impl Live {
     fn new(rule: Rule) -> Live {
-        Live { rule: Arc::new(rule), memory: Memory::default(), waiting: HashMap::new(), last: HashMap::new(), polls: HashMap::new(), metas: HashMap::new(), quiet: HashMap::new(), written: HashMap::new() }
+        Live { rule: Arc::new(rule), memory: Memory::default(), waiting: HashMap::new(), last: HashMap::new(), metas: HashMap::new(), quiet: HashMap::new(), written: HashMap::new() }
     }
 
     fn settle(&mut self, run: Run, how: How, now: i64) -> Due {
@@ -531,7 +515,7 @@ pub(crate) fn shown(picks: &[Picked]) -> Vec<String> {
 
 /// What started a run, as its row keeps it: `{kind, at}`, of an event also `id`, `event` (the id
 /// of its type), `sourceKind` and `source` (the id of its source), of a node that is no event of
-/// Milestone `source` (its label). `kind`: "event", "hook", "button", "modbus", "metadata", and without
+/// Milestone `source` (its label). `kind`: "event", "hook", "button", "point", "mqtt", "metadata", and without
 /// anything that came "time" (the clock) or "test" (by hand). Never anything of a request.
 fn cause(how: &How) -> Value {
     let Some(came) = &how.came else { return json!({ "kind": if how.test { "test" } else { "time" }, "at": how.at }) };
@@ -699,11 +683,14 @@ pub struct XRules {
     sockets: crate::live::Sockets,
     /// The connections to Modbus devices.
     modbus: xmodbus::Devices,
+    /// The points that were written and are to be read at once.
+    again: Mutex<HashSet<Uuid>>,
     /// Who sends: by connector the way to the connection that is held to its broker.
     links: Mutex<HashMap<Uuid, mpsc::Sender<Outgoing>>>,
     /// The cameras that record for a while.
     recordings: crate::xrecord::Recordings,
-    /// A rule changed: the reading of Modbus devices and the following of metadata devices look which there are.
+    /// A rule, a connector or a point of one changed: the reading of Modbus devices and the following of metadata
+    /// devices look which there are.
     poll: Notify,
 }
 
@@ -735,6 +722,7 @@ impl XRules {
             pages: Mutex::new(HashMap::new()),
             sockets: crate::live::Sockets::default(),
             modbus: xmodbus::Devices::default(),
+            again: Mutex::new(HashSet::new()),
             links: Mutex::new(HashMap::new()),
             recordings,
             poll: Notify::new(),
@@ -747,6 +735,10 @@ impl XRules {
 
     fn links(&self) -> MutexGuard<'_, HashMap<Uuid, mpsc::Sender<Outgoing>>> {
         self.links.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn again(&self) -> MutexGuard<'_, HashSet<Uuid>> {
+        self.again.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn queue(&self) -> MutexGuard<'_, VecDeque<LogRow>> {
@@ -794,15 +786,11 @@ impl XRules {
                 return Err(Refused::Full);
             }
             if rule.enabled {
-                let others_read: usize = held.values().filter(|l| l.rule.enabled && l.rule.id != rule.id).map(|l| polls_of(&l.rule)).sum();
-                if polls_of(&rule) > 0 && others_read + polls_of(&rule) > POLLED_AT_MOST {
-                    return Err(Refused::Invalid(format!("At most {POLLED_AT_MOST} \"Modbus value\" nodes of rules that are on are read. Switch a rule that has some off.")));
-                }
                 let others_listened: usize = held.values().filter(|l| l.rule.enabled && l.rule.id != rule.id).map(|l| listens_of(&l.rule)).sum();
                 if listens_of(&rule) > 0 && others_listened + listens_of(&rule) > LISTENED_AT_MOST {
                     return Err(Refused::Invalid(format!("At most {LISTENED_AT_MOST} \"MQTT message arrives\" nodes of rules that are on are listened for. Switch a rule that has some off.")));
                 }
-                let gone = rule.nodes.iter().find(|n| connector_of(n).is_some_and(|(id, _)| self.connectors.get(id).is_none_or(|c| !fits(&n.kind, &c.kind))));
+                let gone = rule.nodes.iter().find(|n| connector_of(n).is_some_and(|id| self.connectors.get(id).is_none_or(|c| c.mqtt().is_none())));
                 if let Some(node) = gone {
                     return Err(Refused::Invalid(format!("The connector of \"{}\" no longer exists. Choose another.", title(node))));
                 }
@@ -859,15 +847,18 @@ impl XRules {
         names
     }
 
-    /// The units of the connector that nodes of rules that are on speak to; of a broker its one
-    /// connection, which is held without a rule too.
+    /// The units of the connector that its data points read; of a broker its one connection, which is held
+    /// without a rule too.
     pub fn units_of(&self, id: Uuid) -> HashSet<u32> {
         if self.connectors.get(id).is_some_and(|c| c.mqtt().is_some()) {
             return HashSet::from([0]);
         }
-        let held = self.held();
-        let nodes = held.values().filter(|l| l.rule.enabled).flat_map(|l| l.rule.nodes.iter());
-        nodes.filter_map(connector_of).filter(|(used, _)| *used == id).map(|(_, unit)| unit).collect()
+        self.points.registers(id).into_iter().filter_map(|p| p.modbus.map(|m| m.unit)).collect()
+    }
+
+    /// A point that reads a device was made, changed or deleted.
+    pub fn points_changed(&self) {
+        self.poll.notify_one();
     }
 
     /// A connector was changed: what its nodes read and said is of the device as it was, unless only
@@ -880,7 +871,6 @@ impl XRules {
             for node in rule.nodes.iter().filter(|n| uses(n, id)) {
                 used = true;
                 if !only_name {
-                    live.polls.remove(&node.id);
                     live.last.remove(&node.id);
                 }
             }
@@ -943,7 +933,7 @@ impl XRules {
         let mut status = RuleStatus { nodes: live.memory.status(&live.rule, now), actions: live.last.iter().map(|(n, l)| (n.clone(), l.clone())).collect(), paused: live.memory.paused(now.at) };
         // Said when asked, of the connector as it is now: nothing of it is kept with the rule.
         for node in live.rule.nodes.iter().filter(|_| live.rule.enabled) {
-            let Some(connector) = connector_of(node).and_then(|(id, _)| self.connectors.get(id)).filter(|c| !c.enabled) else { continue };
+            let Some(connector) = connector_of(node).and_then(|id| self.connectors.get(id)).filter(|c| !c.enabled) else { continue };
             status.actions.insert(node.id.clone(), Last { time: connector.modified.timestamp_millis(), ok: false, said: off(&connector.name) });
         }
         Some(status)
@@ -1144,61 +1134,56 @@ impl XRules {
 
     // ---------- Modbus devices
 
-    /// One reading of a "Modbus value" node by hand: it starts no run and keeps nothing.
-    pub async fn read_now(&self, reading: &xmodbus::Reading) -> Result<String, String> {
-        let target = self.usable(&reading.connector)?.modbus().ok_or(NO_CONNECTOR)?;
-        self.modbus.read(&target, reading).await.map_err(Fault::said)
+    /// One reading of a register of a connector by hand: nothing is kept.
+    pub async fn read_now(&self, connector: Uuid, register: &Register) -> Result<String, String> {
+        let target = self.usable(&connector.to_string())?.modbus().ok_or(NO_CONNECTOR)?;
+        self.modbus.read(&target, register).await.map(|value| text_of(&value)).map_err(Fault::said)
     }
 
-    /// The devices rules that are on read.
+    /// The devices the data points of connectors that are on read.
     fn polled_devices(&self) -> HashSet<String> {
-        let held = self.held();
-        let readings = held.values().filter(|l| l.rule.enabled).flat_map(|l| l.rule.nodes.iter()).filter_map(|n| match &n.kind {
-            Kind::Modbus(reading) if reading.lacks().is_none() => self.usable(&reading.connector).ok().and_then(|c| c.modbus()).map(|t| t.device()),
-            _ => None,
-        });
-        readings.collect()
+        let read = self.connectors.list().into_iter().filter(|c| c.enabled && !self.points.registers(c.id).is_empty());
+        read.filter_map(|c| c.modbus()).map(|t| t.device()).collect()
     }
 
-    /// The node of `device` that is due longest, else how long until one is; none: no rule that
-    /// is on reads this device. A unit that is left alone holds all its nodes back.
-    fn next_reading(&self, device: &str, units: &HashMap<u32, Unit>) -> Option<Result<Job, Duration>> {
-        let held = self.held();
+    /// The point of `device` that is due longest, else how long until one is; none: nothing reads this
+    /// device. A unit that is left alone holds all its points back.
+    fn next_reading(&self, device: &str, units: &HashMap<u32, Unit>, polled: &HashMap<Uuid, Polled>) -> Option<Result<Job, Duration>> {
         let mut first: Option<(Option<tokio::time::Instant>, Job)> = None;
-        for live in held.values().filter(|l| l.rule.enabled) {
-            for node in &live.rule.nodes {
-                let Kind::Modbus(reading) = &node.kind else { continue };
-                if reading.lacks().is_some() {
-                    continue;
-                }
-                let Ok(connector) = self.usable(&reading.connector) else { continue };
-                let Some(target) = connector.modbus() else { continue };
-                if target.device() != device {
-                    continue;
-                }
-                let due = live.polls.get(&node.id).and_then(|p| p.due).max(units.get(&reading.unit).and_then(|u| u.until));
+        for connector in self.connectors.list().into_iter().filter(|c| c.enabled) {
+            let Some(target) = connector.modbus().filter(|t| t.device() == device) else { continue };
+            for point in self.points.registers(connector.id) {
+                let Some(register) = point.modbus else { continue };
+                let known = polled.get(&point.id).filter(|p| p.stamp == (point.modified, connector.modified));
+                let own = if self.again().contains(&point.id) { None } else { known.and_then(|p| p.due) };
+                let due = own.max(units.get(&register.unit).and_then(|u| u.until));
                 // None, never read, goes before every time.
                 if first.as_ref().is_none_or(|(before, _)| due < *before) {
-                    first = Some((due, Job { rule: live.rule.id, modified: live.rule.modified, node: node.id.clone(), reading: (**reading).clone(), of: title(node).to_string(), connector: connector.id, connector_modified: connector.modified, target }));
+                    first = Some((due, Job { point: point.id, modified: point.modified, register, of: point.name, connector: connector.id, connector_modified: connector.modified, target: target.clone() }));
                 }
             }
         }
         let (due, job) = first?;
         let wait = due.map_or(Duration::ZERO, |due| due.saturating_duration_since(tokio::time::Instant::now()));
-        Some(if wait.is_zero() { Ok(job) } else { Err(wait) })
+        if !wait.is_zero() {
+            return Some(Err(wait));
+        }
+        self.again().remove(&job.point);
+        Some(Ok(job))
     }
 
-    /// Reads the nodes of one device one after another, as long as there are any.
+    /// Reads the points of one device one after another, as long as there are any.
     async fn follow_device(self: Arc<Self>, device: String) -> String {
         let trouble = |unit: u32| format!("modbus {device} unit {unit}");
         let mut units: HashMap<u32, Unit> = HashMap::new();
-        while let Some(next) = self.next_reading(&device, &units) {
+        let mut polled: HashMap<Uuid, Polled> = HashMap::new();
+        while let Some(next) = self.next_reading(&device, &units, &polled) {
             match next {
                 Err(wait) => tokio::time::sleep(wait.min(LOOK)).await,
                 Ok(job) => {
                     let started = tokio::time::Instant::now();
-                    let got = self.modbus.read(&job.target, &job.reading).await;
-                    let number = job.reading.unit;
+                    let got = self.modbus.read(&job.target, &job.register).await;
+                    let number = job.register.unit;
                     let unit = units.entry(number).or_default();
                     match &got {
                         Err(Fault::Link(said) | Fault::Unreachable(said)) => {
@@ -1206,7 +1191,7 @@ impl XRules {
                             unit.until = (unit.fails >= FAILED_TIMES).then(|| started + SECOND * FAILING_EVERY);
                             crate::log::trouble("xrules", &trouble(number), &format!("a Modbus device cannot be read {} unit={number} {}", crate::log::kv("device", &device), crate::log::kv("said", said)));
                         }
-                        // A device that says no still answers: that is the node's matter, and the
+                        // A device that says no still answers: that is the point's matter, and the
                         // log says nothing of it.
                         Err(Fault::Device(_)) => *unit = Unit::default(),
                         Ok(_) => {
@@ -1214,7 +1199,8 @@ impl XRules {
                             crate::log::recovered("xrules", &trouble(number), &format!("reading the Modbus device {device} unit {number}"));
                         }
                     }
-                    self.was_read(job, started, got);
+                    let dead = unit.fails >= FAILED_TIMES;
+                    self.was_read(&device, job, started, got, dead, &mut polled);
                 }
             }
         }
@@ -1225,7 +1211,7 @@ impl XRules {
         device
     }
 
-    /// What an exchange of a node with a Modbus device says of its connector: whether it is
+    /// What an exchange with a Modbus device says of its connector: whether it is
     /// connected, and what went wrong.
     #[allow(clippy::too_many_arguments)]
     fn exchanged(&self, connector: Uuid, modified: DateTime<Utc>, unit: u32, doing: Doing, at: &str, of: &str, fault: Option<&Fault>) {
@@ -1247,63 +1233,53 @@ impl XRules {
         }
     }
 
-    /// What came of a reading: it is kept for the node, and starts a run where the node says so.
-    fn was_read(self: &Arc<Self>, job: Job, started: tokio::time::Instant, got: Result<String, Fault>) {
-        // Not of a connector that was changed or switched meanwhile.
-        if self.connectors.get(job.connector).is_none_or(|c| c.modified != job.connector_modified) {
+    /// What came of a reading: the point is told, or after `FAILED_TIMES` in a row it is not current; `dead`: its
+    /// unit failed so often.
+    fn was_read(&self, device: &str, job: Job, started: tokio::time::Instant, got: Result<Now, Fault>, dead: bool, polled: &mut HashMap<Uuid, Polled>) {
+        // Not of a connector or a point that was changed or switched meanwhile.
+        if self.connectors.get(job.connector).is_none_or(|c| c.modified != job.connector_modified) || self.points.get(job.point).is_none_or(|p| p.modified != job.modified) {
             return;
         }
         self.connectors.in_use(job.connector, &self.units_of(job.connector));
-        let at = format!("{}/{}", job.rule, job.node);
-        self.exchanged(job.connector, job.connector_modified, job.reading.unit, Doing::Read, &at, &job.of, got.as_ref().err());
-        let values = self.points.values();
-        let now = now_at(Utc::now().timestamp_millis(), &values);
-        let (due, told) = {
-            let mut held = self.held();
-            // Not for a rule that was switched off or saved meanwhile.
-            let Some(live) = held.get_mut(&job.rule).filter(|l| l.rule.enabled && l.rule.modified == job.modified) else { return };
-            let state = live.polls.entry(job.node.clone()).or_default();
-            let fires = match &got {
-                Ok(value) => {
-                    state.fails = 0;
-                    let before = state.value.replace(value.clone());
-                    job.reading.fires == Fires::Always || before.is_some_and(|before| before != *value)
-                }
-                Err(Fault::Device(_)) => {
-                    state.fails = state.fails.saturating_add(1);
-                    false
-                }
-                // Counted for the unit, by who reads.
-                Err(Fault::Link(_) | Fault::Unreachable(_)) => false,
-            };
-            let every = if state.fails >= FAILED_TIMES { job.reading.every.max(FAILING_EVERY) } else { job.reading.every };
-            state.due = Some(started + SECOND * every);
-            let (ok, said) = match &got {
-                Ok(value) => (true, value.clone()),
-                Err(fault) => (false, fault.clone().said()),
-            };
-            // The time is that of the last change: since when it is this.
-            let told = live.last.get(&job.node).is_none_or(|last| last.ok != ok || last.said != said);
-            if told {
-                live.last.insert(job.node.clone(), Last { time: now.at, ok, said });
-            }
-            let due = got.ok().filter(|_| fires).and_then(|value| {
-                let rule = live.rule.clone();
-                let node = rule.node(&job.node)?;
-                let label = if node.label.is_empty() { rule.name.clone() } else { node.label.clone() };
-                let by = Came { kind: "modbus", id: String::new(), event: String::new(), source: String::new(), said: Some(("Modbus value".to_string(), label)) };
-                let picks = [(job.reading.name.clone(), Some(value))];
-                let run = live.memory.fire(&rule, &job.node, Moment { picks: &picks, ..now })?;
-                Some(live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at))
-            });
-            (due, told)
-        };
-        if told {
-            self.tell(Told::Status(job.rule));
+        self.exchanged(job.connector, job.connector_modified, job.register.unit, Doing::Read, &job.point.to_string(), &job.of, got.as_ref().err());
+        let stamp = (job.modified, job.connector_modified);
+        let state = polled.entry(job.point).or_default();
+        if state.stamp != stamp {
+            *state = Polled { stamp, ..Polled::default() };
         }
-        if let Some(due) = due {
-            crate::debug!("rule fired {} event=modbus node={}", crate::log::kv("rule", &due.rule.name), job.node);
-            self.carry(due);
+        let failed = match &got {
+            Ok(_) => false,
+            Err(Fault::Device(_)) => {
+                state.fails = state.fails.saturating_add(1);
+                state.fails >= FAILED_TIMES
+            }
+            // Counted for the unit, by who reads.
+            Err(Fault::Link(_) | Fault::Unreachable(_)) => dead,
+        };
+        if got.is_ok() {
+            state.fails = 0;
+        }
+        let every = job.register.every;
+        let every = match &got {
+            Ok(_) => every,
+            Err(_) if failed => every.max(FAILING_EVERY),
+            Err(_) => every.min(RETRY_EVERY),
+        };
+        state.due = Some(started + SECOND * every);
+        match got {
+            Ok(value) => self.points.tell_read(job.point, job.modified, value),
+            Err(Fault::Device(_)) if failed => self.points.not_current(job.point, false),
+            Err(Fault::Link(_) | Fault::Unreachable(_)) if failed => self.not_answering(device, job.register.unit),
+            Err(_) => {}
+        }
+    }
+
+    /// Nothing comes of the unit of the device: no point of it is current.
+    fn not_answering(&self, device: &str, unit: u32) {
+        for connector in self.connectors.list().into_iter().filter(|c| c.enabled && c.modbus().is_some_and(|t| t.device() == device)) {
+            for point in self.points.registers(connector.id).into_iter().filter(|p| p.modbus.as_ref().is_some_and(|m| m.unit == unit)) {
+                self.points.not_current(point.id, false);
+            }
         }
     }
 
@@ -1942,7 +1918,6 @@ impl XRules {
             // A test carries nothing: every value of its node is missing.
             let picks = match rule.node(node).map(|n| &n.kind) {
                 Some(Kind::Hook(hook)) => hook.pick(&xhttp::Arrived::default()),
-                Some(Kind::Modbus(reading)) => vec![(reading.name.clone(), None)],
                 Some(Kind::Mqtt(waiting)) => waiting.picks.iter().map(|p| (p.name.clone(), None)).collect(),
                 Some(Kind::Metadata(watch)) => watch.picks.iter().map(|p| (p.name.clone(), None)).collect(),
                 // A data point has its value also without a change.
@@ -2091,6 +2066,10 @@ impl XRules {
             Kind::Point { point, op, value, text, from } => {
                 let id = Uuid::parse_str(point).map_err(|_| NOTHING_CHOSEN.to_string())?;
                 let number = value.unwrap_or(if *op == Op::Set { 0.0 } else { 1.0 });
+                // A value of a device is written to the device, and read back from there.
+                if let Some(point) = self.points.get(id).filter(|p| p.source.is_some()) {
+                    return self.write_point(rule, node, how, picks, point, (*op, number, from.as_deref())).await;
+                }
                 let refused = |why: PointRefused| match why {
                     PointRefused::Gone => "This data point no longer exists".to_string(),
                     PointRefused::OfConnector => "This data point belongs to a connector and is only read".to_string(),
@@ -2224,31 +2203,6 @@ impl XRules {
                 all_there(&values, |place| request.uses(place))?;
                 xhttp::send(request, &values).await
             }
-            // A device is not Milestone: Activity says what was written, with a picked value as
-            // its place. What is refused before it is sent is in the run log only.
-            Kind::ModbusWrite(writing) => {
-                // A draft may be run by hand: nothing is sent of one that lacks something.
-                if let Some(what) = writing.lacks() {
-                    return Err(format!("\"{}\" needs {what}.", title(node)));
-                }
-                let connector = self.usable(&writing.connector)?;
-                let target = connector.modbus().ok_or(NO_CONNECTOR)?;
-                let picked = match &writing.from {
-                    Some(from) => Some(picks.iter().find(|(name, _)| name == from).and_then(|(_, v)| v.as_deref()).ok_or_else(|| missing(from))?),
-                    None => None,
-                };
-                let (ask, said) = writing.ask(picked)?;
-                let result = self.modbus.write(&target, writing, &ask).await;
-                let at = format!("{}/{}", rule.id, node.id);
-                self.exchanged(connector.id, connector.modified, writing.unit, Doing::Write, &at, title(node), result.as_ref().err());
-                let result = result.map_err(Fault::said);
-                // What a person runs by hand is always entered and is not counted.
-                let more = if how.test { Some(String::new()) } else { self.to_enter(rule, &node.id, result.as_ref().err().map(String::as_str)) };
-                if let Some(more) = more {
-                    self.audit(rule, "Modbus written", &(writing.detail(&connector.name, &target) + &more), &result);
-                }
-                result.map(|_| said)
-            }
             // Nothing at Milestone is changed: the run log says what came of it, Activity nothing.
             Kind::MqttSend(sending) => {
                 if let Some(what) = sending.lacks() {
@@ -2270,6 +2224,48 @@ impl XRules {
             // Only actions are in a run's actions.
             _ => Err("This node is no action".to_string()),
         }
+    }
+
+    /// A "Data point" action on a value of a device: what it asks is written to the device; the point is not set here,
+    /// it is read at once. A device is not Milestone: Activity says what was written, with a picked value as its
+    /// place. What is refused before it is sent is in the run log only.
+    async fn write_point(&self, rule: &Rule, node: &Node, how: &How, picks: &[Picked], point: Point, (op, number, from): (Op, f64, Option<&str>)) -> Result<String, String> {
+        const UNFIT: &str = "This action does not fit the kind of its data point";
+        const READ_ONLY: &str = "This data point belongs to a connector and is only read";
+        let source = point.source.ok_or(READ_ONLY)?;
+        let register = point.modbus.clone().filter(|m| m.writable).ok_or(READ_ONLY)?;
+        let connector = self.usable(&source.connector.to_string())?;
+        let target = connector.modbus().ok_or(NO_CONNECTOR)?;
+        let wanted = match from {
+            // As it arrived: not held to what a data point of our own takes, which would write another number.
+            Some(from) => {
+                let picked = picks.iter().find(|(name, _)| name == from).and_then(|(_, v)| v.as_deref()).ok_or_else(|| missing(from))?;
+                match point.kind {
+                    PointKind::Number => as_number(picked).map(Now::Number).ok_or_else(|| format!("“{from}” is not a number"))?,
+                    _ => set_from(&Now::Switch(false), picked).map_err(|why| format!("“{from}” {why}"))?,
+                }
+            }
+            None => {
+                if matches!(op, Op::Up | Op::Down | Op::Toggle) && point.state != State::Good {
+                    return Err(format!("“{}” has no current value", point.shown));
+                }
+                applied(op, number, None, &point.now()).ok_or(UNFIT)?
+            }
+        };
+        let (ask, said) = register.ask(&wanted, from)?;
+        let result = self.modbus.write(&target, register.unit, &ask).await;
+        // Also after a failure: it may have been written all the same.
+        self.again().insert(point.id);
+        let at = format!("{}/{}", rule.id, node.id);
+        self.exchanged(connector.id, connector.modified, register.unit, Doing::Write, &at, &point.name, result.as_ref().err());
+        let result = result.map_err(Fault::said);
+        // What a person runs by hand is always entered and is not counted.
+        let more = if how.test { Some(String::new()) } else { self.to_enter(rule, &node.id, result.as_ref().err().map(String::as_str)) };
+        if let Some(more) = more {
+            let what = from.map_or_else(|| wanted.to_string(), |from| format!("{{{from}}}"));
+            self.audit(rule, "Modbus written", &(register.detail(&connector.name, &target, &what) + &more), &result);
+        }
+        result.map(|_| said)
     }
 
     /// What the places in braces stand for, of a text that `uses` some. Names are asked of
@@ -2386,6 +2382,7 @@ mod tests {
     use super::*;
     use crate::recorders::tests::{stand_in, temp_store};
     use crate::points::What;
+    use crate::xmodbus::{Table, ValueType};
     use crate::wall::tests::{events_stand_in, next_command};
 
     const MOTION: &str = "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77";
@@ -3025,13 +3022,26 @@ mod tests {
         assert!(!calls.iter().any(|c| c.starts_with("POST /api/rest/v1/outputs")), "{calls:?}");
     }
 
-    /// A rule whose "Modbus value" node "a" reads holding register 0 of the stand-in device and
-    /// sets the data point from it.
-    fn reading_rule(hub: &XRules, point: Uuid, port: u16, fires: &str) -> Rule {
-        let meter = to_device(hub, port);
-        let mut rule = counting(point, json!({ "kind": "modbus", "connector": meter, "every": 2, "fires": fires, "factor": 0.1 }), None);
-        let set = json!({ "id": "p", "x": 0, "y": 0, "kind": "point", "point": point.to_string(), "op": "set", "from": "value" });
-        rule.nodes[1] = serde_json::from_value(set).unwrap();
+    /// A data point that reads `register` of the stand-in device at `port`.
+    fn reads(hub: &XRules, port: u16, name: &str, register: Register) -> Uuid {
+        let meter = Uuid::parse_str(&to_device(hub, port)).unwrap();
+        let made = {
+            let _editing = hub.store.editing();
+            hub.points.add_register(meter, name.into(), String::new(), register).unwrap().id
+        };
+        hub.points_changed();
+        made
+    }
+
+    /// A holding register, read every second.
+    fn often(address: u32) -> Register {
+        Register { address, every: 1, ..Register::default() }
+    }
+
+    /// A rule whose node "a" waits for the data point `read` and sets `point` from its value.
+    fn reading_rule(point: Uuid, read: Uuid) -> Rule {
+        let mut rule = counting(point, json!({ "kind": "changed", "point": read.to_string() }), None);
+        rule.nodes[1] = serde_json::from_value(json!({ "id": "p", "x": 0, "y": 0, "kind": "point", "point": point.to_string(), "op": "set", "from": "value" })).unwrap();
         rule
     }
 
@@ -3074,41 +3084,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_modbus_value_fires_on_change_and_not_on_the_first_reading_and_a_draft_is_not_read() {
+    async fn a_value_of_a_device_is_read_without_a_rule_and_its_change_starts_one_once_and_the_first_reading_none() {
         let device = crate::xmodbus::tests::stand_in().await;
         device.registers.lock().unwrap().insert(0, 215);
         let (_, _, points, hub) = hub_on(temp_store("xrules-modbus"));
         let point = points.add("Level".into(), String::new(), 0.0).unwrap().id;
         tokio::spawn(hub.clone().run());
-        let mut rule = reading_rule(&hub, point, device.port, "change");
-        rule.enabled = false;
-        let mut rule = hub.save(rule).unwrap();
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!(requests(&device), 0, "a rule that is off is not read");
-        rule.enabled = true;
-        let rule = hub.save(rule).unwrap();
-        asked_again(&device, 4).await;
-        let first = hub.status(rule.id).unwrap().actions["a"].clone();
-        assert_eq!(first.said, "21.5");
-        asked_again(&device, 2).await;
-        assert_eq!(hub.status(rule.id).unwrap().actions["a"], first, "the time is that of the last change");
+        let meter = reads(&hub, device.port, "Power", Register { factor: 0.1, ..often(0) });
+        // Saved before anything is read: the first reading starts nothing.
+        hub.save(reading_rule(point, meter)).unwrap();
+        until("read", || points.values().get(&meter) == Some(&Now::Number(21.5))).await;
+        asked_again(&device, 3).await;
         hub.flush();
         assert!(hub.store.rule_log(None, None, 10).is_empty(), "neither the first reading nor the same again");
         device.registers.lock().unwrap().insert(0, 217);
         let log = rows(&hub, 1).await;
         assert_eq!((log[0].outcome.as_str(), &log[0].detail["values"]), ("Ran: 1 action ok", &json!(["value = 21.7"])));
-        assert_eq!((&log[0].detail["cause"]["kind"], &log[0].detail["cause"]["source"]), (&json!("modbus"), &json!("Door")));
+        assert_eq!((&log[0].detail["cause"]["kind"], &log[0].detail["cause"]["source"]), (&json!("point"), &json!(format!("Meter {} / Power", device.port))));
         assert_eq!(points.values().get(&point), Some(&Now::Number(21.7)));
         asked_again(&device, 3).await;
         assert_eq!(rows(&hub, 1).await.len(), 1);
-        // Switched off, it is not read any more.
-        let mut off = rule.clone();
-        off.enabled = false;
-        hub.save(off).unwrap();
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        let asked = requests(&device);
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!(requests(&device), asked);
     }
 
     const NOBODY: &str = "<m><VideoAnalytics><Frame/></VideoAnalytics></m>";
@@ -3225,72 +3220,105 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_modbus_value_that_always_fires_starts_a_run_at_every_reading() {
+    async fn a_device_that_says_no_three_times_makes_the_value_old_and_it_comes_back() {
+        use crate::xmodbus::tests::Mood;
         let device = crate::xmodbus::tests::stand_in().await;
-        let (_, _, points, hub) = hub_on(temp_store("xrules-modbus-always"));
-        let point = points.add("Level".into(), String::new(), 0.0).unwrap().id;
-        tokio::spawn(hub.clone().run());
-        hub.save(reading_rule(&hub, point, device.port, "always")).unwrap();
-        assert!(rows(&hub, 3).await.iter().all(|r| r.outcome == "Ran: 1 action ok" && !r.test));
-    }
-
-    #[tokio::test]
-    async fn a_modbus_device_that_fails_starts_no_run_is_said_on_the_node_and_is_asked_more_seldom() {
-        let device = crate::xmodbus::tests::stand_in().await;
-        *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Refuses;
+        device.registers.lock().unwrap().insert(0, 50);
         let (_, _, points, hub) = hub_on(temp_store("xrules-modbus-fail"));
-        let point = points.add("Level".into(), String::new(), 0.0).unwrap().id;
+        let count = |name: &str| points.add(name.into(), String::new(), 0.0).unwrap().id;
+        let (lost, back, level) = (count("Lost"), count("Back"), count("Level"));
         tokio::spawn(hub.clone().run());
-        let rule = hub.save(reading_rule(&hub, point, device.port, "always")).unwrap();
-        asked_again(&device, FAILED_TIMES as usize).await;
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let last = hub.status(rule.id).unwrap().actions["a"].clone();
-        assert_eq!((last.ok, last.said.as_str()), (false, "The device says: there is no such address"));
+        let meter = reads(&hub, device.port, "Power", often(0));
+        until("read", || points.values().contains_key(&meter)).await;
+        hub.save(counting(lost, json!({ "kind": "changed", "point": meter.to_string(), "on": "lost" }), None)).unwrap();
+        hub.save(counting(back, json!({ "kind": "changed", "point": meter.to_string(), "on": "back" }), None)).unwrap();
+        hub.save(reading_rule(level, meter)).unwrap();
+        *device.mood.lock().unwrap() = Mood::Refuses;
+        until("old", || points.get(meter).is_some_and(|p| p.state == State::Old)).await;
         // The next try is after `FAILING_EVERY`, which is 600 ms here.
+        let tried = requests(&device);
         tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!(requests(&device), FAILED_TIMES as usize);
-        hub.flush();
-        assert!(hub.store.rule_log(None, None, 10).is_empty());
-        *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Good;
-        rows(&hub, 1).await;
+        assert_eq!(requests(&device), tried);
+        *device.mood.lock().unwrap() = Mood::Good;
+        rows(&hub, 2).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // The same value after it is no change.
+        assert_eq!((rows(&hub, 2).await.len(), points.values()[&lost].clone(), points.values()[&back].clone()), (2, Now::Number(1.0), Now::Number(1.0)));
+        let errors = hub.connectors.errors(Uuid::parse_str(&to_device(&hub, device.port)).unwrap());
+        assert_eq!((errors.len(), errors[0].of.as_str(), errors[0].said.as_str()), (1, "Power", "The device says: there is no such address"));
     }
 
     #[tokio::test]
-    async fn modbus_is_written_as_the_node_says_and_not_by_a_test_without_acting() {
+    async fn one_value_the_device_says_no_to_does_not_make_the_others_old() {
         let device = crate::xmodbus::tests::stand_in().await;
-        let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-write"));
-        let meter = to_device(&hub, device.port);
-        let write = |body: Value| {
+        device.registers.lock().unwrap().insert(10, 0x3F80);
+        let (_, _, points, hub) = hub_on(temp_store("xrules-modbus-one"));
+        tokio::spawn(hub.clone().run());
+        let good = reads(&hub, device.port, "Good", often(0));
+        let bad = reads(&hub, device.port, "Bad", Register { value_type: ValueType::Float32, ..often(10) });
+        until("read", || points.values().contains_key(&good) && points.values().contains_key(&bad)).await;
+        // What a float register holds is no number any more: the device's no to that one.
+        device.registers.lock().unwrap().insert(10, 0x7FC0);
+        until("old", || points.get(bad).is_some_and(|p| p.state == State::Old)).await;
+        asked_again(&device, 4).await;
+        assert_eq!(points.get(good).unwrap().state, State::Good);
+    }
+
+    #[tokio::test]
+    async fn an_action_writes_a_value_of_a_device_which_is_read_back_and_says_why_it_cannot() {
+        let device = crate::xmodbus::tests::stand_in().await;
+        let (_, _, points, hub) = hub_on(temp_store("xrules-modbus-write"));
+        let writable = |name: &str, register: Register| reads(&hub, device.port, name, Register { writable: true, ..register });
+        let relay = writable("Relay", Register { table: Table::Coil, ..often(3) });
+        let level = writable("Level", Register { factor: 0.1, ..often(7) });
+        let total = writable("Total", Register { value_type: ValueType::Uint32, order: crate::xmodbus::Order::Low, ..often(8) });
+        let fixed = reads(&hub, device.port, "Fixed", often(20));
+        let done = async |point: Uuid, body: Value, picks: &[Picked]| {
             let mut body = body;
-            (body["kind"], body["connector"]) = (json!("modbusWrite"), json!(meter));
-            then(body)
+            (body["kind"], body["point"]) = (json!("point"), json!(point.to_string()));
+            let rule = then(body);
+            let node = rule.node("p").unwrap().clone();
+            hub.action(&rule, &node, &How { at: 0, test: false, act: true, came: None }, picks).await
         };
-        for (n, (body, said, frame)) in [
-            (json!({ "table": "coil", "address": 3, "to": "on" }), "Switched on", vec![5, 0, 3, 0xFF, 0]),
-            (json!({ "address": 7, "value": 21.5, "factor": 0.1 }), "Written: 21.5", vec![6, 0, 7, 0, 215]),
-            (json!({ "address": 8, "type": "uint32", "order": "low", "value": 65538 }), "Written: 65538", vec![16, 0, 8, 0, 2, 4, 0, 2, 0, 1]),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let id = hub.save(write(body)).unwrap().id;
-            hub.test(id, "a", false).unwrap();
-            rows(&hub, 2 * n + 1).await;
-            assert_eq!(requests(&device), n, "a test without acting writes nothing");
-            hub.run_now(id, "p").unwrap();
-            let log = rows(&hub, 2 * n + 2).await;
-            assert_eq!(log[2 * n + 1].detail["actions"][0]["said"], said);
-            assert_eq!(device.got.lock().unwrap()[n][7..], frame[..]);
-        }
+        let frame = |n: usize| device.got.lock().unwrap()[n][7..].to_vec();
+        assert_eq!(done(relay, json!({ "op": "on" }), &[]).await, Ok("Switched on".into()));
+        assert_eq!(done(level, json!({ "op": "set", "value": 21.5 }), &[]).await, Ok("Written: 21.5".into()));
+        assert_eq!(done(total, json!({ "op": "set", "value": 65538 }), &[]).await, Ok("Written: 65538".into()));
+        assert_eq!((frame(0), frame(1), frame(2)), (vec![5, 0, 3, 0xFF, 0], vec![6, 0, 7, 0, 215], vec![16, 0, 8, 0, 2, 4, 0, 2, 0, 1]));
+        // What was written is read from the device, not taken for granted.
+        assert_eq!(points.get(level).unwrap().state, State::Waiting);
         assert_eq!(hub.store.audit_page("Modbus written", 0, 10).1, 3);
-        assert_eq!(hub.save(write(json!({ "address": 7, "value": 70000 }))), Err(Refused::Invalid("In \"Write to Modbus\", 70000 does not fit uint16.".into())));
-        // A draft without a connector, run by hand.
-        let mut draft = then(json!({ "kind": "modbusWrite" }));
+        // Refused before anything is sent: no value to count on, one that does not fit, one that is only read.
+        let name = |name: &str| format!("Meter {} / {name}", device.port);
+        assert_eq!(done(level, json!({ "op": "up" }), &[]).await, Err(format!("“{}” has no current value", name("Level"))));
+        assert_eq!(done(relay, json!({ "op": "toggle" }), &[]).await, Err(format!("“{}” has no current value", name("Relay"))));
+        assert_eq!(done(level, json!({ "op": "set", "value": 7000 }), &[]).await, Err("70000 does not fit uint16".into()));
+        let picked = |value: &str| [("x".to_string(), Some(value.to_string()))];
+        assert_eq!(done(level, json!({ "op": "set", "from": "x" }), &picked("warm")).await, Err("“x” is not a number".into()));
+        assert_eq!(done(level, json!({ "op": "set", "from": "x" }), &picked("7000")).await, Err("“x” does not fit uint16".into()));
+        assert_eq!(done(relay, json!({ "op": "set", "from": "x" }), &picked("open")).await, Err("“x” is not on or off".into()));
+        let write = |point: Uuid| then(json!({ "kind": "point", "point": point.to_string(), "op": "set", "value": 1 }));
+        assert_eq!(hub.save(write(fixed)), Err(Refused::Invalid("The data point of \"Data point\" belongs to a connector and is only read.".into())));
+        assert_eq!(done(fixed, json!({ "op": "set", "value": 1 }), &[]).await, Err("This data point belongs to a connector and is only read".into()));
+        assert_eq!((requests(&device), hub.store.audit_page("Modbus written", 0, 10).1), (3, 3));
+        // A test without its actions writes nothing.
+        let id = hub.save(write(level)).unwrap().id;
+        hub.test(id, "a", false).unwrap();
+        rows(&hub, 1).await;
+        assert_eq!(requests(&device), 3);
+        // Read back, and then counted on.
+        tokio::spawn(hub.clone().run());
+        until("read", || points.values().get(&level) == Some(&Now::Number(21.5)) && points.values().contains_key(&relay)).await;
+        assert_eq!(done(level, json!({ "op": "up" }), &[]).await, Ok("Written: 22.5".into()));
+        until("read back", || points.values().get(&level) == Some(&Now::Number(22.5))).await;
+        assert_eq!(done(relay, json!({ "op": "toggle" }), &[]).await, Ok("Switched off".into()));
+        until("read back", || points.values().get(&relay) == Some(&Now::Switch(false))).await;
+        // A draft without a data point, run by hand.
+        let mut draft = then(json!({ "kind": "point", "op": "on" }));
         draft.enabled = false;
         let id = hub.save(draft).unwrap().id;
         hub.run_now(id, "p").unwrap();
-        assert_eq!(rows(&hub, 7).await[6].outcome, "Ran, 1 of 1 failed: \"Write to Modbus\" needs a connector.");
-        assert_eq!((requests(&device), hub.store.audit_page("Modbus written", 0, 10).1), (3, 3));
+        assert_eq!(rows(&hub, 2).await[1].outcome, format!("Ran, 1 of 1 failed: {NOTHING_CHOSEN}"));
     }
 
     #[tokio::test]
@@ -3298,7 +3326,8 @@ mod tests {
         use crate::xmodbus::tests::Mood;
         let device = crate::xmodbus::tests::stand_in().await;
         let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-entries"));
-        let rule = hub.save(then(json!({ "kind": "modbusWrite", "connector": to_device(&hub, device.port), "value": 1 }))).unwrap();
+        let level = reads(&hub, device.port, "Level", Register { writable: true, ..Register::default() });
+        let rule = hub.save(then(json!({ "kind": "point", "point": level.to_string(), "op": "set", "value": 1 }))).unwrap();
         let write = |rule: Rule, mood: Mood| {
             *device.mood.lock().unwrap() = mood;
             let hub = hub.clone();
@@ -3351,28 +3380,14 @@ mod tests {
         let device = crate::xmodbus::tests::stand_in().await;
         *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Late;
         let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-late"));
-        let id = hub.save(then(json!({ "kind": "modbusWrite", "connector": to_device(&hub, device.port), "value": 1 }))).unwrap().id;
+        let level = reads(&hub, device.port, "Level", Register { writable: true, ..Register::default() });
+        let id = hub.save(then(json!({ "kind": "point", "point": level.to_string(), "op": "set", "value": 1 }))).unwrap().id;
         hub.run_now(id, "p").unwrap();
         assert_eq!(rows(&hub, 1).await[0].outcome, "Ran, 1 of 1 failed: The device did not answer in time. It may have been written all the same");
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(requests(&device), 1);
         let (entries, count) = hub.store.audit_page("Modbus written", 0, 10);
         assert_eq!((count, entries[0].success), (1, false));
-    }
-
-    #[tokio::test]
-    async fn a_test_of_a_rule_with_a_modbus_node_has_no_value_and_writes_nothing() {
-        let device = crate::xmodbus::tests::stand_in().await;
-        let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-test"));
-        let mut rule = reading_rule(&hub, Uuid::new_v4(), device.port, "change");
-        rule.nodes[1] = serde_json::from_value(json!({ "id": "p", "x": 0, "y": 0, "kind": "modbusWrite", "connector": to_device(&hub, device.port), "from": "value" })).unwrap();
-        let id = hub.save(rule).unwrap().id;
-        hub.test(id, "a", false).unwrap();
-        rows(&hub, 1).await;
-        hub.test(id, "a", true).unwrap();
-        let log = rows(&hub, 2).await;
-        assert_eq!((log[0].outcome.as_str(), log[1].outcome.as_str()), (TEST_ONLY, "Ran, 1 of 1 failed: “value” is missing in what arrived"));
-        assert_eq!(requests(&device), 0);
     }
 
     /// Waits until the node "a" of the rule says this.
@@ -3387,53 +3402,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failure_between_two_readings_is_no_change_of_the_value() {
-        use crate::xmodbus::tests::Mood;
+    async fn the_values_of_a_dead_unit_wait_together_and_are_old() {
         let device = crate::xmodbus::tests::stand_in().await;
-        device.registers.lock().unwrap().insert(0, 50);
-        let (_, _, points, hub) = hub_on(temp_store("xrules-modbus-across"));
-        let point = points.add("Level".into(), String::new(), 0.0).unwrap().id;
+        let (_, _, points, hub) = hub_on(temp_store("xrules-modbus-dead"));
         tokio::spawn(hub.clone().run());
-        let id = hub.save(reading_rule(&hub, point, device.port, "change")).unwrap().id;
-        says(&hub, id, "5").await;
-        *device.mood.lock().unwrap() = Mood::Refuses;
-        says(&hub, id, "The device says: there is no such address").await;
-        *device.mood.lock().unwrap() = Mood::Good;
-        says(&hub, id, "5").await;
-        hub.flush();
-        assert!(hub.store.rule_log(None, None, 10).is_empty());
-        device.registers.lock().unwrap().insert(0, 60);
-        assert_eq!(rows(&hub, 1).await[0].detail["values"], json!(["value = 6"]));
-    }
-
-    /// A rule with one "Modbus value" node for each unit named, each read every 2 and wired to
-    /// nothing but the first.
-    fn units_rule(meter: &str, units: &[u32]) -> Rule {
-        let node = |body: Value| serde_json::from_value::<Node>(body).unwrap();
-        let mut nodes: Vec<Node> = units.iter().enumerate().map(|(n, unit)| node(json!({ "id": format!("m{n}"), "x": 0, "y": 0, "kind": "modbus", "connector": meter, "unit": unit, "address": n, "every": 2 }))).collect();
-        nodes.push(node(json!({ "id": "t", "x": 0, "y": 0, "kind": "modbusWrite", "connector": meter, "table": "coil", "address": 99 })));
-        let wires = vec![Wire { from: "m0".into(), to: "t".into(), slot: 0 }];
-        Rule { id: Uuid::new_v4(), name: "Units".into(), enabled: true, modified: DateTime::default(), nodes, wires }
-    }
-
-    #[tokio::test]
-    async fn the_nodes_of_a_dead_unit_wait_together() {
-        let device = crate::xmodbus::tests::stand_in().await;
+        let both = [reads(&hub, device.port, "First", often(0)), reads(&hub, device.port, "Second", often(1))];
+        until("read", || both.iter().all(|p| points.values().contains_key(p))).await;
         *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Drops;
-        let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-dead"));
-        tokio::spawn(hub.clone().run());
-        hub.save(units_rule(&to_device(&hub, device.port), &[1, 1])).unwrap();
-        for tries in [FAILED_TIMES as usize, FAILED_TIMES as usize + 1] {
-            for _ in 0..500 {
-                if requests(&device) >= tries {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            // The time between tries is 600 ms here.
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            assert_eq!(requests(&device), tries, "one try for both nodes");
-        }
+        until("old", || both.iter().all(|p| points.get(*p).is_some_and(|p| p.state == State::Old))).await;
+        // The time between tries is 600 ms here, and it is one try for both.
+        let tried = requests(&device);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(requests(&device), tried);
+        until("tried again", || requests(&device) > tried).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(requests(&device), tried + 1);
     }
 
     #[tokio::test]
@@ -3442,7 +3425,8 @@ mod tests {
         *device.dead_unit.lock().unwrap() = Some(2);
         let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-units"));
         tokio::spawn(hub.clone().run());
-        hub.save(units_rule(&to_device(&hub, device.port), &[1, 2])).unwrap();
+        reads(&hub, device.port, "One", often(0));
+        reads(&hub, device.port, "Two", Register { unit: 2, ..often(0) });
         let key = |unit: u32| format!("modbus 127.0.0.1:{} unit {unit}", device.port);
         asked_again(&device, 12).await;
         assert!(crate::log::in_trouble("xrules", &key(2)));
@@ -3457,26 +3441,24 @@ mod tests {
         let point = points.add("Level".into(), String::new(), 0.0).unwrap().id;
         tokio::spawn(hub.clone().run());
         let meter = to_device(&hub, device.port);
-        let id = hub.save(reading_rule(&hub, point, device.port, "change")).unwrap().id;
-        says(&hub, id, "5").await;
+        let read = reads(&hub, device.port, "Power", Register { writable: true, ..often(0) });
+        until("read", || points.values().contains_key(&read)).await;
+        hub.save(reading_rule(point, read)).unwrap();
         change(&hub, &meter, false, None);
+        assert_eq!(points.get(read).unwrap().state, State::Old);
         let said = format!("The connector “Meter {}” is off", device.port);
-        let last = hub.status(id).unwrap().actions["a"].clone();
-        assert_eq!((last.ok, &last.said), (false, &said));
         // A reading on its way may still end.
         tokio::time::sleep(Duration::from_millis(200)).await;
         let asked = requests(&device);
         tokio::time::sleep(Duration::from_millis(200)).await;
-        let rule = hub.get(id).unwrap();
-        let Kind::Modbus(reading) = &rule.nodes[0].kind else { panic!() };
-        assert_eq!(hub.read_now(reading).await, Err(said.clone()));
-        let writes = hub.save(then(json!({ "kind": "modbusWrite", "connector": meter, "value": 1 }))).unwrap().id;
+        assert_eq!(hub.read_now(Uuid::parse_str(&meter).unwrap(), &often(0)).await, Err(said.clone()));
+        let writes = hub.save(then(json!({ "kind": "point", "point": read.to_string(), "op": "set", "value": 1 }))).unwrap().id;
         hub.run_now(writes, "p").unwrap();
         assert_eq!(rows(&hub, 1).await[0].outcome, format!("Ran, 1 of 1 failed: {said}"));
         assert_eq!((requests(&device), hub.store.audit_page("Modbus written", 0, 10).1), (asked, 0));
         device.registers.lock().unwrap().insert(0, 60);
         change(&hub, &meter, true, None);
-        says(&hub, id, "6").await;
+        until("read anew", || points.values().get(&read) == Some(&Now::Number(60.0))).await;
         assert_eq!(rows(&hub, 1).await.len(), 1, "the first value after it is no change");
     }
 
@@ -3489,48 +3471,24 @@ mod tests {
         let point = points.add("Level".into(), String::new(), 0.0).unwrap().id;
         tokio::spawn(hub.clone().run());
         let meter = to_device(&hub, old.port);
-        let id = hub.save(reading_rule(&hub, point, old.port, "change")).unwrap().id;
-        says(&hub, id, "5").await;
+        let read = reads(&hub, old.port, "Power", often(0));
+        until("read", || points.values().get(&read) == Some(&Now::Number(50.0))).await;
+        hub.save(reading_rule(point, read)).unwrap();
         change(&hub, &meter, true, Some(new.port));
-        says(&hub, id, "6").await;
+        until("read there", || points.values().get(&read) == Some(&Now::Number(60.0))).await;
         hub.flush();
         assert!(hub.store.rule_log(None, None, 10).is_empty());
         new.registers.lock().unwrap().insert(0, 70);
-        assert_eq!(rows(&hub, 1).await[0].detail["values"], json!(["value = 7"]));
+        assert_eq!(rows(&hub, 1).await[0].detail["values"], json!(["value = 70"]));
     }
 
     #[test]
     fn a_rule_that_is_on_names_a_connector_that_exists() {
         let (_, _, _, hub) = hub_on(temp_store("xrules-connector-gone"));
-        let mut rule = then(json!({ "kind": "modbusWrite", "connector": Uuid::new_v4().to_string(), "value": 1 }));
-        assert_eq!(hub.save(rule.clone()), Err(Refused::Invalid("The connector of \"Write to Modbus\" no longer exists. Choose another.".into())));
+        let mut rule = then(json!({ "kind": "mqttSend", "connector": Uuid::new_v4().to_string(), "topic": "site/a" }));
+        assert_eq!(hub.save(rule.clone()), Err(Refused::Invalid("The connector of \"Send MQTT message\" no longer exists. Choose another.".into())));
         rule.enabled = false;
         assert!(hub.save(rule).is_ok());
-    }
-
-    #[test]
-    fn so_many_modbus_values_of_rules_that_are_on_are_read_and_no_more() {
-        let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-most"));
-        let meter = to_device(&hub, 502);
-        let full = |name: &str, count: usize| {
-            let node = |body: Value| serde_json::from_value::<Node>(body).unwrap();
-            let mut nodes: Vec<Node> = (0..count).map(|n| node(json!({ "id": format!("m{n}"), "x": 0, "y": 0, "kind": "modbus", "connector": meter }))).collect();
-            nodes.push(node(json!({ "id": "t", "x": 0, "y": 0, "kind": "modbusWrite", "connector": meter })));
-            let wires = vec![Wire { from: "m0".into(), to: "t".into(), slot: 0 }];
-            Rule { id: Uuid::new_v4(), name: name.into(), enabled: true, modified: DateTime::default(), nodes, wires }
-        };
-        // 39 nodes and the action are a full rule.
-        for n in 0..5 {
-            hub.save(full(&format!("r{n}"), 39)).unwrap();
-        }
-        let last = hub.save(full("fits", 5)).unwrap();
-        let said = Err(Refused::Invalid("At most 200 \"Modbus value\" nodes of rules that are on are read. Switch a rule that has some off.".into()));
-        let mut over = full("over", 1);
-        assert_eq!(hub.save(over.clone()), said);
-        over.enabled = false;
-        hub.save(over).unwrap();
-        // A rule counts once, not also as it was stored.
-        hub.save(last).unwrap();
     }
 
     #[tokio::test]
@@ -3727,13 +3685,14 @@ mod tests {
         *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Refuses;
         let (_, _, points, hub) = hub_on(temp_store("xrules-last-error"));
         let meter = to_device(&hub, device.port);
-        let rule = hub.save(then(json!({ "kind": "modbusWrite", "connector": meter, "value": 1 }))).unwrap().id;
+        let level = reads(&hub, device.port, "Level", Register { writable: true, ..Register::default() });
+        let rule = hub.save(then(json!({ "kind": "point", "point": level.to_string(), "op": "set", "value": 1 }))).unwrap().id;
         hub.run_now(rule, "p").unwrap();
         rows(&hub, 1).await;
         let meter = Uuid::parse_str(&meter).unwrap();
         let point = |what| points.get(points.of(meter, what).unwrap()).unwrap();
         assert_eq!(point(What::Connected).now(), Now::Switch(true));
-        assert!(point(What::Error).text.starts_with("Write “Write to Modbus”: "), "{}", point(What::Error).text);
+        assert!(point(What::Error).text.starts_with("Write “Level”: "), "{}", point(What::Error).text);
         assert_eq!(hub.connectors.errors(meter).len(), 1);
     }
 

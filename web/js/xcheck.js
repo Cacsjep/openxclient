@@ -1,10 +1,10 @@
 // XRules: what is wrong in the values of a node, as the service would say it, no DOM: the panel marks the field with it
 // and the node on the canvas warns with it (`nodeWords`). The service is the judge and checks everything again; this is
 // only a help, so where a rule changes in Rust, change it here: xrules.rs (`tidy_node`, `check_own_trigger`,
-// `completeness`), xhttp.rs (`Request`, `Hook`, `tidy_sign_in`), xmodbus.rs (`Reading`, `Writing`), xmqtt.rs
+// `completeness`), xhttp.rs (`Request`, `Hook`, `tidy_sign_in`), xmodbus.rs (`Register`), xmqtt.rs
 // (`Waiting`, `Sending`), connectors.rs,
 // wall.rs, xmeta.rs (`Watch::tidy_and_check`). What is still to be chosen or written is not here: `nodeWords` says that. `node tools\xrules-check.mjs` runs it.
-import { pickNames, lower } from './xwords.js';
+import { pickNames, lower, onBits } from './xwords.js';
 
 const VALUE_MOST = 1e12; // points.rs
 const BUILT_IN = ['rule', 'time', 'event', 'source', 'eventId', 'sourceId', 'sourceType']; // xhttp.rs
@@ -133,11 +133,21 @@ function unknownPlace(text, names) {
   return '';
 }
 
-/** What `value / factor` is when it is written, rounded as the service does (xmodbus.rs `registers_of`). */
-function fitsRegisters(type, raw) {
-  const whole = Math.sign(raw) * Math.round(Math.abs(raw));
-  const [least, most] = { uint16: [0, 65535], int16: [-32768, 32767], uint32: [0, 4294967295], int32: [-2147483648, 2147483647] }[type] || [];
-  return type === 'float32' ? Number.isFinite(Math.fround(raw)) : whole >= least && whole <= most;
+/** The register of a new data point of a Modbus connector (xmodbus.rs `Register`). */
+export const REGISTER = { unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, every: 5, writable: false };
+
+/** What is wrong with a register, in the service's words: [{ field: 'unit', 'address', 'factor' or 'every', said }]. */
+export function registerProblems(m) {
+  const out = [];
+  const whole = (field, least, most, said) => { if (!(Number.isInteger(m[field]) && m[field] >= least && m[field] <= most)) out.push({ field, said }); };
+  whole('unit', 0, 255, 'The unit is from 0 to 255.');
+  whole('address', 0, 65535, 'The address is from 0 to 65535.');
+  if (!onBits(m.table)) {
+    if (['uint32', 'int32', 'float32'].includes(m.type) && m.address === 65535) out.push({ field: 'address', said: 'The value takes two registers: its address is at most 65534.' });
+    if (!(Number.isFinite(m.factor) && m.factor !== 0)) out.push({ field: 'factor', said: 'The factor is a number other than 0.' });
+  }
+  whole('every', 1, 3600, 'It is read every 1 to 3600 seconds.');
+  return out;
 }
 
 /** What is wrong with a connector, in the service's words: [{ field: 'host', 'port' or 'statusTopic', said }]. */
@@ -208,7 +218,7 @@ export function problems(node, nodes = [], stored) {
   switch (node.kind) {
     case 'changed': {
       const title = titled('Data point changes');
-      // `of` and `sourced` are what the page knows of the point (xnode.js `pointFacts`); unknown, nothing is judged.
+      // `of`, `sourced` and `writable` are what the page knows of the point (xnode.js `pointFacts`); unknown, nothing is judged.
       if ((node.on === 'on' || node.on === 'off') && node.of && node.of !== 'switch') bad('on', `The data point of "${title}" is a ${node.of}: it is waited for to go on or off.`);
       else if ((node.on === 'lost' || node.on === 'back') && node.sourced === false) bad('on', `The data point of "${title}" belongs to no connector: its value is always current.`);
       const name = trim(node.name);
@@ -245,7 +255,7 @@ export function problems(node, nodes = [], stored) {
       break;
     case 'point': {
       const title = titled('Change a data point');
-      if (node.sourced) bad('point', `The data point of "${title}" belongs to a connector and is only read.`);
+      if (node.sourced && !node.writable) bad('point', `The data point of "${title}" belongs to a connector and is only read.`);
       const waited = node.point && nodes.some((n) => n.kind === 'changed' && n.point && lower(n.point) === lower(node.point) && ['value', 'on', 'off'].includes(n.on || 'value'));
       bad('point', waited ? `"${title}" changes a data point this rule waits for, so it would never end.` : '');
       if (node.from !== undefined) { picked('from', node.from); break; }
@@ -255,29 +265,6 @@ export function problems(node, nodes = [], stored) {
       } else if (node.op === 'up' || node.op === 'down' || node.op === 'set') {
         number('value', node.value);
         if (node.op !== 'set' && node.value !== undefined && node.value <= 0) bad('value', 'The number is more than 0.');
-      }
-      break;
-    }
-    case 'modbus': case 'modbusWrite': {
-      const reads = node.kind === 'modbus';
-      range('unit', node.unit, 0, 255, 'The unit is from 0 to 255.');
-      range('address', node.address, 0, 65535, 'The address is from 0 to 65535.');
-      const bits = node.table === 'coil' || node.table === 'input';
-      if (!bits && ['uint32', 'int32', 'float32'].includes(node.type) && node.address === 65535) bad('address', 'The value takes two registers: its address is at most 65534.');
-      const factorOk = bits || (Number.isFinite(node.factor) && node.factor !== 0);
-      if (!factorOk) bad('factor', 'The factor is a number other than 0.');
-      if (reads) {
-        range('every', node.every, 1, 3600, 'It is read every 1 to 3600 seconds.');
-        if (node.fires === 'always' && node.every === 1) bad('every', 'It starts the rule at every reading, so it is read every 2 seconds or more.');
-        const name = trim(node.name);
-        bad('valueName', !name || pickNameOk(name) ? '' : `The name of the value cannot be used: ${NAME_RULE}`);
-      } else if (node.from !== undefined) picked('from', node.from);
-      else if (!bits) {
-        number('value', node.value);
-        if (factorOk && Number.isFinite(node.value)) {
-          const raw = Number((node.value / node.factor).toPrecision(12));
-          if (!fitsRegisters(node.type, raw)) bad('value', `${raw} does not fit ${node.type}.`);
-        }
       }
       break;
     }

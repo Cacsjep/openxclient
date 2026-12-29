@@ -88,8 +88,8 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - XRules (4.5.15, 4.5.16), for administrators: rules of events, time, logic and actions built on a canvas, watched
   live, tested and logged; the events that come in; HTTP requests that arrive start a rule, and an action sends one;
   values picked from what arrives are used in places, data points and conditions; the recording of a camera is
-  started, stopped or made for some seconds; Modbus TCP devices are read (a
-  change or every reading starts a rule) and written, each set up once as a connector (name, host, port, switch, state, test);
+  started, stopped or made for some seconds; values of Modbus TCP devices are data points, read
+  as long as their connector is on and written by rules where that is allowed; a device is set up once as a connector (name, host, port, switch, state, test);
   messages of an MQTT broker start rules and are sent by them, over one connection held open for each connector;
   a connector says whether it is connected and what went wrong last, as data points and on a page of its own; a data point that changes starts a rule.
   Built, not yet seen working against a real system; no request was sent to or from a real device, and no real

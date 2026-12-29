@@ -1,6 +1,5 @@
-//! Modbus TCP for the two Modbus nodes of XRules (xrules.rs): the parameters of "Modbus value" and
-//! "Write to Modbus" with their check, the frames, the values of registers and the connections to
-//! the devices. Modbus has no sign-in and no encryption, and a device's answer is read as that of a
+//! Modbus TCP for the data points of connectors (points.rs): what a point reads and writes with its
+//! check, the frames, the values of registers and the connections to the devices. Modbus has no sign-in and no encryption, and a device's answer is read as that of a
 //! stranger: never more than a frame may have, every length checked.
 
 use std::collections::HashMap;
@@ -12,9 +11,8 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use crate::points::{Now, VALUE_MOST};
+use crate::points::Now;
 use crate::xhttp::{self, BUILT_IN};
-use crate::xrules::{as_number, chosen, set_from};
 
 /// What the look-up of a name, the connecting and the answer to a request may each take.
 const RESOLVE_WITHIN: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 3000 });
@@ -45,7 +43,7 @@ const SILENT: &str = "The device did not answer in time";
 const SILENT_WRITE: &str = "The device did not answer in time. It may have been written all the same";
 const BUSY: &str = "The device is busy with other requests";
 
-// ---------- the parameters of the two nodes
+// ---------- what a data point reads and writes
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -114,30 +112,10 @@ pub enum Order {
     Low,
 }
 
-/// When a reading starts the rule.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum Fires {
-    #[default]
-    Change,
-    Always,
-}
-
-/// What "Write to Modbus" does with a coil.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum To {
-    On,
-    Off,
-    From,
-}
-
-/// The parameters of a "Modbus value" node.
+/// What a data point of a Modbus connector reads, and writes where `writable`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
-pub struct Reading {
-    /// The id of the connector the device is set up in (connectors.rs); empty: none chosen.
-    pub connector: String,
+pub struct Register {
     pub unit: u32,
     pub table: Table,
     /// As it is sent: the first is 0.
@@ -149,68 +127,14 @@ pub struct Reading {
     pub factor: f64,
     /// Seconds between two readings.
     pub every: u32,
-    pub fires: Fires,
-    /// The name of the value the node gives.
-    pub name: String,
+    /// Rules may write it: only a coil or a holding register.
+    pub writable: bool,
 }
 
-impl Default for Reading {
+impl Default for Register {
     fn default() -> Self {
-        Reading { connector: String::new(), unit: 1, table: Table::Holding, address: 0, value_type: ValueType::Uint16, order: Order::High, factor: 1.0, every: 5, fires: Fires::Change, name: "value".to_string() }
+        Register { unit: 1, table: Table::Holding, address: 0, value_type: ValueType::Uint16, order: Order::High, factor: 1.0, every: 5, writable: false }
     }
-}
-
-/// The parameters of a "Write to Modbus" node.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct Writing {
-    pub connector: String,
-    pub unit: u32,
-    /// A coil or a holding register.
-    pub table: Table,
-    pub address: u32,
-    #[serde(rename = "type")]
-    pub value_type: ValueType,
-    pub order: Order,
-    /// The number is divided by this before it is written.
-    pub factor: f64,
-    /// Of a coil.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub to: Option<To>,
-    /// Of a register: the number that is written.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub value: Option<f64>,
-    /// The name of the value that is written, in place of `value`, or with `to: from`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub from: Option<String>,
-}
-
-impl Default for Writing {
-    fn default() -> Self {
-        Writing { connector: String::new(), unit: 1, table: Table::Holding, address: 0, value_type: ValueType::Uint16, order: Order::High, factor: 1.0, to: None, value: None, from: None }
-    }
-}
-
-/// The connector, unit and address of a node, trimmed and in range; no connector is a draft.
-fn tidy_target(connector: &mut String, unit: u32, address: u32, registers: u16, node: &str) -> Result<(), String> {
-    chosen(connector, "connector", node)?;
-    if unit > 255 {
-        return Err(format!("The unit of \"{node}\" is from 0 to 255."));
-    }
-    if address > 65_535 {
-        return Err(format!("The address of \"{node}\" is from 0 to 65535."));
-    }
-    if address + u32::from(registers) > 65_536 {
-        return Err(format!("The value of \"{node}\" takes two registers: its address is at most 65534."));
-    }
-    Ok(())
-}
-
-fn tidy_factor(factor: f64, node: &str) -> Result<(), String> {
-    if factor.is_finite() && factor != 0.0 {
-        return Ok(());
-    }
-    Err(format!("The factor of \"{node}\" is a number other than 0."))
 }
 
 pub(crate) fn tidy_name(name: &mut String, what: &str, node: &str) -> Result<(), String> {
@@ -248,39 +172,48 @@ fn round(v: f64) -> f64 {
     format!("{v:.11e}").parse::<f64>().unwrap_or(v) + 0.0
 }
 
-impl Reading {
-    pub fn tidy_and_check(&mut self, node: &str) -> Result<(), String> {
+impl Register {
+    pub fn tidy_and_check(&mut self, name: &str) -> Result<(), String> {
         if self.table.bits() {
             (self.value_type, self.order, self.factor) = (ValueType::Uint16, Order::High, 1.0);
         }
-        let registers = self.registers();
-        tidy_target(&mut self.connector, self.unit, self.address, registers, node)?;
-        tidy_factor(self.factor, node)?;
+        self.writable &= matches!(self.table, Table::Coil | Table::Holding);
+        if self.unit > 255 {
+            return Err(format!("The unit of \"{name}\" is from 0 to 255."));
+        }
+        if self.address > 65_535 {
+            return Err(format!("The address of \"{name}\" is from 0 to 65535."));
+        }
+        if self.address + u32::from(self.registers()) > 65_536 {
+            return Err(format!("The value of \"{name}\" takes two registers: its address is at most 65534."));
+        }
+        if !self.factor.is_finite() || self.factor == 0.0 {
+            return Err(format!("The factor of \"{name}\" is a number other than 0."));
+        }
         if !(1..=3600).contains(&self.every) {
-            return Err(format!("\"{node}\" is read every 1 to 3600 seconds."));
+            return Err(format!("\"{name}\" is read every 1 to 3600 seconds."));
         }
-        // A rule acts at most 60 times a minute: one node must not use that up.
-        if self.fires == Fires::Always && self.every < 2 {
-            return Err(format!("\"{node}\" starts the rule at every reading, so it is read every 2 seconds or more."));
-        }
-        tidy_name(&mut self.name, "name of the value", node)
+        Ok(())
     }
 
-    pub fn lacks(&self) -> Option<&'static str> {
-        if self.connector.is_empty() {
-            return Some("a connector");
-        }
-        self.name.is_empty().then_some("a name for its value")
+    /// A coil or a discrete input: on or off.
+    pub fn bits(&self) -> bool {
+        self.table.bits()
+    }
+
+    /// Whether both read the same: then a value of one is one of the other.
+    pub fn same_thing(&self, other: &Register) -> bool {
+        (self.unit, self.table, self.address, self.value_type, self.order, self.factor) == (other.unit, other.table, other.address, other.value_type, other.order, other.factor)
     }
 
     fn registers(&self) -> u16 {
         if self.table.bits() { 1 } else { self.value_type.registers() }
     }
 
-    /// The value as text from what the device answered: `on` or `off`, or the number times the factor.
-    fn value(&self, words: &[u16]) -> Option<String> {
+    /// The value from what the device answered: a switch, or the number times the factor.
+    fn value(&self, words: &[u16]) -> Option<Now> {
         if self.table.bits() {
-            return Some(Now::Switch(*words.first()? != 0).to_string());
+            return Some(Now::Switch(*words.first()? != 0));
         }
         let first = *words.first()?;
         let raw = match self.value_type {
@@ -308,76 +241,22 @@ impl Reading {
             }
         };
         let value = raw * self.factor;
-        value.is_finite().then(|| Now::Number(round(value)).to_string())
-    }
-}
-
-impl Writing {
-    pub fn tidy_and_check(&mut self, node: &str) -> Result<(), String> {
-        match self.table {
-            Table::Coil => {
-                (self.value_type, self.order, self.factor, self.value) = (ValueType::Uint16, Order::High, 1.0, None);
-                if *self.to.get_or_insert(To::On) == To::From {
-                    self.from.get_or_insert_default();
-                } else {
-                    self.from = None;
-                }
-            }
-            Table::Holding => {
-                self.to = None;
-                if self.from.is_some() {
-                    self.value = None;
-                } else {
-                    let value = *self.value.get_or_insert(0.0);
-                    if !value.is_finite() || value.abs() > VALUE_MOST {
-                        return Err(format!("The number of \"{node}\" is {}.", crate::points::VALUE_BOUNDS));
-                    }
-                }
-            }
-            Table::Input | Table::InputRegister => return Err(format!("\"{node}\" writes a coil or a holding register.")),
-        }
-        let registers = if self.table == Table::Coil { 1 } else { self.value_type.registers() };
-        tidy_target(&mut self.connector, self.unit, self.address, registers, node)?;
-        tidy_factor(self.factor, node)?;
-        // A fixed number that could never be written is not kept.
-        if let Some(value) = self.value {
-            let raw = round(value / self.factor);
-            if registers_of(self.value_type, self.order, raw).is_none() {
-                return Err(format!("In \"{node}\", {} does not fit {}.", Now::Number(raw), self.value_type.name()));
-            }
-        }
-        self.from.as_mut().map_or(Ok(()), |from| tidy_name(from, "picked value", node))
+        value.is_finite().then(|| Now::Number(round(value)))
     }
 
-    pub fn lacks(&self) -> Option<&'static str> {
-        if self.connector.is_empty() {
-            return Some("a connector");
-        }
-        self.from.as_ref().is_some_and(String::is_empty).then_some("a picked value")
-    }
-
-    /// What is sent, and what is said when the device took it. `picked` is the value of `from`.
-    pub fn ask(&self, picked: Option<&str>) -> Result<(Ask, String), String> {
+    /// What is sent to write `wanted`, and what is said when the device took it. `from` names the
+    /// picked value it is, when it is one.
+    pub fn ask(&self, wanted: &Now, from: Option<&str>) -> Result<(Ask, String), String> {
         let address = u16::try_from(self.address).map_err(|_| NOT_CALLABLE)?;
-        let from = self.from.as_deref().unwrap_or("");
-        let taken = |kind: Now| set_from(&kind, picked.unwrap_or("")).map_err(|why| format!("“{from}” {why}"));
-        if self.table == Table::Coil {
-            let on = match self.to {
-                Some(To::Off) => false,
-                Some(To::From) => taken(Now::Switch(false))? == Now::Switch(true),
-                _ => true,
-            };
-            return Ok((Ask::Coil { address, on }, format!("Switched {}", Now::Switch(on))));
-        }
-        let value = match &self.from {
-            // As it arrived: not held to what a data point takes, which would write another number.
-            Some(_) => picked.and_then(as_number).ok_or_else(|| format!("“{from}” is not a number"))?,
-            None => self.value.unwrap_or(0.0),
+        let value = match (self.table, wanted) {
+            (Table::Coil, Now::Switch(on)) => return Ok((Ask::Coil { address, on: *on }, format!("Switched {wanted}"))),
+            (Table::Holding, Now::Number(value)) => *value,
+            _ => return Err("This action does not fit the kind of its data point".to_string()),
         };
         let raw = round(value / self.factor);
         let words = registers_of(self.value_type, self.order, raw).ok_or_else(|| {
             // What arrived is not repeated: this sentence goes into the log of the service.
-            let what = if self.from.is_some() { format!("“{from}”") } else { Now::Number(raw).to_string() };
+            let what = from.map_or_else(|| Now::Number(raw).to_string(), |from| format!("“{from}”"));
             format!("{what} does not fit {}", self.value_type.name())
         })?;
         let ask = match words[..] {
@@ -391,16 +270,9 @@ impl Writing {
         Ok((ask, format!("Written: {}", Now::Number(held))))
     }
 
-    /// What Activity says of the write, at the connector `name`. A picked value stays a place.
-    pub fn detail(&self, name: &str, target: &Target) -> String {
-        let (what, table) = match (self.table, &self.from, self.to) {
-            (Table::Coil, None, Some(To::Off)) => ("off".to_string(), "coil"),
-            (Table::Coil, None, _) => ("on".to_string(), "coil"),
-            (table, from, _) => {
-                let what = from.as_ref().map_or_else(|| Now::Number(self.value.unwrap_or(0.0)).to_string(), |from| format!("{{{from}}}"));
-                (what, if table == Table::Coil { "coil" } else { "holding register" })
-            }
-        };
+    /// What Activity says of a write of `what`, at the connector `name`. A picked value stays a place.
+    pub fn detail(&self, name: &str, target: &Target, what: &str) -> String {
+        let table = if self.table == Table::Coil { "coil" } else { "holding register" };
         format!("{name} ({}) unit {}, {table} {}: {what}", target.device(), self.unit, self.address)
     }
 }
@@ -696,16 +568,16 @@ impl Devices {
         got
     }
 
-    /// One reading of a "Modbus value" node, as text.
-    pub async fn read(&self, target: &Target, reading: &Reading) -> Result<String, Fault> {
-        let address = u16::try_from(reading.address).map_err(|_| link(NOT_CALLABLE))?;
-        let words = self.ask(&target.host, target.port, reading.unit, &Ask::Read { table: reading.table, address, count: reading.registers() }).await?;
-        reading.value(&words).ok_or_else(|| Fault::Device(NOT_A_NUMBER.to_string()))
+    /// One reading of a register.
+    pub async fn read(&self, target: &Target, register: &Register) -> Result<Now, Fault> {
+        let address = u16::try_from(register.address).map_err(|_| link(NOT_CALLABLE))?;
+        let words = self.ask(&target.host, target.port, register.unit, &Ask::Read { table: register.table, address, count: register.registers() }).await?;
+        register.value(&words).ok_or_else(|| Fault::Device(NOT_A_NUMBER.to_string()))
     }
 
-    /// The write of a "Write to Modbus" node.
-    pub async fn write(&self, target: &Target, writing: &Writing, ask: &Ask) -> Result<(), Fault> {
-        self.ask(&target.host, target.port, writing.unit, ask).await.map(|_| ())
+    /// One write, as `Register::ask` made it.
+    pub async fn write(&self, target: &Target, unit: u32, ask: &Ask) -> Result<(), Fault> {
+        self.ask(&target.host, target.port, unit, ask).await.map(|_| ())
     }
 }
 
@@ -817,10 +689,8 @@ pub(crate) mod tests {
         device
     }
 
-    const CONNECTOR: &str = "6f1d2e4b-8c53-4a1f-9d22-0b7e3c8a5f69";
-
-    fn reading() -> Reading {
-        Reading { connector: CONNECTOR.into(), ..Reading::default() }
+    fn holding() -> Register {
+        Register::default()
     }
 
     fn target(port: u16) -> Target {
@@ -903,93 +773,81 @@ pub(crate) mod tests {
 
     #[test]
     fn every_type_and_order_reads_and_writes_back() {
-        let node = |value_type, order, factor| Reading { value_type, order, factor, ..Reading::default() };
-        for (kind, order, words, text) in [
-            (ValueType::Uint16, Order::High, vec![65_535], "65535"),
-            (ValueType::Int16, Order::High, vec![0xFFFF], "-1"),
-            (ValueType::Uint32, Order::High, vec![1, 2], "65538"),
-            (ValueType::Uint32, Order::Low, vec![2, 1], "65538"),
-            (ValueType::Int32, Order::High, vec![0xFFFF, 0xFFFE], "-2"),
-            (ValueType::Int32, Order::Low, vec![0xFFFE, 0xFFFF], "-2"),
-            (ValueType::Float32, Order::High, vec![0x41AD, 0x999A], "21.7"),
-            (ValueType::Float32, Order::Low, vec![0x999A, 0x41AD], "21.7"),
+        let of = |value_type, order, factor| Register { value_type, order, factor, ..holding() };
+        for (kind, order, words, number) in [
+            (ValueType::Uint16, Order::High, vec![65_535], 65_535.0),
+            (ValueType::Int16, Order::High, vec![0xFFFF], -1.0),
+            (ValueType::Uint32, Order::High, vec![1, 2], 65_538.0),
+            (ValueType::Uint32, Order::Low, vec![2, 1], 65_538.0),
+            (ValueType::Int32, Order::High, vec![0xFFFF, 0xFFFE], -2.0),
+            (ValueType::Int32, Order::Low, vec![0xFFFE, 0xFFFF], -2.0),
+            (ValueType::Float32, Order::High, vec![0x41AD, 0x999A], 21.7),
+            (ValueType::Float32, Order::Low, vec![0x999A, 0x41AD], 21.7),
         ] {
-            assert_eq!(node(kind, order, 1.0).value(&words), Some(text.to_string()), "{kind:?} {order:?}");
-            assert_eq!(registers_of(kind, order, text.parse().unwrap()), Some(words), "{kind:?} {order:?}");
+            assert_eq!(of(kind, order, 1.0).value(&words), Some(Now::Number(number)), "{kind:?} {order:?}");
+            assert_eq!(registers_of(kind, order, number), Some(words), "{kind:?} {order:?}");
         }
-        assert_eq!(node(ValueType::Uint16, Order::High, 0.1).value(&[217]), Some("21.7".into()));
-        assert_eq!(node(ValueType::Int16, Order::High, -10.0).value(&[0]), Some("0".into()));
+        assert_eq!(of(ValueType::Uint16, Order::High, 0.1).value(&[217]), Some(Now::Number(21.7)));
+        assert_eq!(of(ValueType::Int16, Order::High, -10.0).value(&[0]).map(|v| v.to_string()), Some("0".into()));
         for nothing in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let bits = nothing.to_bits();
-            assert_eq!(node(ValueType::Float32, Order::High, 1.0).value(&[(bits >> 16) as u16, bits as u16]), None);
+            assert_eq!(of(ValueType::Float32, Order::High, 1.0).value(&[(bits >> 16) as u16, bits as u16]), None);
         }
-        assert_eq!(Reading { table: Table::Coil, ..Reading::default() }.value(&[1]), Some("on".into()));
-        assert_eq!(Reading { table: Table::Input, ..Reading::default() }.value(&[0]), Some("off".into()));
+        assert_eq!(Register { table: Table::Coil, ..holding() }.value(&[1]), Some(Now::Switch(true)));
+        assert_eq!(Register { table: Table::Input, ..holding() }.value(&[0]), Some(Now::Switch(false)));
     }
 
     #[test]
     fn a_write_divides_by_the_factor_and_refuses_what_does_not_fit() {
-        let node = |value_type, value: f64, factor| Writing { value_type, value: Some(value), factor, ..Writing::default() };
-        let asked = |w: Writing| w.ask(None);
-        assert_eq!(asked(node(ValueType::Uint16, 21.5, 0.1)), Ok((Ask::Register { address: 0, value: 215 }, "Written: 21.5".into())));
-        assert_eq!(asked(node(ValueType::Uint16, 2.6, 1.0)), Ok((Ask::Register { address: 0, value: 3 }, "Written: 3".into())));
-        assert_eq!(asked(node(ValueType::Uint16, 65_536.0, 1.0)), Err("65536 does not fit uint16".into()));
-        assert_eq!(asked(node(ValueType::Uint16, -1.0, 1.0)), Err("-1 does not fit uint16".into()));
-        assert_eq!(asked(node(ValueType::Int16, 4000.0, 0.1)), Err("40000 does not fit int16".into()));
-        assert_eq!(asked(node(ValueType::Uint32, 5e9, 1.0)), Err("5000000000 does not fit uint32".into()));
-        assert!(asked(node(ValueType::Float32, 1e39, 1.0)).is_err());
-        let picked = Writing { from: Some("level".into()), ..Writing::default() };
-        assert_eq!(picked.ask(Some("12")).map(|a| a.0), Ok(Ask::Register { address: 0, value: 12 }));
-        assert_eq!(picked.ask(Some("warm")), Err("“level” is not a number".into()));
-        assert_eq!(picked.ask(Some("70000")), Err("“level” does not fit uint16".into()));
-        let coil = Writing { table: Table::Coil, to: Some(To::From), from: Some("door".into()), ..Writing::default() };
-        for (value, on) in [("on", true), ("TRUE", true), ("1", true), ("off", false), ("false", false), ("0", false)] {
-            assert_eq!(coil.ask(Some(value)).map(|a| a.0), Ok(Ask::Coil { address: 0, on }), "{value}");
-        }
-        assert_eq!(coil.ask(Some("open")), Err("“door” is not on or off".into()));
+        let asked = |value_type, value: f64, factor| Register { value_type, factor, ..holding() }.ask(&Now::Number(value), None);
+        assert_eq!(asked(ValueType::Uint16, 21.5, 0.1), Ok((Ask::Register { address: 0, value: 215 }, "Written: 21.5".into())));
+        assert_eq!(asked(ValueType::Uint16, 2.6, 1.0), Ok((Ask::Register { address: 0, value: 3 }, "Written: 3".into())));
+        assert_eq!(asked(ValueType::Uint16, 65_536.0, 1.0), Err("65536 does not fit uint16".into()));
+        assert_eq!(asked(ValueType::Uint16, -1.0, 1.0), Err("-1 does not fit uint16".into()));
+        assert_eq!(asked(ValueType::Int16, 4000.0, 0.1), Err("40000 does not fit int16".into()));
+        assert_eq!(asked(ValueType::Uint32, 5e9, 1.0), Err("5000000000 does not fit uint32".into()));
+        assert!(asked(ValueType::Float32, 1e39, 1.0).is_err());
+        assert_eq!(holding().ask(&Now::Number(70_000.0), Some("level")), Err("“level” does not fit uint16".into()));
+        let coil = Register { table: Table::Coil, ..holding() };
+        assert_eq!(coil.ask(&Now::Switch(false), None), Ok((Ask::Coil { address: 0, on: false }, "Switched off".into())));
+        assert!(coil.ask(&Now::Number(1.0), None).is_err() && holding().ask(&Now::Switch(true), None).is_err());
         let meter = Target { host: "192.0.2.10".into(), port: 502 };
-        assert_eq!(coil.detail("Meter room", &meter), "Meter room (192.0.2.10:502) unit 1, coil 0: {door}");
+        assert_eq!(coil.detail("Meter room", &meter, "{door}"), "Meter room (192.0.2.10:502) unit 1, coil 0: {door}");
         // Not held to what a data point takes before the factor is applied.
-        let large = Writing { value_type: ValueType::Uint32, factor: 1e6, from: Some("count".into()), ..Writing::default() };
-        assert_eq!(large.ask(Some("9e12")), Ok((Ask::Registers { address: 0, values: [(9_000_000u32 >> 16) as u16, 9_000_000u32 as u16] }, "Written: 9000000000000".into())));
-        assert_eq!(large.ask(Some("inf")), Err("“count” is not a number".into()));
+        let large = Register { value_type: ValueType::Uint32, factor: 1e6, ..holding() };
+        assert_eq!(large.ask(&Now::Number(9e12), Some("count")), Ok((Ask::Registers { address: 0, values: [(9_000_000u32 >> 16) as u16, 9_000_000u32 as u16] }, "Written: 9000000000000".into())));
         // A float32 says what was asked for.
-        let float = Writing { value_type: ValueType::Float32, value: Some(0.1), ..Writing::default() };
-        assert_eq!(float.ask(None).map(|a| a.1), Ok("Written: 0.1".into()));
+        let float = Register { value_type: ValueType::Float32, ..holding() };
+        assert_eq!(float.ask(&Now::Number(0.1), None).map(|a| a.1), Ok("Written: 0.1".into()));
     }
 
     #[test]
-    fn the_parameters_are_checked_with_a_sentence_each() {
-        let said = |change: fn(&mut Reading)| {
-            let mut node = reading();
-            change(&mut node);
-            node.tidy_and_check("Meter")
+    fn a_register_is_checked_with_a_sentence_each_and_is_writable_only_where_it_can_be() {
+        let said = |change: fn(&mut Register)| {
+            let mut register = holding();
+            change(&mut register);
+            register.tidy_and_check("Meter")
         };
         assert_eq!(said(|_| {}), Ok(()));
-        assert_eq!(said(|n| n.connector = format!(" {} ", CONNECTOR.to_uppercase())), Ok(()));
-        assert_eq!(said(|n| n.connector = String::new()), Ok(()));
-        assert_eq!(said(|n| n.connector = "vms.example".into()), Err("The connector of \"Meter\" is not valid.".into()));
         assert_eq!(said(|n| n.unit = 256), Err("The unit of \"Meter\" is from 0 to 255.".into()));
         assert_eq!(said(|n| n.address = 65_536), Err("The address of \"Meter\" is from 0 to 65535.".into()));
         assert_eq!(said(|n| (n.address, n.value_type) = (65_535, ValueType::Int32)), Err("The value of \"Meter\" takes two registers: its address is at most 65534.".into()));
         assert_eq!(said(|n| n.factor = 0.0), Err("The factor of \"Meter\" is a number other than 0.".into()));
         assert_eq!(said(|n| n.factor = f64::NAN), Err("The factor of \"Meter\" is a number other than 0.".into()));
-        assert_eq!(said(|n| n.every = 0), Err("\"Meter\" is read every 1 to 3600 seconds.".into()));
-        assert_eq!(said(|n| n.every = 3601), Err("\"Meter\" is read every 1 to 3600 seconds.".into()));
-        assert!(said(|n| n.name = "source".into()).unwrap_err().starts_with("The name of the value of \"Meter\" cannot be used"));
-        assert_eq!(Writing { table: Table::Input, ..Writing::default() }.tidy_and_check("Relay"), Err("\"Relay\" writes a coil or a holding register.".into()));
-        assert!(Writing { from: Some("1a".into()), ..Writing::default() }.tidy_and_check("Relay").is_err());
-        assert!(Writing { value: Some(f64::INFINITY), ..Writing::default() }.tidy_and_check("Relay").is_err());
-        assert_eq!(Writing { value: Some(70_000.0), ..Writing::default() }.tidy_and_check("Relay"), Err("In \"Relay\", 70000 does not fit uint16.".into()));
-        assert_eq!(Writing { value: Some(7000.0), factor: 0.1, ..Writing::default() }.tidy_and_check("Relay"), Err("In \"Relay\", 70000 does not fit uint16.".into()));
-        assert_eq!(Writing { value: Some(70_000.0), factor: 10.0, ..Writing::default() }.tidy_and_check("Relay"), Ok(()));
-        assert_eq!(said(|n| (n.every, n.fires) = (1, Fires::Always)), Err("\"Meter\" starts the rule at every reading, so it is read every 2 seconds or more.".into()));
-        assert_eq!(said(|n| (n.every, n.fires) = (2, Fires::Always)), Ok(()));
-        assert_eq!(said(|n| n.every = 1), Ok(()));
+        for every in [0, 3601] {
+            let mut register = Register { every, ..holding() };
+            assert_eq!(register.tidy_and_check("Meter"), Err("\"Meter\" is read every 1 to 3600 seconds.".into()));
+        }
+        for (table, writable) in [(Table::Coil, true), (Table::Holding, true), (Table::Input, false), (Table::InputRegister, false)] {
+            let mut register = Register { table, writable: true, value_type: ValueType::Float32, factor: 2.0, ..holding() };
+            register.tidy_and_check("Meter").unwrap();
+            assert_eq!(register.writable, writable, "{table:?}");
+            // Of a bit there is no type and no factor.
+            assert_eq!((register.value_type == ValueType::Uint16, register.factor == 1.0), (register.bits(), register.bits()));
+        }
+        assert!(holding().same_thing(&Register { every: 30, writable: true, ..holding() }) && !holding().same_thing(&Register { address: 1, ..holding() }));
         assert_eq!(device_of("0::1", 502), device_of("::1", 502));
         assert_eq!((device_of("[0:0::1]", 502), device_of("VMS.Example", 502)), ("[::1]:502".to_string(), "vms.example:502".to_string()));
-        assert_eq!((Reading::default().lacks(), Writing::default().lacks()), (Some("a connector"), Some("a connector")));
-        assert_eq!(Reading { name: String::new(), ..reading() }.lacks(), Some("a name for its value"));
     }
 
     #[tokio::test]
@@ -998,12 +856,11 @@ pub(crate) mod tests {
         device.registers.lock().unwrap().insert(0, 215);
         let devices = Devices::default();
         let at = target(device.port);
-        let node = Reading { factor: 0.1, ..reading() };
-        assert_eq!(devices.read(&at, &node).await, Ok("21.5".into()));
-        let writing = Writing { value_type: ValueType::Int32, value: Some(-2.0), address: 4, ..Writing::default() };
-        let (ask, _) = writing.ask(None).unwrap();
-        assert_eq!(devices.write(&at, &writing, &ask).await, Ok(()));
-        assert_eq!(devices.read(&at, &Reading { value_type: ValueType::Int32, address: 4, ..reading() }).await, Ok("-2".into()));
+        assert_eq!(devices.read(&at, &Register { factor: 0.1, ..holding() }).await, Ok(Now::Number(21.5)));
+        let written = Register { value_type: ValueType::Int32, address: 4, ..holding() };
+        let (ask, _) = written.ask(&Now::Number(-2.0), None).unwrap();
+        assert_eq!(devices.write(&at, written.unit, &ask).await, Ok(()));
+        assert_eq!(devices.read(&at, &written).await, Ok(Now::Number(-2.0)));
         assert_eq!(connections(&device), 1);
     }
 
@@ -1013,10 +870,10 @@ pub(crate) mod tests {
         device.registers.lock().unwrap().insert(0, 1);
         let devices = Devices::default();
         *device.mood.lock().unwrap() = Mood::Late;
-        assert_eq!(devices.read(&target(device.port), &reading()).await, Err(link(SILENT)));
+        assert_eq!(devices.read(&target(device.port), &holding()).await, Err(link(SILENT)));
         *device.mood.lock().unwrap() = Mood::Good;
         device.registers.lock().unwrap().insert(0, 2);
-        assert_eq!(devices.read(&target(device.port), &reading()).await, Ok("2".into()));
+        assert_eq!(devices.read(&target(device.port), &holding()).await, Ok(Now::Number(2.0)));
         assert_eq!(connections(&device), 2);
     }
 
@@ -1025,14 +882,14 @@ pub(crate) mod tests {
         let device = stand_in().await;
         let devices = Devices::default();
         *device.mood.lock().unwrap() = Mood::Closes;
-        assert_eq!(devices.read(&target(device.port), &reading()).await, Ok("0".into()));
+        assert_eq!(devices.read(&target(device.port), &holding()).await, Ok(Now::Number(0.0)));
         tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(devices.read(&target(device.port), &reading()).await, Ok("0".into()), "the end was seen before the request");
+        assert_eq!(devices.read(&target(device.port), &holding()).await, Ok(Now::Number(0.0)), "the end was seen before the request");
         *device.mood.lock().unwrap() = Mood::Garbage;
         tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(devices.read(&target(device.port), &reading()).await, Err(link(NOT_MODBUS)));
+        assert_eq!(devices.read(&target(device.port), &holding()).await, Err(link(NOT_MODBUS)));
         *device.mood.lock().unwrap() = Mood::Refuses;
-        assert!(matches!(devices.read(&target(device.port), &reading()).await, Err(Fault::Device(_))));
+        assert!(matches!(devices.read(&target(device.port), &holding()).await, Err(Fault::Device(_))));
         assert_eq!(connections(&device), 4);
     }
 

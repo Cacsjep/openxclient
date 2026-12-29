@@ -43,14 +43,13 @@ export function markOld(el, p) {
 /** The points of an answer by their id, of the list (`points`) as of the values of one dashboard or map. */
 export const pointsById = (answer) => new Map((Array.isArray(answer?.points) ? answer.points.map((p) => [p.id, p]) : Object.entries(answer?.points || {})).map(([id, p]) => [String(id).toLowerCase(), p]));
 
-/**
- * One data point chosen from the list, as { id, name, shown, kind, unit, value, text, source }; null when none was. `now`: the
- * id chosen before. `writable`: only those a rule or somebody may change, so none of a connector.
- */
-export async function pickPoint(now = '', { writable = false } = {}) {
+/** Whether a rule may change it: an internal one, or a value of a connector that may be written. */
+export const writable = (p) => !p?.source || !!p.modbus?.writable;
+
+/** One data point chosen from the list, as { id, name, shown, kind, unit, value, text, source }; null when none was. `now`: the id chosen before. */
+export async function pickPoint(now = '') {
   let list;
   try { list = await readPoints(); } catch (e) { toast(e.message, { kind: 'bad' }); return null; }
-  if (writable) list = list.filter((p) => !p.source);
   if (!list.length) { toast('There are no data points yet. Make one under XRules.', { kind: 'warn' }); return null; }
   const by = new Map(list.map((p) => [String(p.id).toLowerCase(), p]));
   // Internal ones have no heading and so come first; those of a connector stand under its name.
@@ -118,7 +117,8 @@ export async function setPointValue(p) {
 
 export async function removePoint(p) {
   let shown = []; // the dashboards and maps that showed it, as the service says after it is deleted
-  const ok = await confirmDialog('Its value is lost.', { title: `Delete data point “${p.name}”?`, ok: 'Delete', danger: true, run: async () => { shown = (await del(`points/${p.id}`))?.shown || []; await loadPoints(); } });
+  const path = p.source ? `connectors/${p.source.connector}/points/${p.id}` : `points/${p.id}`; // one of a connector is deleted there
+  const ok = await confirmDialog('Its value is lost.', { title: `Delete data point “${p.name}”?`, ok: 'Delete', danger: true, run: async () => { shown = (await del(path))?.shown || []; await loadPoints(); } });
   if (ok) toast(`Deleted data point “${p.name}”${shown.length ? `. It was shown on: ${shown.join(', ')}.` : ''}`);
 }
 

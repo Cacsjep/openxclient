@@ -43,7 +43,7 @@ pub struct Asked {
     modified: Option<DateTime<Utc>>,
 }
 
-fn unit_of(asked: &str) -> Result<String, ApiError> {
+pub(super) fn unit_of(asked: &str) -> Result<String, ApiError> {
     let unit = asked.trim();
     if unit.chars().count() > UNIT_MOST || unit.chars().any(char::is_control) {
         return Err(bad(format!("A unit has at most {UNIT_MOST} characters, on one line.")));
@@ -126,7 +126,7 @@ pub(super) fn showing(store: &Store, ids: &[Uuid]) -> Vec<String> {
 
 /// A point as the page of the rules has it: with the name it is shown by, and of one of a connector
 /// its `source` and `state`.
-fn told(p: &Point) -> Value {
+pub(super) fn told(p: &Point) -> Value {
     let mut told = json!(p);
     if let Some(map) = told.as_object_mut() {
         map.remove("read");

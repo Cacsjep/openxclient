@@ -111,7 +111,7 @@ some failed; the page must show them.
 | XRules (the page) | "XRule created", "XRule changed" (`<name before>: name: "old" -> "new"; off -> on; nodes or wires changed`, the parts that apply), "XRule switched on" / "XRule switched off" (a change of nothing but the switch), "XRule deleted", "XRule tested" (`<name>: with its actions` / `without its actions`), "XRule action run" (`<name>`), "XRule button pressed" (`<name>`), "XRules run log cleared" (`412 rows`): each also refused (`ok=false`); a save that changes nothing writes none. A deletion of a data point a rule uses is "Data point deleted", refused. Milestone's own rules are "Rule …". |
 | XRules (`xengine.rs`) | What a rule changed at Milestone, under who = `XRules: <rule>`, the failure too (with Milestone's reason): "User-defined event triggered" (the event), "Output activated" / "Output deactivated" (the output), "Bookmark added" (`<camera>: “<header>”, <begin> to <end>`), "Recording started" (`<camera>`, or `<camera>, for 30 s`; none when somebody recorded by hand already) / "Recording stopped" (`<camera>`, or `<camera>, its time was over`). A request a rule sends, and one that arrives, write none. A write to a Modbus device is "Modbus written" (`<connector> (<host>:502) unit 1, holding register 7: 21.5`, a picked value as its place `{value}`), the failure too, but not every write (a rule may write at every change): per node an entry is written when the outcome differs from the node's last entry (the first after a start or a save, a failure after a success, a success after a failure, another sentence), else the writes are counted until that entry is an hour old; the next entry ends "; 412 writes like the one before were not entered since <moment>" (before the reason of a failure). "Run now" and a test with actions are always entered and not counted. The count is kept in memory with the rule. What is refused before it is sent is in the run log only; readings write none. What a rule shows on XVideo-Wall or writes to a data point writes no entry: the run log has it. Once, at the start: "XVideo-Wall entries moved to XRules" (the rules' names, without a user). |
 | Connectors (4.5.15) | "Connector created" (`<name>: <host>:502`), "Connector changed" (`<name before>: name: "old" -> "new"; host: "a" -> "b"; port: 502 -> 503`; of a broker also encryption, untrusted certificate, user, status topic and "password changed", never the password), "Connector switched on" / "Connector switched off" (a change of nothing but the switch), "Connector deleted"; refused ones too. A test writes none. |
-| Data points | "Data point created" (`<name>: value 0 cars`; a switch `<name>: off`, a text `<name>: text "…"`), "Data point changed" (`<name before>: name: "old" -> "new"; unit: "" -> "cars"; value: 0 -> 7`), "Data point value set" (only the value: `<name>: value: 0 -> 7`, `<name>: state: off -> on`, `<name>: text: "a" -> "b"`), "Data point deleted" (`<name>`, with `; shown on Dashboard “X”, Map “Y”` where dashboards or maps show it). A value a rule writes writes no entry. |
+| Data points | "Data point created" (`<name>: value 0 cars`; a switch `<name>: off`, a text `<name>: text "…"`), "Data point changed" (`<name before>: name: "old" -> "new"; unit: "" -> "cars"; value: 0 -> 7`), "Data point value set" (only the value: `<name>: value: 0 -> 7`, `<name>: state: off -> on`, `<name>: text: "a" -> "b"`), "Data point deleted" (`<name>`, with `; shown on Dashboard “X”, Map “Y”` where dashboards or maps show it). One of a connector with the name it is shown by: created `<connector> / <name>: unit 1, holding 5`, changed also `address: 5 -> 6`, `Modbus unit: 1 -> 2`. A value a rule writes writes no entry. |
 | AI Assistant | "Assistant added" (`<name>: <host>, "<model>", apiKey: (changed), untrusted certificate allowed`, the last two as they apply), "Assistant changed" (`<name before>: name: "old" -> "new"; address: "host" -> "host"` or `address changed`; `model`; `untrusted certificate: allowed / not allowed`; `apiKey: (changed)` or `(removed)`; `on -> off` or `off -> on`; last `used by: nobody -> Administrators, groups “A”, “B”, users “x”`, by names; "Assistant added" ends with `used by: …` and `on` as they apply), "Assistant removed" (`<name>: <host>`), "Assistant settings changed" (`answer and open things: off -> on; propose changes: …`). Of an address only the host. A save that changes nothing and a test write none; a turn writes none of its own (what a tool's route writes, it writes: a read of Milestone's logs, the question to the recording servers). A card of the assistant that is pressed writes the entries of the routes it sends to, each marked `via` "assistant" (a tag "Assistant" in the list, the column "Through" of the CSV), never words in the text; a failed item always has its entry: one that no route wrote gets a failed "Camera changed" / "Device changed" |
 | Viewing | "Live sound started", "Recorded sound opened" (the camera; once per ten minutes per user and camera), "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Metadata searched" (cameras and span), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "Privacy mask lift approved" (`<camera>; approved by <approver>`, under who asked; refused: `<camera> (why)`, `ok=false`, without the name typed), "Privacy mask lifted" (`<camera>, live, for 30 minutes` or `, archive, …`, and `; approved by <approver>` for a lift another user approved; one per lift pressed for, a lift a new connection of the same view carries on within ten minutes is a log line only; refused: `ok=false` with why, once a minute per user and camera (each refusal is a log line); the mask coming back is a log line "privacy mask back" with `why`), "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells, cameras and dashboards put in and what was kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "XProtect view moved" (`<folder> / <name> -> <folder>`; when the old one could not be deleted `; made there, but the old view could not be deleted, both are there`, `ok=false`; a name the folder has, the folder it is in, a group at the top: `ok=false` with the sentence, nothing sent; a save that made the view anew and a move end with `; XRules rule “<name>” follows it` (`rules “x”, “y” follow it`) when entries showed it), "View group created" (`<folder> / <name>`), "View group renamed" (`<folder> / <name>: name: "old" -> "new"`), "View group deleted" (`<folder> / <name>`; one that is not empty is refused, `ok=false`, with what it holds; the private group is "Private"), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`), "PTZ presets taken over from the camera" (`<camera>: <n> taken over, <n> replaced; named by “<rule>”`; refused or failed before the replacing only `<camera>`, `ok=false`), "Patrolling profile created" (`<camera>: <name>; presets: “x” for 5 s, then speed 1, 3 s, …; at the end: …`; `; it was deleted again` when it could not be made whole), "Patrolling profile changed" (the parts that differ, `presets: … -> …`; nothing changed, no entry), "Patrolling profile deleted" (`; named by “<rule>”`), "PTZ patrolling started" / "PTZ patrolling stopped" (`<camera>: <name>`). "Bookmark added" (`<camera>: “<header>”, <from> to <to>`), "Bookmark changed" (`<camera>: “<header>”; header: "a" -> "b", description: …, time: <from> to <to> -> <from> to <to>`; nothing changed, nothing sent and no entry), "Bookmark deleted". "Evidence lock set" (`<cameras>: “<header>”, <from> to <to>; kept until it is lifted` or `; kept until <moment>`), "Evidence lock lifted" (`<cameras>: “<header>”, <from> to <to>`). "Task stopped" (`<name of the task> (<what it is about>)` or `(task <n>)`; `; it had not ended yet` after 8 s), "Recordings retrieved from the camera" (`<camera>: <from> to <to>`), written when the task ended (or at once when Milestone answered without one), `ok=false` with why when it was refused (no right, edge storage off, disabled), not known or failed; a task still running after 30 minutes is told later as "Task ended". |
 | Object Tools | "Objects searched" (`<camera>, <from> to <to>`, with `; reason: "…"`, written when a connection begins, one by each with its own times, so one search is up to 2 entries, and one more refused when the second connection is one too many; refused: `ok=false` with why; a search refused for too many starts a minute or a missing reason writes none), "Object Tools changed" (`on: off -> on, model: yolox, 416 px, 80 kinds`; refused `switch on (why)` or `model (why)`), "Object model uploaded" (`<name>, <size>`, with `; on: on -> off`; refused: `<name> (why)`), "Object model removed" (`<name>`, the same). |
@@ -1212,10 +1212,10 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
   stopped runs a rule writes at most one row in 10 s for each node; the next one says how many were left out.
   Tests and actions run by hand are not counted by the limit of a minute, nor stopped by it.
 - A row's `detail` is `passed`, `stops`, `actions`, `values` where the run carried picked ones, and `cause`, what
-  started it: `{kind, at}` (`at`: the time of what started it, ms), `kind` `event`, `hook`, `button`, `modbus`, `mqtt`, `time`
+  started it: `{kind, at}` (`at`: the time of what started it, ms), `kind` `event`, `hook`, `button`, `point`, `mqtt`, `time`
   (the clock) or `test` (a test or "Run now"). An event adds `id` (its own), `event` (the id of its type), `sourceKind`
   and `source` (the id of its source): ids only, the page names them as it names those of the feed. A `hook` has
-  `source` (the node's label, else the rule's name) and `id`, a `button` and a `modbus` run `source` (the label). Each
+  `source` (the node's label, else the rule's name) and `id`, a `button` run `source` (the label) and a `point` run `source` (the name it is shown by). Each
   word is cut to 100 characters; nothing of a request and no picked value. After "All within" and "In order" it is the
   event that completed them, after a "Wait" the one that waited. A row without `cause` shows none.
 - Actions run one after another with the service account, never with a user's login. Before each one the rule must
@@ -1300,20 +1300,19 @@ and named by the nodes with its id (`connector`, `""` while none is chosen).
     in a row (`FAILED_TIMES`), after a refused sign-in at once. A silent unit does not count while another unit of the gateway
     answers; not reaching the gateway always does. Switched off by hand it is off, without an event; on again, edited, or no longer read (Modbus) it is
     not current until the next result.
-  - "Last error" (a text): `Read “<node>”: <why>`, also `Write`, `Listen` (the topic), `Send`; of connecting the sentence alone. It stays when things
+  - "Last error" (a text): `Read “<data point>”: <why>`, also `Write`, `Listen` (the topic), `Send` (the node); of connecting the sentence alone. It stays when things
     work again and over a restart. The same trouble that goes on is told once (`trouble`, `went_well`, by node or topic), so
     a rule it starts, which fails the same way, ends.
   - The 20 newest of each connector are in `errors` of `GET /api/connectors`, in memory. No value, payload or password is in any of it.
-- Nodes that hold `host` and `port` themselves (before connectors) are moved at the start, one connector for each device.
 
 **Data points with a source** (`points.rs`): a point without `source` is internal: rules and people write it. One with
-`source` `{connector, what}` (`connected`, `error`) is written by the service only (409 for a change or deletion, refused as the point of a "Data
-point" action) and shown everywhere as `<connector> / <name>` (`shown`), also in `{point:…}`.
+`source` `{connector, what}` (`connected`, `error`, `value`) is written by the service only (409 for a change or deletion by `/api/points`; refused as the point of a "Data
+point" action, but for a `value` that is `writable`) and shown everywhere as `<connector> / <name>` (`shown`), also in `{point:…}`.
 
 - `state`: `waiting` (never read), `good`, `old` (its value is not current, `since` then). "Compare" does not know one that is
   not `good`: "Only if" stops there and says so. A place takes the last value of an old one; one never read refuses the action.
 - Every change is an event of the hub (`Happened`: `Value`, `Lost`, `Back`). Nothing is told of a point with a source until it was good
-  once since the start, the last edit or switching on of its connector. Setting the same value is no change.
+  once since the start, the last edit or switching on of its connector. Setting the same value is no change, but a new trouble in the words of the one before is one of "Last error".
 - **`changed`, "Data point changes"** (starts a rule, as an event): `point`, `on` (`value`, `on` and `off` of a switch, `lost` and `back` of a point
   with a source; else refused at save), `name` (of the value it gives, `value`; of `lost` the last one). `{event}` is "Data point changed",
   `{source}` the shown name. A test by hand carries the present value. A rule that writes the point it waits for is refused, and over several rules it counts in
@@ -1341,37 +1340,25 @@ Two kinds speak MQTT 3.1.1 (`xmqtt.rs`, 5.14):
 - A `mqttSend` with a topic without places that an `mqtt` node of the same connector hears counts in the check for rules
   that trigger each other, as an event does.
 
-Two kinds speak Modbus TCP (`xmodbus.rs`, 5.13):
+**A value of a Modbus TCP device is a data point of its connector** (`source.what` `value`, `points.rs` `add_register`; `xmodbus.rs`, 5.13), with
+`modbus` (`Register`): `unit` (0 to 255, 1), `table` (`coil`, `input` (discrete input), `holding`, `inputRegister`), `address`
+(0 to 65535 as sent on the wire, zero-based), of registers `type` (`uint16`, `int16`, `uint32`, `int32`, `float32`), `order` of
+the two words of a 32-bit value (`high` first, or `low`) and `factor` (finite, not 0; the number read is multiplied with
+it), `every` (1 to 3600 s, 5) and `writable` (of a coil or a holding register). Bits are a switch, registers a number; one never becomes the other. At most 500
+(`CONNECTOR_POINTS_AT_MOST`), "Connected" and "Last error" not counted. When what is read is changed it is `waiting` again.
 
-- **`modbus`, "Modbus value"** (starts a rule, as an event): `connector`, `unit` (0 to 255, 1), `table` (`coil`, `input` (discrete input), `holding`, `inputRegister`), `address`
-  (0 to 65535 as sent on the wire, zero-based), of registers `type` (`uint16`, `int16`, `uint32`, `int32`,
-  `float32`), `order` of the two words of a 32-bit value (`high` first, or `low`) and `factor` (finite, not 0; the
-  number read is multiplied with it), `every` (1 to 3600 s, 5; 2 or more with `always`, so one node does not use up
-  the 60 runs a minute of a rule), `fires` (`change`: the value differs from the
-  last reading, not at the first one after a start or a save; `always`) and `name` (of the value, as a pick's,
-  `value`). The value is a picked value of that name: places, "Data point" `from`, "Compare" `pick`; it is
-  text as a data point writes a number (12 significant figures), of a bit `on` / `off`, and stands in the run
-  log as picked values do. A run has `{event}` "Modbus value" and `{source}` the node's label, else the rule's
-  name. A test by hand has no value. The feed of events does not show readings.
-- **Reading** (`xengine.rs`): only nodes of rules that are on with a connector that is on and a name; at most 200 service-wide (a
-  save over it is refused). The nodes of one device (`host:port`) are read one after another, the one due longest
-  first, `every` counted from the start of the last reading. A reading that fails starts no run, and the last
-  value is kept, so the same value after a failure is no change. After 3 readings in a row without an answer (no
-  connection, time-out, closed, none that is Modbus) **all nodes of that host, port and unit** wait 30 s between
-  tries, one try for all; after 3 exception answers in a row ("no such address", a float register holding NaN)
-  only that node waits 30 s (or `every` if longer). The value or the sentence why not stands on the node, with the
-  time **since when it is that** ("27.4 since 22:08"; the status is sent only when it changes), in the status of
-  the rule (`actions`, beside the actions). Saving or switching forgets it all.
-- **`modbusWrite`, "Write to Modbus"** (an action): `connector`, `unit`, `table` (`coil` or `holding`),
-  `address`; a coil `to` `on`, `off` or `from` (with `from`, a picked value read as a switch data point reads
-  it); a register `type`, `order`, `factor` and `value`, or `from` (a picked value that is a number). The number
-  is divided by `factor`, rounded to a whole one for the integer types, and must fit the type, else nothing is
-  sent ("70000 does not fit uint16"; of a picked value its name, never its value). A fixed value that does not fit
-  is refused at save ("In "<node>", 70000 does not fit uint16."). A picked value is taken as the number it is, not
-  held to what a data point takes. One register by function 6, two by 16, a coil by 5. Sent once. The row says
-  "Written: 21.5" (of an integer type what was written after rounding, of `float32` the number asked for) or
-  "Switched on". A node that lacks something sends nothing, also run by hand. A test without its actions writes
-  nothing; "Run now" and a test with them write.
+- **Reading** (`xengine.rs` `follow_device`): every value of a connector that is on, whether a rule uses it or not. Those of one
+  device (`host:port`) are read one after another, the one due longest first, `every` counted from the start of the
+  last reading. After a failure the next try comes after 5 s at most; after 3 in a row the value is `old`. No answer (no connection,
+  time-out, closed, none that is Modbus) counts for **all values of that host, port and unit**, which then wait 30 s
+  between tries, one try for all; an exception answer ("no such address", a float register holding NaN) for that value only, which
+  waits 30 s (or `every` if longer).
+- **Writing**: the "Data point" action on a `writable` one (else refused at save). What it asks (`op`, `value`, `from`, a picked value as the number it is, not
+  held to what a data point takes) is divided by `factor`, rounded to a whole one for the integer types, and must fit the type, else
+  nothing is sent ("70000 does not fit uint16"; of a picked value its name, never its value). Counting and "over" need a current value. One register by
+  function 6, two by 16, a coil by 5. Sent once. The point is not set by us: it is read again within a second. The row
+  says "Written: 21.5" (of an integer type what was written after rounding, of `float32` the number asked for) or
+  "Switched on". A test without its actions writes nothing; "Run now" and a test with them write.
 - Modbus connectors to the same device (host and port; a name in small letters, an address written one way) share one connection.
 - Frames: a request waits 3 s for the look-up, 3 s for the connection, 3 s for the answer and 5 s for its turn
   at the device. One connection for each device, shared, closed after 60 s unused and after anything but an
@@ -1408,8 +1395,9 @@ The service side (`api\xrules.rs`, administrators only but for the hook; a rule 
 | `DELETE /api/xrules/log` | `{"ok":true}`: every row of the run log is deleted. 30 a minute, with the changes of rules |
 | `POST /api/xrules/{id}/press` `{"node"}` | `{"ok":true}`: the "Button" node of the rule **as saved** is pressed; the run arrives as a row. 404 "This node no longer exists" for a node of another kind, 400 for a rule that is off or paused by the limit. 30 a minute, with tests and runs by hand |
 | `POST /api/xrules/{id}/test` `{"node","act"}`, `…/run` `{"node"}` | `{"ok":true}`; what came of it arrives as a row. 404 "This node no longer exists" for a node of another kind |
-| `POST /api/xrules/{id}/read` `{"node"}` | `{"ok","said"}`: the "Modbus value" node **as saved** read once (the value, or why not); no run, nothing kept, no Activity entry. 404 "This node no longer exists", 400 "This node needs a connector." 30 a minute |
 | `GET /api/connectors` | `{"connectors":[{…, "rules":["name"], "state":{"ok","said","time"} or null, "errors":[{"time","last","times","doing","of","said"}]}]}` by name; `state` is null while it is off or not used since the start or a change |
+| `POST /api/connectors/{id}/points` `{name, unit, modbus}`, `PUT` and `DELETE /api/connectors/{id}/points/{point}` (`PUT` with `modified`) | the data point as `GET /api/points` has it; `{"ok":true}`, with `shown` where dashboards or maps showed it. 409 when changed meanwhile, a name is taken, 500 are there or a rule uses it; 400 for an MQTT connector. 30 a minute |
+| `POST /api/connectors/{id}/points/read` `{modbus}` | `{"ok","said"}`: that register read once (the value, or why not); nothing kept, no Activity entry. 30 a minute |
 | `POST /api/connectors`, `PUT …/{id}` (with `modified`), `DELETE …/{id}` | the stored one, `{"ok":true}`; 409 for a name that is taken, one changed meanwhile, the 33rd, and the deletion of one a rule uses. 30 a minute |
 | `POST /api/connectors/{id}/test` | `{"ok","said"}`: connected to the stored address, at a broker with the sign-in, and closed again; no Activity entry. 30 a minute |
 | `POST /api/xrules/metadata/sends` `{device, minutes}` (3 days at most) | `{sends:[{what, name, packets, last}], from, to, packets}`: what a metadata device recorded, by class and topic; `from` is how far back 15 s or 50 000 packets reached. 30 a minute, with `try` |
@@ -1522,15 +1510,14 @@ and watched.
   changed meanwhile": nothing is applied onto a replaced draft. The dialog is not opened while the rule is saved.
 - **The form** is one grid: every row has its label in a column of one width and its controls from one edge to the
   other (`.xr-rows`). Where a kind has groups they are parts with a caption ("HTTP request arrives": Node, Address,
-  Sign-in, Values; "Send an HTTP request": Node, Request, Body, Sign-in; Modbus: Node, Device, Register, Reading or
-  Value). What there are several of (headers, picked values) is a table with a head row, one line each, an icon alone
+  Sign-in, Values; "Send an HTTP request": Node, Request, Body, Sign-in). What there are several of (headers, picked values) is a table with a head row, one line each, an icon alone
   to take it out and "Add …" below. A number with a unit holds it in the field. Hints are quiet, places are chips at the
   foot of their part; orange and red are for what is wrong or missing. "Only if" and "Any of" have nothing to set: they
   list what is wired into them, each with its words ("Only if" its conditions only).
-- **The node's own buttons** stand at the left of the dialog's foot (Run now of an action, Read now of "Modbus value",
+- **The node's own buttons** stand at the left of the dialog's foot (Run now of an action,
   Press of a button, Test of what starts a rule), off with the reason as tip and beside them: "Apply and save first"
   while the dialog differs from the node, else the page's ("Save the rule first.", "Switch the rule on first."). What
-  came of one is a quiet line there: what "Read now" got, or the outcome of the run's line of the log, or the failure.
+  came of one is a quiet line there: the outcome of the run's line of the log, or the failure.
 - **Help on demand** (owner, 2026-12-29: the second exception to "no in-app help"): a "?" in the title of a node's
   dialog, only for a kind with an entry in `HELP` of `xhelp.js`, shows it at the right in a column of its own (the
   dialog then 940 px, form and help scroll each on its own); open or not is kept in the browser (`oxc.xrules.help`,
@@ -1606,14 +1593,13 @@ and watched.
   differs. A new one is tested by itself. The select of a node ends with "New connector…", which makes one over the
   node's dialog and chooses it.
 - **The page of a connector** (`xconnector.js`, `xrules/connectors/<id>`, `…/<point id>` with that point marked): what it is, state, switch and buttons, its data
-  points (read only, live) and "Last errors". Its points are its kids in the tree; "Data points" holds the internal ones only.
+  points (live) and "Last errors". Its points are its kids in the tree; "Data points" holds the internal ones only.
 - A value that is not current is dimmed (`markOld`) with "No current value since …", on a widget "since …" beside the name; one never read is "Not read yet".
 - A new connector asks for its kind (Modbus TCP, MQTT); from a node it is that of the node. The port of a broker follows the
   switch "Encryption (TLS)" while it is the usual one.
-- The two Modbus nodes: the form shows type, word order (32-bit types only) and factor for registers only; "Read
-  now" (the saved node, so it waits for Save like "Test") writes the value or the sentence at the buttons. The
-  node's face shows what it reads and since when, or why it fails; "Read now" is off while a reading runs. The
-  title of a node without a label names the register ("Modbus holding 100", "Write coil 5").
+- **A value of a Modbus connector** (`xregister.js`): "New data point" on the page of the connector, "Edit…" and "Delete…" in its row; the
+  form shows type, word order (32-bit types only) and factor for registers only, "Rules may write it" for a coil and a holding register;
+  "Read now" reads what the form says and writes the value or the sentence at the buttons. In an action such a point stands with its name ("Set Power to 20").
 - Names of events are read once per sign-in with the look-ahead `rules/draft`, group by group (there is no list of
   event types); names of sources with `rules/things`. An id without a name is never shown as the main words. The
   picker of the sources keeps to the plug-in kinds of the event, as on the rules page (`pluginKinds`).

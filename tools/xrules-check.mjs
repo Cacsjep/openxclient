@@ -7,8 +7,8 @@ import { readFileSync } from 'node:fs';
 import { bare, isStep, restored, keeps, draftOf, retype, connectorFields } from '../web/js/xsecret.js';
 import { differs } from '../web/js/xwords.js';
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
-import { problems, connectorProblems, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches } from '../web/js/xcheck.js';
-import { pickNames, liveStatus, runStatus, changeWords, CHANGES } from '../web/js/xwords.js';
+import { problems, connectorProblems, registerProblems, REGISTER, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches } from '../web/js/xcheck.js';
+import { pickNames, liveStatus, runStatus, changeWords, CHANGES, readsFrom } from '../web/js/xwords.js';
 import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
 const node = (patch) => ({ id: 'n1', x: 0, y: 0, auth: 'bearer', url: 'http://vms.example/a', secret: {}, ...patch });
@@ -65,7 +65,7 @@ for (const url of ['sad', 'ftp://vms.example/', 'http://{source}/', 'http:///a',
 }
 // Places nothing gives, but for those the rule picks.
 assert.deepEqual(bad(http({ url: 'http://vms.example/?t={temp}' })), ['url']);
-assert.deepEqual(bad(http({ url: 'http://vms.example/?t={temp}' }), [{ kind: 'modbus', name: 'temp' }]), []);
+assert.deepEqual(bad(http({ url: 'http://vms.example/?t={temp}' }), [{ kind: 'changed', name: 'temp' }]), []);
 assert.deepEqual(bad(http({ method: 'POST', body: '{"a":"{point:Cars in}"}' })), []);
 
 // Headers, and the body.
@@ -94,12 +94,6 @@ assert.deepEqual(bad(picks([{ name: 't', from: 'json', path: 'a.b' }, { name: ''
 assert.deepEqual(bad(picks([{ name: '1', from: 'json', path: 'a' }, { name: 't', from: 'json', path: 'a..b' }, { name: 't', from: 'text', path: '' }])), ['pickName:0', 'pickPath:1', 'pickName:2']);
 assert.deepEqual(bad(picks([{ name: 't', from: 'field', path: 'key' }], { auth: 'query', name: 'key' })), ['pickPath:0']);
 
-// Modbus.
-const modbus = (patch) => ({ kind: 'modbus', connector: 'c1', unit: 1, table: 'holding', address: 0, type: 'uint16', factor: 1, every: 5, fires: 'change', name: 'value', ...patch });
-assert.deepEqual(bad(modbus({})), []);
-assert.deepEqual(bad(modbus({ unit: 256, address: 65536, factor: 0, every: 3601, name: 'rule' })), ['unit', 'address', 'factor', 'every', 'valueName']);
-assert.deepEqual(bad(modbus({ unit: 255, address: 65535 })), []);
-
 // The host and port of a connector.
 const link = (host, port = 502) => connectorProblems(host, port).map((p) => p.field);
 for (const host of ['192.0.2.10', 'plc.vms.example', '::1', '[2001:db8::1]']) assert.deepEqual(link(host), [], host);
@@ -107,13 +101,16 @@ for (const host of ['', ' ', 'a b', 'vms.example:502', 'http://vms.example', '22
 for (const port of [1, 65535]) assert.deepEqual(link('vms.example', port), [], port);
 for (const port of [0, 65536, 1.5, NaN]) assert.deepEqual(link('vms.example', port), ['port'], port);
 assert.deepEqual(connectorProblems('', 502), [{ field: 'host', said: 'A connector needs a host.' }]);
-assert.deepEqual(bad(modbus({ type: 'float32', address: 65535 })), ['address']);
-assert.deepEqual(bad(modbus({ every: 1, fires: 'always' })), ['every']);
-const write = (patch) => modbus({ kind: 'modbusWrite', value: 0, ...patch });
-assert.deepEqual(bad(write({ value: 6553.5, factor: 0.1 })), []);
-assert.deepEqual(bad(write({ value: 70000 })), ['value']);
-assert.deepEqual(bad(write({ type: 'int16', value: -32769 })), ['value']);
-assert.deepEqual(bad(write({ from: 'gone', value: undefined })), ['from']);
+// The register of a data point of a Modbus connector.
+const register = (patch) => registerProblems({ ...REGISTER, ...patch }).map((p) => p.field);
+assert.deepEqual(register({}), []);
+assert.deepEqual(register({ unit: 256, address: 65536, factor: 0, every: 3601 }), ['unit', 'address', 'factor', 'every']);
+assert.deepEqual(register({ unit: NaN, address: -1, every: 0 }), ['unit', 'address', 'every']);
+assert.deepEqual(register({ unit: 255, address: 65535, every: 1 }), []);
+assert.deepEqual(register({ type: 'float32', address: 65535 }), ['address']);
+assert.deepEqual(register({ table: 'coil', type: 'float32', address: 65535, factor: 0 }), []); // bits have neither
+assert.equal(readsFrom({ ...REGISTER, address: 5 }), 'Unit 1 · holding 5 · uint16');
+assert.equal(readsFrom({ ...REGISTER, table: 'coil', address: 3 }), 'Unit 1 · coil 3');
 
 // Numbers and texts of the other kinds.
 for (const [kind, key, good, wrong] of [['time', 'every', 1440, 1441], ['all', 'within', 3600, 0], ['order', 'within', 1, 3601], ['once', 'in', 86400, 86401], ['wait', 'for', 1, 1.5], ['quiet', 'for', 86400, 86401]]) {
@@ -161,6 +158,7 @@ for (const on of ['value', 'on', 'off']) assert.deepEqual(problems({ id: 'n2', .
 for (const on of ['lost', 'back']) assert.deepEqual(bad(set, [changed({ on })]), [], on);
 assert.deepEqual(bad(set, [changed({ point: 'p2' })]), []);
 assert.deepEqual(problems({ id: 'n2', ...set, label: 'Count', sourced: true }), [{ field: 'point', said: 'The data point of "Count" belongs to a connector and is only read.' }]);
+assert.deepEqual(bad({ ...set, sourced: true, writable: true }), []);
 
 console.log('XRules data point changes: in order.');
 
@@ -294,6 +292,8 @@ console.log('XRules metadata: in order.');
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
 const sources = Object.fromEntries(['src/xhttp.rs', 'src/api.rs', 'src/api/xrules.rs', 'src/xrules.rs', 'src/xmodbus.rs', 'src/xengine.rs', 'src/wall.rs', 'src/points.rs', 'src/xmeta.rs', 'src/connectors.rs', 'src/xmqtt.rs'].map((f) => [f, read(f)]));
+// The register of a Modbus data point and the most of them, in whichever of these files the service has them.
+sources.register = sources['src/xmodbus.rs'] + sources['src/points.rs'] + sources['src/connectors.rs'];
 /** The number a pattern finds in a Rust file; `8 * 1024` and `86_400` are read as written. */
 function rust(file, pattern) {
   const found = pattern.exec(sources[file]);
@@ -316,9 +316,9 @@ const service = {
   wait: rust('src/xrules.rs', /seconds\(\*for_s, 1, ([\d_]+),/),
   recordFor: rust('src/xrules.rs', /for_s\.map_or\(Ok\(\(\)\), \|s\| seconds\(s, 1, ([\d_]+),/),
   around: rust('src/xrules.rs', /seconds\(\*before, 0, ([\d_]+),/),
-  modbusEvery: rust('src/xmodbus.rs', /if !\(1\.\.=(\d+)\)\.contains\(&self\.every\)/),
-  alwaysLeast: rust('src/xmodbus.rs', /Fires::Always && self\.every < (\d+)/),
-  connectors: constant('src/connectors.rs', 'AT_MOST_OF_A_KIND'), polled: constant('src/xengine.rs', 'POLLED_AT_MOST'),
+  modbusEvery: rust('register', /\(1\.\.=(\d+)\)\.contains\(&self\.every\)/),
+  devicePoints: constant('register', 'CONNECTOR_POINTS_AT_MOST'),
+  connectors: constant('src/connectors.rs', 'AT_MOST_OF_A_KIND'),
   mqttTopic: constant('src/xmqtt.rs', 'TOPIC_AT_MOST'), mqttPacketKb: constant('src/xmqtt.rs', 'PACKET_AT_MOST') / 1024, listened: constant('src/xengine.rs', 'LISTENED_AT_MOST'),
   wallCameras: constant('src/wall.rs', 'CAMERAS_AT_MOST'), wallSources: constant('src/wall.rs', 'SOURCES_AT_MOST'),
   wallCell: rust('src/wall.rs', /!\(1\.\.=(\d+)\)\.contains\(&c\)/),
@@ -329,6 +329,11 @@ const service = {
   points: constant('src/points.rs', 'POINTS_AT_MOST'), text: constant('src/points.rs', 'TEXT_MOST'),
 };
 assert.deepEqual(N, service);
+// A new register of the page is one of the service: the same fields, the same seconds.
+const struct = /struct Register \{([\s\S]*?)\n\}/.exec(sources.register);
+assert.ok(struct, 'no struct Register');
+assert.deepEqual([...struct[1].matchAll(/^\s*pub (\w+):/gm)].map((m) => (m[1] === 'value_type' ? 'type' : m[1])).sort(), Object.keys(REGISTER).sort());
+assert.equal(rust('register', /impl Default for Register \{[\s\S]*?\bevery: (\d+)/), REGISTER.every);
 assert.equal(MQTT.topic, N.mqttTopic);
 assert.deepEqual(META, { where: N.metaWhere, path: N.metaPath, steps: N.metaSteps, value: N.metaValue, picks: N.picks, topic: N.metaTopic });
 

@@ -1,7 +1,7 @@
 //! Connectors: a connection to a device that is set up once and that the nodes of XRules choose
 //! from a list: Modbus TCP (xmodbus.rs) and MQTT brokers (xmqtt.rs). How a connector is comes from real use only (`said`,
 //! `state`); nothing of that is kept in the database, but for its two data points (points.rs): "Connected" and "Last
-//! error". The troubles of the last hours are in memory.
+//! error". The values of a Modbus device are data points of its connector too. The troubles of the last hours are in memory.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::points::{Now, Points, What};
@@ -24,8 +23,8 @@ const HOST_AT_MOST: usize = 253;
 pub const MODBUS_PORT: u32 = 502;
 pub const MQTT_PORT: u32 = 1883;
 pub const MQTTS_PORT: u32 = 8883;
-/// "Connected" goes off after this many failures in a row of the whole connector, and a "Modbus value" node or a
-/// unit waits after as many.
+/// "Connected" goes off after this many failures in a row of the whole connector, and a value of a device or a
+/// unit of it waits after as many.
 pub const FAILED_TIMES: u32 = 3;
 /// Errors kept of one connector, and troubles that go on which are remembered, of all.
 const ERRORS_AT_MOST: usize = 20;
@@ -317,74 +316,6 @@ fn settle(kind: &mut Kind, old: Option<&Kind>) -> Result<(), Refused> {
     mqtt.secret.seal().map_err(Refused::Store)
 }
 
-/// A name for the connector of a host that a rule named: the host, with the port when it is not the
-/// usual one, and a number where another has that already.
-fn name_for(known: &[Connector], host: &str, port: u32) -> String {
-    let whole = if port == MODBUS_PORT { host.to_string() } else { format!("{host}:{port}") };
-    let mut name: String = whole.chars().take(NAME_MOST).collect();
-    let mut n = 1;
-    while known.iter().any(|c| c.name.to_lowercase() == name.to_lowercase()) {
-        n += 1;
-        let end = format!(" {n}");
-        name = whole.chars().take(NAME_MOST.saturating_sub(end.len())).collect::<String>() + &end;
-    }
-    name
-}
-
-/// The connector of this device, made and stored when there is none.
-fn connector_for(store: &Store, known: &mut Vec<Connector>, host: &str, port: u32) -> Result<Uuid, String> {
-    let device = device_of(host, port);
-    if let Some(found) = known.iter().find(|c| c.modbus().is_some_and(|t| t.device() == device)) {
-        return Ok(found.id);
-    }
-    let made = Connector { id: Uuid::new_v4(), name: name_for(known, host, port), enabled: true, modified: Utc::now(), kind: Kind::Modbus { host: host.to_string(), port } };
-    store.try_save_connector(&made)?;
-    let id = made.id;
-    known.push(made);
-    Ok(id)
-}
-
-/// The Modbus nodes of rules that name a host, as they were written before there were connectors,
-/// name a connector instead. Runs at every start, before the rules are read: the model does not
-/// take a host any more. The connectors are stored before their rule, so a stop half way is taken up.
-fn convert(store: &Store) {
-    let mut known = store.connectors();
-    let before = known.len();
-    for mut rule in store.xrules_as_written() {
-        let Some(id) = rule["id"].as_str().and_then(|id| Uuid::parse_str(id).ok()) else { continue };
-        let Some(nodes) = rule.get_mut("nodes").and_then(Value::as_array_mut) else { continue };
-        let (mut changed, mut failed) = (false, None);
-        for node in nodes.iter_mut().filter(|n| matches!(n["kind"].as_str(), Some("modbus" | "modbusWrite"))) {
-            let Some(node) = node.as_object_mut().filter(|n| n.contains_key("host")) else { continue };
-            let host = node.get("host").and_then(Value::as_str).unwrap_or("").trim().to_string();
-            let port = node.get("port").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok()).unwrap_or(MODBUS_PORT);
-            // An empty host was a draft, and stays one.
-            let chosen = if host.is_empty() {
-                String::new()
-            } else {
-                match connector_for(store, &mut known, &host, port) {
-                    Ok(connector) => connector.to_string(),
-                    Err(said) => {
-                        failed = Some(said);
-                        break;
-                    }
-                }
-            };
-            node.remove("host");
-            node.remove("port");
-            node.insert("connector".to_string(), json!(chosen));
-            changed = true;
-        }
-        if let Some(said) = failed.or_else(|| if changed { store.try_save_xrule_as_written(id, &rule).err() } else { None }) {
-            crate::warn!("a rule could not be changed to use connectors {} {}", crate::log::kv("rule", rule["name"].as_str().unwrap_or("")), crate::log::kv("said", &said));
-        }
-    }
-    let made = known.len().saturating_sub(before);
-    if made > 0 {
-        crate::info!("connectors made from the Modbus hosts that rules named count={made}");
-    }
-}
-
 /// The hub. `add`, `edit` and `remove` are called with `store.editing()` held. Its own lock is
 /// taken after that of the rules (xengine.rs), never before it.
 pub struct Connectors {
@@ -395,7 +326,6 @@ pub struct Connectors {
 
 impl Connectors {
     pub fn new(store: Arc<Store>, points: Arc<Points>) -> Arc<Connectors> {
-        convert(&store);
         let all = store.connectors().into_iter().map(|c| (c.id, c)).collect();
         let hub = Connectors { store, points, held: Mutex::new(Held { all, ..Held::default() }) };
         {
@@ -489,6 +419,9 @@ impl Connectors {
                     self.points.switched_off(connected);
                 }
             }
+            for point in self.points.registers(id) {
+                self.points.not_current(point.id, true);
+            }
         }
         Ok(after)
     }
@@ -558,6 +491,9 @@ impl Connectors {
             held.reach.remove(&c.id);
             if let Some(connected) = self.points.of(c.id, What::Connected) {
                 self.points.not_current(connected, true);
+            }
+            for point in self.points.registers(c.id) {
+                self.points.not_current(point.id, true);
             }
         }
     }
@@ -636,6 +572,7 @@ mod tests {
     use super::*;
     use crate::points::{Happened, State};
     use crate::recorders::tests::temp_store;
+    use serde_json::json;
 
     fn hub_on(store: Arc<Store>) -> (Arc<Points>, Arc<Connectors>) {
         let points = Points::new(store.clone());
@@ -682,43 +619,6 @@ mod tests {
         // No user: no password is kept.
         let open = hub.edit(made.id, "Broker".into(), true, mqtt("192.0.2.22", "", "")).unwrap();
         assert!(!open.mqtt().unwrap().password.there());
-    }
-
-    #[test]
-    fn hosts_that_rules_named_become_connectors_once() {
-        let store = temp_store("connectors-convert");
-        let id = Uuid::new_v4();
-        let node = |id: &str, kind: &str, more: Value| {
-            let mut node = json!({ "id": id, "x": 0, "y": 0, "kind": kind });
-            node.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-            node
-        };
-        let rule = json!({ "id": id, "name": "Door", "enabled": false, "modified": "2026-01-01T00:00:00Z", "wires": [], "nodes": [
-            node("a", "modbus", json!({ "host": "vms.example", "port": 502, "unit": 3 })),
-            node("b", "modbusWrite", json!({ "host": "VMS.Example" })),
-            node("c", "modbusWrite", json!({ "host": "vms.example", "port": 1502 })),
-            node("d", "modbus", json!({ "host": "", "port": 502 })),
-        ] });
-        store.try_save_xrule_as_written(id, &rule).unwrap();
-        let (_, hub) = hub_on(store.clone());
-        let all = hub.list();
-        assert_eq!(all.iter().map(|c| (c.name.as_str(), c.kind.clone(), c.enabled)).collect::<Vec<_>>(), [("vms.example", modbus("vms.example", 502), true), ("vms.example:1502", modbus("vms.example", 1502), true)]);
-        let (first, second) = (all[0].id.to_string(), all[1].id.to_string());
-        let written = store.xrules_as_written().remove(0);
-        assert_eq!(written["modified"], "2026-01-01T00:00:00Z");
-        assert_eq!(written["nodes"].as_array().unwrap().iter().map(|n| (n["connector"].as_str().unwrap().to_string(), n.get("host").is_some() || n.get("port").is_some())).collect::<Vec<_>>(), [(first.clone(), false), (first, false), (second, false), (String::new(), false)]);
-        assert_eq!(written["nodes"][0]["unit"], 3);
-        assert_eq!(store.xrules().len(), 1, "the model reads it");
-        // A second start changes nothing.
-        let (_, again) = hub_on(store.clone());
-        assert_eq!((again.list(), store.xrules_as_written().remove(0)), (all, written));
-    }
-
-    #[test]
-    fn a_name_for_a_host_is_unique_and_not_too_long() {
-        let taken = [Connector { id: Uuid::new_v4(), name: "a".repeat(NAME_MOST), enabled: true, modified: DateTime::default(), kind: modbus("vms.example", 502) }];
-        assert_eq!(name_for(&taken, &"a".repeat(100), 502), format!("{} 2", "a".repeat(NAME_MOST - 2)));
-        assert_eq!(name_for(&taken, "192.0.2.10", 1502), "192.0.2.10:1502");
     }
 
     #[test]

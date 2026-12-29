@@ -6,7 +6,7 @@
 import { h, icon, toast } from './util.js';
 import { menuAt, closeDialogs, isMenuKey } from './ui.js';
 import { addDialog } from './xadd.js';
-import { changeWords, copyOf, daysList, hostOf, modbusWrites, nodeKind, quoted, RELATIONS, TABLES } from './xwords.js';
+import { changeWords, copyOf, daysList, hostOf, nodeKind, quoted, RELATIONS } from './xwords.js';
 import { bare, isStep, restored } from './xsecret.js';
 import { problems } from './xcheck.js';
 
@@ -42,7 +42,6 @@ const lower = (text) => text.charAt(0).toLowerCase() + text.slice(1);
 const KINDS = {
   event: { name: 'Event', help: 'Starts when Milestone reports the chosen event.', family: 'event', in: null, out: 'event', make: () => ({ group: '', event: '', sources: [] }) },
   hook: { name: 'HTTP request arrives', help: 'Starts when another program calls the address of this node.', family: 'event', in: null, out: 'event', make: () => ({ key: '', auth: 'none', secret: {} }) },
-  modbus: { name: 'Modbus value', help: 'Reads a Modbus TCP device and starts when the value changes, or at every reading.', family: 'event', in: null, out: 'event', make: () => ({ connector: '', unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, every: 5, fires: 'change', name: 'value' }) },
   mqtt: { name: 'MQTT message arrives', help: 'Starts when a message comes on a topic of an MQTT broker.', family: 'event', in: null, out: 'event', make: () => ({ connector: '', topic: '', qos: 0 }) },
   metadata: { name: 'Metadata arrives', help: 'Starts when a metadata device sends what is chosen, live.', family: 'event', in: null, out: 'event', make: () => ({ device: '', what: 'object', where: [], picks: [], fires: 'begins' }) },
   changed: { name: 'Data point changes', help: 'Starts when the value of a data point changes, or one of a connector is lost.', family: 'event', in: null, out: 'event', make: () => ({ point: '', on: 'value', name: 'value' }) },
@@ -63,11 +62,10 @@ const KINDS = {
   output: { name: 'Switch an output', help: 'Switches an output on or off.', family: 'action', in: 'one', out: null, make: () => ({ output: '', on: true }) },
   record: { name: 'Record a camera', help: 'Starts or stops the recording of a camera, or records for a while.', family: 'action', in: 'one', out: null, make: () => ({ camera: '', on: true, for: 30 }) },
   point: { name: 'Change a data point', help: 'Counts, switches or sets a data point.', family: 'action', in: 'one', out: null, make: () => ({ point: '', op: 'up', value: 1 }) },
-  modbusWrite: { name: 'Write to Modbus', help: 'Writes a coil or a register of a Modbus TCP device.', family: 'action', in: 'one', out: null, make: () => ({ connector: '', unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, value: 0 }) },
   mqttSend: { name: 'Send MQTT message', help: 'Sends a message to a topic of an MQTT broker.', family: 'action', in: 'one', out: null, make: () => ({ connector: '', topic: '', qos: 0, retain: false, content: 'text', body: '' }) },
   http: { name: 'Send an HTTP request', help: 'Sends a GET or POST to an address.', family: 'action', in: 'one', out: null, make: () => ({ method: 'GET', url: '', content: 'json', auth: 'none', anyCertificate: false, secret: {} }) },
 };
-export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', record: 'radioon', point: 'database', changed: 'sync', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip', mqtt: 'server', mqttSend: 'server', button: 'play', metadata: 'shapes' };
+export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', record: 'radioon', point: 'database', changed: 'sync', hook: 'inbound', http: 'send', mqtt: 'server', mqttSend: 'server', button: 'play', metadata: 'shapes' };
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
@@ -113,11 +111,6 @@ export function nodeWords(node, nodes = []) {
       signInNeeds(node, need);
       return say(label || 'HTTP request arrives', node.auth === 'none' ? 'No sign-in' : SIGN_INS[node.auth] || '');
     }
-    case 'modbus': {
-      chosen(node.connector, 'Choose the connector');
-      chosen(node.name, 'Name the value');
-      return say(label || `Modbus ${TABLES[node.table] || node.table} ${node.address}`, node.connectorName, node.fires === 'always' ? `Every ${node.every} s` : 'When it changes');
-    }
     case 'changed': {
       chosen(node.point, 'Choose the data point');
       chosen(node.name, 'Name the value');
@@ -147,11 +140,6 @@ export function nodeWords(node, nodes = []) {
       // What an object is chosen by says more than "Object".
       const sort = where.find((w) => w.path === 'Appearance/Class/Type' && w.is === 'is')?.value;
       return say(label || 'Metadata arrives', node.deviceName || '', node.what === 'event' ? (node.topic || '').split('/').pop() : sort || 'Object');
-    }
-    case 'modbusWrite': {
-      chosen(node.connector, 'Choose the connector');
-      if (node.from !== undefined) chosen(node.from, 'Choose the value');
-      return say(label || `Write ${TABLES[node.table] || node.table} ${node.address}`, node.connectorName, modbusWrites(node));
     }
     case 'http': {
       chosen(node.url, 'Write the address');
@@ -209,14 +197,17 @@ export function nodeWords(node, nodes = []) {
     case 'point': {
       chosen(node.point, 'Choose the data point');
       const value = node.value ?? (node.op === 'set' ? 0 : 1);
+      // One that is written to a device says which value, and below it of which connector.
+      const at = node.onDevice ? ` ${node.pointName}` : '';
+      const under = node.onDevice ? node.connectorName : label;
       if (node.from !== undefined) {
         chosen(node.from, 'Choose the value');
-        return say(node.from ? `Set to {${node.from}}` : 'Set', label);
+        return say(node.from ? `Set${at} to {${node.from}}` : `Set${at}`, under);
       }
-      const does = nodeKind(node) === 'switch' ? { on: 'Switch on', off: 'Switch off', toggle: 'Switch over' }[node.op]
+      const does = nodeKind(node) === 'switch' ? { on: `Switch${at} on`, off: `Switch${at} off`, toggle: `Switch${at} over` }[node.op]
         : nodeKind(node) === 'text' ? `Set to ${quoted(node.text, 24)}`
-          : node.op === 'set' ? `Set to ${value}` : `Count ${node.op === 'down' ? 'down' : 'up'} by ${value}`;
-      return say(does, label);
+          : node.op === 'set' ? `Set${at} to ${value}` : `Count${at} ${node.op === 'down' ? 'down' : 'up'} by ${value}`;
+      return say(does, under);
     }
     default: return say(node.kind);
   }

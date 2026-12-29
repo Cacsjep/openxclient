@@ -65,9 +65,8 @@ Events:
 - **Time**: every so many minutes, or at a time of day on chosen days.
 - **HTTP request arrives**: another program or a device calls the address of the node, see
   [HTTP requests](#http-requests).
-- **Modbus value**: reads a device and starts when the value changes, or at every reading, see [Modbus](#modbus).
 - **MQTT message arrives**: a message of a topic at a broker, see [MQTT](#mqtt).
-- **Data point changes**: the value of a [data point](#data-points) changes, an on/off one goes on or off, or the value of
+- **Data point changes**: the value of a [data point](#data-points), also one read from a [Modbus](#modbus) device, changes, an on/off one goes on or off, or the value of
   a point of a connector is lost or there again. It gives the value under a name of your choice.
 - **Metadata arrives**: follows a metadata device and starts when it sends an object or an event you chose, see
   [Metadata arrives](#metadata-arrives).
@@ -105,9 +104,8 @@ Actions:
   [Recording a camera](#recording-a-camera).
 - **Data point**: counts a number up or down or sets it, switches an on/off data point on, off or over, or sets a text.
   It can set any of them from a value picked [from an HTTP request](#values-from-a-request) or
-  [from metadata](#metadata-arrives).
+  [from metadata](#metadata-arrives). One of a [Modbus](#modbus) device is written to the device.
 - **Send HTTP request**: a GET or POST to an address, see [HTTP requests](#http-requests).
-- **Write to Modbus**: switches a coil or writes a register of a device, see [Modbus](#modbus).
 - **Send MQTT message**: sends a message to a broker, see [MQTT](#mqtt).
 
 The actions at Milestone are carried out with the service account.
@@ -236,39 +234,41 @@ read and changed on the way. Keep such devices on a network you trust.
 
 ### Read a value
 
-A "Modbus value" node names the [connector](#connectors) and the **Unit**, the **Table** (coil,
-discrete input, holding register or input register) and the **Address**. The address is the one that is sent: the
-first is 0. Many manuals count from 1, or write 40001 for holding register 0, so try one less if a value looks wrong.
+Make a [connector](#connectors) for the device, open its page and press **New data point**. Each value is a
+[data point](#data-points) of the connector, read as long as the connector is on. Show it on a dashboard or a map, ask for it in
+**Compare**, or start a rule with **Data point changes**.
+
+Give it a name and choose the **Unit**, the **Table** (coil, discrete input, holding register or input register) and the
+**Address**. The address is the one that is sent: the first is 0. Many manuals count from 1, or write 40001 for holding
+register 0, so try one less if a value looks wrong. **Read now** reads it once and shows what it got, before you save.
 
 For registers choose the **Type** (16 or 32 bits, with or without sign, or a floating-point number) and for 32 bits
 the **Word order**, which differs from maker to maker. The number read is multiplied with the **Factor**: with 0.1,
-a device that says 215 gives 21.5. A coil or input gives `on` or `off`.
+a device that says 215 gives 21.5. A coil or input is on or off.
 
-**Every** says how often it is read. The rule starts when the value changes, or at every reading; the first reading
-after the service starts or the rule is saved is not a change, and neither is the same value after a failure. A rule
-that starts at every reading is read every 2 seconds or more. A rule acts at most 60 times in a minute, all its nodes
-together, so two such nodes read every 2 seconds already reach that. The value is used like a
-[value from a request](#values-from-a-request), under the name in **Value name**: as `{value}` in a text, to set a
-data point, or in **Compare**.
+**Every** says how often it is read. The first reading after the service starts, or after the connector or the data point is
+changed, starts no rule.
 
-**Read now** reads the saved node once and shows what it got, without running the rule. The node shows what it reads
-and since when, or why it fails. A float register that holds no number (NaN) counts as a failed reading. When a unit of a device
-gives no answer three times in a row, it is tried only every 30 seconds, once for all its nodes, until it answers
-again. When the device answers but says no, such as for an address it does not have, only that node slows down.
+After three failed readings in a row a value is no longer current: it is dimmed, **Compare** is not true for it, and
+**Data point changes** can start a rule. When a unit of a device gives no answer, all its values are tried only every 30 seconds until it
+answers again. When the device answers but says no, such as for an address it does not have, only that value is. A
+float register that holds no number (NaN) counts as a failed reading.
 
 ### Write a value
 
-"Write to Modbus" switches a coil on or off, or writes a holding register: a fixed number or a picked value. The
-number is divided by the factor, so the same factor works for reading and writing. A fixed number that does not fit
-the type cannot be saved; a picked value that does not fit is not written, and the run log says so. For the whole
-number types the run log says what was written after rounding, for a floating-point number the number asked for. A
-write is sent once. [Activity](../activity-log/) does not list every write: a node is entered when its write ends
-otherwise than before (it works, it fails, it fails for another reason) and else once an hour, with the number of
+Switch **Rules may write it** on for the data point, for a coil or a holding register. The action **Data point** then switches or sets it, with a
+fixed or a picked value, or counts it up or down. The value goes to the device and is read again at once: what you see is what the device
+says.
+
+The number is divided by the factor, so the same factor works for reading and writing. One that does not fit the type is not
+written, and the run log says so. For the whole number types the run log says what was written after rounding, for a floating-point
+number the number asked for. A write is sent once. [Activity](../activity-log/) does not list every write: a node is entered when its write
+ends otherwise than before (it works, it fails, it fails for another reason) and else once an hour, with the number of
 writes in between. A **Run now** and a test with actions are always entered. The run log keeps every run.
 
-For example, an energy meter and a relay box: a "Modbus value" node reads input register 0 of the meter as
-`float32` every 10 seconds, with the value name `power`. "Compare" asks whether `{power}` is above 3000, and "Only if"
-lets "Write to Modbus" switch coil 0 of the relay box off.
+For example, an energy meter and a relay box: the data point "Power" reads input register 0 of the meter as `float32` every 10
+seconds. "Data point changes" starts the rule, "Compare" asks whether "Power" is above 3000, and "Only if" lets "Data point" switch
+"Heater", coil 0 of the relay box, off.
 
 ## Metadata arrives
 
@@ -408,8 +408,8 @@ deleting it says where it was shown.
 
 ## Limits
 
-- 200 rules, 40 nodes in a rule, 500 data points, those of connectors not counted.
-- 200 "Modbus value" nodes and 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus and 32 MQTT connectors.
+- 200 rules, 40 nodes in a rule, 500 data points of your own and 500 values read from devices.
+- 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus and 32 MQTT connectors.
 - MQTT: a topic of 300 characters, a sent message of 8 KB, an arriving one of 128 KB.
 - 32 different metadata devices named by rules that are on.
 - A rule that reaches its actions more than 60 times in a minute pauses for a minute. It stays switched on; beside the switch stands until when it is paused, and

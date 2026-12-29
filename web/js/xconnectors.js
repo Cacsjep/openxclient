@@ -3,7 +3,7 @@
 import { h, fill, when, toast, matches, findToggle, kept, keep, byNameOf, plural } from './util.js';
 import { post, put, del } from './api.js';
 import { formDialog, confirmDialog, menuAt, said, unfilled } from './ui.js';
-import { loadConnectors, loadPoints, xconnectorsList, xconnectorsError, whenXConnectorsChange, NAME_AT_MOST } from './xstore.js';
+import { loadConnectors, loadPoints, xpointsList, whenXPointsChange, xconnectorsList, xconnectorsError, whenXConnectorsChange, NAME_AT_MOST } from './xstore.js';
 import { go } from './nav.js';
 import { onOff } from './xpoints.js';
 import { connectorProblems } from './xcheck.js';
@@ -17,10 +17,17 @@ const MQTT_PORTS = { false: 1883, true: 8883 }; // the usual ones, by whether it
 /** `host:port`, an IPv6 address in brackets. */
 export const addressOf = (c) => `${String(c.host).includes(':') && !String(c.host).startsWith('[') ? `[${c.host}]` : c.host}:${c.port}`;
 
+/** The data points of a connector among `points`: its values, then "Connected" and "Last error". */
+export function pointsOf(id, points = xpointsList() || []) {
+  const own = points.filter((p) => String(p.source?.connector).toLowerCase() === String(id).toLowerCase());
+  return [...own.filter((p) => p.modbus), ...own.filter((p) => !p.modbus)];
+}
+
 /** { icon, word, tone, tip } of the state: off, not used yet, or what the last exchange with the device said. */
 export function stateOf(c) {
   if (!c.enabled) return { icon: 'minuscircle', word: 'Off', tone: 'off' };
-  if (!c.state) return { icon: 'clock', word: 'Not used yet', tone: 'off' };
+  // A device nothing is read from is not used: said with what is missing.
+  if (!c.state) return { icon: 'clock', word: c.kind === 'modbus' && xpointsList() && !pointsOf(c.id).some((p) => p.modbus) ? 'No data points yet' : 'Not used yet', tone: 'off' };
   const tip = c.state.time ? `since ${when(c.state.time, 'stamp')}` : null;
   return c.state.ok ? { icon: 'done', word: 'Connected', tone: 'on', tip } : { icon: 'error', word: c.state.said, tone: 'bad', tip };
 }
@@ -218,6 +225,7 @@ export function connectorsView({ told }) {
     told();
     paint();
   });
+  const unheard = whenXPointsChange(paint); // the state says whether there is anything to read
 
   paint();
   return {
@@ -239,6 +247,7 @@ export function connectorsView({ told }) {
       watching = false;
       clearTimeout(timer);
       unlisten();
+      unheard();
     },
   };
 }

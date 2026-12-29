@@ -12,13 +12,14 @@ import { menuAt, confirmDialog, unsavedDialog, divider, closeDialogs } from './u
 import { xrulesList, xrulesError, loadXRules, xconnectorsList, whenXRulesChange, whenRuleWritten, beingDeleted, switchRule, deleteRule, ruleCopy, freeName, NAME_AT_MOST } from './xstore.js';
 import { ruleCanvas } from './xcanvas.js';
 import { liveStatus, runStatus, runNodes, canonical, copyOf } from './xwords.js';
-import { describe, titleOf, learnNames, usePoints, pointSays } from './xnode.js';
+import { describe, named, titleOf, learnNames, usePoints, pointSays } from './xnode.js';
 import { nodeDialog, STARTS } from './xdialog.js';
 import { logPanel } from './xbottom.js';
 import { N } from './xhelp.js';
 import { pointsView, editPoint } from './xpoints.js';
 import { connectorsView, editConnector } from './xconnectors.js';
 import { connectorView } from './xconnector.js';
+import { editRegister } from './xregister.js';
 
 const SPLIT = 'oxc.xrules.split'; // the share of the height the rules take, in per cent
 
@@ -28,7 +29,7 @@ export function xrulesPage(main, { chrome, param }) {
   let rules = xrulesList() || [];
   let wanted = null; // the id of the rule the key names, until the list has it
   let copying = false; // it is a copy of that rule that is wanted
-  let offered = ''; // whose button is in the cut-out: 'rule', 'point', 'connector' or none
+  let offered = ''; // whose button is in the cut-out: 'rule', 'point', 'connector', the id of the Modbus connector that is shown, or none
   let pending = null; // a run to show once its rule is open
   let base = null; // the open rule as stored, null while it is new
   let draft = null; // the open rule as it is edited
@@ -93,7 +94,7 @@ export function xrulesPage(main, { chrome, param }) {
   editor.append(stage);
 
   const pointList = pointsView({ told: (list) => { points = list; usePoints(list); renamed(); dialog?.redraw(); } });
-  const connectorList = connectorsView({ told: () => { renamed(); dialog?.redraw(); } });
+  const connectorList = connectorsView({ told: () => { renamed(); dialog?.redraw(); offer(); } });
   const connectorPage = connectorView();
   const log = logPanel({
     use: useEvent,
@@ -176,7 +177,6 @@ export function xrulesPage(main, { chrome, param }) {
       save: () => save(),
       test: (n) => post(`xrules/${draft.id}/test`, { node: n, act: false }),
       press: (n) => post(`xrules/${draft.id}/press`, { node: n }),
-      readNow: (n) => post(`xrules/${draft.id}/read`, { node: n }),
       runNow,
       blocked,
       pressBlocked,
@@ -294,6 +294,7 @@ export function xrulesPage(main, { chrome, param }) {
     if (section === 'connectors' || section === 'connector') connectorList.load();
     if (section === 'connector') pointList.load();
     connectorPage.show(section === 'connector' ? id : '', point);
+    offer(); // the page of the connector says only now whose it is
     openWanted();
   }
 
@@ -430,15 +431,16 @@ export function xrulesPage(main, { chrome, param }) {
 
   // ---------- the editor
 
-  /** The button of the cut-out: a new rule on the start, a new data point or connector beside their lists. */
+  /** The button of the cut-out: a new rule on the start, a new data point or connector beside their lists and on the page of a Modbus connector. */
   function offer() {
-    const what = section === 'points' ? 'point' : section === 'connectors' ? 'connector' : section === 'rules' && !draft && !wanted && xrulesList() ? 'rule' : '';
+    const device = section === 'connector' ? connectorPage.modbus() : '';
+    const what = section === 'points' ? 'point' : section === 'connectors' ? 'connector' : section === 'rules' && !draft && !wanted && xrulesList() ? 'rule' : device;
     if (what === offered) return;
     offered = what;
     const add = (label, run) => h('button', { class: 'pill primary', type: 'button', onclick: run }, label);
     const actions = what === 'point' ? [pointList.finder(), add('New data point', () => editPoint(null))]
       : what === 'connector' ? [connectorList.finder(), add('New connector', () => editConnector(null))]
-        : what ? [add('New rule', () => newRule())] : [];
+        : what === 'rule' ? [add('New rule', () => newRule())] : what ? [add('New data point', () => editRegister(device))] : [];
     chrome({ title: 'XRules', icon: 'flow', actions });
   }
 
@@ -528,7 +530,7 @@ export function xrulesPage(main, { chrome, param }) {
     if (blocked()) return false;
     const id = draft.id;
     const n = draft.nodes.find((x) => x.id === node);
-    const what = { http: 'The request is sent now.', modbusWrite: 'The device is written now.', mqttSend: 'The message is sent now.' }[n?.kind] || 'The action is carried out now, at Milestone.';
+    const what = n.kind === 'point' && named(n).onDevice ? 'The device is written now.' : { http: 'The request is sent now.', mqttSend: 'The message is sent now.' }[n?.kind] || 'The action is carried out now, at Milestone.';
     return confirmDialog(what, { title: `Run “${titleOf(n)}” now?`, ok: 'Run now', run: async () => { if (!gone && draft?.id === id) await post(`xrules/${id}/run`, { node }); } });
   }
 

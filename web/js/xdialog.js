@@ -14,7 +14,7 @@ const HELP_KEY = 'oxc.xrules.help'; // '1': the help was open in the dialog of a
 onReset(() => keep(HELP_KEY, null));
 
 /** The kinds a rule starts at, which is what can be tried. */
-export const STARTS = ['event', 'time', 'hook', 'modbus', 'mqtt', 'metadata', 'changed', 'button'];
+export const STARTS = ['event', 'time', 'hook', 'mqtt', 'metadata', 'changed', 'button'];
 const TEST_TIP = 'Shows what would happen now and changes nothing.';
 
 /** A rich text of the help: `code` and **strong** marks in a string, { code } for what somebody typed. */
@@ -39,7 +39,7 @@ function block(b) {
 
 /**
  * Opens the dialog of node `id`. `page`: `node(id)`, `nodes()` and `wires()` (the rule as the canvas has it),
- * `stored(id)`, `points()`, `connectors()`, `apply(node)`, `save()`, `test(id)`, `press(id)`, `readNow(id)` (each a promise),
+ * `stored(id)`, `points()`, `connectors()`, `apply(node)`, `save()`, `test(id)`, `press(id)` (each a promise),
  * `runNow(id)` (asks first; true once it ran), `blocked()` and `pressBlocked()` (why a button is off, or ''), and
  * `closed(dialog)`. Answers { changed(), apply(), close(), refresh(), redraw(), ran(row) }, or null.
  */
@@ -77,15 +77,14 @@ export function nodeDialog(id, page) {
   let said = null; // { ok, text } of the last button, or null
   let awaits = null; // a run was asked for: whether its line of the log is a test, else null
   let asked = 0; // only the answer to the last question is shown
-  let reading = false;
   const buttons = []; // [button, tip, why()]
   const button = (text, act, why, tip = '') => {
     const b = h('button', { class: 'pill small', type: 'button', onclick: () => { said = null; awaits = null; act(); refresh(); } }, text);
-    buttons.push([b, tip, why, text]);
+    buttons.push([b, tip, why]);
     return b;
   };
   const say = (ok, text) => { said = { ok, text }; refresh(); };
-  const failed = (mine) => (e) => { if (mine === asked && !done) { awaits = null; reading = false; say(false, e.message); } };
+  const failed = (mine) => (e) => { if (mine === asked && !done) { awaits = null; say(false, e.message); } };
   /** A run is asked for: until its line comes, it is said that it was. */
   const sent = (test, run) => {
     const mine = ++asked;
@@ -99,21 +98,16 @@ export function nodeDialog(id, page) {
       awaits = true;
       page.runNow(id).then((ran) => { if (!ran) awaits = null; });
     }, stored) : null,
-    kind === 'modbus' ? button('Read now', () => {
-      const mine = ++asked;
-      reading = true;
-      page.readNow(id).then((r) => { if (mine === asked && !done) { reading = false; say(r.ok, r.ok ? `Read: ${r.said}` : r.said); } }, failed(mine));
-    }, stored) : null,
     kind === 'button' ? button('Press', () => sent(false, () => page.press(id)), () => (changed() ? 'Apply and save first' : page.pressBlocked())) : null,
     STARTS.includes(kind) ? button('Test', () => sent(true, () => page.test(id)), stored, TEST_TIP) : null,
     got);
 
   function refresh() {
     let why = '';
-    for (const [b, tip, reason, text] of buttons) {
+    for (const [b, tip, reason] of buttons) {
       const off = reason();
       why ||= off;
-      b.disabled = !!off || (reading && text === 'Read now');
+      b.disabled = !!off;
       if (off || tip) b.dataset.tip = off || tip; else delete b.dataset.tip;
     }
     got.textContent = why || said?.text || '';
@@ -146,7 +140,7 @@ export function nodeDialog(id, page) {
     /** The data points or connectors arrived: the lists of the form are made anew. */
     redraw: () => {
       // Not made anew where a connector is chosen: one made from its list is chosen by the form that asked.
-      if (!done && ['modbus', 'modbusWrite', 'mqtt', 'mqttSend'].includes(kind)) return form.redraw();
+      if (!done && ['mqtt', 'mqttSend'].includes(kind)) return form.redraw();
       // Its picker asks the service itself: the form is only drawn again, so that what the picker answers is taken.
       if (!done && kind === 'changed') return form.redraw();
       if (done || !['compare', 'point'].includes(kind)) return;

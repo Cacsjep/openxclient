@@ -5,7 +5,8 @@
 //! What is made, renamed, set by hand or deleted is written at once.
 //!
 //! A point without a source is internal. One with a source belongs to a connector, is written by the
-//! service only, and its value may not be current (`State`). Every change is an event.
+//! service only (a value of a Modbus device also by a rule, through the device), and its value may not be current
+//! (`State`). Every change is an event.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -18,8 +19,11 @@ use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
 use crate::store::Store;
+use crate::xmodbus::Register;
 
 pub const POINTS_AT_MOST: usize = 500;
+/// The points that read a value of a connector; "Connected" and "Last error" are not counted.
+pub const CONNECTOR_POINTS_AT_MOST: usize = 500;
 pub const NAME_MOST: usize = 60;
 pub const UNIT_MOST: usize = 16;
 pub const TEXT_MOST: usize = 200;
@@ -38,6 +42,8 @@ const CHANGES_AT_MOST: usize = 1024;
 pub enum What {
     Connected,
     Error,
+    /// A coil or a register that is read (`Point::modbus`).
+    Value,
 }
 
 impl What {
@@ -45,6 +51,8 @@ impl What {
         match self {
             What::Connected => "Connected",
             What::Error => "Last error",
+            // Named by who makes it.
+            What::Value => "Value",
         }
     }
 
@@ -52,6 +60,7 @@ impl What {
         match self {
             What::Connected => PointKind::Switch,
             What::Error => PointKind::Text,
+            What::Value => PointKind::Number,
         }
     }
 }
@@ -99,6 +108,8 @@ pub struct Shape {
     pub kind: PointKind,
     /// It belongs to a connector.
     pub source: bool,
+    /// Rules may write it all the same, through the device.
+    pub writable: bool,
 }
 
 /// What a data point holds. One stored without a kind is a number.
@@ -167,6 +178,9 @@ pub struct Point {
     pub changed: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
+    /// What it reads of the device of its connector, of a point of `What::Value`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modbus: Option<Register>,
     /// Whether it ever had a value; says nothing of an internal one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read: bool,
@@ -289,7 +303,7 @@ impl Held {
     }
 }
 
-/// The hub. `add`, `edit`, `remove`, `make` and `unmake` are called with `store.editing()` held;
+/// The hub. `add`, `edit`, `remove`, `add_register`, `edit_register`, `remove_register`, `make` and `unmake` are called with `store.editing()` held;
 /// `persist` takes it itself. It is always taken before the hub's own lock.
 pub struct Points {
     store: Arc<Store>,
@@ -353,7 +367,7 @@ impl Points {
 
     /// What every point is, whatever its state.
     pub fn kinds(&self) -> HashMap<Uuid, Shape> {
-        self.held().points.values().map(|p| (p.id, Shape { kind: p.kind, source: p.source.is_some() })).collect()
+        self.held().points.values().map(|p| (p.id, Shape { kind: p.kind, source: p.source.is_some(), writable: p.modbus.as_ref().is_some_and(|m| m.writable) })).collect()
     }
 
     /// Every change from now on.
@@ -414,7 +428,7 @@ impl Points {
         let now = Utc::now();
         let kind = value.kind();
         let unit = if kind == PointKind::Number { unit } else { String::new() };
-        let mut p = Point { id: Uuid::new_v4(), shown: name.clone(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source: None, read: false, state: State::Good, fresh: true, since: None };
+        let mut p = Point { id: Uuid::new_v4(), shown: name.clone(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source: None, modbus: None, read: false, state: State::Good, fresh: true, since: None };
         p.put(value);
         self.store.try_save_point(&p).map_err(Refused::Store)?;
         self.held().points.insert(p.id, p.clone());
@@ -528,6 +542,7 @@ impl Points {
             modified: now,
             changed: now,
             source: Some(Source { connector, what }),
+            modbus: None,
             read: kept,
             state: if kept { State::Good } else { State::Waiting },
             fresh: kept,
@@ -541,6 +556,82 @@ impl Points {
         Ok(id)
     }
 
+    /// The points that read a value of the connector.
+    pub fn registers(&self, connector: Uuid) -> Vec<Point> {
+        let held = self.held();
+        let source = Some(Source { connector, what: What::Value });
+        held.points.values().filter(|p| p.source == source).map(|p| held.out(p)).collect()
+    }
+
+    /// A new point that reads a value of the connector: it waits for its first reading.
+    pub fn add_register(&self, connector: Uuid, name: String, unit: String, register: Register) -> Result<Point, Refused> {
+        let now = Utc::now();
+        let kind = if register.bits() { PointKind::Switch } else { PointKind::Number };
+        let unit = if kind == PointKind::Number { unit } else { String::new() };
+        let source = Some(Source { connector, what: What::Value });
+        let mut p = Point { id: Uuid::new_v4(), shown: String::new(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source, modbus: Some(register), read: false, state: State::Waiting, fresh: false, since: None };
+        {
+            let held = self.held();
+            if held.points.values().filter(|p| p.modbus.is_some()).count() >= CONNECTOR_POINTS_AT_MOST {
+                return Err(Refused::Full);
+            }
+            p.shown = held.shown(&p);
+            if held.taken(None, &p.shown) {
+                return Err(Refused::Name);
+            }
+        }
+        self.store.try_save_point(&p).map_err(Refused::Store)?;
+        self.held().points.insert(p.id, p.clone());
+        self.tell();
+        Ok(p)
+    }
+
+    /// Name, unit and what is read of such a point. What reads another thing than before starts over:
+    /// the value it has is not one of that.
+    pub fn edit_register(&self, id: Uuid, name: String, unit: String, register: Register) -> Result<Point, Refused> {
+        let mut p = {
+            let held = self.held();
+            let Some(p) = held.points.get(&id).filter(|p| p.modbus.is_some()) else { return Err(Refused::Gone) };
+            if p.name != name && held.taken(Some(id), &held.shown(&Point { name: name.clone(), ..p.clone() })) {
+                return Err(Refused::Name);
+            }
+            p.clone()
+        };
+        if (p.kind == PointKind::Switch) != register.bits() {
+            return Err(Refused::Kind);
+        }
+        let unit = if p.kind == PointKind::Number { unit } else { String::new() };
+        let another = !p.modbus.as_ref().is_some_and(|m| m.same_thing(&register));
+        if p.name != name || p.unit != unit || p.modbus.as_ref() != Some(&register) {
+            (p.name, p.unit, p.modbus, p.modified) = (name, unit, Some(register), Utc::now());
+        }
+        if another {
+            (p.value, p.read, p.state, p.fresh, p.since, p.changed) = (0.0, false, State::Waiting, false, None, p.modified);
+        }
+        self.store.try_save_point(&p).map_err(Refused::Store)?;
+        {
+            let mut held = self.held();
+            let Held { points, dirty, .. } = &mut *held;
+            let Some(held_now) = points.get_mut(&id) else { return Err(Refused::Gone) };
+            // It may have been read meanwhile.
+            if another {
+                dirty.remove(&id);
+            } else {
+                (p.value, p.changed, p.read, p.state, p.fresh, p.since) = (held_now.value, held_now.changed, held_now.read, held_now.state, held_now.fresh, held_now.since);
+            }
+            *held_now = p;
+        }
+        self.tell();
+        self.get(id).ok_or(Refused::Gone)
+    }
+
+    pub fn remove_register(&self, id: Uuid) -> Result<(), Refused> {
+        if !self.held().points.get(&id).is_some_and(|p| p.modbus.is_some()) {
+            return Err(Refused::Gone);
+        }
+        self.delete(id).map_err(Refused::Store)
+    }
+
     /// Deletes the points of a connector that is deleted.
     pub fn unmake(&self, connector: Uuid) -> Result<(), String> {
         for id in self.ids_of(connector) {
@@ -552,15 +643,25 @@ impl Points {
 
     /// A value the connector read: the point is good.
     pub fn tell_value(&self, id: Uuid, value: Now) {
+        self.take_read(id, None, value);
+    }
+
+    /// As `tell_value`, of a reading of the point as it was at `modified`: one edited meanwhile does not take it.
+    pub fn tell_read(&self, id: Uuid, modified: DateTime<Utc>, value: Now) {
+        self.take_read(id, Some(modified), value);
+    }
+
+    fn take_read(&self, id: Uuid, modified: Option<DateTime<Utc>>, value: Now) {
         let mut held = self.held();
         let Held { points, dirty, .. } = &mut *held;
-        let Some(p) = points.get_mut(&id).filter(|p| p.source.is_some()) else { return };
+        let Some(p) = points.get_mut(&id).filter(|p| p.source.is_some() && modified.is_none_or(|m| p.modified == m)) else { return };
         let (before, was, fresh, first) = (p.now(), p.state, p.fresh, !p.read);
         if !p.put(value) {
             return;
         }
         let now = p.now();
-        let differs = now != before;
+        // A new error in the words of the one before is told all the same: connectors.rs tells each once.
+        let differs = now != before || p.source.is_some_and(|s| s.what == What::Error);
         (p.read, p.state, p.fresh, p.since) = (true, State::Good, true, None);
         if differs || first {
             p.changed = Utc::now();
@@ -623,13 +724,15 @@ impl Points {
             ids.iter().filter_map(|id| held.points.get(id).map(|p| (p.id, p.value, p.text.clone(), p.changed, p.read))).collect()
         };
         let mut stored: HashMap<Uuid, Point> = self.store.points().into_iter().map(|p| (p.id, p)).collect();
+        let mut written = vec![];
         for (id, value, text, changed, read) in due {
             let Some(mut p) = stored.remove(&id) else { continue };
             (p.value, p.text, p.changed, p.read) = (value, text, changed, read);
-            // Not taken (the store said so in the log): tried again with the next round.
-            if self.store.try_save_point(&p).is_err() {
-                self.held().dirty.insert(id);
-            }
+            written.push(p);
+        }
+        // Not taken (the store said so in the log): tried again with the next round.
+        if self.store.try_save_points(&written).is_err() {
+            self.held().dirty.extend(written.iter().map(|p| p.id));
         }
     }
 
@@ -801,7 +904,7 @@ mod tests {
         assert_eq!(points.make(connector, What::Connected), Ok(id));
         let p = points.get(id).unwrap();
         assert_eq!((p.shown.as_str(), p.state, p.kind, points.values().get(&id)), ("Meter room / Connected", State::Waiting, PointKind::Switch, None));
-        assert_eq!(points.kinds()[&id], Shape { kind: PointKind::Switch, source: true });
+        assert_eq!(points.kinds()[&id], Shape { kind: PointKind::Switch, source: true, writable: false });
         let mut rx = points.changes();
         points.tell_value(id, Now::Switch(true));
         assert_eq!((heard(&mut rx), points.get(id).unwrap().state, points.values()[&id].clone()), (vec![], State::Good, Now::Switch(true)));
@@ -833,6 +936,43 @@ mod tests {
     }
 
     #[test]
+    fn a_point_that_reads_a_register_has_its_own_name_its_limit_and_starts_over_when_it_reads_another_thing() {
+        let (store, points) = hub();
+        let connector = Uuid::new_v4();
+        points.name_connector(connector, "Meter");
+        points.make(connector, What::Connected).unwrap();
+        let register = Register::default();
+        let p = points.add_register(connector, "Power".into(), "kW".into(), register.clone()).unwrap();
+        assert_eq!((p.shown.as_str(), p.kind, p.state, p.unit.as_str()), ("Meter / Power", PointKind::Number, State::Waiting, "kW"));
+        assert_eq!(points.add_register(connector, "power".into(), String::new(), register.clone()), Err(Refused::Name));
+        assert_eq!(points.add_register(connector, "Connected".into(), String::new(), register.clone()), Err(Refused::Name));
+        assert_eq!(points.add("meter / power".into(), String::new(), 0.0), Err(Refused::Name));
+        let coil = Register { table: crate::xmodbus::Table::Coil, ..register.clone() };
+        assert_eq!(points.edit_register(p.id, "Power".into(), String::new(), coil.clone()), Err(Refused::Kind));
+        let relay = points.add_register(connector, "Relay".into(), "kW".into(), coil).unwrap();
+        assert_eq!((relay.kind, relay.unit.as_str()), (PointKind::Switch, ""));
+        points.tell_value(p.id, Now::Number(5.0));
+        // A new name or how often it is read keeps the value; another address is another thing.
+        let renamed = points.edit_register(p.id, "Load".into(), "kW".into(), Register { every: 60, ..register.clone() }).unwrap();
+        assert_eq!((renamed.value, renamed.state), (5.0, State::Good));
+        let moved = points.edit_register(p.id, "Load".into(), "kW".into(), Register { address: 1, ..register.clone() }).unwrap();
+        assert_eq!((moved.value, moved.state, points.values().get(&p.id)), (0.0, State::Waiting, None));
+        // A reading of the point as it was is not taken.
+        points.tell_read(p.id, renamed.modified, Now::Number(7.0));
+        assert_eq!(points.get(p.id).unwrap().state, State::Waiting);
+        let mut rx = points.changes();
+        points.tell_read(p.id, moved.modified, Now::Number(7.0));
+        assert_eq!((heard(&mut rx), points.get(p.id).unwrap().value), (vec![], 7.0));
+        for n in 2..CONNECTOR_POINTS_AT_MOST {
+            points.add_register(connector, format!("R{n}"), String::new(), register.clone()).unwrap();
+        }
+        assert_eq!(points.add_register(connector, "One more".into(), String::new(), register), Err(Refused::Full));
+        points.remove_register(relay.id).unwrap();
+        points.unmake(connector).unwrap();
+        assert!(points.list().is_empty() && store.points().is_empty());
+    }
+
+    #[test]
     fn the_last_error_is_always_good_and_kept_and_a_point_of_a_connector_is_not_written_by_others() {
         let (store, points) = hub();
         let connector = Uuid::new_v4();
@@ -840,6 +980,10 @@ mod tests {
         let id = points.make(connector, What::Error).unwrap();
         let mut rx = points.changes();
         points.not_current(id, true);
+        // The same words again are another error.
+        points.tell_value(id, Now::Text("no answer".into()));
+        points.tell_value(id, Now::Text("no answer".into()));
+        assert_eq!(heard(&mut rx).len(), 2);
         points.tell_value(id, Now::Text("x".repeat(300)));
         assert_eq!((points.get(id).unwrap().state, heard(&mut rx).len(), points.get(id).unwrap().text.len()), (State::Good, 1, TEXT_MOST));
         assert_eq!(points.change(id, |_| Some(Now::Text("mine".into()))), Err(Refused::OfConnector));

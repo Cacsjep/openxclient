@@ -434,6 +434,23 @@ impl Store {
         self.upsert("points", "the data point", p.id, p)
     }
 
+    /// Many data points in one transaction: hundreds may change every few seconds, and each write of its own waits for the disk.
+    pub fn try_save_points(&self, points: &[crate::points::Point]) -> Result<(), String> {
+        let db = self.db();
+        let done = (|| -> rusqlite::Result<usize> {
+            let tx = db.unchecked_transaction()?;
+            for p in points {
+                let json = serde_json::to_string(p).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+                tx.execute("INSERT INTO points(id, json) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET json = excluded.json", params![p.id.to_string(), json])?;
+            }
+            tx.commit()?;
+            Ok(points.len())
+        })();
+        drop(db);
+        self.count("points");
+        wrote("the values of the data points", done)
+    }
+
     pub fn try_delete_point(&self, id: Uuid) -> Result<(), String> {
         self.delete("points", "the removal of the data point", id)
     }
@@ -460,15 +477,6 @@ impl Store {
 
     pub fn try_save_xrule(&self, r: &crate::xrules::Rule) -> Result<(), String> {
         self.upsert("xrules", "the rule", r.id, r)
-    }
-
-    /// The rules as their rows hold them, for what changes those an earlier version wrote (connectors.rs).
-    pub fn xrules_as_written(&self) -> Vec<serde_json::Value> {
-        self.read("xrules")
-    }
-
-    pub fn try_save_xrule_as_written(&self, id: Uuid, rule: &serde_json::Value) -> Result<(), String> {
-        self.upsert("xrules", "the rule", id, rule)
     }
 
     pub fn try_delete_xrule(&self, id: Uuid) -> Result<(), String> {

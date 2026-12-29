@@ -267,23 +267,6 @@ pub async fn press(State(app): State<App>, Extension(Who(who)): Extension<Who>, 
     super::done()
 }
 
-/// `POST /api/xrules/{id}/read`: reads the "Modbus value" node as it is saved, once. No run is
-/// started; `{ok, said}` is the value, or why there is none.
-pub async fn read(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Ran>) -> R {
-    not_too_often(&me.user, "XRules Modbus readings", TRIES_A_MINUTE)?;
-    let rule = app.xrules.get(id).ok_or_else(|| not_found(WHAT))?;
-    let Some(Kind::Modbus(reading)) = rule.node(&asked.node).map(|n| &n.kind) else { return Err(not_found("This node")) };
-    // Of what a rule needs, a reading needs the connector only.
-    if reading.connector.is_empty() {
-        return Err(bad("This node needs a connector."));
-    }
-    let (ok, said) = match app.xrules.read_now(reading).await {
-        Ok(value) => (true, value),
-        Err(said) => (false, said),
-    };
-    Ok(Json(json!({ "ok": ok, "said": said })))
-}
-
 // ---------- what a metadata device recorded, to pick from and to try a node on
 
 /// How far a reading got: back to `from`, the start of the span when all of it was read.

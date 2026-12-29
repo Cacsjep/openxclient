@@ -9,7 +9,7 @@ import { control, names as linkNames, learn, choiceWords, thingsOf, pickLinks, f
 import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
 import { nodeWords, SIGN_INS, ICONS } from './xcanvas.js';
 import { lower, ruleDay, nodeKind, pickNames, RELATIONS } from './xwords.js';
-import { connectorName, kindOf, pickPoint, shownName } from './xpoints.js';
+import { connectorName, kindOf, pickPoint, shownName, writable } from './xpoints.js';
 import { keeps } from './xsecret.js';
 import { problems, META, MQTT } from './xcheck.js';
 import { pickFromRecordings } from './xmeta.js';
@@ -47,7 +47,7 @@ function whoWords(who) {
 /** What the list knows of the data point a node names; nothing while it is not there. Never stored. */
 function pointFacts(node) {
   const p = node.point && pointOf(node.point);
-  return p ? { pointName: p.name, connectorName: connectorName(p), of: kindOf(p), sourced: !!p.source, built: p.source?.what } : {};
+  return p ? { pointName: p.name, connectorName: connectorName(p), of: kindOf(p), sourced: !!p.source, built: p.source?.what, onDevice: !!p.modbus, writable: writable(p) } : {};
 }
 
 /** The node with the names the lists have, for the canvas and the menus; never stored. */
@@ -59,7 +59,7 @@ export function named(node) {
     case 'trigger': return as(node.event && nameById(node.event));
     case 'output': return as(node.output && nameById(node.output));
     case 'record': return as(node.camera && nameById(node.camera));
-    case 'modbus': case 'modbusWrite': case 'mqtt': case 'mqttSend': { const c = node.connector && connectorOf(node.connector); return c ? { ...node, connectorName: c.name } : node; }
+    case 'mqtt': case 'mqttSend': { const c = node.connector && connectorOf(node.connector); return c ? { ...node, connectorName: c.name } : node; }
     case 'metadata': { const name = node.device && nameById(node.device); return name ? { ...node, deviceName: name } : node; }
     case 'compare': case 'point': { const p = node.point && pointOf(node.point); return p ? { ...as(shownName(p)), ...pointFacts(node) } : node; }
     case 'changed': return { ...node, ...pointFacts(node) };
@@ -157,10 +157,10 @@ function readViews() {
 // several of is a table. `ui.mark(field, control)` shows what is wrong with a field below it (`problems` of xcheck.js),
 // `ui.noted(field)` is the place of that sentence where the control has none.
 
-const row = (label, ...controls) => formRow(label, h('div', { class: 'xr-control' }, ...controls));
+export const row = (label, ...controls) => formRow(label, h('div', { class: 'xr-control' }, ...controls));
 
 /** One part of the form, with its caption where a kind has several; nothing where it has no rows. */
-function sect(caption, ...rows) {
+export function sect(caption, ...rows) {
   const list = rows.flat(Infinity).filter(Boolean);
   return list.length ? h('section', { class: 'xr-sect' }, caption ? h('div', { class: 'cap' }, caption) : null, h('div', { class: 'set-rows xr-rows' }, list)) : null;
 }
@@ -171,7 +171,7 @@ const table = (heads, rows) => (rows.length ? h('table', { class: 'xr-table' },
   h('tbody', {}, rows.map((r) => h('tr', { 'data-key': r.key }, r.cells.map((c) => h('td', {}, c)))))) : null);
 
 /** A line of text; `set` is told every change. */
-function field(label, value, set, more = {}) {
+export function field(label, value, set, more = {}) {
   const el = h('ak-field', { 'aria-label': label, value: value || '', ...more });
   el.addEventListener('input', () => set(String(el.value || '')));
   return el;
@@ -187,7 +187,7 @@ function number(ui, label, key, value, set, { min, max, unit = null, empty = fal
 }
 
 /** A choice of a few, as a select; `more` stands below it. */
-function choice(label, options, value, set, ...more) {
+export function choice(label, options, value, set, ...more) {
   const select = h('ak-select', { value: String(value ?? ''), 'aria-label': label }, options.map(([v, text]) => h('option', { value: v }, text)));
   select.addEventListener('change', (e) => { if (e.target === select) set(String(e.detail ?? select.value)); });
   return row(label, select, ...more);
@@ -346,12 +346,8 @@ function wallRows(now, set, put, alive, ui) {
 /** A choice among the values the rule names. */
 const pickChoice = (ui, key, names, name, set) => choice('Picked value', [['', 'Choose…'], ...(name && !names.includes(name) ? [[name, 'Gone']] : []), ...names.map((x) => [x, x])], name, set, ui.noted(key));
 
-// ---------- the two Modbus nodes
+// ---------- the connector of a node
 
-const READ_TABLES = [['coil', 'Coil'], ['input', 'Discrete input'], ['holding', 'Holding register'], ['inputRegister', 'Input register']];
-const WRITE_TABLES = [['coil', 'Coil'], ['holding', 'Holding register']];
-const TYPES = ['uint16', 'int16', 'uint32', 'int32', 'float32'].map((t) => [t, t]);
-const ORDERS = [['high', 'High word first'], ['low', 'Low word first']];
 const NEW_CONNECTOR = 'new';
 
 /** The connector of the node, one of a `kind`, and the way to make one over this dialog. */
@@ -370,60 +366,6 @@ function connectorRows(kind, now, set, connectors, alive, draw) {
   chosen ? (addressOf(chosen) === chosen.name ? null : h('p', { class: 'xr-note sec' }, addressOf(chosen))) : !all && xconnectorsError() ? h('p', { class: 'xr-note bad' }, xconnectorsError()) : null];
 }
 
-/** "Modbus value" and "Write to Modbus"; `names` are the values the rule names, `connectors()` the connectors as read. */
-function modbusRows(kind, now, set, put, names, ui, connectors, alive) {
-  const reads = kind === 'modbus';
-  const draw = () => {
-    const node = now();
-    const bits = node.table === 'coil' || node.table === 'input';
-    const wide = ['uint32', 'int32', 'float32'].includes(node.type);
-    const whole = (label, key, min, max, unit) => number(ui, label, key, node[key], (v) => set({ [key]: v }), { min, max, unit });
-    const tableRow = choice('Table', reads ? READ_TABLES : WRITE_TABLES, node.table, (v) => {
-      // What a write takes goes with its table.
-      set(reads ? { table: v } : { table: v, type: 'uint16', order: 'high', factor: 1, from: undefined, ...(v === 'coil' ? { to: 'on', value: undefined } : { to: undefined, value: 0 }) });
-      draw();
-    });
-    const registers = bits ? null : [
-      choice('Type', TYPES, node.type, (type) => { set({ type }); draw(); }),
-      wide ? choice('Word order', ORDERS, node.order, (order) => set({ order })) : null,
-      number(ui, 'Factor', 'factor', node.factor, (factor) => set({ factor })),
-    ];
-    let more;
-    if (reads) {
-      const always = node.fires === 'always';
-      more = [whole('Every', 'every', always ? 2 : 1, 3600, 's'),
-        always ? h('p', { class: 'xr-note sec' }, 'At every reading: every 2 s or more.') : null,
-        choice('Starts', [['change', 'When the value changes'], ['always', 'At every reading']], node.fires, (fires) => {
-          set({ fires, ...(fires === 'always' && now().every < 2 ? { every: 2 } : {}) });
-          draw();
-        }),
-        row('Value name', ui.mark('valueName', field('Value name', node.name, (v) => set({ name: v }), { maxlength: '24' })))];
-    } else if (bits) {
-      const from = names.length || node.from !== undefined ? [['from', 'A picked value']] : [];
-      more = [choice('Writes', [['on', 'On'], ['off', 'Off'], ...from], node.to || 'on', (to) => { set({ to, from: to === 'from' ? now().from ?? '' : undefined }); draw(); }),
-        node.to === 'from' ? pickChoice(ui, 'from', names, node.from, (v) => { set({ from: v }); draw(); }) : null];
-    } else {
-      const picked = node.from !== undefined;
-      more = [names.length || picked ? choice('Takes', [['fixed', 'A fixed value'], ['pick', 'A picked value']], picked ? 'pick' : 'fixed', (v) => {
-        if ((v === 'pick') === (now().from !== undefined)) return;
-        set(v === 'pick' ? { from: '', value: undefined } : { from: undefined, value: 0 });
-        draw();
-      }) : null,
-      picked ? pickChoice(ui, 'from', names, node.from, (v) => { set({ from: v }); draw(); }) : number(ui, 'Value', 'value', node.value, (value) => set({ value }))];
-    }
-    put(
-      sect('Node', nameRow(ui, now, set)),
-      sect('Device', connectorRows('modbus', now, set, connectors, alive, draw), whole('Unit', 'unit', 0, 255)),
-      sect('Register', tableRow,
-        whole('Address', 'address', 0, 65535),
-        h('p', { class: 'xr-note sec' }, 'The address as it is sent: the first is 0. Many manuals count from 1, or write 40001 for holding register 0.'),
-        registers),
-      sect(reads ? 'Reading' : 'Value', more));
-  };
-  draw();
-  return { redraw: draw };
-}
-
 // ---------- the two MQTT nodes
 
 const MQTT_PICKED_FROM = [['json', 'JSON path'], ['text', 'Whole message'], ['topic', 'Topic level']];
@@ -431,7 +373,7 @@ const QOS = [['0', '0: at most once'], ['1', '1: at least once']];
 const MQTT_BODIES = [['text', 'Text'], ['json', 'JSON']];
 
 /** A switch in a row of the form. */
-function toggle(label, on, set) {
+export function toggle(label, on, set) {
   const el = h('ak-switch', { checked: on ? true : null, 'aria-label': label });
   el.addEventListener('change', () => set(!!el.checked));
   return row(label, el);
@@ -714,7 +656,6 @@ function wiredRows(nodes, wires, id, pick, empty) {
 
 /** The rows of one kind; `put(...rows)` fills the card, keeping the focus where it was. */
 function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, stored, ui }) {
-  if (kind === 'modbus' || kind === 'modbusWrite') return modbusRows(kind, now, set, put, pickNames(nodes()), ui, connectors, alive);
   if (kind === 'mqtt' || kind === 'mqttSend') return mqttRows(kind, now, set, put, pickNames(nodes()), ui, connectors, alive);
   if (kind === 'metadata') return metadataRows(now, set, put, alive, ui);
   if (kind === 'hook') return hookRows(now, set, put, stored, ui);
@@ -766,8 +707,8 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
   if (kind === 'compare' || kind === 'point') {
     const draw = () => {
       const n = now();
-      // One of a connector is only read: it is not offered to be changed.
-      const list = points().filter((p) => kind === 'compare' || !p.source || lower(p.id) === lower(n.point));
+      // One of a connector that is only read is not offered to be changed.
+      const list = points().filter((p) => kind === 'compare' || writable(p) || lower(p.id) === lower(n.point));
       const known = list.map((p) => [String(p.id), p.unit ? `${shownName(p)} (${p.unit})` : shownName(p)]);
       const chosen = known.find(([id]) => lower(id) === lower(n.point))?.[0];
       const picked = list.find((p) => String(p.id) === chosen);
@@ -801,6 +742,7 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
           number(ui, 'Value', 'value', n.value, (v) => set({ value: v }))));
       }
       const fromPick = n.from !== undefined;
+      const device = picked?.modbus?.writable ? h('p', { class: 'xr-note sec' }, 'Written to the device.') : null;
       /** "Set" takes what is written here, or a picked value. */
       const takes = (fixed) => (names.length || fromPick ? choice('Takes', [['fixed', 'A fixed value'], ['pick', 'A picked value']], fromPick ? 'pick' : 'fixed', (v) => {
         if ((v === 'pick') === (now().from !== undefined)) return;
@@ -809,13 +751,13 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
       }) : null);
       if (of === 'switch') {
         const ops = [['on', 'Switch on'], ['off', 'Switch off'], ['toggle', 'Switch over'], ...(names.length || fromPick ? [['set', 'Set from a picked value']] : [])];
-        return put(sect(null, pointRow, ui.noted('point'), choice('Does', ops, n.op, (v) => { set({ op: v, from: v === 'set' ? now().from ?? '' : undefined }); draw(); }),
+        return put(sect(null, pointRow, device, ui.noted('point'), choice('Does', ops, n.op, (v) => { set({ op: v, from: v === 'set' ? now().from ?? '' : undefined }); draw(); }),
           n.op === 'set' ? pickRow(n.from, 'from') : null));
       }
       if (of === 'text') {
         return put(sect(null, pointRow, ui.noted('point'), takes({ text: '' }), fromPick ? pickRow(n.from, 'from') : [textRow('Set to'), places('in the text', names)]));
       }
-      return put(sect(null, pointRow, ui.noted('point'), choice('Does', [['up', 'Count up'], ['down', 'Count down'], ['set', 'Set to']], n.op, (v) => { set({ op: v, value: v === 'set' ? 0 : 1, from: undefined }); draw(); }),
+      return put(sect(null, pointRow, device, ui.noted('point'), choice('Does', [['up', 'Count up'], ['down', 'Count down'], ['set', 'Set to']], n.op, (v) => { set({ op: v, value: v === 'set' ? 0 : 1, from: undefined }); draw(); }),
         n.op === 'set' ? takes({ value: 0 }) : null,
         fromPick ? pickRow(n.from, 'from') : number(ui, n.op === 'set' ? 'Value' : 'By', 'value', n.value ?? (n.op === 'set' ? 0 : 1), (v) => set({ value: v }))));
     };
@@ -856,7 +798,7 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
 /**
  * The form of one node. `ctx`: `node()` (the copy the dialog edits), `update(node)`, `nodes()` and `wires()` (all of the
  * rule), `stored()` (the node as saved), `points()` and `connectors()`. `end()` once the dialog is gone: what a picker or a list answers
- * after that changes nothing. `redraw()` draws the form of a Modbus or MQTT kind again, as its list of connectors changed.
+ * after that changes nothing. `redraw()` draws the form of an MQTT kind or of "Data point changes" again, as its list of connectors changed.
  */
 export function nodeForm(ctx) {
   const form = h('div', { class: 'xr-form' });

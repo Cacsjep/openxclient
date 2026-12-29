@@ -475,7 +475,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "points_list",
         area: "rules",
-        about: "All data points: named values of OpenXClient that rules write and compare. `kind` says what one holds: number (`value`, `unit`), switch (on or off: `value` 1 or 0) or text (`text`). One with a `source` belongs to a connector (\"Connected\", \"Last error\"), is only read, and its `state` says whether the value is current. Administrators only.",
+        about: "All data points: named values of OpenXClient that rules write and compare. `kind` says what one holds: number (`value`, `unit`), switch (on or off: `value` 1 or 0) or text (`text`). One with a `source` belongs to a connector (\"Connected\", \"Last error\", or a value read from a Modbus device, whose `modbus` says which), and its `state` says whether the value is current; rules write one only when its `modbus` is `writable`. Administrators only.",
         says: "Data points read",
         class: Read,
         method: "GET",
@@ -551,7 +551,6 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("POST", "/api/xrules/{id}/run", "an action at Milestone"),
     ("POST", "/api/xrules/{id}/press", "a person presses it"),
     ("DELETE", "/api/xrules/log", "destroys records: a person does it"),
-    ("POST", "/api/xrules/{id}/read", "asks a device on the network"),
     ("POST", "/api/xrules/metadata/sends", "reads recorded metadata for the canvas, where a person picks from it"),
     ("POST", "/api/xrules/metadata/find", "reads recorded metadata for the canvas, where a person picks from it"),
     ("POST", "/api/xrules/metadata/try", "tries a node a person is building on the canvas"),
@@ -568,4 +567,8 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("PUT", "/api/connectors/{id}", "a change: stage 3"),
     ("DELETE", "/api/connectors/{id}", "a change: stage 3"),
     ("POST", "/api/connectors/{id}/test", "reaches a device"),
+    ("POST", "/api/connectors/{id}/points", "a change: stage 3"),
+    ("PUT", "/api/connectors/{id}/points/{point}", "a change: stage 3"),
+    ("DELETE", "/api/connectors/{id}/points/{point}", "a change: stage 3"),
+    ("POST", "/api/connectors/{id}/points/read", "asks a device on the network"),
 ];
