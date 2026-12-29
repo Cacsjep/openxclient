@@ -52,7 +52,7 @@ const saidWords = (a, point) => {
  * names a node, `time(ms)` writes a moment, `point(id)` is { kind, unit } of the data point of a node, `now` is in milliseconds.
  */
 export function liveStatus(rule, status, now, { title, time, point }) {
-  const out = {};
+  const out = Object.create(null); // by node id, which may be any word: "__proto__" is one like the others
   const put = (id, line) => { (out[id] ||= { lines: [] }).lines.push(line); };
   for (const s of status?.nodes || []) {
     if (s.inputs) {
@@ -81,7 +81,7 @@ export function liveStatus(rule, status, now, { title, time, point }) {
 
 /** A run of the log on the canvas: what stopped it under its node, the result of each action under its own. */
 export function runStatus(row, point) {
-  const out = {};
+  const out = Object.create(null);
   const put = (id, line) => { (out[id] ||= { lines: [] }).lines.push(line); };
   for (const s of row?.detail?.stops || []) put(s.node, { text: s.said, tone: 'off' });
   for (const a of row?.detail?.actions || []) put(a.node, { text: saidWords(a, point), tone: a.ok ? 'ok' : 'bad' });

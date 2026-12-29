@@ -8,7 +8,7 @@ import { bare, isStep, restored, keeps, draftOf } from '../web/js/xsecret.js';
 import { differs } from '../web/js/xwords.js';
 import { N, HELP, curl, callUrl, gets, sample } from '../web/js/xhelp.js';
 import { problems, pathOk, pickNameOk, metaPathOk, META } from '../web/js/xcheck.js';
-import { pickNames } from '../web/js/xwords.js';
+import { pickNames, liveStatus, runStatus } from '../web/js/xwords.js';
 import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
 const node = (patch) => ({ id: 'n1', x: 0, y: 0, auth: 'bearer', url: 'http://vms.example/a', secret: {}, ...patch });
@@ -186,6 +186,11 @@ assert.equal(fillRow(twoRows, { list: 'picks', at: 0 }, typeSel, 'Human').picks[
 assert.deepEqual(fillRow(twoRows, { list: 'picks', at: 1 }, typeSel, 'Human').picks[1], { name: proposed(typeSel), path: typeSel.path });
 assert.deepEqual(fillRow(twoRows, { list: 'picks', at: 1 }, item, 'x'), { what: 'event', topic: item.topic, where: [], picks: [{ name: proposed(item), path: item.path }] });
 assert.ok(!differsItem(empty, line1('Type').text.sel) && differsItem(empty, item) && !differsItem({ what: 'event', topic: item.topic }, item));
+
+// A node id is any word, also one every object has.
+const odd = liveStatus({ nodes: [], wires: [] }, { nodes: [{ node: '__proto__', on: true }], actions: {} }, 0, { title: String, time: String });
+assert.deepEqual([Object.keys(odd), odd['__proto__'].on, {}.on], [['__proto__'], true, undefined]);
+assert.deepEqual(Object.keys(runStatus({ detail: { stops: [{ node: '__proto__', said: 'x' }] } })), ['__proto__']);
 
 console.log('XRules metadata: in order.');
 
