@@ -1320,7 +1320,7 @@ take what it is sent, or falls behind the hub, is closed. Deleting a data point 
   another kind starts them anew. Where the point is not known, the fields of the node say the kind (`nodeKind`).
 
 **XRules** (under "Rules and events", administrators only; `xrules.js`, `xstore.js`, `xnode.js`, `xbottom.js`,
-`xpoints.js`, `xwords.js`, the canvas `xcanvas.js` with `xadd.js`, styles `xr-` in `app.css`) is where rules of 4.5.15 are built
+`xpoints.js`, `xwords.js`, `xcheck.js`, the canvas `xcanvas.js` with `xadd.js`, styles `xr-` in `app.css`) is where rules of 4.5.15 are built
 and watched.
 
 - The rules are items of the tree (owner): the folder "XRules" holds "Data points" and then the rules in natural order,
@@ -1372,6 +1372,18 @@ and watched.
   that do not fit side by side into the canvas in a second row, separate parts beside each other; a long rule grows
   downwards. A rule stored as arranged from left to right (wider than high, most wires running to the right) is drawn as
   stored, with a line above the canvas that offers "Tidy up" and can be closed; nothing is moved on opening.
+- **A node's panel** is one grid: every row has its label in a column of one width and its controls from one edge to the
+  other (`.xr-rows`, at 270 px as at its widest). Fields that repeat (a header, a picked value) are one block each
+  under one label, with an icon alone beside the first field to take it out and "Add …" below the last. A number with a
+  unit holds it in the field. Hints are quiet, places are chips; orange and red are for what is wrong or missing.
+- **A value the service would refuse is marked where it stands** (`xcheck.js`, `problems`: one place for panel and
+  canvas, only a help, the service judges; a rule changed in Rust is changed there): below its field in the service's
+  words (`ak-field`'s `error`, `.ak-fh.bad` under a choice), at once for what the panel is drawn with, else when the
+  field is left or the typing rests 0.7 s. The node on the canvas is drawn as one with something missing, its warning
+  mark with the first sentence as tip. A place in braces that nothing in the rule gives is marked too, though the
+  service takes it. An empty field says nothing: the node says what is still to choose. Save is never held back; a
+  number is put into the node also where it is out of range, so the service refuses it instead of keeping the one typed
+  before.
 - A rule is edited as a draft. Save (Ctrl+S) stores it whole; choosing another item or leaving the page asks. The switch On and
   Off of a stored rule writes at once, onto the rule as stored. What the service refuses is shown as its sentence.
   A change by somebody else never replaces an edit: a banner offers to load it.

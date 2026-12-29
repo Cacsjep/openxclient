@@ -20,7 +20,8 @@ name or a word such as "webhook" or "delay", choose with the arrow keys and pres
 node and press the small **+** below it, or drag from its dot into empty space: the same dialog offers what may follow
 it, and adds it already wired. Right-click a node to delete it, or to test a node that starts the rule. **Tidy up**, **Undo** and **Redo** stand beside the **+**. A change is
 kept with **Save** (Ctrl+S); the switch **On** of a stored rule is written at once. A rule that is off may have things
-not chosen yet; switching it on says what is missing. **Delete…** in the toolbar deletes the rule; **Duplicate** is in the
+not chosen yet; switching it on says what is missing. A value that cannot be saved, such as an address without
+`http://` or a port out of range, is marked below its field, and the node shows a warning. **Delete…** in the toolbar deletes the rule; **Duplicate** is in the
 menu of the rule in the tree.
 
 ## Events and conditions

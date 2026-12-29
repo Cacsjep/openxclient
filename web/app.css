@@ -2377,19 +2377,31 @@ ak-dialog.xr-add dialog.ak-dialog { width: min(560px, calc(100vw - 32px)); heigh
 .xr-panel > .cap { margin: 0; } /* flush with the title and the rows, not indented as over a group */
 .xr-panel h3 { margin: 2px 0 4px; font-size: 15px; }
 .xr-panel > p { margin: 0 0 8px; font-size: 13px; overflow-wrap: anywhere; }
-.xr-rows .row .cam-key { max-width: 40%; }
-.xr-rows .cam-ctl .chips { flex-wrap: wrap; }
-.set-rows.xr-rows > .row:has(.chips) { flex-wrap: wrap; } .set-rows.xr-rows > .row > .cam-ctl:has(> .chips) { flex-basis: 100%; justify-content: flex-start; }
-.set-rows.xr-rows > .row > .cam-ctl > .chips { justify-content: flex-start; }
-.xr-rows .chips.days .chip { min-width: 0; padding: 0 6px; }
-.set-rows.xr-rows > .row .cam-ctl > :is(ak-select, .cam-in:not(.text)) { flex: 0 1 160px; width: 160px; min-width: 0; }
-.set-rows.xr-rows > .row .cam-ctl .xr-unit > .cam-in { width: 90px; }
-.xr-unit { display: flex; align-items: center; gap: 6px; }
-.xr-address, .xr-pair { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.xr-address code { flex-basis: 100%; min-width: 0; font-size: 12px; overflow-wrap: anywhere; user-select: all; }
-.xr-pair > ak-field { flex: 1 1 90px; min-width: 0; }
-.xr-pair > ak-select { flex: 0 1 120px; min-width: 0; }
-.xr-pair > ak-select.xr-wide { flex: 1 1 140px; width: auto; }
+.xr-panel { --xr-label: 92px; }
+/* One grid for every row: the label in its column, the controls from one edge of theirs to the other. */
+.set-rows.xr-rows > .row { display: grid; grid-template-columns: var(--xr-label) minmax(0, 1fr); gap: 8px; align-items: start; }
+.set-rows.xr-rows > .row > .cam-key { display: flex; align-items: center; min-height: var(--ctl-s); max-width: none; overflow-wrap: anywhere; }
+.set-rows.xr-rows > .row > .cam-ctl { display: block; max-width: none; margin: 0; padding: 0; }
+.xr-control { display: flex; flex-direction: column; justify-content: center; gap: 6px; min-width: 0; min-height: var(--ctl-s); }
+.xr-control > :is(ak-field, ak-select) { width: 100%; }
+.xr-control > :is(ak-switch, ak-date, .pill) { align-self: flex-start; }
+.xr-control .link-said { flex: 1; text-align: left; color: var(--text); font-size: 13px; }
+.xr-control > .chips { gap: 4px; }
+.xr-rows .chips.days { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); }
+.xr-rows .chips.days .chip { min-width: 0; padding: 0 4px; }
+/* One of several of a kind (a header, a picked value): the button that takes it out stands beside its first field. */
+.xr-item { display: grid; grid-template-columns: minmax(0, 1fr) var(--ctl-xs); gap: 4px 6px; }
+.xr-item + .xr-item { margin-top: 6px; }
+.xr-item > * { grid-column: 1; width: 100%; min-width: 0; }
+.xr-item > .pill { grid-column: 2; grid-row: 1; align-self: start; width: var(--ctl-xs); margin-top: calc((var(--ctl-s) - var(--ctl-xs)) / 2); }
+.xr-url { min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+code.xr-url { user-select: all; }
+.xr-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.xr-panel .xr-note:not(.bad) { color: var(--sec); }
+.xr-rows > .xr-note { margin-left: calc(var(--xr-label) + 8px); }
+.xr-places { display: flex; flex-wrap: wrap; gap: 4px; }
+.xr-places > span { flex-basis: 100%; }
+.xr-places > code { font-family: var(--mono); font-size: 11px; user-select: all; }
 .xr-runbar { display: flex; gap: 8px; margin-top: 12px; }
 .xr-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--sec); }
 .xr-box { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 6px 10px; border-radius: var(--r); background: var(--group); }

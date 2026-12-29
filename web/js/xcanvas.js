@@ -8,6 +8,7 @@ import { menuAt, closeDialogs, isMenuKey } from './ui.js';
 import { addDialog } from './xadd.js';
 import { copyOf, daysList, hostOf, modbusWrites, nodeKind, quoted, RELATIONS, TABLES } from './xwords.js';
 import { bare, isStep, restored } from './xsecret.js';
+import { problems } from './xcheck.js';
 
 const NODES_AT_MOST = 40;
 const WIRES_AT_MOST = 80;
@@ -79,13 +80,16 @@ function signInNeeds(node, need) {
 }
 
 /**
- * What stands on a node, in plain words from its parameters: { title, lines (at most three), missing }. The page hands
- * in the names it knows: the node's `label`, and for the wall `shown` ({ view, to }).
+ * What stands on a node, in plain words from its parameters: { title, lines (at most three), missing }. A node is
+ * `missing` where something is still to be chosen or a value is wrong (`problems`, which says it in the first line).
+ * The page hands in the names it knows: the node's `label`, and for the wall `shown` ({ view, to }), and the `nodes` of
+ * the rule.
  */
-export function nodeWords(node) {
+export function nodeWords(node, nodes = []) {
   const label = node.label || '';
+  const wrong = problems(node, nodes).map((p) => p.said);
   const need = []; // what is still to be chosen
-  const say = (title, ...lines) => ({ title, lines: [...need, ...lines.filter(Boolean)].slice(0, 3), missing: need.length > 0 });
+  const say = (title, ...lines) => ({ title, lines: [...wrong, ...need, ...lines.filter(Boolean)].slice(0, 3), missing: wrong.length + need.length > 0 });
   const chosen = (value, words) => { if (!value) need.push(words); };
   switch (node.kind) {
     case 'event': {
@@ -593,7 +597,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
 
   /** What a condition says inside its "Only if" and on its own chip. */
   function conditionWords(node) {
-    const words = describe(node);
+    const words = describe(node, data.nodes);
     if (words.missing) return { text: lower(words.lines[0] || words.title), missing: true };
     if (node.kind === 'compare') return { text: `${words.title} ${lower(words.lines[0] || '')}` };
     const [times, days] = words.lines;
@@ -605,15 +609,16 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
 
   function drawNode(node, v) {
     const kind = KINDS[node.kind];
-    const words = describe(node);
+    const words = describe(node, data.nodes);
     const shape = shapeOf(node.kind);
     const conditions = node.kind === 'only' ? conditionsOf(node.id) : [];
-    const missing = words.missing || conditions.some((c) => describe(c).missing);
+    const wanting = [words, ...conditions.map((c) => describe(c, data.nodes))].find((w) => w.missing);
+    const missing = !!wanting;
     v.el.className = `xr-node xr-${shape} xr-k-${node.kind} xr-f-${kind.family}${missing ? ' xr-missing' : ''}`;
     const inputs = data.wires.filter((w) => w.to === node.id).length;
     const count = kind.in === 'joined' || kind.in === 'only' ? `, ${inputs} ${inputs === 1 ? 'input' : 'inputs'}` : '';
-    v.el.setAttribute('aria-label', `${FAMILIES[kind.family]}: ${[words.title, ...words.lines, ...conditions.map((c) => conditionWords(c).text)].join(', ')}${count}${missing ? ', something is still to choose' : ''}`);
-    const warn = missing ? icon('warn', 'xr-warn') : null;
+    v.el.setAttribute('aria-label', `${FAMILIES[kind.family]}: ${[words.title, ...words.lines, ...conditions.map((c) => conditionWords(c).text)].join(', ')}${count}${missing ? `, ${wanting.lines[0]}` : ''}`);
+    const warn = missing ? h('span', { class: 'xr-warn', title: wanting.lines[0] }, icon('warn')) : null;
     v.title = h(shape === 'chip' ? 'span' : 'div', { class: 'xr-title' });
     v.status = h(shape === 'chip' ? 'span' : 'div', { class: 'xr-status' });
     v.line = shape === 'chip' ? null : h('div', { class: 'xr-line' });
@@ -663,7 +668,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     const v = views.get(id);
     const node = nodeOf(id);
     if (!v?.status || !node) return;
-    const words = describe(node);
+    const words = describe(node, data.nodes);
     const shape = shapeOf(node.kind);
     const lines = status[id]?.lines || [];
     const tone = lines.some((l) => l.tone === 'bad') ? 'bad' : ['ok', 'off'].find((t) => lines.every((l) => l.tone === t)) || '';
