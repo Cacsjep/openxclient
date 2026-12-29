@@ -13,6 +13,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Map in Smart Client**: Smart Map in Milestone's Smart Client can draw its background from the map file you uploaded; see the docs for the limits - Use OpenXClient as offline tile server.
 - **Jump to bookmarks**: The jump buttons beside Play in the Archive can go to the next or previous bookmark of the camera or of the whole view.
 - **Links to bookmarks**: Copy a link to a bookmark, alone or with its view; it opens only for who may see the bookmark in Milestone.
+- **Viewing only**: Users who may see cameras but not read Milestone's configuration can sign in and get the Viewing mode alone.
 
 ### Changed
 

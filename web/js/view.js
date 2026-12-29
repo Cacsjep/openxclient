@@ -365,7 +365,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // The side is the cameras and views. At its foot a strip names the newest New alarm and their number; a press on it (or Alt+A)
   // slides the alarms of Milestone up over the tree as a sheet, and its head (or Escape) lets it down again (owner's choice, 2026-12-18).
   const camBox = h('div', { class: 'vw-cams' }, search, treeBox, pickBar);
-  const alarms = alarmCenter({ cameras: () => cams, quiet: () => !!wallBoard, onCount: (c) => paintCount(c), onPanel: () => sideTo('alarms'), onStats: () => openTarget('alarmstats'), onGiven: () => stats.unpick(), onChanged: (list) => stats.changed(list),
+  const alarms = alarmCenter({ cameras: () => cams, quiet: () => !!wallBoard, onCount: (c) => paintCount(c), onDenied: (on) => { if (on === strip.hidden) return; strip.hidden = on; if (on && side.classList.contains('alarms')) sideTo('cameras'); }, onPanel: () => sideTo('alarms'), onStats: () => openTarget('alarmstats'), onGiven: () => stats.unpick(), onChanged: (list) => stats.changed(list),
     // As a link does it: the reason is asked as there, and no more cameras are taken than are played at once.
     onArchive: (ids, at) => openTarget(`cam/${ids.slice(0, Math.min(MOST, playMost)).join(',')}/archive/${Math.round(at)}`) });
   const stats = alarmStats({ cameras: () => cams, onPick: (what) => { alarms.give(what); if (what && !dead) sideTo('alarms'); } });
@@ -447,6 +447,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
    */
   function sideTo(kind, { keys = false, back = false, quiet = false } = {}) {
     const on = kind === 'alarms';
+    if (on && strip.hidden) return; // Milestone lets this user see no alarms
     if (side.hidden) fold(false);
     const was = side.classList.contains('alarms');
     side.classList.toggle('alarms', on);
@@ -2255,7 +2256,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (e.key === 'Escape' && big !== null) { enlarge(null); return; }
     if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.closest?.('.vw-cell') && !e.target.closest('button')) { const c = cells[Number(e.target.closest('.vw-cell').dataset.cell)]; if (c && !c.hot && fillSpots(c.cam?.id)) { e.preventDefault(); render(); cells[c.index]?.box.focus({ preventScroll: true }); } return; }
     if (e.key === 'Enter' && e.target.closest?.('.vw-cell') && !e.target.closest('button')) { const i = Number(e.target.closest('.vw-cell').dataset.cell); enlarge(big === i ? null : i); return; }
-    if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.altKey && !e.metaKey && shown) { e.preventDefault(); setMode(mode === 'live' ? 'archive' : 'live'); return; }
+    if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.altKey && !e.metaKey && shown && !tab.hidden) { e.preventDefault(); setMode(mode === 'live' ? 'archive' : 'live'); return; }
     if (mode !== 'archive' || !session) return;
     const acts = {
       ' ': () => togglePlay(),
@@ -2392,6 +2393,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         const c = await get('viewing/cameras');
         if (dead) return;
         cams = new Map(c.cameras.map((x) => [x.id, x]));
+        tab.hidden = !configure && !c.cameras.some((x) => x.playback); // Live is all there is for this user: nothing to switch
         playMost = Number(c.limits?.cells) || playMost;
         groups = c.groups;
         loaded = true;

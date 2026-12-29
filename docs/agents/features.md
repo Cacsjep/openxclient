@@ -22,7 +22,8 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 **Built**
 
 - Sign-in with the user's own Milestone login (basic user, or a Windows account: tried with a local account of the
-  management server), Remember me, first setup on the service's computer.
+  management server), Remember me, first setup on the service's computer; the Viewing mode alone for who may not read the
+  configuration (5.1; [U] with recordings and on 2026 R2).
 - Sign-in through an external identity provider, its settings, its claims and the claims of a role (5.8, 6.1).
 - User groups (named lists of users, used by work schedules), work schedules (lock and unlock users),
   roles as one matrix with the lenses Members and Areas (the overall security of every role, read in the
