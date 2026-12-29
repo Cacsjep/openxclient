@@ -113,6 +113,8 @@ For other changes it says that it cannot, and can open the page where you make t
 - **Answer questions** about cameras and their streams and state, hardware and devices, servers and storage,
   users, roles and permissions, rules and events, alarms, recordings, views, dashboards and maps, licences,
   logs and statistics.
+- **Answer an administrator** about [XRules](../../guide/xrules/): which rules there are, what ran or failed, what the
+  data points hold and which connector has trouble and why. It is not given the addresses and sign-ins of connectors.
 - **Show** what it names as rows.
 - **Open** cameras (up to 16), camera groups, views, dashboards, maps, alarms and pages of the Configuration,
   live or at a time in the recordings.

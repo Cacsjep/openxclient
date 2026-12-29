@@ -4,8 +4,9 @@
 // All values are invented: no page, no service.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bare, isStep, restored, keeps, draftOf, retype, connectorFields } from '../web/js/xsecret.js';
-import { differs } from '../web/js/xwords.js';
+import { bare, isStep, restored, keeps, draftOf, retype, connectorFields, unstored } from '../web/js/xsecret.js';
+import { differs, switched } from '../web/js/xwords.js';
+import { wiringLacks, unfinished, rangeSays, nextRange } from '../web/js/xcheck.js';
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
 import { problems, connectorProblems, registerProblems, REGISTER, topicProblems, TOPIC, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches } from '../web/js/xcheck.js';
 import { pickNames, liveStatus, runStatus, changeWords, CHANGES, readsFrom } from '../web/js/xwords.js';
@@ -52,7 +53,38 @@ assert.ok(!bare(JSON.stringify({ nodes: [copy], wires: [] })).includes('Typed-Se
 // What Save would not store is no change: an empty name, a key left out.
 assert.equal(differs({ ...before, label: '' }, before), false);
 
+// A copy, or a rule made again, has no stored secret and no hook address; what is typed stays.
+const again = [node({ secret: { set: true } }), node({ id: 'n2', kind: 'hook', key: 'abc', secret: { value: 'Typed-Secret-4' } }), { id: 'n3', kind: 'time' }];
+assert.deepEqual(unstored(again), { address: true, secret: true });
+assert.deepEqual([again[0].secret, again[1].secret, again[1].key], [{}, { value: 'Typed-Secret-4' }, '']);
+assert.deepEqual(unstored([{ id: 'n1', kind: 'time' }, node({ kind: 'hook', key: '' })]), { address: false, secret: false });
+
 console.log('XRules secrets: in order.');
+
+// On or Off onto a newer version than the draft came from: the draft's stamp stays, so Save is still refused.
+const mine = { modified: '1', enabled: false, name: 'mine' };
+const theirs = { modified: '3', enabled: true, name: 'theirs' };
+assert.deepEqual(switched(mine, '1', theirs), { base: theirs, modified: '3' });
+assert.deepEqual(switched(mine, '2', theirs), { base: { modified: '1', enabled: true, name: 'mine' }, modified: '1' });
+
+// What Save refuses for the wires of a node.
+const into = (...slots) => slots.map((slot, i) => ({ from: `f${i}`, to: 'n1', slot }));
+const lacks = (kind, ...slots) => wiringLacks({ id: 'n1', kind }, into(...slots));
+assert.ok(lacks('bookmark') && lacks('http') && lacks('wait') && lacks('any', 0) && lacks('only', 1) && lacks('only', 0));
+for (const [kind, ...slots] of [['bookmark', 0], ['all', 0, 1], ['only', 0, 2], ['event'], ['compare'], ['time']]) assert.equal(lacks(kind, ...slots), '', kind);
+const done = { nodes: [{ id: 'e', kind: 'event' }, { id: 'n1', kind: 'output' }], wires: into(0) };
+const nothing = () => false;
+assert.equal(unfinished(done, nothing), false);
+assert.equal(unfinished({ ...done, wires: [] }, nothing), true);
+assert.equal(unfinished({ nodes: [done.nodes[0]], wires: [] }, nothing), true); // no action
+assert.equal(unfinished(done, (n) => n.id === 'e'), true);
+
+// The ranges of a gauge or bar lie within its scale, and "Add range" proposes one there.
+assert.ok(rangeSays(0, 100, 101) && rangeSays(0, 100, -1));
+assert.equal(rangeSays(0, 100, 100) + rangeSays(0, 100, NaN) + rangeSays(5, 5, 7), '');
+assert.deepEqual([nextRange(0, 100, [], 4), nextRange(0, 100, [{ from: 90 }], 4), nextRange(0, 100, [{ from: -60 }], 4)], [0, 100, 0]);
+
+console.log('XRules page: in order.');
 
 // The fields `problems` names, in its order.
 const bad = (patch, nodes, stored) => problems({ id: 'n1', x: 0, y: 0, ...patch }, nodes, stored).map((p) => p.field);

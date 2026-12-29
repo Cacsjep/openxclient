@@ -8,7 +8,7 @@ import { menuAt, closeDialogs, isMenuKey } from './ui.js';
 import { addDialog } from './xadd.js';
 import { changeWords, copyOf, daysList, hostOf, nodeKind, quoted, RELATIONS } from './xwords.js';
 import { bare, isStep, restored } from './xsecret.js';
-import { problems } from './xcheck.js';
+import { problems, wiringLacks } from './xcheck.js';
 
 const NODES_AT_MOST = 40;
 const WIRES_AT_MOST = 80;
@@ -107,7 +107,8 @@ export function nodeWords(node, nodes = []) {
       return say(label || 'Event', node.event ? (n ? `${n} ${n === 1 ? 'source' : 'sources'}` : 'Any source') : '');
     }
     case 'hook': {
-      if ((node.picks || []).some((p) => !p.name || (p.from !== 'text' && !p.path))) need.push('Finish the values');
+      // A row left wholly empty is dropped by the service and says nothing.
+      if ((node.picks || []).some((p) => (p.name || p.path) && (!p.name || (p.from !== 'text' && !p.path)))) need.push('Finish the values');
       signInNeeds(node, need);
       return say(label || 'HTTP request arrives', node.auth === 'none' ? 'No sign-in' : SIGN_INS[node.auth] || '');
     }
@@ -120,7 +121,7 @@ export function nodeWords(node, nodes = []) {
     case 'mqtt': {
       chosen(node.connector, 'Choose the connector');
       chosen(node.topic, 'Type a topic');
-      if ((node.picks || []).some((p) => !p.name || (p.from === 'json' && !p.path))) need.push('Finish the values');
+      if ((node.picks || []).some((p) => (p.name || p.path) && (!p.name || (p.from === 'json' && !p.path)))) need.push('Finish the values');
       return say(label || 'MQTT message', node.topic, node.connectorName);
     }
     case 'mqttSend': {
@@ -548,9 +549,16 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
   const truthOf = (id) => (typeof status[id]?.on === 'boolean' ? status[id].on : undefined);
   const truth = (on) => (on === undefined ? null : h('span', { class: `xr-truth${on ? ' xr-true' : ''}` }, ` · ${on}`));
 
+  /** `describe`, and of a node that Save refuses for its wiring that too. Not what opens the dialog of a new node. */
+  function wordsOf(node) {
+    const words = describe(node, data.nodes);
+    const lack = wiringLacks(node, data.wires);
+    return lack ? { ...words, missing: true, lines: words.missing ? [...words.lines, lack] : [lack, ...words.lines] } : words;
+  }
+
   function drawNode(node, v) {
     const kind = KINDS[node.kind];
-    const words = describe(node, data.nodes);
+    const words = wordsOf(node);
     const shape = shapeOf(node.kind);
     const conditions = node.kind === 'only' ? conditionsOf(node.id) : [];
     const wanting = [words, ...conditions.map((c) => describe(c, data.nodes))].find((w) => w.missing);
@@ -608,7 +616,7 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
     const v = views.get(id);
     const node = nodeOf(id);
     if (!v?.status || !node) return;
-    const words = describe(node, data.nodes);
+    const words = wordsOf(node);
     const shape = shapeOf(node.kind);
     const lines = status[id]?.lines || [];
     const tone = lines.some((l) => l.tone === 'bad') ? 'bad' : ['ok', 'off'].find((t) => lines.every((l) => l.tone === t)) || '';
@@ -1290,14 +1298,19 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
       choose({ wire: keyOf(wire) });
       live.textContent = `Wire from ${describe(nodeOf(wire.from)).title} to ${describe(nodeOf(wire.to)).title}`;
     } else if (k === 'a') {
-      const n = picked();
-      if (n && KINDS[n.kind].out) openAfter(n.id);
-      else openAdd();
+      addKey();
     } else return;
     e.preventDefault();
     e.stopPropagation();
   }
   el.addEventListener('keydown', keys);
+
+  /** The key "A": after the chosen node, else any node. */
+  function addKey() {
+    const n = picked();
+    if (n && KINDS[n.kind].out) openAfter(n.id);
+    else openAdd();
+  }
 
   // ---------- what the page calls
 
@@ -1386,6 +1399,7 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
     /** The words of the nodes are drawn again: a name has arrived. */
     repaint: () => render(),
     openAdd,
+    addKey,
     paintPress,
     getRule: () => copyOf(data),
     update,
@@ -1399,7 +1413,9 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
     add: (kind, at, params) => add(kind, at, undefined, params),
     /** A copy of node `id`, or null. */
     node: (id) => { const n = nodeOf(id); return n ? copyOf(n) : null; },
-    focus: () => viewport.focus({ preventScroll: true }),
-    stop: () => { sized.disconnect(); stop(); },
+    stop: () => {
+      sized.disconnect();
+      stop();
+    },
   };
 }

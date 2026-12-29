@@ -79,7 +79,7 @@ const sent = (p, more) => ({ name: p.name, ...(kindOf(p) === 'number' ? { unit: 
 /** The dialog of a new point (`p` null) or of the name and unit of one. */
 export async function editPoint(p) {
   const name = field('Name', p?.name || '');
-  const unit = field('Unit', p?.unit || '', { maxlength: '20' });
+  const unit = field('Unit', p?.unit || '', { maxlength: '16' }); // the service's UNIT_MOST
   let kind = kindOf(p);
   let value = null; // what the new point begins with, by its kind
   const rest = h('div', { class: 'dash-col dash-gap' });
@@ -255,6 +255,7 @@ export function pointsView({ told }) {
     /** The search for the page actions, empty each time it is put there. */
     finder() {
       term = '';
+      paint(); // else the table stays filtered under an empty box
       field = h('ak-field', { type: 'search', placeholder: 'Search data points…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
       return findToggle(field, 'Search data points');
     },

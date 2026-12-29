@@ -26,7 +26,7 @@ const LIMIT_AT_MOST: usize = 50;
 const OTHERS_AT_MOST: usize = 5;
 
 /// The kinds, in the order that decides between two equally good names.
-const KINDS: &[&str] = &["camera", "group", "view", "dashboard", "alarmview", "map", "page", "recorder", "hardware", "microphone", "speaker", "input", "output", "metadata", "user", "role", "usergroup"];
+const KINDS: &[&str] = &["camera", "group", "view", "dashboard", "alarmview", "map", "page", "recorder", "hardware", "microphone", "speaker", "input", "output", "metadata", "user", "role", "usergroup", "xrule", "datapoint", "connector"];
 
 /// The kinds that are devices: the word of the route `/api/devices/{kind}` for each.
 const DEVICES: &[(&str, &str)] = &[("camera", "cameras"), ("microphone", "microphones"), ("speaker", "speakers"), ("metadata", "metadata"), ("input", "inputs"), ("output", "outputs")];
@@ -56,6 +56,7 @@ const PAGES: &[(&str, &str, &str, bool)] = &[
     ("rx:genericevents", "Generic events", "Rules and events › Events", false),
     ("rx:alarmdefs", "Alarm definitions", "Rules and events", false),
     ("xrules", "XRules", "Rules and events", true),
+    ("xrules/points", "Data points", "Rules and events › XRules", true),
     ("xrules/connectors", "Connectors", "Rules and events › XRules", true),
     ("viewitems", "Visuals", "", true),
     ("dashboards", "Dashboards", "Visuals", true),
@@ -194,9 +195,10 @@ fn score(name: &str, at: &str, words: &[String]) -> Option<u32> {
     Some(total)
 }
 
-/// Without the devices that are switched off. A recording server is no device and stays, whatever its state.
+/// Without the devices that are switched off. A recording server, a rule of XRules and a connector are no devices and
+/// stay, whatever their state: "why did it not run" is asked of one that is off.
 fn switched_on(things: &mut Vec<Thing>) {
-    things.retain(|t| !t.disabled || t.kind == "recorder");
+    things.retain(|t| !t.disabled || matches!(t.kind, "recorder" | "xrule" | "connector"));
 }
 
 /// The best `limit` of what fits, and whether there is more.
@@ -375,6 +377,19 @@ async fn read(kind: &'static str, app: &App, me: &Me, shared: &Shared) -> Result
             out.extend(list(&answer, "items").iter().map(|m| Thing::new("map", text(m, "id"), text(m, "name"), if text(m, "kind") == "geo" { "Geographic map" } else { "Floor plan" })));
         }
         "page" => out = pages(me.admin),
+        // OpenXClient's own, so only administrators find them (`admin_only` of their routes). Names alone.
+        "xrule" if me.admin => {
+            out.extend(app.xrules.list().into_iter().map(|r| Thing { disabled: !r.enabled, ..Thing::new("xrule", &r.id.to_string(), &r.name, "") }));
+        }
+        "datapoint" if me.admin => {
+            for p in app.points.list() {
+                let of = p.source.and_then(|s| app.connectors.get(s.connector)).map(|c| c.name).unwrap_or_default();
+                out.push(Thing::new("datapoint", &p.id.to_string(), &p.name, of));
+            }
+        }
+        "connector" if me.admin => {
+            out.extend(app.connectors.list().into_iter().map(|c| Thing { disabled: !c.enabled, ..Thing::new("connector", &c.id.to_string(), &c.name, c.kind.word()) }));
+        }
         "user" => {
             let data = asked(&shared.data)?;
             out.extend(list(&data, "users").iter().map(|u| Thing::new("user", text(u, "sid"), text(u, "displayName"), text(u, "account"))));
@@ -522,7 +537,7 @@ mod tests {
     #[test]
     fn pages_of_our_own_are_for_administrators() {
         let of = |admin: bool| pages(admin).into_iter().map(|t| t.id).collect::<Vec<_>>();
-        for own in ["groups", "activity", "connection", "xrules", "xrules/connectors", "dashboards", "alarmviews", "mslog:events", "assistants", "objecttools"] {
+        for own in ["groups", "activity", "connection", "xrules", "xrules/points", "xrules/connectors", "dashboards", "alarmviews", "mslog:events", "assistants", "objecttools"] {
             assert!(of(true).iter().any(|k| k == own), "{own}");
             assert!(!of(false).iter().any(|k| k == own), "{own}");
         }
@@ -580,6 +595,28 @@ mod tests {
             let said = answer(pairs).await;
             assert!(said.get("otherKinds").is_none(), "{pairs:?}: {said}");
         }
+    }
+
+    #[tokio::test]
+    async fn rules_data_points_and_connectors_are_found_by_administrators_alone_with_no_address() {
+        let (app, _) = crate::api::tests::served("find-xrules", None, true).await;
+        app.xrules.save(crate::xrules::Rule { id: uuid::Uuid::new_v4(), name: "Gate watch".into(), enabled: false, modified: Default::default(), nodes: vec![], wires: vec![] }).unwrap();
+        app.connectors.add("Gate meter".into(), false, crate::connectors::Kind::Modbus { host: "192.0.2.7".into(), port: 502 }).unwrap();
+        let asked = |name: &'static str, admin: bool| {
+            let me = crate::api::tests::sign_in(&app, name, name, admin, "http://127.0.0.1:9");
+            let q = [("q", "gate"), ("kinds", "xrule,datapoint,connector"), ("disabled", "no")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let found = find(State(app.clone()), Extension(me), Query(q));
+            async move { found.await.unwrap().0 }
+        };
+        let said = asked("find-xr-boss", true).await;
+        let things: Vec<(&str, &str, &str, &str)> = list(&said, "things").iter().map(|t| (text(t, "kind"), text(t, "name"), text(t, "where"), text(t, "state"))).collect();
+        // Switched off, and still found: they are no devices.
+        assert!(things.contains(&("xrule", "Gate watch", "", "disabled")), "{said}");
+        assert!(things.contains(&("connector", "Gate meter", "Modbus", "disabled")), "{said}");
+        // "gate" is in the place of the points of that connector.
+        assert!(things.contains(&("datapoint", "Connected", "Gate meter", "")), "{said}");
+        assert!(!said.to_string().contains("192.0.2.7"), "{said}");
+        assert_eq!(list(&asked("find-xr-sub", false).await, "things"), &[] as &[Value]);
     }
 
     #[test]

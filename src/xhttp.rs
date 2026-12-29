@@ -13,7 +13,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use ring::rand::SecureRandom;
 use serde::{Deserialize, Serialize};
 
-use crate::rtspcheck;
+use crate::rtspcheck::{self, Hash};
 
 const URL_AT_MOST: usize = 2000;
 pub const HEADERS_AT_MOST: usize = 10;
@@ -37,6 +37,8 @@ pub const BUILT_IN: [&str; 7] = ["rule", "time", "event", "eventId", "source", "
 const SEND_WITHIN: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 /// Of an answer this much is read and thrown away.
 const ANSWER_AT_MOST: usize = 64 * 1024;
+/// And for this long: the status is there, an answer that never ends does not take it away.
+const REST_WITHIN: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 1000 });
 /// The realm of the sign-in of an incoming request.
 const REALM: &str = "OpenXClient";
 const NONCES_AT_MOST: usize = 1000;
@@ -763,8 +765,11 @@ fn unanswered(e: reqwest::Error) -> String {
         "No answer in time. It may have arrived all the same"
     } else if e.is_connect() {
         "The server could not be reached"
-    } else {
+    } else if e.is_builder() {
         "The request could not be sent"
+    } else {
+        // Closed without an answer, or no valid HTTP: the request was on its way.
+        "The server gave no valid answer. The request may have arrived all the same"
     }
     .to_string()
 }
@@ -833,9 +838,9 @@ pub async fn send(request: &Request, values: &Values) -> Result<String, String> 
         Scheme::None => String::new(),
         _ => request.secret.open().ok_or(CANNOT_READ)?,
     };
-    let work = async {
-        let mut answer = exchange(request, &secret, values).await?;
-        let status = answer.status();
+    let mut answer = tokio::time::timeout(SEND_WITHIN, exchange(request, &secret, values)).await.unwrap_or_else(|_| Err("No answer in time. It may have arrived all the same".to_string()))?;
+    let status = answer.status();
+    let rest = async {
         let mut read = 0;
         // Read and thrown away, so that the server is not cut off in the middle of its answer.
         while read < ANSWER_AT_MOST {
@@ -844,16 +849,17 @@ pub async fn send(request: &Request, values: &Values) -> Result<String, String> 
                 _ => break,
             }
         }
-        let code = status.as_u16();
-        if status.is_success() {
-            Ok(format!("Sent, answered {code}"))
-        } else if status.is_redirection() {
-            Err(format!("The server answered {code}. Redirects are not followed"))
-        } else {
-            Err(format!("The server answered {code}"))
-        }
     };
-    tokio::time::timeout(SEND_WITHIN, work).await.unwrap_or_else(|_| Err("No answer in time. It may have arrived all the same".to_string()))
+    // Whether the rest came changes nothing of what the status says.
+    let _ = tokio::time::timeout(REST_WITHIN, rest).await;
+    let code = status.as_u16();
+    if status.is_success() {
+        Ok(format!("Sent, answered {code}"))
+    } else if status.is_redirection() {
+        Err(format!("The server answered {code}. Redirects are not followed"))
+    } else {
+        Err(format!("The server answered {code}"))
+    }
 }
 
 // ---------- who is calling
@@ -905,22 +911,10 @@ fn count_nonce(value: &str, key: &str, count: u32) -> bool {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Hash {
-    Md5,
-    Sha256,
-}
-
 /// The answer of a digest sign-in with `qop=auth` (RFC 7616).
 #[allow(clippy::too_many_arguments)]
 fn digest(hash: Hash, user: &str, realm: &str, password: &str, method: &str, uri: &str, nonce: &str, count: &str, own: &str) -> Option<String> {
-    let of = |text: String| match hash {
-        Hash::Md5 => crate::win::md5(text.as_bytes()).map(|b| hex(&b)),
-        Hash::Sha256 => Some(hex(&sha256(text.as_bytes()))),
-    };
-    let first = of(format!("{user}:{realm}:{password}"))?;
-    let second = of(format!("{method}:{uri}"))?;
-    of(format!("{first}:{nonce}:{count}:{own}:auth:{second}"))
+    rtspcheck::digest_response(hash, None, rtspcheck::Login { user, password }, realm, method, uri, nonce, Some((count, own)))
 }
 
 /// One incoming request, as far as its sign-in needs it.
@@ -944,7 +938,8 @@ pub enum Verdict {
 
 /// What stands behind the word of an `Authorization` line.
 fn scheme_of<'a>(headers: &'a HeaderMap, scheme: &str) -> Option<&'a str> {
-    let line = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
+    // As UTF-8 (a digest header writes a user name as it is); `to_str` would take plain ASCII alone.
+    let line = std::str::from_utf8(headers.get(axum::http::header::AUTHORIZATION)?.as_bytes()).ok()?;
     let (word, rest) = line.split_once(' ')?;
     word.eq_ignore_ascii_case(scheme).then(|| rest.trim())
 }
@@ -1002,11 +997,8 @@ fn admit_digest(hook: &Hook, secret: &str, calling: &Calling) -> Verdict {
     let Some(given) = scheme_of(calling.headers, "Digest") else { return refused(false, false) };
     let all = rtspcheck::parameters(given);
     let of = |key: &str| all.iter().find(|(k, _)| k == key).map_or("", |(_, v)| v.as_str());
-    let hash = match of("algorithm") {
-        a if a.is_empty() || a.eq_ignore_ascii_case("MD5") => Hash::Md5,
-        a if a.eq_ignore_ascii_case("SHA-256") => Hash::Sha256,
-        _ => return refused(true, false),
-    };
+    // The challenges offer no "-sess" one.
+    let Some((hash, false)) = Hash::named(of("algorithm")) else { return refused(true, false) };
     // Some clients name the whole address, most the path and query.
     let uri = of("uri");
     let asked = uri == calling.uri || uri.split_once("://").is_some_and(|(_, rest)| rest.split_once('/').is_some_and(|(_, after)| calling.uri.strip_prefix('/') == Some(after)));
@@ -1276,7 +1268,7 @@ mod tests {
     }
 
     fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
-        pairs.iter().map(|(n, v)| (HeaderName::from_static(n), HeaderValue::from_str(v).unwrap())).collect()
+        pairs.iter().map(|(n, v)| (HeaderName::from_static(n), HeaderValue::from_bytes(v.as_bytes()).unwrap())).collect()
     }
 
     fn call(hook: &Hook, uri: &str, sent: &[(&'static str, &str)]) -> Verdict {
@@ -1358,6 +1350,98 @@ mod tests {
             assert!(challenges[0].ends_with("stale=true"));
             assert_eq!(send(line("open sesame", "00000002", &nonce, path)), Verdict::Allowed);
         }
+    }
+
+    #[test]
+    fn a_user_name_beyond_ascii_signs_in_and_bytes_that_are_no_utf_8_do_not() {
+        let hook = |auth| Hook { key: KEY.into(), auth, user: "Jörg".into(), ..Hook::default() };
+        let path = "/api/hook/0123456789abcdef0123456789abcdef";
+        let digest_hook = hook(Scheme::Digest);
+        let Verdict::Refused { challenges, .. } = call(&digest_hook, path, &[]) else { panic!() };
+        let nonce = challenges[0].split("nonce=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+        let response = digest(Hash::Md5, "Jörg", REALM, "open sesame", "POST", path, &nonce, "00000001", "own").unwrap();
+        let line = format!("Digest username=\"Jörg\", realm=\"{REALM}\", nonce=\"{nonce}\", uri=\"{path}\", qop=auth, nc=00000001, cnonce=\"own\", response=\"{response}\"");
+        assert_eq!(call(&digest_hook, path, &[("authorization", &line)]), Verdict::Allowed);
+        let mut headers = HeaderMap::new();
+        headers.insert(HeaderName::from_static("authorization"), HeaderValue::from_bytes(b"Digest username=\"J\xf6rg\"").unwrap());
+        assert_eq!(scheme_of(&headers, "Digest"), None);
+    }
+
+    /// A server that answers each request of a connection as `answer` says and then leaves it open, or closes it.
+    async fn raw(answer: fn(&str) -> (&'static str, bool)) -> SocketAddr {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let (mut seen, mut chunk) = (Vec::new(), [0u8; 4096]);
+                    while let Ok(read @ 1..) = stream.read(&mut chunk).await {
+                        seen.extend_from_slice(&chunk[..read]);
+                        if !seen.ends_with(b"\r\n\r\n") {
+                            continue;
+                        }
+                        let (said, close) = answer(&String::from_utf8_lossy(&seen));
+                        seen.clear();
+                        if stream.write_all(said.as_bytes()).await.is_err() || close {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        at
+    }
+
+    #[tokio::test]
+    async fn the_status_stays_when_the_answer_never_ends_also_after_a_digest_challenge() {
+        const UNENDING: &str = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nab";
+        let at = raw(|_| (UNENDING, false)).await;
+        assert_eq!(send(&request(&format!("http://{at}/a")), &values()).await, Ok("Sent, answered 200".to_string()));
+        let at = raw(|asked| {
+            if asked.to_ascii_lowercase().contains("authorization: digest") {
+                (UNENDING, false)
+            } else {
+                ("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"x\", Digest realm=\"cam\", nonce=\"abc\", qop=\"auth\", algorithm=SHA-256\r\nContent-Length: 0\r\n\r\n", false)
+            }
+        }).await;
+        let mut signed = Request { auth: Scheme::Digest, user: "u".into(), secret: Secret { value: "p".into(), ..Secret::default() }, ..request(&format!("http://{at}/a")) };
+        signed.secret.seal().unwrap();
+        assert_eq!(send(&signed, &values()).await, Ok("Sent, answered 200".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_closes_or_answers_no_http_may_have_got_the_request() {
+        const NO_ANSWER: &str = "The server gave no valid answer. The request may have arrived all the same";
+        for at in [raw(|_| ("", true)).await, raw(|_| ("hello there\r\n\r\n", true)).await] {
+            assert_eq!(send(&request(&format!("http://{at}/a")), &values()).await, Err(NO_ANSWER.to_string()), "{at}");
+        }
+        // Nothing listens: not sent.
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        assert_eq!(send(&request(&format!("http://{free}/a")), &values()).await, Err("The server could not be reached".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_self_signed_server_is_called_only_when_the_node_allows_an_untrusted_certificate() {
+        let (cert, key, _) = crate::tls::tests::made(&["vms.example"], -1, 30);
+        let config = axum_server::tls_rustls::RustlsConfig::from_pem(cert.into_bytes(), key.into_bytes()).await.unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let site = axum::Router::new().fallback(|| async { "ok" });
+        tokio::spawn(axum_server::from_tcp_rustls(listener, config).unwrap().serve(site.into_make_service()));
+        let checked = request(&format!("https://127.0.0.1:{port}/a"));
+        assert!(send(&checked, &values()).await.is_err_and(|why| why.starts_with("The certificate of the server is not trusted")));
+        assert_eq!(send(&Request { any_certificate: true, ..checked }, &values()).await, Ok("Sent, answered 200".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_name_that_leads_to_a_link_local_address_is_not_called() {
+        use reqwest::dns::Resolve;
+        // A name written as an address is looked up without any DNS.
+        let resolve = |name: &str| Callable.resolve(name.parse().unwrap());
+        assert!(resolve("169.254.169.254").await.is_err());
+        assert!(resolve("127.0.0.1").await.is_ok());
     }
 
     #[tokio::test]

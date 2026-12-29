@@ -596,6 +596,7 @@ function configure(kind, id, host) {
     if (!S.admin) throw new Error('This page is for administrators.');
     return go(`${kind === 'map' ? 'map' : 'dash'}:${idOf(id)}`);
   }
+  if (['xrule', 'datapoint', 'connector'].includes(kind) && !S.admin) throw new Error('This page is for administrators.');
   const x = typeof id === 'string' ? host.look(kind, id) : null;
   const run = kind === 'camera' ? x?.page : x?.run;
   if (!run) throw new Error('There is no such page here.');

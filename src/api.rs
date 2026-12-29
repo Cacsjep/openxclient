@@ -976,7 +976,7 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     let rid = crate::log::given_id(request.headers().get("x-request-id").and_then(|v| v.to_str().ok())).unwrap_or_else(crate::log::new_id);
     let method = request.method().clone();
     // The query of a hook may hold its key: nothing of it is written, nor of the map's address for Smart Client.
-    let query = if path.starts_with(HOOKS) || path.starts_with(TILES) { String::new() } else { shown_query(&path, request.uri().query()) };
+    let query = if secret_address(&path).is_some() { String::new() } else { shown_query(&path, request.uri().query()) };
     let peer = request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip().to_canonical().to_string()).unwrap_or_default();
     let agent: String = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").chars().take(160).collect();
     let socket = request.headers().get(header::UPGRADE).is_some();
@@ -1068,19 +1068,31 @@ const HOOKS: &str = "/api/hook/";
 /// Where the tiles for Smart Client are (`smarttiles::tile`).
 const TILES: &str = "/api/tiles/";
 
+/// Whether an address is one of `HOOKS` or `TILES`, and what follows from there, the key first. An address typed by
+/// hand must not put the key out of reach, so it is read more forgivingly than it is routed: `%XX` decoded, "\" as
+/// "/", no empty or "." part, the case of the two words not heeded.
+fn secret_address(path: &str) -> Option<(&'static str, Vec<String>)> {
+    let decoded = support::percent_decoded(path).replace('\\', "/");
+    let mut parts = decoded.split('/').filter(|p| !p.is_empty() && *p != ".");
+    if !parts.next()?.eq_ignore_ascii_case("api") {
+        return None;
+    }
+    let word = parts.next()?;
+    let prefix = [HOOKS, TILES].into_iter().find(|p| p.trim_matches('/').strip_prefix("api/").is_some_and(|own| own.eq_ignore_ascii_case(word)))?;
+    Some((prefix, parts.map(str::to_string).collect()))
+}
+
 /// The last part of the address of a hook is its secret, and so is the part after `TILES`: a line shows its first
 /// four characters.
 fn hidden_path(path: &str) -> std::borrow::Cow<'_, str> {
-    let first = |key: &str| key.chars().take(4).collect::<String>();
-    if let Some(rest) = path.strip_prefix(TILES) {
-        // A doubled slash in an address typed by hand must not put the key out of this reach.
-        let rest = rest.trim_start_matches('/');
-        let (key, after) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-        return format!("{TILES}{}…{after}", first(key)).into();
-    }
-    match path.strip_prefix(HOOKS) {
-        Some(key) if !key.is_empty() => format!("{HOOKS}{}…", first(key)).into(),
-        _ => path.into(),
+    let Some((prefix, parts)) = secret_address(path) else { return path.into() };
+    let Some((key, after)) = parts.split_first() else { return path.into() };
+    let first: String = key.chars().take(4).collect();
+    if prefix == TILES {
+        let after: String = after.iter().map(|p| format!("/{p}")).collect();
+        format!("{TILES}{first}…{after}").into()
+    } else {
+        format!("{HOOKS}{first}…").into()
     }
 }
 
@@ -11763,6 +11775,21 @@ mod tests {
         assert_eq!(super::hidden_path(&address), format!("/api/hook/{}…", &key[..4]));
     }
 
+    #[tokio::test]
+    async fn a_key_in_an_address_stays_out_of_the_log_however_the_address_is_spelled() {
+        let (_app, at) = served("hidden-keys", None, true).await;
+        let key = uuid::Uuid::new_v4().simple().to_string();
+        let spelled = [format!("/api//hook/{key}"), format!("/api/%68ook/{key}"), format!("/api/HOOK/{key}"), format!("/api/./hook//{key}"), format!("/api//Tiles/{key}/light/0/0/0.png")];
+        for (i, path) in spelled.iter().enumerate() {
+            let rid = format!("rid0hidden{i:02}");
+            ask(at, "GET", &format!("{path}?k=Query-Secret-{key}"), &[("X-Request-Id", &rid)], "").await;
+            let lines = lines_of(&rid);
+            assert!(lines.iter().any(|l| l.2.contains(&format!("{}…", &key[..4]))), "{path}: {lines:?}");
+        }
+        assert!(crate::log::seen().iter().all(|l| !l.contains(&key)));
+        assert_eq!(super::hidden_path("/api/cameras/abc"), "/api/cameras/abc");
+    }
+
     /// PUT with the key "new": the route and the save both take what is stored, and the wish must
     /// get through both.
     #[tokio::test]
@@ -11798,6 +11825,28 @@ mod tests {
         assert!(crate::xhttp::is_key(other) && other != key, "{other}");
         assert_eq!(ask(at, "POST", &address, &[], "").await, (404, "There is no such address".into()));
         assert_eq!(ask(at, "POST", &format!("/api/hook/{other}"), &[], "").await.0, 401);
+    }
+
+    /// A PUT of a rule changed meanwhile is told so, not to type a secret again for what it still holds.
+    #[tokio::test]
+    async fn a_rule_changed_meanwhile_is_said_before_a_secret_is_asked_for_again() {
+        let (_app, at) = served("xrules-stale-secret", None, true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let asked = json!({ "name": "Call", "enabled": false, "wires": [], "nodes": [{ "id": "c", "x": 0, "y": 0, "kind": "http", "url": "https://vms.example/a", "auth": "bearer", "secret": { "value": "Hook-Route-3" } }] });
+        let (status, made) = ask_json(at, "POST", "/api/xrules", &me, &asked.to_string()).await;
+        assert_eq!(status, 200, "{made}");
+        let path = format!("/api/xrules/{}", made["id"].as_str().unwrap());
+        let mut renamed = made.clone();
+        renamed["name"] = json!("Call 2");
+        let (status, renamed) = ask_json(at, "PUT", &path, &me, &renamed.to_string()).await;
+        assert_eq!(status, 200, "{renamed}");
+        let mut other = made.clone();
+        other["nodes"][0]["url"] = json!("https://other.example/a");
+        let (status, said) = ask(at, "PUT", &path, &me, &other.to_string()).await;
+        assert_eq!(status, 409, "{said}");
+        other["modified"] = renamed["modified"].clone();
+        let (status, said) = ask(at, "PUT", &path, &me, &other.to_string()).await;
+        assert!(status == 400 && said.contains("Type the password, token or key"), "{status} {said}");
     }
 
     /// A rule that picks values from what arrives at its hook and writes them into data points.

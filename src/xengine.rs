@@ -7,7 +7,7 @@
 //! A "Data point changes" node is started by the changes of the data points (points.rs).
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -35,7 +35,7 @@ use crate::xhttp::{self, Picked};
 use crate::xmeta;
 use crate::xmodbus::{self, Fault, Register};
 use crate::xmqtt::{self, REFUSED_TOPIC};
-use crate::xrules::{applied, as_number, is_action, point_of, set_from, title, words, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
+use crate::xrules::{applied, as_number, is_action, new_event, point_of, set_from, title, words, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
 
 pub const RULES_AT_MOST: usize = 200;
 /// The rows of the run log that are kept.
@@ -50,6 +50,11 @@ const NAME_WITHIN: Duration = Duration::from_millis(if cfg!(test) { 500 } else {
 const STOPPED_EVERY_MS: i64 = 10_000;
 /// Runs whose actions are carried out at once.
 const RUNS_AT_ONCE: usize = 32;
+/// Runs of one rule that wait to be carried out, and how long one may wait.
+const RUNS_WAITING_AT_MOST: usize = 64;
+const RUN_WAITS_AT_MOST: Duration = Duration::from_secs(60);
+/// The setting that holds the minute since 1970 a "Time" node last struck in.
+const STRUCK: &str = "xrulesStruck";
 /// Rows of the run log that wait to be written.
 const QUEUE_AT_MOST: usize = 500;
 /// Events passed on to the feed in a second, and pages that may want it at once.
@@ -289,7 +294,7 @@ struct Entered {
 struct Polled {
     /// The point and its connector as they were: what was changed is read anew.
     stamp: (DateTime<Utc>, DateTime<Utc>),
-    /// Readings in a row that the device answered with no.
+    /// Readings of this value in a row that the device answered with no, or did not answer.
     fails: u32,
     /// When it is read next; none: at once.
     due: Option<tokio::time::Instant>,
@@ -370,6 +375,11 @@ struct Line {
     waiting: HashMap<u16, oneshot::Sender<Result<String, String>>>,
     /// The data points that hear a topic, with the topic and path each had when it was last looked at.
     points: HashMap<Uuid, (String, String)>,
+    /// What was wanted then, when the connector was last changed and how often it was switched or
+    /// changed in more than its name.
+    wanted: BTreeSet<(String, u8)>,
+    modified: Option<DateTime<Utc>>,
+    restarts: u64,
 }
 
 impl Line {
@@ -385,10 +395,11 @@ impl Line {
     /// What a node that waits for `topic` says; none: the broker did not answer yet.
     fn of(&self, topic: &str) -> Option<(bool, &'static str)> {
         let holds = |all: &HashSet<String>| all.iter().any(|filter| filter == topic || xmqtt::covers(filter, topic));
-        if holds(&self.refused) {
-            return Some((false, REFUSED_TOPIC));
+        // What one the broker took brings is heard, also where a wider one was refused.
+        if holds(&self.granted) {
+            return Some((true, LISTENING));
         }
-        holds(&self.granted).then_some((true, LISTENING))
+        holds(&self.refused).then_some((false, REFUSED_TOPIC))
     }
 }
 
@@ -418,6 +429,29 @@ pub(crate) fn service_token(recorders: Arc<Recorders>) -> UserToken {
             if fresh { recorders.token.refused(&token).await.map_err(|e| e.message) } else { Ok(token) }
         })
     })
+}
+
+/// A run with actions that waits for its turn.
+struct Queued {
+    rule: Arc<Rule>,
+    run: Run,
+    how: How,
+    /// Not carried out when its turn comes later than this.
+    latest: Instant,
+    /// The request that started it, for its lines in the log and in Activity.
+    rid: String,
+    assistant: bool,
+}
+
+/// Lets the queue of a rule go when what works it panics: the next run begins another.
+struct Worker(Arc<XRules>, Uuid);
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.runs().remove(&self.1);
+        }
+    }
 }
 
 /// A run that came out of the memory, with what was decided about it under the lock.
@@ -474,7 +508,7 @@ fn now_at(at: i64, points: &HashMap<Uuid, Now>) -> Moment<'_> {
     let local = DateTime::from_timestamp_millis(at).unwrap_or_default().with_timezone(&Local);
     let weekday = u8::try_from(local.weekday().number_from_monday()).unwrap_or(1);
     let minute = u16::try_from(local.hour() * 60 + local.minute()).unwrap_or(0);
-    Moment { at, weekday, minute, points, picks: &[] }
+    Moment { at, weekday, minute, points, picks: &[], event: 0 }
 }
 
 fn missing(name: &str) -> String {
@@ -679,6 +713,8 @@ pub struct XRules {
     /// The second the feed is in, what it passed on in it, and what it left out since.
     passed: Mutex<(Instant, u32, u64)>,
     running: Arc<Semaphore>,
+    /// By rule, the runs that wait, oldest first. A rule is here exactly while a task works its queue.
+    runs: Mutex<HashMap<Uuid, VecDeque<Queued>>>,
     /// Open live sockets of the pages of the rules, by the SID of their user.
     pages: Mutex<HashMap<String, usize>>,
     sockets: crate::live::Sockets,
@@ -698,7 +734,15 @@ pub struct XRules {
 impl XRules {
     pub fn new(store: Arc<Store>, conn: Arc<Conn>, recorders: Arc<Recorders>, wall: Arc<Wall>, points: Arc<Points>, connectors: Arc<Connectors>, live: Arc<crate::live::Live>) -> Arc<XRules> {
         carry_over(&store);
-        let held = store.xrules().into_iter().map(|r| (r.id, Live::new(r))).collect();
+        let mut held: HashMap<Uuid, Live> = store.xrules().into_iter().map(|r| (r.id, Live::new(r))).collect();
+        // A start within the minute a "Time" node struck does not strike it again.
+        let now = Utc::now().timestamp_millis();
+        if store.setting(STRUCK).and_then(|m| m.parse::<i64>().ok()) == Some(now.div_euclid(60_000)) {
+            for live in held.values_mut() {
+                let rule = live.rule.clone();
+                live.memory.take_over(None, &rule, now);
+            }
+        }
         let recordings = crate::xrecord::Recordings::new(store.clone(), live.clone(), service_token(recorders.clone()));
         let changes = Mutex::new(Some(points.changes()));
         Arc::new(XRules {
@@ -720,6 +764,7 @@ impl XRules {
             feeds: AtomicUsize::new(0),
             passed: Mutex::new((Instant::now(), 0, 0)),
             running: Arc::new(Semaphore::new(RUNS_AT_ONCE)),
+            runs: Mutex::new(HashMap::new()),
             pages: Mutex::new(HashMap::new()),
             sockets: crate::live::Sockets::default(),
             modbus: xmodbus::Devices::default(),
@@ -732,6 +777,10 @@ impl XRules {
 
     fn held(&self) -> MutexGuard<'_, HashMap<Uuid, Live>> {
         self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn runs(&self) -> MutexGuard<'_, HashMap<Uuid, VecDeque<Queued>>> {
+        self.runs.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn links(&self) -> MutexGuard<'_, HashMap<Uuid, mpsc::Sender<Outgoing>>> {
@@ -1039,18 +1088,19 @@ impl XRules {
     pub fn take(self: &Arc<Self>, event: &Event, members: &HashMap<String, HashSet<String>>) -> usize {
         self.pass_on(event);
         let values = self.points.values();
-        let now = now_at(Utc::now().timestamp_millis(), &values);
+        // One event, however many nodes it fires.
+        let now = Moment { event: new_event(), ..now_at(Utc::now().timestamp_millis(), &values) };
         let came = DateTime::parse_from_rfc3339(&event.time).ok().map(|t| t.timestamp_millis());
         let by = Came { kind: "event", id: event.id.clone(), event: event.kind.clone(), source: event.source.clone(), said: None };
         let how = How { at: came.unwrap_or(now.at), test: false, act: true, came: Some(Arc::new(by)) };
         let mut due = vec![];
         for live in self.held().values_mut().filter(|l| l.rule.enabled) {
             let rule = live.rule.clone();
-            for node in rule.nodes.iter().filter(|n| matches!(&n.kind, Kind::Event(when) if when.matches(event, members))) {
-                if let Some(run) = live.memory.fire(&rule, &node.id, now) {
-                    due.push(live.settle(run, how.clone(), now.at));
-                }
-            }
+            let fired = rule.nodes.iter().filter(|n| matches!(&n.kind, Kind::Event(when) if when.matches(event, members)));
+            let mut runs: Vec<Run> = fired.filter_map(|node| live.memory.fire(&rule, &node.id, now)).collect();
+            // A later node's run may take back what an earlier one said.
+            runs.iter_mut().for_each(|run| live.memory.take_back(run));
+            due.extend(runs.into_iter().map(|run| live.settle(run, how.clone(), now.at)));
         }
         let runs = due.len();
         for d in due {
@@ -1218,6 +1268,17 @@ impl XRules {
     /// connected, and what went wrong.
     #[allow(clippy::too_many_arguments)]
     fn exchanged(&self, connector: Uuid, modified: DateTime<Utc>, unit: u32, doing: Doing, at: &str, of: &str, fault: Option<&Fault>) {
+        self.reached(connector, modified, unit, fault);
+        match fault {
+            // Told by `reached`, as a trouble of connecting.
+            Some(Fault::Unreachable(_)) => {}
+            Some(Fault::Device(said) | Fault::Link(said)) => self.connectors.trouble(connector, modified, doing, at, of, said),
+            None => self.connectors.went_well(connector, modified, doing, at),
+        }
+    }
+
+    /// Whether an exchange with a unit got to the device of a connector.
+    fn reached(&self, connector: Uuid, modified: DateTime<Utc>, unit: u32, fault: Option<&Fault>) {
         let miss = match fault {
             Some(Fault::Link(said)) => Some((Miss::Silent, said.as_str())),
             Some(Fault::Unreachable(said)) => Some((Miss::Connect, said.as_str())),
@@ -1226,13 +1287,7 @@ impl XRules {
         self.connectors.said(connector, modified, unit, miss);
         match fault {
             Some(Fault::Unreachable(said)) => self.connectors.trouble(connector, modified, Doing::Connect, "", "", said),
-            fault => {
-                self.connectors.went_well(connector, modified, Doing::Connect, "");
-                match fault {
-                    Some(Fault::Device(said) | Fault::Link(said) | Fault::Unreachable(said)) => self.connectors.trouble(connector, modified, doing, at, of, said),
-                    None => self.connectors.went_well(connector, modified, doing, at),
-                }
-            }
+            _ => self.connectors.went_well(connector, modified, Doing::Connect, ""),
         }
     }
 
@@ -1245,23 +1300,33 @@ impl XRules {
         }
         self.connectors.in_use(job.connector, &self.units_of(job.connector));
         self.exchanged(job.connector, job.connector_modified, job.register.unit, Doing::Read, &job.point.to_string(), &job.of, got.as_ref().err());
+        // Every other connector with values of that unit hears it too: of a dead unit only one value is tried,
+        // which is one connector's.
+        for other in self.connectors.list().into_iter().filter(|c| c.id != job.connector && c.enabled && c.modbus().is_some_and(|t| t.device() == device)) {
+            let units = self.units_of(other.id);
+            if units.contains(&job.register.unit) {
+                self.connectors.in_use(other.id, &units);
+                self.reached(other.id, other.modified, job.register.unit, got.as_ref().err());
+            }
+        }
         let stamp = (job.modified, job.connector_modified);
         let state = polled.entry(job.point).or_default();
         if state.stamp != stamp {
             *state = Polled { stamp, ..Polled::default() };
         }
         let failed = match &got {
-            Ok(_) => false,
-            Err(Fault::Device(_)) => {
+            Ok(_) => {
+                state.fails = 0;
+                false
+            }
+            // Counted for the value too: others of the unit may answer while this one gets nothing.
+            Err(fault @ (Fault::Device(_) | Fault::Link(_))) => {
                 state.fails = state.fails.saturating_add(1);
-                state.fails >= FAILED_TIMES
+                state.fails >= FAILED_TIMES || (dead && matches!(fault, Fault::Link(_)))
             }
             // Counted for the unit, by who reads.
-            Err(Fault::Link(_) | Fault::Unreachable(_)) => dead,
+            Err(Fault::Unreachable(_)) => dead,
         };
-        if got.is_ok() {
-            state.fails = 0;
-        }
         let every = job.register.every;
         let every = match &got {
             Ok(_) => every,
@@ -1271,8 +1336,8 @@ impl XRules {
         state.due = Some(started + SECOND * every);
         match got {
             Ok(value) => self.points.tell_read(job.point, job.modified, value),
-            Err(Fault::Device(_)) if failed => self.points.not_current(job.point, false),
-            Err(Fault::Link(_) | Fault::Unreachable(_)) if failed => self.not_answering(device, job.register.unit),
+            Err(Fault::Link(_) | Fault::Unreachable(_)) if dead => self.not_answering(device, job.register.unit),
+            Err(_) if failed => self.points.not_current(job.point, false),
             Err(_) => {}
         }
     }
@@ -1352,13 +1417,22 @@ impl XRules {
     /// Holds the connection to a broker as long as a rule needs it, connecting again after one that ended.
     async fn follow_broker(self: Arc<Self>, id: Uuid, mut outbox: mpsc::Receiver<Outgoing>) -> Uuid {
         let key = format!("mqtt {id}");
+        // Connections in a row that did not hold.
         let mut failures = 0u32;
+        // And how many of them the broker had taken before they were lost.
+        let mut opened = 0u32;
+        let mut of = None;
         // When each data point last got a value, for those that get old without one.
         let mut heard = HashMap::new();
         while let Some((broker, modified)) = self.broker_of(id) {
+            // Another broker, or a connector switched meanwhile, has not failed yet.
+            let now = (broker.clone(), self.connectors.restarts(id));
+            if of.as_ref() != Some(&now) {
+                (of, failures, opened) = (Some(now), 0, 0);
+            }
             let began = tokio::time::Instant::now();
             // Ended in order: the connector or what is needed changed.
-            let Err(failed) = self.broker_connection(id, &broker, &mut outbox, &mut heard).await else { continue };
+            let Err(failed) = self.broker_connection(id, &broker, &mut outbox, &mut heard, &mut opened).await else { continue };
             if began.elapsed() >= self.live.pace.healthy {
                 failures = 0;
             }
@@ -1385,8 +1459,21 @@ impl XRules {
         id
     }
 
-    /// One connection, until it ends: why it did, or nothing when it is not the wanted one any more.
-    async fn broker_connection(self: &Arc<Self>, id: Uuid, broker: &xmqtt::Broker, outbox: &mut mpsc::Receiver<Outgoing>, heard: &mut HashMap<Uuid, tokio::time::Instant>) -> Result<(), xmqtt::Failed> {
+    /// The broker took a connection, the `opened`th in a row that has not held yet (0: it holds). The trouble goes on
+    /// until one holds, so that one that comes and goes is told once.
+    fn broker_answers(&self, id: Uuid, modified: DateTime<Utc>, opened: u32) {
+        if opened < FAILED_TIMES {
+            self.connectors.said(id, modified, 0, None);
+        }
+        if opened <= 1 {
+            self.connectors.went_well(id, modified, Doing::Connect, "");
+        }
+    }
+
+    /// One connection, until it ends: why it did, or nothing when it is not the wanted one any more. `opened`
+    /// counts those the broker took, and is 0 again once one has held: at the third in a row that was lost right
+    /// away "Connected" is no longer taken from the sign-in alone.
+    async fn broker_connection(self: &Arc<Self>, id: Uuid, broker: &xmqtt::Broker, outbox: &mut mpsc::Receiver<Outgoing>, heard: &mut HashMap<Uuid, tokio::time::Instant>, opened: &mut u32) -> Result<(), xmqtt::Failed> {
         let opening = xmqtt::open(broker, true);
         tokio::pin!(opening);
         let mut open = loop {
@@ -1398,16 +1485,24 @@ impl XRules {
             }
         };
         crate::log::recovered("xrules", &format!("mqtt {id}"), &format!("the connection to the MQTT broker {}", broker.address()));
+        let took = tokio::time::Instant::now();
+        *opened = opened.saturating_add(1);
         if let Some((_, modified)) = self.broker_of(id).filter(|(wanted, _)| wanted == broker) {
-            self.connectors.said(id, modified, 0, None);
-            self.connectors.went_well(id, modified, Doing::Connect, "");
+            self.broker_answers(id, modified, *opened);
         }
-        let mut line = Line::default();
+        let mut line = Line { restarts: self.connectors.restarts(id), ..Line::default() };
         let mut sent = tokio::time::Instant::now();
+        let mut received = sent;
         let mut pinged: Option<tokio::time::Instant> = None;
         let mut look = tokio::time::interval(LOOK);
+        let mut handled = 0u32;
         loop {
             while let Some(packet) = open.packet()? {
+                // A burst of packets leaves the other tasks their turn.
+                handled = handled.wrapping_add(1);
+                if handled.is_multiple_of(100) {
+                    tokio::task::yield_now().await;
+                }
                 let confirm = match packet {
                     xmqtt::Packet::Publish { topic, payload, retain, id: confirm } => {
                         self.message_came(id, broker, &topic, &payload, retain, heard);
@@ -1450,19 +1545,27 @@ impl XRules {
                     sent = tokio::time::Instant::now();
                 }
             }
+            // A ping when nothing was sent, or nothing came: a broker that hangs is noticed also while
+            // rules keep sending.
             let due = match pinged {
                 Some(at) => at + PONG_WITHIN,
-                None => sent + PING_AFTER,
+                None => sent.min(received) + PING_AFTER,
             };
             tokio::select! {
                 got = open.read() => {
                     got?;
+                    received = tokio::time::Instant::now();
                     // Also a part of a long message says that the broker is there.
                     pinged = None;
                 }
                 Some(out) = outbox.recv(), if line.waiting.len() < RUNS_AT_ONCE => {
                     // Whoever gave up was told it may not have arrived: then it is not sent.
                     if out.answer.is_closed() {
+                        continue;
+                    }
+                    // The connector was changed and the next look ends this connection.
+                    if !self.still_wanted(id, broker) {
+                        out.not_sent("The connector was changed");
                         continue;
                     }
                     let message = out.message;
@@ -1485,11 +1588,23 @@ impl XRules {
                     let points = self.points.read_points(id);
                     let hearing: Vec<(Uuid, &xmqtt::Topic)> = points.iter().filter_map(|p| Some((p.id, p.mqtt.as_ref()?))).collect();
                     let nodes = listening.iter().filter_map(|(rule, at)| waiting_of(rule.nodes.get(*at)?)).map(|w| (w.topic.as_str(), w.qos));
-                    let topics = xmqtt::subscriptions(nodes.chain(hearing.iter().map(|(_, t)| (t.topic.as_str(), t.qos))));
+                    let wanted: BTreeSet<(String, u8)> = nodes.chain(hearing.iter().map(|(_, t)| (t.topic.as_str(), t.qos))).map(|(topic, qos)| (topic.to_string(), qos)).collect();
+                    // Switched off and on, or changed in more than its name, on the same connection: every point is
+                    // new, so that a kept message comes again.
+                    let restarts = self.connectors.restarts(id);
+                    if restarts != line.restarts {
+                        (line.restarts, *opened) = (restarts, 0);
+                        line.points.clear();
+                    }
+                    // What the broker refused is asked for again only when the connector or what is wanted changed.
+                    let again = if line.modified != Some(modified) || line.wanted != wanted { std::mem::take(&mut line.refused) } else { HashSet::new() };
+                    let topics = xmqtt::subscriptions(wanted.iter().map(|(topic, qos)| (topic.as_str(), *qos)), &line.refused);
+                    (line.modified, line.wanted) = (Some(modified), wanted);
                     // A point that is new or starts over: what is subscribed already and covers its topic is asked
                     // for again, so that a kept message comes.
                     let now: HashMap<Uuid, (String, String)> = hearing.iter().map(|(point, t)| (*point, (t.topic.clone(), t.path.clone()))).collect();
-                    let anew: HashSet<String> = now.iter().filter(|(point, of)| line.points.get(*point) != Some(*of)).flat_map(|(_, (topic, _))| line.subscribed.keys().filter(move |filter| xmqtt::covers(filter, topic))).cloned().collect();
+                    let mut anew: HashSet<String> = now.iter().filter(|(point, of)| line.points.get(*point) != Some(*of)).flat_map(|(_, (topic, _))| line.subscribed.keys().filter(move |filter| xmqtt::covers(filter, topic))).cloned().collect();
+                    anew.extend(again);
                     line.points = now;
                     // The new ones first: nothing is missed while one topic takes the place of another.
                     for (topic, qos) in &topics {
@@ -1500,7 +1615,13 @@ impl XRules {
                             sent = tokio::time::Instant::now();
                         }
                     }
-                    for topic in line.subscribed.keys().filter(|t| !topics.contains_key(*t)) {
+                    let mut kept = vec![];
+                    for (topic, qos) in line.subscribed.iter().filter(|(t, _)| !topics.contains_key(*t)) {
+                        // What a wider one is to take the place of stays until the broker took that one.
+                        if !line.refused.contains(topic) && topics.keys().any(|by| xmqtt::covers(by, topic) && !line.granted.contains(by) && !line.refused.contains(by)) {
+                            kept.push((topic.clone(), *qos));
+                            continue;
+                        }
                         let packet_id = line.free_id(&mut open);
                         open.write(&xmqtt::unsubscribe(packet_id, topic)).await?;
                         line.granted.remove(topic);
@@ -1509,14 +1630,19 @@ impl XRules {
                         sent = tokio::time::Instant::now();
                     }
                     line.subscribed = topics;
+                    line.subscribed.extend(kept);
                     for (point, topic) in &hearing {
                         if topic.stale > 0 && heard.get(point).is_some_and(|at| at.elapsed() >= SECOND * 60 * topic.stale) {
                             self.points.not_current(*point, false);
                         }
                     }
                     heard.retain(|point, _| line.points.contains_key(point));
-                    // Of the connector as it is now: a new name alone keeps the connection.
-                    self.connectors.said(id, modified, 0, None);
+                    if took.elapsed() >= self.live.pace.healthy {
+                        *opened = 0;
+                    }
+                    // Of the connector as it is now: a new name alone keeps the connection. A broker that drops
+                    // each connection right after the sign-in is not connected.
+                    self.broker_answers(id, modified, *opened);
                     self.say_of_broker(id, |topic| line.of(topic).map(|(ok, said)| (ok, said.to_string())));
                 }
                 _ = tokio::time::sleep_until(due) => {
@@ -1534,12 +1660,13 @@ impl XRules {
     /// A message of a broker came: the data points of its topic take it, and every node whose topic matches starts
     /// its rule, but for a `kept` one. It is read once for all of them, outside the lock.
     fn message_came(self: &Arc<Self>, connector: Uuid, broker: &xmqtt::Broker, topic: &str, payload: &[u8], kept: bool, heard: &mut HashMap<Uuid, tokio::time::Instant>) {
+        // Not of a connector that was changed or switched meanwhile, up to the look that ends the connection:
+        // no rule starts, and its points start over.
+        let Some((_, modified)) = self.broker_of(connector).filter(|(wanted, _)| wanted == broker) else { return };
         // A kept message says how something was, not that something happened.
         let mut listening = if kept { vec![] } else { self.listening(connector) };
         listening.retain(|(rule, at)| rule.nodes.get(*at).and_then(waiting_of).is_some_and(|w| xmqtt::matches(&w.topic, topic)));
-        // Not for a connector that was changed meanwhile: its points start over.
-        let wanted = self.broker_of(connector).filter(|(wanted, _)| wanted == broker);
-        let points = wanted.map(|(_, modified)| (modified, self.points.of_topic(connector, topic))).filter(|(_, points)| !points.is_empty());
+        let points = Some((modified, self.points.of_topic(connector, topic))).filter(|(_, points)| !points.is_empty());
         if listening.is_empty() && points.is_none() {
             return;
         }
@@ -1559,7 +1686,8 @@ impl XRules {
             })
             .collect();
         let values = self.points.values();
-        let now = now_at(Utc::now().timestamp_millis(), &values);
+        // One message, however many nodes hear it.
+        let now = Moment { event: new_event(), ..now_at(Utc::now().timestamp_millis(), &values) };
         let mut due = vec![];
         {
             let mut held = self.held();
@@ -1574,6 +1702,11 @@ impl XRules {
                 let by = Came { kind: "mqtt", id: request.clone(), event: String::new(), source: String::new(), said: Some(("MQTT message".to_string(), label.clone())) };
                 let Some(run) = live.memory.fire(&rule, &node.id, Moment { picks: &picks, ..now }) else { continue };
                 due.push((node.id.clone(), request, label, live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at)));
+            }
+            for (.., due) in &mut due {
+                if let Some(live) = held.get(&due.rule.id) {
+                    live.memory.take_back(&mut due.run);
+                }
             }
         }
         for (node, request, label, due) in due {
@@ -1794,7 +1927,8 @@ impl XRules {
             return;
         }
         let values = self.points.values();
-        let now = now_at(Utc::now().timestamp_millis(), &values);
+        // One packet, however many nodes match it.
+        let now = Moment { event: new_event(), ..now_at(Utc::now().timestamp_millis(), &values) };
         let mut due = vec![];
         {
             let mut held = self.held();
@@ -1812,6 +1946,11 @@ impl XRules {
                 let Some(run) = live.memory.fire(&rule, &node.id, Moment { picks: &found.values, ..now }) else { continue };
                 due.push((node.id.clone(), live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at)));
             }
+            for (_, due) in &mut due {
+                if let Some(live) = held.get(&due.rule.id) {
+                    live.memory.take_back(&mut due.run);
+                }
+            }
         }
         for (node, due) in due {
             crate::debug!("rule fired {} event=metadata node={node}", crate::log::kv("rule", &due.rule.name));
@@ -1826,11 +1965,13 @@ impl XRules {
     fn point_changed(self: &Arc<Self>, change: &Change) {
         let Some(point) = self.points.get(change.point) else { return };
         let values = self.points.values();
-        let now = now_at(Utc::now().timestamp_millis(), &values);
+        // One change, however many nodes wait for it.
+        let now = Moment { event: new_event(), ..now_at(Utc::now().timestamp_millis(), &values) };
         let value = text_of(&change.now);
         let mut due = vec![];
         for live in self.held().values_mut().filter(|l| l.rule.enabled) {
             let rule = live.rule.clone();
+            let mut fired = vec![];
             for node in &rule.nodes {
                 let Kind::Changed { on, name, .. } = &node.kind else { continue };
                 if point_of(node) != Some(change.point) || !on.takes(change.what, &change.now) {
@@ -1839,8 +1980,12 @@ impl XRules {
                 let by = Came { kind: "point", id: String::new(), event: String::new(), source: String::new(), said: Some(("Data point changed".to_string(), point.shown.clone())) };
                 let picks = [(name.clone(), Some(value.clone()))];
                 if let Some(run) = live.memory.fire(&rule, &node.id, Moment { picks: &picks, ..now }) {
-                    due.push((node.id.clone(), live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at)));
+                    fired.push((node.id.clone(), run, by));
                 }
+            }
+            for (node, mut run, by) in fired {
+                live.memory.take_back(&mut run);
+                due.push((node, live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at)));
             }
         }
         for (node, due) in due {
@@ -1854,6 +1999,7 @@ impl XRules {
     /// Time went on to `now`: the waits that are over, and the "Time" nodes whose minute it is.
     pub fn tick(self: &Arc<Self>, now: Moment) {
         let mut due = vec![];
+        let mut struck = false;
         for live in self.held().values_mut() {
             // A rule that is off still finishes what a test put into a "Wait".
             if !live.rule.enabled && live.memory.next_due().is_none() {
@@ -1861,6 +2007,7 @@ impl XRules {
             }
             let rule = live.rule.clone();
             for run in live.memory.time_passed(&rule, now) {
+                struck |= run.wait.is_none() && rule.node(&run.from).is_some_and(|n| matches!(n.kind, Kind::Time { .. }));
                 let by_clock = How { at: now.at, test: false, act: true, came: None };
                 // Of a rule that is off only what a test put into a "Wait" is carried on.
                 let how = match run.wait.map(|id| live.waiting.remove(&id)) {
@@ -1869,6 +2016,12 @@ impl XRules {
                     _ => by_clock,
                 };
                 due.push(live.settle(run, how, now.at));
+            }
+        }
+        // Kept before anything is carried out, so that a restart within this minute does not strike again.
+        if struck {
+            if let Err(why) = self.store.try_set_setting(STRUCK, &now.at.div_euclid(60_000).to_string()) {
+                crate::warn!("the minute a time of a rule struck was not kept {}", crate::log::kv("said", &why));
             }
         }
         for d in due {
@@ -1885,6 +2038,8 @@ impl XRules {
     /// The clock, the writer of the run log, the reading of Modbus devices, the following of metadata devices,
     /// the connections to MQTT brokers, the changes of data points and the end of recordings: run as long as the service.
     pub async fn run(self: Arc<Self>) {
+        // Started again after a panic: the connections of before are gone, so every broker is connected anew.
+        self.links().clear();
         let clock = async {
             loop {
                 let wait = self.next_wait();
@@ -2046,28 +2201,76 @@ impl XRules {
             }
             Storm::Act => {}
         }
-        let Ok(place) = self.running.clone().try_acquire_owned() else {
-            let said = format!("Not carried out: {RUNS_AT_ONCE} runs are being carried out already");
-            let done = each(&run, false, &said);
-            self.row(&rule, &how, said, &run, &done);
-            return;
-        };
-        let hub = self.clone();
-        // Ends with its last action, each within its limits, or with the service.
-        crate::log::spawn(async move {
-            let _place = place;
-            let mut done = vec![];
-            for id in &run.actions {
-                let Some(node) = rule.node(id) else { continue };
-                let result = match hub.overtaken(&rule, &how) {
-                    Some(why) => Err(why.to_string()),
-                    None => hub.action(&rule, node, &how, &run.picks).await,
-                };
-                done.push(hub.ended(&rule, node, result));
+        self.queue_run(Queued { rule, run, how, latest: Instant::now() + RUN_WAITS_AT_MOST, rid: crate::log::rid(), assistant: crate::log::through_assistant() });
+    }
+
+    /// Puts a run behind the others of its rule: they are carried out one after another, in the order they came,
+    /// by one task for the rule, which ends when none waits.
+    fn queue_run(self: &Arc<Self>, queued: Queued) {
+        let id = queued.rule.id;
+        let (full, start) = match self.runs().entry(id) {
+            Entry::Occupied(waiting) if waiting.get().len() >= RUNS_WAITING_AT_MOST => (Some(queued), false),
+            Entry::Occupied(mut waiting) => {
+                waiting.get_mut().push_back(queued);
+                (None, false)
             }
-            hub.row(&rule, &how, outcome(&done), &run, &done);
-            hub.tell(Told::Status(rule.id));
-        });
+            Entry::Vacant(free) => {
+                free.insert(VecDeque::from([queued]));
+                (None, true)
+            }
+        };
+        if let Some(full) = full {
+            self.not_carried_out(&full, &format!("Not carried out: {RUNS_WAITING_AT_MOST} runs of this rule wait already"));
+        }
+        if start {
+            crate::log::spawn(self.clone().work(id));
+        }
+    }
+
+    /// Carries out what waits of the rule `id`, each run when one of the places is free. Ends with the queue, or
+    /// with the service.
+    async fn work(self: Arc<Self>, id: Uuid) {
+        let _worker = Worker(self.clone(), id);
+        loop {
+            {
+                // Looked at and let go under one lock: no run is put in between.
+                let mut runs = self.runs();
+                if runs.get(&id).is_none_or(VecDeque::is_empty) {
+                    runs.remove(&id);
+                    return;
+                }
+            }
+            let Ok(_place) = self.running.clone().acquire_owned().await else { return };
+            let next = self.runs().get_mut(&id).and_then(VecDeque::pop_front);
+            let Some(next) = next else { continue };
+            if Instant::now() > next.latest {
+                self.not_carried_out(&next, &format!("Not carried out: it waited longer than {} s", RUN_WAITS_AT_MOST.as_secs()));
+                continue;
+            }
+            crate::log::with_mark(next.rid.clone(), next.assistant, self.carry_out(next)).await;
+        }
+    }
+
+    fn not_carried_out(&self, queued: &Queued, why: &str) {
+        let done = each(&queued.run, false, why);
+        self.row(&queued.rule, &queued.how, why.to_string(), &queued.run, &done);
+        self.tell(Told::Status(queued.rule.id));
+    }
+
+    /// The actions of one run, one after another, each within its limits.
+    async fn carry_out(&self, queued: Queued) {
+        let Queued { rule, run, how, .. } = queued;
+        let mut done = vec![];
+        for id in &run.actions {
+            let Some(node) = rule.node(id) else { continue };
+            let result = match self.overtaken(&rule, &how) {
+                Some(why) => Err(why.to_string()),
+                None => self.action(&rule, node, &how, &run.picks).await,
+            };
+            done.push(self.ended(&rule, node, result));
+        }
+        self.row(&rule, &how, outcome(&done), &run, &done);
+        self.tell(Told::Status(rule.id));
     }
 
     /// Why the next action of a run that began with `rule` is not carried out any more. What was
@@ -2288,27 +2491,40 @@ impl XRules {
         let register = point.modbus.clone().filter(|m| m.writable).ok_or(READ_ONLY)?;
         let connector = self.usable(&source.connector.to_string())?;
         let target = connector.modbus().ok_or(NO_CONNECTOR)?;
-        let wanted = match from {
-            // As it arrived: not held to what a data point of our own takes, which would write another number.
-            Some(from) => {
-                let picked = picks.iter().find(|(name, _)| name == from).and_then(|(_, v)| v.as_deref()).ok_or_else(|| missing(from))?;
-                match point.kind {
-                    PointKind::Number => as_number(picked).map(Now::Number).ok_or_else(|| format!("“{from}” is not a number"))?,
-                    _ => set_from(&Now::Switch(false), picked).map_err(|why| format!("“{from}” {why}"))?,
+        let at = format!("{}/{}", rule.id, node.id);
+        let (wanted, said, result) = if from.is_none() && matches!(op, Op::Up | Op::Down | Op::Toggle) {
+            // Reckoned from what the register holds now, not from what was last read: two quick ones
+            // would both write the same number.
+            let reckon = |held: &Now| -> Result<(xmodbus::Ask, (Now, String)), String> {
+                let wanted = applied(op, number, None, held).ok_or(UNFIT)?;
+                let (ask, said) = register.ask(&wanted, None)?;
+                Ok((ask, (wanted, said)))
+            };
+            match self.modbus.change(&target, &register, reckon).await {
+                xmodbus::Reckoned::Written((wanted, said), result) => (wanted, said, result),
+                xmodbus::Reckoned::Unfit(why) => return Err(why),
+                xmodbus::Reckoned::Unread(why) => {
+                    self.exchanged(connector.id, connector.modified, register.unit, Doing::Write, &at, &point.name, Some(&why));
+                    return Err(why.said());
                 }
             }
-            None => {
-                if matches!(op, Op::Up | Op::Down | Op::Toggle) && point.state != State::Good {
-                    return Err(format!("“{}” has no current value", point.shown));
+        } else {
+            let wanted = match from {
+                // As it arrived: not held to what a data point of our own takes, which would write another number.
+                Some(from) => {
+                    let picked = picks.iter().find(|(name, _)| name == from).and_then(|(_, v)| v.as_deref()).ok_or_else(|| missing(from))?;
+                    match point.kind {
+                        PointKind::Number => as_number(picked).map(Now::Number).ok_or_else(|| format!("“{from}” is not a number"))?,
+                        _ => set_from(&Now::Switch(false), picked).map_err(|why| format!("“{from}” {why}"))?,
+                    }
                 }
-                applied(op, number, None, &point.now()).ok_or(UNFIT)?
-            }
+                None => applied(op, number, None, &point.now()).ok_or(UNFIT)?,
+            };
+            let (ask, said) = register.ask(&wanted, from)?;
+            (wanted, said, self.modbus.write(&target, register.unit, &ask).await)
         };
-        let (ask, said) = register.ask(&wanted, from)?;
-        let result = self.modbus.write(&target, register.unit, &ask).await;
         // Also after a failure: it may have been written all the same.
         self.again().insert(point.id);
-        let at = format!("{}/{}", rule.id, node.id);
         self.exchanged(connector.id, connector.modified, register.unit, Doing::Write, &at, &point.name, result.as_ref().err());
         let result = result.map_err(Fault::said);
         // What a person runs by hand is always entered and is not counted.
@@ -2727,7 +2943,7 @@ mod tests {
 
         let timed = hub.save(counting(point, json!({ "kind": "time", "at": "06:00" }), None)).unwrap().id;
         let none = HashMap::new();
-        hub.tick(Moment { at: 360 * 60 * 1000, weekday: 1, minute: 360, points: &none, picks: &[] });
+        hub.tick(Moment { at: 360 * 60 * 1000, weekday: 1, minute: 360, points: &none, picks: &[], event: 0 });
         assert_eq!(cause(&rows(&hub, 5).await[4]), json!({ "kind": "time" }));
         hub.remove(timed).unwrap();
 
@@ -2752,7 +2968,7 @@ mod tests {
         let point = points.add("Cars".into(), String::new(), 0.0).unwrap().id;
         hub.save(counting(point, json!({ "kind": "time", "at": "06:00" }), None)).unwrap();
         let none = HashMap::new();
-        let at = |minute: u16, second: i64| Moment { at: (i64::from(minute) * 60 + second) * 1000, weekday: 1, minute, points: &none, picks: &[] };
+        let at = |minute: u16, second: i64| Moment { at: (i64::from(minute) * 60 + second) * 1000, weekday: 1, minute, points: &none, picks: &[], event: 0 };
         hub.tick(at(359, 50));
         hub.tick(at(360, 0));
         hub.tick(at(360, 30));
@@ -2780,7 +2996,7 @@ mod tests {
         let waits = hub.save(off).unwrap().id;
         hub.test(waits, "a", false).unwrap();
         let none = HashMap::new();
-        hub.tick(Moment { at: Utc::now().timestamp_millis() + 6000, weekday: 1, minute: 0, points: &none, picks: &[] });
+        hub.tick(Moment { at: Utc::now().timestamp_millis() + 6000, weekday: 1, minute: 0, points: &none, picks: &[], event: 0 });
         let log = rows(&hub, 4).await;
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!((rows(&hub, 4).await.len(), log[3].outcome.as_str(), log[3].test, points.get(point).unwrap().value), (4, "Would wait at “Wait 5 s”", true, 2.0));
@@ -2804,7 +3020,7 @@ mod tests {
 
     /// A moment `ms` since 1970, for what is told the time.
     fn moment(ms: i64, points: &HashMap<Uuid, Now>) -> Moment<'_> {
-        Moment { at: ms, weekday: 1, minute: 0, points, picks: &[] }
+        Moment { at: ms, weekday: 1, minute: 0, points, picks: &[], event: 0 }
     }
 
     #[tokio::test]
@@ -2917,6 +3133,96 @@ mod tests {
         let log = rows(&hub, 2 * ACTS_AT_MOST + 2).await;
         assert_eq!((log[2 * ACTS_AT_MOST - 1].outcome.as_str(), log[2 * ACTS_AT_MOST].outcome.as_str()), ("Ran: 1 action ok", "Paused for a minute: more than 60 runs in a minute"));
         assert_eq!((log[2 * ACTS_AT_MOST + 1].outcome.as_str(), points.get(point).unwrap().value), ("Ran: 1 action ok", (2 * ACTS_AT_MOST + 1) as f64));
+    }
+
+    /// Every place for a run taken: nothing is carried out until it is let go.
+    async fn all_places(hub: &XRules) -> tokio::sync::OwnedSemaphorePermit {
+        hub.running.clone().acquire_many_owned(RUNS_AT_ONCE as u32).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn runs_of_a_rule_wait_for_a_place_and_are_carried_out_in_the_order_they_came() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-order"));
+        let point = points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        hub.save(counting(point, motion(), None)).unwrap();
+        let held = all_places(&hub).await;
+        for n in 0..5 {
+            hub.take(&ev(&n.to_string()), &HashMap::new());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hub.flush();
+        assert!(hub.store.rule_log(None, None, 200).is_empty(), "none is lost, none is carried out");
+        drop(held);
+        let log = rows(&hub, 5).await;
+        let came: Vec<&str> = log.iter().filter_map(|r| r.detail["cause"]["id"].as_str()).collect();
+        assert_eq!((came, points.get(point).unwrap().value), (vec!["0", "1", "2", "3", "4"], 5.0));
+        // The task of the rule ends with its queue.
+        until("no queue is left", || hub.runs().is_empty()).await;
+    }
+
+    #[tokio::test]
+    async fn so_many_runs_of_a_rule_wait_and_none_for_longer_than_a_minute() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-full"));
+        let point = points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        let id = hub.save(counting(point, motion(), None)).unwrap().id;
+        let held = all_places(&hub).await;
+        for _ in 0..=RUNS_WAITING_AT_MOST {
+            hub.run_now(id, "p").unwrap();
+        }
+        assert_eq!(rows(&hub, 1).await[0].outcome, "Not carried out: 64 runs of this rule wait already");
+        hub.runs().get_mut(&id).unwrap()[0].latest = Instant::now();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        drop(held);
+        let log = rows(&hub, RUNS_WAITING_AT_MOST + 1).await;
+        assert_eq!((log[1].outcome.as_str(), log[2].outcome.as_str()), ("Not carried out: it waited longer than 60 s", "Ran: 1 action ok"));
+        assert_eq!(points.get(point).unwrap().value, (RUNS_WAITING_AT_MOST - 1) as f64);
+    }
+
+    #[tokio::test]
+    async fn one_event_heard_by_two_nodes_fills_one_input() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-twice"));
+        let point = points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        let mut rule = counting(point, motion(), Some(json!({ "kind": "all", "within": 3600 })));
+        let mut second = rule.nodes[0].clone();
+        second.id = "b".into();
+        rule.nodes.push(second);
+        rule.wires.push(Wire { from: "b".into(), to: "n".into(), slot: 1 });
+        hub.save(rule).unwrap();
+        hub.take(&ev("1"), &HashMap::new());
+        assert!(hub.runs().is_empty(), "one motion is not two");
+        hub.take(&ev("2"), &HashMap::new());
+        rows(&hub, 1).await;
+        assert_eq!(points.get(point).unwrap().value, 1.0);
+    }
+
+    #[tokio::test]
+    async fn a_start_within_the_minute_a_time_node_struck_does_not_strike_it_again() {
+        let store = temp_store("xrules-struck");
+        let (_, _, points, hub) = hub_on(store.clone());
+        let point = points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        hub.save(counting(point, json!({ "kind": "time", "every": 1 }), None)).unwrap();
+        let none = HashMap::new();
+        let next = Utc::now().timestamp_millis() + 60_000;
+        hub.tick(moment(next, &none));
+        assert_eq!(store.setting(STRUCK), Some(next.div_euclid(60_000).to_string()));
+        let now = Utc::now().timestamp_millis();
+        store.set_setting(STRUCK, &now.div_euclid(60_000).to_string());
+        let (_, _, _, again) = hub_on(store.clone());
+        again.tick(moment(now, &none));
+        assert!(again.runs().is_empty());
+        again.tick(moment(now + 60_000, &none));
+        assert_eq!(again.runs().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn started_again_it_connects_a_broker_it_was_connected_to_before() {
+        let stand = broker_stand_in().await;
+        let (_, _, _, hub) = hub_on(temp_store("xrules-relink"));
+        let broker = to_broker(&hub, stand.port);
+        // As a task that died left it: the way to a connection that is no more.
+        hub.links().insert(Uuid::parse_str(&broker).unwrap(), mpsc::channel(1).0);
+        tokio::spawn(hub.clone().run());
+        until("connected", || state_of(&hub, &broker) == Some(true)).await;
     }
 
     #[tokio::test]
@@ -3340,11 +3646,8 @@ mod tests {
         // What was written is read from the device, not taken for granted.
         assert_eq!(points.get(level).unwrap().state, State::Waiting);
         assert_eq!(hub.store.audit_page("Modbus written", 0, 10).1, 3);
-        // Refused before anything is sent: no value to count on, one that does not fit, one that is only read.
-        let name = |name: &str| format!("Meter {} / {name}", device.port);
-        assert_eq!(done(level, json!({ "op": "up" }), &[]).await, Err(format!("“{}” has no current value", name("Level"))));
-        assert_eq!(done(relay, json!({ "op": "toggle" }), &[]).await, Err(format!("“{}” has no current value", name("Relay"))));
-        assert_eq!(done(level, json!({ "op": "set", "value": 7000 }), &[]).await, Err("70000 does not fit uint16".into()));
+        // Refused before anything is sent: one that does not fit, one that is only read.
+        assert_eq!(done(level, json!({ "op": "set", "value": 7000 }), &[]).await,Err("70000 does not fit uint16".into()));
         let picked = |value: &str| [("x".to_string(), Some(value.to_string()))];
         assert_eq!(done(level, json!({ "op": "set", "from": "x" }), &picked("warm")).await, Err("“x” is not a number".into()));
         assert_eq!(done(level, json!({ "op": "set", "from": "x" }), &picked("7000")).await, Err("“x” does not fit uint16".into()));
@@ -3371,6 +3674,64 @@ mod tests {
         let id = hub.save(draft).unwrap().id;
         hub.run_now(id, "p").unwrap();
         assert_eq!(rows(&hub, 2).await[1].outcome, format!("Ran, 1 of 1 failed: {NOTHING_CHOSEN}"));
+    }
+
+    #[tokio::test]
+    async fn counting_on_a_register_reckons_from_what_it_holds_and_two_at_once_count_twice() {
+        use crate::xmodbus::tests::Mood;
+        let device = crate::xmodbus::tests::stand_in().await;
+        device.registers.lock().unwrap().insert(0, 5);
+        let (_, _, points, hub) = hub_on(temp_store("xrules-modbus-count"));
+        let level = reads(&hub, device.port, "Level", Register { writable: true, ..Register::default() });
+        // What was read is old news, and the next reading is not yet due.
+        points.tell_value(level, Now::Number(1.0));
+        let up = async || {
+            let rule = then(json!({ "kind": "point", "point": level.to_string(), "op": "up" }));
+            let node = rule.node("p").unwrap().clone();
+            hub.action(&rule, &node, &How { at: 0, test: false, act: true, came: None }, &[]).await
+        };
+        let (first, second) = tokio::join!(up(), up());
+        let mut said = [first.unwrap(), second.unwrap()];
+        said.sort();
+        assert_eq!((said, device.registers.lock().unwrap()[&0]), (["Written: 6".to_string(), "Written: 7".to_string()], 7));
+        // No reading: nothing is written.
+        *device.mood.lock().unwrap() = Mood::Drops;
+        let asked = requests(&device);
+        assert_eq!(up().await, Err("The connection to the device was lost".into()));
+        assert_eq!(requests(&device), asked + 1);
+    }
+
+    #[tokio::test]
+    async fn a_value_that_alone_gets_no_answer_gets_old_beside_one_that_answers() {
+        let device = crate::xmodbus::tests::stand_in().await;
+        let (_, _, points, hub) = hub_on(temp_store("xrules-modbus-silent-value"));
+        tokio::spawn(hub.clone().run());
+        let good = reads(&hub, device.port, "Good", often(0));
+        let bad = reads(&hub, device.port, "Bad", often(10));
+        until("read", || points.values().contains_key(&good) && points.values().contains_key(&bad)).await;
+        *device.dead_address.lock().unwrap() = Some(10);
+        until("old", || points.get(bad).is_some_and(|p| p.state == State::Old)).await;
+        asked_again(&device, 4).await;
+        assert_eq!(points.get(good).unwrap().state, State::Good);
+    }
+
+    #[tokio::test]
+    async fn every_connector_of_a_dead_unit_is_not_connected_any_more() {
+        let device = crate::xmodbus::tests::stand_in().await;
+        let (_, _, points, hub) = hub_on(temp_store("xrules-modbus-two"));
+        tokio::spawn(hub.clone().run());
+        reads(&hub, device.port, "First", often(0));
+        let other = {
+            let _editing = hub.store.editing();
+            let other = hub.connectors.add("Other".into(), true, crate::connectors::Kind::Modbus { host: "127.0.0.1".into(), port: device.port.into() }).unwrap().id;
+            hub.points.add_read_point(other, "Second".into(), String::new(), Reads::Modbus(often(1))).unwrap();
+            other
+        };
+        hub.points_changed();
+        let both = [points.of(Uuid::parse_str(&to_device(&hub, device.port)).unwrap(), What::Connected).unwrap(), points.of(other, What::Connected).unwrap()];
+        until("connected", || both.iter().all(|p| points.values().get(p) == Some(&Now::Switch(true)))).await;
+        *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Drops;
+        until("not connected", || both.iter().all(|p| points.values().get(p) == Some(&Now::Switch(false)))).await;
     }
 
     #[tokio::test]
@@ -3940,6 +4301,100 @@ mod tests {
         until("refused", || hub.connectors.state(id, &hub.units_of(id)).is_some_and(|h| h.said == refused)).await;
         assert_eq!(said_of(&hub, on, 5).await, format!("Not connected to the broker: {refused}"));
         assert_eq!(hub.store.audit_page("MQTT", 0, 10).1, 0);
+    }
+
+    #[tokio::test]
+    async fn a_refused_wider_topic_leaves_the_one_that_works_and_is_not_asked_for_again_and_again() {
+        let (stand, points, hub, broker) = brokered("xrules-mqtt-refused-wide").await;
+        let point = points.add("Seen".into(), String::new(), 0.0).unwrap().id;
+        let narrow = hub.save(hearing(point, &broker, "walled/a")).unwrap().id;
+        says(&hub, narrow, LISTENING).await;
+        let wide = hub.save(hearing(point, &broker, "walled/#")).unwrap().id;
+        says(&hub, wide, REFUSED_TOPIC).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!((stand.subscribed(), stand.unsubscribed()), (vec!["walled/a".to_string(), "walled/#".to_string()], vec![]));
+        says(&hub, narrow, LISTENING).await;
+        // A new one under it asks the wide one again, and is asked for by itself once that was refused.
+        hub.save(hearing(point, &broker, "walled/b")).unwrap();
+        until("asked for itself", || stand.subscribed().contains(&"walled/b".to_string())).await;
+        assert!(stand.unsubscribed().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_broker_that_drops_every_connection_after_the_sign_in_is_not_connected() {
+        let (stand, points, hub, broker) = brokered("xrules-mqtt-drops").await;
+        *stand.mood.lock().unwrap() = BrokerMood::ThenDrop;
+        let id = Uuid::parse_str(&broker).unwrap();
+        let connected = points.of(id, What::Connected).unwrap();
+        until("not connected", || points.values().get(&connected) == Some(&Now::Switch(false))).await;
+        let more = stand.connections.load(Ordering::SeqCst) + 3;
+        until("tried on", || stand.connections.load(Ordering::SeqCst) >= more).await;
+        assert_eq!((points.values().get(&connected), hub.connectors.errors(id).len()), (Some(&Now::Switch(false)), 1));
+    }
+
+    #[tokio::test]
+    async fn a_broker_that_hangs_is_noticed_while_messages_are_sent() {
+        let (stand, _, hub, broker) = brokered("xrules-mqtt-hangs").await;
+        until("connected", || stand.published().iter().any(|p| p.1 == "online")).await;
+        *stand.mood.lock().unwrap() = BrokerMood::Silent;
+        let id = Uuid::parse_str(&broker).unwrap();
+        let settings = hub.connectors.get(id).unwrap().mqtt().unwrap();
+        for _ in 0..30 {
+            if stand.connections.load(Ordering::SeqCst) > 1 {
+                break;
+            }
+            let _ = hub.publish(id, &settings, xmqtt::Message { topic: "x".into(), payload: vec![], qos: 0, retain: false }).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(stand.connections.load(Ordering::SeqCst) > 1);
+    }
+
+    #[tokio::test]
+    async fn a_broker_connector_switched_off_and_on_at_once_subscribes_again_and_a_new_name_does_not() {
+        let (stand, points, hub, broker) = brokered("xrules-mqtt-switched").await;
+        let level = heard_point(&hub, &broker, "Level", PointKind::Number, ("site/a", "", 0));
+        until("subscribed", || stand.subscribed().len() == 1).await;
+        let id = Uuid::parse_str(&broker).unwrap();
+        {
+            let kind = hub.connectors.get(id).unwrap().kind;
+            let _editing = hub.store.editing();
+            hub.connectors.edit(id, "Renamed".into(), true, kind).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(stand.subscribed().len(), 1);
+        // No look in between: the connection stays.
+        change(&hub, &broker, false, None);
+        change(&hub, &broker, true, None);
+        until("subscribed again", || stand.subscribed().len() == 2).await;
+        stand.send("site/a", "4", true);
+        until("good", || state_at(&points, level) == State::Good).await;
+        assert_eq!(stand.connections.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn after_a_change_of_the_broker_its_old_messages_start_nothing_and_nothing_is_sent_to_it() {
+        let (stand, points, hub, broker) = brokered("xrules-mqtt-moved").await;
+        let other = broker_stand_in().await;
+        let point = points.add("Seen".into(), String::new(), 0.0).unwrap().id;
+        let rule = hub.save(hearing(point, &broker, "a")).unwrap().id;
+        says(&hub, rule, LISTENING).await;
+        let id = Uuid::parse_str(&broker).unwrap();
+        let old = hub.connectors.get(id).unwrap();
+        let settings = old.mqtt().unwrap();
+        let mut kind = old.kind.clone();
+        let crate::connectors::Kind::Mqtt(m) = &mut kind else { panic!() };
+        m.port = other.port.into();
+        {
+            let _editing = hub.store.editing();
+            hub.connectors.edit(id, old.name.clone(), true, kind).unwrap();
+        }
+        // Before the next look: the old connection is still there.
+        hub.message_came(id, &settings, "a", b"1", false, &mut HashMap::new());
+        let _ = hub.publish(id, &settings, xmqtt::Message { topic: "x".into(), payload: vec![], qos: 0, retain: false }).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        hub.flush();
+        assert!(hub.store.rule_log(None, None, 10).is_empty());
+        assert!(stand.published().iter().all(|p| p.0 != "x"));
     }
 
     #[test]

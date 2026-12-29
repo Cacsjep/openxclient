@@ -4,7 +4,7 @@
 import { h, fill, when } from './util.js';
 import { said } from './ui.js';
 import { go } from './nav.js';
-import { xconnectorsList, xconnectorsError, whenXConnectorsChange, xpointsList, whenXPointsChange } from './xstore.js';
+import { xconnectorsList, xconnectorsError, whenXConnectorsChange, whenXPointsChange } from './xstore.js';
 import { KINDS, addressOf, stateOf, pointsOf, testing, testConnector, editConnector, removeConnector, switchConnector } from './xconnectors.js';
 import { valueWords, markOld, oldSays, shownName, onOff, removePoint } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
@@ -61,7 +61,7 @@ export function connectorView() {
   const el = h('div', { class: 'xr-points xr-connector' }, head, h('h3', {}, 'Data points'), values, h('h3', {}, 'Last errors'), errors);
 
   function paintHead(c) {
-    if (!moved('head', [c && [c.id, c.name, c.kind, c.host, c.port, c.enabled, c.state, stateOf(c).word], testing.has(id), xconnectorsError()])) return undefined;
+    if (!moved('head', [c && [c.id, c.name, c.kind, c.host, c.port, c.enabled, c.state, c.modified, stateOf(c).word], testing.has(id), xconnectorsError()])) return undefined;
     if (!c) return fill(head, xconnectorsError() ? h('ak-empty', { heading: xconnectorsError() }) : h('ak-empty', { kind: 'loading', heading: 'Reading' }));
     const s = stateOf(c);
     const state = said(s.icon, s.word, s.tone);

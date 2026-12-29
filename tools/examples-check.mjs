@@ -9,12 +9,14 @@ for (const text of ['', '?', 'help me rename a camera', 'what can you do about t
 const names = { cameras: ['Lobby', 'Gate 2'], groups: ['Entrances'], roles: ['Guards'] };
 const all = examples({ ...names, admin: true, changes: true });
 assert.equal(new Set(all).size, all.length);
+assert.ok(all.length <= 10);
+assert.ok(all.includes('Did a rule of XRules fail today?'));
 for (const text of ['Show Lobby', 'Show the group Entrances', 'Model and firmware of Gate 2?', 'Who is in the role Guards?', 'Set Gate 2 to 10 frames a second']) assert.ok(all.includes(text), text);
 assert.ok(all.every((x) => !asksForExamples(x)));
 
 // Who is no administrator is offered nothing of roles and licences; a change only where changes are proposed.
 const few = examples(names).join('\n');
-assert.ok(!/role|licence|frames/.test(few) && /Lobby/.test(few));
+assert.ok(!/role|licence|frames|XRules/.test(few) && /Lobby/.test(few));
 
 // A system without names, and one camera for two questions.
 assert.ok(examples({}).length >= 4 && !examples({ admin: true, changes: true }).some((x) => /undefined|null/.test(x)));

@@ -328,7 +328,7 @@ export const HELP = {
     does: () => [{ p: 'A **condition**: true while a data point is as said, or while a value the event picked is. It starts nothing and goes into an “Only if”.' }],
     use: (node) => [
       { ul: ['A number: above, below, equal to, at least or at most.', 'On or off: is on or is off.', 'A text: is exactly it.', 'A picked value can also be asked whether it is **missing**. A number is written with a decimal point; on is `on`, `true` or `1`, off is `off`, `false` or `0`.'] },
-      ...(node.pick !== undefined ? [{ quiet: 'A “Test” by hand has no values, so a condition on a picked value finds it missing.' }] : []),
+      ...(node.pick !== undefined ? [{ quiet: 'A “Test” by hand of “Data point changes” has the value of the point. Other tests have no values, so a condition on a picked value finds it missing.' }] : []),
     ],
     limits: () => [{ lim: `A text of up to ${N.text} characters.` }],
   },

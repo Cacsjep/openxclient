@@ -148,11 +148,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let before = app.xrules.get(id).ok_or_else(|| not_found(WHAT))?;
     rule.id = id;
     // What the page was not told (sealed secrets, the address of a hook) is taken from the stored rule.
-    rule.keep_secrets(Some(&before)).map_err(|said| {
-        let refused = bad(said);
-        note_refused(&app, &who, "XRule changed", &before.name, &refused);
-        refused
-    })?;
+    let kept = rule.keep_secrets(Some(&before));
     let seen = (rule.modified != DateTime::<Utc>::default()).then_some(rule.modified);
     // What was asked for as it would be kept, without the switch: a draft passes the check whatever it lacks.
     let mut asked = rule.clone();
@@ -160,7 +156,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let checked = asked.tidy_and_check();
     asked.enabled = before.enabled;
     asked.modified = before.modified;
-    let same = checked.is_ok() && asked == before;
+    let same = kept.is_ok() && checked.is_ok() && asked == before;
     let action = match (same && rule.enabled != before.enabled, rule.enabled) {
         (true, true) => "XRule switched on",
         (true, false) => "XRule switched off",
@@ -169,6 +165,8 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let refused = |e: ApiError| { note_refused(&app, &who, action, &before.name, &e); e };
     let seen = must_name_modified(seen).map_err(refused)?;
     unchanged_since(Some(seen), before.modified, WHAT, OPEN_AGAIN).map_err(refused)?;
+    // Only now: of a rule changed meanwhile, a secret that is asked for again says nothing.
+    kept.map_err(|said| refused(bad(said)))?;
     if same && rule.enabled == before.enabled {
         return Ok(Json(json!(before.shown())));
     }

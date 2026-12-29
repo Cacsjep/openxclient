@@ -250,18 +250,36 @@ const SHOWN: &[(&str, &str, &str, &str, &str)] = &[
     ("page_map_open", "map", "map", "/api/viewing/maps", "items"),
 ];
 
+/// The things of XRules that `page_config_open` opens: (kind, what it is, the route that lists them, the key of the things
+/// in it). Theirs are administrators only, and unlike the others refused to everyone else.
+const OF_XRULES: &[(&str, &str, &str, &str)] = &[
+    ("xrule", "rule of XRules", "/api/xrules", "rules"),
+    ("datapoint", "data point", "/api/points", "points"),
+    ("connector", "connector", "/api/connectors", "connectors"),
+];
+
 /// Why the page could not show what a page tool names: the page does not answer the model, which would be told that it
 /// is done. None when everything is there, and when the list could not be read: not known is no reason to refuse.
 async fn not_there(inside: &Inside, asker: &Asker, name: &str, args: &Map<String, Value>) -> Option<String> {
-    let (_, argument, what, list, key) = SHOWN.iter().find(|s| s.0 == name)?;
-    let ids: Vec<&str> = match args.get(*argument)? {
+    let (argument, what, list, key) = match SHOWN.iter().find(|s| s.0 == name) {
+        Some((_, argument, what, list, key)) => (*argument, *what, *list, *key),
+        None if name == "page_config_open" => {
+            let (_, what, list, key) = OF_XRULES.iter().find(|x| args.get("kind").and_then(Value::as_str) == Some(x.0))?;
+            if !asker.admin {
+                return Some("Nothing was shown: XRules are for administrators.".into());
+            }
+            ("id", *what, *list, *key)
+        }
+        None => return None,
+    };
+    let ids: Vec<&str> = match args.get(argument)? {
         Value::Array(ids) => ids.iter().filter_map(Value::as_str).collect(),
         id => id.as_str().into_iter().collect(),
     };
     if name == "page_group_open" && ids == ["all"] {
         return None;
     }
-    let there = send(inside, asker, "GET", list, None).await.ok().filter(|there| *key != "groups" || there["groupsUnread"] != true)?;
+    let there = send(inside, asker, "GET", list, None).await.ok().filter(|there| key != "groups" || there["groupsUnread"] != true)?;
     let missing: Vec<&str> = ids.into_iter().filter(|id| !holds(&there, key, id)).collect();
     (!missing.is_empty()).then(|| format!("Nothing was shown: there is no {what} to show with the id {}. Look the id up by name.", missing.join(", ")))
 }
@@ -516,6 +534,9 @@ async fn answer(tool: &Tool, response: Response) -> Outcome {
             if tool.name == "xrules_list" {
                 in_a_line(&mut value);
             }
+            if tool.name == "points_list" {
+                without_error_texts(&mut value);
+            }
             if matches!(tool.name, "viewing_map_get" | "map_get") {
                 without_corners(&mut value);
             }
@@ -523,6 +544,18 @@ async fn answer(tool: &Tool, response: Response) -> Outcome {
         }
         None if body.is_empty() => Outcome::Answer(Value::Null),
         None => Outcome::Refused("This answer is not something a model can read.".into()),
+    }
+}
+
+/// "Last error" of a connector as `points_list` gives it says what failed in words that may hold a topic:
+/// `connectors_list` gives the errors without it.
+fn without_error_texts(answer: &mut Value) {
+    for point in answer.get_mut("points").and_then(Value::as_array_mut).into_iter().flatten() {
+        if point["source"]["what"] == "error" {
+            if let Some(point) = point.as_object_mut() {
+                point.remove("text");
+            }
+        }
     }
 }
 
@@ -811,6 +844,35 @@ mod tests {
         }
         // The list of dashboards cannot be read here: not known is no reason to refuse.
         assert_eq!(refused("page_dashboard_open", json!({ "dashboard": "d1" })).await, None);
+    }
+
+    #[tokio::test]
+    async fn only_an_administrator_opens_a_thing_of_xrules_and_only_one_that_is_there() {
+        use axum::routing::get;
+        let inside = Inside(axum::Router::new()
+            .route("/api/xrules", get(|| async { axum::Json(json!({ "rules": [{ "id": "r1" }] })) }))
+            .route("/api/points", get(|| async { axum::Json(json!({ "points": [{ "id": "p1" }] })) }))
+            .route("/api/connectors", get(|| async { axum::Json(json!({ "connectors": [{ "id": "c1" }] })) })));
+        for (kind, id) in [("xrule", "r1"), ("datapoint", "p1"), ("connector", "c1")] {
+            let open = |id: &str| json!({ "kind": kind, "id": id });
+            assert!(matches!(run(&inside, &asker(), "page_config_open", &open(id)).await, Outcome::Page(_)), "{kind}");
+            assert!(matches!(run(&inside, &asker(), "page_config_open", &open("x9")).await, Outcome::Refused(_)), "{kind}");
+            let plain = Asker { admin: false, ..asker() };
+            assert!(matches!(run(&inside, &plain, "page_config_open", &open(id)).await, Outcome::Refused(_)), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_model_gets_no_address_no_sign_in_and_no_topic_of_a_connector() {
+        let mut value = json!({ "connectors": [{ "name": "Broker", "kind": "mqtt", "host": "192.0.2.9", "port": 8883, "user": "u", "secret": { "set": true }, "statusTopic": "site/state", "tls": true,
+            "rules": ["Gate"], "state": { "ok": false, "said": "The broker could not be reached", "time": 1 }, "errors": [{ "doing": "listen", "of": "site/door", "said": "The broker refused the topic", "times": 2 }] }] });
+        hide(&mut value, super::tools::tool("connectors_list").unwrap().hide);
+        assert_eq!(value, json!({ "connectors": [{ "name": "Broker", "kind": "mqtt", "tls": true, "rules": ["Gate"], "state": { "ok": false, "said": "The broker could not be reached", "time": 1 },
+            "errors": [{ "doing": "listen", "said": "The broker refused the topic", "times": 2 }] }] }));
+        let mut value = json!({ "points": [{ "name": "Door", "mqtt": { "topic": "site/door", "path": "open" } }, { "name": "Last error", "source": { "what": "error" }, "text": "Listen “site/door”: refused" }, { "name": "Note", "text": "shut" }] });
+        hide(&mut value, super::tools::tool("points_list").unwrap().hide);
+        without_error_texts(&mut value);
+        assert_eq!(value, json!({ "points": [{ "name": "Door", "mqtt": { "path": "open" } }, { "name": "Last error", "source": { "what": "error" } }, { "name": "Note", "text": "shut" }] }));
     }
 
     #[tokio::test]

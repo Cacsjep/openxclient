@@ -211,6 +211,8 @@ struct Held {
     /// By connector and unit.
     said: HashMap<(Uuid, u32), Said>,
     reach: HashMap<Uuid, Reach>,
+    /// How often a connector was switched or changed in more than its name since the start.
+    restarts: HashMap<Uuid, u64>,
     /// Newest first, at most `ERRORS_AT_MOST` of a connector.
     errors: HashMap<Uuid, VecDeque<Trouble>>,
     /// By connector, what was done and the node or topic that did it.
@@ -412,6 +414,8 @@ impl Connectors {
         if before.kind != after.kind || before.enabled != after.enabled {
             held.reach.remove(&id);
             held.going.retain(|(connector, ..), _| *connector != id);
+            let restarts = held.restarts.entry(id).or_default();
+            *restarts = restarts.wrapping_add(1);
             if let Some(connected) = self.points.of(id, What::Connected) {
                 if after.enabled {
                     self.points.not_current(connected, true);
@@ -438,9 +442,16 @@ impl Connectors {
         held.all.remove(&id);
         held.forget(id);
         held.reach.remove(&id);
+        held.restarts.remove(&id);
         held.errors.remove(&id);
         held.going.retain(|(connector, ..), _| *connector != id);
         Ok(())
+    }
+
+    /// How often the connector was switched or changed in more than its name: a connection that was
+    /// held over it subscribes its topics anew.
+    pub fn restarts(&self, id: Uuid) -> u64 {
+        self.held().restarts.get(&id).copied().unwrap_or(0)
     }
 
     /// What an exchange with a unit of the device said: answered (also with a no), or why nothing

@@ -50,3 +50,23 @@ export const retype = (stored, now) => !!stored?.secret?.set && !!now.user && !n
  * nor once any certificate is accepted (the service refuses that, too).
  */
 export const keeps = (stored, node) => !!stored?.secret?.set && stored.auth === node.auth && !(node.anyCertificate && !stored.anyCertificate);
+
+/**
+ * Takes out of `nodes` what only the stored rule knows, for a copy of it or one that is made again: a stored secret, and
+ * the address of "HTTP request arrives" (the service makes a new one). A secret that is typed stays. Answers what was
+ * there.
+ */
+export function unstored(nodes) {
+  const lost = { address: false, secret: false };
+  for (const n of nodes) {
+    if (n.secret) {
+      lost.secret ||= !!n.secret.set && !n.secret.value;
+      n.secret = n.secret.value ? { value: n.secret.value } : {};
+    }
+    if (n.kind === 'hook') {
+      lost.address ||= !!n.key;
+      n.key = '';
+    }
+  }
+  return lost;
+}

@@ -5,6 +5,7 @@ import { h } from './util.js';
 import { mi } from './mapicons.js';
 import { iconField } from './mapthings.js';
 import { kindOf, numberWords, valueWords, shownName, sinceWords } from './xpoints.js';
+import { rangeSays, nextRange } from './xcheck.js';
 
 const COLOURS = [['green', 'Green'], ['amber', 'Amber'], ['red', 'Red'], ['blue', 'Blue'], ['grey', 'Grey']];
 /** The theme's variable for a colour as it is stored. */
@@ -39,7 +40,9 @@ export function lookProblem(w) {
   if (w.look !== 'gauge' && w.look !== 'bar') return '';
   if (![w.least, w.most].every(Number.isFinite)) return 'A gauge or bar needs a number for its start and its end.';
   if (w.least >= w.most) return 'The start of a gauge or bar is less than its end.';
-  return (w.ranges || []).every((r) => Number.isFinite(r.from)) ? '' : 'Each range needs the number it begins at.';
+  const ranges = w.ranges || [];
+  if (!ranges.every((r) => Number.isFinite(r.from))) return 'Each range needs the number it begins at.';
+  return ranges.map((r) => rangeSays(w.least, w.most, r.from)).find(Boolean) || '';
 }
 
 // ---------- what a widget draws
@@ -149,16 +152,21 @@ export function lookFields(w, kind, changed) {
       rows.push(line(h('span', {}, 'Decimals'), decimals));
     }
     if (look === 'gauge' || look === 'bar') {
-      rows.push(line(h('span', {}, 'From'), input('Start of the scale', w.least, (v) => { w.least = numberIn(v); changed(); }), h('span', {}, 'to'), input('End of the scale', w.most, (v) => { w.most = numberIn(v); changed(); })));
       w.ranges ||= [];
-      w.ranges.forEach((r, i) => rows.push(line(h('span', {}, 'From'), input(`Range ${i + 1} begins at`, Number.isFinite(r.from) ? r.from : '', (v) => { r.from = numberIn(v); changed(); }),
-        colourSelect(`Colour of range ${i + 1}`, r.colour, (c) => { r.colour = c; changed(); }),
-        h('button', { type: 'button', class: 'pill icon small', 'aria-label': `Remove range ${i + 1}`, title: 'Remove', onclick: () => { w.ranges.splice(i, 1); changed(); draw(); } }, '×'))));
+      const froms = [];
+      // Also after a change of the start or end, which moves what lies within the scale.
+      const mark = () => froms.forEach((f, i) => { f.error = rangeSays(w.least, w.most, w.ranges[i].from); });
+      rows.push(line(h('span', {}, 'From'), input('Start of the scale', w.least, (v) => { w.least = numberIn(v); mark(); changed(); }), h('span', {}, 'to'), input('End of the scale', w.most, (v) => { w.most = numberIn(v); mark(); changed(); })));
+      w.ranges.forEach((r, i) => {
+        froms.push(input(`Range ${i + 1} begins at`, Number.isFinite(r.from) ? r.from : '', (v) => { r.from = numberIn(v); mark(); changed(); }));
+        rows.push(line(h('span', {}, 'From'), froms[i],
+          colourSelect(`Colour of range ${i + 1}`, r.colour, (c) => { r.colour = c; changed(); }),
+          h('button', { type: 'button', class: 'pill icon small', 'aria-label': `Remove range ${i + 1}`, title: 'Remove', onclick: () => { w.ranges.splice(i, 1); changed(); draw(); } }, '×')));
+      });
+      mark();
       if (w.ranges.length < RANGES_AT_MOST) {
         rows.push(h('button', { type: 'button', class: 'pill small', onclick: () => {
-          const last = w.ranges.at(-1)?.from;
-          const step = (w.most - w.least) / RANGES_AT_MOST;
-          w.ranges.push({ from: Number.isFinite(last) ? Math.round((last + step) * 100) / 100 : w.least, colour: ['green', 'amber', 'red', 'blue'][w.ranges.length] });
+          w.ranges.push({ from: nextRange(w.least, w.most, w.ranges, RANGES_AT_MOST), colour: ['green', 'amber', 'red', 'blue'][w.ranges.length] });
           changed();
           draw();
         } }, 'Add range'));

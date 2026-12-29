@@ -8,6 +8,7 @@
 //! switches and texts the service keeps: none is held or changed here, the caller hands in their values.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -1151,6 +1152,15 @@ pub struct Moment<'a> {
     pub minute: u16,
     pub points: &'a HashMap<Uuid, Now>,
     pub picks: &'a [Picked],
+    /// What happened, for "All within" and "In order": the same for every node that one event, message, strike or
+    /// change fires (`new_event`). 0: one of its own.
+    pub event: u64,
+}
+
+/// A number no other event has.
+pub(crate) fn new_event() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 /// Where a branch of a run ended, and why, as a sentence for the log.
@@ -1171,6 +1181,9 @@ pub struct Waits {
     /// The picked values of the run that waits: all that is kept of what arrived.
     #[serde(skip)]
     pub picks: Arc<[Picked]>,
+    /// The event it waits with (`Moment::event`).
+    #[serde(skip)]
+    pub event: u64,
 }
 
 /// What came of one event.
@@ -1193,6 +1206,9 @@ pub struct Run {
     /// The picked values it carries.
     #[serde(skip)]
     pub picks: Arc<[Picked]>,
+    /// The event it is of (`Moment::event`).
+    #[serde(skip)]
+    pub event: u64,
 }
 
 /// Whether the actions of a run may be carried out.
@@ -1235,7 +1251,14 @@ pub struct NodeStatus {
 #[derive(Clone, Debug, Default)]
 pub struct Memory {
     /// "All within" and "In order": by node, when each slot was last seen.
-    seen: HashMap<String, BTreeMap<u32, i64>>,
+    seen: HashMap<String, Slots>,
+    /// Of those two: by node, the event that completed it last, which does not begin the next round.
+    done: HashMap<String, u64>,
+    /// "In order": by node, the event that set it back and what was there before, for when the input that was
+    /// expected next gets that event too.
+    undo: HashMap<String, (u64, Slots)>,
+    /// The latest time handed in: one clearly earlier is a clock that was set back.
+    last: Option<i64>,
     /// "Once in": by node, until when it blocks.
     blocked: HashMap<String, i64>,
     waiting: Vec<Waits>,
@@ -1247,6 +1270,12 @@ pub struct Memory {
     acted: VecDeque<i64>,
     silent_until: Option<i64>,
 }
+
+/// By slot: when it was last seen, and the event that filled it.
+type Slots = BTreeMap<u32, (i64, u64)>;
+
+/// Events arrive a little out of order: only a time further back than this is a clock that was set back.
+const CLOCK_SLACK_MS: i64 = 5000;
 
 /// Whether a time seen still counts `within` seconds at `now`.
 fn counts(seen: i64, within: u32, now: i64) -> bool {
@@ -1318,11 +1347,12 @@ impl Memory {
     /// minute nobody called in (the service was not running) is not made up for later. By the local
     /// clock, so an hour that is set back strikes again and one that is skipped does not.
     pub fn time_passed(&mut self, rule: &Rule, now: Moment) -> Vec<Run> {
+        self.set_back(now.at);
         self.seen.retain(|id, seen| {
             match rule.node(id).map(|n| &n.kind) {
-                Some(Kind::All { within }) => seen.retain(|_, t| counts(*t, *within, now.at)),
+                Some(Kind::All { within }) => seen.retain(|_, (t, _)| counts(*t, *within, now.at)),
                 // The first input decides: what followed it goes with it.
-                Some(Kind::Order { within }) if seen.values().all(|t| counts(*t, *within, now.at)) => {}
+                Some(Kind::Order { within }) if seen.values().all(|(t, _)| counts(*t, *within, now.at)) => {}
                 _ => seen.clear(),
             }
             !seen.is_empty()
@@ -1331,18 +1361,55 @@ impl Memory {
         let (mut due, later): (Vec<Waits>, Vec<Waits>) = std::mem::take(&mut self.waiting).into_iter().partition(|w| w.due <= now.at);
         self.waiting = later;
         due.sort_by_key(|w| w.due);
-        let mut runs: Vec<Run> = due.iter().filter_map(|w| Some(Run { wait: Some(w.id), ..self.follow(rule, rule.node(&w.node)?, Moment { picks: &w.picks, ..now }) })).collect();
+        let mut runs: Vec<Run> = due.iter().filter_map(|w| Some(Run { wait: Some(w.id), ..self.follow(rule, rule.node(&w.node)?, Moment { picks: &w.picks, event: w.event, ..now }) })).collect();
         if !rule.enabled {
             return runs;
         }
         let minute = now.at.div_euclid(60_000);
+        // One strike, however many "Time" nodes it has.
+        let strike = Moment { event: new_event(), ..now };
+        let first = runs.len();
         for node in &rule.nodes {
             let Kind::Time { every, at, days } = &node.kind else { continue };
             if strikes(*every, at.as_deref(), days, now) && self.struck.insert(node.id.clone(), minute) != Some(minute) {
-                runs.push(self.follow(rule, node, now));
+                runs.push(self.follow(rule, node, strike));
             }
         }
+        for run in runs.iter_mut().skip(first) {
+            self.take_back(run);
+        }
         runs
+    }
+
+    /// A clock that was set back would else keep "Once in", waits, pauses and inputs for that much longer: what is
+    /// remembered moves back with it.
+    fn set_back(&mut self, at: i64) {
+        let Some(last) = self.last else {
+            self.last = Some(at);
+            return;
+        };
+        let by = last.saturating_sub(at);
+        if by <= CLOCK_SLACK_MS {
+            self.last = Some(last.max(at));
+            return;
+        }
+        self.last = Some(at);
+        let back = |t: &mut i64| *t = t.saturating_sub(by);
+        self.seen.values_mut().chain(self.undo.values_mut().map(|(_, slots)| slots)).flat_map(|slots| slots.values_mut()).for_each(|(t, _)| back(t));
+        self.blocked.values_mut().for_each(back);
+        self.waiting.iter_mut().for_each(|w| back(&mut w.due));
+        self.acted.iter_mut().for_each(back);
+        self.silent_until.iter_mut().for_each(back);
+    }
+
+    /// Takes the stop of an "All within" or "In order" out of a run when its event filled an input of it after all,
+    /// by this run or by one of another node.
+    pub fn take_back(&self, run: &mut Run) {
+        let event = run.event;
+        run.stops.retain(|s| {
+            let filled = self.done.get(&s.node) == Some(&event) || self.seen.get(&s.node).is_some_and(|slots| slots.values().any(|(_, e)| *e == event));
+            !(filled && s.said.starts_with("Stopped"))
+        });
     }
 
     /// When the next "Wait" or "Quiet for" is over; "Time" nodes are not in this.
@@ -1352,6 +1419,7 @@ impl Memory {
 
     /// Asked for a run that reaches an action. After one too many nothing acts for a minute.
     pub fn may_act(&mut self, at: i64) -> Storm {
+        self.set_back(at);
         if self.silent_until.is_some_and(|until| at < until) {
             return Storm::Dropped;
         }
@@ -1378,11 +1446,11 @@ impl Memory {
                     Kind::All { within } | Kind::Order { within } => {
                         let seen = self.seen.get(&node.id);
                         // Of "In order" the whole chain ran out with its first input.
-                        let out = matches!(node.kind, Kind::Order { .. }) && seen.is_some_and(|s| s.values().any(|t| !counts(*t, *within, now.at)));
+                        let out = matches!(node.kind, Kind::Order { .. }) && seen.is_some_and(|s| s.values().any(|(t, _)| !counts(*t, *within, now.at)));
                         let inputs = rule
                             .inputs(&node.id)
                             .into_iter()
-                            .map(|slot| Input { slot, seen: seen.and_then(|s| s.get(&slot)).copied().filter(|t| !out && counts(*t, *within, now.at)) })
+                            .map(|slot| Input { slot, seen: seen.and_then(|s| s.get(&slot)).map(|(t, _)| *t).filter(|t| !out && counts(*t, *within, now.at)) })
                             .collect();
                         Status::Joined { inputs }
                     }
@@ -1402,7 +1470,9 @@ impl Memory {
     }
 
     fn follow(&mut self, rule: &Rule, from: &Node, now: Moment) -> Run {
-        let mut run = Run { from: from.id.clone(), picks: now.picks.into(), ..Run::default() };
+        self.set_back(now.at);
+        let event = if now.event == 0 { new_event() } else { now.event };
+        let mut run = Run { from: from.id.clone(), picks: now.picks.into(), event, ..Run::default() };
         let mut line = VecDeque::new();
         send(rule, from, &mut run, &mut line);
         while let Some(wire) = line.pop_front() {
@@ -1411,6 +1481,7 @@ impl Memory {
             }
         }
         run.actions.sort_by_cached_key(|id| (rule.node(id).map(|n| (n.y, n.x)), id.clone()));
+        self.take_back(&mut run);
         run
     }
 
@@ -1421,13 +1492,30 @@ impl Memory {
             Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
             Kind::Any {} => send(rule, node, run, line),
             Kind::All { within } => {
+                // One event newly fills one input at most, and does not begin the round after the one it completed.
+                if self.done.get(&node.id) == Some(&run.event) {
+                    return;
+                }
                 let inputs = rule.inputs(&node.id);
                 let seen = self.seen.entry(node.id.clone()).or_default();
-                seen.insert(slot, now.at);
-                seen.retain(|_, t| counts(*t, *within, now.at));
+                seen.retain(|_, (t, _)| counts(*t, *within, now.at));
+                if let Some(had) = seen.get_mut(&slot) {
+                    had.0 = now.at;
+                } else {
+                    // Where two inputs could take it, the first by slot does, whichever it reached first.
+                    match seen.iter().find(|(_, (_, e))| *e == run.event).map(|(s, _)| *s) {
+                        Some(other) if other < slot => return,
+                        Some(other) => {
+                            seen.remove(&other);
+                        }
+                        None => {}
+                    }
+                    seen.insert(slot, (now.at, run.event));
+                }
                 let missing: Vec<u32> = inputs.into_iter().filter(|s| !seen.contains_key(s)).collect();
                 if missing.is_empty() {
                     self.seen.remove(&node.id);
+                    self.done.insert(node.id.clone(), run.event);
                     run.stops.retain(|s| s.node != node.id);
                     send(rule, node, run, line);
                 } else {
@@ -1437,24 +1525,39 @@ impl Memory {
             Kind::Order { within } => {
                 let inputs = rule.inputs(&node.id);
                 let Some(place) = inputs.iter().position(|s| *s == slot) else { return };
+                if self.done.get(&node.id) == Some(&run.event) {
+                    return;
+                }
+                // The input that is expected next wins: what this event set back before it got there is taken back.
+                let expected = self.undo.get(&node.id).is_some_and(|(e, before)| *e == run.event && before.len() == place && before.values().all(|(t, _)| counts(*t, *within, now.at)));
+                if let Some((_, before)) = expected.then(|| self.undo.remove(&node.id)).flatten() {
+                    self.seen.insert(node.id.clone(), before);
+                }
                 let seen = self.seen.entry(node.id.clone()).or_default();
+                if !expected && seen.values().any(|(_, e)| *e == run.event) {
+                    return;
+                }
+                let in_turn = place == 0 || (seen.len() == place && inputs.iter().take(place).all(|s| seen.contains_key(s)));
+                let in_time = place == 0 || seen.values().all(|(t, _)| counts(*t, *within, now.at));
+                if (place == 0 || !in_turn || !in_time) && !seen.is_empty() && self.undo.get(&node.id).is_none_or(|(e, _)| *e != run.event) {
+                    self.undo.insert(node.id.clone(), (run.event, seen.clone()));
+                }
+                if !in_turn || !in_time {
+                    self.seen.remove(&node.id);
+                    run.stops.retain(|s| s.node != node.id);
+                    let why = if in_turn { "too late" } else { "out of order" };
+                    stop(run, node, format!("Stopped at \"{said}\": an event came {why}"));
+                    return;
+                }
                 if place == 0 {
                     seen.clear();
-                } else {
-                    let in_turn = seen.len() == place && inputs.iter().take(place).all(|s| seen.contains_key(s));
-                    let in_time = seen.values().all(|t| counts(*t, *within, now.at));
-                    if !in_turn || !in_time {
-                        self.seen.remove(&node.id);
-                        run.stops.retain(|s| s.node != node.id);
-                        let why = if in_turn { "too late" } else { "out of order" };
-                        stop(run, node, format!("Stopped at \"{said}\": an event came {why}"));
-                        return;
-                    }
                 }
-                seen.insert(slot, now.at);
+                seen.insert(slot, (now.at, run.event));
                 let missing: Vec<u32> = inputs.into_iter().skip(place + 1).collect();
                 if missing.is_empty() {
                     self.seen.remove(&node.id);
+                    self.undo.remove(&node.id);
+                    self.done.insert(node.id.clone(), run.event);
                     run.stops.retain(|s| s.node != node.id);
                     send(rule, node, run, line);
                 } else {
@@ -1483,7 +1586,7 @@ impl Memory {
                 if self.waiting.len() >= WAITING_AT_MOST {
                     stop(run, node, format!("Stopped at \"{said}\": {WAITING_AT_MOST} events wait already"));
                 } else {
-                    let waits = Waits { node: node.id.clone(), due: now.at.saturating_add(i64::from(*for_s) * 1000), id: self.waits, picks: run.picks.clone() };
+                    let waits = Waits { node: node.id.clone(), due: now.at.saturating_add(i64::from(*for_s) * 1000), id: self.waits, picks: run.picks.clone(), event: run.event };
                     self.waits = self.waits.wrapping_add(1);
                     self.waiting.push(waits.clone());
                     run.waiting.push(waits);
@@ -1571,7 +1674,7 @@ mod tests {
     }
 
     fn at(second: i64) -> Moment<'static> {
-        Moment { at: second * 1000, weekday: 1, minute: 720, points: &NONE, picks: &[] }
+        Moment { at: second * 1000, weekday: 1, minute: 720, points: &NONE, picks: &[], event: 0 }
     }
 
     fn acts(memory: &mut Memory, rule: &Rule, node: &str, second: i64) -> Vec<String> {
@@ -1808,6 +1911,80 @@ mod tests {
         assert!(acts(&mut memory, &r, "b", 24).is_empty(), "it starts anew");
     }
 
+    /// One event that fires all of `nodes`, in that order: what runs, and whether a row would say a run stopped.
+    fn together(memory: &mut Memory, rule: &Rule, nodes: &[&str], second: i64) -> (usize, bool) {
+        let moment = Moment { event: new_event(), ..at(second) };
+        let mut runs: Vec<Run> = nodes.iter().map(|n| memory.fire(rule, n, moment).unwrap()).collect();
+        runs.iter_mut().for_each(|run| memory.take_back(run));
+        let acted = runs.iter().filter(|r| !r.actions.is_empty()).count();
+        (acted, runs.iter().any(|r| r.stops.iter().any(|s| s.said.starts_with("Stopped"))))
+    }
+
+    #[test]
+    fn one_event_fills_one_input_of_a_join_and_does_not_begin_the_next_round() {
+        for kind in ["all", "order"] {
+            let r = joined(json!({ "kind": kind, "within": 10 }));
+            for nodes in [["a", "b"], ["b", "a"]] {
+                let mut memory = Memory::default();
+                let seen: Vec<_> = (0..4).map(|second| together(&mut memory, &r, &nodes, second)).collect();
+                assert_eq!(seen, [(0, false), (1, false), (0, false), (1, false)], "{kind} {nodes:?}");
+            }
+            // One node wired to both inputs.
+            let r = rule(vec![event("a"), node("j", 0, json!({ "kind": kind, "within": 10 })), mark("m", 0)], &[("a", "j", 0), ("a", "j", 1), ("j", "m", 0)]);
+            let mut memory = Memory::default();
+            let seen: Vec<_> = (0..4).map(|second| together(&mut memory, &r, &["a"], second)).collect();
+            assert_eq!(seen, [(0, false), (1, false), (0, false), (1, false)], "{kind}");
+        }
+    }
+
+    #[test]
+    fn nodes_whose_sources_overlap_give_the_same_in_either_order() {
+        // "a" hears two cameras, "b" only the first of them.
+        for kind in ["all", "order"] {
+            let r = joined(json!({ "kind": kind, "within": 100 }));
+            for both in [["a", "b"], ["b", "a"]] {
+                let mut memory = Memory::default();
+                let first = together(&mut memory, &r, &both, 0).0;
+                let other = together(&mut memory, &r, &["a"], 1).0;
+                let again = together(&mut memory, &r, &both, 2).0;
+                assert_eq!((first, other, again), (0, 0, 1), "{kind} {both:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_event_that_comes_later_through_a_wait_fills_no_second_input() {
+        let r = rule(
+            vec![event("a"), event("b"), node("w", 0, json!({ "kind": "wait", "for": 5 })), node("j", 0, json!({ "kind": "all", "within": 10 })), mark("m", 0)],
+            &[("a", "j", 0), ("b", "w", 0), ("w", "j", 1), ("j", "m", 0)],
+        );
+        let mut memory = Memory::default();
+        together(&mut memory, &r, &["a", "b"], 0);
+        assert!(memory.time_passed(&r, at(5)).iter().all(|run| run.actions.is_empty()));
+    }
+
+    #[test]
+    fn a_clock_set_back_does_not_keep_once_in_waits_and_the_pause_for_longer() {
+        let r = through(json!({ "kind": "once", "in": 30 }));
+        let mut memory = Memory::default();
+        assert_eq!(acts(&mut memory, &r, "a", 1000), ["m"]);
+        // A little out of order is no clock that was set back.
+        assert!(acts(&mut memory, &r, "a", 998).is_empty());
+        assert!(acts(&mut memory, &r, "a", 100).is_empty(), "set back: still 30 s to go, not 930");
+        assert_eq!(acts(&mut memory, &r, "a", 130), ["m"]);
+        let waits = through(json!({ "kind": "wait", "for": 5 }));
+        let mut memory = Memory::default();
+        memory.fire(&waits, "a", at(1000)).unwrap();
+        assert!(memory.time_passed(&waits, at(100)).is_empty());
+        assert_eq!(memory.next_due(), Some(105_000));
+        let mut memory = Memory::default();
+        for _ in 0..=ACTS_AT_MOST {
+            memory.may_act(1_000_000);
+        }
+        assert_eq!(memory.may_act(100_000), Storm::Dropped);
+        assert_eq!(memory.may_act(160_000), Storm::Act);
+    }
+
     #[test]
     fn once_in_lets_one_pass_and_blocks_until_its_time_is_over() {
         let r = through(json!({ "kind": "once", "in": 30 }));
@@ -1823,7 +2000,7 @@ mod tests {
         let r = through(json!({ "kind": "wait", "for": 5 }));
         let mut memory = Memory::default();
         let first = memory.fire(&r, "a", at(0)).unwrap();
-        assert_eq!((first.actions.len(), first.waiting), (0, vec![Waits { node: "n".into(), due: 5000, id: 0, picks: Default::default() }]));
+        assert_eq!((first.actions.len(), first.waiting), (0, vec![Waits { node: "n".into(), due: 5000, id: 0, picks: Default::default(), event: first.event }]));
         memory.fire(&r, "a", at(2)).unwrap();
         assert_eq!(memory.next_due(), Some(5000));
         assert!(memory.time_passed(&r, at(4)).is_empty());
@@ -1870,13 +2047,13 @@ mod tests {
     fn only_if_passes_while_its_schedule_is_true_also_over_midnight_and_by_weekday() {
         // Friday nights: from Friday 22:00 to Saturday 06:00.
         let r = rule(vec![event("a"), night("s", &[5]), node("o", 0, json!({ "kind": "only" })), mark("m", 0)], &[("a", "o", 0), ("s", "o", 1), ("o", "m", 0)]);
-        let passes = |weekday: u8, hour: u16| !Memory::default().fire(&r, "a", Moment { at: 0, weekday, minute: hour * 60, points: &NONE, picks: &[] }).unwrap().actions.is_empty();
+        let passes = |weekday: u8, hour: u16| !Memory::default().fire(&r, "a", Moment { at: 0, weekday, minute: hour * 60, points: &NONE, picks: &[], event: 0 }).unwrap().actions.is_empty();
         assert!(passes(5, 22) && passes(5, 23) && passes(6, 0) && passes(6, 5));
         assert!(!passes(5, 21) && !passes(5, 5) && !passes(6, 6) && !passes(6, 22) && !passes(4, 23));
         let held = Memory::default().fire(&r, "a", at(0)).unwrap();
         assert_eq!(held.stops, vec![Stop { node: "o".into(), said: "Stopped at \"Only if\": Schedule 22:00 to 06:00 was false".into() }]);
         // Monday morning after a Sunday night, and equal times for all day.
-        assert!(holds("22:00", "06:00", &[7], Moment { at: 0, weekday: 1, minute: 0, points: &NONE, picks: &[] }));
+        assert!(holds("22:00", "06:00", &[7], Moment { at: 0, weekday: 1, minute: 0, points: &NONE, picks: &[], event: 0 }));
         assert!(holds("08:00", "08:00", &[1], at(0)) && !holds("08:00", "08:00", &[2], at(0)));
     }
 
@@ -2202,7 +2379,7 @@ mod tests {
         let r = rule(vec![event("a"), night("s", &[]), compare, node("o", 0, json!({ "kind": "only" })), mark("m", 0)], &[("a", "o", 0), ("s", "o", 1), ("c", "o", 2), ("o", "m", 0)]);
         let run = |value: Option<f64>, hour: u16| {
             let values: HashMap<Uuid, Now> = value.map(|v| (Uuid::parse_str(POINT).unwrap(), Now::Number(v))).into_iter().collect();
-            let run = Memory::default().fire(&r, "a", Moment { at: 0, weekday: 1, minute: hour * 60, points: &values, picks: &[] }).unwrap();
+            let run = Memory::default().fire(&r, "a", Moment { at: 0, weekday: 1, minute: hour * 60, points: &values, picks: &[], event: 0 }).unwrap();
             (run.actions.len(), run.stops.first().map(|s| s.said.clone()))
         };
         let said = |why: &str| (0, Some(format!("Stopped at \"Only if\": {why}")));
@@ -2219,7 +2396,7 @@ mod tests {
 
     /// Seconds after a full hour that is `minute` of a local day.
     fn clock(weekday: u8, minute: u16, second: i64) -> Moment<'static> {
-        Moment { at: (i64::from(minute) * 60 + second) * 1000, weekday, minute, points: &NONE, picks: &[] }
+        Moment { at: (i64::from(minute) * 60 + second) * 1000, weekday, minute, points: &NONE, picks: &[], event: 0 }
     }
 
     #[test]
@@ -2375,7 +2552,7 @@ mod tests {
 
         let mut memory = Memory::default();
         let points = HashMap::new();
-        let now = Moment { at: 0, weekday: 1, minute: 0, points: &points, picks: &[] };
+        let now = Moment { at: 0, weekday: 1, minute: 0, points: &points, picks: &[], event: 0 };
         assert_eq!(memory.fire(&r, "h", now).unwrap().actions, ["c"]);
         assert!(is_action(&r.nodes[1].kind) && !is_action(&r.nodes[0].kind));
     }

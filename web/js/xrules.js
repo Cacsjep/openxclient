@@ -11,7 +11,9 @@ import { go, rekey } from './nav.js';
 import { menuAt, confirmDialog, unsavedDialog, divider, closeDialogs } from './ui.js';
 import { xrulesList, xrulesError, loadXRules, xconnectorsList, whenXRulesChange, whenRuleWritten, beingDeleted, switchRule, deleteRule, ruleCopy, freeName, NAME_AT_MOST } from './xstore.js';
 import { ruleCanvas } from './xcanvas.js';
-import { liveStatus, runStatus, runNodes, canonical, copyOf } from './xwords.js';
+import { liveStatus, runStatus, runNodes, canonical, copyOf, switched } from './xwords.js';
+import { unstored } from './xsecret.js';
+import { unfinished } from './xcheck.js';
 import { describe, named, titleOf, learnNames, usePoints, pointSays } from './xnode.js';
 import { nodeDialog, STARTS } from './xdialog.js';
 import { logPanel } from './xbottom.js';
@@ -260,7 +262,7 @@ export function xrulesPage(main, { chrome, param }) {
   }
 
   /** A rule was switched on or off (`now`, as stored) or deleted (null), here or from the tree. */
-  function written(id, now) {
+  function written(id, now, from) {
     if (!now) {
       rules = rules.filter((r) => r.id !== id);
       if (draft?.id === id) { none(); go('xrules'); }
@@ -268,9 +270,10 @@ export function xrulesPage(main, { chrome, param }) {
     }
     rules = rules.map((r) => (r.id === id ? now : r));
     if (base && draft?.id === id) {
-      base = now;
+      const took = switched(base, from, now);
+      base = took.base;
       draft.enabled = now.enabled;
-      draft.modified = now.modified;
+      draft.modified = took.modified;
       paint();
     }
   }
@@ -348,13 +351,21 @@ export function xrulesPage(main, { chrome, param }) {
       return true;
     } catch (e) {
       if (gone) return false;
-      if (e.status === 409) conflict(e.message); else toast(e.message, { kind: 'bad' });
+      if (e.status === 409) conflict(e.message); else toast(refused(e), { kind: 'bad' });
       return false;
     } finally {
       saving = false;
       if (!gone) paint();
       loadXRules();
     }
+  }
+
+  /** The service's sentence, and for a rule that is only not finished yet, that it can be saved switched off. */
+  function refused(e) {
+    // A loop is refused also of a rule that is off: no word of the switch then.
+    const unfinishedOnly = e.status === 400 && draft?.enabled && !/never end|without end|circle/.test(e.message)
+      && unfinished(draft, (n) => describe(n, draft.nodes).missing);
+    return unfinishedOnly ? `${e.message} With the switch Off the rule can be saved unfinished.` : e.message;
   }
 
   /** On and off are written at once, onto the rule as stored; of a new rule it is part of the draft. */
@@ -367,7 +378,9 @@ export function xrulesPage(main, { chrome, param }) {
     try {
       await switchRule(was, on);
     } catch (e) {
-      if (!gone) toast(e.message, { kind: 'bad' });
+      // On is judged on the stored version, not on what is being edited.
+      const hint = on && rule === draft && unsaved() ? ' Save the rule first: On acts on the stored version.' : '';
+      if (!gone) toast(`${e.message}${hint}`, { kind: 'bad' });
     } finally {
       switching = false;
       if (!gone) paint();
@@ -375,8 +388,14 @@ export function xrulesPage(main, { chrome, param }) {
     }
   }
 
+  /** "Load it" of the banner: the newest stored version, whatever was newest when the banner came. */
+  function loadNewest() {
+    const now = rules.find((r) => r.id === draft?.id);
+    if (now) take(now);
+  }
+
   function conflict(text) {
-    banner = { text, load: () => { const now = rules.find((r) => r.id === draft.id); if (now) take(now); } };
+    banner = { text, load: loadNewest };
     paintBanner();
     loadXRules();
   }
@@ -409,8 +428,13 @@ export function xrulesPage(main, { chrome, param }) {
       fresh += 1;
       draft.id = `new-${fresh}`;
       delete draft.modified;
+      // The stored rule is gone with its secrets and addresses, so the canvas marks what has to be typed again.
+      const lost = unstored(draft.nodes);
       canvas.setRule(draft, { same: true });
-      banner = { text: 'This rule was deleted by somebody else. Save makes it again.' };
+      canvas.forget(); // a step back would bring "a password is stored" back
+      banner = { text: ['This rule was deleted by somebody else. Save makes it again.',
+        lost.address ? '“HTTP request arrives” gets a new address.' : '',
+        lost.secret ? 'Stored passwords and keys are gone: type them again.' : ''].filter(Boolean).join(' ') };
       watch();
       rekey('xrules/new');
       return;
@@ -426,7 +450,7 @@ export function xrulesPage(main, { chrome, param }) {
       learn();
       return;
     }
-    banner = { text: 'This rule was changed by somebody else.', load: () => take(now) };
+    banner = { text: 'This rule was changed by somebody else.', load: loadNewest };
   }
 
   // ---------- the editor
@@ -437,6 +461,7 @@ export function xrulesPage(main, { chrome, param }) {
     const what = section === 'points' ? 'point' : section === 'connectors' ? 'connector' : section === 'rules' && !draft && !wanted && xrulesList() ? 'rule' : shownOne;
     if (what === offered) return;
     offered = what;
+    page.classList.toggle('xr-offer', what === 'rule'); // the button lies over the end of the log
     const add = (label, run) => h('button', { class: 'pill primary', type: 'button', onclick: run }, label);
     const actions = what === 'point' ? [pointList.finder(), add('New data point', () => editPoint(null))]
       : what === 'connector' ? [connectorList.finder(), add('New connector', () => editConnector(null))]
@@ -483,7 +508,7 @@ export function xrulesPage(main, { chrome, param }) {
       return;
     }
     const run = base && lastRun.get(base.id);
-    facts.textContent = `${plural(draft.nodes.length, 'node')} · ${run ? `last run ${when(run.time, 'stamp')}: ${dated(run.outcome)}` : 'no run among the newest runs'}`;
+    facts.textContent = `${plural(draft.nodes.length, 'node')} · ${run ? `last run ${when(run.time, 'stamp')}: ${dated(run.outcome)}` : 'no runs in the log'}`;
     facts.title = facts.textContent;
   }
 
@@ -655,6 +680,11 @@ export function xrulesPage(main, { chrome, param }) {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's' && main.isConnected && !document.querySelector('dialog[open]')) {
       e.preventDefault();
       save();
+    } else if (e.key.toLowerCase() === 'a' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && !e.defaultPrevented
+      // Only from the page itself: in a field "a" is a letter, and the canvas hears its own keys.
+      && draft && section === 'rules' && main.isConnected && document.activeElement === document.body && !document.querySelector('dialog[open]')) {
+      e.preventDefault();
+      canvas.addKey();
     }
   }
   document.addEventListener('keydown', keys);

@@ -7,6 +7,7 @@ import { byName, byNameOf, toast } from './util.js';
 import { confirmDialog } from './ui.js';
 import { go } from './nav.js';
 import { copyOf } from './xwords.js';
+import { unstored } from './xsecret.js';
 
 export const NAME_AT_MOST = 60;
 const POINTS_AT_MOST = 500; // of the internal ones: the service keeps no more
@@ -40,7 +41,7 @@ export const xconnectorsError = () => connectorsError;
 export function whenXRulesChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function whenXPointsChange(fn) { pointListeners.add(fn); return () => pointListeners.delete(fn); }
 export function whenXConnectorsChange(fn) { connectorListeners.add(fn); return () => connectorListeners.delete(fn); }
-/** `fn(id, rule)` after a rule was switched on or off here (`rule` as stored) or deleted (null). */
+/** `fn(id, rule, from)` after a rule was switched on or off here (`rule` as stored, `from` the version switched) or deleted (null). */
 export function whenRuleWritten(fn) { written.add(fn); return () => written.delete(fn); }
 export const beingDeleted = (id) => deleting.has(id);
 const tell = (set, ...what) => { for (const fn of [...set]) fn(...what); };
@@ -112,17 +113,14 @@ export function ruleCopy(rule, others) {
   const copy = copyOf(rule);
   delete copy.modified;
   // A copy has no stored secret and gets an address of its own.
-  for (const n of copy.nodes) {
-    if (n.secret) n.secret = {};
-    if (n.kind === 'hook') n.key = '';
-  }
+  unstored(copy.nodes);
   return { ...copy, name: freeName(`${copy.name} copy`, others), enabled: false };
 }
 
 /** On or off, written onto the rule as stored (`rule`). The caller reads the list again. */
 export async function switchRule(rule, on) {
   const now = await put(`xrules/${rule.id}`, { ...rule, enabled: on });
-  tell(written, now.id, now);
+  tell(written, now.id, now, rule.modified);
 }
 
 /** Deletes a stored rule after a question; answers whether it did. */

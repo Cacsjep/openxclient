@@ -705,7 +705,7 @@ impl Cleaner {
 }
 
 /// `%XX` of an address as the bytes they stand for (read as UTF-8); a `%` without two hex digits stays.
-fn percent_decoded(text: &str) -> String {
+pub(super) fn percent_decoded(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

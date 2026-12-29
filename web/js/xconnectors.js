@@ -241,6 +241,7 @@ export function connectorsView({ told }) {
     /** The search for the page actions, empty each time it is put there. */
     finder() {
       term = '';
+      paint(); // else the table stays filtered under an empty box
       field = h('ak-field', { type: 'search', placeholder: 'Search connectors…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
       return findToggle(field, 'Search connectors');
     },

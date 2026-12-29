@@ -4,7 +4,7 @@
 //! What is to be ended is kept in the settings until it was: a restart of the service in between leaves no camera
 //! recording. A manual recording somebody else began is left alone by "for a while".
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -22,6 +22,10 @@ const SETTING: &str = "xrulesRecordings";
 /// A stop that failed is sent again after this long, so many times in all.
 const AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 15_000 });
 const TRIES: u32 = 40;
+/// After so many tries the failure is told once, and the stop is tried this far apart,
+const LATER: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 300_000 });
+/// until this long after the end was due.
+const GIVE_UP_MS: i64 = 24 * 3_600_000;
 /// The clock is looked at this often also when nothing is due, for one that was set meanwhile.
 const LOOK: Duration = Duration::from_secs(60);
 
@@ -33,6 +37,12 @@ struct Timed {
     /// The camera's name and the rule's, for Activity.
     camera: String,
     rule: String,
+    /// When it was to end, once a stop failed: `until` is then when the next one is sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    since: Option<i64>,
+    /// That it could not be stopped was entered in Activity.
+    #[serde(default)]
+    said: bool,
     #[serde(skip)]
     ending: bool,
     #[serde(skip)]
@@ -46,13 +56,25 @@ pub struct Recordings {
     token: UserToken,
     /// By camera. Written into the settings while it is held, so that the last state is what is kept.
     held: Mutex<BTreeMap<String, Timed>>,
+    /// By camera: what is sent to one and what is held of it change one caller at a time. Only those in use are kept.
+    alone: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     changed: Notify,
 }
 
 impl Recordings {
     pub fn new(store: Arc<Store>, live: Arc<Live>, token: UserToken) -> Recordings {
         let held = store.setting(SETTING).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
-        Recordings { store, live, token, held: Mutex::new(held), changed: Notify::new() }
+        Recordings { store, live, token, held: Mutex::new(held), alone: Mutex::default(), changed: Notify::new() }
+    }
+
+    /// Held over a send and over what is noted of it; other cameras do not wait.
+    async fn alone(&self, camera: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut all = self.alone.lock().unwrap_or_else(|e| e.into_inner());
+            all.retain(|_, lock| Arc::strong_count(lock) > 1);
+            all.entry(camera.to_string()).or_default().clone()
+        };
+        lock.lock_owned().await
     }
 
     fn held(&self) -> MutexGuard<'_, BTreeMap<String, Timed>> {
@@ -79,6 +101,7 @@ impl Recordings {
 
     /// Begins, until somebody or something ends it.
     pub async fn start(&self, camera: &str) -> Result<(), String> {
+        let _alone = self.alone(camera).await;
         self.switch(camera, true).await.map_err(|e| e.sentence().to_string())?;
         let mut held = self.held();
         if let Some(timed) = held.get_mut(camera) {
@@ -93,6 +116,7 @@ impl Recordings {
     /// Begins and ends after so many seconds; one a rule began for a while already goes on until then. False: somebody
     /// else began a manual recording, which is left as it is.
     pub async fn start_for(&self, camera: &str, name: &str, rule: &str, seconds: u32) -> Result<bool, String> {
+        let _alone = self.alone(camera).await;
         let place = self.live.place(camera).await.map_err(|(_, said)| said)?;
         let known = self.held().contains_key(camera);
         if !known && self.live.recorders.is_manual_recording(&place.recorder, &self.token, camera).await.map_err(|e| e.sentence().to_string())? {
@@ -103,9 +127,11 @@ impl Recordings {
         {
             let mut held = self.held();
             let before = held.get(camera).cloned();
-            let timed = held.entry(camera.to_string()).or_insert_with(|| Timed { until: Some(until), camera: name.to_string(), rule: rule.to_string(), ending: false, tries: 0 });
-            timed.until = timed.until.map(|had| had.max(until));
-            timed.tries = 0;
+            let timed = held.entry(camera.to_string()).or_insert_with(|| Timed { until: Some(until), camera: name.to_string(), rule: rule.to_string(), since: None, said: false, ending: false, tries: 0 });
+            // Where a stop failed, `until` is only when the next is sent: the new end stands.
+            let failing = timed.since.is_some();
+            timed.until = timed.until.map(|had| if failing { until } else { had.max(until) });
+            (timed.since, timed.said, timed.tries) = (None, false, 0);
             if let Err(why) = self.keep(&held) {
                 match before {
                     Some(before) => held.insert(camera.to_string(), before),
@@ -127,6 +153,7 @@ impl Recordings {
 
     /// Ends the manual recording, whoever began it.
     pub async fn stop(&self, camera: &str) -> Result<(), String> {
+        let _alone = self.alone(camera).await;
         self.switch(camera, false).await.map_err(|e| e.sentence().to_string())?;
         let mut held = self.held();
         if held.remove(camera).is_some() {
@@ -157,46 +184,55 @@ impl Recordings {
         (due, next)
     }
 
-    /// Sends the stop of one that is due. One that a rule began anew meanwhile is begun again: the stop may have come
-    /// after its start.
+    /// Sends the stop of one that is due, unless a rule began it anew while it waited its turn.
     async fn end(&self, camera: String, until: i64) {
-        let result = self.switch(&camera, false).await;
-        let again = {
+        let _alone = self.alone(&camera).await;
+        {
             let mut held = self.held();
             let Some(timed) = held.get_mut(&camera) else { return };
-            timed.ending = false;
-            let anew = timed.until != Some(until);
-            let who = format!("XRules: {}", timed.rule);
-            let name = timed.camera.clone();
-            match &result {
-                _ if anew => {}
-                Ok(()) => {
-                    held.remove(&camera);
-                    self.store.audit(&who, "Recording stopped", &format!("{name}, its time was over"), true);
-                }
-                Err(e) => {
-                    timed.tries += 1;
-                    if timed.tries >= TRIES {
-                        crate::error!("a camera a rule let record could not be stopped {} {}", crate::log::kv("camera", &name), crate::log::kv("said", e.sentence()));
-                        self.store.audit(&who, "Recording stopped", &crate::api::with_why(&format!("{name}, its time was over"), e.sentence()), false);
-                        held.remove(&camera);
-                    } else {
-                        timed.until = Some(Utc::now().timestamp_millis() + AGAIN.as_millis() as i64);
-                    }
-                }
-            }
-            self.keep_or_say(&held);
-            anew && result.is_ok()
-        };
-        if again {
-            if let Err(e) = self.switch(&camera, true).await {
-                crate::warn!("a camera a rule let record anew was not started again {}", crate::log::kv("said", e.sentence()));
+            if timed.until != Some(until) {
+                timed.ending = false;
+                return;
             }
         }
+        let result = self.switch(&camera, false).await;
+        let mut held = self.held();
+        let Some(timed) = held.get_mut(&camera) else { return };
+        timed.ending = false;
+        let who = format!("XRules: {}", timed.rule);
+        let name = timed.camera.clone();
+        match &result {
+            Ok(()) => {
+                held.remove(&camera);
+                self.store.audit(&who, "Recording stopped", &format!("{name}, its time was over"), true);
+            }
+            Err(e) => {
+                let now = Utc::now().timestamp_millis();
+                timed.tries = timed.tries.saturating_add(1);
+                let since = *timed.since.get_or_insert(until);
+                if timed.tries >= TRIES && !timed.said {
+                    timed.said = true;
+                    crate::error!("a camera a rule let record could not be stopped {} {}", crate::log::kv("camera", &name), crate::log::kv("said", e.sentence()));
+                    self.store.audit(&who, "Recording stopped", &crate::api::with_why(&format!("{name}, its time was over"), e.sentence()), false);
+                }
+                if timed.said && now.saturating_sub(since) >= GIVE_UP_MS {
+                    crate::error!("the stop of a camera a rule let record is given up {} {}", crate::log::kv("camera", &name), crate::log::kv("said", e.sentence()));
+                    held.remove(&camera);
+                } else {
+                    let wait = if timed.said { LATER } else { AGAIN };
+                    timed.until = Some(now + wait.as_millis() as i64);
+                }
+            }
+        }
+        self.keep_or_say(&held);
     }
 
     /// Ends what is due, as long as the service runs; also what an earlier run of the service began.
     pub async fn run(&self) {
+        // Started again after a panic: no stop is on its way any more.
+        for timed in self.held().values_mut() {
+            timed.ending = false;
+        }
         let mut ending = FuturesUnordered::new();
         loop {
             let (due, next) = self.due(Utc::now().timestamp_millis());
@@ -317,5 +353,54 @@ mod tests {
         tokio::spawn(async move { running.run().await });
         until(|| !b.fake.get(|s| s.manual)).await;
         assert_eq!(asked(&b).iter().filter(|m| *m == "StopManualRecording").count(), 3);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_starts_of_one_camera_take_turns() {
+        let (b, r) = on_bench().await;
+        let (one, two) = tokio::join!(r.start_for(CAMERA, "Front door", "Night", 100), r.start_for(CAMERA, "Front door", "Night", 100));
+        assert_eq!((one, two), (Ok(true), Ok(true)));
+        assert_eq!(asked(&b), ["IsManualRecording", "StartManualRecording", "StartManualRecording"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_start_beside_another_does_not_take_the_end_of_that_one() {
+        let (b, r) = on_bench().await;
+        b.fake.set(|s| s.manual_refused = 1);
+        let (one, two) = tokio::join!(r.start_for(CAMERA, "Front door", "Night", 100), r.start_for(CAMERA, "Front door", "Night", 100));
+        assert!(one.is_ok() != two.is_ok(), "{one:?} {two:?}");
+        assert!(r.held().contains_key(CAMERA));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stop_that_keeps_failing_is_told_once_tried_on_and_given_up_after_a_day() {
+        let (b, r) = on_bench().await;
+        r.start_for(CAMERA, "Front door", "Night", 1).await.unwrap();
+        b.fake.set(|s| s.manual_refused = 1000);
+        let next = |r: &Recordings| r.held()[CAMERA].until.unwrap();
+        for _ in 0..=TRIES {
+            r.end(CAMERA.to_string(), next(&r)).await;
+        }
+        assert!(next(&r) - Utc::now().timestamp_millis() > AGAIN.as_millis() as i64, "tried further apart");
+        let failed = || b.store.audit_page("Recording stopped", 0, 10).1;
+        assert_eq!(failed(), 1);
+        // Kept over a restart: no second entry.
+        let r = again(&b);
+        r.end(CAMERA.to_string(), next(&r)).await;
+        assert!(r.held().contains_key(CAMERA));
+        assert_eq!(failed(), 1);
+        r.held().get_mut(CAMERA).unwrap().since = Some(Utc::now().timestamp_millis() - GIVE_UP_MS);
+        r.end(CAMERA.to_string(), next(&r)).await;
+        assert!(r.held().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn started_again_it_sends_the_stop_that_was_on_its_way() {
+        let (b, r) = on_bench().await;
+        r.start_for(CAMERA, "Front door", "Night", 1).await.unwrap();
+        // As a task that died while it ended it leaves things.
+        assert_eq!(r.due(i64::MAX).0.len(), 1);
+        tokio::spawn(async move { r.run().await });
+        until(|| !b.fake.get(|s| s.manual)).await;
     }
 }

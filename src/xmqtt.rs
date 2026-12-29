@@ -18,7 +18,7 @@ use crate::imageserver::Io;
 use crate::points::{Now, PointKind};
 use crate::xhttp::{self, Picked, PICKS_AT_MOST};
 use crate::xmodbus::device_of;
-use crate::xrules::{chosen, set_from};
+use crate::xrules::{as_number, chosen, set_from};
 
 pub const TOPIC_AT_MOST: usize = 300;
 /// A packet that arrives, whole.
@@ -251,6 +251,10 @@ impl Topic {
             PointKind::Switch => Now::Switch(false),
             PointKind::Text => Now::Text(String::new()),
         };
+        // `set_from` would clamp it, to another number than the sender's.
+        if matches!(like, Now::Number(_)) && as_number(&found).is_some_and(|v| !crate::points::valid(v)) {
+            return Err("The number is too large".to_string());
+        }
         set_from(&like, &found).map_err(|why| format!("The message {why}"))
     }
 }
@@ -364,24 +368,25 @@ pub fn covers(a: &str, b: &str) -> bool {
 
 /// What is subscribed for these topics and their quality of service: each once, and none that
 /// another covers, which takes its quality. A broker may send a message once for every
-/// subscription it matches.
-pub fn subscriptions<'a>(wanted: impl Iterator<Item = (&'a str, u8)>) -> BTreeMap<String, u8> {
+/// subscription it matches. One the broker `refused` covers nothing: what it would have covered is
+/// asked for by itself.
+pub fn subscriptions<'a>(wanted: impl Iterator<Item = (&'a str, u8)>, refused: &HashSet<String>) -> BTreeMap<String, u8> {
     let mut all: BTreeMap<String, u8> = BTreeMap::new();
     for (topic, qos) in wanted {
         let held = all.entry(topic.to_string()).or_default();
         *held = (*held).max(qos);
     }
-    let covered: Vec<(String, u8)> = all.iter().filter(|(b, _)| all.keys().any(|a| a != *b && covers(a, b))).map(|(b, qos)| (b.clone(), *qos)).collect();
-    for (topic, _) in &covered {
-        all.remove(topic);
-    }
-    for (topic, qos) in covered {
+    // The quality of every covered topic, refused or not: a filter keeps its own when the broker said no to it,
+    // so it is not asked for again only for that.
+    let own: Vec<(String, u8)> = all.iter().map(|(topic, qos)| (topic.clone(), *qos)).collect();
+    for (topic, qos) in &own {
         for (by, held) in &mut all {
-            if covers(by, &topic) {
-                *held = (*held).max(qos);
+            if by != topic && covers(by, topic) {
+                *held = (*held).max(*qos);
             }
         }
     }
+    all.retain(|b, _| !own.iter().any(|(a, _)| a != b && !refused.contains(a) && covers(a, b)));
     all
 }
 
@@ -543,16 +548,29 @@ struct Skip {
 #[derive(Default)]
 pub struct Reader {
     buf: Vec<u8>,
+    /// How much of `buf` was taken. It is dropped once no whole packet is left, so a burst of small
+    /// packets is not shifted for each of them.
+    at: usize,
     skip: Option<Skip>,
 }
 
 impl Reader {
     /// The next packet that is whole; none: more bytes are needed.
     pub fn read(&mut self) -> Result<Option<Packet>, &'static str> {
+        let got = self.next_packet();
+        if matches!(got, Ok(None)) {
+            self.buf.drain(..self.at.min(self.buf.len()));
+            self.at = 0;
+        }
+        got
+    }
+
+    fn next_packet(&mut self) -> Result<Option<Packet>, &'static str> {
         loop {
+            let left = self.buf.get(self.at..).unwrap_or_default();
             if let Some(mut skip) = self.skip.take() {
-                let n = skip.left.min(self.buf.len());
-                self.buf.drain(..n);
+                let n = skip.left.min(left.len());
+                self.at += n;
                 skip.left -= n;
                 if skip.left > 0 {
                     self.skip = Some(skip);
@@ -560,20 +578,19 @@ impl Reader {
                 }
                 return Ok(Some(Packet::TooLarge { id: skip.id }));
             }
-            let Some((first, head, length)) = header(&self.buf)? else { return Ok(None) };
+            let Some((first, head, length)) = header(left)? else { return Ok(None) };
             if head + length <= PACKET_AT_MOST {
-                if self.buf.len() < head + length {
-                    return Ok(None);
-                }
-                let body: Vec<u8> = self.buf.drain(..head + length).skip(head).collect();
-                return parse(first, &body).map(Some);
+                let Some(body) = left.get(head..head + length) else { return Ok(None) };
+                let got = parse(first, body);
+                self.at += head + length;
+                return got.map(Some);
             }
             // Only a message may be that large: its topic and id are read, to acknowledge it.
             let qos = first >> 1 & 3;
             if first >> 4 != 3 || qos > 1 {
                 return Err(NOT_MQTT);
             }
-            let Some(after) = self.buf.get(head..).filter(|after| after.len() >= 2) else { return Ok(None) };
+            let Some(after) = left.get(head..).filter(|after| after.len() >= 2) else { return Ok(None) };
             let variable = 2 + usize::from(number(after)?) + if qos > 0 { 2 } else { 0 };
             if variable > length {
                 return Err(NOT_MQTT);
@@ -582,7 +599,7 @@ impl Reader {
                 return Ok(None);
             }
             let id = if qos > 0 { Some(number(after.get(variable - 2..).ok_or(NOT_MQTT)?)?) } else { None };
-            self.buf.drain(..head + variable);
+            self.at += head + variable;
             self.skip = Some(Skip { left: length - variable, id });
         }
     }
@@ -840,6 +857,8 @@ pub(crate) mod tests {
             Silent,
             /// Takes messages and never confirms one.
             NoAck,
+            /// Takes the sign-in, and the connection is closed right after.
+            ThenDrop,
         }
 
         /// A broker: the packets it got (first byte and body), how many connections it took and how it
@@ -915,7 +934,7 @@ pub(crate) mod tests {
                     },
                     8 => {
                         let (topic, rest) = text(&body[2..]);
-                        vec![0x90, 3, body[0], body[1], if topic.starts_with("refused") { 0x80 } else { rest[0] }]
+                        vec![0x90, 3, body[0], body[1], if topic.starts_with("refused") || topic == "walled/#" { 0x80 } else { rest[0] }]
                     }
                     10 => vec![0xB0, 2, body[0], body[1]],
                     3 if first >> 1 & 3 == 1 && mood != Mood::NoAck => {
@@ -946,7 +965,7 @@ pub(crate) mod tests {
                                     break;
                                 }
                                 let body: Vec<u8> = bytes.drain(..head + length).skip(head).collect();
-                                let refused = first >> 4 == 1 && matches!(*stand.mood.lock().unwrap(), Mood::Refuse(_));
+                                let refused = first >> 4 == 1 && matches!(*stand.mood.lock().unwrap(), Mood::Refuse(_) | Mood::ThenDrop);
                                 let Some(answer) = stand.take(first, body) else { return };
                                 if stream.write_all(&answer).await.is_err() || refused {
                                     return;
@@ -1004,8 +1023,19 @@ pub(crate) mod tests {
     }
 
     fn read(bytes: &[u8]) -> Result<Option<Packet>, &'static str> {
-        let mut reader = Reader { buf: bytes.to_vec(), skip: None };
+        let mut reader = Reader { buf: bytes.to_vec(), ..Reader::default() };
         reader.read()
+    }
+
+    #[test]
+    fn a_packet_that_is_taken_shifts_nothing_until_none_is_left() {
+        let mut reader = Reader { buf: vec![0xD0, 0, 0xD0, 0, 0xD0], ..Reader::default() };
+        assert_eq!((reader.read(), reader.buf.len()), (Ok(Some(Packet::Pingresp)), 5));
+        assert_eq!((reader.read(), reader.buf.len()), (Ok(Some(Packet::Pingresp)), 5));
+        // The half packet at the end stays.
+        assert_eq!((reader.read(), reader.buf.as_slice()), (Ok(None), [0xD0].as_slice()));
+        reader.buf.push(0);
+        assert_eq!(reader.read(), Ok(Some(Packet::Pingresp)));
     }
 
     #[test]
@@ -1084,7 +1114,10 @@ pub(crate) mod tests {
         assert!(!wildcards_ok("a/#/b") && !wildcards_ok("a+/b") && !wildcards_ok("a/b#"));
         assert!(topic_ok("a/b") && !topic_ok("a/+") && !topic_ok("") && !topic_ok(&"a".repeat(TOPIC_AT_MOST + 1)));
         let wanted = [("a/b", 1), ("a/#", 0), ("c", 0), ("c", 1), ("+/x", 0), ("a/x", 0)];
-        assert_eq!(subscriptions(wanted.into_iter()), BTreeMap::from([("+/x".to_string(), 0), ("a/#".to_string(), 1), ("c".to_string(), 1)]));
+        assert_eq!(subscriptions(wanted.into_iter(), &HashSet::new()), BTreeMap::from([("+/x".to_string(), 0), ("a/#".to_string(), 1), ("c".to_string(), 1)]));
+        // A refused one covers nothing and keeps the quality it took.
+        let refused = HashSet::from(["a/#".to_string()]);
+        assert_eq!(subscriptions([("a/#", 0), ("a/b", 1)].into_iter(), &refused), BTreeMap::from([("a/#".to_string(), 1), ("a/b".to_string(), 1)]));
     }
 
     #[test]
@@ -1130,7 +1163,7 @@ pub(crate) mod tests {
         assert_eq!(value("", PointKind::Switch, "ON"), Ok(Now::Switch(true)));
         assert_eq!(value("a.b", PointKind::Switch, r#"{"a":{"b":false}}"#), Ok(Now::Switch(false)));
         assert_eq!(value("", PointKind::Text, &"x".repeat(300)), Ok(Now::Text("x".repeat(200))));
-        for (path, kind, payload, said) in [("", PointKind::Number, "warm", "The message is not a number"), ("", PointKind::Switch, "2", "The message is not on or off"), ("battery", PointKind::Number, r#"{"a":1}"#, "The message has no “battery”"), ("battery", PointKind::Number, "7", "The message has no “battery”"), ("a", PointKind::Number, "{", "The message is not JSON"), ("", PointKind::Text, "", "The message is empty or not text")] {
+        for (path, kind, payload, said) in [("", PointKind::Number, "warm", "The message is not a number"), ("", PointKind::Number, "1e13", "The number is too large"), ("a", PointKind::Number, r#"{"a":-2e12}"#, "The number is too large"), ("", PointKind::Switch, "2", "The message is not on or off"), ("battery", PointKind::Number, r#"{"a":1}"#, "The message has no “battery”"), ("battery", PointKind::Number, "7", "The message has no “battery”"), ("a", PointKind::Number, "{", "The message is not JSON"), ("", PointKind::Text, "", "The message is empty or not text")] {
             assert_eq!(value(path, kind, payload), Err(said.into()), "{path} {payload}");
         }
     }

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use crate::points::Now;
+use crate::points::{valid, Now};
 use crate::xhttp::{self, BUILT_IN};
 
 /// What the look-up of a name, the connecting and the answer to a request may each take.
@@ -35,6 +35,7 @@ const OTHER_UNIT: &str = "Another unit answered than the one that was asked";
 const OTHER_FUNCTION: &str = "The device answered another function";
 const WRONG_SIZE: &str = "The answer of the device does not have the size it should";
 const NOT_A_NUMBER: &str = "The device holds something that is not a number";
+const TOO_LARGE: &str = "The number is too large";
 const NOT_CALLABLE: &str = "This address cannot be called";
 const NO_NAME: &str = "The name of the device could not be looked up";
 const UNREACHABLE: &str = "The device could not be reached";
@@ -242,6 +243,16 @@ impl Register {
         };
         let value = raw * self.factor;
         value.is_finite().then(|| Now::Number(round(value)))
+    }
+
+    /// The value of an answer to a reading. One beyond what a data point takes is refused: clamped it
+    /// would be another number than the device's.
+    fn taken(&self, words: &[u16]) -> Result<Now, Fault> {
+        match self.value(words) {
+            None => Err(Fault::Device(NOT_A_NUMBER.to_string())),
+            Some(Now::Number(v)) if !valid(v) => Err(Fault::Device(TOO_LARGE.to_string())),
+            Some(value) => Ok(value),
+        }
     }
 
     /// What is sent to write `wanted`, and what is said when the device took it. `from` names the
@@ -458,6 +469,16 @@ pub fn answer(transaction: u16, unit: u8, ask: &Ask, frame: &[u8]) -> Result<Vec
 
 // ---------- the connections
 
+/// What came of `Devices::change`.
+pub enum Reckoned<T> {
+    /// Nothing was written: there was no reading.
+    Unread(Fault),
+    /// Nothing was written: what was to be made of the value is not possible.
+    Unfit(String),
+    /// Written once, with what came of it.
+    Written(T, Result<(), Fault>),
+}
+
 #[derive(Default)]
 struct Link {
     stream: Option<TcpStream>,
@@ -543,14 +564,23 @@ impl Devices {
         Ok(slot.link.clone())
     }
 
-    /// Sends one request, once. After anything but an answer of the device the connection is
-    /// closed, so a late answer is never read for the next request; a caller that gives up
-    /// meanwhile closes it too.
+    /// The connection of a device, to this caller alone until it is dropped.
+    async fn turn(&self, device: &str) -> Result<tokio::sync::OwnedMutexGuard<Link>, Fault> {
+        let shared = self.link_of(device)?;
+        tokio::time::timeout(TURN_WITHIN, shared.lock_owned()).await.map_err(|_| link(BUSY))
+    }
+
     async fn ask(&self, host: &str, port: u32, unit: u32, ask: &Ask) -> Result<Vec<u16>, Fault> {
         let unit = u8::try_from(unit).map_err(|_| link(NOT_CALLABLE))?;
+        let mut state = self.turn(&device_of(host, port)).await?;
+        self.over(&mut state, host, port, unit, ask).await
+    }
+
+    /// Sends one request, once, over the connection that is held. After anything but an answer of the
+    /// device it is closed, so a late answer is never read for the next request; a caller that gives up
+    /// meanwhile closes it too.
+    async fn over(&self, state: &mut Link, host: &str, port: u32, unit: u8, ask: &Ask) -> Result<Vec<u16>, Fault> {
         let device = device_of(host, port);
-        let shared = self.link_of(&device)?;
-        let mut state = tokio::time::timeout(TURN_WITHIN, shared.lock()).await.map_err(|_| link(BUSY))?;
         state.transaction = state.transaction.wrapping_add(1);
         let transaction = state.transaction;
         let mut stream = match state.stream.take().filter(quiet) {
@@ -572,7 +602,29 @@ impl Devices {
     pub async fn read(&self, target: &Target, register: &Register) -> Result<Now, Fault> {
         let address = u16::try_from(register.address).map_err(|_| link(NOT_CALLABLE))?;
         let words = self.ask(&target.host, target.port, register.unit, &Ask::Read { table: register.table, address, count: register.registers() }).await?;
-        register.value(&words).ok_or_else(|| Fault::Device(NOT_A_NUMBER.to_string()))
+        register.taken(&words)
+    }
+
+    /// Reads a register and writes what `reckon` makes of it, with the device to itself in between, so
+    /// that two of them never reckon from the same number. Sent once each; a failed reading writes
+    /// nothing.
+    pub async fn change<T>(&self, target: &Target, register: &Register, reckon: impl FnOnce(&Now) -> Result<(Ask, T), String>) -> Reckoned<T> {
+        let (Ok(unit), Ok(address)) = (u8::try_from(register.unit), u16::try_from(register.address)) else { return Reckoned::Unread(link(NOT_CALLABLE)) };
+        let mut state = match self.turn(&target.device()).await {
+            Ok(state) => state,
+            Err(why) => return Reckoned::Unread(why),
+        };
+        let read = Ask::Read { table: register.table, address, count: register.registers() };
+        let held = self.over(&mut state, &target.host, target.port, unit, &read).await.and_then(|words| register.taken(&words));
+        let (ask, more) = match held {
+            Err(why) => return Reckoned::Unread(why),
+            Ok(held) => match reckon(&held) {
+                Ok(made) => made,
+                Err(why) => return Reckoned::Unfit(why),
+            },
+        };
+        let wrote = self.over(&mut state, &target.host, target.port, unit, &ask).await.map(drop);
+        Reckoned::Written(more, wrote)
     }
 
     /// One write, as `Register::ask` made it.
@@ -615,6 +667,8 @@ pub(crate) mod tests {
         pub mood: Mutex<Mood>,
         /// Requests to this unit are dropped whatever the mood.
         pub dead_unit: Mutex<Option<u8>>,
+        /// Requests that begin at this address are dropped too.
+        pub dead_address: Mutex<Option<u16>>,
     }
 
     fn reply(device: &Device, request: &[u8]) -> Vec<u8> {
@@ -653,7 +707,7 @@ pub(crate) mod tests {
 
     pub(crate) async fn stand_in() -> Arc<Device> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let device = Arc::new(Device { port: listener.local_addr().unwrap().port(), registers: Default::default(), got: Default::default(), connections: Default::default(), mood: Mutex::new(Mood::Good), dead_unit: Default::default() });
+        let device = Arc::new(Device { port: listener.local_addr().unwrap().port(), registers: Default::default(), got: Default::default(), connections: Default::default(), mood: Mutex::new(Mood::Good), dead_unit: Default::default(), dead_address: Default::default() });
         let held = device.clone();
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
@@ -672,7 +726,7 @@ pub(crate) mod tests {
                         }
                         device.got.lock().unwrap().push(request.clone());
                         let mood = *device.mood.lock().unwrap();
-                        if mood == Mood::Drops || *device.dead_unit.lock().unwrap() == Some(request[6]) {
+                        if mood == Mood::Drops || *device.dead_unit.lock().unwrap() == Some(request[6]) || *device.dead_address.lock().unwrap() == Some(u16::from_be_bytes([request[8], request[9]])) {
                             return;
                         }
                         let answer = if mood == Mood::Garbage { b"HTTP/1.1 400 Bad Request\r\n\r\n".to_vec() } else { reply(&device, &request) };
@@ -862,6 +916,14 @@ pub(crate) mod tests {
         assert_eq!(devices.write(&at, written.unit, &ask).await, Ok(()));
         assert_eq!(devices.read(&at, &written).await, Ok(Now::Number(-2.0)));
         assert_eq!(connections(&device), 1);
+    }
+
+    #[tokio::test]
+    async fn a_number_beyond_what_a_data_point_takes_is_refused() {
+        let device = stand_in().await;
+        device.registers.lock().unwrap().insert(0, 2);
+        let read = Devices::default().read(&target(device.port), &Register { factor: 1e12, ..holding() }).await;
+        assert_eq!(read, Err(Fault::Device(TOO_LARGE.into())));
     }
 
     #[tokio::test]

@@ -33,7 +33,7 @@ double-click the node, press Enter on it, or choose **Settings…** in its right
 moves the node. A node that still lacks something opens the dialog as soon as it is added. **Apply** puts the values into the rule, as one step for **Undo**; **Cancel** drops them. The rule is
 stored by **Save** on the page. Ctrl+S in the dialog does both.
 
-At the left of the dialog's foot are the node's own buttons: **Test**, **Read now**, **Run now** or **Press**. They act
+At the left of the dialog's foot are the node's own buttons: **Test**, **Run now** or **Press**. They act
 on the stored rule, so apply and save first. What came of one is said beside it.
 
 The **?** in the title shows help for this kind of node beside the form: what it does, how it is used or wired, and for
@@ -77,19 +77,21 @@ Events:
 States:
 
 - **Schedule**: true between two times of day, on chosen days. One that passes midnight belongs to the day it begins on.
-- **Compare**: true while a [data point](#data-points) is above, below, equal to, at least or at most a number, is on or
-  off, or is exactly a text. It can also compare a [value picked from an HTTP request](#values-from-a-request): a number,
+- **Compare a data point**: true while a [data point](#data-points) is above, below, equal to, at least or at most a
+  number, is on or off, or is exactly a text. It can also compare a [value picked from an HTTP request](#values-from-a-request): a number,
   an exact text, or whether it is missing.
 
 Logic:
 
 - **All within**: goes on when every wired event has come within the time.
 - **Any of**: goes on at each of the wired events.
-- **In order**: goes on when the wired events come one after the other, from the left input to the right, within the time.
+- **In order within**: goes on when the wired events come one after the other, from the left input to the right, within
+  the time. One event fills one input of **All within** and **In order within**, so the same event wired twice means
+  twice.
 - **Once in**: lets one event through and then none for the time.
 - **Wait**: passes an event on after the time. Each event waits on its own.
 - **Quiet for**: holds an event until no other came for the time, then passes the last one on (a debounce). "Motion
-  started" and "Motion stopped" into "Any of", then "Quiet for" 60 s and "Set an output" off turn the light off a minute
+  started" and "Motion stopped" into "Any of", then "Quiet for" 60 s and "Switch an output" off turn the light off a minute
   after the last motion.
 - **Only if**: lets an event through while every wired condition is true.
 
@@ -98,14 +100,14 @@ Actions:
 - **Show on the XVideo-Wall**: cameras, a view or nothing for chosen users and user groups, see
   [XVideo-Wall](../video-wall/).
 - **Add a bookmark**: on a camera, from some seconds before to some seconds after.
-- **Trigger event**: a [user-defined event](../rules-events/#user-defined-events).
-- **Set an output**: on or off.
+- **Trigger an event**: a [user-defined event](../rules-events/#user-defined-events).
+- **Switch an output**: on or off.
 - **Record a camera**: starts or stops its recording, or records for some seconds and stops by itself, see
   [Recording a camera](#recording-a-camera).
-- **Data point**: counts a number up or down or sets it, switches an on/off data point on, off or over, or sets a text.
+- **Change a data point**: counts a number up or down or sets it, switches an on/off data point on, off or over, or sets a text.
   It can set any of them from a value picked [from an HTTP request](#values-from-a-request) or
   [from metadata](#metadata-arrives). One of a [Modbus](#modbus) device is written to the device.
-- **Send HTTP request**: a GET or POST to an address, see [HTTP requests](#http-requests).
+- **Send an HTTP request**: a GET or POST to an address, see [HTTP requests](#http-requests).
 - **Send MQTT message**: sends a message to a broker, see [MQTT](#mqtt).
 
 The actions at Milestone are carried out with the service account.
@@ -115,7 +117,8 @@ The actions at Milestone are carried out with the service account.
 "Record a camera" is the manual recording of Milestone, as with the record button of a client.
 
 - **Record for a while** stops after the seconds you set. When the rule runs again while it records, it goes on until
-  the time of the last run is over. The stop is sent also when the service was restarted in between.
+  the time of the last run is over. The stop is sent also when the service was restarted in between, and is tried for up
+  to 24 hours while Milestone cannot be reached.
 - **Start recording** goes on until something stops it, for example another node with **Stop recording**.
 - **Stop recording** ends every manual recording of the camera, also one that somebody started by hand.
 - A manual recording that is on already, started by hand or with **Start recording**, is left alone by **Record for a
@@ -138,7 +141,7 @@ curl -X POST https://vms.example:5290/api/hook/0123456789abcdef0123456789abcdef
 
 Whoever knows the address can call it, so hand it out like a password. For a new one, delete the node, add it again and
 save: the old address is then useless. The node can ask for a sign-in on top: a user name and password (Basic or Digest), a Bearer token, or a key in
-a header or in the address.
+a header or in the address. A Digest sign-in works with MD5 and SHA-256.
 
 ```sh
 curl --digest -u device:your-password -X POST https://vms.example:5290/api/hook/0123456789abcdef0123456789abcdef
@@ -169,17 +172,18 @@ A value is one line of up to 200 characters. A name begins with a letter, holds 
 with a decimal point; on is `on`, `true` or `1`, and off is `off`, `false` or `0`. What is not there is missing: an
 action that names it, in a request, a headline or a text, is not carried out and says so in the run log, and so is one
 that sets a data point from a value of the wrong kind. A value that is there but empty is not missing. The run log
-shows the values of each run, each cut to 60 characters. A test by hand has no values.
+shows the values of each run, each cut to 60 characters. A test by hand has no values, except that of **Data point
+changes**, which has the value of its point.
 
-After **All within** and **In order** a rule has the values of the event that came last, the one that completed it.
+After **All within** and **In order within** a rule has the values of the event that came last, the one that completed it.
 
 In a JSON body write a place inside quotes, as in `{"temp":"{temp}"}`. Without quotes, whoever sends the value decides
 what the body looks like.
 
 ### A rule sends a request
 
-"Send HTTP request" takes GET or POST, an `http` or `https` address, up to 10 headers, for a POST a body as JSON,
-text, form or XML, and a sign-in: Basic, Digest, Bearer token or an API key in a header. In the address, the headers
+"Send an HTTP request" takes GET or POST, an `http` or `https` address, up to 10 headers, for a POST a body as JSON,
+text, form or XML, and a sign-in: Basic, Digest (MD5 or SHA-256), Bearer token or an API key in a header. In the address, the headers
 and the body these are filled in: `{rule}`, `{time}`, `{event}`, `{source}`, `{eventId}`, `{sourceId}`,
 `{sourceType}`, the names of [picked values](#values-from-a-request) and `{point:Name}` for the value of the data point
 with that name. The same places work in the headline of a bookmark and in the text a data point is set to. The
@@ -199,7 +203,8 @@ for secrets: every administrator can read them.
 A **connector** is a connection to a device or an MQTT broker that rules use: it is set up once, and the nodes choose it from a list.
 **Connectors** in the folder lists them; **New connector** makes one, and so does **New connector…** in the list of a node.
 It has a name, the **Host** (a name or an IP address) and the **Port**: for [Modbus](#modbus) usually 502, for
-[MQTT](#connect-to-a-broker) 1883, or 8883 with encryption.
+[MQTT](#connect-to-a-broker) 1883, or 8883 with encryption. A change of a connector holds for all rules at once.
+A number above 1,000,000,000,000 that comes from a connector is refused with an error.
 
 - **State** says whether the last exchange worked, or why not, and since when. "Not used yet" means that no rule has
   used it since the service started or the connector was changed.
@@ -212,18 +217,17 @@ Press the name of a connector, in the list or in the tree, for its own page with
 ### Is it connected?
 
 Every connector has two [data points](#data-points) of its own. Use them as any other: on a dashboard or a map, in
-**Compare**, or to start a rule with **Data point changes**. Nobody sets them by hand.
+**Compare a data point**, or to start a rule with **Data point changes**. Nobody sets them by hand.
 
 - **Connected** is on while the device or broker answers. It goes off after three failed tries in a row, or at once when a
-  broker refuses the sign-in, and on again with the next real answer. Starting the service or switching the
+  broker refuses the sign-in, and on again with the next real answer. With a broker that takes the sign-in and drops the connection
+  again and again it is off until a connection held for 30 seconds. Starting the service or switching the
   connector yourself starts no rule.
 - **Last error** is what went wrong last: connecting, reading, writing, listening or sending, and for which node. It stays when things work
   again. An error that goes on counts as one.
 
 The page of the connector lists the last 20 errors since the service started, each with how often it came. For an alarm
 that does not come with every short break, put **Quiet for** between "Connected goes off" and the action.
-
-A change holds for all rules at once.
 
 ## Modbus
 
@@ -236,7 +240,7 @@ read and changed on the way. Keep such devices on a network you trust.
 
 Make a [connector](#connectors) for the device, open its page and press **New data point**. Each value is a
 [data point](#data-points) of the connector, read as long as the connector is on. Show it on a dashboard or a map, ask for it in
-**Compare**, or start a rule with **Data point changes**.
+**Compare a data point**, or start a rule with **Data point changes**.
 
 Give it a name and choose the **Unit**, the **Table** (coil, discrete input, holding register or input register) and the
 **Address**. The address is the one that is sent: the first is 0. Many manuals count from 1, or write 40001 for holding
@@ -249,16 +253,16 @@ a device that says 215 gives 21.5. A coil or input is on or off.
 **Every** says how often it is read. The first reading after the service starts, or after the connector or the data point is
 changed, starts no rule.
 
-After three failed readings in a row a value is no longer current: it is dimmed, **Compare** is not true for it, and
+After three failed readings in a row a value is no longer current: it is dimmed, **Compare a data point** is not true for it, and
 **Data point changes** can start a rule. When a unit of a device gives no answer, all its values are tried only every 30 seconds until it
 answers again. When the device answers but says no, such as for an address it does not have, only that value is. A
 float register that holds no number (NaN) counts as a failed reading.
 
 ### Write a value
 
-Switch **Rules may write it** on for the data point, for a coil or a holding register. The action **Data point** then switches or sets it, with a
-fixed or a picked value, or counts it up or down. The value goes to the device and is read again at once: what you see is what the device
-says.
+Switch **Rules may write it** on for the data point, for a coil or a holding register. The action **Change a data point** then switches or sets it, with a
+fixed or a picked value, or counts it up or down. Counting up or down and switching over read the device first. The value
+goes to the device and is read again at once: what you see is what the device says.
 
 The number is divided by the factor, so the same factor works for reading and writing. One that does not fit the type is not
 written, and the run log says so. For the whole number types the run log says what was written after rounding, for a floating-point
@@ -267,7 +271,7 @@ ends otherwise than before (it works, it fails, it fails for another reason) and
 writes in between. A **Run now** and a test with actions are always entered. The run log keeps every run.
 
 For example, an energy meter and a relay box: the data point "Power" reads input register 0 of the meter as `float32` every 10
-seconds. "Data point changes" starts the rule, "Compare" asks whether "Power" is above 3000, and "Only if" lets "Data point" switch
+seconds. "Data point changes" starts the rule, "Compare a data point" asks whether "Power" is above 3000, and "Only if" lets "Change a data point" switch
 "Heater", coil 0 of the relay box, off.
 
 ## Metadata arrives
@@ -280,7 +284,7 @@ Choose the **Device**, then **What** you wait for: an **Object** of the picture,
 **Only when** holds up to four conditions, all of which must be true, each on a path of the item: **Is**, **Is not**,
 **Contains** (all three ignore case), **Above**, **Below** (numbers with a decimal point) or **Is there**. **Values**
 holds up to eight values the node takes from the item that matched. They are used like a
-[value from a request](#values-from-a-request): as `{plate}` in a text, to set a data point, or in **Compare**. A value
+[value from a request](#values-from-a-request): as `{plate}` in a text, to set a data point, or in **Compare a data point**. A value
 that is not in the item is missing.
 
 ### Pick from recordings
@@ -305,8 +309,8 @@ the recorded metadata of the last 10 minutes, hour or day and says when it would
 
 A camera reads licence plates. Choose its metadata device, **Event**, and pick from the recordings the text of the
 plate as the value `plate`, with the topic of the plate event. Set **When** to **At every match**. Behind the node put
-**Only if** with a **Compare** that says `{plate}` is exactly `ABC123`, then **Set an output** to switch the gate
-relay on.
+**Only if** with a **Compare a data point** that says `{plate}` is exactly `ABC123`, then **Switch an output** to
+switch the gate relay on.
 
 ### What it needs
 
@@ -383,12 +387,9 @@ no longer current until their next message. Rules cannot write them; send a mess
 
 ### A message starts a rule
 
-Use the node below for a message that is an event, or for many topics with `+` and `#`. For a value to show, compare or wait for,
-use a data point.
-
-
 "MQTT message arrives" names the connector and the **Topic**, such as `site/north/door`. `+` stands for one level and
-`#` at the end for everything below: `site/+/door` hears the door of every site.
+`#` at the end for everything below: `site/+/door` hears the door of every site. Use this node for a message that is an
+event, or for many topics with `+` and `#`. For a value to show, compare or wait for, use a data point.
 
 The node can pick up to 8 values, used like [values from a request](#values-from-a-request):
 
@@ -410,8 +411,8 @@ sure that it arrived, so a rule may then run twice.
 - **Retain** lets the broker keep the message and give it to whoever listens later. An empty message
   that is kept deletes the one before.
 
-A message is sent once and not kept for later: without a connection the action fails, and the run log says why. A rule cannot be saved
-switched on when it sends what it waits for itself.
+A message is sent once and not kept for later: without a connection the action fails, and the run log says why. A rule
+that sends what it waits for itself cannot be saved at all.
 
 ## Data points
 
@@ -421,7 +422,7 @@ you like), **on or off**, or a **text** of one line with up to 200 characters. W
 and cannot be changed. Rules change and compare them, and you can set a value by hand: a number with **Set value…**, the
 others in their row. A data point that a rule uses cannot be deleted. A rule cannot change a data point whose change starts it.
 [Connectors](#is-it-connected) have data points too, named as `Meter room / Connected`. When the value of one is not current, dashboards
-and maps show the last one dimmed with the time, and **Compare** is never true for it. You can also show one on a
+and maps show the last one dimmed with the time, and **Compare a data point** is never true for it. You can also show one on a
 [dashboard](../../viewing/dashboards/) or a [map](../../viewing/maps/), where whoever sees it sees the live value;
 deleting it says where it was shown.
 
@@ -435,6 +436,10 @@ deleting it says where it was shown.
   the log has one line for it.
 - What a rule remembers, such as an event that is waiting, is forgotten when the rule is saved and when the service
   restarts.
+- The runs of one rule are carried out one after the other, in the order they came. Up to 64 wait; one that waited longer
+  than 60 seconds is not carried out, and the log says so. 32 rules are carried out at once, others wait.
+- At the change of the clocks a **Time** of day in the hour that comes twice strikes twice, and one in the hour that is
+  skipped does not strike.
 - 30 changes and 30 tests and runs by hand a minute for each person; of connectors 30 changes and 30 tests.
 
 Making, changing, deleting and testing a rule, running an action, pressing a button, clearing the run log and

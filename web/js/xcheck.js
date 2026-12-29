@@ -133,6 +133,18 @@ function unknownPlace(text, names) {
   return '';
 }
 
+/** What is wrong where a coloured range of a gauge or bar begins at `from`, or ''; a field left empty says nothing (dashboards.rs `scale`). */
+export const rangeSays = (least, most, from) => ([least, most, from].every(Number.isFinite) && least < most && (from < least || from > most)
+  ? 'A coloured range begins between the start and the end of its gauge or bar.' : '');
+
+/** Where "Add range" begins the next of `ranges` on a scale: a step after the last one, and never outside it. */
+export function nextRange(least, most, ranges, at_most) {
+  const last = ranges.at(-1)?.from;
+  if (!Number.isFinite(last)) return least;
+  const next = Math.round((last + (most - least) / at_most) * 100) / 100;
+  return most > least ? Math.min(most, Math.max(least, next)) : next;
+}
+
 /** The register of a new data point of a Modbus connector (xmodbus.rs `Register`). */
 export const REGISTER = { unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, every: 5, writable: false };
 
@@ -179,6 +191,22 @@ export function connectorProblems(host, port, statusTopic = '') {
   if (status && (!line(status, MQTT.topic) || /[+#]/.test(status))) out.push({ field: 'statusTopic', said: `The status topic of a connector is one topic, without + and #, at most ${MQTT.topic} characters.` });
   return out;
 }
+
+// The kinds by what Save asks of their wires (xrules.rs `completeness`).
+const ACTIONS = ['wall', 'bookmark', 'trigger', 'output', 'record', 'point', 'mqttSend', 'http'];
+const ONE_EVENT = [...ACTIONS, 'once', 'wait', 'quiet'];
+const JOINS = ['all', 'any', 'order'];
+
+/** What the wires into a node lack so that a rule with it can be on, or ''. */
+export function wiringLacks(node, wires = []) {
+  const slots = new Set(wires.filter((w) => w.to === node.id).map((w) => w.slot));
+  if (JOINS.includes(node.kind)) return slots.size < 2 ? 'Wire at least two events into it' : '';
+  if (node.kind === 'only') return !slots.has(0) ? 'Wire an event into it' : [...slots].some((s) => s > 0) ? '' : 'Add a condition';
+  return ONE_EVENT.includes(node.kind) && !slots.has(0) ? 'Wire an event into it' : '';
+}
+
+/** Whether a rule is only not finished yet: no action, a node that lacks something (`lacks(node)`), or a wire that is not there. */
+export const unfinished = (rule, lacks) => !rule.nodes.some((n) => ACTIONS.includes(n.kind)) || rule.nodes.some((n) => lacks(n) || wiringLacks(n, rule.wires));
 
 /**
  * What is wrong in a node, the first thing first: [{ field, said }], `field` as the panel names it ('url', 'port',

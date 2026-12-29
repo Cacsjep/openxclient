@@ -23,6 +23,9 @@ import { lastStatus, rereadTree } from './status.js';
 import { serversData, rereadServers } from './servers.js';
 import * as dialogs from './dialogs.js';
 import { KINDS as RX, needKind, whenRulesChange, canKind, create, kindOf, trigger } from './rules.js';
+import { needXRules, whenXRulesChange, whenXPointsChange, whenXConnectorsChange } from './xstore.js';
+import { editPoint } from './xpoints.js';
+import { editConnector } from './xconnectors.js';
 import { kindIcon } from './maps.js';
 import { formDialog, momentField } from './ui.js';
 import { AI, ask, attachTalk, chooseEntry, chosenEntry, forgetTalk, offer, offeredEntries, outsideMark, readEntries, talking, talkNode, talkRows, stepTurn, thingNamed, turnSeen, turnTo, working } from './assistant.js';
@@ -38,12 +41,13 @@ const KINDS = {
   recent: 'Recent', cmd: 'Commands', cam: 'Cameras', grp: 'Camera groups', xview: 'Views', dash: 'Dashboards', wallview: 'Alarm views', map: 'Maps', alarm: 'Alarms',
   page: 'Pages', recorder: 'Recording servers', hardware: 'Hardware', devgroup: 'Device groups', server: 'Servers',
   ...Object.fromEntries(RX.map((k) => [k.key, k.title])), // the things of "Rules and events", a heading per kind as in the tree
+  xrule: 'XRules', xpoint: 'Data points', xconnector: 'Connectors', // administrators only
   user: 'Users', role: 'Roles', usergroup: 'User groups', work: 'Work schedules',
   ask: 'Assistant', // its one row, only where this user may ask; never among the finds
 };
 const ORDER = Object.keys(KINDS);
 // How much of the way in the tree a row shows under its name: not the folders its heading names already.
-const DEPTH = { page: 0, user: 1, devgroup: 1, hardware: 2, server: 2, recorder: 9, role: 9, work: 9, usergroup: 9, ...Object.fromEntries(RX.map((k) => [k.key, 9])) };
+const DEPTH = { page: 0, user: 1, devgroup: 1, hardware: 2, server: 2, recorder: 9, role: 9, work: 9, usergroup: 9, xrule: 9, xpoint: 9, xconnector: 9, ...Object.fromEntries(RX.map((k) => [k.key, 9])) };
 // How a camera is, as both trees say it: the colour of its icon and, when it is not online, the word.
 const WORD = { offline: 'offline', unlicensed: 'not licensed', disabled: 'disabled', unknown: 'unknown' };
 const VIEWING = new Set(['cam', 'grp', 'xview', 'dash', 'wallview', 'map', 'alarm']);
@@ -53,7 +57,7 @@ const CHIPS = [
   { key: 'grp', label: 'Groups', kinds: ['grp'] },
   { key: 'view', label: 'Views', kinds: ['xview', 'dash', 'wallview', 'map'] },
   { key: 'alarm', label: 'Alarms', kinds: ['alarm'] },
-  { key: 'cfg', label: 'Configuration', kinds: ['page', 'recorder', 'hardware', 'devgroup', 'server', ...RX.map((k) => k.key)] },
+  { key: 'cfg', label: 'Configuration', kinds: ['page', 'recorder', 'hardware', 'devgroup', 'server', ...RX.map((k) => k.key), 'xrule', 'xpoint', 'xconnector'] },
   { key: 'people', label: 'Users and roles', kinds: ['user', 'role', 'usergroup', 'work'] },
   { key: 'cmd', label: 'Commands', kinds: ['cmd'] },
 ];
@@ -106,6 +110,7 @@ function configItems() {
       const kind = n.kind === 'camera' ? 'cam' : n.kind === 'hardware' ? 'hardware' : n.kind === 'user' ? 'user' : n.kind === 'role' ? 'role' : n.kind === 'work' ? 'work'
         : n.kind === 'devgroup' ? 'devgroup' : n.kind === 'server' ? 'server' : n.kind === 'group' ? 'usergroup'
           : n.kind === 'status' ? (n.key === 'overview' ? 'page' : 'recorder') : n.kind === 'rxitem' ? n.rxKind
+            : n.kind === 'xrule' || n.kind === 'xpoint' || n.kind === 'xconnector' ? n.kind
             : ['page', 'roles', 'groups', 'works', 'devkind', 'rxkind', 'serverfolder', 'fogroup', 'xrfolder', 'xpoints', 'xconnectors', 'dashboards', 'dash', 'alarmviews', 'alarmview', 'mapsroot', 'maplist', 'tiles'].includes(n.kind) || (n.kind === 'category' && n.key.startsWith('users:'))
               || (n.kind === 'category' && !path.length && (n.key !== 'system' || S.admin)) ? 'page' : null; // an area's own page (areas.js)
       if (kind) {
@@ -115,7 +120,9 @@ function configItems() {
         if (kind !== 'cam' && !seen.has(mark)) {
           seen.add(mark);
           const g = n.group;
-          out.push({ id: kind === 'user' ? `user:${lower(id)}` : `cfg:${n.key}`, kind, title: n.title, state: n.kind === 'rxitem' && n.tone === 'off' ? 'disabled' : undefined, sub: path.slice(DEPTH[kind] ?? 1).join(' › '), icon: ic(n.icon), search: n.search || n.user?.account || '',
+          out.push({ id: kind === 'user' ? `user:${lower(id)}` : `cfg:${n.key}`, kind, title: n.title, state: ['rxitem', 'xrule', 'xconnector'].includes(n.kind) && n.tone === 'off' ? 'disabled' : undefined,
+            // A data point of a connector is told apart by its connector ("Connected" is there once for each).
+            sub: kind === 'xpoint' && n.key.startsWith('xrules/connectors/') ? path.at(-1) : path.slice(DEPTH[kind] ?? 1).join(' › '), icon: ic(n.icon), search: n.search || n.user?.account || '',
             run: kind === 'usergroup' ? () => goTo('groups', () => dialogs.userGroup({ existing: g })) : () => goTo(n.key),
             // A user-defined event is triggered from its row, by a press on its button only: no key of the field does it (9).
             act: kind === 'userevents' && can('trigger') ? { label: 'Trigger', icon: ic('bolt'), run: () => trigger(n.item) } : null });
@@ -231,11 +238,14 @@ function commands() {
     full ? cmd('Leave full screen', FULL, () => document.exitFullscreen?.().catch(() => {}), 'fullscreen') : cmd('Full screen', FULL, () => document.documentElement.requestFullscreen?.().catch(() => toast('The browser did not allow full screen.', { kind: 'bad' })), 'fullscreen'),
     // The wizard of each recording server; only once something is typed or with the chip: there may be many.
     ...(can('addHardware') ? (lastStatus()?.recorders || []).map((r) => ({ ...cmd(`${r.name} Add hardware`, ic('plus'), () => import('./devadmin.js').then((m) => m.addHardware(r.id)), 'recording server camera new'), id: `cmd:addhw:${r.id}`, typed: true })) : []),
-    // As the tree and the pages offer them: users and roles to administrators, a rule to who may change rules. Listed as above.
+    // As the tree and the pages offer them: users, roles and XRules to administrators, a rule to who may change rules. Listed as above.
     ...[
       S.admin && cmd('New basic user', ic('plus'), () => dialogs.basicUser({}), 'add create account login'),
       S.admin && cmd('New role', ic('plus'), () => dialogs.newRole(), 'add create permissions security'),
       canKind(kindOf('rules')) && cmd('New rule', ic('plus'), () => create('rules'), 'add create event action'),
+      S.admin && cmd('New XRule', ic('plus'), () => go('xrules/add'), 'add create rule automation'),
+      S.admin && cmd('New data point', ic('plus'), () => editPoint(null), 'add create value xrules'),
+      S.admin && cmd('New connector', ic('plus'), () => editConnector(null), 'add create modbus mqtt broker device xrules'),
     ].filter(Boolean).map((x) => ({ ...x, typed: true })),
     S.docs ? cmd('Documentation', ic('help'), () => window.open('docs/index.html', '_blank', 'noopener'), 'help manual') : null,
     cmd(`Sign out ${S.user || ''}`.trim(), ic('logout'), () => shell.signOut(), 'log out leave'),
@@ -347,13 +357,15 @@ function indexed(all) {
     add(low, x);
     const i = ENDS[x.kind] ? low.lastIndexOf(ENDS[x.kind]) : -1;
     if (i >= 0) add(x.kind + low.slice(i), x);
+    // A data point of a connector stands below it in the address: an answer names the point alone.
+    if (x.kind === 'xpoint') add(`datapoint:${low.slice(low.lastIndexOf('/') + 1)}`, x);
   }
   return out;
 }
 
 /** The item of a thing an answer names by kind and id, or null where the page does not know it. */
 function thingOf(index, kind, id) {
-  const own = { camera: 'cam:', group: 'grp:', view: 'xview:', dashboard: 'dash:', alarmview: 'alarmview:', map: 'map:', user: 'user:', role: 'cfg:role:', page: 'cfg:' }[kind]
+  const own = { camera: 'cam:', group: 'grp:', view: 'xview:', dashboard: 'dash:', alarmview: 'alarmview:', map: 'map:', user: 'user:', role: 'cfg:role:', page: 'cfg:', xrule: 'cfg:xrules/', connector: 'cfg:xrules/connectors/', datapoint: 'datapoint:' }[kind]
     || (ENDS[kind] && kind + ENDS[kind]);
   return (own && index.get(own + lower(id))) || null;
 }
@@ -725,12 +737,12 @@ export function openSmartBar() {
   d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
   const resized = () => paint();
   narrow.addEventListener('change', resized);
-  const unheard = whenRulesChange(refresh); // a kind of "Rules and events" has been read
+  const unheard = [whenRulesChange, whenXRulesChange, whenXPointsChange, whenXConnectorsChange].map((hear) => hear(refresh)); // a list of "Rules and events" has been read
   d.addEventListener('close', (e) => {
     if (e.target !== d) return; // the chooser's list says `close` too, and it bubbles
     if (dialog === d) { dialog = null; forgetTalk(); } // a closed bar ends the talk, a running answer too
     narrow.removeEventListener('change', resized);
-    unheard();
+    for (const end of unheard) end();
     d.remove();
   });
 
@@ -750,6 +762,7 @@ export function openSmartBar() {
   if (!lastStatus()) rereadTree().then(refresh);
   if (!serversData()) rereadServers().then(refresh, () => {});
   for (const k of RX) needKind(k.key); // as the tree reads them: what this user's tree would show, once until changed
+  needXRules(); // the same, for administrators
 }
 
 // ---------- its key, everywhere

@@ -141,7 +141,8 @@
   the query only the values the node picks go on (4.5.15: hostile text, bounded, one line, escaped per place like
   any other value, never in the service's log; in Activity only as the earlier text of a text point changed by hand,
   4.5.15); and the caller learns nothing of what the rule does. The log shows the first four characters of the
-  key and nothing of the query. Without a sign-in of the node, and over `http` with any sign-in but Digest, whoever
+  key and nothing of the query, also for an address spelled otherwise (doubled slashes, `%XX`, upper case:
+  `secret_address`, the same for the tiles below). Without a sign-in of the node, and over `http` with any sign-in but Digest, whoever
   can read the traffic can call it.
 - **The tiles for Smart Client** (`/api/tiles/{key}/{look}/{z}/{x}/{file}`, `api\smarttiles.rs`) are the second:
   Milestone's Smart Client asks an "OpenStreetMap server" for tiles and cannot sign in. `admit` lets `GET` and `HEAD`
@@ -234,7 +235,8 @@ as text. The service downloads and runs nothing.
   service account's password (DPAPI) inside the stored rule. No answer carries them, sealed or not (`Rule::shown`:
   `{"set":true}`); the address of a hook goes to administrators only, and not to the assistant's model (its
   `xrules_list` holds the kinds of the nodes only, and `xrules_log` not the picked values of a run, while its `cause`,
-  ids and a node's label (4.5.15), passes). Picked text can
+  ids and a node's label (4.5.15), passes; its `points_list` holds no topic and not the text of "Last error", and
+  `connectors_list` no host, port, user, password, status topic or the node or topic an error is of). Picked text can
   still reach a model through what an action said (`xrules_log`) and through the text of a text data point
   (`points_list`): it is outside text, like a name from Milestone (0.3). A kept secret of a request is not sent to another server: a
   changed server or way to sign in, and switching "Allow untrusted certificate" on, asks for it again. In the page a
@@ -400,7 +402,9 @@ made by the service after a press on a card (below).
   (a text 500 characters, an id letters, digits and `-`, a list 64), and a place of an address holds no `/`, `\`, `%`
   or `..`.
 - **A page tool is checked before it goes to the page**, which does not answer the model: a camera, camera group, view,
-  dashboard or map that is not in the page's own list of what the asker can be shown is refused (`not_there`). A list that
+  dashboard or map that is not in the page's own list of what the asker can be shown is refused (`not_there`), as is a
+  rule, data point or connector of XRules that `page_config_open` names and that is not there; these three are refused
+  to who is no administrator. A list that
   cannot be read refuses nothing.
 - **Taken out before a model sees an answer**: every key that `milestone::secret_name` matches, is named `key` or `slc`, or ends in password, pwd, passphrase,
   secret, token, apikey, api_key, credential(s), licensecode, licencecode or privatekey, at any depth; the keys of the
@@ -469,7 +473,8 @@ administrator types the address. What makes it acceptable, and must stay:
   report says so. A login sent there can be taken by who stands between.
 - The address is not restricted further: loopback, the network of the service and its own computer can be named, and
   the answer tells whether a port answers. Whoever may add hardware can learn that much from this computer.
-- A login goes to the device as it asks: HTTP or RTSP digest (MD5 by Windows, `win::md5`), Basic over RTSP when that
+- A login goes to the device as it asks: HTTP or RTSP digest (MD5 by Windows, `win::md5`, or SHA-256,
+  `rtspcheck::Hash`), Basic over RTSP when that
   is all it offers (readable on the way without TLS), a WS-Security token (SHA-1) for ONVIF. A wrong password is
   tried twice on ONVIF (digest and token), which counts at a device that locks accounts.
 - **With an `https://` ONVIF address a Basic challenge of the stream is not answered** (`check_protected`): the stream
@@ -508,7 +513,7 @@ different ways, and must come out the same; what follows `://` starts with the n
   resolves to (`xhttp::Callable`). **This computer and the network are allowed**: a device or a program there is what
   the node is for. It can therefore reach whatever listens on the computer of the service, this service too (the
   limits of a hook and of 60 runs a minute end a rule that calls itself).
-- No redirect, no proxy, 10 s for the whole, 64 KB of the answer read and thrown away, never retried. The
+- No redirect, no proxy, 10 s up to the head of the answer, then 64 KB of it read and thrown away for 1 s at most, never retried. The
   certificate is checked unless the node says "Allow untrusted certificate" (off by default).
 - Of the answer only the status number is kept. The run log and the log hold no address, header or body.
 

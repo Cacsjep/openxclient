@@ -22,7 +22,7 @@ const WORDS = {
   wall: 'popup screen monitor display live',
   bookmark: 'mark recording',
   trigger: 'alarm raise milestone rule',
-  output: 'relay door gate light siren',
+  output: 'relay door gate light siren set an output',
   record: 'recording start stop video manual rec',
   point: 'counter count increment variable set write modbus plc register coil relay connector',
   http: 'webhook api rest call notify outgoing url',

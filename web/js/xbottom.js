@@ -43,6 +43,7 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
   let gone = false;
   let timer = 0;
   let count = 0; // numbers the events: the table knows its rows by these
+  let further = 0; // runs read with "Show older": they are not pushed out by new ones
   let shownOf = ''; // the rule whose runs `runs` are, '' for all
   let shownSign = '';
   let catalogue = new Map();
@@ -287,6 +288,7 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
   function cleared() {
     asked += 1;
     runs = [];
+    further = 0;
     shown = null;
     more = false;
     error = '';
@@ -320,9 +322,9 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
   async function load() {
     const mine = ++asked;
     // "Only this rule" without a stored rule: nothing, not everything.
-    if (isOnly() && !rule()) { runs = []; more = false; error = ''; draw(); return; }
+    if (isOnly() && !rule()) { runs = []; further = 0; more = false; error = ''; draw(); return; }
     const of = filtered();
-    if (of !== shownOf) { runs = []; shownOf = of; }
+    if (of !== shownOf) { runs = []; further = 0; shownOf = of; }
     try {
       const r = await read();
       if (gone || mine !== asked) return;
@@ -330,6 +332,7 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
       const top = got[0]?.id || 0;
       // What came by the socket while this was read stays.
       runs = merged(runs.filter((x) => x.id > top), got);
+      further = 0; // what was read further down is gone with it
       heardOf(got);
       more = got.length >= 100;
       error = '';
@@ -348,6 +351,7 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
       if (gone || mine !== asked) return;
       const got = r.rows || [];
       runs = runs.concat(got);
+      further += got.length; // the service keeps 2000 runs, so this ends
       heardOf(got);
       more = got.length >= 100;
       error = '';
@@ -382,7 +386,7 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
       runs = merged([r], runs);
       heardOf([r]);
       // While paused what shows is not pushed out by what waits.
-      const most = paused ? 4 * KEPT : KEPT;
+      const most = (paused ? 4 * KEPT : KEPT) + further;
       if (runs.length > most) { runs.length = most; more = true; }
       later();
     },

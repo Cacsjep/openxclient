@@ -36,6 +36,7 @@ The keys are at the foot of the bar.
 | Alarms | The open alarms you may see; an alarm opens with its cameras ([Alarms](../../viewing/alarms/#an-alarm)) |
 | Pages | Overview, servers, device groups, rules, alarm definitions, maps, tile servers, roles, users, logs, licences and the other pages of the tree of the Configuration |
 | Rules, time profiles, notification profiles, user-defined, analytics and generic events, alarm definitions | Found by name, under a heading of their own; the page of that one in the Configuration (under the chip **Configuration**) |
+| [XRules](../../guide/xrules/), data points and connectors | Found by name, under headings of their own, for administrators; the rule, data point or connector in the Configuration. A data point of a connector shows the connector's name. |
 | Recording servers, hardware, failover and mobile servers | Their page in the Configuration |
 | Users, roles, user groups, work schedules | Their page in the Configuration; a user group opens its dialog |
 | Commands | See below |
@@ -64,6 +65,7 @@ folders of a group or view).
 | ***Recording server* Add hardware** | The [Add hardware](../../guide/hardware/#add-hardware) wizard of that recording server, for who may add hardware. Shown once you type or press the chip **Commands** |
 | **New basic user**, **New role** | The dialog for a [new basic user](../../guide/users/#new-basic-user) or a [new role](../../guide/roles/#new-role), for administrators. Shown once you type or press the chip **Commands** |
 | **New rule** | The [rule wizard](../../guide/rules-events/#a-new-rule), for who may change rules. Shown once you type or press the chip **Commands** |
+| **New XRule**, **New data point**, **New connector** | A new [XRule](../../guide/xrules/), or the dialog for a data point or a connector, for administrators. Shown once you type or press the chip **Commands** |
 | **Light theme**, **Dark theme** | The other theme |
 | **Full screen**, **Leave full screen** | The whole screen for OpenXClient |
 | **Documentation** | This documentation, when the service carries it |

@@ -2375,6 +2375,8 @@ ak-dialog.xr-add dialog.ak-dialog { width: min(560px, calc(100vw - 32px)); heigh
 /* The log: a table of the other logs, as high as what is below the canvas. */
 .xr-bottom > .bar > .xr-find { flex: 0 1 240px; width: 240px; }
 .xr-bottom > ak-table.comfy { flex: 1 1 0; min-height: 0; max-height: none; }
+/* The "New rule" button of the cut-out lies over the end of the log: the last rows scroll clear of it. */
+.xr-offer .xr-bottom > ak-table.comfy { padding-bottom: 48px; }
 /* The rows of one event, the event and the runs it started. */
 .xr-bottom tbody tr:is(.xr-kin, .xr-shown) > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .xr-alone > .xr-top { flex-grow: 1; }

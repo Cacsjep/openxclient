@@ -817,7 +817,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 - Its key or corner entry opens, **in both modes**, a native modal `dialog.sb` in the upper middle (12vh,
   940 px wide and 82vh at most, the same with finds, a talk and its two sides so that it does not jump: owner's wish): a field and rows grouped under `.cap` headings (Recent, Commands, Cameras, Camera groups,
   Views, Dashboards, Maps, Alarms, Pages, Recording servers, Hardware, Device groups, Servers, one per kind of "Rules and
-  events" (`KINDS` of `rules.js`), Users,
+  events" (`KINDS` of `rules.js`), XRules, Data points (of a connector with its name under it), Connectors (these three for
+  administrators), Users,
   Roles, User groups, Work schedules); a row is icon, name and, in grey, where it is (recording server
   and hardware, the address where names repeat; folders of a group or view). **A camera says how it
   is** as in the trees. Not opened over another dialog; nothing of the page takes its keys meanwhile.
@@ -882,12 +883,13 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   the bar closed or the talk cleared, a toast says how the press ended, refusals too.
 - Commands: the other mode, Live / Archive and "Go to a time…" (of what the hash shows), Alarms
   (`#viewing/alarms`; "Alarms (Alt+A)" in the Viewing mode), "Sync views" (the tree's views, dashboards and maps read again now; Viewing mode only, owner's wish), Client Settings and each of its Viewing settings as the command that turns it the other way ("Show stream statistics", "Fill the pane", …; `viewingSettings`, `setClient`; Viewing mode only, owner's wish), Light / Dark theme, Full screen,
-  Documentation (when built in), Sign out, "New basic user", "New role" (`S.admin`) and "New rule" (`canKind` of rules.js), each the dialog or wizard of the tree and the pages, and "<recording server> Add hardware" for each (opens its wizard; who may add hardware; these four only once something is
+  Documentation (when built in), Sign out, "New basic user", "New role", "New XRule", "New data point", "New connector" (`S.admin`) and "New rule" (`canKind` of rules.js), each the dialog or wizard of the tree and the pages, and "<recording server> Add hardware" for each (opens its wizard; who may add hardware; these only once something is
   typed or with the chip Commands; owner's wish, 2026-12-19). **Nothing that deletes or changes Milestone by itself.**
 - Sources: only what the page shows the user: the Viewing mode's reads (`viewing/cameras`,
   `viewing/xprotect`, `viewing/dashboards`, `viewing/maps`, `alarms?state=open`, kept 15 s to 2 min) and `tree.allNodes()`.
   At each opening `needKind` (`rules.js`, the tree's own reading: once, until something changes or F5) for every kind of
-  `KINDS`, so the things of "Rules and events" are found without the tree having been opened;
+  `KINDS`, so the things of "Rules and events" are found without the tree having been opened, and for administrators
+  `needXRules` (`xstore.js`) the same way for the rules, data points and connectors of XRules;
   the finds have no route of their own; the assistant has `assistant/chat`.
 - Ranking (`score`): every typed word must match; name equal, starting, a word starting, initials,
   inside, then the grey text, a subsequence last; whole word +10, recent pick +30 minus 2 per place,
@@ -1190,6 +1192,17 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
 - A rule is saved whole; saving forgets what it remembered and what waited, but for when its "Time" nodes last
   struck: one that is new, changed or in a rule that was off counts as struck in this minute, so saving never fires
   at once. Ids are kept as lower-case hyphenated text.
+- "Time" nodes go by the local clock: a time of day strikes twice where the clocks go back over it, and not at all
+  in the hour that is skipped (deliberate). The minute of the last strike of any is kept in the settings
+  (`xrulesStruck`): a start within it counts all of them as struck.
+- **One event** (an event, message, packet, strike, press or point change, however many nodes it fires) newly fills at
+  most one input of an "All within" or "In order", and does not begin the round after the one it completed. "All
+  within": an input seen already is refreshed, and the event may still fill one other; where two could take it, the
+  first by slot does. "In order": the input expected next wins whichever arrives first; what the event set back before
+  it got there is taken back, and its other arrivals are ignored, not "out of order". An event that comes out of a
+  "Wait" is still the one it began as.
+- A clock set back by more than 5 s moves what a rule remembers ("Once in", waits, the limit of a minute, inputs)
+  back with it.
 - The action "Data point" (`point`) has an `op`: `up`, `down`, `set` with `value` for a number; `on`, `off`,
   `toggle` for a switch; `set` with `text` for a text, which takes the places below. In place of `value` or
   `text`, `set` may name a picked value in `from`, for a point of any kind: a number takes a finite number
@@ -1208,8 +1221,10 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
 - **"Record a camera"** (`record`: `camera`, `on`, `for` 1 to 86400 s only with `on`; `xrecord.rs`) is Milestone's
   manual recording (6.5). With `for` the service sends the stop itself: the end is kept in the settings
   (`xrulesRecordings`) before the start is sent, so a restart, a save or switching the rule off leaves no camera
-  recording; a stop that fails is sent again every 15 s, 40 times. A later run moves the end only later; a start
-  without `for` takes it away; a stop ends all. A manual recording that no rule began for a while is found with
+  recording; a stop that fails is sent again every 15 s; after 40 tries one failed Activity entry and one log line,
+  then every 5 minutes, given up 24 hours after the end was due. Starts and stops of one camera take turns. A later
+  run moves the end only later (where stops were failing, to its own end); a start without `for` takes it away; a
+  stop ends all. A manual recording that no rule began for a while is found with
   `IsManualRecording` before the start and left alone (the action is ok and says so). The answer names the camera's own limit when that
   is shorter. A disabled camera, and a start on one whose recording is off, are refused before anything is sent.
 - A rule that is on is refused when what it raises comes back to it over other rules that are on ("trigger each
@@ -1227,6 +1242,9 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
   `source` (the node's label, else the rule's name) and `id`, a `button` run `source` (the label) and a `point` run `source` (the name it is shown by). Each
   word is cut to 100 characters; nothing of a request and no picked value. After "All within" and "In order" it is the
   event that completed them, after a "Wait" the one that waited. A row without `cause` shows none.
+- Runs of one rule are carried out one after another in the order they came (by hand too), runs of 32 rules at once.
+  At most 64 of a rule wait ("Not carried out: 64 runs of this rule wait already"), and one that waited over 60 s is
+  not carried out ("Not carried out: it waited longer than 60 s").
 - Actions run one after another with the service account, never with a user's login. Before each one the rule must
   still be on and unchanged, or it is not carried out (what was asked for by hand is). The name of what an action
   acts on is read in 3 s of its own; the write has 15 s. "Nothing was sent" is said only when nothing was.
@@ -1256,9 +1274,12 @@ Two kinds speak HTTP (`xhttp.rs`; owner's wish: to start something when somebody
   where it stands (`xhttp::escaped`: percent-encoded in an address and a form, `%XX` for what is no printable ASCII
   in a header, escaped in JSON and XML; a value of dots only never leaves its folder of an address). Event and
   source names are asked of Milestone only where there is a place for them. Sent once, 10 s for the whole, no
-  redirect, 64 KB of the answer read and thrown away; a digest challenge is answered once. The row of the run
-  log says "Sent, answered 200", "The server answered 404" or a sentence without the address; no Activity entry
-  (nothing at Milestone changes).
+  redirect; a digest challenge is answered once (MD5 or SHA-256, their `-sess` forms too; SHA-256 where the server
+  offers both, also in one header line; `algorithm` said back as it came). Of the answer 64 KB are read and thrown
+  away, for 1 s at most after its head: the status stands whether the rest came or not. The row of the run
+  log says "Sent, answered 200", "The server answered 404" or a sentence without the address; "The server gave no
+  valid answer. The request may have arrived all the same" for a connection closed without an answer or an answer
+  that is no HTTP. No Activity entry (nothing at Milestone changes).
 - **`hook`, "HTTP request arrives"** (starts a rule, as an event): `key` (32 hex digits made by the service at
   the save; a page cannot choose it, and `"new"` asks for another), `auth` (those above and `query`) with `user`
   or `name`, `secret`. The feed shows it as `{"event":"http","sourceKind":"hook","sourceId":"<label or rule>"}`, with an `id`
@@ -1306,8 +1327,11 @@ and named by the nodes with its id (`connector`, `""` while none is chosen).
   one that works); an exception answer counts as reached. In memory, forgotten by a change. A test does not count.
 - **Two data points of its own** (`points.rs` `Source`, `What`), made with it or at the start for one that has none:
   - "Connected" (a switch). On after a real answer (of a device also a no; a CONNACK that takes the sign-in); off after three failures
-    in a row (`FAILED_TIMES`), after a refused sign-in at once. A silent unit does not count while another unit of the gateway
-    answers; not reaching the gateway always does. Switched off by hand it is off, without an event; on again, edited, or no longer read (Modbus) it is
+    in a row (`FAILED_TIMES`), after a refused sign-in at once. Of a broker that
+    drops each connection right after the CONNACK the third in a row counts no more: it goes off and stays off, and the
+    trouble goes on, until a connection has held for 30 s (`Pace::healthy`). A silent unit does not count while another unit of the gateway
+    answers; not reaching the gateway always does. What a unit of a device said counts for every connector that is on with
+    values of that host, port and unit. Switched off by hand it is off, without an event; on again, edited, or no longer read (Modbus) it is
     not current until the next result.
   - "Last error" (a text): `Read “<data point>”: <why>`, also `Write`, `Listen` (the topic), `Send` (the node); of connecting the sentence alone. It stays when things
     work again and over a restart. The same trouble that goes on is told once (`trouble`, `went_well`, by node or topic), so
@@ -1332,7 +1356,10 @@ point" action, but for a `value` that is `writable`) and shown everywhere as `<c
 10080). Its kind is chosen when it is made; a message becomes the value as a picked one does. Never written by rules. It counts in the 500 of the Modbus ones.
 
 - Heard while the connector is on, whether a rule uses it or not; its topic is subscribed with those of the nodes. A new or changed one whose topic is covered
-  by a subscription that is there has that one sent again, so that a kept message comes.
+  by a subscription that is there has that one sent again, so that a kept message comes. So have all of them when the connector
+  was switched, or changed in more than its name, on a connection that stays.
+- A number beyond ±1e12 is refused ("The number is too large"), as a message of another kind; so is one a Modbus register gives
+  with its factor.
 - **A kept (retained) message fills it, but its value is no event**; that an `old` one is current again is.
 - A message of another kind is a trouble of the point ("The message is not a number") and leaves value and state. So is a JSON message without the path, but only until
   the first value came: many devices send only what changed.
@@ -1355,10 +1382,14 @@ Two kinds speak MQTT 3.1.1 (`xmqtt.rs`, 5.14):
   clean session, keep alive 30 s, client id `openxclient-` and 8 hex of the connector's id. What rules are on is looked at
   every second: topics are subscribed and unsubscribed on the open connection; one that another covers is not
   subscribed beside it (a broker may send a message once a subscription), so topics that overlap only in part may start a
-  rule twice. It is made anew after 1, 2, 5, 10, then 30 s, after a refused sign-in 60 s. Without it a message is not
-  sent and not kept; "Test" uses a connection of its own.
+  rule twice. A topic that is subscribed and comes to be covered stays so until the broker took the wider one; a filter the
+  broker refused covers nothing, so what it would cover is asked for by itself, and is asked for again only after a
+  reconnect or when the connector or the wanted topics change. It is made anew after 1, 2, 5, 10, then 30 s, after a refused sign-in 60 s. Without it a message is not
+  sent and not kept; "Test" uses a connection of its own. After the connector was changed, and before the connection is
+  ended, its messages start nothing and nothing is sent over it (refused with a sentence).
 - `statusTopic`: `online` after connecting, `offline` before an ordered end and as last will, both retained.
-- 10 s for connecting, a write and a sending; a ping after 20 s without sending, broken 10 s later without a byte.
+- 10 s for connecting, a write and a sending; a ping after 20 s without sending or without receiving, broken 10 s later without
+  a byte (sending does not prolong that).
 - A `mqttSend` with a topic without places that an `mqtt` node of the same connector hears counts in the check for rules
   that trigger each other, as an event does.
 
@@ -1374,10 +1405,13 @@ it), `every` (1 to 3600 s, 5) and `writable` (of a coil or a holding register). 
   last reading. After a failure the next try comes after 5 s at most; after 3 in a row the value is `old`. No answer (no connection,
   time-out, closed, none that is Modbus) counts for **all values of that host, port and unit**, which then wait 30 s
   between tries, one try for all; an exception answer ("no such address", a float register holding NaN) for that value only, which
-  waits 30 s (or `every` if longer).
+  waits 30 s (or `every` if longer). No answer is counted for the value too: one that alone gets none three times in a row,
+  while others of its unit answer, is `old` and tried every 30 s.
 - **Writing**: the "Data point" action on a `writable` one (else refused at save). What it asks (`op`, `value`, `from`, a picked value as the number it is, not
   held to what a data point takes) is divided by `factor`, rounded to a whole one for the integer types, and must fit the type, else
-  nothing is sent ("70000 does not fit uint16"; of a picked value its name, never its value). Counting and "over" need a current value. One register by
+  nothing is sent ("70000 does not fit uint16"; of a picked value its name, never its value). `up`, `down` and `toggle` read the
+  register and write it with the device to themselves in between, so two of them count twice; a failed reading fails the
+  action with its reason and writes nothing. One register by
   function 6, two by 16, a coil by 5. Sent once. The point is not set by us: it is read again within a second. The row
   says "Written: 21.5" (of an integer type what was written after rounding, of `float32` the number asked for) or
   "Switched on". A test without its actions writes nothing; "Run now" and a test with them write.
@@ -1483,7 +1517,8 @@ and watched.
   the search and then closes; hovering only marks. The same dialog opens with only what fits, under a title that says
   where: from the "+" below an output of a node, from a wire let go on empty canvas and with `A` on a chosen node that
   puts something out ("Add after “…”"; the node comes below, or where the wire was let go, wired), and from "+" on a wire
-  ("Add into this wire"). "+ condition" keeps a small menu.
+  ("Add into this wire"). "+ condition" keeps a small menu. `A` works on the canvas, and with the focus on the page's
+  body while a rule is open and no dialog is.
 - The "+" below an output is on a short stub, shows while the node is pointed at or chosen, stands aside where a wire
   already leaves, and is not shown while a wire is made or the rule has 40 nodes. It and the "+" on a wire are one look:
   the plus icon alone, 18 px in the accent colour, no circle round it (owner).
@@ -1557,7 +1592,13 @@ and watched.
   before.
 - A rule is edited as a draft. Save (Ctrl+S) stores it whole; choosing another item or leaving the page asks. The switch On and
   Off of a stored rule writes at once, onto the rule as stored. What the service refuses is shown as its sentence.
-  A change by somebody else never replaces an edit: a banner offers to load it.
+  A change by somebody else never replaces an edit: a banner offers to load it, the newest stored version ("Load it").
+  On or Off onto a newer version than the draft came from moves only the switch, not the draft's `modified` (`switched`),
+  so Save is still refused. A rule that somebody deleted is made again by Save without its stored secrets and hook
+  addresses (`unstored`): the banner says so and the canvas marks what is missing. A refusal of an unfinished rule that is
+  on says that it can be saved switched off (`unfinished`); of On with unsaved changes, to save first.
+  A node whose wires Save would refuse (`wiringLacks`) is marked as one with something missing; its dialog does not open
+  for that.
   "New rule" makes an empty rule that is switched on (owner's rules); "Use in a rule" of the log begins with its event. A node added with none chosen goes to the top middle of what is in sight. A new rule as "New rule" made it is left without a question; "Delete…" asks also where it was never saved. A read
   of the list that failed changes nothing on the page.
 - Undo: what one Apply changed is one step. The history stays over
@@ -1587,7 +1628,8 @@ and watched.
   listed (the run's `cause.id` is the event row's `id`) marks both with an accent line, and so from the event.
   Search looks in event, source and its kind, rule name, outcome and cause. "Only this rule" (on the page of a rule):
   its runs and the events that started one; a rule never saved has none. Events coming in are asked for while the page
-  is open (`{"feed":true}`), at most 500 kept; nothing of them is stored. Runs are read 100 at a time. With "Follow"
+  is open (`{"feed":true}`), at most 500 kept; nothing of them is stored. Runs are read 100 at a time, and those read with "Show older" are not
+  pushed out by new ones. With "Follow"
   off new events and runs are held back and counted. The table is written again only when its rows change, not while
   the pointer is held on it, and keeps what is in sight and the focus where they are.
 - "Clear" goes by the chosen kind: with "Events" it empties the events the page holds, without a question; with "Runs"

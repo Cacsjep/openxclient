@@ -4,6 +4,14 @@
 import { dayWord } from './util.js';
 
 export const copyOf = (x) => JSON.parse(JSON.stringify(x));
+/**
+ * What the editor takes of its rule after On or Off was written onto the version `from`, now stored as `now`. A draft
+ * of another version keeps that version's stamp, so that Save is still refused over the other's work: only the switch
+ * follows what is stored.
+ */
+export const switched = (base, from, now) => (from === base.modified
+  ? { base: now, modified: now.modified }
+  : { base: { ...base, enabled: now.enabled }, modified: base.modified });
 /** An id as ids are compared: the service stores them in small letters, lists may spell them otherwise. */
 export const lower = (id) => String(id ?? '').toLowerCase();
 /** A day of a rule in words. */

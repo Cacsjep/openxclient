@@ -209,7 +209,40 @@ pub fn login_ok(login: Login) -> Result<(), &'static str> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Challenge {
     Basic,
-    Digest { realm: String, nonce: String, opaque: Option<String>, qop: bool, stale: bool },
+    /// `algorithm` as the server wrote it, to be said back; one that `Hash::named` knows.
+    Digest { realm: String, nonce: String, opaque: Option<String>, algorithm: Option<String>, qop: bool, stale: bool },
+}
+
+/// The hash of a digest sign-in (RFC 7616), of what is sent from here and of what comes to a hook (`xhttp.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hash {
+    Md5,
+    Sha256,
+}
+
+impl Hash {
+    /// The hash an `algorithm` names and whether it is a "-sess" one; none that is not named is MD5.
+    pub fn named(algorithm: &str) -> Option<(Hash, bool)> {
+        let upper = algorithm.to_ascii_uppercase();
+        let (name, session) = match upper.strip_suffix("-SESS") {
+            Some(name) => (name, true),
+            None => (upper.as_str(), false),
+        };
+        match name {
+            "MD5" => Some((Hash::Md5, session)),
+            "SHA-256" => Some((Hash::Sha256, session)),
+            "" if !session => Some((Hash::Md5, false)),
+            _ => None,
+        }
+    }
+
+    pub fn of(self, text: &str) -> Option<String> {
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        match self {
+            Hash::Md5 => crate::win::md5(text.as_bytes()).map(|b| hex(&b)),
+            Hash::Sha256 => Some(hex(ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref())),
+        }
+    }
 }
 
 /// The parameters of a challenge: `key=value` or `key="value"`, separated by commas.
@@ -246,37 +279,75 @@ pub(crate) fn parameters(text: &str) -> Vec<(String, String)> {
     }
 }
 
-/// The challenge to answer out of the `WWW-Authenticate` lines: digest with MD5 first, Basic otherwise.
-pub fn challenge(lines: &[&str]) -> Option<Challenge> {
-    let scheme = |line: &str, name: &str| line.get(..name.len()).filter(|s| s.eq_ignore_ascii_case(name)).and_then(|_| line.get(name.len()..).map(str::to_string));
-    let digest = lines.iter().filter_map(|l| scheme(l.trim(), "digest")).find_map(|rest| {
-        let all = parameters(&rest);
-        let of = |key: &str| all.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
-        if of("algorithm").is_some_and(|a| !a.eq_ignore_ascii_case("MD5")) {
-            return None;
+/// The challenges of one `WWW-Authenticate` line, each as its scheme and its parameters: a line may hold several
+/// ("Basic realm=\"x\", Digest realm=\"y\", …"). A comma within quotes parts nothing; a new challenge is a part that
+/// begins with a word that is no name of a parameter.
+fn challenges_in(line: &str) -> Vec<(&str, String)> {
+    let (mut parts, mut from, mut quoted, mut escaped) = (vec![], 0, false, false);
+    for (at, c) in line.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ',' if !quoted => {
+                parts.extend(line.get(from..at));
+                from = at + 1;
+            }
+            _ => {}
         }
-        Some(Challenge::Digest {
-            realm: of("realm")?,
-            nonce: of("nonce")?,
+    }
+    parts.extend(line.get(from..));
+    let mut out: Vec<(&str, String)> = vec![];
+    for part in parts.into_iter().map(str::trim).filter(|p| !p.is_empty()) {
+        let (word, rest) = part.split_at(part.find(|c: char| c == '=' || c.is_whitespace()).unwrap_or(part.len()));
+        if !rest.trim_start().starts_with('=') {
+            out.push((word, rest.trim_start().to_string()));
+        } else if let Some((_, parameters)) = out.last_mut() {
+            parameters.push(',');
+            parameters.push_str(part);
+        }
+    }
+    out
+}
+
+/// The challenge to answer out of the `WWW-Authenticate` lines: digest first (SHA-256 before MD5, the first of each),
+/// Basic otherwise. A digest of another algorithm cannot be answered and is passed over.
+pub fn challenge(lines: &[&str]) -> Option<Challenge> {
+    let all: Vec<(&str, String)> = lines.iter().flat_map(|l| challenges_in(l)).collect();
+    let mut digest: Option<(Hash, Challenge)> = None;
+    for (_, rest) in all.iter().filter(|(scheme, _)| scheme.eq_ignore_ascii_case("digest")) {
+        let all = parameters(rest);
+        let of = |key: &str| all.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+        let algorithm = of("algorithm");
+        let Some((hash, _)) = Hash::named(algorithm.as_deref().unwrap_or("")) else { continue };
+        let (Some(realm), Some(nonce)) = (of("realm"), of("nonce")) else { continue };
+        if digest.as_ref().is_some_and(|(taken, _)| *taken == Hash::Sha256 || hash == Hash::Md5) {
+            continue;
+        }
+        digest = Some((hash, Challenge::Digest {
+            realm,
+            nonce,
             opaque: of("opaque"),
+            algorithm,
             qop: of("qop").is_some_and(|q| q.split(',').any(|one| one.trim().eq_ignore_ascii_case("auth"))),
             stale: of("stale").is_some_and(|s| s.eq_ignore_ascii_case("true")),
-        })
-    });
-    digest.or_else(|| lines.iter().any(|l| scheme(l.trim(), "basic").is_some()).then_some(Challenge::Basic))
+        }));
+    }
+    digest.map(|(_, c)| c).or_else(|| all.iter().any(|(scheme, _)| scheme.eq_ignore_ascii_case("basic")).then_some(Challenge::Basic))
 }
 
-fn md5_hex(text: &str) -> Option<String> {
-    Some(crate::win::md5(text.as_bytes())?.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-/// The `response` of RFC 2617. `quality`: the count and the client's nonce, when the device asks for `qop=auth`.
-pub fn digest_response(login: Login, realm: &str, method: &str, uri: &str, nonce: &str, quality: Option<(&str, &str)>) -> Option<String> {
-    let first = md5_hex(&format!("{}:{realm}:{}", login.user, login.password))?;
-    let second = md5_hex(&format!("{method}:{uri}"))?;
+/// The `response` of RFC 7616 (and of RFC 2617). `quality`: the count and the client's nonce, when the device asks for
+/// `qop=auth`. `session`: the client's nonce, when the algorithm is a "-sess" one.
+#[allow(clippy::too_many_arguments)]
+pub fn digest_response(hash: Hash, session: Option<&str>, login: Login, realm: &str, method: &str, uri: &str, nonce: &str, quality: Option<(&str, &str)>) -> Option<String> {
+    let mut first = hash.of(&format!("{}:{realm}:{}", login.user, login.password))?;
+    if let Some(own) = session {
+        first = hash.of(&format!("{first}:{nonce}:{own}"))?;
+    }
+    let second = hash.of(&format!("{method}:{uri}"))?;
     match quality {
-        Some((count, own)) => md5_hex(&format!("{first}:{nonce}:{count}:{own}:auth:{second}")),
-        None => md5_hex(&format!("{first}:{nonce}:{second}")),
+        Some((count, own)) => hash.of(&format!("{first}:{nonce}:{count}:{own}:auth:{second}")),
+        None => hash.of(&format!("{first}:{nonce}:{second}")),
     }
 }
 
@@ -296,13 +367,19 @@ impl Auth {
         let quoted = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
         match &self.challenge {
             Challenge::Basic => Some(format!("Basic {}", STANDARD.encode(format!("{}:{}", login.user, login.password)))),
-            Challenge::Digest { realm, nonce, opaque, qop, .. } => {
+            Challenge::Digest { realm, nonce, opaque, algorithm, qop, .. } => {
+                let (hash, session) = Hash::named(algorithm.as_deref().unwrap_or(""))?;
                 self.count = self.count.saturating_add(1);
                 let (count, own) = (format!("{:08x}", self.count), uuid::Uuid::new_v4().simple().to_string());
-                let response = digest_response(login, realm, method, uri, nonce, qop.then_some((count.as_str(), own.as_str())))?;
+                let response = digest_response(hash, session.then_some(own.as_str()), login, realm, method, uri, nonce, qop.then_some((count.as_str(), own.as_str())))?;
                 let mut out = format!("Digest username=\"{}\", realm=\"{}\", nonce=\"{}\", uri=\"{}\", response=\"{response}\"", quoted(login.user), quoted(realm), quoted(nonce), quoted(uri));
+                if let Some(algorithm) = algorithm {
+                    out += &format!(", algorithm={algorithm}");
+                }
                 if *qop {
                     out += &format!(", qop=auth, nc={count}, cnonce=\"{own}\"");
+                } else if session {
+                    out += &format!(", cnonce=\"{own}\"");
                 }
                 if let Some(opaque) = opaque {
                     out += &format!(", opaque=\"{}\"", quoted(opaque));
@@ -1230,12 +1307,50 @@ mod tests {
     #[test]
     fn a_digest_answer_is_that_of_the_example_of_rfc_2617() {
         let login = Login { user: "Mufasa", password: "Circle Of Life" };
-        let response = digest_response(login, "testrealm@host.com", "GET", "/dir/index.html", "dcd98b7102dd2f0e8b11d0f600bfb0c093", Some(("00000001", "0a4f113b")));
+        let response = digest_response(Hash::Md5, None, login, "testrealm@host.com", "GET", "/dir/index.html", "dcd98b7102dd2f0e8b11d0f600bfb0c093", Some(("00000001", "0a4f113b")));
         assert_eq!(response.as_deref(), Some("6629fae49393a05397450978507c4ef1"));
         let said = challenge(&["Basic realm=\"x\"", "Digest realm=\"a, b\", qop=\"auth,auth-int\", nonce=\"n\\\"1\", stale=TRUE"]);
-        assert_eq!(said, Some(Challenge::Digest { realm: "a, b".into(), nonce: "n\"1".into(), opaque: None, qop: true, stale: true }));
-        assert_eq!(challenge(&["Digest realm=\"r\", nonce=\"n\", algorithm=SHA-256", "Basic realm=\"r\""]), Some(Challenge::Basic));
+        assert_eq!(said, Some(Challenge::Digest { realm: "a, b".into(), nonce: "n\"1".into(), opaque: None, algorithm: None, qop: true, stale: true }));
+        assert_eq!(challenge(&["Digest realm=\"r\", nonce=\"n\", algorithm=SHA-512-256", "Basic realm=\"r\""]), Some(Challenge::Basic));
         assert_eq!(challenge(&["Bearer"]), None);
+    }
+
+    /// The example of RFC 7616, 3.9.1, as a server writes it.
+    #[test]
+    fn a_digest_challenge_is_found_in_its_line_and_sha_256_is_taken_before_md5() {
+        const NONCE: &str = "7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v";
+        const OWN: &str = "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ";
+        let one = |algorithm: &str| format!("Digest realm=\"http-auth@example.org\", qop=\"auth, auth-int\", algorithm={algorithm}, nonce=\"{NONCE}\", opaque=\"o\"");
+        let taken = |lines: &[&str]| match challenge(lines) {
+            Some(Challenge::Digest { algorithm, realm, .. }) => {
+                assert_eq!(realm, "http-auth@example.org");
+                algorithm
+            }
+            other => panic!("{other:?}"),
+        };
+        let (md5, sha) = (one("MD5"), one("SHA-256"));
+        assert_eq!(taken(&[&md5, &sha]).as_deref(), Some("SHA-256"));
+        assert_eq!(taken(&[&sha, &md5]).as_deref(), Some("SHA-256"));
+        assert_eq!(taken(&[&format!("Negotiate, Basic realm=\"a, Digest realm=b\", {md5}, {sha}, Bearer")]).as_deref(), Some("SHA-256"));
+        assert_eq!(taken(&[&format!("Basic realm=\"x\", {}", one("sha-256-SESS"))]).as_deref(), Some("sha-256-SESS"));
+        assert_eq!(taken(&[&one("SHA-512-256"), &md5]).as_deref(), Some("MD5"));
+        assert_eq!(challenge(&["Newauth realm=\"apps\", type=1, Basic realm=\"simple\""]), Some(Challenge::Basic));
+
+        let login = Login { user: "Mufasa", password: "Circle of Life" };
+        let answer = |hash, session| digest_response(hash, session, login, "http-auth@example.org", "GET", "/dir/index.html", NONCE, Some(("00000001", OWN))).unwrap();
+        assert_eq!(answer(Hash::Md5, None), "8ca523f5e9506fed4657c9700eebdbec");
+        assert_eq!(answer(Hash::Sha256, None), "753927fa0e85d155564e2e272a28d1802ca10daf4496794697cf8db5856cb6c1");
+        // The RFC has no example of "-sess": these were worked out apart from this code, with md5sum and sha256sum.
+        assert_eq!(answer(Hash::Md5, Some(OWN)), "e783283f46242139c486a698fec7211d");
+        assert_eq!(answer(Hash::Sha256, Some(OWN)), "2fd51b3a77ad75bad6afad6003e818d767133c46d9e2749e7f5232ae1ea3efd7");
+
+        let mut auth = Auth::new(challenge(&[&one("SHA-256-sess")]).unwrap());
+        let line = auth.answer(login, "GET", "/dir/index.html").unwrap();
+        let all = parameters(line.strip_prefix("Digest ").unwrap());
+        let of = |key: &str| all.iter().find(|(k, _)| k == key).map_or("", |(_, v)| v.as_str());
+        assert_eq!((of("algorithm"), of("qop"), of("opaque")), ("SHA-256-sess", "auth", "o"));
+        let expected = digest_response(Hash::Sha256, Some(of("cnonce")), login, of("realm"), "GET", of("uri"), of("nonce"), Some((of("nc"), of("cnonce"))));
+        assert_eq!(Some(of("response")), expected.as_deref());
     }
 
     #[test]

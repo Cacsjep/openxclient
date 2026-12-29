@@ -13,7 +13,7 @@ import { connectorName, kindOf, pickPoint, shownName, writable } from './xpoints
 import { keeps } from './xsecret.js';
 import { problems, META, MQTT } from './xcheck.js';
 import { pickFromRecordings } from './xmeta.js';
-import { xconnectorsList, xconnectorsError, whenXConnectorsChange } from './xstore.js';
+import { xconnectorsList, xconnectorsError } from './xstore.js';
 import { addressOf, editConnector } from './xconnectors.js';
 
 export const LABEL_AT_MOST = 60;
@@ -254,11 +254,15 @@ function eventRows(now, set, put, alive, ui) {
     const node = now();
     def = null;
     if (!node.event) return;
+    const event = node.event;
     // A rule made another way names no group: the list of the events has it.
-    const group = node.group || (await cat.names()).get(lower(node.event))?.group;
+    const group = node.group || (await cat.names()).get(lower(event))?.group;
     if (!group) return;
-    const r = await cat.draft({ startEventGroup: group, startEventType: node.event });
+    // A slow answer for the event chosen before, a failure too, says nothing of the one chosen now.
+    const r = await cat.draft({ startEventGroup: group, startEventType: event }).catch((e) => { if (now().event === event) throw e; return null; });
+    if (!r) return;
     learn(r.names);
+    if (now().event !== event) return;
     def = r.definitions?.startEventSources || null;
     // Names of what is chosen already.
     await Promise.all([...new Set((now().sources || []).map((s) => s.type))].map((t) => thingsOf(t).catch(() => null)));

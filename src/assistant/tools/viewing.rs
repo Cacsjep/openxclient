@@ -78,7 +78,7 @@ pub static TOOLS: &[Tool] = &[
     read("tile_server_local_get", "views", "Administrators only: the Local tile server: its entry, what the uploaded map file is (name, size, zoom levels), the size limit and the free disk space.", "Local tile server read", "/api/viewitems/tileservers/local", &[], &["url", "styleUrl", "glyphsUrl", "spriteUrl", "geocoder", "external"]),
     // ---------- the page
     page("page_rows_show", "Show things as rows the person can open. Use it whenever your answer lists or names cameras or other things, instead of writing the list as text. Give `items`, or `groups` when they fall into kinds; at most 64 rows in all.", "Rows shown", &[
-        may_leave("items", Body, Texts, "Rows without a group. Each \"<kind>:<id>\" or \"<kind>:<id>|<note>\"; kind is camera, group, view, dashboard, map, hardware, recorder, user, role or page; the note is at most 60 characters. Ids come from things_find."),
+        may_leave("items", Body, Texts, "Rows without a group. Each \"<kind>:<id>\" or \"<kind>:<id>|<note>\"; kind is camera, group, view, dashboard, map, hardware, recorder, user, role, page, or for administrators xrule, datapoint or connector (of XRules); the note is at most 60 characters. Ids come from things_find."),
         may_leave("groups", Body, Groups, "Named groups of rows, at most 12, each with its count. `rows` as in `items`; `note` is one grey sentence under the title (at most 200 characters); `open` true for a group that starts open, such as the exceptions."),
     ]),
     page("page_figures_show", "Show 2 to 6 counts as a bar and tiles. Use it for \"how many\", \"do all\" and shares, instead of writing the counts in the text.", "Figures shown", &[
@@ -93,7 +93,7 @@ pub static TOOLS: &[Tool] = &[
     page("page_alarms_open", "Open the alarm panel.", "Alarms opened", &[]),
     page("page_alarm_open", "Open one alarm.", "Alarm opened", &[needed("alarm", Body, Id, "The id of an alarm.")]),
     page("page_alarm_stats_open", "Open the alarm statistics.", "Alarm statistics opened", &[]),
-    page("page_config_open", "Open a thing or a page in the Configuration mode.", "Configuration opened", &[needed("kind", Body, OneOf(&["camera", "group", "dashboard", "map", "hardware", "recorder", "user", "role", "page"]), "What is opened."), needed("id", Body, Text, "The id of the thing, or for `page` the key of the page as things_find gives it.")]),
+    page("page_config_open", "Open a thing or a page in the Configuration mode.", "Configuration opened", &[needed("kind", Body, OneOf(&["camera", "group", "dashboard", "map", "hardware", "recorder", "user", "role", "page", "xrule", "datapoint", "connector"]), "What is opened."), needed("id", Body, Text, "The id of the thing, or for `page` the key of the page as things_find gives it.")]),
     page("page_live_show", "Show what is on screen live again.", "Back to live", &[]),
     page("page_archive_goto", "Show the recordings of what is on screen at a time.", "Archive opened at the time", &[needed("at", Body, Moment, "RFC 3339 with offset.")]),
     page("page_theme_set", "Switch the page to dark or light.", "Theme set", &[needed("theme", Body, OneOf(&["dark", "light"]), "The theme.")]),

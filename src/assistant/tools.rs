@@ -13,7 +13,7 @@ pub const AREAS: &[(&str, &str)] = &[
     ("servers", "Recording servers, storages and archives, failover, mobile servers and the site."),
     ("system", "State of the system, licences, logs, Activity, reports, statistics and settings of OpenXClient."),
     ("users", "Basic and Windows users, roles and their permissions, user groups, work schedules and identity providers."),
-    ("rules", "Rules, user-defined and other events, time and notification profiles, XRules and data points."),
+    ("rules", "Rules, user-defined and other events, time and notification profiles, XRules, data points and connectors."),
     ("alarms", "Alarms, alarm definitions and alarm statistics."),
     ("viewing", "Camera groups, live and recorded viewing, bookmarks, evidence locks, exports and PTZ presets."),
     ("views", "Views, view groups, dashboards, alarm views and maps."),
