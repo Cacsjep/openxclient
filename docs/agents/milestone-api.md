@@ -987,7 +987,15 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   `TimeLineInformationGet` (a bitmap per interval: recorded, motion), `SequencesGet` /
   `SequencesGetAround` (previous and next recording), `PresetMoveTo`, `PTZMoveStart`,
   `PTZMoveStop`, `PTZMoveHome`, `PTZCenter`, `PTZGetAbsolutePosition`. Known but unused: `PresetGetList`, `JPEGGetAt*`,
-  `PTZRectangle`, `PTZMoveAbsolute` / `Relative`, `PTZReserveSession`, `StartManualRecording`.
+  `PTZRectangle`, `PTZMoveAbsolute` / `Relative`, `PTZReserveSession`.
+- **Manual recording** (`xrecord.rs`): `StartManualRecording`, `StopManualRecording` and `IsManualRecording`, each with
+  `<deviceIds><guid>…</guid></deviceIds>`. [M] 2026 R2, 2026-12-29 (the shape from the recorder's own WSDL, the calls on a
+  test camera with the service account): start and stop answer a `ManualRecordingResult` a device (`DeviceId`, `ResultCode`,
+  `Message`), 0 when it was done, also a stop while none is on; `IsManualRecording` says true after a start and
+  false after a stop. [U] what the other codes mean: any but 0 is taken as a refusal. [D] A start while it is on is
+  ignored; a stop does not end what Milestone's rules record. `StartRecording` is for one family of devices only.
+  [U] whether the camera's `manualRecordingTimeoutMinutes` ends one begun this way: the product says it does.
+  The other way, `POST events` of REST with the fixed types of start and stop (2025 R1), says only that the event was taken.
 - [M] 2026 R2, 2026-12-23: **the oldest recording** of a camera is the begin of the first sequence that
   `SequencesGetAround` answers for a centre far in the past (400 days) with sequences after it: 25 to 50 ms a camera,
   about 1 s for the first call to a recording server. A camera without recordings answers no sequence; cameras on a

@@ -58,11 +58,12 @@ const KINDS = {
   bookmark: { name: 'Add a bookmark', help: 'Adds a bookmark on a camera.', family: 'action', in: 'one', out: null, make: () => ({ camera: '', header: '', before: 10, after: 30 }) },
   trigger: { name: 'Trigger an event', help: 'Triggers a user-defined event of Milestone.', family: 'action', in: 'one', out: null, make: () => ({ event: '' }) },
   output: { name: 'Switch an output', help: 'Switches an output on or off.', family: 'action', in: 'one', out: null, make: () => ({ output: '', on: true }) },
+  record: { name: 'Record a camera', help: 'Starts or stops the recording of a camera, or records for a while.', family: 'action', in: 'one', out: null, make: () => ({ camera: '', on: true, for: 30 }) },
   point: { name: 'Change a data point', help: 'Counts, switches or sets a data point.', family: 'action', in: 'one', out: null, make: () => ({ point: '', op: 'up', value: 1 }) },
   modbusWrite: { name: 'Write to Modbus', help: 'Writes a coil or a register of a Modbus TCP device.', family: 'action', in: 'one', out: null, make: () => ({ host: '', port: 502, unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, value: 0 }) },
   http: { name: 'Send an HTTP request', help: 'Sends a GET or POST to an address.', family: 'action', in: 'one', out: null, make: () => ({ method: 'GET', url: '', content: 'json', auth: 'none', anyCertificate: false, secret: {} }) },
 };
-export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', point: 'database', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip', button: 'play', metadata: 'shapes' };
+export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', record: 'radioon', point: 'database', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip', button: 'play', metadata: 'shapes' };
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
@@ -178,6 +179,10 @@ export function nodeWords(node, nodes = []) {
     case 'output': {
       chosen(node.output, 'Choose an output');
       return say(label || 'Output', node.on ? 'Switch on' : 'Switch off');
+    }
+    case 'record': {
+      chosen(node.camera, 'Choose a camera');
+      return say(`${node.on ? 'Record' : 'Stop recording'} ${label || 'a camera'}`, node.on ? (node.for ? `For ${node.for} s` : 'Until it is stopped') : '');
     }
     case 'point': {
       chosen(node.point, 'Choose the data point');

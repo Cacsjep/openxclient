@@ -89,6 +89,7 @@ const NOT_IN_TIME: &str = "Milestone did not answer in time. It may have been do
 const NOTHING_SENT: &str = "Milestone did not answer in time. Nothing was sent";
 const CHANGED_MEANWHILE: &str = "Not carried out: the rule was changed meanwhile";
 const OFF_MEANWHILE: &str = "Not carried out: the rule was switched off meanwhile";
+const BY_HAND: &str = "A manual recording was on already: it goes on and is not stopped";
 const TEST_ONLY: &str = "Not carried out (test)";
 const OFF_TO_PRESS: &str = "This rule is switched off. Switch it on to press its button.";
 
@@ -322,7 +323,7 @@ fn sensors_of(rule: &Rule) -> impl Iterator<Item = String> + '_ {
 }
 
 /// The login the service follows metadata with.
-fn service_token(recorders: Arc<Recorders>) -> UserToken {
+pub(crate) fn service_token(recorders: Arc<Recorders>) -> UserToken {
     Arc::new(move |fresh| {
         let recorders = recorders.clone();
         Box::pin(async move {
@@ -470,6 +471,12 @@ fn name_of(found: &Result<Value, String>, id: &str) -> String {
     found.as_ref().ok().and_then(|item| item["name"].as_str()).unwrap_or(id).to_string()
 }
 
+/// After how many seconds a camera ends a manual recording by itself ("Stop a manual recording after"), if it does.
+fn own_end(camera: &Value) -> Option<u32> {
+    let minutes = camera["manualRecordingTimeoutMinutes"].as_u64().filter(|_| camera["manualRecordingTimeoutEnabled"] == true)?;
+    u32::try_from(minutes.saturating_mul(60)).ok()
+}
+
 /// An id chosen for an action; a draft may have none, and it goes into an address.
 fn chosen(id: &str) -> Result<(), String> {
     Uuid::parse_str(id).map(|_| ()).map_err(|_| NOTHING_CHOSEN.to_string())
@@ -579,6 +586,8 @@ pub struct XRules {
     sockets: crate::live::Sockets,
     /// The connections to Modbus devices.
     modbus: xmodbus::Devices,
+    /// The cameras that record for a while.
+    recordings: crate::xrecord::Recordings,
     /// A rule changed: the reading of Modbus devices and the following of metadata devices look which there are.
     poll: Notify,
 }
@@ -587,6 +596,7 @@ impl XRules {
     pub fn new(store: Arc<Store>, conn: Arc<Conn>, recorders: Arc<Recorders>, wall: Arc<Wall>, points: Arc<Points>, live: Arc<crate::live::Live>) -> Arc<XRules> {
         carry_over(&store);
         let held = store.xrules().into_iter().map(|r| (r.id, Live::new(r))).collect();
+        let recordings = crate::xrecord::Recordings::new(store.clone(), live.clone(), service_token(recorders.clone()));
         Arc::new(XRules {
             store,
             conn,
@@ -607,6 +617,7 @@ impl XRules {
             pages: Mutex::new(HashMap::new()),
             sockets: crate::live::Sockets::default(),
             modbus: xmodbus::Devices::default(),
+            recordings,
             poll: Notify::new(),
         })
     }
@@ -1307,8 +1318,8 @@ impl XRules {
         until.map_or(TICK, |u| u.clamp(Duration::from_millis(10), TICK))
     }
 
-    /// The clock, the writer of the run log, the reading of Modbus devices and the following of metadata devices:
-    /// run as long as the service.
+    /// The clock, the writer of the run log, the reading of Modbus devices, the following of metadata devices
+    /// and the end of recordings: run as long as the service.
     pub async fn run(self: Arc<Self>) {
         let clock = async {
             loop {
@@ -1355,7 +1366,7 @@ impl XRules {
                 }
             }
         };
-        tokio::join!(clock, writer, poller);
+        tokio::join!(clock, writer, poller, self.recordings.run());
     }
 
     // ---------- tests of a rule by hand
@@ -1577,6 +1588,39 @@ impl XRules {
                 .await;
                 self.audit(rule, action, &what, &result);
                 result.map(|_| if *on { "Activated".to_string() } else { "Deactivated".to_string() })
+            }
+            Kind::Record { camera, on, for_s } => {
+                chosen(camera)?;
+                let found = read(self.conn.client().as_ref(), "cameras", camera).await;
+                let what = name_of(&found, camera);
+                let detail = for_s.map_or(what.clone(), |s| format!("{what}, for {s} s"));
+                let result = async {
+                    let item = found?;
+                    if item["enabled"] != true {
+                        return Err("This camera is disabled".to_string());
+                    }
+                    if *on && item["recordingEnabled"] == false {
+                        return Err("Recording is switched off for this camera in Milestone".to_string());
+                    }
+                    within(deadline(), NOT_IN_TIME, async {
+                        match for_s {
+                            _ if !*on => self.recordings.stop(camera).await.map(|()| "Recording stopped".to_string()),
+                            None => self.recordings.start(camera).await.map(|()| "Recording started".to_string()),
+                            Some(s) if !self.recordings.start_for(camera, &what, &rule.name, *s).await? => Ok(BY_HAND.to_string()),
+                            Some(s) => Ok(match own_end(&item).filter(|end| end < s) {
+                                Some(end) => format!("Recording started; the camera ends it after {} min by its own setting", end / 60),
+                                None => format!("Recording for {s} s"),
+                            }),
+                        }
+                    })
+                    .await
+                }
+                .await;
+                // Nothing was changed at Milestone by a run that found it recording by hand.
+                if !result.as_ref().is_ok_and(|said| said == BY_HAND) {
+                    self.audit(rule, if *on { "Recording started" } else { "Recording stopped" }, &detail, &result);
+                }
+                result
             }
             Kind::Bookmark { camera, header, before, after } => {
                 chosen(camera)?;
@@ -2456,6 +2500,27 @@ mod tests {
     /// A rule whose node "a" starts when a human is seen, and counts one.
     fn watching_rule(point: Uuid, device: &str) -> Rule {
         counting(point, json!({ "kind": "metadata", "device": device, "where": [{ "path": "Appearance/Class/Type", "is": "is", "value": "Human" }], "picks": [{ "name": "class", "path": "Appearance/Class/Type" }] }), None)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_camera_is_recorded_for_a_while_by_a_run_and_activity_says_so() {
+        let (b, _, hub) = following().await;
+        let rule = counting(Uuid::new_v4(), motion(), None);
+        let act = async |body: Value| {
+            let mut body = body;
+            (body["id"], body["x"], body["y"], body["kind"], body["camera"]) = (json!("m"), json!(0), json!(0), json!("record"), json!(crate::live::tests::CAMERA));
+            hub.action(&rule, &serde_json::from_value(body).unwrap(), &How { at: 0, test: false, act: true, came: None }, &[]).await
+        };
+        assert_eq!(act(json!({ "on": true, "for": 60 })).await, Ok("Recording for 60 s".into()));
+        assert!(b.fake.get(|s| s.manual));
+        assert_eq!(act(json!({ "on": false })).await, Ok("Recording stopped".into()));
+        assert!(!b.fake.get(|s| s.manual));
+        assert_eq!(act(json!({ "on": true })).await, Ok("Recording started".into()));
+        assert_eq!(act(json!({ "on": true, "for": 60 })).await, Ok(BY_HAND.into()));
+        let said: Vec<String> = b.store.audit_page("Recording ", 0, 10).0.into_iter().rev().map(|a| format!("{}: {}", a.action, a.detail)).collect();
+        assert_eq!(said, ["Recording started: Front door, for 60 s", "Recording stopped: Front door", "Recording started: Front door"]);
+        assert_eq!(own_end(&json!({ "manualRecordingTimeoutEnabled": true, "manualRecordingTimeoutMinutes": 5 })), Some(300));
+        assert_eq!(own_end(&json!({ "manualRecordingTimeoutEnabled": false, "manualRecordingTimeoutMinutes": 5 })), None);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -95,6 +95,8 @@ Actions:
 - **Add a bookmark**: on a camera, from some seconds before to some seconds after.
 - **Trigger event**: a [user-defined event](../rules-events/#user-defined-events).
 - **Set an output**: on or off.
+- **Record a camera**: starts or stops its recording, or records for some seconds and stops by itself, see
+  [Recording a camera](#recording-a-camera).
 - **Data point**: counts a number up or down or sets it, switches an on/off data point on, off or over, or sets a text.
   It can set any of them from a value picked [from an HTTP request](#values-from-a-request) or
   [from metadata](#metadata-arrives).
@@ -102,6 +104,20 @@ Actions:
 - **Write to Modbus**: switches a coil or writes a register of a device, see [Modbus](#modbus).
 
 The actions at Milestone are carried out with the service account.
+
+### Recording a camera
+
+"Record a camera" is the manual recording of Milestone, as with the record button of a client.
+
+- **Record for a while** stops after the seconds you set. When the rule runs again while it records, it goes on until
+  the time of the last run is over. The stop is sent also when the service was restarted in between.
+- **Start recording** goes on until something stops it, for example another node with **Stop recording**.
+- **Stop recording** ends every manual recording of the camera, also one that somebody started by hand.
+- A manual recording that is on already, started by hand or with **Start recording**, is left alone by **Record for a
+  while**: it is not stopped.
+- What Milestone's own rules record is not touched, so a camera may go on recording after a stop.
+- A camera with **Stop a manual recording after** in its recording settings ends it by itself after that time, 5
+  minutes unless changed, also when the rule asks for longer.
 
 ## HTTP requests
 

@@ -49,6 +49,7 @@ export function named(node) {
     case 'bookmark': { const name = node.camera && nameById(node.camera); return as(name, `Bookmark on ${name}`); }
     case 'trigger': return as(node.event && nameById(node.event));
     case 'output': return as(node.output && nameById(node.output));
+    case 'record': return as(node.camera && nameById(node.camera));
     case 'metadata': { const name = node.device && nameById(node.device); return name ? { ...node, deviceName: name } : node; }
     case 'compare': case 'point': { const p = node.point && pointOf(node.point); return p ? { ...as(p.name), of: kindOf(p) } : node; }
     case 'wall': {
@@ -67,7 +68,7 @@ export function learnNames(nodes, arrived) {
   const say = (p) => p.then(arrived, () => {});
   if (has((n) => n.kind === 'event' && n.event && !eventNames.has(lower(n.event)))) say(events().names());
   const unknown = (id) => id && !nameById(id);
-  if (has((n) => (n.kind === 'bookmark' && unknown(n.camera)) || (n.kind === 'wall' && (n.show?.cameras || []).some(unknown)))) say(thingsOf('cameras'));
+  if (has((n) => ((n.kind === 'bookmark' || n.kind === 'record') && unknown(n.camera)) || (n.kind === 'wall' && (n.show?.cameras || []).some(unknown)))) say(thingsOf('cameras'));
   if (has((n) => n.kind === 'trigger' && unknown(n.event))) say(thingsOf('userDefinedEvents'));
   if (has((n) => n.kind === 'output' && unknown(n.output))) say(thingsOf('outputs'));
   if (has((n) => n.kind === 'metadata' && unknown(n.device))) say(thingsOf('metadata'));
@@ -717,6 +718,18 @@ function editor(kind, { now, set, put, points, nodes, wires, alive, stored, ui }
         number(ui, 'After', 'after', n.after, (v) => set({ after: v }), { min: 0, max: 3600, unit: 's' })));
   }
   if (kind === 'trigger') return put(sect(null, oneThing({ label: 'User-defined event', type: 'userDefinedEvents', id: n.event, pick: (id, name) => set({ event: id, label: cut(name) }), alive, more: [ui.noted('event')] })));
+  if (kind === 'record') {
+    const draw = () => {
+      const n = now();
+      return put(sect(null, oneThing({ label: 'Camera', type: 'cameras', id: n.camera, pick: (id, name) => set({ camera: id, label: cut(name) }), alive }),
+        choice('Does', [['for', 'Record for a while'], ['start', 'Start recording'], ['stop', 'Stop recording']], n.on ? ((n.for ?? null) === null ? 'start' : 'for') : 'stop', (v) => {
+          set({ on: v !== 'stop', for: v === 'for' ? now().for ?? 30 : undefined });
+          draw();
+        }),
+        n.on && (n.for ?? null) !== null ? number(ui, 'For', 'for', n.for, (v) => set({ for: v }), { min: 1, max: 86400, unit: 's' }) : null));
+    };
+    return draw();
+  }
   if (kind === 'output') {
     return put(sect(null, oneThing({ label: 'Output', type: 'outputs', id: n.output, pick: (id, name) => set({ output: id, label: cut(name) }), alive }),
       choice('Does', [['on', 'Switch on'], ['off', 'Switch off']], n.on ? 'on' : 'off', (v) => set({ on: v === 'on' }))));

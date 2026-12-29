@@ -117,6 +117,8 @@ for (const [kind, key, good, wrong] of [['time', 'every', 1440, 1441], ['all', '
 assert.deepEqual(bad({ kind: 'wall', show: { kind: 'cameras', cell: 65 }, for: 4 }), ['cell', 'for']);
 assert.deepEqual(bad({ kind: 'wall', who: { users: [], groups: [] }, show: { kind: 'cameras', cameras: Array(17).fill('c') } }), ['cameras']);
 assert.deepEqual(bad({ kind: 'event', sources: Array(65).fill({ type: 'cameras' }) }), ['sources']);
+assert.deepEqual(bad({ kind: 'record', on: true, for: 0 }), ['for']);
+assert.deepEqual(bad({ kind: 'record', on: true }), []);
 assert.deepEqual(bad({ kind: 'bookmark', header: '{nothing}', before: -1, after: 3601 }), ['header', 'before', 'after']);
 assert.deepEqual(bad({ kind: 'point', op: 'up', value: 0 }), ['value']);
 assert.deepEqual(bad({ kind: 'point', op: 'set', value: -5 }), []);
@@ -217,6 +219,7 @@ const service = {
   within: rust('src/xrules.rs', /Kind::Order \{ within \} => seconds\(\*within, 1, ([\d_]+),/),
   once: rust('src/xrules.rs', /seconds\(\*in_s, 1, ([\d_]+),/),
   wait: rust('src/xrules.rs', /seconds\(\*for_s, 1, ([\d_]+),/),
+  recordFor: rust('src/xrules.rs', /for_s\.map_or\(Ok\(\(\)\), \|s\| seconds\(s, 1, ([\d_]+),/),
   around: rust('src/xrules.rs', /seconds\(\*before, 0, ([\d_]+),/),
   modbusEvery: rust('src/xmodbus.rs', /if !\(1\.\.=(\d+)\)\.contains\(&self\.every\)/),
   alwaysLeast: rust('src/xmodbus.rs', /Fires::Always && self\.every < (\d+)/),

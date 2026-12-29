@@ -56,6 +56,7 @@ mod xhttp;
 mod xmeta;
 mod xmodbus;
 mod xprotect;
+mod xrecord;
 
 use std::collections::HashMap;
 use std::path::PathBuf;

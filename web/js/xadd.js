@@ -21,6 +21,7 @@ const WORDS = {
   bookmark: 'mark recording',
   trigger: 'alarm raise milestone rule',
   output: 'relay door gate light siren',
+  record: 'recording start stop video manual rec',
   point: 'counter count increment variable set',
   modbusWrite: 'plc relay coil register set',
   http: 'webhook api rest call notify outgoing url',

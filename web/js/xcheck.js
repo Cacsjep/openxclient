@@ -160,6 +160,7 @@ export function problems(node, nodes = [], stored) {
       range('before', node.before, 0, 3600, 'The seconds are from 0 to 3600.');
       range('after', node.after, 0, 3600, 'The seconds are from 0 to 3600.');
       break;
+    case 'record': range('for', node.for, 1, 86400, 'The seconds are from 1 to 86400.'); break;
     case 'trigger': {
       const waits = node.event && nodes.some((n) => n.kind === 'event' && (n.event === node.event || (n.sources || []).some((s) => s.type === 'userDefinedEvents' && s.id === node.event)));
       bad('event', waits ? 'It fires an event this rule waits for, so it would never end.' : '');

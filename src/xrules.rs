@@ -127,6 +127,14 @@ pub enum Kind {
         output: String,
         on: bool,
     },
+    /// The manual recording of a camera (xrecord.rs): begun, with `for` ended after so many seconds, or ended.
+    Record {
+        #[serde(default)]
+        camera: String,
+        on: bool,
+        #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+        for_s: Option<u32>,
+    },
     Point {
         #[serde(default)]
         point: String,
@@ -312,6 +320,7 @@ fn kind_name(kind: &Kind) -> &'static str {
         Kind::Bookmark { .. } => "Bookmark",
         Kind::Trigger { .. } => "Trigger event",
         Kind::Output { .. } => "Output",
+        Kind::Record { .. } => "Record",
         Kind::Point { .. } => "Data point",
         Kind::Compare { .. } => "Compare",
         Kind::Time { .. } => "Time",
@@ -375,7 +384,7 @@ pub(crate) fn words(node: &Node) -> String {
 }
 
 pub(crate) fn is_action(kind: &Kind) -> bool {
-    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::ModbusWrite(_))
+    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::ModbusWrite(_))
 }
 
 fn is_state(kind: &Kind) -> bool {
@@ -544,6 +553,7 @@ fn lacks(kind: &Kind) -> Option<&'static str> {
         Kind::Bookmark { header, .. } => (header.is_empty(), "a headline"),
         Kind::Trigger { event } => (event.is_empty(), "a user-defined event"),
         Kind::Output { output, .. } => (output.is_empty(), "an output"),
+        Kind::Record { camera, .. } => (camera.is_empty(), "a camera"),
         Kind::Compare { pick: Some(pick), .. } => (pick.is_empty(), "a picked value"),
         Kind::Point { point, from: Some(from), .. } if !point.is_empty() => (from.is_empty(), "a picked value"),
         Kind::Point { point, .. } | Kind::Compare { point, .. } => (point.is_empty(), "a data point"),
@@ -610,6 +620,13 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
         }
         Kind::Trigger { event } => chosen(event, "user-defined event", name),
         Kind::Output { output, .. } => chosen(output, "output", name),
+        Kind::Record { camera, on, for_s } => {
+            chosen(camera, "camera", name)?;
+            if !*on {
+                *for_s = None;
+            }
+            for_s.map_or(Ok(()), |s| seconds(s, 1, 86_400, name))
+        }
         // Only what the action or the relation goes by is kept.
         Kind::Point { point, op, value, text, from } => {
             chosen(point, "data point", name)?;
@@ -1335,7 +1352,7 @@ impl Memory {
                     None => send(rule, node, run, line),
                 }
             }
-            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::ModbusWrite(_) => {
+            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::ModbusWrite(_) => {
                 if !run.actions.contains(&node.id) {
                     run.passed.push(node.id.clone());
                     run.actions.push(node.id.clone());
@@ -1414,6 +1431,8 @@ mod tests {
             json!({ "kind": "bookmark", "camera": CAM, "header": "Door", "before": 10, "after": 30 }),
             json!({ "kind": "trigger", "event": UDE }),
             json!({ "kind": "output", "output": CAM, "on": true }),
+            json!({ "kind": "record", "camera": CAM, "on": true, "for": 30 }),
+            json!({ "kind": "record", "camera": CAM, "on": false }),
             json!({ "kind": "time", "every": 60 }),
             json!({ "kind": "time", "at": "06:00", "days": [1, 2] }),
             json!({ "kind": "time", "at": "06:00" }),
@@ -1528,6 +1547,8 @@ mod tests {
         add(json!({ "kind": "bookmark", "camera": CAM, "header": "D", "after": 3601 }), "The seconds of \"Bookmark\" are from 0 to 3600.");
         add(json!({ "kind": "trigger", "event": "x" }), "The user-defined event of \"Trigger event\" is not valid.");
         add(json!({ "kind": "output", "output": "x", "on": true }), "The output of \"Output\" is not valid.");
+        add(json!({ "kind": "record", "camera": "x", "on": true }), "The camera of \"Record\" is not valid.");
+        add(json!({ "kind": "record", "camera": CAM, "on": true, "for": 0 }), "The seconds of \"Record\" are from 1 to 86400.");
         add(json!({ "kind": "point", "point": "x", "op": "up" }), "The data point of \"Data point\" is not valid.");
         add(json!({ "kind": "point", "point": POINT, "op": "down", "value": 0 }), "The number of \"Data point\" is more than 0.");
         add(json!({ "kind": "point", "point": POINT, "op": "set", "value": 2e12 }), "The number of \"Data point\" is from -1000000000000 to 1000000000000.");
@@ -1564,6 +1585,7 @@ mod tests {
             (json!({ "kind": "bookmark", "camera": CAM, "header": " " }), "\"Bookmark\" needs a headline."),
             (json!({ "kind": "trigger" }), "\"Trigger event\" needs a user-defined event."),
             (json!({ "kind": "output", "on": true }), "\"Output\" needs an output."),
+            (json!({ "kind": "record", "on": true }), "\"Record\" needs a camera."),
             (json!({ "kind": "point", "op": "up" }), "\"Data point\" needs a data point."),
         ];
         let mut all = vec![node("a", 0, json!({ "kind": "event" })), node("c", 0, json!({ "kind": "compare", "is": "above", "value": 1 }))];

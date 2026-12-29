@@ -227,7 +227,42 @@ fn device(camera: &str) -> String {
     format!("<deviceId>{}</deviceId>", xml_escape(camera))
 }
 
+/// Several devices, as the manual recording takes them.
+fn devices(camera: &str) -> String {
+    format!("<deviceIds><guid>{}</guid></deviceIds>", xml_escape(camera))
+}
+
+/// What came of `StartManualRecording` or `StopManualRecording` for the one camera asked for.
+fn read_manual(name: &str, method: &str, body: &str) -> Result<(), Failed> {
+    let doc = parse(body);
+    let result = doc.as_ref().and_then(|d| first(d.root(), "ManualRecordingResult"));
+    let code = result.and_then(|r| child(r, "ResultCode")).and_then(|c| c.trim().parse::<i64>().ok());
+    match code {
+        Some(0) => Ok(()),
+        Some(code) => {
+            let said = result.and_then(|r| child(r, "Message")).unwrap_or_default();
+            let said = if said.trim().is_empty() { format!("result {code}") } else { said.trim().trim_end_matches('.').to_string() };
+            Err(Failed::Fault { number: u32::try_from(code).unwrap_or(0), sub: 0, said: fault_sentence(name, method, 0, 0, &said) })
+        }
+        None => Err(Failed::Other(format!("{name} gave an answer to {method} that says nothing about the camera."))),
+    }
+}
+
 impl Recorders {
+    /// Begins or ends the manual recording of a camera. One that is on, or off, already is no failure [D]. Whether the
+    /// camera records also hangs on Milestone's rules: a stop does not end what they began [D].
+    pub async fn manual_recording(&self, r: &Recorder, ask: &crate::ptz::UserToken, camera: &str, on: bool) -> Result<(), Failed> {
+        let method = if on { "StartManualRecording" } else { "StopManualRecording" };
+        read_manual(&r.name, method, &self.command_renewed(r, ask, method, &devices(camera)).await?)
+    }
+
+    pub async fn is_manual_recording(&self, r: &Recorder, ask: &crate::ptz::UserToken, camera: &str) -> Result<bool, Failed> {
+        let body = self.command_renewed(r, ask, "IsManualRecording", &devices(camera)).await?;
+        let doc = parse(&body);
+        let on = doc.as_ref().and_then(|d| first(d.root(), "ManualRecordingInfo")).and_then(|i| child(i, "IsManualRecording"));
+        on.map(|on| on.trim() == "true").ok_or_else(|| Failed::Other(format!("{} did not say whether the camera is recording.", r.name)))
+    }
+
     /// One call of the command service with this token. Nothing is tried again here, and the
     /// token never gets into a sentence or the log.
     pub async fn command(&self, r: &Recorder, token: &str, method: &str, inner: &str) -> Result<String, Failed> {
@@ -251,13 +286,17 @@ impl Recorders {
 
     /// The same with the token of whoever asks: one that is refused is renewed once.
     async fn command_as(&self, r: &Recorder, ask: &crate::ptz::UserToken, method: &str, inner: &str) -> Result<String, String> {
-        let token = ask(false).await?;
+        self.command_renewed(r, ask, method, inner).await.map_err(|e| e.sentence().to_string())
+    }
+
+    async fn command_renewed(&self, r: &Recorder, ask: &crate::ptz::UserToken, method: &str, inner: &str) -> Result<String, Failed> {
+        let token = ask(false).await.map_err(Failed::Other)?;
         match self.command(r, &token, method, inner).await {
             Err(Failed::Token(said)) => match ask(true).await {
-                Ok(fresh) if fresh != token => self.command(r, &fresh, method, inner).await.map_err(|e| e.sentence().to_string()),
-                _ => Err(said),
+                Ok(fresh) if fresh != token => self.command(r, &fresh, method, inner).await,
+                _ => Err(Failed::Token(said)),
             },
-            other => other.map_err(|e| e.sentence().to_string()),
+            other => other,
         }
     }
 

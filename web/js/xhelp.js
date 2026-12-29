@@ -33,6 +33,7 @@ export const N = {
   once: 86400, // xrules.rs (tidy_node, Once)
   wait: 3600, // xrules.rs (tidy_node, Wait)
   around: 3600, // xrules.rs (tidy_node, Bookmark)
+  recordFor: 86400, // xrules.rs (tidy_node, Record)
   modbusEvery: 3600, // xmodbus.rs (Reading)
   alwaysLeast: 2, // xmodbus.rs (Reading, at every reading)
   devices: 32, // xmodbus.rs DEVICES_AT_MOST
@@ -396,6 +397,16 @@ export const HELP = {
     does: () => [{ p: 'Adds a bookmark on a camera, from some seconds before the run to some seconds after it.' }],
     use: () => [{ p: 'The headline may hold places such as `{rule}` or `{time}`, and the names of picked values.' }, { quiet: 'It is made with the service account.' }],
     limits: () => [{ lim: `Before and after: 0 to ${N.around} s.` }],
+  },
+  record: {
+    doc: 'recording-a-camera',
+    does: () => [{ p: 'Starts or stops the manual recording of a camera, as the record button of a client does, or records for some seconds and stops by itself.' }],
+    use: () => [
+      { ul: ['**Record for a while**: a run while it records makes it last until its own time is over. The stop is sent also after a restart of the service.', '**Start recording** goes on until something stops it.', '**Stop recording** ends every manual recording of the camera, also one started by hand.'] },
+      { p: 'A manual recording that is on already, started by hand or with **Start recording**, is not stopped by **Record for a while**. What Milestone’s own rules record goes on in any case.' },
+      { quiet: 'The camera’s setting “Stop a manual recording after” ends it earlier when its time is shorter. It is done with the service account.' },
+    ],
+    limits: () => [{ lim: `For: 1 to ${N.recordFor} s.` }],
   },
   trigger: {
     doc: 'the-nodes',
