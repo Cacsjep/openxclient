@@ -467,6 +467,13 @@ impl Store {
         wrote("a row of the run log", done)
     }
 
+    /// Takes away every row of the run log and says how many there were.
+    pub fn clear_rule_log(&self) -> Result<usize, String> {
+        let done = self.db().execute("DELETE FROM xrule_log", []);
+        let rows = done.as_ref().ok().copied().unwrap_or(0);
+        wrote("the emptying of the run log", done).map(|()| rows)
+    }
+
     /// At most 200 rows of the run log, newest first: those before the row `before`, of one rule
     /// when one is named.
     pub fn rule_log(&self, rule: Option<Uuid>, before: Option<i64>, take: u32) -> Vec<crate::xengine::LogRow> {

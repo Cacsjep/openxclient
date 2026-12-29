@@ -183,6 +183,22 @@ pub async fn log(State(app): State<App>, Query(q): Query<LogAsked>) -> R {
     Ok(Json(json!({ "rows": app.store.rule_log(q.rule, q.before, take) })))
 }
 
+/// `DELETE /api/xrules/log`: every row of the run log goes, of all rules, for everybody.
+pub async fn clear_log(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>) -> R {
+    not_too_often(&me.user, "XRules changes", CHANGES_A_MINUTE)?;
+    let _editing = app.store.editing();
+    let cleared = app.xrules.clear_log();
+    let detail = match &cleared {
+        Ok(1) => "1 row".to_string(),
+        Ok(rows) => format!("{rows} rows"),
+        Err(_) => "all rows".to_string(),
+    };
+    let written = kept(cleared.map(|_| ()));
+    note(&app, &who, "XRules run log cleared", &detail, &written);
+    written?;
+    super::done()
+}
+
 #[derive(Deserialize)]
 pub struct Tested {
     node: String,
@@ -213,6 +229,17 @@ pub async fn run(State(app): State<App>, Extension(Who(who)): Extension<Who>, Ex
     let rule = app.xrules.get(id).ok_or_else(|| not_found(WHAT))?;
     let done = app.xrules.run_now(id, &asked.node).map_err(|why| if why == Refused::Gone { not_found("This node") } else { refusal(why) });
     note(&app, &who, "XRule action run", &rule.name, &done);
+    done?;
+    super::done()
+}
+
+/// `POST /api/xrules/{id}/press`: a "Button" node of the rule as saved is pressed. A run like that
+/// of an event, not a test; what came of it is a row of the run log.
+pub async fn press(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Ran>) -> R {
+    not_too_often(&me.user, "XRules tries", TRIES_A_MINUTE)?;
+    let rule = app.xrules.get(id).ok_or_else(|| not_found(WHAT))?;
+    let done = app.xrules.press(id, &asked.node).map_err(|why| if why == Refused::Gone { not_found("This node") } else { refusal(why) });
+    note(&app, &who, "XRule button pressed", &rule.name, &done);
     done?;
     super::done()
 }
@@ -284,8 +311,8 @@ pub async fn hook(State(app): State<App>, Path(key): Path<String>, request: Requ
 
 /// `GET /api/xrules/live`: the socket of the page of the rules. The page says which rule it watches
 /// (`{"watch": id | null}`) and whether it wants the incoming events (`{"feed": bool}`); it is told
-/// of rows of the run log, the watched rule's status, events, data point values and that rules
-/// were saved or removed.
+/// of rows of the run log and that it was emptied, the watched rule's status, events, data point
+/// values and that rules were saved or removed.
 pub async fn live(State(app): State<App>, Extension(me): Extension<Me>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
     if !same_origin(&headers, None, app.secure) {
         return fail(StatusCode::FORBIDDEN, "This request did not come from the page of this service").into_response();
@@ -357,6 +384,7 @@ async fn serve(hub: Arc<XRules>, points: Arc<Points>, socket: WebSocket, user: S
                 Ok(Told::Row(row)) => vec![json!({ "row": row.as_ref() }).to_string()],
                 Ok(Told::Status(id)) => watched.filter(|w| *w == id).and_then(|id| status_of(&hub, id)).into_iter().collect(),
                 Ok(Told::Rules) => vec![json!({ "rules": true }).to_string()],
+                Ok(Told::Cleared) => vec![json!({ "cleared": true }).to_string()],
                 Err(RecvError::Lagged(_)) => break TOO_SLOW,
                 Err(RecvError::Closed) => break "the service let go of it",
             },

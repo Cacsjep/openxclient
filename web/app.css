@@ -2222,7 +2222,6 @@ polyline.mp-dshape { fill: none; }
 :root[data-theme='light'] { --xr-logic: #6b3fb5; }
 .xr { position: relative; height: 100%; min-height: 320px; overflow: hidden; background: var(--panel); border-radius: var(--r); }
 .xr-scroll { position: absolute; inset: 0; overflow: auto; outline: 0; cursor: grab; user-select: none; border-radius: inherit; background: radial-gradient(circle at 1px 1px, var(--sep) 1px, transparent 0) 0 0 / 20px 20px local; }
-.xr-scroll:focus-visible:not(.xr-mouse) { box-shadow: inset 0 0 0 2px var(--accent); }
 .xr-scroll.xr-panning, .xr-wiring .xr-scroll { cursor: grabbing; }
 .xr-space { position: relative; min-width: 100%; min-height: 100%; }
 .xr-world { position: absolute; left: 0; top: 0; width: 0; height: 0; }
@@ -2247,6 +2246,16 @@ polyline.mp-dshape { fill: none; }
 .xr-chip { max-width: 340px; gap: 6px; padding: 0 10px; border-radius: 8px; font-size: 13px; white-space: nowrap; }
 .xr-badge { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--xr-family); color: var(--panel); }
 .xr-badge svg { width: 18px; height: 18px; }
+.xr-press { flex: none; } .xr-k-button { padding-right: 8px; }
+/* The "+" below an output, on a short stub; turned aside where a wire runs down from there. */
+.xr-after { position: absolute; display: none; flex-direction: column; align-items: center; width: 18px; margin-left: -9px; transform-origin: 50% 0; }
+.xr-after::before { content: ''; width: 2px; height: 16px; background: var(--sep); }
+.xr-after > button { flex: none; width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border: 1px solid var(--sec); border-radius: 50%; background: var(--surface); color: var(--text); font: 600 13px/1 var(--font); cursor: pointer; }
+.xr-after > button:hover { background: var(--surface-hover); border-color: var(--text); }
+.xr-after.xr-aside { transform: rotate(-50deg); } .xr-after.xr-aside > button { transform: rotate(50deg); }
+.xr-node:is(:hover, .xr-sel) > .xr-after { display: flex; }
+.xr-node:hover { z-index: 2; }
+.xr-wiring .xr-node > .xr-after, .xr-full .xr-node > .xr-after { display: none; }
 .xr-ico { flex: none; display: grid; color: var(--xr-family); } .xr-ico svg { width: 14px; height: 14px; }
 .xr-text { min-width: 0; flex: 1; }
 .xr-join > .xr-text { flex: 0 1 auto; text-align: center; }

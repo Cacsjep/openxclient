@@ -471,6 +471,7 @@ function editor(kind, { now, set, put, points, nodes, alive, stored }) {
   if (kind === 'modbus' || kind === 'modbusWrite') return modbusRows(kind, now, set, put, pickNames(nodes()));
   if (kind === 'hook') return hookRows(now, set, put, stored);
   if (kind === 'http') return httpRows(now, set, put, stored, pickNames(nodes()));
+  if (kind === 'button') return put(row('Name', field('Name', now().label, (v) => set({ label: v.slice(0, LABEL_AT_MOST) || undefined }), { maxlength: String(LABEL_AT_MOST) })));
   if (kind === 'event') return eventRows(now, set, put, alive);
   if (kind === 'wall') return wallRows(now, set, put, alive);
   if (kind === 'time') {
@@ -574,7 +575,8 @@ function editor(kind, { now, set, put, points, nodes, alive, stored }) {
 
 /**
  * The panel of a node. `ctx`: `node(id)` (as the canvas has it now), `nodes()` (all of the rule), `update(node)`, `points()`, `test(id, act)`,
- * `runNow(id)`, `readNow(id)` (what a "Modbus value" node reads now: { ok, said }), `blocked` (why none of them runs now, or ''). `end()` once the panel is replaced: what a picker or a list
+ * `runNow(id)`, `readNow(id)` (what a "Modbus value" node reads now: { ok, said }), `press(id)` (a "Button" node),
+ * `blocked` (why none of them runs now, or ''), `pressBlocked` (the same for a press). `end()` once the panel is replaced: what a picker or a list
  * answers after that changes nothing.
  */
 export function nodePanel(node, ctx) {
@@ -595,11 +597,11 @@ export function nodePanel(node, ctx) {
   editor(node.kind, { now, set, put, points: ctx.points, nodes: ctx.nodes, alive, stored: () => ctx.stored(node.id) });
   const family = familyName(node.kind);
   const action = family === 'Action';
-  const source = node.kind === 'event' || node.kind === 'time' || node.kind === 'hook' || node.kind === 'modbus';
-  const tips = new Map(); // button → what its tip says while it may be pressed
-  const run = (text, act, tip = '') => {
-    const button = h('button', { class: 'pill small', type: 'button', disabled: !!ctx.blocked(), 'data-tip': ctx.blocked() || tip || null, onclick: act }, text);
-    tips.set(button, tip);
+  const source = ['event', 'time', 'hook', 'modbus', 'button'].includes(node.kind);
+  const tips = new Map(); // button → { tip, what its tip says while it may be pressed; blocked }
+  const run = (text, act, tip = '', blocked = ctx.blocked) => {
+    const button = h('button', { class: 'pill small', type: 'button', disabled: !!blocked(), 'data-tip': blocked() || tip || null, onclick: act }, text);
+    tips.set(button, { tip, blocked });
     return button;
   };
   const got = h('p', { class: 'xr-note', hidden: true });
@@ -624,6 +626,7 @@ export function nodePanel(node, ctx) {
   };
   const bar = h('div', { class: 'xr-runbar' }, action ? run('Run now', () => ctx.runNow(node.id)) : null,
     node.kind === 'modbus' ? run('Read now', readNow) : null,
+    node.kind === 'button' ? run('Press', () => ctx.press(node.id), '', ctx.pressBlocked) : null,
     source ? run('Test', () => ctx.test(node.id, false), 'Shows what would happen now and changes nothing.') : null);
   const el = h('div', { class: 'xr-panel' },
     // A family that is called as the kind is would say the same word twice.
@@ -635,8 +638,9 @@ export function nodePanel(node, ctx) {
     got);
   const refresh = () => {
     for (const b of bar.children) {
-      const tip = ctx.blocked() || tips.get(b);
-      b.disabled = !!ctx.blocked() || b === reading;
+      const why = tips.get(b).blocked();
+      const tip = why || tips.get(b).tip;
+      b.disabled = !!why || b === reading;
       if (tip) b.dataset.tip = tip; else delete b.dataset.tip;
     }
   };

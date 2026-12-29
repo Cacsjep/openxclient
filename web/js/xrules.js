@@ -80,6 +80,10 @@ export function xrulesPage(main, { chrome, param }) {
       paintPanel();
       if (more.enter) panel?.focus();
     },
+    press: (id) => press(id),
+    pressBlocked: () => pressBlocked(),
+    // Of a stored rule, a node that starts it is tried from its menu as from "Test".
+    nodeEntries: (node) => (stored() && isStart(node) ? [testEntry(node, draft.id)] : []),
   });
   const stage = h('div', { class: 'xr-stage' }, canvas.el, replayBar, tools);
   const editor = h('div', { class: 'xr-editor' }, toolbar, bannerBox);
@@ -108,6 +112,7 @@ export function xrulesPage(main, { chrome, param }) {
     show: (row) => (row ? startReplay(row) : endReplay()),
     open: openRun,
     told: (rows) => { for (const r of rows) if (!lastRun.has(r.rule) || lastRun.get(r.rule).id < r.id) lastRun.set(r.rule, r); if (!selected) paintPanel(); },
+    emptied: () => { lastRun.clear(); endReplay(); if (!selected) paintPanel(true); },
   });
 
   const top = h('div', { class: 'xr-top' });
@@ -140,6 +145,8 @@ export function xrulesPage(main, { chrome, param }) {
   const dirty = () => unsaved() && (!!base || canonical(draft) !== blank);
   const stored = () => !!base;
   const blocked = () => (!stored() || unsaved() ? 'Save the rule first.' : '');
+  /** A press is a real run: the rule is also switched on for it. */
+  const pressBlocked = () => blocked() || (draft?.enabled ? '' : 'Switch the rule on first.');
 
   /** A name arrived: the nodes are written again. */
   function renamed() {
@@ -204,12 +211,12 @@ export function xrulesPage(main, { chrome, param }) {
     return true;
   }
 
-  /** A rule that is not stored yet, with one "Event" node. */
+  /** A rule that is not stored yet, with one "Event" node, switched on (owner's rule: a rule that is made is meant to run). */
   function start(node) {
     fresh += 1;
     section = 'rules';
     wanted = null;
-    take({ id: `new-${fresh}`, name: freeName('New rule', rules), enabled: false, nodes: [{ id: 'n1', kind: 'event', x: 40, y: 60, group: '', event: '', sources: [], ...node }], wires: [] }, true);
+    take({ id: `new-${fresh}`, name: freeName('New rule', rules), enabled: true, nodes: [{ id: 'n1', kind: 'event', x: 40, y: 60, group: '', event: '', sources: [], ...node }], wires: [] }, true);
     if (!node) blank = canonical(draft);
     nameField.querySelector('input')?.select();
   }
@@ -283,7 +290,7 @@ export function xrulesPage(main, { chrome, param }) {
   }
 
   /** A node a rule starts at, which is what can be tried. */
-  const isStart = (n) => n.kind === 'event' || n.kind === 'time' || n.kind === 'hook' || n.kind === 'modbus';
+  const isStart = (n) => ['event', 'time', 'hook', 'modbus', 'button'].includes(n.kind);
 
   const body = (rule) => {
     const { name, enabled, nodes, wires, modified, id } = rule;
@@ -432,6 +439,7 @@ export function xrulesPage(main, { chrome, param }) {
     undoButton.disabled = !canvas.canUndo();
     redoButton.disabled = !canvas.canRedo();
     testButton.disabled = !draft.nodes.some(isStart);
+    canvas.paintPress();
   }
 
   function paintBanner() {
@@ -453,7 +461,9 @@ export function xrulesPage(main, { chrome, param }) {
         test: (id, act) => test(id, act),
         runNow,
         readNow: (id) => post(`xrules/${draft.id}/read`, { node: id }),
+        press,
         blocked,
+        pressBlocked,
       });
       fill(panelBox, panel.el);
       return;
@@ -481,14 +491,23 @@ export function xrulesPage(main, { chrome, param }) {
   }
 
   // The menu and questions below belong to the rule that was shown when they opened: after another one is, they do nothing.
-  function testMenu(x, y) {
+  function testEntry(n, id) {
     const why = blocked();
-    const id = draft.id;
-    const list = draft.nodes.filter(isStart).sort((a, b) => a.y - b.y || a.x - b.x);
-    menuAt(x, y, list.map((n) => ({ label: `As if “${titleOf(n)}” came now`, hint: why || undefined, disabled: !!why, items: why ? undefined : [
+    return { label: `As if “${titleOf(n)}” came now`, hint: why || undefined, disabled: !!why, items: why ? undefined : [
       { label: 'Without carrying out the actions', hint: 'Shows what would happen now and changes nothing.', run: () => test(n.id, false, id) },
       { label: 'And carry out the actions', hint: 'Acts as the rule would.', run: () => test(n.id, true, id) },
-    ] })), 'Test');
+    ] };
+  }
+
+  function testMenu(x, y) {
+    const list = draft.nodes.filter(isStart).sort((a, b) => a.y - b.y || a.x - b.x);
+    menuAt(x, y, list.map((n) => testEntry(n, draft.id)), 'Test');
+  }
+
+  /** A "Button" node is pressed: the stored rule runs from it. No question: that is what it is for. */
+  async function press(node) {
+    if (gone || !draft || pressBlocked()) return;
+    try { await post(`xrules/${draft.id}/press`, { node }); } catch (e) { if (!gone) toast(e.message, { kind: 'bad' }); }
   }
 
   async function test(node, act, id = draft?.id) {
@@ -613,7 +632,8 @@ export function xrulesPage(main, { chrome, param }) {
       if (word.status.rule !== base?.id) return;
       status = word.status;
       paintLive();
-    } else if (word.event) feed.add(word.event);
+    } else if (word.cleared) runs.cleared();
+    else if (word.event) feed.add(word.event);
     else if (word.points) pointList.values(word.points);
     else if (word.rules) loadXRules();
     else if (word.feedFull) feed.feedFull();

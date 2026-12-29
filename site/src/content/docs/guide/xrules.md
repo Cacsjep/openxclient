@@ -15,9 +15,10 @@ you press; drag their left edge to make them wider. Below are the events that co
 rules; drag the line between to give one of the two more room. Right-click a rule or a data point in the tree to switch,
 duplicate, change or delete it.
 
-**New rule** (in the menu of the folder, or at the bottom of the start page) starts with one "Event" node. The **+** at the top right of the canvas (or the key `A`) opens **Add a node**: type a
-name or a word such as "webhook" or "delay", choose with the arrow keys and press Enter, or click a node. Dragging from
-the dot of a node into empty space offers what may follow it. **Tidy up**, **Undo** and **Redo** stand beside the **+**. A change is
+**New rule** (in the menu of the folder, or at the bottom of the start page) starts with one "Event" node and switched on. The **+** at the top right of the canvas (or the key `A`) opens **Add a node**: type a
+name or a word such as "webhook" or "delay", choose with the arrow keys and press Enter, or click a node. Point at a
+node and press the small **+** below it, or drag from its dot into empty space: the same dialog offers what may follow
+it, and adds it already wired. Right-click a node to delete it, or to test a node that starts the rule. **Tidy up**, **Undo** and **Redo** stand beside the **+**. A change is
 kept with **Save** (Ctrl+S); the switch **On** of a stored rule is written at once. A rule that is off may have things
 not chosen yet; switching it on says what is missing. **Delete…** in the toolbar deletes the rule; **Duplicate** is in the
 menu of the rule in the tree.
@@ -50,6 +51,9 @@ Events:
 - **HTTP request arrives**: another program or a device calls the address of the node, see
   [HTTP requests](#http-requests).
 - **Modbus value**: reads a device and starts when the value changes, or at every reading, see [Modbus](#modbus).
+- **Button**: starts the rule when you press **Press** on it, for example beside an event, both wired to **Any of**, to
+  try the rule by hand. A press acts as the event would, so the rule must be saved and on. It counts among the 60 runs a
+  minute, and in texts `{event}` is "Button" and `{source}` the name of the node.
 
 States:
 
@@ -203,7 +207,7 @@ chosen rule. The list is not stored.
 
 ## Test
 
-**Test** in the toolbar acts as if an "Event", "HTTP request arrives" or "Time" node had fired. Without carrying out the actions it shows
+**Test** in the toolbar acts as if a node that starts the rule had fired. Without carrying out the actions it shows
 what would happen now and changes nothing. With them it acts, so it asks first, as does **Run now** on an
 action node, which carries out that one action. Both use the stored rule, so save first. What came of it is a line of
 the run log.
@@ -212,7 +216,8 @@ the run log.
 
 Each run that reached an action, or that a node stopped, is a line with its outcome. Press it to see it on the
 canvas: the way it took, why it stopped and what each action said. **Back to live** returns. A run from before the
-rule was last saved may not match what is on the canvas, and the page says so. The newest 2000 lines are kept.
+rule was last saved may not match what is on the canvas, and the page says so. The newest 2000 lines are kept. The bin
+beside **Rule runs** deletes the lines of all rules for everybody, after asking.
 
 ## Data points
 
@@ -233,4 +238,5 @@ deleting it says where it was shown.
   restarts.
 - 30 changes and 30 tests and runs by hand a minute for each person.
 
-Making, changing, deleting and testing a rule and running an action are written to [Activity](../activity-log/).
+Making, changing, deleting and testing a rule, running an action, pressing a button and clearing the run log are written
+to [Activity](../activity-log/).

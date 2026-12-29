@@ -135,7 +135,7 @@
 Everything that is OpenXClient's own (not Milestone's) is for administrators only, **reads included**.
 Decided by path in `admin_only(method, path)`, whatever the method: `settings` (server report and
 certificate included), `statistics`, `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,
-`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards, maps and tile servers made, changed, copied, deleted and read whole with their roles; a tile-server entry is never read with its key), `xrules` (the rules of XRules, their run log, tests, actions by hand and live socket; the XVideo-Wall socket `/api/wall` is
+`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards, maps and tile servers made, changed, copied, deleted and read whole with their roles; a tile-server entry is never read with its key), `xrules` (the rules of XRules, their run log and its clearing, tests, actions by hand, button presses and live socket; the XVideo-Wall socket `/api/wall` is
 open to every signed-in user), `points` (data points), `viewing/viewgroups` (Milestone's top-level view groups and deleting an
 empty one), `status/mobile` (who uses the mobile app is personal), `status/online` (who is connected: the same), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
 `rules.unreadable`, 409 otherwise; the one exception, undoing a look-ahead Milestone took as a rule, is

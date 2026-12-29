@@ -76,6 +76,7 @@ const NOTHING_SENT: &str = "Milestone did not answer in time. Nothing was sent";
 const CHANGED_MEANWHILE: &str = "Not carried out: the rule was changed meanwhile";
 const OFF_MEANWHILE: &str = "Not carried out: the rule was switched off meanwhile";
 const TEST_ONLY: &str = "Not carried out (test)";
+const OFF_TO_PRESS: &str = "This rule is switched off. Switch it on to press its button.";
 
 /// Why something was not made, changed or started.
 #[derive(Debug, PartialEq)]
@@ -135,6 +136,8 @@ pub enum Told {
     Status(Uuid),
     /// A rule was saved or removed: who shows the list reads it again.
     Rules,
+    /// The run log was emptied.
+    Cleared,
 }
 
 /// One incoming event as the feed passes it on.
@@ -828,6 +831,36 @@ impl XRules {
         self.carry(due);
     }
 
+    // ---------- buttons
+
+    /// The "Button" node `node` of a rule that is on was pressed: it fires as an event does, with the
+    /// limit of a minute, the waits and the row of the run log of any run.
+    pub fn press(self: &Arc<Self>, id: Uuid, node: &str) -> Result<(), Refused> {
+        let values = self.points.values();
+        let now = now_at(Utc::now().timestamp_millis(), &values);
+        let due = {
+            let mut held = self.held();
+            let live = held.get_mut(&id).ok_or(Refused::Gone)?;
+            let rule = live.rule.clone();
+            let pressed = rule.node(node).filter(|n| matches!(n.kind, Kind::Button {})).ok_or(Refused::Gone)?;
+            if !rule.enabled {
+                return Err(Refused::Invalid(OFF_TO_PRESS.to_string()));
+            }
+            let label = if pressed.label.is_empty() { "Button".to_string() } else { pressed.label.clone() };
+            let by = Came { event: String::new(), source: String::new(), said: Some(("Button".to_string(), label)) };
+            let run = live.memory.fire(&rule, node, now).ok_or(Refused::Gone)?;
+            live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at)
+        };
+        // What the limit drops without a row is said to who pressed.
+        let dropped = due.storm == Storm::Dropped;
+        crate::debug!("rule fired {} event=button node={node}", crate::log::kv("rule", &due.rule.name));
+        self.carry(due);
+        if dropped {
+            return Err(Refused::Invalid(format!("Not carried out: the rule is paused for a minute after more than {ACTS_AT_MOST} runs in a minute.")));
+        }
+        Ok(())
+    }
+
     // ---------- Modbus devices
 
     /// One reading of a "Modbus value" node by hand: it starts no run and keeps nothing.
@@ -1035,7 +1068,7 @@ impl XRules {
 
     // ---------- tests of a rule by hand
 
-    /// As if the "Event" or "Time" node had fired now. With `act` it is on the rule's real memory,
+    /// As if the node had fired now (one that starts a rule). With `act` it is on the rule's real memory,
     /// as an event would be, and the actions are carried out. Without, it is on a copy of that
     /// memory: it shows what would happen now and changes nothing, also puts nothing into a
     /// "Wait". The row of the log is marked as a test.
@@ -1399,6 +1432,15 @@ impl XRules {
             queue.push_back(row);
         }
         self.queued.notify_one();
+    }
+
+    /// Empties the run log, also of the rows that wait to be written, and tells the pages. A run that
+    /// is being carried out writes its row afterwards. Answers how many rows of the log went.
+    pub fn clear_log(&self) -> Result<usize, String> {
+        let rows = self.store.clear_rule_log()?;
+        self.queue().clear();
+        self.tell(Told::Cleared);
+        Ok(rows)
     }
 
     /// Writes the rows that wait; `main` calls it once more at the stop of the service.
@@ -2320,6 +2362,29 @@ mod tests {
         hub.save(over).unwrap();
         // A rule counts once, not also as it was stored.
         hub.save(last).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_button_that_is_pressed_runs_its_rule_as_an_event_does_while_the_rule_is_on() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-button"));
+        let note = points.add("Note".into(), String::new(), Now::Text(String::new())).unwrap().id;
+        let mut rule = then(json!({ "kind": "point", "point": note.to_string(), "op": "set", "text": "{event}: {source}" }));
+        rule.nodes[0] = serde_json::from_value(json!({ "id": "a", "x": 0, "y": 0, "kind": "button", "label": "Try" })).unwrap();
+        let id = hub.save(rule).unwrap().id;
+        assert_eq!((hub.press(id, "p"), hub.press(Uuid::new_v4(), "a")), (Err(Refused::Gone), Err(Refused::Gone)));
+        hub.press(id, "a").unwrap();
+        let log = rows(&hub, 1).await;
+        assert_eq!((log[0].test, log[0].outcome.as_str(), points.get(note).unwrap().text), (false, "Ran: 1 action ok", "Button: Try".to_string()));
+        // Counted by the limit of a minute: the one over it has a row, what follows is refused.
+        for n in 1..=ACTS_AT_MOST {
+            hub.press(id, "a").unwrap();
+            rows(&hub, n + 1).await;
+        }
+        assert!(matches!(hub.press(id, "a"), Err(Refused::Invalid(said)) if said.contains("paused")));
+        let mut off = hub.get(id).unwrap();
+        off.enabled = false;
+        hub.save(off).unwrap();
+        assert_eq!(hub.press(id, "a"), Err(Refused::Invalid(OFF_TO_PRESS.to_string())));
     }
 
     #[tokio::test]

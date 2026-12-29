@@ -3934,10 +3934,11 @@ pub fn routes() -> Router<App> {
         .route("/api/wall", get(walls::socket))
         .route("/api/xrules", get(xrules::list).post(xrules::create))
         .route("/api/xrules/live", get(xrules::live))
-        .route("/api/xrules/log", get(xrules::log))
+        .route("/api/xrules/log", get(xrules::log).delete(xrules::clear_log))
         .route("/api/xrules/{id}", put(xrules::change).delete(xrules::remove))
         .route("/api/xrules/{id}/test", post(xrules::test))
         .route("/api/xrules/{id}/run", post(xrules::run))
+        .route("/api/xrules/{id}/press", post(xrules::press))
         .route("/api/xrules/{id}/read", post(xrules::read))
         .route("/api/hook/{key}", get(xrules::hook).post(xrules::hook))
         .route("/api/points", get(points::list).post(points::create))
@@ -11824,6 +11825,38 @@ mod tests {
         let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
         assert_eq!(told, [("XRule tested", true), ("XRule tested", false), ("XRule action run", false), ("XRule action run", true)], "{audit:?}");
         assert_eq!(audit[0].1, "Gate: without its actions");
+    }
+
+    #[tokio::test]
+    async fn a_button_of_a_rule_is_pressed_and_the_run_log_is_cleared_by_an_administrator_only() {
+        let (app, at) = served("xrules-press", None, true).await;
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
+        let (json_type, admin, plain) = (("Content-Type", "application/json"), ("Cookie", "oxc_session=tok"), ("Cookie", "oxc_session=plain"));
+        let me = [admin, json_type];
+        let point = app.points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        let mut asked = counting_rule(point);
+        asked["nodes"][0] = json!({ "id": "a", "x": 0, "y": 0, "kind": "button" });
+        let rule = app.xrules.save(serde_json::from_value(asked).unwrap()).unwrap();
+        let press = format!("/api/xrules/{}/press", rule.id);
+        assert_eq!(ask(at, "POST", &press, &[plain, json_type], r#"{"node":"a"}"#).await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask(at, "DELETE", "/api/xrules/log", &[plain], "").await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask(at, "POST", &press, &me, r#"{"node":"p"}"#).await, (404, "This node no longer exists".into()));
+        assert_eq!(ask(at, "POST", &press, &me, r#"{"node":"a"}"#).await.0, 200);
+        logged(&app, 1).await;
+        assert_eq!(app.points.get(point).unwrap().value, 1.0);
+        assert_eq!(ask(at, "DELETE", "/api/xrules/log", &[admin], "").await.0, 200);
+        assert!(app.store.rule_log(None, None, 200).is_empty());
+        // A later run is logged again.
+        assert_eq!(ask(at, "POST", &press, &me, r#"{"node":"a"}"#).await.0, 200);
+        logged(&app, 1).await;
+        let mut off = app.xrules.get(rule.id).unwrap();
+        off.enabled = false;
+        app.xrules.save(off).unwrap();
+        assert_eq!(ask(at, "POST", &press, &me, r#"{"node":"a"}"#).await, (400, "This rule is switched off. Switch it on to press its button.".into()));
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("XRule", 0, 20).0.into_iter().rev().map(|a| (a.action, a.detail, a.success)).collect();
+        let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
+        assert_eq!(told, [("XRule button pressed", false), ("XRule button pressed", true), ("XRules run log cleared", true), ("XRule button pressed", true), ("XRule button pressed", false)], "{audit:?}");
+        assert_eq!(audit[2].1, "1 row");
     }
 
     #[tokio::test]

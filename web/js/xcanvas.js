@@ -4,7 +4,7 @@
 // canvas by the page, which hands in the words (`describe`) and hears of every change and selection. The shape of a rule
 // is the service's (xrules.rs): kinds, inputs and limits here say the same.
 import { h, icon, toast } from './util.js';
-import { menuAt, closeDialogs } from './ui.js';
+import { menuAt, closeDialogs, isMenuKey } from './ui.js';
 import { addDialog } from './xadd.js';
 import { copyOf, daysList, hostOf, modbusWrites, nodeKind, quoted, RELATIONS, TABLES } from './xwords.js';
 import { bare, isStep, restored } from './xsecret.js';
@@ -13,6 +13,7 @@ const NODES_AT_MOST = 40;
 const WIRES_AT_MOST = 80;
 const JOINED_AT_MOST = 8; // inputs of "All within", "Any of" and "In order"
 const CONDITIONS_AT_MOST = 4; // slots 1 to 4 of "Only if"
+const INTO_WIRE = ['once', 'wait', 'only', 'all', 'any', 'order']; // what fits into an event wire
 const STEPS_AT_MOST = 100;
 
 // Places on the canvas, in its own pixels. A node is centred on the point `AXIS` right of its `x` and `LINE` below its
@@ -36,6 +37,7 @@ const KINDS = {
   hook: { name: 'HTTP request arrives', help: 'Starts when another program calls the address of this node.', family: 'event', in: null, out: 'event', make: () => ({ key: '', auth: 'none', secret: {} }) },
   modbus: { name: 'Modbus value', help: 'Reads a Modbus TCP device and starts when the value changes, or at every reading.', family: 'event', in: null, out: 'event', make: () => ({ host: '', port: 502, unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, every: 5, fires: 'change', name: 'value' }) },
   time: { name: 'Time', help: 'Starts every so many minutes, or at a time of day.', family: 'event', in: null, out: 'event', make: () => ({ every: 60 }) },
+  button: { name: 'Button', help: 'Starts when somebody presses it on this page.', family: 'event', in: null, out: 'event', make: () => ({}) },
   schedule: { name: 'Schedule', help: 'True between two times of day, on the chosen days.', family: 'state', in: null, out: 'state', make: () => ({ from: '22:00', to: '06:00', days: [] }) },
   compare: { name: 'Compare a data point', help: 'True while a data point is as said.', family: 'state', in: null, out: 'state', make: () => ({ point: '', is: 'atleast', value: 1 }) },
   all: { name: 'All within', help: 'Passes once every input came within the time.', family: 'logic', in: 'joined', out: 'event', make: () => ({ within: 10 }) },
@@ -52,7 +54,7 @@ const KINDS = {
   modbusWrite: { name: 'Write to Modbus', help: 'Writes a coil or a register of a Modbus TCP device.', family: 'action', in: 'one', out: null, make: () => ({ host: '', port: 502, unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, value: 0 }) },
   http: { name: 'Send an HTTP request', help: 'Sends a GET or POST to an address.', family: 'action', in: 'one', out: null, make: () => ({ method: 'GET', url: '', content: 'json', auth: 'none', anyCertificate: false, secret: {} }) },
 };
-const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', point: 'database', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip' };
+const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', point: 'database', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip', button: 'play' };
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
@@ -112,6 +114,7 @@ export function nodeWords(node) {
       const host = hostOf(node.url);
       return say(label || 'Send HTTP request', host ? `${node.method} to ${host}` : '');
     }
+    case 'button': return say(label || 'Button', 'Press to start the rule');
     case 'time': {
       if (node.at) return say(`${daysList(node.days) || 'Every day'} at ${node.at}`);
       return say(node.every === 60 ? 'Every hour' : node.every === 1 ? 'Every minute' : `Every ${node.every} min`);
@@ -436,9 +439,10 @@ const svgEl = (tag, cls) => {
 /**
  * The canvas of a rule. `onChange(rule)` after every change, `onSelect(node | null, { enter })` when another node is
  * selected or the selected one was changed by undo or redo, and with `enter` when Enter asks for its settings.
- * `describe(node)` gives { title, lines, missing }.
+ * `describe(node)` gives { title, lines, missing }. `press(id)` presses a "Button" node, `pressBlocked()` says why that
+ * is not possible now, or ''. `nodeEntries(node)` are the page's own entries of the menu of a node.
  */
-export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = {}) {
+export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, press, pressBlocked = () => '', nodeEntries = () => [] } = {}) {
   const uid = `xr${Math.random().toString(36).slice(2, 8)}`;
   let data = null; // the rule, a copy of our own
   let past = []; // earlier { nodes, wires } as text, for undo
@@ -543,7 +547,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       bottom = Math.max(bottom, subs.offsetTop + subs.offsetHeight);
     }
     space.style.width = `${right - origin.x + 4}px`;
-    space.style.height = `${bottom - origin.y + 16}px`;
+    space.style.height = `${bottom - origin.y + 40}px`; // room for the "+" below the lowest node
   }
 
   /** Takes the widths as they are; true where one of them changed. */
@@ -628,14 +632,30 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       return [port, put(h('span', { class: 'xr-portcap', 'aria-hidden': 'true' }, String(i + 1)), at.side, at.f)];
     });
     let out = null;
+    let after = null;
     if (kind.out) {
-      out = put(h('i', { class: `xr-port xr-out xr-s-${kind.out}${data.wires.some((w) => w.from === node.id) ? ' xr-taken' : ''}` }), kind.out === 'state' ? 'left' : 'bottom', 0.5);
+      const taken = data.wires.some((w) => w.from === node.id);
+      const side = kind.out === 'state' ? 'left' : 'bottom';
+      out = put(h('i', { class: `xr-port xr-out xr-s-${kind.out}${taken ? ' xr-taken' : ''}` }), side, 0.5);
+      // Below the port, aside where a wire already runs down from it. Before the port, which lies on top of its stub.
+      after = put(h('span', { class: `xr-after${taken ? ' xr-aside' : ''}` }, h('button', { type: 'button', tabindex: '-1', title: 'Add a node after this one', 'aria-label': 'Add a node after this one', onclick: () => { scroll.focus({ preventScroll: true }); openAfter(node.id); } }, '+')), side, 0.5);
     }
+    const pressed = node.kind === 'button' ? h('button', { class: 'pill tiny xr-press', type: 'button', tabindex: '-1', onclick: () => press?.(node.id) }, 'Press') : null;
     const inside = shape === 'chip' ? [icon(ICONS[node.kind], 'xr-ico'), v.title, v.status, warn]
       : [shape === 'pill' ? h('span', { class: 'xr-badge' }, icon(ICONS[node.kind])) : null,
-        h('div', { class: 'xr-text' }, h('div', { class: 'xr-head-line' }, v.title, warn), v.line, v.status)];
-    v.el.replaceChildren(...[...inside, ...ports, out].filter(Boolean));
+        h('div', { class: 'xr-text' }, h('div', { class: 'xr-head-line' }, v.title, warn), v.line, v.status), pressed];
+    v.el.replaceChildren(...[...inside, ...ports, after, out].filter(Boolean));
     drawStatus(node.id);
+    if (pressed) paintPress();
+  }
+
+  /** The buttons of the "Button" nodes: off where the page says why. */
+  function paintPress() {
+    const why = pressBlocked();
+    for (const b of boxes.querySelectorAll('.xr-press')) {
+      b.disabled = !!why;
+      if (why) b.dataset.tip = why; else delete b.dataset.tip;
+    }
   }
 
   /** The words of a node that may change with what runs: its second line, or what a chip says after the dot. */
@@ -774,6 +794,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     }
     svg.append(draft);
     hint.hidden = data.nodes.length > 0;
+    el.classList.toggle('xr-full', data.nodes.length >= NODES_AT_MOST);
     legend.hidden = ![...wires.values()].some((w) => KINDS[nodeOf(w.wire.from).kind].out === 'state');
     marks();
     size();
@@ -1000,24 +1021,37 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   const LOGIC = ofFamily('logic');
   const ACTIONS = ofFamily('action');
 
-  /** "Add a node": the dialog of every kind (xadd.js). */
-  function openAdd() {
-    menu = addDialog({ kinds: KINDS, families: FAMILIES, icons: ICONS, full: data.nodes.length >= NODES_AT_MOST, add: (k) => add(k) });
+  /** "Add a node" (xadd.js): every kind, or those of `only` under `title`; `run(kind)` puts the chosen one. */
+  function openAdd({ only, title, run = (k) => add(k) } = {}) {
+    menu = addDialog({ kinds: KINDS, families: FAMILIES, icons: ICONS, full: data.nodes.length >= NODES_AT_MOST, only, title, add: run });
   }
 
   const conditionMenu = (x, y, only) => openMenu(x, y, entries(ofFamily('state'), (k) => addCondition(only, k)), 'Add a condition');
 
-  /** What can follow the output of `from`; the chosen one comes at `at`, wired. */
-  function followMenu(x, y, from, at) {
+  /** The kinds that can be wired to the output of `from`. */
+  const followsOf = (from) => (KINDS[nodeOf(from).kind].out === 'event' ? [...LOGIC, ...ACTIONS] : ['only']);
+
+  /** What can follow the output of `from`; the chosen one comes at `at`, or below it, wired. */
+  function openAfter(from, at) {
     if (wiresFull()) return;
-    const event = KINDS[nodeOf(from).kind].out === 'event';
-    const run = (k) => {
-      const node = nodeOf(from);
-      // A drop near the wire straight down lands on it.
-      const near = at && Math.abs(at.x - node.x) <= 40 ? { x: node.x, y: at.y } : at;
-      add(k, near || freePlace(KINDS[node.kind].out === 'event' ? belowOf(node, k) : { x: node.x, y: node.y + PILL_H + GAP }, k), from);
-    };
-    openMenu(x, y, event ? [...entries(LOGIC, run), { sep: true }, ...entries(ACTIONS, run)] : entries(['only'], run), `What can follow this ${event ? 'event' : 'state'}`);
+    openAdd({
+      only: followsOf(from),
+      title: `Add after “${describe(nodeOf(from)).title}”`,
+      run: (k) => {
+        const node = nodeOf(from);
+        if (!node) return; // gone while the dialog was open
+        // A drop near the wire straight down lands on it.
+        const near = at && Math.abs(at.x - node.x) <= 40 ? { x: node.x, y: at.y } : at;
+        add(k, near || freePlace(KINDS[node.kind].out === 'event' ? belowOf(node, k) : { x: node.x, y: node.y + PILL_H + GAP }, k), from);
+      },
+    });
+  }
+
+  /** The menu of a node: the page's entries and "Delete", which does what the Delete key does. */
+  function nodeMenu(id, x, y) {
+    choose({ node: id });
+    const del = () => { if (!nodeOf(id)) return; choose({ node: id }); remove(); scroll.focus({ preventScroll: true }); };
+    openMenu(x, y, [...nodeEntries(copyOf(nodeOf(id))), { label: 'Delete', icon: 'trash', danger: true, run: del }], describe(nodeOf(id)).title);
   }
 
   // ---------- the "+" on a wire
@@ -1050,9 +1084,8 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   plus.addEventListener('click', () => {
     const key = plusKey;
     if (!key) return;
-    const r = plus.getBoundingClientRect();
-    const run = (k) => insert(k, key);
-    openMenu(r.right + 4, r.top, [...entries(['once', 'wait', 'only'], run), { sep: true }, ...entries(['all', 'any', 'order'], run)], 'Add into this wire');
+    scroll.focus({ preventScroll: true }); // the dialog gives the focus back to the canvas
+    openAdd({ only: INTO_WIRE, title: 'Add into this wire', run: (k) => insert(k, key) });
   });
   svg.addEventListener('pointerover', (e) => { if (!act && e.target.dataset.key) plusShow(e.target.dataset.key); });
   svg.addEventListener('pointerout', (e) => { if (e.target.dataset.key) plusLater(); });
@@ -1147,7 +1180,6 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     if (e.button !== 0 || e.target.closest('button')) return; // the "+" and the buttons under a chip press themselves
     // The canvas has the focus whatever was pressed on it, for the keys.
     e.preventDefault();
-    scroll.classList.add('xr-mouse'); // no ring round the whole canvas after a press
     scroll.focus({ preventScroll: true });
     if (act && act.type !== 'wire') drop(); // its release was lost outside the window
     const node = e.target.closest('.xr-node, .xr-sub');
@@ -1219,7 +1251,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       const empty = scroll.contains(e.target) && !e.target.closest('.xr-node, .xr-subs');
       wireEnd(target);
       // The node comes with its top middle where the wire was let go.
-      if (!target && empty) followMenu(e.clientX, e.clientY, from, { x: at.x - AXIS, y: Math.max(origin.y, at.y) });
+      if (!target && empty) openAfter(from, { x: at.x - AXIS, y: Math.max(origin.y, at.y) });
       return;
     }
     drop();
@@ -1242,6 +1274,14 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   }
 
   scroll.addEventListener('pointerdown', down);
+  scroll.addEventListener('contextmenu', (e) => {
+    const on = e.target.closest('.xr-node, .xr-sub');
+    if (!on) return;
+    e.preventDefault();
+    stopAct();
+    scroll.focus({ preventScroll: true });
+    nodeMenu(on.dataset.id, e.clientX, e.clientY);
+  });
   // A wire waiting for its second press ends when the focus goes elsewhere.
   scroll.addEventListener('blur', () => { if (act?.sticky) stopAct(); });
 
@@ -1259,17 +1299,14 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     live.textContent = `To ${describe(nodeOf(next.to)).title}, input ${portsOf(data, nodeOf(next.to)).indexOf(next.slot) + 1}`;
   }
 
-  /** Where a menu opened by a key lies: at the selected node, else in the middle of what shows. */
+  /** Where the menu of the chosen node lies when a key opens it. */
   function menuPlace() {
-    const b = picked() && shownBox(picked().id);
-    if (b) return toWindow({ x: b.x + b.w + 6, y: b.y });
-    const r = scroll.getBoundingClientRect();
-    return { x: r.left + r.width / 2 - 100, y: r.top + r.height / 3 };
+    const b = shownBox(picked().id);
+    return toWindow({ x: b.x + b.w + 6, y: b.y });
   }
 
   function keys(e) {
     if (e.altKey) return;
-    scroll.classList.remove('xr-mouse');
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     const arrowKey = k.startsWith('Arrow');
@@ -1304,6 +1341,10 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     } else if (k === 'Enter') {
       if (e.target !== scroll || !picked()) return;
       tell({ enter: true });
+    } else if (isMenuKey(e)) {
+      if (!picked()) return;
+      const at = menuPlace();
+      nodeMenu(picked().id, at.x, at.y);
     } else if (k === 'Delete' || k === 'Backspace') {
       remove();
     } else if (k === 'c') {
@@ -1323,9 +1364,8 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       choose({ wire: keyOf(wire) });
       live.textContent = `Wire from ${describe(nodeOf(wire.from)).title} to ${describe(nodeOf(wire.to)).title}`;
     } else if (k === 'a') {
-      const at = menuPlace();
       const n = picked();
-      if (n && KINDS[n.kind].out) followMenu(at.x, at.y, n.id);
+      if (n && KINDS[n.kind].out) openAfter(n.id);
       else openAdd();
     } else return;
     e.preventDefault();
@@ -1434,6 +1474,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     /** The words of the nodes are drawn again: a name has arrived. */
     repaint: () => render(),
     openAdd,
+    paintPress,
     getRule: () => copyOf(data),
     update,
     select,

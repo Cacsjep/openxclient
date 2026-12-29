@@ -174,6 +174,8 @@ pub enum Kind {
     /// Writes a coil or a register of a Modbus TCP device.
     #[serde(rename = "modbusWrite")]
     ModbusWrite(Box<xmodbus::Writing>),
+    /// Starts when somebody presses it on the page of the rule.
+    Button {},
 }
 
 /// What a "Data point" action does: up, down and set a number; on, off and over (toggle) a
@@ -314,6 +316,7 @@ fn kind_name(kind: &Kind) -> &'static str {
         Kind::Hook(_) => "HTTP request arrives",
         Kind::Modbus(_) => "Modbus value",
         Kind::ModbusWrite(_) => "Write to Modbus",
+        Kind::Button {} => "Button",
     }
 }
 
@@ -378,7 +381,7 @@ fn is_state(kind: &Kind) -> bool {
 /// How many inputs a kind has.
 fn slots(kind: &Kind) -> u32 {
     match kind {
-        Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => 0,
+        Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Button {} | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => 0,
         Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => JOINED_AT_MOST,
         Kind::Only {} => 1 + CONDITIONS_AT_MOST,
         _ => 1,
@@ -583,7 +586,7 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
         Kind::All { within } | Kind::Order { within } => seconds(*within, 1, 3600, name),
         Kind::Once { in_s } => seconds(*in_s, 1, 86_400, name),
         Kind::Wait { for_s } => seconds(*for_s, 1, 3600, name),
-        Kind::Any {} | Kind::Only {} => Ok(()),
+        Kind::Any {} | Kind::Only {} | Kind::Button {} => Ok(()),
         Kind::Wall { who, show, for_s } => {
             who.tidy_and_check("action", true)?;
             show.tidy_and_check("action", true)?;
@@ -955,7 +958,7 @@ impl Rule {
             }
             match &node.kind {
                 Kind::Event(when) if when.event.is_empty() => return Err(format!("Choose the event of \"{name}\".")),
-                Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+                Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Button {} | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } if inputs.len() < 2 => return Err(format!("\"{name}\" needs at least two events.")),
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => {}
                 Kind::Only {} if !inputs.contains(&0) => return Err(format!("\"{name}\" needs an event.")),
@@ -1110,17 +1113,17 @@ fn wait_for(rule: &Rule, node: &Node, missing: &[u32], run: &mut Run) {
 }
 
 impl Memory {
-    /// The event of the "Event", "HTTP request arrives" or "Modbus value" node `node` came; none when
-    /// the rule has no such node.
+    /// The event of the "Event", "HTTP request arrives", "Modbus value" or "Button" node `node` came;
+    /// none when the rule has no such node.
     pub fn fire(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_)))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Button {}))?;
         Some(self.follow(rule, node, now))
     }
 
-    /// For a test by hand: as if the "Event", "HTTP request arrives", "Modbus value" or "Time" node `node` had fired now; none when the
-    /// rule has no such node. What the run leaves behind in the memory stays.
+    /// For a test by hand: as if the "Event", "HTTP request arrives", "Modbus value", "Button" or "Time" node `node` had fired now; none
+    /// when the rule has no such node. What the run leaves behind in the memory stays.
     pub fn pretend(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Time { .. }))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Button {} | Kind::Time { .. }))?;
         Some(self.follow(rule, node, now))
     }
 
@@ -1240,7 +1243,7 @@ impl Memory {
     fn arrive<'a>(&mut self, rule: &'a Rule, node: &Node, slot: u32, now: Moment, run: &mut Run, line: &mut VecDeque<&'a Wire>) {
         let said = words(node);
         match &node.kind {
-            Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+            Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Button {} | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
             Kind::Any {} => send(rule, node, run, line),
             Kind::All { within } => {
                 let inputs = rule.inputs(&node.id);
@@ -1410,6 +1413,8 @@ mod tests {
             json!({ "kind": "compare", "point": POINT, "is": "exactly", "text": "open" }),
             json!({ "kind": "point", "point": POINT, "op": "toggle" }),
             json!({ "kind": "point", "point": POINT, "op": "set", "text": "open" }),
+            json!({ "kind": "button" }),
+            json!({ "kind": "button", "label": "Try it" }),
         ];
         for body in bodies {
             let read = node("n1", 7, body.clone());
@@ -1441,6 +1446,7 @@ mod tests {
         refused(json!({ "kind": "compare", "point": POINT, "is": "above", "value": 1, "more": 1 }));
         refused(json!({ "kind": "any", "within": 1 }));
         refused(json!({ "kind": "only", "more": 1 }));
+        refused(json!({ "kind": "button", "more": 1 }));
         refused(json!({ "kind": "all", "within": 1, "more": 1 }));
         refused(json!({ "kind": "event", "event": MOTION, "more": 1 }));
         refused(json!({ "kind": "event", "event": MOTION, "sources": [{ "type": "cameras", "more": 1 }] }));
@@ -1826,6 +1832,17 @@ mod tests {
         }
         assert_eq!(set_from(&Now::Switch(true), "yes"), Err("is not on or off"));
         assert_eq!(set_from(&Now::Text(String::new()), "any"), Ok(Now::Text("any".into())));
+    }
+
+    #[test]
+    fn a_button_starts_a_rule_and_takes_no_input() {
+        let mut r = rule(vec![node("b", 0, json!({ "kind": "button" })), event("a"), node("j", 0, json!({ "kind": "any" })), mark("m", 0)], &[("b", "j", 0), ("a", "j", 1), ("j", "m", 0)]);
+        assert_eq!(r.tidy_and_check(), Ok(()));
+        let mut memory = Memory::default();
+        assert_eq!(acts(&mut memory, &r, "b", 0), ["m"]);
+        assert_eq!(memory.pretend(&r, "b", at(1)).unwrap().actions, ["m"]);
+        r.wires.push(Wire { from: "a".into(), to: "b".into(), slot: 0 });
+        assert_eq!(r.tidy_and_check(), Err("\"Button\" has no such input.".to_string()));
     }
 
     #[test]
