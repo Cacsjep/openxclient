@@ -2336,12 +2336,18 @@ polyline.mp-dshape { fill: none; }
 .xr-onoff { display: flex; align-items: center; gap: 6px; }
 .xr-stage { flex: 1; min-width: 0; min-height: 0; position: relative; }
 .xr-stage > .xr { min-height: 0; border: 1px solid var(--sep); }
-.xr-replay { position: absolute; z-index: 5; left: 50%; top: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 14px; border: 1px solid var(--accent); border-radius: 999px; background: var(--surface); font-size: 13px; white-space: nowrap; }
+.xr-replay { position: absolute; z-index: 5; left: 0; right: 190px; margin-inline: auto; top: 10px; display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 14px; border: 1px solid var(--accent); border-radius: 999px; background: var(--surface); font-size: 13px; white-space: nowrap; }
 .xr-replay[hidden] { display: none; }
-.xr-replay { width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; white-space: normal; border-radius: 16px; }
+.xr-replay { width: fit-content; max-width: calc(100% - 200px); box-sizing: border-box; white-space: normal; border-radius: 16px; } /* centred in what the tools leave */
+/* The tools of the canvas, at its top right, clear of its scroll bar; below the line about a sideways rule where that shows. */
+.xr-tools { position: absolute; z-index: 5; top: 10px; right: 18px; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: var(--r); background: var(--group); box-shadow: var(--shadow); }
+.xr-stage:has(.xr-sideways) .xr-tools { top: 62px; }
+.xr-tools svg { width: 16px; height: 16px; display: block; }
+.xr-tools > .xr-word { width: auto; padding: 0 8px; font: inherit; font-size: 13px; }
 .xr-older-said { color: var(--orange); }
 .xr-side { --xr-least: 300px; flex: none; width: clamp(var(--xr-least), var(--xr-wide, 0px), 40%); box-sizing: border-box; min-height: 0; overflow: auto; padding: 12px; border-radius: var(--r); background: var(--group); }
 @media (max-width: 1400px) { .xr-side { --xr-least: 270px; } }
+.xr-panel > .cap { margin: 0; } /* flush with the title and the rows, not indented as over a group */
 .xr-panel h3 { margin: 2px 0 4px; font-size: 15px; }
 .xr-panel > p { margin: 0 0 8px; font-size: 13px; overflow-wrap: anywhere; }
 .xr-rows .row .cam-key { max-width: 40%; }
@@ -2364,7 +2370,6 @@ polyline.mp-dshape { fill: none; }
 .xr-head > .cap { margin: 0; white-space: nowrap; }
 .xr-head > .xr-filter { flex: 0 1 220px; min-width: 0; margin-left: auto; }
 .xr-head > .pill { flex: none; }
-.xr-head > p { margin: 0; }
 .xr-list { flex: 1; min-height: 0; overflow: auto; }
 .xr-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 28px; box-sizing: border-box; padding: 0 4px; font-size: 13px; white-space: nowrap; }
 .xr-run { border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
@@ -2383,8 +2388,8 @@ polyline.mp-dshape { fill: none; }
 .xr-older { margin: 6px 4px; }
 .xr-note { flex: none; margin: 0 0 4px; font-size: 12px; color: var(--orange); }
 .xr-points { overflow: auto; }
-.xr-points .matrix-wrap { max-height: none; }
-.xr-table th:first-child { width: 30%; }
-.xr-textval { display: block; width: 260px; max-width: 100%; }
-.xr-acts { text-align: right; }
+.xr-points tr:has(.xr-marked) td { background: color-mix(in srgb, var(--accent) 22%, var(--strip)); }
+.xr-points td:is(:nth-child(1), :nth-child(2), :nth-child(4)) { white-space: nowrap; } /* the name, the kind and the time on one line: the value gives way */
+.xr-textval { display: block; width: 100%; min-width: 120px; max-width: 260px; }
+.xr-acts { white-space: nowrap; }
 .xr-acts .pill { margin-left: 6px; }

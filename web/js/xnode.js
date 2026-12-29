@@ -626,7 +626,8 @@ export function nodePanel(node, ctx) {
     node.kind === 'modbus' ? run('Read now', readNow) : null,
     source ? run('Test', () => ctx.test(node.id, false), 'Shows what would happen now and changes nothing.') : null);
   const el = h('div', { class: 'xr-panel' },
-    h('div', { class: 'cap' }, family),
+    // A family that is called as the kind is would say the same word twice.
+    family.toLowerCase() === kindName(node.kind).toLowerCase() ? null : h('div', { class: 'cap' }, family),
     h('h3', {}, kindName(node.kind)),
     h('p', { class: 'sec' }, kindHelp(node.kind)),
     rows.childElementCount ? rows : null,
