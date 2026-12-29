@@ -1346,8 +1346,15 @@ and watched.
   its socket and the events that came in stay too.
 - The page: above, the chosen rule's toolbar (name, On and Off, one quiet line "3 nodes · last run 15.03. 07:45:
   Ran: 1 action ok", cut with the whole as tip, then Test, Save, Delete…) and the canvas as wide as the page,
-  with its tools (Add a node, Undo, Redo) in a bar floating at its top right in the look of a map's (`.xr-tools`
+  with its tools (Add a node, Undo, Redo and, while the zoom is not 100 %, the zoom as "80%", which sets 100 % again
+  about the centre of the view) in a bar floating at its top left, from top to bottom, in the look of a map's (`.xr-tools`
   with `.mp-tb`).
+- **The view of the canvas** (owner's wish: pan, wheel zoom, a button back): pressing the empty background and dragging
+  moves it (a press that moves less than 4 px only deselects), the wheel and a trackpad's pinch zoom about the pointer
+  in steps of 10 % from 40 to 200 %; the page does not scroll with it. The canvas has no scroll bars: the stage is moved
+  and scaled by one transform, the dots of the background with it, and every place is reckoned in canvas units
+  (`toWorld`). At least 80 px of the rule stay in sight. The view is of the open page alone, not stored in the rule, no
+  undo step and nothing unsaved; a rule is opened at 100 % with it in sight, and the view stays while that rule does.
   Below: the log, one table of the events that come in and the runs of the rules. The height between the two is dragged or set with the arrow
   keys and kept in the browser (`oxc.xrules.split`). The data points have the whole height, with nothing below.
 - **Adding a node** (owner's choice of a draft, "search first"): "Add a node" of the tools, `A` with no chosen node that
