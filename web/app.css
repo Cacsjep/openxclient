@@ -2038,6 +2038,7 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .mp-pt { transform: translate(-50%, -50%); display: flex; align-items: baseline; gap: 6px; width: max-content; padding: 4px 10px; border: 0; border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; line-height: 16px; white-space: nowrap; box-shadow: 0 0 0 1px var(--sec), 0 2px 8px rgba(0, 0, 0, .4); cursor: pointer; touch-action: none; }
 .mp-pt > * { pointer-events: none; } .mp-pt b { font-weight: 600; font-variant-numeric: tabular-nums; } .mp-pt span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; color: var(--sec); }
 .mp-pt:is(:hover, :focus-visible, .sel) { box-shadow: 0 0 0 2px var(--accent), 0 2px 8px rgba(0, 0, 0, .4); outline: 0; }
+.mp-pt > .mic { display: flex; align-self: center; overflow: visible; color: var(--sec); } .mp-pt svg.mi.mp-pbi { width: 14px; height: 14px; }
 .mp-pt.gone { box-shadow: 0 0 0 1.5px var(--red), 0 2px 8px rgba(0, 0, 0, .4); } .mp-pt.gone span { max-width: none; color: var(--red); }
 /* an on/off point as a lamp or an icon: a round marker in the colour of its state, its name beside it as with other items */
 .mp-pt.sym { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; gap: 0; color: var(--lc); } .mp-pt.sym .mp-lbl { max-width: 220px; color: var(--text); --off: 6px; pointer-events: none; }
