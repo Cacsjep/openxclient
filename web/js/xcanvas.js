@@ -835,8 +835,8 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
   function add(kind, at, from, params) {
     if (!KINDS[kind] || full() || (from && wiresFull())) return null;
     const before = picked() && (folded.has(picked().id) ? nodeOf(folded.get(picked().id)) : picked());
-    // Below what was chosen; beside it where nothing can follow it.
-    const near = !before ? { x: (20 - pan.x) * 100 / zoom + widthGuess(kind) / 2 - AXIS, y: (20 - pan.y) * 100 / zoom }
+    // Below what was chosen; beside it where nothing can follow it; else at the top middle of what is in sight, clear of the tools.
+    const near = !before ? { x: snap((viewport.clientWidth / 2 - pan.x) * 100 / zoom - AXIS), y: snap((40 - pan.y) * 100 / zoom) }
       : KINDS[before.kind].out === 'event' ? belowOf(before, kind) : { x: before.x, y: before.y };
     const node = { ...make(kind, at || freePlace(near, kind)), ...params };
     change(() => {

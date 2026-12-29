@@ -14,7 +14,7 @@ rule to see its canvas; beside the name and the switch stand the number of nodes
 Milestone and the runs of the rules; drag the line between to give one of the two more room. Right-click a rule or a data point in the tree to switch,
 duplicate, change or delete it.
 
-**New rule** (in the menu of the folder, or at the bottom of the start page) starts with one "Event" node and switched on. The **+** at the top left of the canvas (or the key `A`) opens **Add a node**: type a
+**New rule** (in the menu of the folder, or at the bottom of the start page) makes an empty rule that is switched on. **Add…** in the middle, the **+** at the top left of the canvas (or the key `A`) opens **Add a node**: type a
 name or a word such as "webhook" or "delay", choose with the arrow keys and press Enter, or click a node. Point at a
 node and press the small **+** below it, or drag from its dot into empty space: the same dialog offers what may follow
 it, and adds it already wired. Right-click a node for its settings, to delete it, or to test a node that starts the rule. **Undo** and **Redo** stand beside the **+**. A change is

@@ -1394,7 +1394,7 @@ and watched.
   ("Add into this wire"). "+ condition" keeps a small menu.
 - The "+" below an output is on a short stub, shows while the node is pointed at or chosen, stands aside where a wire
   already leaves, and is not shown while a wire is made or the rule has 40 nodes. It and the "+" on a wire are one look:
-  a circle of 18 px with the plus icon (the icon set has no plus in a circle).
+  the plus icon alone, 18 px in the accent colour, no circle round it (owner).
 - **The icon of a node is its settings button** (owner's choice of a draft, "the icon is the button"): first in every
   pill, chip and condition. A circle of 20 px with a 12 px glyph in a pill of 30, a dot of 16 px with a 10 px glyph in one
   of 22 (conditions too), as far from the top, the bottom and the left edge (4 px, 2 px), hit in a circle of 28 and 22 px.
@@ -1467,7 +1467,7 @@ and watched.
 - A rule is edited as a draft. Save (Ctrl+S) stores it whole; choosing another item or leaving the page asks. The switch On and
   Off of a stored rule writes at once, onto the rule as stored. What the service refuses is shown as its sentence.
   A change by somebody else never replaces an edit: a banner offers to load it.
-  "New rule" makes a rule that is switched on (owner's rule). A new rule as "New rule" made it is left without a question; "Delete…" asks also where it was never saved. A read
+  "New rule" makes an empty rule that is switched on (owner's rules); "Use in a rule" of the log begins with its event. A node added with none chosen goes to the top middle of what is in sight. A new rule as "New rule" made it is left without a question; "Delete…" asks also where it was never saved. A read
   of the list that failed changes nothing on the page.
 - Undo: what one Apply changed is one step. The history stays over
   the first Save and is forgotten by Discard and "Load it". A password, token or key alone is no step, and no step brings a typed one

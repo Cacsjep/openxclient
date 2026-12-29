@@ -220,12 +220,12 @@ export function xrulesPage(main, { chrome, param }) {
     return true;
   }
 
-  /** A rule that is not stored yet, with one "Event" node, switched on (owner's rule: a rule that is made is meant to run). */
+  /** A rule that is not stored yet, empty or with the "Event" node `node` (of the log), switched on (owner's rule: a rule that is made is meant to run). */
   function start(node) {
     fresh += 1;
     section = 'rules';
     wanted = null;
-    take({ id: `new-${fresh}`, name: freeName('New rule', rules), enabled: true, nodes: [{ id: 'n1', kind: 'event', x: 260, y: 80, group: '', event: '', sources: [], ...node }], wires: [] }, true);
+    take({ id: `new-${fresh}`, name: freeName('New rule', rules), enabled: true, nodes: node ? [{ id: 'n1', kind: 'event', x: 260, y: 80, group: '', event: '', sources: [], ...node }] : [], wires: [] }, true);
     if (!node) blank = canonical(draft);
     nameField.querySelector('input')?.select();
   }

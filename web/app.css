@@ -2238,10 +2238,10 @@ polyline.mp-dshape { fill: none; }
 .xr-edge:is(:hover, .xr-sel) > .xr-wire { stroke-width: 2.5; }
 .xr-lighting .xr-edge:not(.xr-lit, .xr-sel, .xr-near, .xr-flash) > .xr-wire { opacity: 0.3; }
 /* The "+" on a wire and below an output: one look. */
-.xr-plus, .xr-after > button { width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border: 1px solid var(--sec); border-radius: 50%; background: var(--surface); color: var(--text); cursor: pointer; }
-:is(.xr-plus, .xr-after) :is(.i, svg) { width: 12px; height: 12px; }
+.xr-plus, .xr-after > button { width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border: 0; background: none; color: var(--accent); cursor: pointer; }
+:is(.xr-plus, .xr-after) :is(.i, svg) { width: 18px; height: 18px; }
 .xr-plus { position: absolute; z-index: 3; transform: translate(-50%, -50%); }
-.xr-plus:hover, .xr-after > button:hover { background: var(--surface-hover); border-color: var(--text); }
+.xr-plus:hover, .xr-after > button:hover { color: var(--text); }
 .xr-plus[hidden] { display: none; }
 /* A node is one line: a pill (event, time, action), or a small one for a chip on a wire (one input, and a state that is
    drawn) and a join with its inputs. It stands by its width at rest and grows to the right while pointed at or chosen. */
