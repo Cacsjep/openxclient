@@ -40,7 +40,7 @@ type Dots = Vec<(i32, i32)>;
 /// Width and colour of the lines drawn together.
 type Pen = (u32, u32);
 /// The highest zoom of a tile.
-const ZOOM_AT_MOST: u32 = 22;
+pub const ZOOM_AT_MOST: u32 = 22;
 const TILE: u32 = 256;
 /// How many times larger the picture is drawn than it is kept.
 const SS: u32 = 3;
@@ -1154,7 +1154,7 @@ fn cut(pixels: &[u8], tiles: usize) -> Result<Vec<Vec<u8>>, String> {
 /// A PNG file of 8-bit RGB rows, each with the filter (Sub or Up) that leaves the smaller numbers.
 fn png(rows: &[&[u8]]) -> std::io::Result<Vec<u8>> {
     let across = rows.first().map_or(0, |r| r.len());
-    let mut packer = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
+    let mut packer = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(3));
     let weight = |row: &[u8]| row.iter().map(|&b| u64::from((b as i8).unsigned_abs())).sum::<u64>();
     let mut above = vec![0u8; across];
     for row in rows {

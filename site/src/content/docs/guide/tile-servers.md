@@ -99,7 +99,8 @@ The Smart Map of Milestone's Smart Client can draw its background from the same 
   certificate is made for.
 - Smart Client keeps tiles itself, so a new map file may show late.
 - Switching off keeps the key: switched on again, the address is the same.
-- A vector file is drawn by the service, so a part of the map that was not asked for lately takes a moment.
+- A vector file is drawn by the service, so a part of the map that was not asked for lately takes a moment. While you
+  look at a place, the next zoom levels around it are drawn ahead.
 
 ## Several base maps
 

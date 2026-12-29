@@ -30,14 +30,25 @@ const CALLS_A_MINUTE: u32 = 6000;
 static CALLS: LazyLock<Mutex<Callers>> = LazyLock::new(Default::default);
 /// The tiles of a raster file that are read at once, counted as of one user; no account name has a slash.
 const READERS: &str = "smart client/";
-const BLOCKS_KEPT: usize = 128;
+const BLOCKS_KEPT: usize = 192;
 /// Blocks drawn at once, each of which takes a processor and some 50 MB: half the processors, 2 to 6. A view of the
 /// map needs several blocks at the same moment.
-static DRAWING: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new((std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).clamp(2, 6)));
+static DRAWING: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(drawings()));
+/// Blocks drawn at once that nobody asked for yet (`draw_ahead`): half of the places, so that a request finds one.
+static AHEAD: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(drawings() / 2));
+/// Blocks asked for within this time of the last one are what the Smart Client shows.
+const VIEW: Duration = Duration::from_secs(3);
+/// The blocks of a view, the last ones asked for, that are looked at for what to draw ahead. Each has 4 closer ones and a wider one: all of
+/// them together fit into `BLOCKS_KEPT`, or drawing ahead would push out its own work and never end.
+const VIEW_BLOCKS: usize = 24;
 const DRAWN_WITHIN: Duration = Duration::from_secs(30);
 const NOTHING: &str = "There is nothing at this address.";
 const STILL_DRAWN: &str = "The map is being drawn. Ask again in a moment.";
 const NOT_DRAWN: &str = "The map could not be drawn.";
+
+fn drawings() -> usize {
+    (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).clamp(2, 6)
+}
 
 /// The switch and the key, one settings row.
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -54,13 +65,45 @@ type Block = (i64, Look, u32, u32, u32);
 /// The tiles of a block, row by row; empty until it is drawn.
 type Pictures = Arc<OnceCell<Vec<Vec<u8>>>>;
 
+struct Kept {
+    block: Block,
+    pictures: Pictures,
+    /// When a tile of it was last asked for; None while it was only drawn ahead.
+    asked: Option<Instant>,
+}
+
+/// Blocks of a zoom level in one direction.
+fn across(z: u32) -> u32 {
+    (1 << z) / mapdraw::side(z)
+}
+
+/// What a zoom from this block may show next: the block it lies in one level wider, and those in it one level closer.
+fn beside((stamp, look, z, bx, by): Block) -> Vec<Block> {
+    let mut all = vec![];
+    if z > 0 {
+        all.push((stamp, look, z - 1, bx / 2, by / 2));
+    }
+    if z < mapdraw::ZOOM_AT_MOST {
+        let end = across(z + 1);
+        let closer = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(x, y)| (bx * 2 + x, by * 2 + y));
+        all.extend(closer.into_iter().filter(|&(x, y)| x < end && y < end).map(|(x, y)| (stamp, look, z + 1, x, y)));
+    }
+    all
+}
+
+/// The middle of a block, the whole map being 1 wide.
+fn middle(&(_, _, z, bx, by): &Block) -> (f64, f64) {
+    let across = f64::from(across(z));
+    ((f64::from(bx) + 0.5) / across, (f64::from(by) + 0.5) / across)
+}
+
 /// What is held in memory for one service (`LocalTiles::smart`).
 #[derive(Default)]
 pub(super) struct Smart {
     /// The setting as it was last read or written, so that a tile does not ask the database. None until it was read.
     external: Mutex<Option<External>>,
     /// The blocks asked for last, the newest at the back.
-    blocks: Mutex<VecDeque<(Block, Pictures)>>,
+    blocks: Mutex<VecDeque<Kept>>,
 }
 
 impl Smart {
@@ -68,26 +111,52 @@ impl Smart {
         self.external.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn blocks(&self) -> MutexGuard<'_, VecDeque<(Block, Pictures)>> {
+    fn blocks(&self) -> MutexGuard<'_, VecDeque<Kept>> {
         self.blocks.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The place of one block: all who ask for it at the same moment get the same one, so it is drawn once.
-    fn block(&self, block: Block) -> Pictures {
+    /// The place of one block: all who ask for it at the same moment get the same one, so it is drawn once. Also
+    /// whether nobody asked for it before.
+    fn block(&self, block: Block, now: Instant) -> (Pictures, bool) {
         let mut all = self.blocks();
-        let found = all.iter().position(|(b, _)| *b == block).and_then(|i| all.remove(i));
-        let entry = found.unwrap_or_else(|| (block, Pictures::default()));
-        let pictures = entry.1.clone();
-        all.push_back(entry);
-        while all.len() > BLOCKS_KEPT {
-            all.pop_front();
-        }
-        pictures
+        let found = all.iter().position(|k| k.block == block).and_then(|i| all.remove(i));
+        let first = found.as_ref().is_none_or(|k| k.asked.is_none());
+        let pictures = found.map(|k| k.pictures).unwrap_or_default();
+        keep(&mut all, Kept { block, pictures: pictures.clone(), asked: Some(now) });
+        (pictures, first)
+    }
+
+    /// The next block to draw before it is asked for: around the view asked for last, the wider level first (few
+    /// blocks), then the closer one from the middle outwards. None when all of them are there.
+    fn ahead(&self) -> Option<(Block, Pictures)> {
+        let mut all = self.blocks();
+        let (last, (stamp, look, z, ..)) = all.iter().filter_map(|k| Some((k.asked?, k.block))).max_by_key(|(asked, _)| *asked)?;
+        let shown = |k: &&Kept| (k.block.0, k.block.1, k.block.2) == (stamp, look, z) && k.asked.is_some_and(|at| last.duration_since(at) < VIEW);
+        // From the newest on: what is drawn ahead cannot push these out, so the view stays the same until it is done.
+        let view: Vec<Block> = all.iter().rev().filter(shown).take(VIEW_BLOCKS).map(|k| k.block).collect();
+        let count = view.len() as f64;
+        let (x, y) = view.iter().map(middle).fold((0.0, 0.0), |sum, at| (sum.0 + at.0 / count, sum.1 + at.1 / count));
+        let far = |block: &Block| {
+            let at = middle(block);
+            (at.0 - x).hypot(at.1 - y)
+        };
+        let missing = view.into_iter().flat_map(beside).filter(|b| !all.iter().any(|k| k.block == *b));
+        let block = missing.min_by(|a, b| a.2.cmp(&b.2).then(far(a).total_cmp(&far(b))))?;
+        let pictures = Pictures::default();
+        keep(&mut all, Kept { block, pictures: pictures.clone(), asked: None });
+        Some((block, pictures))
     }
 
     /// The file is another or gone, or the address is off: no drawing is kept.
     pub(super) fn forget(&self) {
         self.blocks().clear();
+    }
+}
+
+fn keep(all: &mut VecDeque<Kept>, kept: Kept) {
+    all.push_back(kept);
+    while all.len() > BLOCKS_KEPT {
+        all.pop_front();
     }
 }
 
@@ -214,12 +283,31 @@ pub async fn tile(State(app): State<App>, Path((key, look, z, x, file)): Path<(S
         return Ok(respond(out_of_file(&etag, StatusCode::NOT_MODIFIED, "image/png", vec![])));
     }
     let (bx, by) = (x / 4, y / 4);
-    let block = app.local_tiles.smart.block((stamp, drawn_as, z, bx, by));
+    let (block, first) = app.local_tiles.smart.block((stamp, drawn_as, z, bx, by), Instant::now());
     let pictures = tokio::time::timeout(DRAWN_WITHIN, block.get_or_try_init(|| draw(app.clone(), drawn_as, z, bx, by)))
         .await
         .map_err(|_| fail(StatusCode::SERVICE_UNAVAILABLE, STILL_DRAWN))??;
+    if first {
+        draw_ahead(&app);
+    }
     let picture = pictures.get(((y % 4) * mapdraw::side(z) + x % 4) as usize).cloned().ok_or_else(|| fail(StatusCode::INTERNAL_SERVER_ERROR, NOT_DRAWN))?;
     Ok(respond(out_of_file(&etag, StatusCode::OK, "image/png", picture)))
+}
+
+/// A zoom asks for blocks nobody saw yet, all at once: they are drawn while the view before it is looked at. Ends when
+/// everything around the view asked for last is there; at most `AHEAD` of these run.
+fn draw_ahead(app: &App) {
+    let Ok(place) = AHEAD.try_acquire() else { return };
+    let app = app.clone();
+    crate::log::spawn(async move {
+        let _place = place;
+        while let Some(((_, look, z, bx, by), pictures)) = app.local_tiles.smart.ahead() {
+            // `not_drawn` has said it in the log, and who asks for the block has it drawn again.
+            if pictures.get_or_try_init(|| draw(app.clone(), look, z, bx, by)).await.is_err() {
+                return;
+            }
+        }
+    });
 }
 
 /// Why a block is not drawn, said once in the log until one is drawn again.
@@ -241,4 +329,45 @@ async fn draw(app: App, look: Look, z: u32, bx: u32, by: u32) -> Result<Vec<Vec<
     })
     .await
     .unwrap_or_else(|_| Err(not_drawn("the drawing stopped unexpectedly")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all_ahead(smart: &Smart) -> Vec<Block> {
+        std::iter::from_fn(|| smart.ahead()).take(BLOCKS_KEPT * 2).map(|(block, _)| block).collect()
+    }
+
+    #[test]
+    fn what_a_zoom_shows_next_is_drawn_around_the_last_view() {
+        let smart = Smart::default();
+        assert!(smart.ahead().is_none(), "nobody looked at anything");
+        let start = Instant::now();
+        // An earlier view elsewhere, then one of 3 by 3 blocks.
+        smart.block((1, Look::Light, 9, 2, 2), start);
+        for (x, y) in (0..9).map(|i| (100 + i % 3, 60 + i / 3)) {
+            assert!(smart.block((1, Look::Light, 10, x, y), start + VIEW * 2).1);
+        }
+        let ahead = all_ahead(&smart);
+        assert_eq!(ahead.len(), 4 + 36);
+        assert!(ahead[..4].iter().all(|b| b.2 == 9), "the wider level first: {ahead:?}");
+        assert!(ahead[4..8].iter().all(|b| b.2 == 11 && (202..=203).contains(&b.3) && (122..=123).contains(&b.4)), "then from the middle: {ahead:?}");
+        let (_, first) = smart.block(ahead[4], start + VIEW * 3);
+        assert!(first, "drawn ahead is not asked for");
+        assert!(!smart.block(ahead[4], start + VIEW * 3).1);
+    }
+
+    #[test]
+    fn drawing_ahead_ends_for_the_largest_view_and_at_the_ends_of_the_zoom() {
+        let now = Instant::now();
+        let smart = Smart::default();
+        for i in 0..BLOCKS_KEPT as u32 {
+            smart.block((1, Look::Dark, 12, 300 + i % 16 * 3, 300 + i / 16 * 3), now);
+        }
+        assert!(all_ahead(&smart).len() <= VIEW_BLOCKS * 5);
+        assert_eq!(beside((1, Look::Dark, 0, 0, 0)), [(1, Look::Dark, 1, 0, 0)]);
+        assert_eq!(beside((1, Look::Dark, 1, 0, 0)), [(1, Look::Dark, 0, 0, 0), (1, Look::Dark, 2, 0, 0)]);
+        assert_eq!(beside((1, Look::Dark, mapdraw::ZOOM_AT_MOST, 9, 9)), [(1, Look::Dark, mapdraw::ZOOM_AT_MOST - 1, 4, 4)]);
+    }
 }
