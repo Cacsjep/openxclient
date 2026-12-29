@@ -15,8 +15,9 @@ you press; drag their left edge to make them wider. Below are the events that co
 rules; drag the line between to give one of the two more room. Right-click a rule or a data point in the tree to switch,
 duplicate, change or delete it.
 
-**New rule** (in the menu of the folder, or at the bottom of the start page) starts with one "Event" node. The **+** at the top right of the canvas puts another node on it, and dragging from the dot of a
-node into empty space offers what may follow it. **Tidy up**, **Undo** and **Redo** stand beside the **+**. A change is
+**New rule** (in the menu of the folder, or at the bottom of the start page) starts with one "Event" node. The **+** at the top right of the canvas (or the key `A`) opens **Add a node**: type a
+name or a word such as "webhook" or "delay", choose with the arrow keys and press Enter, or click a node. Dragging from
+the dot of a node into empty space offers what may follow it. **Tidy up**, **Undo** and **Redo** stand beside the **+**. A change is
 kept with **Save** (Ctrl+S); the switch **On** of a stored rule is written at once. A rule that is off may have things
 not chosen yet; switching it on says what is missing. **Delete…** in the toolbar deletes the rule; **Duplicate** is in the
 menu of the rule in the tree.
