@@ -10,19 +10,31 @@ which stay as they are.
 ## The page
 
 The folder holds **Data points**, with your data points under it, and your rules; a rule that is off is dimmed. Press a
-rule to see its canvas. At the right are the settings of the node
-you press; drag their left edge to make them wider. Below is the [log](#the-log) of the events that come in from
+rule to see its canvas; beside the name and the switch stand the number of nodes and the last run. Below is the [log](#the-log) of the events that come in from
 Milestone and the runs of the rules; drag the line between to give one of the two more room. Right-click a rule or a data point in the tree to switch,
 duplicate, change or delete it.
 
 **New rule** (in the menu of the folder, or at the bottom of the start page) starts with one "Event" node and switched on. The **+** at the top right of the canvas (or the key `A`) opens **Add a node**: type a
 name or a word such as "webhook" or "delay", choose with the arrow keys and press Enter, or click a node. Point at a
 node and press the small **+** below it, or drag from its dot into empty space: the same dialog offers what may follow
-it, and adds it already wired. Right-click a node to delete it, or to test a node that starts the rule. **Tidy up**, **Undo** and **Redo** stand beside the **+**. A change is
+it, and adds it already wired. Right-click a node for its settings, to delete it, or to test a node that starts the rule. **Tidy up**, **Undo** and **Redo** stand beside the **+**. A change is
 kept with **Save** (Ctrl+S); the switch **On** of a stored rule is written at once. A rule that is off may have things
 not chosen yet; switching it on says what is missing. A value that cannot be saved, such as an address without
 `http://` or a port out of range, is marked below its field, and the node shows a warning. **Delete…** in the toolbar deletes the rule; **Duplicate** is in the
 menu of the rule in the tree.
+
+## Set a node
+
+A press on a node chooses it. Its settings open in a dialog: double-click the node, press Enter on it, press the pencil
+at its corner, or choose **Settings…** in its right-click menu. A node that still lacks something opens it as soon as
+it is added. **Apply** puts the values into the rule, as one step for **Undo**; **Cancel** drops them. The rule is
+stored by **Save** on the page. Ctrl+S in the dialog does both.
+
+At the left of the dialog's foot are the node's own buttons: **Test**, **Read now**, **Run now** or **Press**. They act
+on the stored rule, so apply and save first. What came of one is said beside it.
+
+The **?** in the title shows help for this kind of node beside the form: what it does, how it is used or wired, and for
+a request an example that follows what the form says. It stays open for the next node until you close it.
 
 ## Events and conditions
 
@@ -38,8 +50,8 @@ Events and actions are the rounded boxes, one line each: point at one, or press 
 simple rule reads as one column: "Motion started", "once in 30 s", "only if 22:00 to 06:00", "Add a bookmark". Point at a
 wire and press **+** to put a node into it.
 
-A condition stands inside its **only if**. Press the "only if" to see its conditions to the right of it: press one to set it,
-remove it with its cross, or add one with **+ condition**. A state that several **only if** use, or none yet, is shown by
+A condition stands inside its **only if**. Press the "only if" to see its conditions to the right of it: set one with its
+pencil or a double-click, remove it with its cross, or add one with **+ condition**. A state that several **only if** use, or none yet, is shown by
 itself with a thin blue wire.
 
 A rule that was arranged from left to right is shown as it was left; **Tidy up** arranges it from top to bottom.
@@ -91,15 +103,16 @@ The actions at Milestone are carried out with the service account.
 
 ### A request starts a rule
 
-A "HTTP request arrives" node has an address of its own, shown in its settings once the rule is saved. A GET or a POST
+A "HTTP request arrives" node has an address of its own, shown in its settings once the rule is saved, with a button
+that copies it. A GET or a POST
 to it starts the rule, as an event would:
 
 ```sh
 curl -X POST https://vms.example:5290/api/hook/0123456789abcdef0123456789abcdef
 ```
 
-Whoever knows the address can call it, so hand it out like a password; **New address** and **Save** make the old one
-useless. The node can ask for a sign-in on top: a user name and password (Basic or Digest), a Bearer token, or a key in
+Whoever knows the address can call it, so hand it out like a password. For a new one, delete the node, add it again and
+save: the old address is then useless. The node can ask for a sign-in on top: a user name and password (Basic or Digest), a Bearer token, or a key in
 a header or in the address.
 
 ```sh

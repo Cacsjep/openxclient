@@ -1,7 +1,7 @@
 // What Milestone's "?definitions" become on a page: a label, a control for one value, the entries of a
 // part, and the two looks they are shown in: cards side by side, and a table to read whose value
 // becomes a field when it is pressed. Used by the pages of devices and servers.
-import { h, fill, truth, boolAs, numAs, labelled, when, icon, byName, toast } from './util.js';
+import { h, fill, truth, boolAs, numAs, labelled, when, icon, byName, copyText } from './util.js';
 import { go } from './nav.js';
 
 export const HIDDEN = new Set(['id', 'relations', 'displayName', 'lastModified', 'createdDate', 'streamReferenceId', 'edgeTrackId']);
@@ -33,7 +33,7 @@ export const pair = (text, value, { to = '', cls = '' } = {}) => (value === null
   : h('div', {}, h('dt', {}, text), h('dd', { class: cls }, to ? h('button', { class: 'link', type: 'button', onclick: () => go(to) }, value) : value)));
 export const facts = (...pairs) => { const list = pairs.flat(9).filter(Boolean); return list.length ? h('dl', { class: 'set-facts' }, list) : null; };
 /** An id is not shown: this button copies it. Among the rows of `section` it stands at the end of the card's head. A page without a clipboard (not served over HTTPS) has `shownId` for it. */
-export const copyId = (id) => (id && navigator.clipboard ? h('button', { class: 'pill tiny set-side', type: 'button', onclick: () => navigator.clipboard.writeText(id).then(() => toast('Copied', { kind: 'ok' }), (e) => toast(e.message, { kind: 'bad' })) }, 'Copy Id') : null);
+export const copyId = (id) => (id && navigator.clipboard ? h('button', { class: 'pill tiny set-side', type: 'button', onclick: () => copyText(id) }, 'Copy Id') : null);
 export const shownId = (id) => (navigator.clipboard ? null : pair('Id', id, { cls: 'mono' }));
 
 // ---------- cards: what belongs together, with an icon and a name; the switch it is about stands in its head

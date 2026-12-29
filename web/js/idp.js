@@ -1,6 +1,6 @@
 // The external identity provider Milestone signs users in with (src/api/loginproviders.rs): its settings, the claims it is
 // asked for, and the two addresses that have to be entered elsewhere. A page of its own; `mount` fits into a tab as well.
-import { h, fill, names, toast } from './util.js';
+import { h, fill, names, toast, copyText } from './util.js';
 import { get, post, put, del } from './api.js';
 import { confirmDialog, field, formDialog, menuAt, rowKeys, said, tag, tags } from './ui.js';
 import { rows } from './fields.js';
@@ -54,7 +54,7 @@ export function mount(box, { chrome }) {
   const addresses = h('div', {});
   const address = (name, value, sub, state = null) => h('div', { class: 'row' },
     h('span', { class: 'grow' }, h('span', { class: 'title' }, name), h('span', { class: 'sub mono idp-address' }, value), sub ? h('span', { class: 'sub' }, sub) : null), state,
-    navigator.clipboard ? h('button', { class: 'pill tiny', type: 'button', 'aria-label': `Copy: ${name}`, onclick: () => navigator.clipboard.writeText(value).then(() => toast('Copied', { kind: 'ok' }), (e) => toast(e.message, { kind: 'bad' })) }, 'Copy') : null);
+    navigator.clipboard ? h('button', { class: 'pill tiny', type: 'button', 'aria-label': `Copy: ${name}`, onclick: () => copyText(value) }, 'Copy') : null);
   function paintAddresses() {
     if (!where) return fill(addresses);
     const state = where.taken === true ? said('done', 'Entered', 'on') : where.taken === false ? said('warn', 'Not entered', 'warn') : null;

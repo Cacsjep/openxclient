@@ -22,6 +22,7 @@ Look here first, and extend what is there before writing a second one:
 | several steps, fields from definitions | `wizard`, `control` (`fields.js`), `pane` (`device.js`) |
 | settings as cards, as a table to read | `section`, `card`, `cards`, `grouped` with `groupCards` / `groupTables`, `cell` (`sheet.js`) |
 | values that are only read, on a card; an id to copy | `facts` of `pair`, `copyId` with `shownId` (`sheet.js`) |
+| a text on the clipboard | `copyText` (`util.js`), behind a button that is there only with `navigator.clipboard` |
 | requests, rights, state of a user | `get`, `post`, `put`, `del`, `download`, `socketUrl` (`api.js`), `can`, `onReset`, `sameId` (`state.js`) |
 | this browser's storage | `keep`, `kept` (`util.js`) |
 | errors of a route | `bad`, `conflict`, `gone`, `kept` … (4.3) |
@@ -54,7 +55,7 @@ Look here first, and extend what is there before writing a second one:
   allow you to do this: …", "Sign in first", "Only members of the Administrators role in Milestone may
   do this", "This request did not come from the page of this service".
 - A missing thing is "… is gone" style through `gone(what)`.
-- Buttons are verbs ("Save", "Remove", "Add hardware"). No in-app help texts, no tooltips explaining
+- Buttons are verbs ("Save", "Remove", "Add hardware"). No in-app help texts (but for the two exceptions of 4.5.1), no tooltips explaining
   the obvious; documentation lives in `site\`.
 - **One term per thing**: "sign in" / "sign out" (never "log in"; a *login* is the name and password of
   a device), "Delete" for what ceases to exist, "Remove" for taking something out of a list or off the
@@ -165,8 +166,8 @@ Rules and alarm definitions in detail:
 - **Busy until it is really done**: a dialog stays busy until Milestone has finished the task **and**
   the tree or page shows the result (`confirmDialog({run})`, `formDialog`, `progressDialog`, `working`
   after 350 ms, `treeShows` polls up to 12 × 1.5 s).
-- **No Refresh buttons** (F5 on the tree reloads a node; pages reload themselves; the one exception is "Sync views" of the smart bar, 4.5.8), **no in-app help** (the one
-  exception is the first-start tour, below and section 9), **no "Advanced" section**: rows that are not useful are hidden by a list (`LEFT.hardware`,
+- **No Refresh buttons** (F5 on the tree reloads a node; pages reload themselves; the one exception is "Sync views" of the smart bar, 4.5.8), **no in-app help** (the two
+  exceptions are the first-start tour, below, and the help of an XRules node, on demand (4.5.16); section 9), **no "Advanced" section**: rows that are not useful are hidden by a list (`LEFT.hardware`,
   `LEFT.camera`, `HIDDEN` in `sheet.js`).
 - **A form is cards in two columns** (owner's choice of before and after pictures, 2026-12-26; `columns` and `card` of `sheet.js`, `.form-cols`):
   the External identity provider (General and Redirect addresses left, Claims right), a rule (General over its drawing), a time profile,
@@ -1329,8 +1330,8 @@ take what it is sent, or falls behind the hub, is closed. Deleting a data point 
   to; switch on, off or over; set a text; compare a number, is on or off, is exactly a text), and choosing a point of
   another kind starts them anew. Where the point is not known, the fields of the node say the kind (`nodeKind`).
 
-**XRules** (under "Rules and events", administrators only; `xrules.js`, `xstore.js`, `xnode.js`, `xbottom.js`,
-`xpoints.js`, `xwords.js`, `xcheck.js`, the canvas `xcanvas.js` with `xadd.js`, styles `xr-` in `app.css`) is where rules of 4.5.15 are built
+**XRules** (under "Rules and events", administrators only; `xrules.js`, `xstore.js`, `xdialog.js`, `xnode.js`, `xhelp.js`, `xbottom.js`,
+`xpoints.js`, `xwords.js`, `xcheck.js`, `xsecret.js`, the canvas `xcanvas.js` with `xadd.js`, styles `xr-` in `app.css`) is where rules of 4.5.15 are built
 and watched.
 
 - The rules are items of the tree (owner): the folder "XRules" holds "Data points" and then the rules in natural order,
@@ -1343,12 +1344,10 @@ and watched.
   which both become `xrules/new`,
   `xrules/points`, `xrules/points/<id>` (that row marked and scrolled into view); the page stays from one to another, so
   its socket and the events that came in stay too.
-- The page: above, the chosen rule's toolbar (name, On and Off, Test, Save, Delete…; it spans canvas and panel), the canvas,
+- The page: above, the chosen rule's toolbar (name, On and Off, one quiet line "3 nodes · last run 15.03. 07:45:
+  Ran: 1 action ok", cut with the whole as tip, then Test, Save, Delete…) and the canvas as wide as the page,
   with its tools (Add a node, Tidy up, Undo, Redo) in a bar floating at its top right in the look of a map's (`.xr-tools`
-  with `.mp-tb`; below the line of a sideways rule where that shows), and beside it the panel of the selected node
-  or of the rule. A node whose family has the name of its kind ("Event") says it once, as the title. The panel is 300 px
-  wide (270 up to 1400 px of window); its left edge is dragged, or moved with ← and →, to make it
-  wider, up to 40 % of the page, a double press goes back, and the width is kept in the browser (`oxc.xrules.panel`).
+  with `.mp-tb`; below the line of a sideways rule where that shows).
   Below: the log, one table of the events that come in and the runs of the rules. The height between the two is dragged or set with the arrow
   keys and kept in the browser (`oxc.xrules.split`). The data points have the whole height, with nothing below.
 - **Adding a node** (owner's choice of a draft, "search first"): "Add a node" of the tools, `A` with no chosen node that
@@ -1362,10 +1361,10 @@ and watched.
 - The "+" below an output is on a short stub, shows while the node is pointed at or chosen, stands aside where a wire
   already leaves, and is not shown while a wire is made or the rule has 40 nodes. It and the "+" on a wire are one look:
   a circle of 18 px with the plus icon (the icon set has no plus in a circle).
-- A right press on a node (the menu key on the chosen one) chooses it and opens its menu: for a node that starts a
-  stored rule the entry of "Test", and "Delete", which does what the Delete key does.
-- A "Button" node has "Press" on its face and in its panel: off, with why, until the rule is saved and on. No question is
-  asked; the run shows in the log, a refusal as a toast.
+- A right press on a node (the menu key on the chosen one) chooses it and opens its menu: "Settings…", for a node
+  that starts a stored rule the entry of "Test", and "Delete", which does what the Delete key does.
+- A "Button" node has "Press" on its face and in its dialog: off, with why, until the rule is saved and on. No question is
+  asked; the run shows in the log, a refusal as a toast (in the dialog at its buttons).
 - The canvas shows no frame for having the focus.
 - The canvas (owner's choice of drafts, "logic on the wire", "compact"; top to bottom by the owner's word): a rule runs
   from events and time nodes at the top to actions at the bottom; an output is at the bottom middle, inputs are on top,
@@ -1390,13 +1389,38 @@ and watched.
   that do not fit side by side into the canvas in a second row, separate parts beside each other; a long rule grows
   downwards. A rule stored as arranged from left to right (wider than high, most wires running to the right) is drawn as
   stored, with a line above the canvas that offers "Tidy up" and can be closed; nothing is moved on opening.
-- **A node's panel** is one grid: every row has its label in a column of one width and its controls from one edge to the
-  other (`.xr-rows`, at 270 px as at its widest). Fields that repeat (a header, a picked value) are one block each
-  under one label, with an icon alone beside the first field to take it out and "Add …" below the last. A number with a
-  unit holds it in the field. Hints are quiet, places are chips; orange and red are for what is wrong or missing.
-- **A value the service would refuse is marked where it stands** (`xcheck.js`, `problems`: one place for panel and
+- **The settings of a node are a dialog** (owner, 2026-12-29; `xdialog.js`, the form of `xnode.js`). A single press
+  only chooses a node; a double press, Enter on the chosen one, "Settings…" of its menu and the pencil at the corner of
+  a node that is pointed at or chosen (on a condition, beside its cross) open it. A node just added opens by itself
+  where `describe` says it lacks something (`missing`); one that is complete as added (Wait, Any of, Button) does not.
+  The dialog is 560 px wide and no higher than the window (the body scrolls); its title is the kind's icon and name and
+  the node's own name. It works on a copy of the node (`draftOf`): **Apply** puts it into the rule's draft as one step
+  to undo and closes, **Cancel**, Escape and ✕ drop it and ask "Discard the changes of this node?" only where
+  something differs (`differs`; `formDialog`'s `discard`). Apply is never held back by a marked value. Ctrl+S in it
+  applies and saves the rule. What is stored is the rule, by Save on the page; leaving the page asks also for what is
+  only in the dialog. A change of the rule by somebody else, or its deletion, closes the dialog with "The rule was
+  changed meanwhile": nothing is applied onto a replaced draft. The dialog is not opened while the rule is saved.
+- **The form** is one grid: every row has its label in a column of one width and its controls from one edge to the
+  other (`.xr-rows`). Where a kind has groups they are parts with a caption ("HTTP request arrives": Node, Address,
+  Sign-in, Values; "Send an HTTP request": Node, Request, Body, Sign-in; Modbus: Node, Device, Register, Reading or
+  Value). What there are several of (headers, picked values) is a table with a head row, one line each, an icon alone
+  to take it out and "Add …" below. A number with a unit holds it in the field. Hints are quiet, places are chips at the
+  foot of their part; orange and red are for what is wrong or missing. "Only if" and "Any of" have nothing to set: they
+  list what is wired into them, each with its words ("Only if" its conditions only).
+- **The node's own buttons** stand at the left of the dialog's foot (Run now of an action, Read now of "Modbus value",
+  Press of a button, Test of what starts a rule), off with the reason as tip and beside them: "Apply and save first"
+  while the dialog differs from the node, else the page's ("Save the rule first.", "Switch the rule on first."). What
+  came of one is a quiet line there: what "Read now" got, or the outcome of the run's line of the log, or the failure.
+- **Help on demand** (owner, 2026-12-29: the second exception to "no in-app help"): a "?" in the title of a node's
+  dialog, only for a kind with an entry in `HELP` of `xhelp.js`, shows it at the right in a column of its own (the
+  dialog then 940 px, form and help scroll each on its own); open or not is kept in the browser (`oxc.xrules.help`,
+  forgotten at sign-out). The texts are one table by kind, plain data, with every number in one object `N` that
+  `node tools\xrules-check.mjs` compares with the constants of the service, each "Read more" a heading of
+  `site\src\content\docs\guide\xrules.md`. The example call of "HTTP request arrives" is built from the form as it
+  is (the address only of a stored node) with placeholders, never a secret. No help anywhere else in XRules.
+- **A value the service would refuse is marked where it stands** (`xcheck.js`, `problems`: one place for dialog and
   canvas, only a help, the service judges; a rule changed in Rust is changed there): below its field in the service's
-  words (`ak-field`'s `error`, `.ak-fh.bad` under a choice), at once for what the panel is drawn with, else when the
+  words (`ak-field`'s `error`, `.ak-fh.bad` under a choice), at once for what the form is drawn with, else when the
   field is left or the typing rests 0.7 s. The node on the canvas is drawn as one with something missing, its warning
   mark with the first sentence as tip. A place in braces that nothing in the rule gives is marked too, though the
   service takes it. An empty field says nothing: the node says what is still to choose. Save is never held back; a
@@ -1407,17 +1431,17 @@ and watched.
   A change by somebody else never replaces an edit: a banner offers to load it.
   "New rule" makes a rule that is switched on (owner's rule). A new rule as "New rule" made it is left without a question; "Delete…" asks also where it was never saved. A read
   of the list that failed changes nothing on the page.
-- Undo: what is typed or chosen in one node's panel without a pause of a second is one step. The history stays over
-  the first Save and is forgotten by Discard and "Load it". Typing a password, token or key is no step, and no step brings a typed one
-  back (`xsecret.js`). A node id is not handed out twice while a rule is edited.
+- Undo: what one Apply changed is one step. The history stays over
+  the first Save and is forgotten by Discard and "Load it". A password, token or key alone is no step, and no step brings a typed one
+  back (`xsecret.js`); one that is typed and cancelled is nowhere. A node id is not handed out twice while a rule is edited.
 - Test and "Run now" act on the stored rule, so they wait for Save. A test with its actions and "Run now" ask first;
   a test without them says it changes nothing.
 - Names: the page resolves what a node has chosen from the lists it has (`named` and `learnNames` of `xnode.js`, ids
   compared without regard to case), for the canvas and the menus, and draws again as a list arrives. The
   `label` the page stored when it was chosen stands in while a list is not there or the thing is gone; the service
   looks no names up.
-- What a picker, a menu or a question of the panel or the toolbar answers after another rule was opened changes
-  nothing (`end` of `nodePanel`, `closeDialogs` when the page moves or stops).
+- What a picker, a menu or a question of the dialog or the toolbar answers after the dialog is gone or another rule
+  was opened changes nothing (`end` of `nodeForm`, `closeDialogs` when the page moves or stops).
 - Live: the socket is told which rule is watched; each status becomes lines under the nodes (`liveStatus`), counted
   down every second between the messages; a new row of that rule flashes the nodes it passed. A run shown from the log
   lights its way, with each stop's sentence and each action's result, until "Back to live"; its row stands out, and a
@@ -1445,13 +1469,14 @@ and watched.
   node for that event and source (a request that arrived at a `hook` node shows as "HTTP request", with Close only).
   Of a run: time, rule, what started it, outcome, picked values, why it stopped and what each action said, with "Show
   on the canvas" (or "Open this rule" for another one).
-- The two HTTP nodes: the panel shows the address of a `hook` of the stored rule with "Copy" (where the browser
-  allows it) and "New address" (effective with Save); a password, token or key is a field that stays empty and
+- The two HTTP nodes: the form shows the address of a `hook` of the stored rule with one icon that copies it (where
+  the browser allows it), else that it is made when the rule is saved; a new address is had by deleting the node and
+  adding it again. A password, token or key is a field that stays empty and
   says whether one is set. The values a `hook` picks are rows (name, from, path); the choices "Compares",
   "Takes" and "Set from a picked value" appear only when the rule picks a value (or the node uses one), and
   under a field that takes places a line lists them. The canvas shows of an address the server only (`hostOf`), never its path or query.
-- The two Modbus nodes: the panel shows type, word order (32-bit types only) and factor for registers only; "Read
-  now" (the saved node, so it waits for Save like "Test") writes the value or the sentence under the buttons. The
+- The two Modbus nodes: the form shows type, word order (32-bit types only) and factor for registers only; "Read
+  now" (the saved node, so it waits for Save like "Test") writes the value or the sentence at the buttons. The
   node's face shows what it reads and since when, or why it fails; "Read now" is off while a reading runs. The
   title of a node without a label names the register ("Modbus holding 100", "Write coil 5").
 - Names of events are read once per sign-in with the look-ahead `rules/draft`, group by group (there is no list of

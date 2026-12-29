@@ -103,3 +103,6 @@ export function canonical(rule) {
   const { name, enabled, nodes, wires } = rule;
   return JSON.stringify(sorted({ name, enabled: !!enabled, nodes, wires: [...(wires || [])].sort((a, b) => `${a.to}:${a.slot}`.localeCompare(`${b.to}:${b.slot}`)) }));
 }
+
+/** Whether two states of one node differ in what Save would store, a typed secret included. */
+export const differs = (a, b) => canonical({ nodes: [a], wires: [] }) !== canonical({ nodes: [b], wires: [] });

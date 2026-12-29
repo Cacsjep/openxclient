@@ -156,6 +156,9 @@ export function icon(name, cls = 'i') {
 export const disc = (name) => h('span', { class: 'cut start' }, icon(name, 'go'));
 export const arrow = () => h('span', { class: 'cut end' }, icon('next', 'go'));
 
+/** Puts a text on the clipboard and says so. Only where there is a `navigator.clipboard` (HTTPS or this computer): the button is left out else. */
+export const copyText = (text) => navigator.clipboard.writeText(text).then(() => toast('Copied', { kind: 'ok' }), (e) => toast(e.message, { kind: 'bad' }));
+
 /** A small choice of this browser, as text. `keep` without a value forgets it; a browser that keeps nothing gives the fallback. */
 export const kept = (key, fallback = '') => { try { return localStorage.getItem(key) || fallback; } catch { return fallback; } };
 export const keep = (key, value) => { try { if (value === null || value === undefined) localStorage.removeItem(key); else localStorage.setItem(key, String(value)); } catch { /* not kept */ } };

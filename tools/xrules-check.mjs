@@ -1,8 +1,12 @@
-// Self-check of what the page does with XRules nodes: their secrets (web\js\xsecret.js) and what it marks as wrong
-// (web\js\xcheck.js): node tools\xrules-check.mjs
+// Self-check of what the page does with XRules nodes: their secrets (web\js\xsecret.js), what it marks as wrong
+// (web\js\xcheck.js) and what their help says (web\js\xhelp.js, against the service's numbers in src\ and the headings of
+// the documentation): node tools\xrules-check.mjs
 // All values are invented: no page, no service.
 import assert from 'node:assert/strict';
-import { bare, isStep, restored, keeps } from '../web/js/xsecret.js';
+import { readFileSync } from 'node:fs';
+import { bare, isStep, restored, keeps, draftOf } from '../web/js/xsecret.js';
+import { differs } from '../web/js/xwords.js';
+import { N, HELP, curl, callUrl, gets, sample } from '../web/js/xhelp.js';
 import { problems, pathOk, pickNameOk } from '../web/js/xcheck.js';
 
 const node = (patch) => ({ id: 'n1', x: 0, y: 0, auth: 'bearer', url: 'http://vms.example/a', secret: {}, ...patch });
@@ -33,6 +37,18 @@ assert.equal(keeps(stored, node({ anyCertificate: true })), false);
 assert.equal(keeps({ ...stored, anyCertificate: true }, node({ anyCertificate: true })), true);
 assert.equal(keeps({ ...stored, anyCertificate: true }, node({})), true);
 assert.equal(keeps(undefined, node({})), false);
+
+// The dialog of a node works on a copy: a typed secret that is cancelled is nowhere, one that is applied is the node's.
+const before = node({ secret: { set: true } });
+const copy = draftOf(before);
+assert.equal(differs(copy, before), false);
+copy.secret = { value: 'Typed-Secret-2' };
+assert.deepEqual(before.secret, { set: true });
+assert.equal(differs(copy, before), true);
+assert.equal(isStep(state({ secret: { set: true } }), JSON.stringify({ nodes: [copy], wires: [] })), false);
+assert.ok(!bare(JSON.stringify({ nodes: [copy], wires: [] })).includes('Typed-Secret-2'));
+// What Save would not store is no change: an empty name, a key left out.
+assert.equal(differs({ ...before, label: '' }, before), false);
 
 console.log('XRules secrets: in order.');
 
@@ -108,3 +124,69 @@ assert.deepEqual(bad({ kind: 'trigger', event: 'e1' }, [{ kind: 'event', event: 
 assert.deepEqual(bad({ kind: 'button', label: 'x'.repeat(61) }), ['label']);
 
 console.log('XRules checks: in order.');
+
+// ---------- the help
+
+const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+const sources = Object.fromEntries(['src/xhttp.rs', 'src/api.rs', 'src/api/xrules.rs', 'src/xrules.rs', 'src/xmodbus.rs', 'src/xengine.rs', 'src/wall.rs', 'src/points.rs'].map((f) => [f, read(f)]));
+/** The number a pattern finds in a Rust file; `8 * 1024` and `86_400` are read as written. */
+function rust(file, pattern) {
+  const found = pattern.exec(sources[file]);
+  assert.ok(found, `${file}: nothing matches ${pattern}`);
+  return found[1].split('*').reduce((n, x) => n * Number(x.trim().replaceAll('_', '')), 1);
+}
+const constant = (file, name) => rust(file, new RegExp(`const ${name}: \\w+ = ([\\d_ *]+);`));
+const service = {
+  picks: constant('src/xhttp.rs', 'PICKS_AT_MOST'), pickName: constant('src/xhttp.rs', 'PICK_NAME_AT_MOST'), picked: constant('src/xhttp.rs', 'PICKED_AT_MOST'),
+  path: constant('src/xhttp.rs', 'PATH_AT_MOST'), steps: constant('src/xhttp.rs', 'STEPS_AT_MOST'), field: constant('src/xhttp.rs', 'FIELD_AT_MOST'),
+  headers: constant('src/xhttp.rs', 'HEADERS_AT_MOST'), sentKb: constant('src/xhttp.rs', 'BODY_AT_MOST') / 1024,
+  sendSeconds: rust('src/xhttp.rs', /const SEND_WITHIN: Duration = Duration::from_secs\(if cfg!\(test\) \{ \d+ \} else \{ (\d+) \}\);/),
+  hookKb: constant('src/api.rs', 'UNKNOWN_BODY_AT_MOST') / 1024,
+  fromOne: constant('src/api/xrules.rs', 'CALLS_FROM_ONE'), toOne: constant('src/api/xrules.rs', 'CALLS_TO_ONE'),
+  acts: constant('src/xrules.rs', 'ACTS_AT_MOST'), waiting: constant('src/xrules.rs', 'WAITING_AT_MOST'), conditions: constant('src/xrules.rs', 'CONDITIONS_AT_MOST'), joined: constant('src/xrules.rs', 'JOINED_AT_MOST'),
+  timeEvery: rust('src/xrules.rs', /if !\(1\.\.=(\d+)\)\.contains\(every\)/),
+  within: rust('src/xrules.rs', /Kind::Order \{ within \} => seconds\(\*within, 1, ([\d_]+),/),
+  once: rust('src/xrules.rs', /seconds\(\*in_s, 1, ([\d_]+),/),
+  wait: rust('src/xrules.rs', /seconds\(\*for_s, 1, ([\d_]+),/),
+  around: rust('src/xrules.rs', /seconds\(\*before, 0, ([\d_]+),/),
+  modbusEvery: rust('src/xmodbus.rs', /if !\(1\.\.=(\d+)\)\.contains\(&self\.every\)/),
+  alwaysLeast: rust('src/xmodbus.rs', /Fires::Always && self\.every < (\d+)/),
+  devices: constant('src/xmodbus.rs', 'DEVICES_AT_MOST'), polled: constant('src/xengine.rs', 'POLLED_AT_MOST'),
+  wallCameras: constant('src/wall.rs', 'CAMERAS_AT_MOST'), wallSources: constant('src/wall.rs', 'SOURCES_AT_MOST'),
+  wallCell: rust('src/wall.rs', /!\(1\.\.=(\d+)\)\.contains\(&c\)/),
+  forLeast: constant('src/wall.rs', 'FOR_LEAST'), forMost: constant('src/wall.rs', 'FOR_MOST'),
+  shownEvery: rust('src/wall.rs', /const ONCE_PER: Duration = Duration::from_secs\((\d+)\);/),
+  points: constant('src/points.rs', 'POINTS_AT_MOST'), text: constant('src/points.rs', 'TEXT_MOST'),
+};
+assert.deepEqual(N, service);
+
+// Every "Read more" goes to a heading the documentation has.
+const headings = new Set([...read('site/src/content/docs/guide/xrules.md').matchAll(/^#{2,4} (.+?)\r?$/gm)].map((m) => m[1].toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replaceAll(' ', '-')));
+for (const [kind, entry] of Object.entries(HELP)) assert.ok(headings.has(entry.doc), `${kind}: no heading #${entry.doc}`);
+
+// Every part of every entry can be drawn, of a node with nothing in it too.
+for (const [kind, entry] of Object.entries(HELP)) {
+  for (const part of ['does', 'use', 'values', 'wiring', 'limits']) {
+    for (const n of [{ kind, picks: [] }, { kind, picks: [{ name: '', from: 'json', path: '' }], type: 'float32', table: 'holding', factor: 0, pick: '' }]) {
+      entry[part]?.(n, { address: 'https://vms.example:5290/api/hook/0' });
+    }
+  }
+}
+
+// The call a caller is shown never holds a secret, whatever the sign-in: placeholders only.
+const picked = [{ name: 'temp', from: 'json', path: 'sensors.temp' }, { name: 'door', from: 'field', path: 'door' }];
+for (const auth of ['none', 'basic', 'digest', 'bearer', 'apikey', 'query']) {
+  const hook = { kind: 'hook', auth, user: "o'x", name: 'key', secret: { value: 'Typed-Secret-3' }, picks: picked };
+  const shown = [curl(hook, 'https://vms.example:5290/api/hook/0'), callUrl(hook, 'https://vms.example:5290/api/hook/0'), JSON.stringify(HELP.hook.use(hook, { address: 'https://vms.example:5290/api/hook/0' }))].join('\n');
+  assert.ok(!shown.includes('Typed-Secret-3'), auth);
+  if (auth === 'basic' || auth === 'digest') assert.ok(shown.includes(`'o'\\''x:PASSWORD'`), 'quoted for the shell');
+  if (auth === 'bearer') assert.ok(shown.includes('YOUR-TOKEN'));
+  if (auth === 'apikey' || auth === 'query') assert.ok(shown.includes('YOUR-KEY'));
+}
+// The example has what the rule picks, and a path is a name like any other.
+assert.deepEqual(gets({ picks: picked }), [['temp', '21.5'], ['door', 'on']]);
+assert.equal(sample([{ from: 'json', path: '__proto__.x' }]).__proto__.x, 21.5);
+assert.equal({}.x, undefined);
+
+console.log('XRules help: in order.');
+
