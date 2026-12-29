@@ -440,6 +440,8 @@ const svgEl = (tag, cls) => {
   return el;
 };
 
+let canvases = 0; // how many canvases this page has made: each gets element ids of its own
+
 /**
  * The canvas of a rule. `onChange(rule)` after every change, `onSelect(node | null, { enter })` when another node is
  * selected or the selected one was changed by undo or redo, and with `enter` when Enter asks for its settings.
@@ -447,7 +449,7 @@ const svgEl = (tag, cls) => {
  * is not possible now, or ''. `nodeEntries(node)` are the page's own entries of the menu of a node.
  */
 export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, press, pressBlocked = () => '', nodeEntries = () => [] } = {}) {
-  const uid = `xr${Math.random().toString(36).slice(2, 8)}`;
+  const uid = `xr${++canvases}`; // the prefix of this canvas's element ids, nothing secret
   let data = null; // the rule, a copy of our own
   let past = []; // earlier { nodes, wires } as text, for undo
   let future = [];
