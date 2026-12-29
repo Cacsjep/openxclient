@@ -382,7 +382,7 @@ Rules and alarm definitions in detail:
   roles, devices, servers, rules and events), "Two modes, one key", "User groups and work schedules",
   "Roles at a glance", "What stays in Milestone’s clients"; everybody else (sub-administrators too)
   "OpenXClient", "Two modes, one key", "Live, archive and export", "Alarms beside the pictures" (always
-  shown) and "What stays in Milestone’s clients". The smart bar's key is said as `client.keys`. Pictures
+  shown) and "What stays in Milestone’s clients"; who is viewing only (5.1) gets "One key" in place of "Two modes, one key". The smart bar's key is said as `client.keys`. Pictures
   are drawings of kit tokens (`currentColor`, `--accent`), no screenshots; text 13 px, only the title
   larger. **Every sentence must be true in the code**: a change that makes one false changes the tour.
 - **No hint paragraphs.** A consequence belongs in the confirm or form dialog of the action
@@ -791,6 +791,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   two tabs.
 - Keys: arrows, Home, End, Delete in the row; Alt+1…9 anywhere in the mode (9 the last; AltGr is
   Ctrl+Alt and not taken; Ctrl+Tab and Ctrl+PageUp/Down are the browser's).
+- **Who may play back none of their cameras has no switch between Live and Archive** (`tab` in `view.js`), no key L, and no "Archive"
+  or "Go to a time…" in the smart bar; an administrator always has the switch, as it leads to the Configuration too.
 - **Live / Archive is one for all tabs**; Archive carries its moment to the next tab. A tab switch
   rebuilds the grid as a pick does, but **a camera live before and after keeps its
   connection** (`render`, whatever size it asked for; the cell asks for another stream once it rests); others are closed. Zoom and enlargement go. A sequence step or tab choice
@@ -833,6 +835,12 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   in the same size of the bar:
   question, a grey line per tool call (running, done, failed with why), the answer's words, the things of it, then the entry's
   name, with a sign when it is not this computer.
+- **Asked for help** (`examples.js`): "help", "what can you do" and the like (`ASKS`, English, the whole of the words) are
+  answered by the page itself, with rows of at most ten questions; a press on one asks it. **Nothing is sent to the model**, then
+  or with a later question, and no minute's limit counts it. Some hold the name of a camera (online ones first), camera group or role out
+  of what the bar finds for this user (a name of more than 60 characters or of several lines is passed over); roles and
+  licences only for administrators, a change only where changes are proposed (`changes` of `assistant/entries`) and
+  `can('cameras')`. They are about the video system, not a manual of the product (section 9).
 - **How an answer is shown** (`saytext.js`; owner's decision): a small part of Markdown, set as chat programs set it:
   paragraphs (their line breaks kept, so a model that writes none looks as written), bold, italics, `code`, headings (`#`
   to `###`, one quiet look), lists (`-`, `*`, `1.`; one level of nesting), pipe tables with a header row (8 columns and 60
@@ -966,6 +974,7 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
   the pill) or Alt+A again lets it down, and so does **Escape** while the focus is in the sheet, after a menu, a list's
   selection and a search with text in it had it; the focus goes back to the strip. Opened by a key the focus goes to the
   list, by a press to the head. Open or not is kept in `oxc.view.panel` (`alarms` or nothing).
+- **Where Milestone refuses the alarms to this user** (403) there is no strip, no Alt+A and no command of the smart bar for them (`onDenied`), unless an object watch has finds to list; they are asked for again once a minute.
 - Panel: search (name, message, source), state filter (Open, New, In progress, On hold, Closed;
   `oxc.alarms.filter`), newest first, **one line per alarm** (owner's decision): state icon (bell New,
   tick In progress, pause On hold, ticked circle Closed) in the priority's colour, name (bold while New),

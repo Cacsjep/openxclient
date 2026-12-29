@@ -386,7 +386,11 @@ from. The role editor shows the origin per cell (own, inherited with the group's
   confirm (409 `preview` from our own route).
 
 **What Milestone asks of a non-administrator** [C]: reading roles, basic users and client profiles
-needs Management Server Read; device groups need Management Server Edit; adding hardware needs
+needs Management Server Read (without it, [M] 2026 R1, 2026-12-28, a Windows user of a role for the Smart Client only: 403 for
+roles, basic users, client profiles, alarm definitions, licence information, login providers and, as that role had no right to
+them, alarms; 200 for sites, `securitynamespaces`, `cameras` (just those with Read), camera groups, view groups, their own
+`effectivePermissions`, the SOAP `Login`, and **every** recording server and hardware, also of cameras they may not see);
+device groups need Management Server Edit; adding hardware needs
 Recording Server Read and "Manage hardware" ([M] in the recording-server namespace the action
 `ADMIN_HARDWARE`, mask 8, beside `GENERIC_READ` 1, `GENERIC_WRITE` 2, Delete 4, `ADMIN_STORAGE` 16,
 `ADMIN_SECURITY` 32; `may.addHardware` of `/api/session` is true when one recording server has both

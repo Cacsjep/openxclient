@@ -6,6 +6,7 @@ const nothing = () => ({ users: [], groups: [], roles: [], memberships: [], acce
 export const S = {
   user: null,
   admin: false, // in the Administrators role of Milestone: only then are OpenXClient's own things shown and changed
+  viewingOnly: false, // Milestone does not let them read the configuration: the page is the Viewing mode alone
   tour: false, // whether the service has never shown its first-start tour (tour.js)
   docs: false, // whether this build carries the documentation (docs/index.html)
   assistant: false, // whether this user may ask the assistant (assistant.js, in the smart bar)
@@ -22,11 +23,12 @@ export const S = {
  * "management", or "addHardware": Read and "Manage hardware" of a recording server, which is not
  * its Edit). What is not known stays, and Milestone's own refusal is shown when it comes.
  */
-export const can = (what) => S.admin || S.may?.[what] !== false;
+export const can = (what) => S.admin || (!S.viewingOnly && S.may?.[what] !== false);
 /** Takes who is signed in from an answer of the service. */
 export function signedIn(answer) {
   S.user = answer.user || null;
   S.admin = !!answer.admin;
+  S.viewingOnly = !!answer.viewingOnly;
   S.may = answer.may || {};
   S.reason = !!answer.reason; // a reason is asked before recordings are opened (reasons.js)
   S.tour = !!answer.tour; // the first-start tour is still owed by this installation (tour.js)

@@ -116,7 +116,7 @@ pub(crate) fn entries_for(app: &App, me: &Me) -> Vec<Assistant> {
 }
 
 pub(crate) fn may_use(app: &App, me: &Me) -> bool {
-    !entries_for(app, me).is_empty()
+    !me.viewing_only() && !entries_for(app, me).is_empty()
 }
 
 /// An entry ready to be called, its key opened.

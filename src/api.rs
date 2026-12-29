@@ -82,6 +82,7 @@ mod storagetasks;
 mod streams;
 pub(crate) mod support;
 mod viewing;
+pub(crate) mod viewonly;
 mod walls;
 mod warnings;
 mod xrules;
@@ -185,6 +186,8 @@ struct Own {
     sid: String,
     /// Whether the user is a built-in administrator, as Milestone last said.
     admin: std::sync::atomic::AtomicBool,
+    /// Whether Milestone refuses the configuration to this user (`Me::viewing_only`).
+    no_configuration: std::sync::atomic::AtomicBool,
     admin_asked: Mutex<AdminAsked>,
     directory: Directory,
     sight: tokio::sync::Mutex<Option<Sight>>,
@@ -226,7 +229,7 @@ pub struct Me {
 
 impl Me {
     fn new(user: String, sid: String, admin: bool, client: Arc<Milestone>) -> Me {
-        let own = Own { sid, admin: admin.into(), admin_asked: Mutex::new(AdminAsked { at: Instant::now(), ok: true, asking: false, silent_since: None }), directory: Directory::default(), sight: Default::default(), vms: Default::default(), may: Default::default() };
+        let own = Own { sid, admin: admin.into(), no_configuration: false.into(), admin_asked: Mutex::new(AdminAsked { at: Instant::now(), ok: true, asking: false, silent_since: None }), directory: Directory::default(), sight: Default::default(), vms: Default::default(), may: Default::default() };
         Me { user, admin, client, own: Arc::new(own) }
     }
 
@@ -239,6 +242,13 @@ impl Me {
     /// (a socket that asks again and again), where `admin` would be the answer of its first moment.
     pub fn is_admin(&self) -> bool {
         self.own.admin.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whether this session has the Viewing mode only: Milestone does not let the user read the
+    /// configuration. Decided at the sign-in; who loses the right meanwhile loses it here within
+    /// five minutes (`ask_admin_again`), who gets it signs in again. The guard asks this for every request.
+    pub(crate) fn viewing_only(&self) -> bool {
+        self.own.no_configuration.load(std::sync::atomic::Ordering::Relaxed) && !self.is_admin()
     }
 
     /// Asks Milestone again whether this user is a built-in administrator, when the last answer
@@ -290,6 +300,11 @@ impl Me {
                     (false, false) => "Milestone has not said for 15 minutes whether this user is still an administrator: no administrator until it answers",
                 };
                 app.store.audit(&me.user, "Rights changed", what, said.is_ok());
+            }
+            // Whether the configuration is still theirs to read: a clear no only, as at the sign-in.
+            if matches!(said, Ok(false)) && !me.own.no_configuration.load(std::sync::atomic::Ordering::Relaxed) && matches!(me.client.roles().await, Err(e) if e.status == Some(403)) {
+                me.own.no_configuration.store(true, std::sync::atomic::Ordering::Relaxed);
+                app.store.audit(&me.user, "Rights changed", "Milestone no longer lets this user read the configuration: viewing only", true);
             }
         });
     }
@@ -372,6 +387,9 @@ impl Me {
     /// Whoever asks waits `MAY_WITHIN` and gets "not known" when Milestone is slower; the reading
     /// goes on to its end and the next asking has what it read.
     async fn may(&self) -> Value {
+        if self.viewing_only() {
+            return Value::Null; // what they may edit is asked for pages they do not have
+        }
         if self.admin {
             return crate::milestone::MAY.iter().map(|what| (what.to_string(), json!(true))).collect::<serde_json::Map<_, _>>().into();
         }
@@ -1133,6 +1151,9 @@ async fn admit(app: &App, mut request: Request, next: Next, path: &str, method: 
                 if admin_only(method, path) && !user.admin {
                     return (turned_away(StatusCode::FORBIDDEN, ADMIN_ONLY), Some(user));
                 }
+                if user.viewing_only() && !viewonly::open(method, path) {
+                    return (turned_away(StatusCode::FORBIDDEN, viewonly::VIEWING_ONLY), Some(user));
+                }
                 request.extensions_mut().insert(Who(user.user.clone()));
                 request.extensions_mut().insert(user.clone());
                 me = Some(user);
@@ -1382,6 +1403,8 @@ async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
     let body = Json(json!({
         "user": me.as_ref().map(|m| m.user.clone()),
         "admin": me.as_ref().is_some_and(|m| m.admin),
+        // The Viewing mode only: Milestone does not let the user read the configuration.
+        "viewingOnly": me.as_ref().is_some_and(|m| m.viewing_only()),
         // What the user may edit of each kind of thing: true, false, or null when it is not known.
         "may": may,
         // Whether a reason is asked before recordings are opened: the user is in a user group that asks for one.
@@ -1706,13 +1729,12 @@ pub(crate) fn unencrypted(server_url: &str) -> Option<&'static str> {
 }
 
 const NOT_AN_ADMINISTRATOR: &str = "This account is not a member of the Administrators role in Milestone. The service account must be one: work schedules, reports and the status are read and applied with it.";
-const NO_CONFIGURATION: &str = "You cannot sign in here: your Milestone account may not read the configuration. It needs a role that allows Read under Management Server.";
 
 /// Signs in with the user's own Milestone account, at the server of the service. Whoever may
-/// read the configuration gets in: asked with the user's own token, a read of the roles, which
-/// Milestone refuses to a user without "Management Server: Read" (measured on 2026 R2: an
-/// operator gets 403, also for basic users and client profiles, while sites, recording servers
-/// and hardware are listed to everyone). Whether it is a built-in administrator is asked once,
+/// read the configuration gets all of the page, the others the Viewing mode (`begin_session`): asked
+/// with the user's own token, a read of the roles, which Milestone refuses to a user without
+/// "Management Server: Read" (measured on 2026 R2: an operator gets 403, also for basic users and
+/// client profiles, while sites, recording servers and hardware are listed to everyone). Whether it is a built-in administrator is asked once,
 /// here. The login stays in the client of the session, in memory.
 async fn login(State(app): State<App>, axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, headers: HeaderMap, Json(req): Json<Login>) -> Result<Response, ApiError> {
     // A management server that is out of breath answers nothing for a minute per request (seen
@@ -1833,23 +1855,35 @@ async fn sign_in(app: App, mut req: Login, peer: String, passed_on: bool, set: &
     begin_session(&app, client, name, sid, &server, req.remember).await
 }
 
-/// What every sign-in ends with, once Milestone said who it is, whichever way: the user may read
-/// the configuration, is a built-in administrator or not, and gets a session. The answer carries
-/// its cookie. `server`: the management server that was asked.
+/// What every sign-in ends with, once Milestone said who it is, whichever way: the user is a
+/// built-in administrator or not, may read the configuration or gets the Viewing mode only
+/// (`viewonly`), and gets a session. Only a clear no of Milestone makes it viewing only: without an
+/// answer nobody is signed in. Who may neither read the configuration nor see a camera is refused.
+/// The answer carries the cookie. `server`: the management server that was asked.
 async fn begin_session(app: &App, client: Milestone, name: String, sid: String, server: &str, remember: bool) -> Result<Response, ApiError> {
-    match client.roles().await {
-        Ok(_) => {}
-        Err(e) if matches!(e.status, Some(401 | 403)) => {
-            app.store.audit(&name, "Sign-in refused", "May not read the configuration of Milestone", false);
-            return refused_login(StatusCode::FORBIDDEN, NO_CONFIGURATION).await;
-        }
+    let no_configuration = match client.roles().await {
+        Ok(_) => false,
+        Err(e) if matches!(e.status, Some(401 | 403)) => true,
         Err(e) => return Err(no_milestone(server)(e)),
-    }
+    };
     let admin = client.is_administrator(&sid).await.map_err(no_milestone(server))?;
+    if no_configuration && !admin {
+        let some = match client.visible().await {
+            Ok(seen) => !seen.cameras.is_empty(),
+            Err(e) if matches!(e.status, Some(401 | 403)) => false,
+            Err(e) => return Err(no_milestone(server)(e)),
+        };
+        if !some {
+            app.store.audit(&name, "Sign-in refused", "May not read the configuration of Milestone nor see a camera", false);
+            return refused_login(StatusCode::FORBIDDEN, viewonly::NO_CAMERA).await;
+        }
+    }
     let external = client.is_external();
 
     let token = format!("{}{}{}", RUN.as_str(), Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let me = Me::new(name.clone(), sid, admin, Arc::new(client));
+    me.own.no_configuration.store(no_configuration, std::sync::atomic::Ordering::Relaxed);
+    let viewing_only = me.viewing_only();
     {
         let mut sessions = app.sessions.lock().unwrap_or_else(|e| e.into_inner());
         // Another server was set meanwhile (`put_connection`, which ends every session after it):
@@ -1868,9 +1902,9 @@ async fn begin_session(app: &App, client: Milestone, name: String, sid: String, 
         sessions.insert(token.clone(), Session::new(me.clone(), remember));
     }
     let may = me.may().await;
-    let detail = [if external { "Through an external identity provider" } else { "" }, if admin { "" } else { "Not an administrator: Milestone decides what this login may see and change" }];
+    let detail = [if external { "Through an external identity provider" } else { "" }, if admin { "" } else if viewing_only { "Viewing only: may not read the configuration of Milestone" } else { "Not an administrator: Milestone decides what this login may see and change" }];
     app.store.audit(&name, "Signed in", &detail.into_iter().filter(|d| !d.is_empty()).collect::<Vec<_>>().join(". "), true);
-    Ok(([(header::SET_COOKIE, session_cookie(app, &token, remember))], Json(json!({ "user": name, "admin": admin, "may": may, "reason": reasons::asked(app, &me), "assistant": assistants::may_use(app, &me), "tour": tour_owed(app) }))).into_response())
+    Ok(([(header::SET_COOKIE, session_cookie(app, &token, remember))], Json(json!({ "user": name, "admin": admin, "viewingOnly": viewing_only, "may": may, "reason": reasons::asked(app, &me), "assistant": assistants::may_use(app, &me), "tour": tour_owed(app) }))).into_response())
 }
 
 /// The setting that says the first-start tour was shown: when and to whom.
@@ -4933,6 +4967,7 @@ mod tests {
 
     /// A stand-in for Milestone with four logins: "service" and "boss" are built-in administrators,
     /// "sub" may read the configuration (and change camera 1, not camera 2), "op" may not read it.
+    /// Two more sign in: "blind" may read neither it nor a camera, and "mute" gets no answer about it.
     /// A token ends in the name of its user, so every request says whose login it came with.
     struct Fake {
         base: String,
@@ -4968,7 +5003,7 @@ mod tests {
                 if field("password") == "expired" {
                     return (400, "{\"error\":\"invalid_grant\",\"error_description\":\"invalid_username_or_password\",\"error_code\":\"ChangePassword\"}".into());
                 }
-                if field("password") == "wrong" || !["service", "boss", "sub", "op"].contains(&user.as_str()) || (count > 1 && c.lock().unwrap().contains(&user)) {
+                if field("password") == "wrong" || !["service", "boss", "sub", "op", "blind", "mute"].contains(&user.as_str()) || (count > 1 && c.lock().unwrap().contains(&user)) {
                     return (400, "{\"error\":\"invalid_grant\"}".into());
                 }
                 let claims = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, json!({ "sub": format!("S-{user}"), "name": user }).to_string());
@@ -4985,12 +5020,14 @@ mod tests {
             let masks = |list: &[(&str, u64)]| (200, json!({ "data": { "isAdministrator": admin, "objectPermissions": if admin { vec![] } else { list.iter().map(|(id, mask)| json!({ "id": id.to_uppercase(), "mask": mask })).collect::<Vec<_>>() } } }).to_string());
             match path.as_str() {
                 "sites" => (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into()),
-                "roles" | "basicUsers" if user == "op" => forbidden(),
+                "roles" | "basicUsers" if user == "op" || user == "blind" => forbidden(),
+                "roles" if user == "mute" => (500, String::new()),
+                p if user == "blind" && p == format!("effectivePermissions/{CAMERA_NS}") => masks(&[]),
                 "roles" => (200, json!({ "array": [{ "id": ADMINS, "name": "Administrators", "roleType": "Adminstrative" }, { "id": GUARDS, "name": "Guards", "roleType": "UserDefined" }] }).to_string()),
-                p if p.starts_with("basicUsers/s-op") => { w.lock().unwrap().push(json!([user, p, serde_json::from_str::<Value>(body).unwrap_or_default()])); (200, "{\"state\":\"Success\"}".into()) }
+                p if p.starts_with("basicUsers/s-mute") => { w.lock().unwrap().push(json!([user, p, serde_json::from_str::<Value>(body).unwrap_or_default()])); (200, "{\"state\":\"Success\"}".into()) }
                 p if p.starts_with("basicUsers/s-sub") && body.contains("Weak") => (400, json!({ "error": { "httpCode": 400, "details": [{ "errorText": format!("The password {body} is too weak") }] } }).to_string()),
                 p if p.starts_with("basicUsers/s-sub") => { w.lock().unwrap().push(json!([user, p, serde_json::from_str::<Value>(body).unwrap_or_default()])); (200, "{\"state\":\"Success\"}".into()) }
-                "basicUsers" => (200, json!({ "array": (["service", "boss", "sub", "op"].map(|n| json!({ "sid": format!("S-{n}"), "displayName": n, "name": n, "status": "Enabled" }))) }).to_string()),
+                "basicUsers" => (200, json!({ "array": (["service", "boss", "sub", "op", "mute"][..if user == "service" { 5 } else { 4 }].iter().map(|n| json!({ "sid": format!("S-{n}"), "displayName": n, "name": n, "status": "Enabled" })).collect::<Vec<_>>()) }).to_string()),
                 p if get && p.starts_with("basicUsers/s-1-5-21-1-2-3-") && p.ends_with('9') => forbidden(),
                 // The flag of "boss" is on already.
                 p if get && p.starts_with("basicUsers/s-1-5-21-1-2-3-") => { let n = ["service", "boss", "sub", "op"][p.as_bytes()[p.len() - 1] as usize % 4]; (200, json!({ "data": { "name": n, "description": "x", "forcePasswordChange": n == "boss" } }).to_string()) }
@@ -5270,14 +5307,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn who_may_not_read_the_configuration_gets_the_viewing_mode_and_nothing_else() {
+        let fake = fake_milestone();
+        let (app, at) = served("viewing-only", Some(&fake.base), true).await;
+        let json = ("Content-Type", "application/json");
+        // No answer about the configuration is no "viewing only": nobody is signed in by it.
+        let (status, _, _, set) = log_in(at, "mute", "pw", false).await;
+        assert_eq!((status, set.as_str()), (502, ""));
+        let (status, answer, op, _) = log_in(at, "op", "pw", false).await;
+        assert_eq!((status, &answer["user"], &answer["admin"], &answer["viewingOnly"], &answer["may"], &answer["assistant"]), (200, &json!("op"), &json!(false), &json!(true), &Value::Null, &json!(false)));
+        assert_eq!(app.store.audit_page("Signed in", 0, 1).0[0].detail, "Viewing only: may not read the configuration of Milestone");
+        let (_, said, _) = ask_cookie(at, "GET", "/api/session", &[("Cookie", &op)], "").await;
+        assert_eq!((&said["user"], &said["viewingOnly"], &said["may"]), (&json!("op"), &json!(true), &Value::Null));
+        let (_, answer, sub, _) = log_in(at, "sub", "pw", false).await;
+        assert_eq!(answer["viewingOnly"], false);
+
+        // Every route: open only when it stands in the list, whatever is added to the routes later.
+        let listed = viewonly::listed();
+        let templates = route_templates();
+        for one in &listed {
+            assert!(templates.contains(one), "no such route: {one:?}");
+        }
+        let anyone = ["/api/session", "/api/login", "/api/logout", "/api/setup", "/api/clientlog", "/api/signin/providers", "/api/signin/start", "/api/signin/finish"];
+        let mut closed = 0;
+        for (template, (method, path)) in templates.iter().zip(every_route()) {
+            if anyone.contains(&path.as_str()) || path.starts_with("/api/hook/") || path.starts_with("/api/tiles/") {
+                continue;
+            }
+            let open = viewonly::open(&method.parse().unwrap(), &path);
+            assert_eq!(open, listed.contains(template), "{method} {path}");
+            if open {
+                assert!(!admin_only(&Method::GET, &path), "{method} {path} is for administrators");
+                continue;
+            }
+            closed += 1;
+            let (status, said) = ask(at, &method, &path, &[("Cookie", &op), json], "{}").await;
+            assert!(status == 403 && (said == viewonly::VIEWING_ONLY || said == ADMIN_ONLY), "{method} {path}: {status} {said}");
+        }
+        assert!(closed > 150, "{closed}");
+        assert!(viewonly::open(&Method::HEAD, "/api/status") && !viewonly::open(&Method::POST, "/api/status"));
+        for path in ["/api/viewing/maps/", "/api/viewing/maps/x/y", "/api/viewing", "/api/cameras/x", "/api/viewing/cameras/x", "/api/statusx"] {
+            assert!(!viewonly::open(&Method::GET, path), "{path}");
+        }
+
+        // What it may ask is answered, without the recording servers Milestone names to everybody.
+        let (status, said, _) = ask_cookie(at, "GET", "/api/status/system", &[("Cookie", &op)], "").await;
+        assert_eq!((status, said["ready"].is_boolean(), said["sources"]["inventory"]["ok"].is_boolean()), (200, true, true), "{said}");
+        assert!(said.get("recorders").is_none() && said.get("problems").is_none() && said.get("counts").is_none(), "{said}");
+        assert!(ask_cookie(at, "GET", "/api/status/system", &[("Cookie", &sub)], "").await.1["recorders"].is_array());
+        let mut row = json!({ "id": CAM1, "name": "Gate", "recorderName": "Recorder", "hardwareName": "Camera (192.0.2.7)", "address": "192.0.2.7", "state": "online" });
+        viewonly::camera_for_viewing(&mut row);
+        assert_eq!(row, json!({ "id": CAM1, "name": "Gate", "recorderName": "", "hardwareName": "", "address": "", "state": "online" }));
+
+        // Who loses the right to read the configuration loses the pages of it while signed in.
+        let late = sign_in(&app, "late-tok", "op", true, &fake.base);
+        let cookie = [("Cookie", "oxc_session=late-tok")];
+        assert_eq!(ask(at, "GET", "/api/data/local", &cookie, "").await.0, 200);
+        {
+            let mut asked = late.own.admin_asked.lock().unwrap();
+            (asked.at, asked.ok) = (Instant::now() - SIGHT_RETRY - Duration::from_secs(1), false);
+        }
+        ask(at, "GET", "/api/status", &cookie, "").await;
+        for _ in 0..100 {
+            if late.viewing_only() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(ask(at, "GET", "/api/data/local", &cookie, "").await, (403, viewonly::VIEWING_ONLY.into()));
+        assert_eq!(app.store.audit_page("viewing only", 0, 10).0.iter().filter(|a| a.action == "Rights changed").count(), 1);
+    }
+
+    #[tokio::test]
     async fn who_may_read_the_configuration_signs_in_and_works_with_their_own_login() {
         let fake = fake_milestone();
         let (app, at) = served("own-login", Some(&fake.base), true).await;
         let json = ("Content-Type", "application/json");
-        // An operator: Milestone does not let it read the configuration. Said plainly, and written down.
-        let (status, answer, _, set) = log_in(at, "op", "pw", true).await;
-        assert_eq!((status, answer["error"].as_str(), set.as_str()), (403, Some(NO_CONFIGURATION), ""));
-        assert_eq!(app.store.audit_page("Sign-in refused", 0, 10).0.iter().map(|a| (a.user.as_str(), a.success)).collect::<Vec<_>>(), [("op", false)]);
+        // Neither the configuration nor a camera is theirs to see. Said plainly, and written down.
+        let (status, answer, _, set) = log_in(at, "blind", "pw", true).await;
+        assert_eq!((status, answer["error"].as_str(), set.as_str()), (403, Some(viewonly::NO_CAMERA), ""));
+        assert_eq!(app.store.audit_page("Sign-in refused", 0, 10).0.iter().map(|a| (a.user.as_str(), a.success)).collect::<Vec<_>>(), [("blind", false)]);
         assert_eq!(log_in(at, "sub", "wrong", false).await.0, 401);
         // A sub-administrator gets in, as no administrator. Not remembered: the cookie goes with the browser.
         let (status, answer, sub, set) = log_in(at, "sub", "pw", false).await;
@@ -5431,9 +5540,9 @@ mod tests {
         assert!(entries.len() == 2 && !entries[1].2 && entries[1].1.contains("too weak"), "{entries:?}");
         let kept = crate::log::seen().join("") + &format!("{entries:?}");
         assert!(!kept.contains("Secret-8820") && !kept.contains("Secret-8821"));
-        // Set, but the sign-in itself is refused ("op" may not read the configuration): the page is told that it is set.
-        let (status, said, _) = ask_cookie(at, "POST", "/api/login", &json, &ask_with("op", "expired", "Fresh-Secret-8821")).await;
-        assert_eq!((status, &said["passwordSet"], &said["newPassword"]), (403, &json!(true), &Value::Null), "{said}");
+        // Set, but the sign-in itself is refused ("mute": Milestone does not say what they may read): the page is told that it is set.
+        let (status, said, _) = ask_cookie(at, "POST", "/api/login", &json, &ask_with("mute", "expired", "Fresh-Secret-8821")).await;
+        assert_eq!((status, &said["passwordSet"], &said["newPassword"]), (502, &json!(true), &Value::Null), "{said}");
         fake.written.lock().unwrap().truncate(2);
         // A password that needs no change is not changed by what is sent along.
         assert_eq!(ask(at, "POST", "/api/login", &json, &ask_with("boss", "right", "Fresh-Secret-8821")).await.0, 200);
