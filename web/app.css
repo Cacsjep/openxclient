@@ -1285,6 +1285,7 @@
   .bm-form > ak-field { width: 100%; } .bm-form > ak-field textarea { resize: none; } /* as wide as the row of times, and it keeps its size */
   .bm-find { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .bm-find > ak-select { flex: 1; min-width: 160px; }
   .bm-row .el-row-ic { color: var(--accent); }
+  .bm-links { display: flex; flex-wrap: wrap; gap: 8px; }
   .bm-span { display: flex; flex-wrap: wrap; gap: 16px; }
   .bm-span > div { display: flex; flex-direction: column; gap: 4px; } .bm-form .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; } /* the label of a field stays quiet */
 

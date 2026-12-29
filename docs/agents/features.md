@@ -107,7 +107,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Privacy masks painted over the pictures of a camera, in Live, the Archive, the alarm dialog and the tiles; the liftable ones
   lifted for 30 minutes by who has the right, or with the approval of another user who has it (4.5, 6.12).
 - Bookmarks on the Archive timeline (4.5, 6.13): seen, added, changed and deleted against a real system (2026-12-17),
-  as an administrator.
+  as an administrator. Links to bookmarks: opened against a real system (2026-12-28); the refusal without the right is tested with a stand-in only.
 - Evidence locks on the Archive timeline (4.5, 6.13): seen, set and lifted against a real system (2026-12-17), as an administrator.
 - Recordings retrieved from a camera's own storage for a span, from the Archive (4.5, 6.8).
 - Dashboards (4.5): OpenXClient's own under Visuals, seen by the roles chosen, in a tab or named by a cell of an XProtect

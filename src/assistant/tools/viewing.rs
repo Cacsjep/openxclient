@@ -118,6 +118,7 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("GET", "/api/archive/search/picture", "a picture"),
     ("GET", "/api/bookmarks/beside", "the next or previous bookmark from a time, for the jump buttons of the page; bookmarks_list reads them"),
     ("POST", "/api/bookmarks", "a change: stage 3"),
+    ("GET", "/api/bookmarks/{id}", "what a link opens: bookmarks_list has them all"),
     ("PUT", "/api/bookmarks/{id}", "a change: stage 3"),
     ("DELETE", "/api/bookmarks/{id}", "a change: stage 3"),
     ("POST", "/api/locks", "an action: stage 3"),

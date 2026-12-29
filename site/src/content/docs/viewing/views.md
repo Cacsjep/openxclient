@@ -205,6 +205,7 @@ The address in the browser names what the open tab shows, so you can keep it as 
 
 - cameras, a camera group or a view,
 - an [alarm](../alarms/#an-alarm), which opens with its cameras,
+- a [bookmark](../archive/#bookmarks), with the link copied from its dialog,
 - with Archive open, also the moment on the timeline.
 
 A link opens like a pick from the tree: in a tab of its own, or in the tab that shows it already. Whoever
