@@ -437,7 +437,8 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
       return size && lo + at > size - SEEN ? 20 - lo : at;
     };
     zoom = 100;
-    pan = b ? { x: along(b.left, 6, w), y: along(b.top, 20, tall) } : { x: 0, y: 0 };
+    // Clear of the tools at the top left.
+    pan = b ? { x: along(b.left, 64, w), y: along(b.top, 20, tall) } : { x: 0, y: 0 };
     unaimed = !w;
     applyView();
     onZoom?.(zoom);
@@ -675,10 +676,7 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
       position(node);
     }
     // Where a node lies and where its wires run depend on how wide it turned out.
-    if (measureWidths()) {
-      place();
-      for (const node of drawn()) position(node);
-    }
+    if (measureWidths()) for (const node of drawn()) position(node);
     wires.clear();
     plusHide();
     svg.replaceChildren();

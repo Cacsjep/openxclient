@@ -225,7 +225,7 @@ export function xrulesPage(main, { chrome, param }) {
     fresh += 1;
     section = 'rules';
     wanted = null;
-    take({ id: `new-${fresh}`, name: freeName('New rule', rules), enabled: true, nodes: [{ id: 'n1', kind: 'event', x: 40, y: 60, group: '', event: '', sources: [], ...node }], wires: [] }, true);
+    take({ id: `new-${fresh}`, name: freeName('New rule', rules), enabled: true, nodes: [{ id: 'n1', kind: 'event', x: 260, y: 80, group: '', event: '', sources: [], ...node }], wires: [] }, true);
     if (!node) blank = canonical(draft);
     nameField.querySelector('input')?.select();
   }
