@@ -454,25 +454,30 @@ function metadataRows(now, set, put, alive, ui) {
       return next;
     }));
     const alterPick = (i, patch) => changePicks((now().picks || []).map((x, at) => (at === i ? { ...x, ...patch } : x)));
-    const fromRecordings = h('button', { class: 'pill small', type: 'button', disabled: !node.device, 'data-tip': node.device ? null : 'Choose the device first', onclick: () => {
-      picking = pickFromRecordings({ node: now(), apply: (got) => {
+    /** The dialog for the whole node, or for one `row` of the two tables. */
+    const pick = (row) => {
+      picking = pickFromRecordings({ node: now(), row, apply: (got) => {
         if (!alive()) return;
         change({ what: got.what, topic: got.what === 'event' ? got.topic : undefined, where: got.where, picks: got.picks, ...(got.what !== (now().what || 'object') ? { fires: firesOf(got.what) } : {}) });
         draw();
       } });
-    } }, 'Pick from recordings…');
+    };
+    const fromRecordings = h('button', { class: 'pill small', type: 'button', disabled: !node.device, 'data-tip': node.device ? null : 'Choose the device first', onclick: () => pick(null) }, 'Pick from recordings…');
+    const rowButtons = (what, list, at, remove) => h('span', { class: 'xr-two' },
+      h('button', { class: 'pill tiny icon', type: 'button', disabled: !node.device, title: node.device ? 'Pick from recordings' : 'Choose the device first', 'aria-label': `Pick ${what} from recordings`, onclick: () => pick({ list, at }) }, icon('dropper')),
+      removeButton(what, remove));
     const whereTable = table(['Path', 'Is', 'Value'], where.map((x, i) => ({
       key: `where-${i}`,
       cells: [ui.mark(`wherePath:${i}`, field(`Path of condition ${i + 1}`, x.path, (v) => alterWhere(i, { path: v }), { maxlength: String(META.path), placeholder: 'Appearance/Class/Type', title: x.path || null })),
         tableSelect(`Relation of condition ${i + 1}`, WHERE_IS, x.is || 'is', (is) => { alterWhere(i, { is }); draw(); }),
         x.is === 'there' ? null : ui.mark(`whereValue:${i}`, field(`Value of condition ${i + 1}`, x.value, (v) => alterWhere(i, { value: v }), { maxlength: String(META.value) })),
-        removeButton(`condition ${i + 1}`, () => { changeWhere(now().where.filter((_, at) => at !== i)); draw(); })],
+        rowButtons(`condition ${i + 1}`, 'where', i, () => { changeWhere(now().where.filter((_, at) => at !== i)); draw(); })],
     })));
     const pickTable = table(['Name', 'Path'], picks.map((x, i) => ({
       key: `value-${i}`,
       cells: [ui.mark(`pickName:${i}`, field(`Name of value ${i + 1}`, x.name, (v) => alterPick(i, { name: v }), { maxlength: '24', placeholder: 'Name' })),
         ui.mark(`pickPath:${i}`, field(`Path of value ${i + 1}`, x.path, (v) => alterPick(i, { path: v }), { maxlength: String(META.path), title: x.path || null })),
-        removeButton(`value ${i + 1}`, () => { changePicks(now().picks.filter((_, at) => at !== i)); draw(); })],
+        rowButtons(`value ${i + 1}`, 'picks', i, () => { changePicks(now().picks.filter((_, at) => at !== i)); draw(); })],
     })));
     if (whereTable) whereTable.classList.add('xr-where');
     if (pickTable) pickTable.classList.add('xr-picks');

@@ -233,6 +233,7 @@ that is not in the item is missing.
 **Pick from recordings…** shows what the device sent in the last 10 minutes, hour, day or 3 days: at the left the kinds
 of objects and the events, in the middle the packets, at the right the chosen packet as a tree (or its XML). Press a
 value to **take it as a value** or to start only when it is what you pressed. **Use** puts what you picked into the node.
+The pick icon beside a condition or a value opens the same list for that line alone: press a value and the line is filled.
 
 ### When it starts
 

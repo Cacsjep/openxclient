@@ -2460,6 +2460,7 @@ ak-dialog.xr-dlg.xr-helped dialog.ak-dialog { width: min(940px, calc(100vw - 32p
 .xr-help mark > sup { margin-left: 3px; font: 600 10px var(--font); color: var(--accent); }
 .xr-help .xr-limits { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--sep); font-size: 12px; }
 /* "Metadata arrives": its two tables, "Try it" and the dialog that picks from recordings. */
+.xr-table:is(.xr-where, .xr-picks) :is(th, td):last-child { width: calc(2 * var(--ctl-xs) + 4px); } .xr-two { display: flex; gap: 4px; margin-top: calc((var(--ctl-s) - var(--ctl-xs)) / 2); }
 .xr-table.xr-where th:nth-child(2) { width: 108px; } .xr-table.xr-where th:nth-child(3) { width: 26%; } .xr-table.xr-picks th:first-child { width: 30%; }
 .xr-try { display: flex; align-items: center; gap: 8px; } .xr-try > ak-select { flex: 1; min-width: 0; } .xr-try > .pill { flex: none; }
 .xr-tried { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 12px; min-width: 0; } .xr-tried:empty { display: none; } .xr-tried .bad { color: var(--red); }

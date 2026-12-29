@@ -281,7 +281,7 @@ export const HELP = {
     does: () => [{ p: 'Follows a **metadata device** live and starts the rule when a packet it sends matches: an object or an event, with the conditions you set. It needs no recording.' }],
     use: () => [
       { h: 'Choose what to match' },
-      { p: '**Pick from recordings…** shows what the device sent in the last days. Press a value to take it, or to ask that it is so.' },
+      { p: '**Pick from recordings…** shows what the device sent in the last days. Press a value to take it, or to ask that it is so. The pick icon of a line fills that line alone.' },
       { quiet: 'The device sends only while a rule of Milestone starts its feed.' },
     ],
     values: (node) => {

@@ -112,6 +112,20 @@ export function takeValue(draft, sel, kind) {
   return { ...draft, where, picks };
 }
 
+/**
+ * The draft with one row filled by a press: `row` is { list: 'where' | 'picks', at }. A condition keeps its relation, a value the
+ * name it has. A value of another kind of item leaves nothing of what was chosen but this row.
+ */
+export function fillRow(draft, row, sel, text) {
+  const other = differsItem(draft, sel);
+  const was = draft[row.list][row.at] || {};
+  const names = other ? [] : draft.picks.filter((_, at) => at !== row.at).map((p) => p.name);
+  const now = row.list === 'picks' ? { name: was.name || nameFor(proposed(sel), names), path: sel.path }
+    : { ...was, path: sel.path, is: was.is || 'is', ...(was.is !== 'there' && oneLine(text) ? { value: text } : {}) };
+  if (other) return { what: sel.what, topic: sel.topic, where: [], picks: [], [row.list]: [now] };
+  return { ...draft, [row.list]: draft[row.list].map((x, at) => (at === row.at ? now : x)) };
+}
+
 /** The last part of a topic, which is what tells them apart. */
 const lastPart = (topic) => (String(topic).split('/').filter(Boolean).pop() || String(topic)).replace(/^[\w.-]+:(?=.)/, '');
 const short = (text, most = 40) => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
@@ -122,9 +136,9 @@ const IS_WORDS = { is: 'is', not: 'is not', contains: 'contains', above: 'above'
 
 /**
  * `node` is the node as the form has it, `apply({ what, topic, where, picks })` puts what "Use" took into it.
- * Answers { end() }, which closes it.
+ * With `row` ({ list, at }) a press fills that row of the form and closes the dialog. Answers { end() }, which closes it.
  */
-export function pickFromRecordings({ node, apply }) {
+export function pickFromRecordings({ node, apply, row = null }) {
   const kept = { what: node.what || 'object', topic: node.topic || '', where: copyOf(node.where || []), picks: copyOf(node.picks || []) };
   const original = JSON.stringify(kept);
   let draft = copyOf(kept);
@@ -153,7 +167,7 @@ export function pickFromRecordings({ node, apply }) {
   const body = [
     h('div', { class: 'xr-meta-bar' }, range, search),
     h('div', { class: 'xr-meta-cols' }, left, middle, h('div', { class: 'xr-meta-col xr-meta-packet' }, h('div', { class: 'xr-meta-head' }, head, asXml), packet)),
-    strip,
+    row ? null : strip,
   ];
 
   const note = (text, ...more) => h('p', { class: 'hint center' }, text, more);
@@ -256,7 +270,7 @@ export function pickFromRecordings({ node, apply }) {
 
   /** A value of the tree: a button where it can be taken, else plain text. */
   const value = (text, sel, label) => (sel
-    ? h('button', { class: 'xr-meta-val', type: 'button', title: text.length > 60 ? text.slice(0, 1000) : null, 'aria-label': `${label} ${short(text)}`, onclick: (e) => offer(e.currentTarget, sel, text) }, short(text, 60))
+    ? h('button', { class: 'xr-meta-val', type: 'button', title: text.length > 60 ? text.slice(0, 1000) : null, 'aria-label': `${label} ${short(text)}`, onclick: (e) => (row ? takeRow(sel, text) : offer(e.currentTarget, sel, text)) }, short(text, 60))
     : h('span', { class: 'sec' }, short(text, 60)));
 
   function paintPacket() {
@@ -281,12 +295,23 @@ export function pickFromRecordings({ node, apply }) {
   // ---------- what is taken
 
   /** A value belongs to one kind of item: of another, what was chosen goes, after one question. */
+  const replaces = (sel) => confirmDialog('Replace what was chosen?', { title: sel.what !== 'event' ? 'This is an object' : draft.what === 'event' ? 'This is another event' : 'This is an event', ok: 'Replace' });
   async function fit(sel) {
     if (!differsItem(draft, sel)) return true;
-    if (hasChosen(draft) && !(await confirmDialog('Replace what was chosen?', { title: sel.what !== 'event' ? 'This is an object' : draft.what === 'event' ? 'This is another event' : 'This is an event', ok: 'Replace' }))) return false;
+    if (hasChosen(draft) && !(await replaces(sel))) return false;
     if (ended) return false;
     draft = { what: sel.what, topic: sel.topic, where: [], picks: [] };
     return true;
+  }
+
+  /** One row is picked for: the press is all there is to do. Rows with nothing in them are nothing that is lost. */
+  async function takeRow(sel, text) {
+    const others = { where: draft.where, picks: draft.picks, [row.list]: draft[row.list].filter((_, at) => at !== row.at) };
+    if (differsItem(draft, sel) && [...others.where, ...others.picks].some((x) => x.path) && !(await replaces(sel))) return;
+    if (ended) return;
+    apply(fillRow(draft, row, sel, text));
+    close();
+    dialog.close();
   }
 
   function offer(at, sel, text) {
@@ -347,7 +372,8 @@ export function pickFromRecordings({ node, apply }) {
       title: 'Pick from recordings',
       body,
       enter: false,
-      primary: { label: 'Use', run: use },
+      // A press fills the one row: there is nothing to confirm.
+      ...(row ? { primary: { label: 'Close', run: () => {} }, cancel: null } : { primary: { label: 'Use', run: use } }),
       discard: { changed: () => JSON.stringify(draft) !== original, title: 'Discard what was picked?' },
       ready: ({ dialog: d }) => {
         dialog = d;

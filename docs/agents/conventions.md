@@ -1518,7 +1518,8 @@ and watched.
   packets, right the chosen one as a tree whose values are pressed ("Take as a value", "Only when it is …"), below what was taken. It works on
   a copy that "Use" puts into the form. What was found goes at once when something else is chosen, so no value is taken of the kind
   before; presses in quick succession are one question. A value of another kind of item asks before it replaces what was chosen. A `SimpleItem` is
-  always addressed by its `Name`, nothing by its position. "Try it" says how often the node as it stands in the form would have started.
+  always addressed by its `Name`, nothing by its position. The pick icon of a condition or a value opens the same dialog for that
+  row alone (`fillRow`): a press fills it (a condition keeps its relation, a value its name) and closes the dialog. "Try it" says how often the node as it stands in the form would have started.
 - The two Modbus nodes: the form shows type, word order (32-bit types only) and factor for registers only; "Read
   now" (the saved node, so it waits for Save like "Test") writes the value or the sentence at the buttons. The
   node's face shows what it reads and since when, or why it fails; "Read now" is off while a reading runs. The

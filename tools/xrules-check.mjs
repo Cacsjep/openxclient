@@ -9,7 +9,7 @@ import { differs } from '../web/js/xwords.js';
 import { N, HELP, curl, callUrl, gets, sample } from '../web/js/xhelp.js';
 import { problems, pathOk, pickNameOk, metaPathOk, META } from '../web/js/xcheck.js';
 import { pickNames } from '../web/js/xwords.js';
-import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
+import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
 const node = (patch) => ({ id: 'n1', x: 0, y: 0, auth: 'bearer', url: 'http://vms.example/a', secret: {}, ...patch });
 const state = (patch) => JSON.stringify({ nodes: [node(patch)], wires: [] });
@@ -175,6 +175,14 @@ const first = takeValue(empty, line1('Type').attrs[0].sel, human);
 assert.deepEqual(first.where, [{ path: 'Appearance/Class/Type', is: 'is', value: 'Human' }]);
 assert.equal(takeValue(first, line1('Object').attrs[0].sel, human).where.length, 1);
 assert.equal(takeValue(empty, line1('Type').attrs[0].sel, null).where.length, 0);
+// One row alone: a condition keeps its relation, a value its name; another kind of item leaves only that row.
+const typeSel = line1('Type').text.sel;
+const twoRows = { what: 'object', topic: '', where: [{ path: 'a', is: 'there' }, { path: '', is: 'contains', value: '' }], picks: [{ name: 'mine', path: 'b' }, { name: '', path: '' }] };
+assert.deepEqual(fillRow(twoRows, { list: 'where', at: 1 }, typeSel, 'Human').where, [{ path: 'a', is: 'there' }, { path: typeSel.path, is: 'contains', value: 'Human' }]);
+assert.deepEqual(fillRow(twoRows, { list: 'where', at: 0 }, typeSel, 'Human').where[0], { path: typeSel.path, is: 'there' });
+assert.equal(fillRow(twoRows, { list: 'picks', at: 0 }, typeSel, 'Human').picks[0].name, 'mine');
+assert.deepEqual(fillRow(twoRows, { list: 'picks', at: 1 }, typeSel, 'Human').picks[1], { name: proposed(typeSel), path: typeSel.path });
+assert.deepEqual(fillRow(twoRows, { list: 'picks', at: 1 }, item, 'x'), { what: 'event', topic: item.topic, where: [], picks: [{ name: proposed(item), path: item.path }] });
 assert.ok(!differsItem(empty, line1('Type').text.sel) && differsItem(empty, item) && !differsItem({ what: 'event', topic: item.topic }, item));
 
 console.log('XRules metadata: in order.');
