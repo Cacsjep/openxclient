@@ -58,7 +58,7 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
     { key: 'canvas', label: 'Canvas', width: '90px', narrow: 90, render: (x) => (x.there ? h('button', { class: 'link', type: 'button', 'data-tip': 'Show this run on the canvas', 'aria-label': `Show the run of ${x.what} at ${x.time} on the canvas`, onclick: () => open(x.run) }, 'Show') : h('span', {})) },
   ]);
 
-  const search = h('ak-field', { type: 'search', placeholder: 'Search…', class: 'grow', oninput: (e) => { term = e.currentTarget.value; draw(); } });
+  const search = h('ak-field', { type: 'search', placeholder: 'Search…', class: 'xr-find', oninput: (e) => { term = e.currentTarget.value; draw(); } });
   const seg = h('ak-seg', { value: chosen, label: 'What the log shows' }, h('option', { value: 'all' }, 'All'), h('option', { value: 'events' }, 'Events'), h('option', { value: 'runs' }, 'Runs'));
   seg.addEventListener('change', (e) => { if (e.target === seg) { chosen = e.detail; draw(); } });
   const onlyChip = chip('Only this rule', false, (on) => { only = on; load(); draw(); });
@@ -68,11 +68,16 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
     else { events = [...held, ...events].slice(0, KEPT); held = []; }
     draw();
   });
-  const wipe = h('button', { class: 'pill', type: 'button', onclick: () => clear() });
+  const wipe = h('button', { class: 'pill icon', type: 'button', onclick: () => clear() }, icon('trash'));
+  // Icons alone at the right end (owner's choice for this bar): the shared button of the columns keeps its work.
+  comfort.button.classList.add('icon');
+  comfort.button.dataset.tip = 'Columns';
+  comfort.button.setAttribute('aria-label', 'Columns');
+  fill(comfort.button, icon('tune'));
   const olderButton = h('button', { class: 'pill', type: 'button', hidden: true, onclick: () => older() }, 'Show older');
   const failed = h('div', {});
   const note = h('p', { class: 'xr-note', role: 'status', hidden: true });
-  const el = h('section', { class: 'xr-bottom' }, h('div', { class: 'bar' }, search, seg, onlyChip, follow, wipe, comfort.button, olderButton), failed, note, table);
+  const el = h('section', { class: 'xr-bottom' }, h('div', { class: 'bar' }, search, seg, onlyChip, follow, olderButton, h('span', { class: 'bar-gap' }), wipe, comfort.button), failed, note, table);
 
   // A request that arrived at a node is no event of Milestone: its source is the node's name.
   const isHook = (e) => e.sourceKind === 'hook';
@@ -184,9 +189,8 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
   function paint() {
     onlyChip.hidden = !onRulePage();
     olderButton.hidden = !more || chosen === 'events';
-    const word = chosen === 'events' ? 'Clear' : 'Clear…';
-    if (wipe.textContent !== word) wipe.textContent = word;
-    wipe.dataset.tip = chosen === 'events' ? 'Clear the events' : chosen === 'runs' ? 'Clear the run log' : 'Clear the events and the run log';
+    const tip = chosen === 'events' ? 'Clear the events' : chosen === 'runs' ? 'Clear the run log…' : 'Clear the events and the run log…';
+    if (wipe.dataset.tip !== tip) { wipe.dataset.tip = tip; wipe.setAttribute('aria-label', tip); }
     const someEvents = events.length > 0 || held.length > 0 || leftOut > 0;
     // With "Only this rule" others may have runs though this list is empty.
     const someRuns = runs.length > 0 || isOnly();

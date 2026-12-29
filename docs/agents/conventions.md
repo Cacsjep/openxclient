@@ -1424,7 +1424,7 @@ and watched.
   run older than the rule's `modified` says that the way shown may not match. "Only this rule" without a stored rule
   shows no runs.
 - **The log** (`xbottom.js`, owner: "the same as our other logs") is built as the logs of 4.5.3: a bar (search, All /
-  Events / Runs, "Only this rule", "Follow", "Clear", "Columns", "Show older") over an `ak-table` with `tableComfort`
+  Events / Runs, "Only this rule", "Follow", "Show older", and at the right end the icon buttons to clear and for the columns) over an `ak-table` with `tableComfort`
   (kept in `oxc.xrules.log.*`; Time and Canvas always stay), every cell one line, newest first. Columns: **Time**;
   **Kind**, an icon with "Event" or "Run" as its name and tip, at a run that of the node that started it (`ICONS` of
   the canvas; blue, red where an action failed, quiet where it was stopped), at an event that of its source's kind,

@@ -747,7 +747,10 @@ export function tableComfort(table, { hidden: hiddenKey, widths: widthsKey, fixe
   // Set a frame later, as a message that wraps anew changes the height of the table.
   new ResizeObserver(() => requestAnimationFrame(() => table.style.setProperty('--comfy-seen', `${table.clientWidth}px`))).observe(table);
   let fitting = 0;
-  new MutationObserver(() => { lay(); clearTimeout(fitting); fitting = setTimeout(fit, 30); }).observe(table, { childList: true, subtree: true });
+  // New rows get their widths before the next frame too (a list that follows what happens would flash
+  // otherwise: rows first as wide as their words, then as wide as their columns); once more a moment later,
+  // when the table has finished writing itself.
+  new MutationObserver(() => { lay(); fit(); clearTimeout(fitting); fitting = setTimeout(fit, 30); }).observe(table, { childList: true, subtree: true });
   const button = h('button', { class: 'pill', type: 'button', 'aria-haspopup': 'dialog' }, 'Columns');
   button.addEventListener('click', async () => {
     const free = all.filter((c) => !fixed.includes(c.key));
