@@ -6,6 +6,7 @@ const WORDS = {
   event: 'milestone motion alarm trigger camera input',
   hook: 'webhook api rest incoming url call',
   modbus: 'plc register coil sensor read',
+  metadata: 'onvif person vehicle plate analytics object',
   time: 'timer cron interval daily every',
   button: 'manual test press start',
   schedule: 'hours night weekday condition',

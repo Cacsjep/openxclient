@@ -9,6 +9,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
+- **Metadata in XRules**: A rule can start from what a camera's metadata says, with its values picked from recorded metadata.
 - **XRules**: Build your own rules from events, HTTP requests in and out, Modbus, time, logic and actions on a canvas, with data points you can show on maps and dashboards; XVideo-Wall entries are rules now. See the docs for the limits.
 - **Jump to bookmarks**: The jump buttons beside Play in the Archive can go to the next or previous bookmark of the camera or of the whole view.
 

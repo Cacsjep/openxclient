@@ -14,7 +14,7 @@ const HELP_KEY = 'oxc.xrules.help'; // '1': the help was open in the dialog of a
 onReset(() => keep(HELP_KEY, null));
 
 /** The kinds a rule starts at, which is what can be tried. */
-export const STARTS = ['event', 'time', 'hook', 'modbus', 'button'];
+export const STARTS = ['event', 'time', 'hook', 'modbus', 'metadata', 'button'];
 const TEST_TIP = 'Shows what would happen now and changes nothing.';
 
 /** A rich text of the help: `code` and **strong** marks in a string, { code } for what somebody typed. */

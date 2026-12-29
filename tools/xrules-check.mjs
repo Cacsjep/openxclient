@@ -7,7 +7,9 @@ import { readFileSync } from 'node:fs';
 import { bare, isStep, restored, keeps, draftOf } from '../web/js/xsecret.js';
 import { differs } from '../web/js/xwords.js';
 import { N, HELP, curl, callUrl, gets, sample } from '../web/js/xhelp.js';
-import { problems, pathOk, pickNameOk } from '../web/js/xcheck.js';
+import { problems, pathOk, pickNameOk, metaPathOk, META } from '../web/js/xcheck.js';
+import { pickNames } from '../web/js/xwords.js';
+import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
 const node = (patch) => ({ id: 'n1', x: 0, y: 0, auth: 'bearer', url: 'http://vms.example/a', secret: {}, ...patch });
 const state = (patch) => JSON.stringify({ nodes: [node(patch)], wires: [] });
@@ -125,10 +127,62 @@ assert.deepEqual(bad({ kind: 'button', label: 'x'.repeat(61) }), ['label']);
 
 console.log('XRules checks: in order.');
 
+// ---------- "Metadata arrives": paths, checks and what "Pick from recordings" makes of a packet
+
+for (const path of ['@ObjectId', 'Appearance/Class/Type', 'Message/Message/Data/SimpleItem[Name="text"]/@Value', 'A[Name="a/b]c"]/B', 'x.y-z_1', 'a/'.repeat(15) + 'b']) assert.ok(metaPathOk(path), path);
+for (const path of ['A[Name="a\nb"]', '', '/a', 'a/', 'a//b', '@a/b', 'a/@', '1a', 'a b', 'a[1]', 'a[Name=x]', 'a[Name="x"y"]', 'a/'.repeat(16) + 'b', 'a'.repeat(301)]) assert.ok(!metaPathOk(path), path);
+
+const meta = (patch) => ({ kind: 'metadata', device: 'd', what: 'object', where: [], picks: [], fires: 'begins', ...patch });
+assert.deepEqual(bad(meta({ where: [{ path: '', is: 'is', value: '' }, { path: 'a b', is: 'above', value: 'x' }] })), ['wherePath:1', 'whereValue:1']);
+assert.deepEqual(bad(meta({ where: [{ path: 'a', is: 'there' }, { path: 'a', is: 'below', value: '2.5' }] })), []);
+assert.deepEqual(bad(meta({ picks: [{ name: '', path: '' }, { name: 'rule', path: 'a' }, { name: 't', path: 'a//' }, { name: 't', path: 'a' }] })), ['pickName:1', 'pickPath:2', 'pickName:3']);
+assert.deepEqual(bad(meta({ where: Array(5).fill({ path: 'a', is: 'there' }), picks: Array.from({ length: 9 }, (_, i) => ({ name: `v${i}`, path: 'a' })) })), ['where', 'picks']);
+assert.deepEqual(bad(meta({ what: 'event', topic: 'a\nb' })), ['topic']);
+assert.deepEqual(pickNames([meta({ picks: [{ name: 'plate', path: 'a' }] })]), ['plate']);
+
+// A packet as the tree reads it, without a DOM: only localName, attributes and childNodes.
+const el = (localName, attrs = {}, ...kids) => ({ nodeType: 1, localName, attributes: Object.entries(attrs).map(([name, value]) => ({ name, localName: name, prefix: null, value })),
+  childNodes: kids.map((k) => (typeof k === 'string' ? { nodeType: 3, nodeValue: k } : k)) });
+const packet = el('MetadataStream', {},
+  el('VideoAnalytics', {}, el('Frame', { UtcTime: 'x' }, el('Object', { ObjectId: '9' }, el('Appearance', {}, el('Class', {}, el('Type', { Likelihood: '0.5' }, ' Human ')))))),
+  el('Event', {}, el('NotificationMessage', {}, el('Topic', {}, ' a:B/C/Plates '), el('Message', {}, el('Message', {}, el('Data', {}, el('SimpleItem', { Name: 'text', Value: 'ABC123' })))))));
+const lines = linesOf(packet);
+const line1 = (name) => lines.find((l) => l.name === name);
+assert.equal(line1('Frame').attrs[0].sel, null); // outside an item nothing is pressable
+assert.equal(line1('Object').attrs[0].sel.path, '@ObjectId');
+assert.deepEqual([line1('Type').text.value, line1('Type').text.sel.path, line1('Type').text.sel.what], ['Human', 'Appearance/Class/Type', 'object']);
+assert.equal(line1('Type').attrs[0].sel.path, 'Appearance/Class/Type/@Likelihood');
+const item = line1('SimpleItem').attrs[1].sel;
+assert.deepEqual([item.path, item.what, item.topic], ['Message/Message/Data/SimpleItem[Name="text"]/@Value', 'event', 'a:B/C/Plates']);
+assert.equal(line1('Topic').text.sel.path, 'Topic');
+assert.equal(proposed(item), 'text');
+assert.equal(proposed(line1('Type').text.sel), 'type');
+assert.equal(proposed(line1('Type').attrs[0].sel), 'likelihood');
+// Siblings of one name are told apart by Name only where they differ; a quote cannot be written.
+const pair = [el('Value', { Name: 'a' }), el('Value', { Name: 'b' })];
+assert.equal(segmentOf(pair[0], pair).text, 'Value[Name="a"]');
+assert.equal(segmentOf(pair[0], [pair[0]]).text, 'Value');
+assert.equal(segmentOf(el('SimpleItem', { Name: 'a"b' }), []).text, 'SimpleItem');
+assert.equal(pathOf([{ text: 'a'.repeat(301) }]), null);
+assert.deepEqual([nameFor('text', []), nameFor('text', ['text']), nameFor('1 x', []), nameFor('rule', []), nameFor('???', [])], ['text', 'text2', 'x', 'rule2', 'value']);
+assert.ok(pickNameOk(nameFor('a'.repeat(40), ['a'.repeat(24)])));
+assert.ok(linesOf(el('R', {}, ...Array.from({ length: 2000 }, () => el('a')))).length === LINES_AT_MOST);
+
+// Taking a value of an object with "Human" chosen at the left adds that condition, once.
+const empty = { what: 'object', topic: '', where: [], picks: [] };
+const human = { what: 'object', name: 'Human' };
+const first = takeValue(empty, line1('Type').attrs[0].sel, human);
+assert.deepEqual(first.where, [{ path: 'Appearance/Class/Type', is: 'is', value: 'Human' }]);
+assert.equal(takeValue(first, line1('Object').attrs[0].sel, human).where.length, 1);
+assert.equal(takeValue(empty, line1('Type').attrs[0].sel, null).where.length, 0);
+assert.ok(!differsItem(empty, line1('Type').text.sel) && differsItem(empty, item) && !differsItem({ what: 'event', topic: item.topic }, item));
+
+console.log('XRules metadata: in order.');
+
 // ---------- the help
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-const sources = Object.fromEntries(['src/xhttp.rs', 'src/api.rs', 'src/api/xrules.rs', 'src/xrules.rs', 'src/xmodbus.rs', 'src/xengine.rs', 'src/wall.rs', 'src/points.rs'].map((f) => [f, read(f)]));
+const sources = Object.fromEntries(['src/xhttp.rs', 'src/api.rs', 'src/api/xrules.rs', 'src/xrules.rs', 'src/xmodbus.rs', 'src/xengine.rs', 'src/wall.rs', 'src/points.rs', 'src/xmeta.rs'].map((f) => [f, read(f)]));
 /** The number a pattern finds in a Rust file; `8 * 1024` and `86_400` are read as written. */
 function rust(file, pattern) {
   const found = pattern.exec(sources[file]);
@@ -156,9 +210,12 @@ const service = {
   wallCell: rust('src/wall.rs', /!\(1\.\.=(\d+)\)\.contains\(&c\)/),
   forLeast: constant('src/wall.rs', 'FOR_LEAST'), forMost: constant('src/wall.rs', 'FOR_MOST'),
   shownEvery: rust('src/wall.rs', /const ONCE_PER: Duration = Duration::from_secs\((\d+)\);/),
+  metaWhere: constant('src/xmeta.rs', 'WHERE_AT_MOST'), metaPath: constant('src/xmeta.rs', 'PATH_AT_MOST'), metaSteps: constant('src/xmeta.rs', 'STEPS_AT_MOST'),
+  metaValue: constant('src/xmeta.rs', 'VALUE_AT_MOST'), metaGapMs: constant('src/xmeta.rs', 'GAP_MS'), metaTopic: constant('src/xmeta.rs', 'TOPIC_AT_MOST'), metaDevices: constant('src/xengine.rs', 'FOLLOWED_AT_MOST'),
   points: constant('src/points.rs', 'POINTS_AT_MOST'), text: constant('src/points.rs', 'TEXT_MOST'),
 };
 assert.deepEqual(N, service);
+assert.deepEqual(META, { where: N.metaWhere, path: N.metaPath, steps: N.metaSteps, value: N.metaValue, picks: N.picks, topic: N.metaTopic });
 
 // Every "Read more" goes to a heading the documentation has.
 const headings = new Set([...read('site/src/content/docs/guide/xrules.md').matchAll(/^#{2,4} (.+?)\r?$/gm)].map((m) => m[1].toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replaceAll(' ', '-')));

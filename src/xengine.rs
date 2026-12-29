@@ -19,13 +19,16 @@ use uuid::Uuid;
 
 use crate::api::Why;
 use crate::events::Event;
+use crate::imageserver::{self, Client};
 use crate::milestone::Milestone;
 use crate::points::{Now, Points, Refused as PointRefused};
-use crate::recorders::Recorders;
+use crate::ptz::UserToken;
+use crate::recorders::{OwnToken, Recorders};
 use crate::store::Store;
 use crate::sync::Conn;
 use crate::wall::{Link, Show, Shown, Wall, When, Who};
 use crate::xhttp::{self, Picked};
+use crate::xmeta;
 use crate::xmodbus::{self, Fault, Fires};
 use crate::xrules::{applied, is_action, set_from, title, words, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
 
@@ -53,6 +56,15 @@ pub const PAGES_PER_USER: usize = 4;
 pub const POLLED_AT_MOST: usize = 200;
 /// Different Modbus devices (`host:port`) the rules that are on may name.
 const NAMED_AT_MOST: usize = xmodbus::DEVICES_AT_MOST;
+/// Different metadata devices the rules that are on follow, each over one connection.
+pub const FOLLOWED_AT_MOST: usize = 32;
+/// A metadata device that says nothing at all for this long, neither packet nor status, has lost its connection
+/// ([M] 2026 R2: a status comes every 4 s also when there is no metadata).
+const SILENT_FOR: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 30_000 });
+/// What is waited before a metadata device is asked again after this many failures in a row.
+const RETRY: [Duration; 5] = if cfg!(test) { [Duration::from_millis(50); 5] } else { [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10), Duration::from_secs(30)] };
+/// What a "Metadata arrives" node says while its device is followed.
+const FOLLOWING: &str = "Following";
 /// A second as `every` of a "Modbus value" node counts it.
 const SECOND: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1000 });
 /// After this many readings in a row that failed, this many seconds lie between tries: of a unit
@@ -212,7 +224,7 @@ struct How {
 
 /// What started a run, for the places in braces of an HTTP request and for its row in the log.
 /// `said`: what the event and its source are called where Milestone has no item for them. `kind`:
-/// "event", "hook", "button" or "modbus". `id`: the event's, as the feed has it; empty where none.
+/// "event", "hook", "button", "modbus" or "metadata". `id`: the event's, as the feed has it; empty where none.
 struct Came {
     kind: &'static str,
     id: String,
@@ -234,10 +246,13 @@ struct Live {
     /// How each wait of `memory` was started, by the id of the wait. At most as many as the core
     /// lets wait.
     waiting: HashMap<u64, How>,
-    /// By action node, what was last done; by "Modbus value" node, what it reads and since when.
+    /// By action node, what was last done; by "Modbus value" node, what it reads and since when; by "Metadata
+    /// arrives" node, whether its device is followed.
     last: HashMap<String, Last>,
     /// By "Modbus value" node.
     polls: HashMap<String, Polled>,
+    /// By "Metadata arrives" node, what it remembers from one packet to the next.
+    metas: HashMap<String, xmeta::Memory>,
     /// By the node a run stopped at: when a row last said so, and how many more were left out
     /// since. At most one entry a node of the rule.
     quiet: HashMap<String, (i64, u64)>,
@@ -291,6 +306,30 @@ fn devices_of(rule: &Rule) -> impl Iterator<Item = String> + '_ {
     })
 }
 
+/// What a "Metadata arrives" node watches for.
+fn watch_of(node: &Node) -> Option<&xmeta::Watch> {
+    match &node.kind {
+        Kind::Metadata(watch) => Some(watch),
+        _ => None,
+    }
+}
+
+/// The metadata devices the nodes of a rule name, in small letters.
+fn sensors_of(rule: &Rule) -> impl Iterator<Item = String> + '_ {
+    rule.nodes.iter().filter_map(watch_of).filter(|w| !w.device.is_empty()).map(|w| w.device.to_ascii_lowercase())
+}
+
+/// The login the service follows metadata with.
+fn service_token(recorders: Arc<Recorders>) -> UserToken {
+    Arc::new(move |fresh| {
+        let recorders = recorders.clone();
+        Box::pin(async move {
+            let token = recorders.token.get().await.map_err(|e| e.message)?;
+            if fresh { recorders.token.refused(&token).await.map_err(|e| e.message) } else { Ok(token) }
+        })
+    })
+}
+
 /// How many "Modbus value" nodes a rule has.
 fn polls_of(rule: &Rule) -> usize {
     rule.nodes.iter().filter(|n| matches!(n.kind, Kind::Modbus(_))).count()
@@ -309,7 +348,7 @@ struct Due {
 
 impl Live {
     fn new(rule: Rule) -> Live {
-        Live { rule: Arc::new(rule), memory: Memory::default(), waiting: HashMap::new(), last: HashMap::new(), polls: HashMap::new(), quiet: HashMap::new(), written: HashMap::new() }
+        Live { rule: Arc::new(rule), memory: Memory::default(), waiting: HashMap::new(), last: HashMap::new(), polls: HashMap::new(), metas: HashMap::new(), quiet: HashMap::new(), written: HashMap::new() }
     }
 
     fn settle(&mut self, run: Run, how: How, now: i64) -> Due {
@@ -365,7 +404,7 @@ fn short(value: &str) -> String {
 }
 
 /// The picked values of a run, as its row says them.
-fn shown(picks: &[Picked]) -> Vec<String> {
+pub(crate) fn shown(picks: &[Picked]) -> Vec<String> {
     let mut left = SHOWN_IN_ALL;
     picks
         .iter()
@@ -379,7 +418,7 @@ fn shown(picks: &[Picked]) -> Vec<String> {
 
 /// What started a run, as its row keeps it: `{kind, at}`, of an event also `id`, `event` (the id
 /// of its type), `sourceKind` and `source` (the id of its source), of a node that is no event of
-/// Milestone `source` (its label). `kind`: "event", "hook", "button", "modbus", and without
+/// Milestone `source` (its label). `kind`: "event", "hook", "button", "modbus", "metadata", and without
 /// anything that came "time" (the clock) or "test" (by hand). Never anything of a request.
 fn cause(how: &How) -> Value {
     let Some(came) = &how.came else { return json!({ "kind": if how.test { "test" } else { "time" }, "at": how.at }) };
@@ -517,6 +556,8 @@ pub struct XRules {
     store: Arc<Store>,
     conn: Arc<Conn>,
     recorders: Arc<Recorders>,
+    /// Where the metadata devices are, and how long things are waited for.
+    live: Arc<crate::live::Live>,
     wall: Arc<Wall>,
     points: Arc<Points>,
     held: Mutex<HashMap<Uuid, Live>>,
@@ -536,18 +577,19 @@ pub struct XRules {
     sockets: crate::live::Sockets,
     /// The connections to Modbus devices.
     modbus: xmodbus::Devices,
-    /// A rule changed: the reading of Modbus devices looks which there are.
+    /// A rule changed: the reading of Modbus devices and the following of metadata devices look which there are.
     poll: Notify,
 }
 
 impl XRules {
-    pub fn new(store: Arc<Store>, conn: Arc<Conn>, recorders: Arc<Recorders>, wall: Arc<Wall>, points: Arc<Points>) -> Arc<XRules> {
+    pub fn new(store: Arc<Store>, conn: Arc<Conn>, recorders: Arc<Recorders>, wall: Arc<Wall>, points: Arc<Points>, live: Arc<crate::live::Live>) -> Arc<XRules> {
         carry_over(&store);
         let held = store.xrules().into_iter().map(|r| (r.id, Live::new(r))).collect();
         Arc::new(XRules {
             store,
             conn,
             recorders,
+            live,
             wall,
             points,
             held: Mutex::new(held),
@@ -624,6 +666,13 @@ impl XRules {
                     devices.extend(held.values().filter(|l| l.rule.enabled && l.rule.id != rule.id).flat_map(|l| devices_of(&l.rule)));
                     if devices.len() > NAMED_AT_MOST {
                         return Err(Refused::Invalid(format!("Rules that are on name at most {NAMED_AT_MOST} different Modbus devices. Switch a rule that names others off.")));
+                    }
+                }
+                let mut sensors: HashSet<String> = sensors_of(&rule).collect();
+                if !sensors.is_empty() {
+                    sensors.extend(held.values().filter(|l| l.rule.enabled && l.rule.id != rule.id).flat_map(|l| sensors_of(&l.rule)));
+                    if sensors.len() > FOLLOWED_AT_MOST {
+                        return Err(Refused::Invalid(format!("Rules that are on follow at most {FOLLOWED_AT_MOST} different metadata devices. Switch a rule that follows others off.")));
                     }
                 }
                 let mut others: Vec<&Rule> = held.values().map(|l| l.rule.as_ref()).collect();
@@ -1022,6 +1071,207 @@ impl XRules {
         }
     }
 
+    // ---------- metadata devices
+
+    /// The devices rules that are on follow: those of their complete "Metadata arrives" nodes.
+    fn followed_devices(&self) -> HashSet<String> {
+        let held = self.held();
+        let watches = held.values().filter(|l| l.rule.enabled).flat_map(|l| l.rule.nodes.iter()).filter_map(watch_of);
+        watches.filter(|w| w.lacks().is_none()).map(|w| w.device.to_ascii_lowercase()).collect()
+    }
+
+    /// The complete nodes of rules that are on that watch `device`: each rule as it is now with the place of the node.
+    fn watching(&self, device: &str) -> Vec<(Arc<Rule>, usize)> {
+        let held = self.held();
+        let mut all = vec![];
+        for live in held.values().filter(|l| l.rule.enabled) {
+            for (at, node) in live.rule.nodes.iter().enumerate() {
+                if watch_of(node).is_some_and(|w| w.lacks().is_none() && w.device.eq_ignore_ascii_case(device)) {
+                    all.push((live.rule.clone(), at));
+                }
+            }
+        }
+        all
+    }
+
+    /// Whether a rule that is on still has a node that watches `device`.
+    fn watched(&self, device: &str) -> bool {
+        !self.watching(device).is_empty()
+    }
+
+    /// What the nodes of `device` say of it: told only where that changes.
+    fn say_of_device(&self, device: &str, ok: bool, said: &str) {
+        let now = Utc::now().timestamp_millis();
+        let mut told = vec![];
+        for live in self.held().values_mut().filter(|l| l.rule.enabled) {
+            let rule = live.rule.clone();
+            let mut changed = false;
+            for node in rule.nodes.iter().filter(|n| watch_of(n).is_some_and(|w| w.lacks().is_none() && w.device.eq_ignore_ascii_case(device))) {
+                if live.last.get(&node.id).is_none_or(|last| last.ok != ok || last.said != said) {
+                    live.last.insert(node.id.clone(), Last { time: now, ok, said: said.to_string() });
+                    changed = true;
+                }
+            }
+            if changed {
+                told.push(rule.id);
+            }
+        }
+        for id in told {
+            self.tell(Told::Status(id));
+        }
+    }
+
+    /// Follows one device as long as a rule watches it, connecting again after a connection that ended.
+    async fn follow_metadata(self: Arc<Self>, device: String) -> String {
+        let token = service_token(self.recorders.clone());
+        let key = format!("metadata {device}");
+        let mut failures = 0u32;
+        while self.watched(&device) {
+            let began = tokio::time::Instant::now();
+            let Some(why) = self.follow_connection(&device, &token).await else { break };
+            if began.elapsed() >= self.live.pace.healthy {
+                failures = 0;
+            }
+            failures = failures.saturating_add(1);
+            // Where the device is recorded is asked anew: it may have moved.
+            self.live.forget(&device);
+            crate::log::trouble("xrules", &key, &format!("a metadata device cannot be followed {} {}", crate::log::kv("device", &device), crate::log::kv("said", &why)));
+            self.say_of_device(&device, false, &why);
+            let until = tokio::time::Instant::now() + crate::live::back_off(&RETRY, failures);
+            while tokio::time::Instant::now() < until && self.watched(&device) {
+                tokio::time::sleep_until(until.min(tokio::time::Instant::now() + LOOK)).await;
+            }
+        }
+        crate::log::forget("xrules", &key);
+        device
+    }
+
+    /// The connection of a metadata device, asked to send what it has as it comes.
+    async fn metadata_connection(&self, device: &str, token: &UserToken) -> Result<(Client, OwnToken), String> {
+        let r = self.live.place_of("metadata", device).await.map_err(|(_, text)| text)?.recorder;
+        let own = OwnToken::get(token).await?;
+        let (addresses, _) = self.live.recorders.addresses(&r).await?;
+        let io = imageserver::dial(&addresses, &r.host, r.tls, self.live.recorders.trust(), self.live.pace.dial).await.map_err(|e| crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why))?;
+        let mut client = Client::metadata_live(io, device);
+        match tokio::time::timeout(self.live.pace.dial, client.connect(&own.token)).await {
+            Ok(Ok(Ok(()))) => {}
+            Ok(Ok(Err(reason))) => {
+                if crate::live::token_trouble(&reason) {
+                    own.refused().await;
+                }
+                return Err(format!("{} refused the metadata: {}.", r.name, reason.replace(&own.token, "<token>").trim_end_matches('.')));
+            }
+            // What a recording server does for a device that is disabled or that it does not know.
+            Ok(Err(_)) => return Err(format!("{} {}", r.name, crate::metadata::NOTHING)),
+            Err(_) => return Err(format!("{} did not answer the request for metadata.", r.name)),
+        }
+        client.listen().await?;
+        Ok((client, own))
+    }
+
+    /// One connection, until it ends: why it did, or None when no rule watches the device any more.
+    async fn follow_connection(self: &Arc<Self>, device: &str, token: &UserToken) -> Option<String> {
+        let (mut client, mut own) = match self.metadata_connection(device, token).await {
+            Ok(open) => open,
+            Err(why) => return Some(why),
+        };
+        let recheck = self.live.pace.recheck;
+        let mut look = tokio::time::interval(LOOK);
+        let mut last = tokio::time::Instant::now();
+        let mut heard = false;
+        loop {
+            tokio::select! {
+                event = client.next() => match event {
+                    imageserver::Event::Closed(why) => return Some(why),
+                    imageserver::Event::Reply { connected: Some(false), .. } => {
+                        own.refused().await;
+                        return Some("The recording server did not take the renewed token.".into());
+                    }
+                    event @ (imageserver::Event::Metadata { .. } | imageserver::Event::Status(_)) => {
+                        last = tokio::time::Instant::now();
+                        if !heard {
+                            heard = true;
+                            crate::log::recovered("xrules", &format!("metadata {device}"), &format!("following the metadata device {device}"));
+                            self.say_of_device(device, true, FOLLOWING);
+                        }
+                        if let imageserver::Event::Metadata { timestamp_ms, data } = event {
+                            self.metadata_packet(device, i64::try_from(timestamp_ms).unwrap_or(i64::MAX), &data);
+                        }
+                    }
+                    _ => {}
+                },
+                _ = look.tick() => {
+                    if !self.watched(device) {
+                        return None;
+                    }
+                    // A rule saved meanwhile starts with nothing said.
+                    if heard {
+                        self.say_of_device(device, true, FOLLOWING);
+                    }
+                    if last.elapsed() >= SILENT_FOR {
+                        return Some(format!("The recording server sent nothing of this device for {} s.", SILENT_FOR.as_secs()));
+                    }
+                }
+                _ = tokio::time::sleep_until(own.due(recheck).into()) => {
+                    if let Some(fresh) = own.renewed().await {
+                        if let Err(why) = client.update_token(&fresh).await {
+                            return Some(why);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// One packet of a device: parsed once for all nodes that watch it, looked at outside the lock, and the rules it
+    /// starts are run. `time` is the packet's own.
+    fn metadata_packet(self: &Arc<Self>, device: &str, time: i64, data: &[u8]) {
+        // A cut packet is no XML: it is not looked into.
+        if data.len() > crate::metadata::XML_AT_MOST {
+            return;
+        }
+        let watching = self.watching(device);
+        if watching.is_empty() {
+            return;
+        }
+        let (text, _) = crate::metadata::xml_of(data);
+        let Some(doc) = crate::metadata::document(&text) else { return };
+        let found: Vec<(Arc<Rule>, usize, xmeta::Match)> = watching
+            .into_iter()
+            .filter_map(|(rule, at)| {
+                let found = watch_of(rule.nodes.get(at)?)?.matched(&doc)?;
+                Some((rule, at, found))
+            })
+            .collect();
+        if found.is_empty() {
+            return;
+        }
+        let values = self.points.values();
+        let now = now_at(Utc::now().timestamp_millis(), &values);
+        let mut due = vec![];
+        {
+            let mut held = self.held();
+            for (seen, at, found) in found {
+                // Not for a rule that was switched off or saved meanwhile.
+                let Some(live) = held.get_mut(&seen.id).filter(|l| l.rule.enabled && l.rule.modified == seen.modified) else { continue };
+                let rule = live.rule.clone();
+                let Some(node) = rule.nodes.get(at) else { continue };
+                let Some(watch) = watch_of(node) else { continue };
+                if !live.metas.entry(node.id.clone()).or_default().starts(watch.fires, time, &found) {
+                    continue;
+                }
+                let label = [&node.label, &watch.device_name].into_iter().find(|l| !l.is_empty()).unwrap_or(&rule.name).clone();
+                let by = Came { kind: "metadata", id: String::new(), event: String::new(), source: String::new(), said: Some(("Metadata".to_string(), label)) };
+                let Some(run) = live.memory.fire(&rule, &node.id, Moment { picks: &found.values, ..now }) else { continue };
+                due.push((node.id.clone(), live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at)));
+            }
+        }
+        for (node, due) in due {
+            crate::debug!("rule fired {} event=metadata node={node}", crate::log::kv("rule", &due.rule.name));
+            self.carry(due);
+        }
+    }
+
     // ---------- time
 
     /// Time went on to `now`: the waits that are over, and the "Time" nodes whose minute it is.
@@ -1055,8 +1305,8 @@ impl XRules {
         until.map_or(TICK, |u| u.clamp(Duration::from_millis(10), TICK))
     }
 
-    /// The clock, the writer of the run log and the reading of Modbus devices: run as long as the
-    /// service.
+    /// The clock, the writer of the run log, the reading of Modbus devices and the following of metadata devices:
+    /// run as long as the service.
     pub async fn run(self: Arc<Self>) {
         let clock = async {
             loop {
@@ -1074,15 +1324,23 @@ impl XRules {
         let poller = async {
             let mut devices = FuturesUnordered::new();
             let mut followed = HashSet::new();
+            let mut sensors = FuturesUnordered::new();
+            let mut watched = HashSet::new();
             loop {
                 for device in self.polled_devices() {
                     if followed.insert(device.clone()) {
                         devices.push(self.clone().follow_device(device));
                     }
                 }
+                for device in self.followed_devices() {
+                    if watched.len() < FOLLOWED_AT_MOST && watched.insert(device.clone()) {
+                        sensors.push(self.clone().follow_metadata(device));
+                    }
+                }
                 tokio::select! {
                     _ = self.poll.notified() => {}
                     Some(device) = devices.next(), if !devices.is_empty() => { followed.remove(&device); }
+                    Some(device) = sensors.next(), if !sensors.is_empty() => { watched.remove(&device); }
                 }
             }
         };
@@ -1116,6 +1374,7 @@ impl XRules {
             let picks = match rule.node(node).map(|n| &n.kind) {
                 Some(Kind::Hook(hook)) => hook.pick(&xhttp::Arrived::default()),
                 Some(Kind::Modbus(reading)) => vec![(reading.name.clone(), None)],
+                Some(Kind::Metadata(watch)) => watch.picks.iter().map(|p| (p.name.clone(), None)).collect(),
                 _ => vec![],
             };
             let now = Moment { picks: &picks, ..now };
@@ -1503,7 +1762,8 @@ mod tests {
         let recorders = Arc::new(Recorders::new(conn.clone(), store.clone()));
         let wall = Wall::new(store.clone(), conn.clone());
         let points = Points::new(store.clone());
-        let hub = XRules::new(store, conn.clone(), recorders, wall.clone(), points.clone());
+        let live = crate::live::Live::new(conn.clone(), recorders.clone(), store.clone());
+        let hub = XRules::new(store, conn.clone(), recorders, wall.clone(), points.clone(), live);
         (conn, wall, points, hub)
     }
 
@@ -2170,6 +2430,97 @@ mod tests {
         let asked = requests(&device);
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(requests(&device), asked);
+    }
+
+    const NOBODY: &str = "<m><VideoAnalytics><Frame/></VideoAnalytics></m>";
+    const SOMEBODY: &str = "<m><VideoAnalytics><Frame><Object ObjectId=\"1\"><Appearance><Class><Type>Human</Type></Class></Appearance></Object></Frame></VideoAnalytics></m>";
+
+    /// A hub at the stand-in of a recording server whose metadata device sends live, at first a packet with nothing in it.
+    async fn following() -> (crate::live::tests::Bench, Arc<Points>, Arc<XRules>) {
+        let b = crate::live::tests::bench(crate::live::Limits::default()).await;
+        b.fake.set(|s| s.live_metadata = Some(NOBODY.into()));
+        let wall = Wall::new(b.store.clone(), b.live.conn.clone());
+        let points = Points::new(b.store.clone());
+        let hub = XRules::new(b.store.clone(), b.live.conn.clone(), b.recorders.clone(), wall, points.clone(), b.live.clone());
+        tokio::spawn(hub.clone().run());
+        (b, points, hub)
+    }
+
+    /// A rule whose node "a" starts when a human is seen, and counts one.
+    fn watching_rule(point: Uuid, device: &str) -> Rule {
+        counting(point, json!({ "kind": "metadata", "device": device, "where": [{ "path": "Appearance/Class/Type", "is": "is", "value": "Human" }], "picks": [{ "name": "class", "path": "Appearance/Class/Type" }] }), None)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_rule_starts_when_the_metadata_of_a_device_matches_and_carries_the_value_it_picks() {
+        let (b, points, hub) = following().await;
+        let point = points.add("Seen".into(), String::new(), 0.0).unwrap().id;
+        let id = hub.save(watching_rule(point, crate::live::tests::METADATA)).unwrap().id;
+        says(&hub, id, "Following").await;
+        hub.flush();
+        assert!(hub.store.rule_log(None, None, 10).is_empty(), "nothing is seen yet");
+        b.fake.set(|s| s.live_metadata = Some(SOMEBODY.into()));
+        let log = rows(&hub, 1).await;
+        assert_eq!((log[0].outcome.as_str(), &log[0].detail["values"]), ("Ran: 1 action ok", &json!(["class = Human"])));
+        assert_eq!((&log[0].detail["cause"]["kind"], &log[0].detail["cause"]["source"]), (&json!("metadata"), &json!("Door")));
+        // The same person still there is no new beginning.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(rows(&hub, 1).await.len(), 1);
+        assert_eq!(points.values().get(&point), Some(&Now::Number(1.0)));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_rules_of_one_device_share_one_connection_which_ends_with_the_last_of_them() {
+        let (b, points, hub) = following().await;
+        let point = points.add("Seen".into(), String::new(), 0.0).unwrap().id;
+        let one = hub.save(watching_rule(point, crate::live::tests::METADATA)).unwrap();
+        says(&hub, one.id, "Following").await;
+        let two = hub.save(watching_rule(point, crate::live::tests::METADATA)).unwrap();
+        says(&hub, two.id, "Following").await;
+        b.fake.set(|s| s.live_metadata = Some(SOMEBODY.into()));
+        rows(&hub, 2).await;
+        let connections = || b.fake.get(|s| s.connects.iter().filter(|c| c.contains(crate::live::tests::METADATA)).count());
+        assert_eq!((connections(), b.fake.get(|s| s.followed)), (1, 1));
+        let mut off = one.clone();
+        off.enabled = false;
+        hub.save(off).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!((connections(), b.fake.get(|s| s.followed)), (1, 1), "the other one still watches");
+        hub.remove(two.id).unwrap();
+        b.fake.until("the connection ends", |s| s.followed == 0).await;
+        assert_eq!(connections(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_metadata_connection_that_breaks_is_said_on_the_node_and_taken_up_again() {
+        let (b, points, hub) = following().await;
+        let point = points.add("Seen".into(), String::new(), 0.0).unwrap().id;
+        b.fake.set(|s| s.cut_metadata = true);
+        let id = hub.save(watching_rule(point, crate::live::tests::METADATA)).unwrap().id;
+        for _ in 0..500 {
+            if hub.status(id).unwrap().actions.get("a").is_some_and(|last| !last.ok) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let last = hub.status(id).unwrap().actions["a"].clone();
+        assert!(!last.ok && !last.said.is_empty(), "{last:?}");
+        b.fake.set(|s| s.cut_metadata = false);
+        says(&hub, id, "Following").await;
+        assert!(hub.status(id).unwrap().actions["a"].ok);
+    }
+
+    #[tokio::test]
+    async fn rules_that_are_on_follow_so_many_metadata_devices_and_no_more() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-metadata-most"));
+        let point = points.add("Seen".into(), String::new(), 0.0).unwrap().id;
+        let device = |n: usize| format!("00000000-0000-0000-0000-{n:012}");
+        for n in 0..FOLLOWED_AT_MOST {
+            hub.save(watching_rule(point, &device(n))).unwrap();
+        }
+        assert_eq!(hub.save(watching_rule(point, &device(FOLLOWED_AT_MOST))), Err(Refused::Invalid("Rules that are on follow at most 32 different metadata devices. Switch a rule that follows others off.".into())));
+        // One more rule of a device that is followed already is no more device.
+        assert!(hub.save(watching_rule(point, &device(0))).is_ok());
     }
 
     #[tokio::test]

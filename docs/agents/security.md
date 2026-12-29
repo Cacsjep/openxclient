@@ -78,6 +78,7 @@
 | The assistant's tools (5.10), `/api/find` and `/api/streams` | the user's own login, as the page: `find` reads each kind as its page does (recording servers, cameras and hardware filtered by `Me::sees`, dashboards and maps by the user's roles), `streams` reads only cameras `Me::sees` holds |
 | Background worker, reports, task clean-up, device licence figures, alarm states / priorities / definitions / close reasons (6.16), event types, their names and the plug-in kinds their sources can be, the event groups of alarm definitions and the events of a group (6.17; `rules::shared`) | service account (the user's own login while the service is not connected; what is kept is kept under the login that read it) |
 | XRules and XVideo-Wall: the events socket of the management server (6.18) | service account; what the pages then show is read with each user's own login |
+| XRules "Metadata arrives": the live metadata of the devices that rules that are on name (6.12); what the page shows to pick from is read with the user's own login and their right to play it | service account |
 | What a rule of XRules does at Milestone (user-defined event, output, bookmark; only administrators make rules) | service account; each in Activity as "XRules: <rule>" (4.4) |
 | Configuration changes on the events socket (`changes.rs`, 6.18) | service account |
 | Names of plug-in items and kinds (`plugin_things`, 6.17) | the user's own, kept per login |

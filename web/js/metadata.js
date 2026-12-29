@@ -10,7 +10,7 @@ import { EVERY, poll } from './status.js';
 const HOUR = 3_600_000;
 /** Longer XML is shown as it came: cut into lines and colours it would take the page long. */
 const PRETTY_AT_MOST = 200_000;
-const milliseconds = (t) => `${when(t, 'time')}.${String(new Date(t).getMilliseconds()).padStart(3, '0')}`;
+export const milliseconds = (t) => `${when(t, 'time')}.${String(new Date(t).getMilliseconds()).padStart(3, '0')}`;
 
 /** The tags and texts of XML in one pass, whatever it holds: what does not end is one last piece. */
 function pieces(xml) {
@@ -35,7 +35,7 @@ function pieces(xml) {
 }
 
 /** XML with every element on a line of its own, indented; an element with nothing but a text in it stays on one line. */
-function indented(xml) {
+export function indented(xml) {
   if (xml.length > PRETTY_AT_MOST) return xml;
   const tokens = pieces(xml);
   const starts = (t) => /^<[^/!?]/.test(t) && !t.endsWith('/>');
@@ -56,7 +56,7 @@ function indented(xml) {
 }
 
 /** The text with tag names and values in their colours: nodes, never markup. */
-function painted(text) {
+export function painted(text) {
   if (text.length > PRETTY_AT_MOST) return [text];
   const out = [];
   let at = 0;

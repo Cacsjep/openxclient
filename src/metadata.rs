@@ -18,11 +18,11 @@ use crate::ptz::UserToken;
 use crate::recorders::OwnToken;
 
 /// Packets in one answer.
-const PAGE: usize = 50;
+pub(crate) const PAGE: usize = 50;
 /// An answer ends at this much XML, however few packets it has then.
-const BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const BYTES: usize = 4 * 1024 * 1024;
 /// More of one packet is not sent to the page, and not looked into.
-const XML_AT_MOST: usize = 512 * 1024;
+pub(crate) const XML_AT_MOST: usize = 512 * 1024;
 /// An answer takes at most this long: what was read until then is given.
 const WITHIN: Duration = Duration::from_secs(10);
 /// How long a recording server may say nothing within one step back (`Back::step`).
@@ -52,6 +52,20 @@ impl Seat {
             *n += 1;
             Seat(user)
         })
+    }
+
+    /// Waits up to `within` for a place: who presses one thing after another asks again before the last answer is there.
+    pub async fn wait(user: &str, within: Duration) -> Option<Seat> {
+        let until = Instant::now() + within;
+        loop {
+            if let Some(seat) = Seat::take(user) {
+                return Some(seat);
+            }
+            if Instant::now() >= until {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 }
 
@@ -121,7 +135,7 @@ fn tally(list: &mut Vec<(String, u32)>, name: String, set: impl Fn(u32) -> u32) 
     }
 }
 
-fn class_of(object: roxmltree::Node) -> String {
+pub(crate) fn class_of(object: roxmltree::Node) -> String {
     let mut best: Option<(f32, &str)> = None;
     for class in object.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Class") {
         for kind in class.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Type") {
@@ -141,12 +155,16 @@ fn class_of(object: roxmltree::Node) -> String {
     }
 }
 
+/// The XML of a packet's bytes, at most `XML_AT_MOST` of them, and whether that cut it.
+pub(crate) fn xml_of(data: &[u8]) -> (String, bool) {
+    let text = String::from_utf8_lossy(&data[..data.len().min(XML_AT_MOST)]);
+    (text.trim_start_matches('\u{feff}').trim_end_matches('\0').trim().to_string(), data.len() > XML_AT_MOST)
+}
+
 /// One recorded packet as the page gets it.
 fn packet(time: i64, data: &[u8]) -> Value {
-    let text = String::from_utf8_lossy(&data[..data.len().min(XML_AT_MOST)]);
-    let text = text.trim_start_matches('\u{feff}').trim_end_matches('\0').trim();
-    let cut = data.len() > XML_AT_MOST;
-    let held = if cut { Holds::default() } else { holds(text) };
+    let (text, cut) = xml_of(data);
+    let held = if cut { Holds::default() } else { holds(&text) };
     json!({ "time": time, "size": data.len(), "xml": text, "cut": cut, "event": held.event, "objects": held.objects })
 }
 
@@ -301,6 +319,17 @@ mod tests {
         assert!(one.is_some() && two.is_some() && Seat::take("seat-test").is_none() && Seat::take("another").is_some());
         drop(one);
         assert!(Seat::take("seat-test").is_some());
+    }
+
+    #[tokio::test]
+    async fn who_waits_for_a_place_gets_the_one_that_is_given_back_or_none() {
+        let (one, _two) = (Seat::take("Wait-Test").unwrap(), Seat::take("wait-test").unwrap());
+        assert!(Seat::wait("wait-test", Duration::from_millis(120)).await.is_none());
+        let (got, ()) = tokio::join!(Seat::wait("wait-test", Duration::from_secs(5)), async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            drop(one);
+        });
+        assert!(got.is_some());
     }
 
     fn times(page: &Value) -> Vec<i64> {

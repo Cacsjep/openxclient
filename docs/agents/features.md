@@ -91,6 +91,9 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   change or every reading starts a rule) and written.
   Built, not yet seen working against a real system; no request was sent to or from a real device, and no real
   Modbus device was read or written.
+- XRules "Metadata arrives" (4.5.15, 4.5.16): a metadata device is followed live and starts a rule at a matching object
+  or event, with values picked from its recorded metadata. The page was not seen; the live stream of a real camera was
+  measured (6.12), the node not run against it.
 - Data points (4.5.15): numbers, on/off values and texts the service keeps, which rules change and compare, and which dashboards and maps
   show with their live value (4.5.10, 4.5.13). Built, not yet seen working against a real system; on dashboards and
   maps the page was seen with invented data in headless Chrome.

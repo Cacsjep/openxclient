@@ -550,7 +550,13 @@ impl Client {
         Client { framer: Framer { playback: true, metadata: true, ..Framer::default() }, privacy: false, ..Client::new(io, device, Picture::Raw) }
     }
 
-    /// Asks a microphone for its sound as it comes.
+    /// A connection for what a metadata device sends as it comes (`listen`). [M] 2026 R2: `connect` without
+    /// `multipartdata`, then `live`; the first packet follows at once, and a status every few seconds.
+    pub fn metadata_live(io: Box<dyn Io>, device: &str) -> Client {
+        Client { framer: Framer { metadata: true, ..Framer::default() }, privacy: false, ..Client::new(io, device, Picture::Raw) }
+    }
+
+    /// Asks a microphone for its sound, or a metadata device for its packets, as they come.
     pub async fn listen(&mut self) -> Result<(), String> {
         self.request += 1;
         self.write(method_call(self.request, "live", "<sendinitialimage>no</sendinitialimage>")).await

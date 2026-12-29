@@ -1301,6 +1301,25 @@ Two kinds speak Modbus TCP (`xmodbus.rs`, 5.13):
   at the device. One connection for each device, shared, closed after 60 s unused and after anything but an
   answer (an exception answer keeps it), at most 32 at once.
 
+One kind follows metadata (`xmeta.rs`; the protocol is 6.12):
+
+- **`metadata`, "Metadata arrives"** (starts a rule, as an event): `device` (the id of a metadata device) with `deviceName`,
+  `what` `object` (each `Object` of a frame) or `event` (each `NotificationMessage` whose topic is `topic`), up to 4
+  conditions `where` `{path, is, value}`, up to 8 `picks` `{name, path}` (names as those of a `hook`) and `fires`. The first
+  item of a packet that meets every condition is the match, and the values are taken from it.
+- A **path** goes from the item down, by local names whatever the prefix: `Appearance/Class/Type`,
+  `Appearance/Class/Type/@Likelihood`, `Message/Message/Data/SimpleItem[Name="text"]/@Value`, `@ObjectId`; 300 characters,
+  16 steps. It gives every match; a condition holds when any of them does, a value is the first. `is`: `is`, `not`,
+  `contains` (case ignored), `above`, `below`, `there`.
+- **`fires`**: `begins` (a match after 5 s without one, by the time of the packets), `change` (the values differ from
+  those of the last match; the first match after a start or a save is none), `always`. The page starts with `begins` for
+  objects and `always` for events: a likelihood differs in nearly every packet, so "change" would start all the time.
+  What a device says of how things stand (`PropertyOperation="Initialized"`) starts nothing.
+- **Following** (`xengine.rs`): live, with the service account, only nodes of rules that are on; one connection for each device,
+  however many nodes, at most 32 devices (a save over it is refused). A packet is parsed once for all of them; one over
+  512 KB is not looked into. Nothing for 30 s (a status comes every 4 s) is a lost connection; it is
+  taken up again by itself. The node says "Following", or why not. The feed of events does not show packets.
+
 The service side (`api\xrules.rs`, administrators only but for the hook; a rule is the JSON of `xrules::Rule`):
 
 | Request | Answer |
@@ -1314,6 +1333,9 @@ The service side (`api\xrules.rs`, administrators only but for the hook; a rule 
 | `POST /api/xrules/{id}/press` `{"node"}` | `{"ok":true}`: the "Button" node of the rule **as saved** is pressed; the run arrives as a row. 404 "This node no longer exists" for a node of another kind, 400 for a rule that is off or paused by the limit. 30 a minute, with tests and runs by hand |
 | `POST /api/xrules/{id}/test` `{"node","act"}`, `…/run` `{"node"}` | `{"ok":true}`; what came of it arrives as a row. 404 "This node no longer exists" for a node of another kind |
 | `POST /api/xrules/{id}/read` `{"node"}` | `{"ok","said"}`: the "Modbus value" node **as saved** read once (the value, or why not); no run, nothing kept, no Activity entry. 404 "This node no longer exists", 400 "This node needs a host." 30 a minute |
+| `POST /api/xrules/metadata/sends` `{device, minutes}` (3 days at most) | `{sends:[{what, name, packets, last}], from, to, packets}`: what a metadata device recorded, by class and topic; `from` is how far back 15 s or 50 000 packets reached. 30 a minute, with `try` |
+| `POST /api/xrules/metadata/find` `{device, minutes, before?, what?, name?, text?}` | `{packets:[{time, size, xml, cut}], older, from}`: 50, newest first, 10 s; `older` is where to go on. 120 a minute |
+| `POST /api/xrules/metadata/try` `{node, minutes}` (a day at most) | `{starts, times:[{time, values}], matches, packets, from, to}`: what the node would have done with what was recorded. These three write nothing, and read with the user's own token and right to play; one waits up to 5 s for the user's other readings (two at once), as a reading runs to its end also when the browser is gone |
 | `GET /api/xrules/live` | a WebSocket |
 | `GET`, `POST /api/hook/{key}` (no session, 5.4) | 204, the rule runs after; 404 "There is no such address" for an unknown key and a rule that is off; 401 with `WWW-Authenticate`; 405 for other methods; 429 |
 
@@ -1491,6 +1513,11 @@ and watched.
   says whether one is set. The values a `hook` picks are rows (name, from, path); the choices "Compares",
   "Takes" and "Set from a picked value" appear only when the rule picks a value (or the node uses one), and
   under a field that takes places a line lists them. The canvas shows of an address the server only (`hostOf`), never its path or query.
+- **"Metadata arrives"**: "Pick from recordings…" (`xmeta.js`) opens a dialog over the node's one: left what the device sent, then the
+  packets, right the chosen one as a tree whose values are pressed ("Take as a value", "Only when it is …"), below what was taken. It works on
+  a copy that "Use" puts into the form. What was found goes at once when something else is chosen, so no value is taken of the kind
+  before; presses in quick succession are one question. A value of another kind of item asks before it replaces what was chosen. A `SimpleItem` is
+  always addressed by its `Name`, nothing by its position. "Try it" says how often the node as it stands in the form would have started.
 - The two Modbus nodes: the form shows type, word order (32-bit types only) and factor for registers only; "Read
   now" (the saved node, so it waits for Save like "Test") writes the value or the sentence at the buttons. The
   node's face shows what it reads and since when, or why it fails; "Read now" is off while a reading runs. The

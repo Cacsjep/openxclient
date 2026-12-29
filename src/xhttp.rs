@@ -26,7 +26,7 @@ const SECRET_AT_MOST: usize = 500;
 const VALUE_AT_MOST: usize = 500;
 /// Values a "HTTP request arrives" node picks from what arrives, and the sizes of one.
 pub const PICKS_AT_MOST: usize = 8;
-const PICK_NAME_AT_MOST: usize = 24;
+pub(crate) const PICK_NAME_AT_MOST: usize = 24;
 pub const PICKED_AT_MOST: usize = 200;
 const PATH_AT_MOST: usize = 200;
 const FIELD_AT_MOST: usize = 100;
@@ -301,7 +301,7 @@ fn steps(path: &str) -> Option<Vec<Step<'_>>> {
 
 /// One line of at most `PICKED_AT_MOST` characters. What breaks a line, turns the direction of
 /// writing or cannot be seen becomes a space, so a value reads as what it is.
-fn picked(value: &str) -> String {
+pub(crate) fn picked(value: &str) -> String {
     let unseen = |c: char| c.is_control() || matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{FFFE}' | '\u{FFFF}');
     value.chars().take(PICKED_AT_MOST).map(|c| if unseen(c) { ' ' } else { c }).collect()
 }

@@ -2,7 +2,7 @@
 // and the node on the canvas warns with it (`nodeWords`). The service is the judge and checks everything again; this is
 // only a help, so where a rule changes in Rust, change it here: xrules.rs (`tidy_node`, `check_own_trigger`,
 // `completeness`), xhttp.rs (`Request`, `Hook`, `tidy_sign_in`), xmodbus.rs (`tidy_target`, `Reading`, `Writing`),
-// wall.rs. What is still to be chosen or written is not here: `nodeWords` says that. `node tools\xrules-check.mjs` runs it.
+// wall.rs, xmeta.rs (`Watch::tidy_and_check`). What is still to be chosen or written is not here: `nodeWords` says that. `node tools\xrules-check.mjs` runs it.
 import { pickNames } from './xwords.js';
 
 const VALUE_MOST = 1e12; // points.rs
@@ -58,6 +58,29 @@ function origin(url) {
   };
   const one = of('1');
   return of('2') === one ? one : null;
+}
+
+/** The limits of "Metadata arrives" (xmeta.rs, and the picks of xhttp.rs). */
+export const META = { where: 4, path: 300, steps: 16, value: 200, picks: 8, topic: 300 };
+const META_NAME = '[A-Za-z_][A-Za-z0-9_.-]*';
+const META_STEP = new RegExp(`(${META_NAME})(?:\\[${META_NAME}="[^"]*"\\])?`, 'y');
+const META_ATTR = new RegExp(`^@${META_NAME}$`);
+
+/** Whether a path into a metadata item is one the service reads, such as `Data/SimpleItem[Name="text"]/@Value` (xmeta.rs). */
+export function metaPathOk(path) {
+  if (!path || !line(path, META.path)) return false;
+  let at = 0;
+  // Step by step, not by splitting at "/": a value in a predicate may hold one.
+  for (let n = 1; n <= META.steps; n += 1) {
+    if (META_ATTR.test(path.slice(at))) return true;
+    META_STEP.lastIndex = at;
+    if (!META_STEP.exec(path)) return false;
+    at = META_STEP.lastIndex;
+    if (at === path.length) return true;
+    if (path[at] !== '/') return false;
+    at += 1;
+  }
+  return false;
 }
 
 /** What is wrong with the address of a request, or '' (xhttp.rs `Request::tidy_and_check`, `address`). */
@@ -201,6 +224,32 @@ export function problems(node, nodes = [], stored) {
         if (p.from === 'field' && node.auth === 'query' && path === trim(node.name)) bad(`pickPath:${i}`, 'This is the field the key of the sign-in is in: the key is never picked.');
         else if (p.from === 'json' && !pathOk(path)) bad(`pickPath:${i}`, 'The path is written like sensors.temp or items[0].id, at most 200 characters and 16 steps.');
         else if (p.from === 'field' && !line(path, 100)) bad(`pickPath:${i}`, 'The field is at most 100 characters, on one line.');
+      });
+      break;
+    }
+    case 'metadata': {
+      if (node.what === 'event') bad('topic', line(trim(node.topic), META.topic) ? '' : `The topic is at most ${META.topic} characters, on one line.`);
+      const where = node.where || [];
+      const picks = node.picks || [];
+      bad('where', where.length > META.where ? `A node has at most ${META.where} conditions.` : '');
+      bad('picks', picks.length > META.picks ? `A node picks at most ${META.picks} values.` : '');
+      const pathSays = `The path is made of names joined by “/”, at most ${META.path} characters and ${META.steps} steps.`;
+      where.forEach((w, i) => {
+        const path = trim(w.path);
+        const value = w.is === 'there' ? '' : trim(w.value);
+        if (path && !metaPathOk(path)) bad(`wherePath:${i}`, pathSays);
+        bad(`whereValue:${i}`, line(value, META.value) ? '' : `The value is at most ${META.value} characters, on one line.`);
+        if (value && (w.is === 'above' || w.is === 'below') && !/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(value)) bad(`whereValue:${i}`, 'Write a number with a decimal point.');
+      });
+      const seen = new Set();
+      picks.forEach((p, i) => {
+        const name = trim(p.name);
+        const path = trim(p.path);
+        if (!name && !path) return; // a row added and left empty says nothing
+        if (!pickNameOk(name)) bad(`pickName:${i}`, `This name cannot be used: ${NAME_RULE}`);
+        else if (seen.has(name)) bad(`pickName:${i}`, `Two values are called “${name}”.`);
+        seen.add(name);
+        if (path && !metaPathOk(path)) bad(`pickPath:${i}`, pathSays);
       });
       break;
     }

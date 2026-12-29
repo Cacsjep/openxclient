@@ -3940,6 +3940,9 @@ pub fn routes() -> Router<App> {
         .route("/api/xrules/{id}/run", post(xrules::run))
         .route("/api/xrules/{id}/press", post(xrules::press))
         .route("/api/xrules/{id}/read", post(xrules::read))
+        .route("/api/xrules/metadata/sends", post(xrules::metadata_sends))
+        .route("/api/xrules/metadata/find", post(xrules::metadata_find))
+        .route("/api/xrules/metadata/try", post(xrules::metadata_try))
         .route("/api/hook/{key}", get(xrules::hook).post(xrules::hook))
         .route("/api/points", get(points::list).post(points::create))
         .route("/api/points/{id}", put(points::change).delete(points::remove))
@@ -4233,7 +4236,7 @@ mod tests {
         let live = crate::live::Live::new(conn.clone(), recorders.clone(), store.clone());
         let wall = crate::wall::Wall::new(store.clone(), conn.clone());
         let points = crate::points::Points::new(store.clone());
-        let xrules = crate::xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone());
+        let xrules = crate::xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone(), live.clone());
         let app: App = Arc::new(AppState {
             store: store.clone(),
             conn: conn.clone(),
@@ -11501,10 +11504,15 @@ mod tests {
         let (json_type, admin, plain) = (("Content-Type", "application/json"), ("Cookie", "oxc_session=tok"), ("Cookie", "oxc_session=plain"));
         let other = "/api/xrules/c11c11cc-111c-cccc-1111-11c111111111";
         let (test, run) = (format!("{other}/test"), format!("{other}/run"));
-        for (method, path) in [("GET", "/api/xrules"), ("POST", "/api/xrules"), ("PUT", other), ("DELETE", other), ("GET", "/api/xrules/log"), ("POST", test.as_str()), ("POST", run.as_str())] {
+        for (method, path) in [("GET", "/api/xrules"), ("POST", "/api/xrules"), ("PUT", other), ("DELETE", other), ("GET", "/api/xrules/log"), ("POST", test.as_str()), ("POST", run.as_str()), ("POST", "/api/xrules/metadata/sends"), ("POST", "/api/xrules/metadata/find"), ("POST", "/api/xrules/metadata/try")] {
             assert_eq!(ask(at, method, path, &[plain, json_type], "{}").await, (403, ADMIN_ONLY.into()), "{method} {path}");
         }
         let me = [admin, json_type];
+        // The metadata routes check what they are asked before anything is read.
+        let device = "6f1d2e4b-8c53-4a1f-9d22-0b7e3c8a5f69";
+        assert_eq!(ask(at, "POST", "/api/xrules/metadata/sends", &me, &json!({ "device": device, "minutes": 4321 }).to_string()).await, (400, "Choose between 1 and 4320 minutes.".into()));
+        assert_eq!(ask(at, "POST", "/api/xrules/metadata/find", &me, &json!({ "device": device, "minutes": 1, "text": "x".repeat(201) }).to_string()).await, (400, "Search for at most 200 characters.".into()));
+        assert_eq!(ask(at, "POST", "/api/xrules/metadata/try", &me, &json!({ "node": { "id": "m", "x": 0, "y": 0, "kind": "metadata" }, "minutes": 10 }).to_string()).await, (400, "This node needs a metadata device.".into()));
         let point = app.points.add("Cars".into(), String::new(), 0.0).unwrap().id;
         let whole = counting_rule(point);
         let mut gone = whole.clone();

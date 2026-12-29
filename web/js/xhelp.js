@@ -43,6 +43,13 @@ export const N = {
   forLeast: 5, // wall.rs FOR_LEAST
   forMost: 86400, // wall.rs FOR_MOST
   shownEvery: 2, // wall.rs ONCE_PER
+  metaWhere: 4, // xmeta.rs WHERE_AT_MOST
+  metaPath: 300, // xmeta.rs PATH_AT_MOST
+  metaSteps: 16, // xmeta.rs STEPS_AT_MOST
+  metaValue: 200, // xmeta.rs VALUE_AT_MOST
+  metaGapMs: 5000, // xmeta.rs GAP_MS
+  metaTopic: 300, // xmeta.rs TOPIC_AT_MOST
+  metaDevices: 32, // xengine.rs FOLLOWED_AT_MOST
   points: 500, // points.rs POINTS_AT_MOST
   text: 200, // points.rs TEXT_MOST
 };
@@ -268,6 +275,29 @@ export const HELP = {
       ];
     },
     limits: () => [{ lim: `A rule acts ${N.acts} times a minute · ${N.devices} different devices in rules that are on.` }],
+  },
+  metadata: {
+    doc: 'metadata-arrives',
+    does: () => [{ p: 'Follows a **metadata device** live and starts the rule when a packet it sends matches: an object or an event, with the conditions you set. It needs no recording.' }],
+    use: () => [
+      { h: 'Choose what to match' },
+      { p: '**Pick from recordings…** shows what the device sent in the last days. Press a value to take it, or to ask that it is so.' },
+      { quiet: 'The device sends only while a rule of Milestone starts its feed.' },
+    ],
+    values: (node) => {
+      const name = (node.picks || []).find((p) => p.name)?.name || 'plate';
+      return [
+        { h: 'Use a value' },
+        { p: ['A value goes by its name: write ', { code: `{${name}}` }, ' in a text, ask in “Compare” about it, or keep it with “Change a data point”.'] },
+        { quiet: 'Picked values stand in the run log. “Test” has no values.' },
+      ];
+    },
+    wiring: () => [{ h: 'When it starts' }, { kv: [
+      ['When it begins', `at a match when the last one was more than ${N.metaGapMs / 1000} s ago`],
+      ['When a value changes', 'when the picked values are not those of the last match; the first after a start or a save is no change'],
+      ['At every match', 'each packet that matches'],
+    ] }],
+    limits: () => [{ lim: `Up to ${N.metaWhere} conditions and ${N.picks} values · a path up to ${N.metaPath} characters and ${N.metaSteps} steps, a condition’s value ${N.metaValue} · ${N.metaDevices} different devices in rules that are on · a rule acts ${N.acts} times a minute.` }],
   },
   only: {
     doc: 'events-and-conditions',

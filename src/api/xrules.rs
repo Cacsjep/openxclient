@@ -7,6 +7,7 @@
 //! address is the secret, the node may ask for a sign-in on top, and the answer says nothing of
 //! what the rule does. No cookie is read.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,19 +23,27 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
+use super::devadmin::playable_metadata;
 use super::{bad, conflict, cookie, fail, passed_on, peer_of, SignIns, kept, must_name_modified, not_found, not_too_often, note, note_refused, same_origin, unchanged_since, ApiError, App, Me, Who, OPEN_AGAIN, R};
-use crate::live::{Allowed, Browser, Recheck, GOING_AWAY, STOPPING};
+use crate::live::{Allowed, Browser, Live, Recheck, GOING_AWAY, STOPPING};
+use crate::metadata::{self, Back};
 use crate::models::cut;
 use crate::points::{Now, Points};
+use crate::ptz::UserToken;
 use crate::wall::SIGNED_OUT;
 use crate::xhttp::{self, Scheme, Verdict};
-use crate::xengine::{Feed, Refused, Seat, Seen, Told, XRules, PAGES_PER_USER, RULES_AT_MOST};
-use crate::xrules::{Kind, Rule, NAME_AT_MOST};
+use crate::xengine::{shown, Feed, Refused, Seat, Seen, Told, XRules, PAGES_PER_USER, RULES_AT_MOST};
+use crate::xmeta::{self, What};
+use crate::xrules::{Kind, Node, Rule, NAME_AT_MOST};
 
 /// Rules made, changed and deleted by a user in a minute.
 const CHANGES_A_MINUTE: u32 = 30;
 /// Tests and actions run by hand by a user in a minute: they act at Milestone.
 const TRIES_A_MINUTE: u32 = 30;
+/// Searches of recorded packets: every press on a kind of the picker is one.
+const FINDS_A_MINUTE: u32 = 120;
+/// How long a reading of recorded metadata waits for one of the user's others to end.
+const SEAT_WITHIN: Duration = Duration::from_secs(5);
 /// Requests to hooks in a minute, from one address and to one hook.
 const CALLS_FROM_ONE: u32 = 120;
 const CALLS_TO_ONE: u32 = 120;
@@ -74,6 +83,19 @@ const STATUS_EVERY: Duration = Duration::from_secs(2);
 const POINTS_EVERY: Duration = Duration::from_secs(1);
 /// A message of the page is no longer than this.
 const WORD_AT_MOST: usize = 1024;
+
+/// A reading of recorded metadata for the list of what a device sends, and for a try: as far back as it gets in this
+/// time and so many packets.
+const SCAN_WITHIN: Duration = Duration::from_secs(15);
+const SCANNED_AT_MOST: usize = 50_000;
+/// A search for packets to pick from takes at most this long: what was found until then is given.
+const FIND_WITHIN: Duration = Duration::from_secs(10);
+const SEARCHED_AT_MOST: usize = 200;
+/// Kinds listed of what a device sends, and kept while it is read.
+const KINDS_SHOWN: usize = 100;
+const KINDS_KEPT: usize = 1000;
+/// Times a try names of those at which the rule would have started.
+const STARTS_SHOWN: usize = 50;
 
 const WHAT: &str = "This rule";
 const TOO_SLOW: &str = "the page did not take it";
@@ -259,6 +281,245 @@ pub async fn read(State(app): State<App>, Extension(me): Extension<Me>, Path(id)
         Err(said) => (false, said),
     };
     Ok(Json(json!({ "ok": ok, "said": said })))
+}
+
+// ---------- what a metadata device recorded, to pick from and to try a node on
+
+/// How far a reading got: back to `from`, the start of the span when all of it was read.
+#[derive(Debug, PartialEq)]
+struct Walked {
+    from: i64,
+    all: bool,
+    packets: usize,
+}
+
+/// Reads what a device recorded before `before` and not before `oldest`, newest first, and hands each packet to
+/// `take` with whether it is of another millisecond than the one before it; false ends the reading before that packet.
+/// It also ends when `within` is over. A device with nothing recorded is read through.
+async fn walk(live: &Live, token: &UserToken, device: &str, (before, oldest): (i64, i64), within: Duration, mut take: impl FnMut(i64, bool, &[u8]) -> bool + Send) -> Result<Walked, String> {
+    let until = tokio::time::Instant::now() + within;
+    let late = || crate::imageserver::SILENT.to_string();
+    let mut out = Walked { from: before, all: false, packets: 0 };
+    let mut back = match tokio::time::timeout_at(until, Back::open(live, token, device, before)).await.map_err(|_| late()).and_then(|r| r) {
+        Ok(back) => back,
+        Err(why) if why.ends_with(metadata::NOTHING) => return Ok(Walked { from: oldest, all: true, packets: 0 }),
+        Err(why) => return Err(why),
+    };
+    while tokio::time::Instant::now() < until {
+        let step = match tokio::time::timeout_at(until, back.step(oldest)).await.map_err(|_| late()).and_then(|r| r) {
+            Ok(step) => step,
+            // What is there is worth more than why there is no more: asking on from it says so.
+            Err(_) if out.packets > 0 => break,
+            Err(why) => return Err(why),
+        };
+        let Some(step) = step else {
+            if out.packets == 0 {
+                return Err(metadata::LOCKED.into());
+            }
+            break;
+        };
+        let edge = out.from;
+        for (time, data) in step.packets.iter().filter(|(time, _)| *time < edge && *time >= oldest) {
+            if !take(*time, *time != out.from, data) {
+                return Ok(out);
+            }
+            out.from = *time;
+            out.packets += 1;
+        }
+        if step.over {
+            return Ok(Walked { from: oldest, all: true, ..out });
+        }
+        // Parsing what came is work: others get their turn between the steps.
+        tokio::task::yield_now().await;
+    }
+    Ok(out)
+}
+
+/// The XML of a packet that can be looked into: a cut one is none.
+fn looked_into<T>(data: &[u8], look: impl FnOnce(&roxmltree::Document) -> T) -> Option<T> {
+    if data.len() > metadata::XML_AT_MOST {
+        return None;
+    }
+    let (text, _) = metadata::xml_of(data);
+    metadata::document(&text).map(|doc| look(&doc))
+}
+
+/// What the device sent since `oldest`: each kind of object and each topic with the number of packets that hold it.
+async fn sends(live: &Live, token: &UserToken, device: &str, now: i64, before: i64, oldest: i64) -> Result<Value, String> {
+    let mut kinds: Vec<(What, String, u32, i64)> = vec![];
+    let mut read = 0;
+    let walked = walk(live, token, device, (before, oldest), SCAN_WITHIN, |time, new_time, data| {
+        if new_time && read >= SCANNED_AT_MOST {
+            return false;
+        }
+        read += 1;
+        for (what, name, _) in looked_into(data, xmeta::holds).unwrap_or_default() {
+            if let Some(kind) = kinds.iter_mut().find(|k| k.0 == what && k.1 == name) {
+                kind.2 += 1;
+            } else if kinds.len() < KINDS_KEPT {
+                // Newest first: the first time seen is the last.
+                kinds.push((what, name, 1, time));
+            }
+        }
+        true
+    })
+    .await?;
+    kinds.sort_by_key(|kind| std::cmp::Reverse(kind.2));
+    let sends: Vec<Value> = kinds.into_iter().take(KINDS_SHOWN).map(|(what, name, packets, last)| json!({ "what": what, "name": name, "packets": packets, "last": last })).collect();
+    Ok(json!({ "sends": sends, "from": walked.from, "to": now, "packets": walked.packets }))
+}
+
+/// What a search of packets asks for. `text` in small letters; empty: any.
+struct Sought {
+    what: Option<What>,
+    name: Option<String>,
+    text: String,
+}
+
+/// The packets between `oldest` and `before` that hold what is sought, newest first, a page of them.
+async fn find(live: &Live, token: &UserToken, device: &str, before: i64, oldest: i64, sought: &Sought) -> Result<Value, String> {
+    let mut packets: Vec<Value> = vec![];
+    let mut bytes = 0;
+    let walked = walk(live, token, device, (before, oldest), FIND_WITHIN, |time, new_time, data| {
+        // Packets of one millisecond stay together: the next answer begins before it.
+        if new_time && (packets.len() >= metadata::PAGE || bytes >= metadata::BYTES) {
+            return false;
+        }
+        let (xml, cut) = metadata::xml_of(data);
+        if !sought.text.is_empty() && !xml.to_lowercase().contains(&sought.text) {
+            return true;
+        }
+        if sought.what.is_some() || sought.name.is_some() {
+            let held = looked_into(data, xmeta::holds).unwrap_or_default();
+            if !held.iter().any(|(what, name, _)| sought.what.is_none_or(|w| w == *what) && sought.name.as_ref().is_none_or(|n| n == name)) {
+                return true;
+            }
+        }
+        bytes += data.len().min(metadata::XML_AT_MOST);
+        packets.push(json!({ "time": time, "size": data.len(), "xml": xml, "cut": cut }));
+        true
+    })
+    .await?;
+    let older = (!walked.all).then_some(walked.from);
+    Ok(json!({ "packets": packets, "older": older, "from": walked.from }))
+}
+
+/// What the node would have done with what was recorded since `oldest`.
+async fn tried(live: &Live, token: &UserToken, watch: &xmeta::Watch, now: i64, before: i64, oldest: i64) -> Result<Value, String> {
+    let mut found: Vec<(i64, xmeta::Match)> = vec![];
+    let mut read = 0;
+    let walked = walk(live, token, &watch.device, (before, oldest), SCAN_WITHIN, |time, new_time, data| {
+        if new_time && read >= SCANNED_AT_MOST {
+            return false;
+        }
+        read += 1;
+        if let Some(Some(one)) = looked_into(data, |doc| watch.matched(doc)) {
+            found.push((time, one));
+        }
+        true
+    })
+    .await?;
+    // What a node remembers is of the order the packets came in: the oldest first.
+    let mut memory = xmeta::Memory::default();
+    let mut starts = 0;
+    let mut times: VecDeque<Value> = VecDeque::new();
+    for (time, one) in found.iter().rev() {
+        if memory.starts(watch.fires, *time, one) {
+            starts += 1;
+            if times.len() >= STARTS_SHOWN {
+                times.pop_front();
+            }
+            times.push_back(json!({ "time": time, "values": shown(&one.values) }));
+        }
+    }
+    let times: Vec<Value> = times.into_iter().rev().collect();
+    Ok(json!({ "starts": starts, "times": times, "matches": found.len(), "packets": walked.packets, "from": walked.from, "to": now }))
+}
+
+/// The span asked for as (now, the start of it).
+fn span(minutes: u32, most: u32) -> Result<(i64, i64), ApiError> {
+    if !(1..=most).contains(&minutes) {
+        return Err(bad(format!("Choose between 1 and {most} minutes.")));
+    }
+    let now = Utc::now().timestamp_millis();
+    Ok((now, now - i64::from(minutes) * 60_000))
+}
+
+/// The newest time asked from: the clock of a recording server may be a little ahead.
+fn newest(now: i64) -> i64 {
+    now + 3_600_000
+}
+
+/// What a reading of recorded metadata needs: a device the user may play, and a place among their readings.
+async fn may_read(me: &Me, device: &str) -> Result<(String, metadata::Seat), ApiError> {
+    let id = playable_metadata(me, device, false).await?;
+    let seat = metadata::Seat::wait(&me.user, SEAT_WITHIN).await.ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, "Too many requests of this kind. Wait a moment"))?;
+    Ok((id, seat))
+}
+
+fn unread(text: String) -> ApiError {
+    fail(StatusCode::BAD_GATEWAY, crate::log::without_os_error(&text))
+}
+
+#[derive(Deserialize)]
+pub struct SendsAsked {
+    device: String,
+    minutes: u32,
+}
+
+/// `POST /api/xrules/metadata/sends`: what a metadata device sent, to pick from. Read with the user's own token; nothing
+/// is written.
+pub async fn metadata_sends(State(app): State<App>, Extension(me): Extension<Me>, Json(asked): Json<SendsAsked>) -> R {
+    not_too_often(&me.user, "XRules metadata readings", TRIES_A_MINUTE)?;
+    let (now, oldest) = span(asked.minutes, 4320)?;
+    let (device, _seat) = may_read(&me, &asked.device).await?;
+    sends(&app.live, &super::presets::token_of(&me), &device, now, newest(now), oldest).await.map(Json).map_err(unread)
+}
+
+#[derive(Deserialize)]
+pub struct FindAsked {
+    device: String,
+    minutes: u32,
+    before: Option<i64>,
+    what: Option<What>,
+    name: Option<String>,
+    text: Option<String>,
+}
+
+/// `POST /api/xrules/metadata/find`: the packets that hold an item and a text, newest first, to pick from. As
+/// `metadata_sends`.
+pub async fn metadata_find(State(app): State<App>, Extension(me): Extension<Me>, Json(asked): Json<FindAsked>) -> R {
+    not_too_often(&me.user, "XRules metadata searches", FINDS_A_MINUTE)?;
+    let (now, oldest) = span(asked.minutes, 4320)?;
+    let text = asked.text.unwrap_or_default();
+    if text.chars().count() > SEARCHED_AT_MOST {
+        return Err(bad(format!("Search for at most {SEARCHED_AT_MOST} characters.")));
+    }
+    let sought = Sought { what: asked.what, name: asked.name, text: text.to_lowercase() };
+    let (device, _seat) = may_read(&me, &asked.device).await?;
+    let before = asked.before.unwrap_or_else(|| newest(now)).clamp(1, newest(now));
+    find(&app.live, &super::presets::token_of(&me), &device, before, oldest, &sought).await.map(Json).map_err(unread)
+}
+
+#[derive(Deserialize)]
+pub struct TryAsked {
+    node: Node,
+    minutes: u32,
+}
+
+/// `POST /api/xrules/metadata/try`: when the node, as it stands on the page, would have started its rule. As
+/// `metadata_sends`; no rule is needed and none is run.
+pub async fn metadata_try(State(app): State<App>, Extension(me): Extension<Me>, Json(asked): Json<TryAsked>) -> R {
+    not_too_often(&me.user, "XRules metadata readings", TRIES_A_MINUTE)?;
+    let (now, oldest) = span(asked.minutes, 1440)?;
+    let Kind::Metadata(mut watch) = asked.node.kind else { return Err(bad("This is no \"Metadata arrives\" node.")) };
+    watch.tidy_and_check("Metadata arrives").map_err(bad)?;
+    if let Some(what) = watch.lacks() {
+        return Err(bad(format!("This node needs {what}.")));
+    }
+    let (device, _seat) = may_read(&me, &watch.device).await?;
+    watch.device = device;
+    tried(&app.live, &super::presets::token_of(&me), &watch, now, newest(now), oldest).await.map(Json).map_err(unread)
 }
 
 /// `GET` and `POST /api/hook/{key}`: fires the "HTTP request arrives" node of that address and
@@ -470,6 +731,35 @@ async fn serve(hub: Arc<XRules>, points: Arc<Points>, socket: WebSocket, user: S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::live::tests::{bench, own, METADATA};
+
+    /// A packet with one object of a class, and a number that tells the packets apart.
+    fn seen(time: u64) -> String {
+        let class = if time % 2000 < 1000 { "Human" } else { "Vehicle" };
+        format!("<m><VideoAnalytics><Frame><Object ObjectId=\"{time}\"><Appearance><Class><Type>{class}</Type></Class></Appearance></Object></Frame></VideoAnalytics></m>")
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn what_a_device_recorded_is_listed_searched_and_tried_and_nothing_recorded_is_empty() {
+        let b = bench(crate::live::Limits::default()).await;
+        let token = own(&b.live.recorders);
+        // A device with no data: the recording server closes the connection.
+        assert_eq!(sends(&b.live, &token, METADATA, 9_000_000, 9_000_000, 0).await.unwrap(), json!({ "sends": [], "from": 0, "to": 9_000_000, "packets": 0 }));
+        // 4 groups of 10 packets, 100 ms apart: a second of each class in turn.
+        b.fake.set(|s| (s.packets, s.packet_xml) = ((0..4u64).map(|g| (0..10).map(|n| 10_000 + g * 1000 + n * 100).collect()).collect(), Some(seen as fn(u64) -> String)));
+        let listed = sends(&b.live, &token, METADATA, 99_000, 99_000, 0).await.unwrap();
+        assert_eq!((&listed["packets"], &listed["from"]), (&json!(40), &json!(0)));
+        assert_eq!(listed["sends"].as_array().unwrap().iter().map(|k| (k["name"].clone(), k["packets"].clone(), k["last"].clone())).collect::<Vec<_>>(), [(json!("Vehicle"), json!(20), json!(13_900)), (json!("Human"), json!(20), json!(12_900))]);
+        let sought = Sought { what: Some(What::Object), name: Some("Human".into()), text: "objectid=\"121".into() };
+        let found = find(&b.live, &token, METADATA, 99_000, 0, &sought).await.unwrap();
+        assert_eq!(found["packets"].as_array().unwrap().iter().map(|p| p["time"].as_i64().unwrap()).collect::<Vec<_>>(), [12_100]);
+        assert_eq!(found["older"], Value::Null);
+        let node: Node = serde_json::from_value(json!({ "id": "m", "x": 0, "y": 0, "kind": "metadata", "device": METADATA, "where": [{ "path": "Appearance/Class/Type", "is": "is", "value": "human" }], "picks": [{ "name": "class", "path": "Appearance/Class/Type" }], "fires": "always" })).unwrap();
+        let Kind::Metadata(watch) = node.kind else { panic!("not the kind") };
+        let did = tried(&b.live, &token, &watch, 99_000, 99_000, 0).await.unwrap();
+        assert_eq!((&did["starts"], &did["matches"], &did["packets"]), (&json!(20), &json!(20), &json!(40)));
+        assert_eq!((&did["times"][0]["time"], &did["times"][0]["values"]), (&json!(12_900), &json!(["class = Human"])));
+    }
 
     #[test]
     fn the_callers_of_hooks_are_counted_and_only_so_many_apart() {

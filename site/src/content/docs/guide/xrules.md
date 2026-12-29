@@ -66,6 +66,8 @@ Events:
 - **HTTP request arrives**: another program or a device calls the address of the node, see
   [HTTP requests](#http-requests).
 - **Modbus value**: reads a device and starts when the value changes, or at every reading, see [Modbus](#modbus).
+- **Metadata arrives**: follows a metadata device and starts when it sends an object or an event you chose, see
+  [Metadata arrives](#metadata-arrives).
 - **Button**: starts the rule when you press **Press** on it, for example beside an event, both wired to **Any of**, to
   try the rule by hand. A press acts as the event would, so the rule must be saved and on. It counts among the 60 runs a
   minute, and in texts `{event}` is "Button" and `{source}` the name of the node.
@@ -94,7 +96,8 @@ Actions:
 - **Trigger event**: a [user-defined event](../rules-events/#user-defined-events).
 - **Set an output**: on or off.
 - **Data point**: counts a number up or down or sets it, switches an on/off data point on, off or over, or sets a text.
-  It can set any of them from a [value picked from an HTTP request](#values-from-a-request).
+  It can set any of them from a value picked [from an HTTP request](#values-from-a-request) or
+  [from metadata](#metadata-arrives).
 - **Send HTTP request**: a GET or POST to an address, see [HTTP requests](#http-requests).
 - **Write to Modbus**: switches a coil or writes a register of a device, see [Modbus](#modbus).
 
@@ -212,6 +215,52 @@ For example, an energy meter and a relay box: a "Modbus value" node reads input 
 `float32` every 10 seconds, with the value name `power`. "Compare" asks whether `{power}` is above 3000, and "Only if"
 lets "Write to Modbus" switch coil 0 of the relay box off.
 
+## Metadata arrives
+
+A camera that analyses its picture can send what it finds as **metadata**: the objects it sees, with their class and
+colours, and events of its own, such as a licence plate it has read. A "Metadata arrives" node follows one metadata
+device live and starts the rule when a packet matches what you chose.
+
+Choose the **Device**, then **What** you wait for: an **Object** of the picture, or an **Event** with its **Topic**.
+**Only when** holds up to four conditions, all of which must be true, each on a path of the item: **Is**, **Is not**,
+**Contains** (all three ignore case), **Above**, **Below** (numbers with a decimal point) or **Is there**. **Values**
+holds up to eight values the node takes from the item that matched. They are used like a
+[value from a request](#values-from-a-request): as `{plate}` in a text, to set a data point, or in **Compare**. A value
+that is not in the item is missing.
+
+### Pick from recordings
+
+**Pick from recordings…** shows what the device sent in the last 10 minutes, hour, day or 3 days: at the left the kinds
+of objects and the events, in the middle the packets, at the right the chosen packet as a tree (or its XML). Press a
+value to **take it as a value** or to start only when it is what you pressed. **Use** puts what you picked into the node.
+
+### When it starts
+
+- **When it begins**: at a match when the last one was more than 5 seconds ago. For objects, so a person who stays in
+  the picture starts the rule once.
+- **When a value changes**: when the picked values are not those of the last match. The first match after the rule is
+  saved or switched on is no change.
+- **At every match**: at each packet that matches. For events.
+
+An event that only says how things stand (it is marked as initial) never starts a rule. **Try it** runs the node over
+the recorded metadata of the last 10 minutes, hour or day and says when it would have started, with the values.
+
+### An example
+
+A camera reads licence plates. Choose its metadata device, **Event**, and pick from the recordings the text of the
+plate as the value `plate`, with the topic of the plate event. Set **When** to **At every match**. Behind the node put
+**Only if** with a **Compare** that says `{plate}` is exactly `ABC123`, then **Set an output** to switch the gate
+relay on.
+
+### What it needs
+
+- The metadata device must be fed: a rule of Milestone has to start its feed.
+- Recording is needed only to pick values and for **Try it**, which look at the last 3 days. Watching live needs none.
+- The service account needs access to the device.
+- Rules that are on follow at most 32 different metadata devices.
+- Picked values stand in the run log.
+- Counting objects, and areas and lines in the picture, are not part of this node.
+
 ## Watch a rule work
 
 The chosen rule shows its state on the nodes: which inputs have been seen, how long a node still blocks or waits,
@@ -256,6 +305,7 @@ deleting it says where it was shown.
 
 - 200 rules, 40 nodes in a rule, 500 data points.
 - 200 "Modbus value" nodes in rules that are on, and 32 different Modbus devices named by rules that are on.
+- 32 different metadata devices named by rules that are on.
 - A rule that reaches its actions more than 60 times in a minute pauses for a minute.
 - What a rule remembers, such as an event that is waiting, is forgotten when the rule is saved and when the service
   restarts.

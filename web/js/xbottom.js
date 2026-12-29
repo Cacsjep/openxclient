@@ -11,7 +11,7 @@ import { runFailed, lower } from './xwords.js';
 
 const KEPT = 500; // events held in the page, and runs that came in (what "Show older" read is on top)
 const KINDS = { cameras: 'Camera', microphones: 'Microphone', speakers: 'Speaker', metadata: 'Metadata', inputEvents: 'Input', outputs: 'Output', hardware: 'Hardware', recordingServers: 'Recording server', userDefinedEvents: 'User-defined event', genericEvents: 'Generic event', analyticsEvents: 'Analytics event' };
-const BY_NODE = { hook: 'HTTP request', button: 'Button', modbus: 'Modbus value' };
+const BY_NODE = { hook: 'HTTP request', button: 'Button', modbus: 'Modbus value', metadata: 'Metadata' };
 
 /**
  * `use({ group, event, label, source: { type, id } })` puts an incoming event into a rule. `onRulePage()` is whether a

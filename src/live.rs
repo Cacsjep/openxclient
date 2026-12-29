@@ -2374,6 +2374,12 @@ pub(crate) mod tests {
         pub packets: Vec<Vec<u64>>,
         /// The XML of the packet of a time, when it is not the usual one.
         pub packet_xml: Option<fn(u64) -> String>,
+        /// What the metadata device sends on a connection that asked for it live, over and over, 100 ms of its time apart.
+        pub live_metadata: Option<String>,
+        /// Such a connection is closed as soon as it asks.
+        pub cut_metadata: bool,
+        /// Such connections that are open.
+        pub followed: usize,
         pub group_pictures: u64,
         /// The pictures of a group of recordings come one by one, this long apart.
         pub slowly: Option<Duration>,
@@ -2421,7 +2427,7 @@ pub(crate) mod tests {
         pub(crate) async fn start() -> Fake {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
-            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], connected_at: vec![], breaks: 0, lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], packets: vec![], packet_xml: None, group_pictures: 5, slowly: None, stalls_at: None, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
+            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], connected_at: vec![], breaks: 0, lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], packets: vec![], packet_xml: None, live_metadata: None, cut_metadata: false, followed: 0, group_pictures: 5, slowly: None, stalls_at: None, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
             let (its_base, its_script) = (base.clone(), script.clone());
             tokio::spawn(async move {
                 while let Ok((socket, _)) = listener.accept().await {
@@ -2675,7 +2681,7 @@ pub(crate) mod tests {
                 return;
             }
             let of_metadata = connect.contains(&format!("<cameraid>{METADATA}<"));
-            if of_metadata && script.lock().unwrap().packets.is_empty() {
+            if of_metadata && { let script = script.lock().unwrap(); script.packets.is_empty() && script.live_metadata.is_none() } {
                 return;
             }
             let _ = socket.write_all(&reply("connect", true, "Success")).await;
@@ -2709,9 +2715,25 @@ pub(crate) mod tests {
         }
 
         /// The connection of a metadata device, as a real XProtect 26.2 answers `goto`: the group that holds the
-        /// time, or the first one.
+        /// time, or the first one; and `live`: the packets of the script.
         async fn metadata(mut socket: TcpStream, mut seen: Vec<u8>, script: &Mutex<Script>) {
             while let Some(request) = Fake::block(&mut socket, &mut seen).await {
+                if request.contains("<methodname>live</methodname>") {
+                    script.lock().unwrap().followed += 1;
+                    let mut n = 0;
+                    loop {
+                        let xml = { let script = script.lock().unwrap(); (!script.cut_metadata).then(|| script.live_metadata.clone().unwrap_or_default()) };
+                        let Some(xml) = xml else { break };
+                        let time = REAL_TIME + n * 100;
+                        if socket.write_all(&response(time, "", &metadata(time, &xml))).await.is_err() {
+                            break;
+                        }
+                        n += 1;
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    script.lock().unwrap().followed -= 1;
+                    return;
+                }
                 let number = |tag: &str| request.split(&format!("<{tag}>")).nth(1).and_then(|rest| rest.split('<').next()).unwrap_or("").parse::<u64>().unwrap_or(0);
                 let out = {
                     let script = script.lock().unwrap();

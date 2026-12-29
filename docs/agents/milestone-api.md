@@ -899,6 +899,16 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
 - Two minutes of packets (266) were read in 0.1 s, so an hour takes a few seconds.
 - For a device whose camera the recording server does not reach and that has no recordings, `connect` is closed after 5 s without
   an answer. A camera that is offline does the same.
+- **Live** ([D] Milestone's pages "Image Server protocol" and "Introduction to metadata"; [M] 2026 R2, 2026-12-29, an AXIS camera, for a minute):
+  `connect` with the id of the metadata device, without `multipartdata`, then `live` with `sendinitialimage` no, as for a microphone.
+  The first packet came after about 10 ms, then one each 100 ms while something moved (441 in 60 s, 1 to 1.5 KB each), with the header above. A
+  `livepackage` with a status comes every 4 s, also with no metadata: a connection that says nothing for longer is dead. Two
+  connections to one device got the same packets.
+- [M] the same day: an object keeps its `ObjectId` while the camera follows it (374 packets in a row); `ObjectTree/Delete` says that it is gone.
+  Its `Likelihood` differs in nearly every packet, and its class is missing in some.
+- [M] the same day: events (`NotificationMessage`) are recorded with topics such as `tns1:Device/tnsaxis:IO/VirtualInput`; 49 of 50 had
+  `PropertyOperation="Initialized"`: how things stood when the stream began, not that something happened. An hour of that camera (9800 packets) was
+  read and parsed in 1.7 s by a debug build. [U] events live: none came while it was watched.
 - [U] metadata of other makers, an object with several frames in a packet, what comes outside the time limit of a role.
 
 ### 6.13 Playback, sequences, timeline, PTZ, export (in the code)

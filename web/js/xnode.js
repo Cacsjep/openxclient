@@ -1,7 +1,7 @@
 // XRules, the form of one node, which its dialog shows (xdialog.js): its parameters, in parts where a kind has several,
 // and the names it is labelled with (the service looks no names up). The events and their sources are read by rule
 // look-aheads, which make nothing; who sees it and what is shown go by the one picker.
-import { h, icon, choiceChips, byName, debounce, copyText } from './util.js';
+import { h, icon, fill, when, choiceChips, byName, debounce, copyText } from './util.js';
 import { unfilled } from './ui.js';
 import { get, post } from './api.js';
 import { S, onReset } from './state.js';
@@ -11,7 +11,8 @@ import { nodeWords, SIGN_INS, ICONS } from './xcanvas.js';
 import { lower, ruleDay, nodeKind, pickNames, RELATIONS } from './xwords.js';
 import { kindOf } from './xpoints.js';
 import { keeps } from './xsecret.js';
-import { problems } from './xcheck.js';
+import { problems, META } from './xcheck.js';
+import { pickFromRecordings } from './xmeta.js';
 
 export const LABEL_AT_MOST = 60;
 const cut = (text) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, LABEL_AT_MOST);
@@ -48,6 +49,7 @@ export function named(node) {
     case 'bookmark': { const name = node.camera && nameById(node.camera); return as(name, `Bookmark on ${name}`); }
     case 'trigger': return as(node.event && nameById(node.event));
     case 'output': return as(node.output && nameById(node.output));
+    case 'metadata': { const name = node.device && nameById(node.device); return name ? { ...node, deviceName: name } : node; }
     case 'compare': case 'point': { const p = node.point && pointOf(node.point); return p ? { ...as(p.name), of: kindOf(p) } : node; }
     case 'wall': {
       const s = node.show || {};
@@ -68,6 +70,7 @@ export function learnNames(nodes, arrived) {
   if (has((n) => (n.kind === 'bookmark' && unknown(n.camera)) || (n.kind === 'wall' && (n.show?.cameras || []).some(unknown)))) say(thingsOf('cameras'));
   if (has((n) => n.kind === 'trigger' && unknown(n.event))) say(thingsOf('userDefinedEvents'));
   if (has((n) => n.kind === 'output' && unknown(n.output))) say(thingsOf('outputs'));
+  if (has((n) => n.kind === 'metadata' && unknown(n.device))) say(thingsOf('metadata'));
   if (has((n) => n.kind === 'wall' && n.show?.kind === 'xview' && n.show.id && !viewNames.has(lower(n.show.id)))) say(readViews());
 }
 
@@ -393,6 +396,109 @@ function modbusRows(kind, now, set, put, names, ui) {
   draw();
 }
 
+// ---------- "Metadata arrives"
+
+const WHATS = [['object', 'Object'], ['event', 'Event']];
+const WHERE_IS = [['is', 'Is'], ['not', 'Is not'], ['contains', 'Contains'], ['above', 'Above'], ['below', 'Below'], ['there', 'Is there']];
+const STARTS_WHEN = [['begins', 'When it begins'], ['change', 'When a value changes'], ['always', 'At every match']];
+const TRY_TIMES = [['10', 'Last 10 minutes'], ['60', 'Last hour'], ['1440', 'Last 24 hours']];
+/** An object starts a rule once when it shows, an event every time it is said. */
+const firesOf = (what) => (what === 'event' ? 'always' : 'begins');
+
+/** A select in a table, with no caption. */
+function tableSelect(label, options, value, set) {
+  const select = h('ak-select', { value, 'aria-label': label }, options.map(([v, text]) => h('option', { value: v }, text)));
+  select.addEventListener('change', (e) => { if (e.target === select) set(String(e.detail ?? select.value)); });
+  return select;
+}
+
+function metadataRows(now, set, put, alive, ui) {
+  let minutes = '60';
+  let asked = 0; // an answer to an earlier "Try it", or to a node that was changed since, writes nothing
+  const tried = h('div', { class: 'xr-tried', role: 'status' });
+  const forget = () => { asked += 1; fill(tried); };
+  const change = (patch) => { set(patch); forget(); };
+  let picking = null;
+  const tryIt = async (button) => {
+    forget();
+    const mine = asked;
+    button.disabled = true;
+    fill(tried, h('span', { class: 'sec' }, 'Reading…'));
+    try {
+      const got = await post('xrules/metadata/try', { node: now(), minutes: Number(minutes) });
+      if (!alive() || mine !== asked) return;
+      const sinceToday = new Date(got.from).toDateString() === new Date().toDateString();
+      const line = `${got.starts ? `Would have started ${got.starts === 1 ? 'once' : `${got.starts.toLocaleString()} times`}` : 'Would not have started'} since ${when(got.from, sinceToday ? 'minute' : 'short')}`;
+      const times = got.times || [];
+      if (!times.length) { fill(tried, h('span', { class: 'sec' }, line)); return; }
+      const list = h('ul', { class: 'xr-times', hidden: true }, times.map((t) => h('li', {}, h('span', { class: 'mono' }, when(t.time, 'ms')), h('span', {}, (t.values || []).join(', ')))));
+      const more = h('button', { class: 'link sec', type: 'button', 'aria-expanded': 'false', onclick: () => { list.hidden = !list.hidden; more.setAttribute('aria-expanded', String(!list.hidden)); } }, line);
+      fill(tried, more, list);
+    } catch (e) {
+      if (alive() && mine === asked) fill(tried, h('span', { class: 'bad' }, e.message));
+    } finally {
+      button.disabled = false;
+    }
+  };
+  const draw = () => {
+    const node = now();
+    const what = node.what || 'object';
+    const where = node.where || [];
+    const picks = node.picks || [];
+    const changeWhere = (list) => change({ where: list });
+    const changePicks = (list) => change({ picks: list });
+    const alterWhere = (i, patch) => changeWhere((now().where || []).map((x, at) => {
+      if (at !== i) return x;
+      const next = { ...x, ...patch };
+      if (next.is === 'there') delete next.value;
+      return next;
+    }));
+    const alterPick = (i, patch) => changePicks((now().picks || []).map((x, at) => (at === i ? { ...x, ...patch } : x)));
+    const fromRecordings = h('button', { class: 'pill small', type: 'button', disabled: !node.device, 'data-tip': node.device ? null : 'Choose the device first', onclick: () => {
+      picking = pickFromRecordings({ node: now(), apply: (got) => {
+        if (!alive()) return;
+        change({ what: got.what, topic: got.what === 'event' ? got.topic : undefined, where: got.where, picks: got.picks, ...(got.what !== (now().what || 'object') ? { fires: firesOf(got.what) } : {}) });
+        draw();
+      } });
+    } }, 'Pick from recordings…');
+    const whereTable = table(['Path', 'Is', 'Value'], where.map((x, i) => ({
+      key: `where-${i}`,
+      cells: [ui.mark(`wherePath:${i}`, field(`Path of condition ${i + 1}`, x.path, (v) => alterWhere(i, { path: v }), { maxlength: String(META.path), placeholder: 'Appearance/Class/Type', title: x.path || null })),
+        tableSelect(`Relation of condition ${i + 1}`, WHERE_IS, x.is || 'is', (is) => { alterWhere(i, { is }); draw(); }),
+        x.is === 'there' ? null : ui.mark(`whereValue:${i}`, field(`Value of condition ${i + 1}`, x.value, (v) => alterWhere(i, { value: v }), { maxlength: String(META.value) })),
+        removeButton(`condition ${i + 1}`, () => { changeWhere(now().where.filter((_, at) => at !== i)); draw(); })],
+    })));
+    const pickTable = table(['Name', 'Path'], picks.map((x, i) => ({
+      key: `value-${i}`,
+      cells: [ui.mark(`pickName:${i}`, field(`Name of value ${i + 1}`, x.name, (v) => alterPick(i, { name: v }), { maxlength: '24', placeholder: 'Name' })),
+        ui.mark(`pickPath:${i}`, field(`Path of value ${i + 1}`, x.path, (v) => alterPick(i, { path: v }), { maxlength: String(META.path), title: x.path || null })),
+        removeButton(`value ${i + 1}`, () => { changePicks(now().picks.filter((_, at) => at !== i)); draw(); })],
+    })));
+    if (whereTable) whereTable.classList.add('xr-where');
+    if (pickTable) pickTable.classList.add('xr-picks');
+    const time = tableSelect('Time to try', TRY_TIMES, minutes, (v) => { minutes = v; forget(); });
+    const go = h('button', { class: 'pill small', type: 'button', onclick: () => tryIt(go) }, 'Try');
+    put(
+      sect('Node', nameRow(ui, now, set)),
+      sect('Metadata', oneThing({ label: 'Device', type: 'metadata', id: node.device, pick: (id, name) => { change({ device: id, deviceName: name.slice(0, 200) }); draw(); }, alive }),
+        choice('What', WHATS, what, (v) => {
+          if (v === (now().what || 'object')) return;
+          change({ what: v, topic: v === 'event' ? '' : undefined, fires: firesOf(v) });
+          draw();
+        }, fromRecordings),
+        what === 'event' ? row('Topic', ui.mark('topic', field('Topic', node.topic, (v) => change({ topic: v }), { maxlength: String(META.topic), title: node.topic || null }))) : null),
+      sect('Only when', whereTable, ui.noted('where'),
+        where.length < META.where ? addOne('Add a condition', () => { changeWhere([...(now().where || []), { path: '', is: 'is', value: '' }]); draw(); }) : null),
+      sect('Values', pickTable, ui.noted('picks'),
+        picks.length < META.picks ? addOne('Add a value', () => { changePicks([...(now().picks || []), { name: '', path: '' }]); draw(); }) : null),
+      sect('Starts', choice('When', STARTS_WHEN, node.fires || firesOf(what), (fires) => change({ fires })),
+        row('Try it', h('div', { class: 'xr-try' }, time, go), tried)));
+  };
+  draw();
+  if (now().device && !nameById(now().device)) thingsOf('metadata').then(draw, () => {});
+  return () => picking?.end();
+}
+
 // ---------- the two HTTP nodes
 
 const INCOMING = ['none', 'basic', 'digest', 'bearer', 'apikey', 'query'];
@@ -512,6 +618,7 @@ function wiredRows(nodes, wires, id, pick, empty) {
 /** The rows of one kind; `put(...rows)` fills the card, keeping the focus where it was. */
 function editor(kind, { now, set, put, points, nodes, wires, alive, stored, ui }) {
   if (kind === 'modbus' || kind === 'modbusWrite') return modbusRows(kind, now, set, put, pickNames(nodes()), ui);
+  if (kind === 'metadata') return metadataRows(now, set, put, alive, ui);
   if (kind === 'hook') return hookRows(now, set, put, stored, ui);
   if (kind === 'http') return httpRows(now, set, put, stored, pickNames(nodes()), ui);
   if (kind === 'button') return put(sect(null, nameRow(ui, now, set)));
@@ -666,6 +773,6 @@ export function nodeForm(ctx) {
     paint(false);
     later();
   };
-  editor(now().kind, { now, set, put, points: ctx.points, nodes: ctx.nodes, wires: ctx.wires, alive, stored: ctx.stored, ui });
-  return { el: form, end: () => { ended = true; later.cancel(); } };
+  const ending = editor(now().kind, { now, set, put, points: ctx.points, nodes: ctx.nodes, wires: ctx.wires, alive, stored: ctx.stored, ui });
+  return { el: form, end: () => { ended = true; later.cancel(); if (typeof ending === 'function') ending(); } };
 }
