@@ -1301,7 +1301,10 @@ take what it is sent, or falls behind the hub, is closed. Deleting a data point 
 
 #### 4.5.16 The XRules page
 
-- **Data points** have a kind (Number, On or off, Text), asked when one is made and never changed. The table says the kind
+- **Data points** have a kind (Number, On or off, Text), asked when one is made and never changed. Their table is an
+  `ak-table` sorted by a press on a head (natural order by name until chosen, kept in `oxc.sort.xrules.points`); its search,
+  by name, stands in the page actions beside "New data point" and is emptied when the page is left or a point is opened from
+  the tree. A value that changes keeps its row where it is until the table is drawn or sorted anew. The table says the kind
   and the value in its words; a switch is a switch and a text a field there, each writing at once (`Set value…` is for
   numbers); only a number has a unit. In a node the choices follow the kind of the chosen point (count up, down or set
   to; switch on, off or over; set a text; compare a number, is on or off, is exactly a text), and choosing a point of
@@ -1321,8 +1324,11 @@ and watched.
   which both become `xrules/new`,
   `xrules/points`, `xrules/points/<id>` (that row marked and scrolled into view); the page stays from one to another, so
   its socket and the events that came in stay too.
-- The page: above, the chosen rule's toolbar (it spans canvas and panel), the canvas and beside it the panel of the selected node
-  or of the rule, 300 px (270 up to 1400 px of window); its left edge is dragged, or moved with ← and →, to make it
+- The page: above, the chosen rule's toolbar (name, On and Off, Test, Save, Delete…; it spans canvas and panel), the canvas,
+  with its tools (Add a node, Tidy up, Undo, Redo) in a bar floating at its top right in the look of a map's (`.xr-tools`
+  with `.mp-tb`; below the line of a sideways rule where that shows), and beside it the panel of the selected node
+  or of the rule. A node whose family has the name of its kind ("Event") says it once, as the title. The panel is 300 px
+  wide (270 up to 1400 px of window); its left edge is dragged, or moved with ← and →, to make it
   wider, up to 40 % of the page, a double press goes back, and the width is kept in the browser (`oxc.xrules.panel`).
   Below: the events that come in and the runs of the rules. The height between the two is dragged or set with the arrow
   keys and kept in the browser (`oxc.xrules.split`). The data points have the whole height, with nothing below.

@@ -50,15 +50,18 @@ export function xrulesPage(main, { chrome, param }) {
   const onWord = h('span', { class: 'sec' });
   const button = (label, run, more = {}) => h('button', { class: 'pill small', type: 'button', onclick: run, ...more }, label);
   const under = (e) => { const r = e.currentTarget.getBoundingClientRect(); return [r.left, r.bottom + 4]; };
-  const addButton = button('Add', (e) => canvas.addMenu(...under(e)));
-  const tidyButton = button('Tidy up', () => canvas.tidy());
-  const undoButton = button(icon('undo'), () => canvas.undo(), { 'aria-label': 'Undo', 'data-tip': 'Undo' });
-  const redoButton = button(icon('undo', 'i xr-mirrored'), () => canvas.redo(), { 'aria-label': 'Redo', 'data-tip': 'Redo' });
+  // The tools of the canvas float in it, in the look of those of a map.
+  const tool = (label, drawing, run) => h('button', { type: 'button', class: 'mp-tb', 'aria-label': label, 'data-tip': label, onclick: run }, drawing);
+  const addButton = tool('Add a node', icon('plus'), (e) => canvas.addMenu(...under(e)));
+  const tidyButton = h('button', { type: 'button', class: 'mp-tb xr-word', onclick: () => canvas.tidy() }, 'Tidy up');
+  const undoButton = tool('Undo', icon('undo'), () => canvas.undo());
+  const redoButton = tool('Redo', icon('undo', 'i xr-mirrored'), () => canvas.redo());
+  const tools = h('div', { class: 'xr-tools', role: 'toolbar', 'aria-label': 'Canvas tools' }, addButton, tidyButton, undoButton, redoButton);
   const testButton = button('Test', (e) => testMenu(...under(e)));
   const saveButton = h('button', { class: 'pill primary small', type: 'button', onclick: () => save() }, 'Save');
   const deleteButton = button([icon('trash'), 'Delete…'], () => remove(), { class: 'pill small danger' });
   const toolbar = h('div', { class: 'xr-bar' }, nameField, h('span', { class: 'xr-onoff' }, onSwitch, onWord), h('span', { class: 'grow' }),
-    addButton, tidyButton, undoButton, redoButton, testButton, saveButton, deleteButton);
+    testButton, saveButton, deleteButton);
   const bannerBox = h('div', {});
   const replayBar = h('div', { class: 'xr-replay', role: 'status', hidden: true });
 
@@ -78,7 +81,7 @@ export function xrulesPage(main, { chrome, param }) {
       if (more.enter) panel?.focus();
     },
   });
-  const stage = h('div', { class: 'xr-stage' }, canvas.el, replayBar);
+  const stage = h('div', { class: 'xr-stage' }, canvas.el, replayBar, tools);
   const editor = h('div', { class: 'xr-editor' }, toolbar, bannerBox);
   const panelBox = h('aside', { class: 'xr-side', 'aria-label': 'Settings' });
   const empty = h('div', { class: 'xr-empty' }, h('p', {}, 'A rule does something when events come.'));
@@ -409,7 +412,7 @@ export function xrulesPage(main, { chrome, param }) {
     if (what === offered) return;
     offered = what;
     const add = (label, run) => h('button', { class: 'pill primary', type: 'button', onclick: run }, label);
-    chrome({ title: 'XRules', icon: 'flow', actions: what === 'point' ? [add('New data point', () => editPoint(null))] : what ? [add('New rule', () => newRule())] : [] });
+    chrome({ title: 'XRules', icon: 'flow', actions: what === 'point' ? [pointList.finder(), add('New data point', () => editPoint(null))] : what ? [add('New rule', () => newRule())] : [] });
   }
 
   function paintWork() {

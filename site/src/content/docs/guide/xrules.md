@@ -15,8 +15,8 @@ you press; drag their left edge to make them wider. Below are the events that co
 rules; drag the line between to give one of the two more room. Right-click a rule or a data point in the tree to switch,
 duplicate, change or delete it.
 
-**New rule** (in the menu of the folder, or at the bottom of the start page) starts with one "Event" node. **Add** puts another node on the canvas, and dragging from the dot of a
-node into empty space offers what may follow it. **Tidy up**, **Undo** and **Redo** work on the canvas. A change is
+**New rule** (in the menu of the folder, or at the bottom of the start page) starts with one "Event" node. The **+** at the top right of the canvas puts another node on it, and dragging from the dot of a
+node into empty space offers what may follow it. **Tidy up**, **Undo** and **Redo** stand beside the **+**. A change is
 kept with **Save** (Ctrl+S); the switch **On** of a stored rule is written at once. A rule that is off may have things
 not chosen yet; switching it on says what is missing. **Delete…** in the toolbar deletes the rule; **Duplicate** is in the
 menu of the rule in the tree.
@@ -215,8 +215,8 @@ rule was last saved may not match what is on the canvas, and the page says so. T
 
 ## Data points
 
-**Data points**, the first entry of the folder, are values the service keeps. Its page lists them, with **New data
-point** at the bottom; pressing one in the tree marks it there. A data point is a **number** (with a unit if
+**Data points**, the first entry of the folder, are values the service keeps. Its page lists them, with a search by name and
+**New data point** at the bottom; a press on a column head sorts the list, and pressing a point in the tree marks it there. A data point is a **number** (with a unit if
 you like), **on or off**, or a **text** of one line with up to 200 characters. Which of the three is chosen when it is made
 and cannot be changed. Rules change and compare them, and you can set a value by hand: a number with **Set value…**, the
 others in their row. A data point that a rule uses cannot be deleted. You can also show one on a
