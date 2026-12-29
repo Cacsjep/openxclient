@@ -107,7 +107,7 @@ some failed; the page must show them.
 | Identity provider | "Identity provider created" / "changed" (`<name>; clientId: "old" -> "new", clientSecret: (changed)`) / "deleted", "Claim registered", "Registered claim removed" (`<provider>: <claim>`), "Claim added to role" (`<claim> = <value> → '<role>'`), "Claim removed from role" (`←`). "Signed in" says "Through an external identity provider". |
 | Site | "Site changed" (`<name>: name: "old" -> "new"`). |
 | Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted".. "Storage moved" / "Archive moved" (`<server>: <storage>: <old path> -> <new path>`), "Storage encrypted" (`…: Light`), "Storage encryption changed" / "password changed" / "removed": when the task has ended and was read back, never with a password |
-| XRules (the page) | "XRule created", "XRule changed" (`<name before>: name: "old" -> "new"; off -> on; nodes or wires changed`, the parts that apply), "XRule switched on" / "XRule switched off" (a change of nothing but the switch), "XRule deleted", "XRule tested" (`<name>: with its actions` / `without its actions`), "XRule action run" (`<name>`): each also refused (`ok=false`); a save that changes nothing writes none. A deletion of a data point a rule uses is "Data point deleted", refused. Milestone's own rules are "Rule …". |
+| XRules (the page) | "XRule created", "XRule changed" (`<name before>: name: "old" -> "new"; off -> on; nodes or wires changed`, the parts that apply), "XRule switched on" / "XRule switched off" (a change of nothing but the switch), "XRule deleted", "XRule tested" (`<name>: with its actions` / `without its actions`), "XRule action run" (`<name>`), "XRule button pressed" (`<name>`), "XRules run log cleared" (`412 rows`): each also refused (`ok=false`); a save that changes nothing writes none. A deletion of a data point a rule uses is "Data point deleted", refused. Milestone's own rules are "Rule …". |
 | XRules (`xengine.rs`) | What a rule changed at Milestone, under who = `XRules: <rule>`, the failure too (with Milestone's reason): "User-defined event triggered" (the event), "Output activated" / "Output deactivated" (the output), "Bookmark added" (`<camera>: “<header>”, <begin> to <end>`). A request a rule sends, and one that arrives, write none. A write to a Modbus device is "Modbus written" (`<host>:502 unit 1, holding register 7: 21.5`, a picked value as its place `{value}`), the failure too, but not every write (a rule may write at every change): per node an entry is written when the outcome differs from the node's last entry (the first after a start or a save, a failure after a success, a success after a failure, another sentence), else the writes are counted until that entry is an hour old; the next entry ends "; 412 writes like the one before were not entered since <moment>" (before the reason of a failure). "Run now" and a test with actions are always entered and not counted. The count is kept in memory with the rule. What is refused before it is sent is in the run log only; readings write none. What a rule shows on XVideo-Wall or writes to a data point writes no entry: the run log has it. Once, at the start: "XVideo-Wall entries moved to XRules" (the rules' names, without a user). |
 | Data points | "Data point created" (`<name>: value 0 cars`; a switch `<name>: off`, a text `<name>: text "…"`), "Data point changed" (`<name before>: name: "old" -> "new"; unit: "" -> "cars"; value: 0 -> 7`), "Data point value set" (only the value: `<name>: value: 0 -> 7`, `<name>: state: off -> on`, `<name>: text: "a" -> "b"`), "Data point deleted" (`<name>`, with `; shown on Dashboard “X”, Map “Y”` where dashboards or maps show it). A value a rule writes writes no entry. |
 | AI Assistant | "Assistant added" (`<name>: <host>, "<model>", apiKey: (changed), untrusted certificate allowed`, the last two as they apply), "Assistant changed" (`<name before>: name: "old" -> "new"; address: "host" -> "host"` or `address changed`; `model`; `untrusted certificate: allowed / not allowed`; `apiKey: (changed)` or `(removed)`; `on -> off` or `off -> on`; last `used by: nobody -> Administrators, groups “A”, “B”, users “x”`, by names; "Assistant added" ends with `used by: …` and `on` as they apply), "Assistant removed" (`<name>: <host>`), "Assistant settings changed" (`answer and open things: off -> on; propose changes: …`). Of an address only the host. A save that changes nothing and a test write none; a turn writes none of its own (what a tool's route writes, it writes: a read of Milestone's logs, the question to the recording servers). A card of the assistant that is pressed writes the entries of the routes it sends to, each marked `via` "assistant" (a tag "Assistant" in the list, the column "Through" of the CSV), never words in the text; a failed item always has its entry: one that no route wrote gets a failed "Camera changed" / "Device changed" |
@@ -1192,6 +1192,13 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
 - A test without acting runs on a copy of what the rule remembers: it changes nothing, carries nothing out, and
   puts nothing into a "Wait" (its row says where it would wait). A test with acting is as an event is. A rule that
   is off finishes the waits of such a test; its "Time" nodes do not strike. An action of one node can be run by itself.
+- **`button`, "Button"** (starts a rule, as an event; no parameters but the node's label, nothing required): pressed by
+  an administrator on the page. A press is a real run of the stored rule, not a test: the rule is on, the run is counted
+  by the limit of a minute (one that limit drops without a row is refused to who pressed), it waits, stops and writes its
+  row as any run. `{event}` is "Button", `{source}` the node's label, else "Button"; `{eventId}`, `{sourceId}` and
+  `{sourceType}` are empty. It does not show among the events that come in. A test by hand takes it as any start node.
+- Clearing the run log takes away every row, of all rules, also the rows that wait to be written; a run that is being
+  carried out writes its row afterwards. Open pages are told.
 - An XVideo-Wall entry of an earlier version becomes a rule with the same id at the start: "Event" wired to
   "XVideo-Wall"; one that the check does not take as complete is tidied and switched off.
 
@@ -1287,6 +1294,8 @@ The service side (`api\xrules.rs`, administrators only but for the hook; a rule 
 | `PUT /api/xrules/{id}` (the whole rule with the `modified` it was read with) | the stored rule; 409 when changed meanwhile, 404 "This rule no longer exists" |
 | `DELETE /api/xrules/{id}` | `{"ok":true}` |
 | `GET /api/xrules/log?rule=&before=&take=` (100 rows, 200 at most) | `{"rows":[…]}` newest first, each an `xengine::LogRow` |
+| `DELETE /api/xrules/log` | `{"ok":true}`: every row of the run log is deleted. 30 a minute, with the changes of rules |
+| `POST /api/xrules/{id}/press` `{"node"}` | `{"ok":true}`: the "Button" node of the rule **as saved** is pressed; the run arrives as a row. 404 "This node no longer exists" for a node of another kind, 400 for a rule that is off or paused by the limit. 30 a minute, with tests and runs by hand |
 | `POST /api/xrules/{id}/test` `{"node","act"}`, `…/run` `{"node"}` | `{"ok":true}`; what came of it arrives as a row. 404 "This node no longer exists" for a node of another kind |
 | `POST /api/xrules/{id}/read` `{"node"}` | `{"ok","said"}`: the "Modbus value" node **as saved** read once (the value, or why not); no run, nothing kept, no Activity entry. 404 "This node no longer exists", 400 "This node needs a host." 30 a minute |
 | `GET /api/xrules/live` | a WebSocket |
@@ -1296,7 +1305,7 @@ The page sends `{"watch":"<rule id>"|null}` and `{"feed":true|false}`; anything 
 ends the socket. The service sends `{"row":…}` for every new row (all rules); `{"status":{"rule","nodes","actions"}}`
 of the watched rule after `watch`, at each change and every 2 s; `{"event":…}` (an `xengine::Seen`) while the feed is
 wanted, or `{"feedFull":true}` once when 32 pages have it; `{"points":{"<id>":value}}` (a number, of a switch 1 or 0; of a text point its text, a string)
-at the start and at most once a second while values change; `{"rules":true}` when a rule was saved or removed, also by this page. A page that does not
+at the start and at most once a second while values change; `{"rules":true}` when a rule was saved or removed, also by this page; `{"cleared":true}` when the run log was cleared. A page that does not
 take what it is sent, or falls behind the hub, is closed. Deleting a data point a rule uses is refused (409).
 
 #### 4.5.16 The XRules page
@@ -1336,8 +1345,17 @@ and watched.
   puts something out, and "Add…" of an empty canvas open one dialog (`xadd.js`): a search that has the focus, chips of
   the families and the kinds by family, each with its icon, name and one line, in one column. The search matches the name, the description and a few other words per kind; a name that
   begins with what is typed stands first in its family and is marked. ↑ ↓ mark, Enter and one press add, Escape empties
-  the search and then closes; hovering only marks. "+" on a wire, a wire let go on empty canvas and "+ condition" keep
-  small menus of what fits.
+  the search and then closes; hovering only marks. The same dialog opens with only what fits, under a title that says
+  where: from the "+" below an output of a node, from a wire let go on empty canvas and with `A` on a chosen node that
+  puts something out ("Add after “…”"; the node comes below, or where the wire was let go, wired), and from "+" on a wire
+  ("Add into this wire"). "+ condition" keeps a small menu.
+- The "+" below an output is on a short stub, shows while the node is pointed at or chosen, stands aside where a wire
+  already leaves, and is not shown while a wire is made or the rule has 40 nodes.
+- A right press on a node (the menu key on the chosen one) chooses it and opens its menu: for a node that starts a
+  stored rule the entry of "Test", and "Delete", which does what the Delete key does.
+- A "Button" node has "Press" on its face and in its panel: off, with why, until the rule is saved and on. No question is
+  asked; the run shows in "Rule runs", a refusal as a toast.
+- The canvas shows no frame for having the focus.
 - The canvas (owner's choice of a draft, "logic on the wire"; top to bottom by the owner's word): a rule runs from
   events and time nodes at the top to actions at the bottom; an output is at the bottom middle, inputs are on top, wires
   leave and enter upright. Events, time nodes and actions are pills with the icon in a round badge, the name and one
@@ -1357,11 +1375,13 @@ and watched.
 - A rule is edited as a draft. Save (Ctrl+S) stores it whole; choosing another item or leaving the page asks. The switch On and
   Off of a stored rule writes at once, onto the rule as stored. What the service refuses is shown as its sentence.
   A change by somebody else never replaces an edit: a banner offers to load it.
-  A new rule as "New rule" made it is left without a question; "Delete…" asks also where it was never saved. A read
+  "New rule" makes a rule that is switched on (owner's rule). A new rule as "New rule" made it is left without a question; "Delete…" asks also where it was never saved. A read
   of the list that failed changes nothing on the page.
 - Undo: what is typed or chosen in one node's panel without a pause of a second is one step. The history stays over
   the first Save and is forgotten by Discard and "Load it". Typing a password, token or key is no step, and no step brings a typed one
   back (`xsecret.js`). A node id is not handed out twice while a rule is edited.
+- "Rule runs" has a button of an icon alone, "Clear the run log…", which asks first: the runs of all rules are deleted
+  for everybody, also while "Only this rule" is on. It is off while the list is empty and shows all rules.
 - Test and "Run now" act on the stored rule, so they wait for Save. A test with its actions and "Run now" ask first;
   a test without them says it changes nothing.
 - Names: the page resolves what a node has chosen from the lists it has (`named` and `learnNames` of `xnode.js`, ids

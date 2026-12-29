@@ -7,6 +7,7 @@ const WORDS = {
   hook: 'webhook api rest incoming url call',
   modbus: 'plc register coil sensor read',
   time: 'timer cron interval daily every',
+  button: 'manual test press start',
   schedule: 'hours night weekday condition',
   compare: 'if condition above below equal threshold',
   all: 'and join both together',
@@ -28,17 +29,19 @@ const FAMILY_WORDS = { event: 'starts a rule', state: 'true or false', logic: 'b
 /**
  * Opens the dialog and answers it. `kinds` ({ id: { name, help, family, in, out } }), `families` ({ id: name }) and
  * `icons` are those of the canvas, `add(id)` puts a node of a kind on the canvas once the
- * dialog is closed. With `full` the rule takes no node more.
+ * dialog is closed. With `full` the rule takes no node more. `only` (ids) lists those kinds alone, under `title`.
  */
-export function addDialog({ kinds, families, icons, full, add }) {
+export function addDialog({ kinds, families, icons, full, only, title = 'Add a node', add }) {
+  const offered = Object.keys(kinds).filter((id) => !only || only.includes(id));
+  const shown = Object.entries(families).filter(([f]) => offered.some((id) => kinds[id].family === f));
   let family = 'all';
   let marked = null;
   let rows = new Map(); // id → its row, in the order of the list
   const field = h('ak-field', { type: 'search', placeholder: 'Search nodes… (webhook, delay, PLC)' });
   const list = h('div', { class: 'xr-add-list' });
-  const chips = choiceChips([['all', 'All'], ...Object.entries(families)], family, (v) => { family = v; paint(); field.focus(); }, 'Family');
+  const chips = choiceChips([['all', 'All'], ...shown], family, (v) => { family = v; paint(); field.focus(); }, 'Family');
   const key = (...names) => names.map((n) => [h('kbd', {}, n), ' ']);
-  const d = h('ak-dialog', { label: 'Add a node', class: 'xr-add' }, field, chips, list,
+  const d = h('ak-dialog', { label: title, class: 'xr-add' }, field, chips, list,
     h('div', { class: 'xr-add-keys' }, h('span', {}, key('↑', '↓'), 'choose'), h('span', {}, key('Enter'), 'add'), h('span', {}, key('Esc'), 'empties the search, then closes')));
 
   const badge = (id) => h('span', { class: 'xr-badge' }, icon(icons[id]));
@@ -59,7 +62,7 @@ export function addDialog({ kinds, families, icons, full, add }) {
   function paint() {
     const term = String(field.value || '').trim();
     const starts = (id) => !!term && kinds[id].name.toLowerCase().startsWith(term.toLowerCase());
-    const hits = Object.keys(kinds).filter((id) => (family === 'all' || kinds[id].family === family) && matches(`${kinds[id].name} ${kinds[id].help} ${WORDS[id]}`, term));
+    const hits = offered.filter((id) => (family === 'all' || kinds[id].family === family) && matches(`${kinds[id].name} ${kinds[id].help} ${WORDS[id]}`, term));
     rows = new Map();
     fill(list, Object.entries(families).map(([f, name]) => {
       const ids = hits.filter((id) => kinds[id].family === f).sort((a, b) => starts(b) - starts(a));

@@ -1,8 +1,8 @@
 // XRules, the two panels below the canvas: the events that come in (nothing of them is kept by the service) and the
 // runs of the rules as the log of the service has them.
-import { h, fill, when, matches, plural, dated, icon } from './util.js';
-import { get } from './api.js';
-import { formDialog } from './ui.js';
+import { h, fill, when, matches, plural, dated, icon, toast } from './util.js';
+import { get, del } from './api.js';
+import { formDialog, confirmDialog } from './ui.js';
 import { facts, pair } from './sheet.js';
 import { thingsOf, names as linkNames } from './fields.js';
 import { events, titleOf } from './xnode.js';
@@ -134,9 +134,10 @@ export function feedPanel({ use }) {
 
 /**
  * The runs of the rules. `rule()` is the rule that is open (`{id}` or null), `rules()` all of them, `show(row)` lights
- * a run of the open rule, `open(row)` opens its rule first. `told(rows)` hears what was read.
+ * a run of the open rule, `open(row)` opens its rule first. `told(rows)` hears what was read, `emptied()` that the log
+ * was cleared, here or elsewhere.
  */
-export function runsPanel({ rule, rules, show, open, told }) {
+export function runsPanel({ rule, rules, show, open, told, emptied }) {
   let rows = []; // newest first
   let only = false;
   let opened = null; // id of the row that shows its details
@@ -148,7 +149,8 @@ export function runsPanel({ rule, rules, show, open, told }) {
 
   const list = h('div', { class: 'xr-list' });
   const chip = h('button', { class: 'pill tiny chip', type: 'button', 'aria-pressed': 'false', onclick: () => { only = !only; chip.setAttribute('aria-pressed', String(only)); load(); } }, 'Only this rule');
-  const el = h('section', { class: 'xr-box' }, h('div', { class: 'xr-head' }, h('span', { class: 'cap' }, 'Rule runs'), h('span', { class: 'grow' }), chip), list);
+  const wipe = h('button', { class: 'pill tiny icon', type: 'button', title: 'Clear the run log…', 'aria-label': 'Clear the run log…', disabled: true, onclick: () => clearLog() }, icon('trash'));
+  const el = h('section', { class: 'xr-box' }, h('div', { class: 'xr-head' }, h('span', { class: 'cap' }, 'Rule runs'), h('span', { class: 'grow' }), chip, wipe), list);
 
   const nodeName = (r, id) => { const n = rules().find((x) => x.id === r.rule)?.nodes.find((x) => x.id === id); return n ? titleOf(n) : 'A node that is gone'; };
   const filtered = () => (only ? rule()?.id || '' : '');
@@ -181,7 +183,29 @@ export function runsPanel({ rule, rules, show, open, told }) {
     return [head, open_ ? details(r) : null];
   }
 
+  /** The log was emptied: what was read before that does not come back. */
+  function cleared() {
+    asked += 1;
+    rows = [];
+    opened = null;
+    more = false;
+    error = '';
+    paint();
+    emptied();
+  }
+
+  async function clearLog() {
+    await confirmDialog('The runs of all rules are deleted for everybody and cannot be brought back.', { title: 'Clear the run log?', ok: 'Clear', danger: true, run: async () => {
+      await del('xrules/log');
+      if (gone) return;
+      cleared();
+      toast('Cleared the run log', { kind: 'ok' });
+    } });
+  }
+
   function paint() {
+    // With "Only this rule" others may have runs though this list is empty.
+    wipe.disabled = !rows.length && !only;
     const top = list.scrollTop;
     fill(list, error ? h('p', { class: 'bad xr-none' }, error) : null,
       rows.map(line),
@@ -253,6 +277,7 @@ export function runsPanel({ rule, rules, show, open, told }) {
       if (focused) list.querySelector(`[data-id="${focused}"]`)?.focus({ preventScroll: true });
     },
     close() { if (opened !== null) { opened = null; paint(); } },
+    cleared,
     stop() { gone = true; },
   };
 }
