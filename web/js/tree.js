@@ -14,7 +14,8 @@ import { rulesNode, rxActions, needKind, reloadKinds, exportRules, hooks as rxHo
 import { viewItemsNode, viewItemActions, needDashboards, renameDashboard, deleteDashboard, loadDashboards } from './viewitems.js';
 import { needMaps, renameMap, deleteMap, loadMaps } from './maps.js';
 import { needAlarmViews, renameAlarmView, deleteAlarmView, loadAlarmViews } from './alarmviews.js';
-import { needXRules, loadXRules } from './xstore.js';
+import { needXRules, loadXRules, loadPoints, ruleActions } from './xstore.js';
+import { pointActions, editPoint } from './xpoints.js';
 import { serversData, failoverGroupOf, reachOf, newFailoverGroup, deleteFailoverGroup } from './servers.js';
 
 const CAM_WORD = { offline: 'offline', unlicensed: 'not licensed', disabled: 'disabled', unknown: 'unknown' };
@@ -400,6 +401,7 @@ export function select(key, { follow = true } = {}) {
   if (hw) key = `status/recorder:${direct[1]}/hw:${hw.id}/cam:${direct[2]}`;
   if (follow && key !== current) unfolded = false; // the Overview opened anew stands beside the rail alone again
   current = key;
+  if (key.startsWith('xrules/points/')) open.add('xrules/points'); // the row of the point is under "Data points"
   if (follow && !key.startsWith('many:')) endSearch(false); // who opened something is done searching: the whole tree is there again
   if (!key.startsWith('many:')) picked.clear(); // the page of several cameras is about the chosen rows: they stay chosen
   const parts = key.split('/');
@@ -450,9 +452,9 @@ function activate(n) {
   if (term && n.key === current) return select(n.key); // open already: the search ends at its row all the same
   if (n.area) return n.key === current ? undefined : go(n.key); // the area's own row: its page; it never folds
   if (n.kind === 'camera' || n.kind === 'device') return go(n.key);
-  if (n.kind === 'user' || n.kind === 'role' || n.kind === 'page' || n.kind === 'work' || n.kind === 'server' || n.kind === 'rxitem' || n.kind === 'dash' || n.kind === 'alarmview' || n.kind === 'map' || n.kind === 'tiles' || n.kind === 'xrule') return go(n.key);
+  if (n.kind === 'user' || n.kind === 'role' || n.kind === 'page' || n.kind === 'work' || n.kind === 'server' || n.kind === 'rxitem' || n.kind === 'dash' || n.kind === 'alarmview' || n.kind === 'map' || n.kind === 'tiles' || n.kind === 'xrule' || n.kind === 'xpoint') return go(n.key);
   // A folder opens its list on the right and its children here.
-  if (n.kind === 'roles' || n.kind === 'groups' || n.kind === 'works' || n.kind === 'status' || n.kind === 'hardware' || n.kind === 'devkind' || n.kind === 'devgroup' || n.kind === 'serverfolder' || n.kind === 'fogroup' || n.kind === 'rxkind' || n.kind === 'xrfolder' || n.kind === 'dashboards' || n.kind === 'alarmviews' || n.kind === 'mapsroot' || n.kind === 'maplist' || (n.kind === 'category' && n.key.startsWith('users:'))) {
+  if (n.kind === 'roles' || n.kind === 'groups' || n.kind === 'works' || n.kind === 'status' || n.kind === 'hardware' || n.kind === 'devkind' || n.kind === 'devgroup' || n.kind === 'serverfolder' || n.kind === 'fogroup' || n.kind === 'rxkind' || n.kind === 'xrfolder' || n.kind === 'xpoints' || n.kind === 'dashboards' || n.kind === 'alarmviews' || n.kind === 'mapsroot' || n.kind === 'maplist' || (n.kind === 'category' && n.key.startsWith('users:'))) {
     if (current === n.key) return toggle(n); // a second press folds it again
     open.add(n.key);
     return go(n.key);
@@ -538,7 +540,10 @@ function actions(n) {
     case 'serverfolder': return n.key === 'failover' && can('management') ? [{ label: 'New failover group…', icon: 'plus', run: newFailoverGroup }] : [];
     case 'fogroup': return can('management') ? [{ label: 'New failover group…', icon: 'plus', run: newFailoverGroup }, { label: 'Delete group…', icon: 'trash', danger: true, run: () => deleteFailoverGroup(n.foGroup) }] : [];
     case 'rxkind': case 'rxitem': return rxActions(n);
-    case 'xrfolder': return [own && { label: 'New rule', icon: 'plus', run: () => go('xrules/new') }];
+    case 'xrfolder': return [own && { label: 'New rule', icon: 'plus', run: () => go('xrules/add') }];
+    case 'xrule': return own ? ruleActions(n.rule) : [];
+    case 'xpoints': return [own && { label: 'New data point', icon: 'plus', run: () => editPoint(null) }];
+    case 'xpoint': return own ? pointActions(n.point) : [];
     case 'dashboards': case 'dash': case 'alarmviews': case 'alarmview': case 'mapsroot': case 'maplist': case 'map': case 'tiles': return S.admin ? viewItemActions(n) : [];
     case 'hardware': return devadmin.hardwareActions(n.hardware); // asks Milestone first what this hardware can do
     case 'devkind': return [can('management') && { label: 'New group…', icon: 'plus', run: () => devadmin.newGroup(n.devKind) }];
@@ -773,7 +778,7 @@ export function mount(container, onOpen, railBox = null, onEmptied = () => {}) {
     else if (e.key === 'F2' && n.kind === 'dash' && S.admin) { e.preventDefault(); renameDashboard(n.dash); }
     else if (e.key === 'F2' && n.kind === 'alarmview' && S.admin) { e.preventDefault(); renameAlarmView(n.alarmview); }
     else if (e.key === 'F2' && n.kind === 'map' && S.admin) { e.preventDefault(); renameMap(n.map); }
-    else if (e.key === 'F5' && !e.ctrlKey) { e.preventDefault(); reloadKinds(); devadmin.refreshTree(); if (S.admin) { loadXRules(); loadDashboards(); loadAlarmViews(); loadMaps(); } }
+    else if (e.key === 'F5' && !e.ctrlKey) { e.preventDefault(); reloadKinds(); devadmin.refreshTree(); if (S.admin) { loadXRules(); loadPoints(); loadDashboards(); loadAlarmViews(); loadMaps(); } }
     else if (isMenuKey(e)) {
       e.preventDefault();
       const r = el.getBoundingClientRect();

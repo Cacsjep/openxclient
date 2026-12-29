@@ -9,7 +9,8 @@ import { confirmDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
 import { view as openInViewing } from './nav.js';
 import { onReset } from './state.js';
-import { POINT_GONE, kindOf, pickPoint, pointsById, readPoints } from './xpoints.js';
+import { POINT_GONE, kindOf, pickPoint, pointsById } from './xpoints.js';
+import { readPoints } from './xstore.js';
 import { drawPoint, fitLook, lookFields, lookProblem } from './xlooks.js';
 
 export const COLS = 48;

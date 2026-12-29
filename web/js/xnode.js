@@ -39,7 +39,7 @@ function whoWords(who) {
     groups.length ? `${groups.length} ${groups.length === 1 ? 'group' : 'groups'}` : ''].filter(Boolean).join(' and ');
 }
 
-/** The node with the names the lists have, for the canvas, the sentence and the menus; never stored. */
+/** The node with the names the lists have, for the canvas and the menus; never stored. */
 export function named(node) {
   const as = (name, label = name) => (name ? { ...node, label: cut(label) } : node);
   switch (node.kind) {

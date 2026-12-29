@@ -1312,14 +1312,20 @@ take what it is sent, or falls behind the hub, is closed. Deleting a data point 
 and watched.
 
 - The rules are items of the tree (owner): the folder "XRules" holds "Data points" and then the rules in natural order,
-  one that is off as a switched-off rule of Milestone; no mark for a failed run. "New rule" is in the folder's menu,
-  in the toolbar's More and on the start. Keys: `xrules` (the start), `xrules/<id>`, `xrules/new`, `xrules/points`;
-  the page stays from one to another, so its socket and the events that came in stay too.
-- The page: above, the chosen rule's toolbar (it spans canvas and panel), the sentence that reads it back (`sentence`
-  of `xwords.js`: a shape it cannot say well it says less of), the canvas and beside it the panel of the selected node
-  or of the rule, 300 px (270 up to 1400 px of window); or the data points. Below: the events that come in and the
-  runs of the rules. The height between the two is dragged or set with the arrow keys and kept in the browser
-  (`oxc.xrules.split`).
+  one that is off as a switched-off rule of Milestone; no mark for a failed run. "Data points" holds the data points in
+  natural order (icon of a switch for on or off, else of a data point). Menus: "New rule" on the folder; on a rule
+  Switch on or off, Duplicate and Delete…; "New data point" on "Data points"; on a data point, as on its row of the
+  table, Set value… (a number), Rename…, Duplicate and Delete…. "New rule" is in the cut-out at the bottom on the start
+  too, and the toolbar of a rule has "Delete…" (of one never saved: discard it); "New data point" is in the cut-out beside the data points. Keys: `xrules` (the
+  start), `xrules/<id>`, `xrules/new`, `xrules/add` (the menu's "New rule") and `xrules/copy/<id>` (a copy of that rule),
+  which both become `xrules/new`,
+  `xrules/points`, `xrules/points/<id>` (that row marked and scrolled into view); the page stays from one to another, so
+  its socket and the events that came in stay too.
+- The page: above, the chosen rule's toolbar (it spans canvas and panel), the canvas and beside it the panel of the selected node
+  or of the rule, 300 px (270 up to 1400 px of window); its left edge is dragged, or moved with ← and →, to make it
+  wider, up to 40 % of the page, a double press goes back, and the width is kept in the browser (`oxc.xrules.panel`).
+  Below: the events that come in and the runs of the rules. The height between the two is dragged or set with the arrow
+  keys and kept in the browser (`oxc.xrules.split`). The data points have the whole height, with nothing below.
 - The canvas (owner's choice of a draft, "logic on the wire"; top to bottom by the owner's word): a rule runs from
   events and time nodes at the top to actions at the bottom; an output is at the bottom middle, inputs are on top, wires
   leave and enter upright. Events, time nodes and actions are pills with the icon in a round badge, the name and one
@@ -1347,7 +1353,7 @@ and watched.
 - Test and "Run now" act on the stored rule, so they wait for Save. A test with its actions and "Run now" ask first;
   a test without them says it changes nothing.
 - Names: the page resolves what a node has chosen from the lists it has (`named` and `learnNames` of `xnode.js`, ids
-  compared without regard to case), for the canvas, the sentence and the menus, and draws again as a list arrives. The
+  compared without regard to case), for the canvas and the menus, and draws again as a list arrives. The
   `label` the page stored when it was chosen stands in while a list is not there or the thing is gone; the service
   looks no names up.
 - What a picker, a menu or a question of the panel or the toolbar answers after another rule was opened changes
@@ -1358,19 +1364,21 @@ and watched.
   run older than the rule's `modified` says that the way shown may not match. "Only this rule" without a stored rule
   shows no runs.
 - Events coming in are asked for while the page is open (`{"feed":true}`), at most 500 kept, newest first; Pause
-  holds the list and counts what came; "Use in a rule" adds an "Event" node for that event and source (a request
-  that arrived at a `hook` node shows as "HTTP request" without that button). Nothing of the feed is stored anywhere.
+  holds the list and counts what came. A press on a row (Enter) opens a dialog with all the page knows of that event:
+  time, event, source and its kind, how many were left out before it, and the ids of event and source, small (owner:
+  this dialog shows ids). Its "Use in a rule" adds an "Event" node for that event and source; a request that arrived at
+  a `hook` node shows as "HTTP request", its dialog with Close only. Pause ("Resume" while held, marked) and Clear are
+  buttons of an icon alone, named by their tip; the filter is at the right before them. Nothing of the feed is stored
+  anywhere.
 - The two HTTP nodes: the panel shows the address of a `hook` of the stored rule with "Copy" (where the browser
   allows it) and "New address" (effective with Save); a password, token or key is a field that stays empty and
   says whether one is set. The values a `hook` picks are rows (name, from, path); the choices "Compares",
   "Takes" and "Set from a picked value" appear only when the rule picks a value (or the node uses one), and
-  under a field that takes places a line lists them. The canvas and the sentence show of an address the server only (`hostOf`), never its
-  path or query.
+  under a field that takes places a line lists them. The canvas shows of an address the server only (`hostOf`), never its path or query.
 - The two Modbus nodes: the panel shows type, word order (32-bit types only) and factor for registers only; "Read
   now" (the saved node, so it waits for Save like "Test") writes the value or the sentence under the buttons. The
   node's face shows what it reads and since when, or why it fails; "Read now" is off while a reading runs. The
-  title of a node without a label names the register ("Modbus holding 100", "Write coil 5"). The words are "When Modbus <host>
-  holding 100 changes" and "write {value} to Modbus <host> holding 7".
+  title of a node without a label names the register ("Modbus holding 100", "Write coil 5").
 - Names of events are read once per sign-in with the look-ahead `rules/draft`, group by group (there is no list of
   event types); names of sources with `rules/things`. An id without a name is never shown as the main words.
 

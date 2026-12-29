@@ -41,7 +41,7 @@ import { objectToolsPage } from './objecttools.js';
 import { recorderFrame, serverFolderPage, failoverGroupPage, failoverServerPage, mobilePage, whenServersChange, watchServers, stopServers } from './servers.js';
 import { areaOf, mapsFolderPage } from './areas.js';
 import { xrulesPage } from './xrules.js';
-import { whenXRulesChange } from './xstore.js';
+import { whenXRulesChange, whenXPointsChange } from './xstore.js';
 
 const app = document.getElementById('app');
 let page = null; // { key, options, view }
@@ -609,6 +609,7 @@ async function shell({ fresh = false } = {}) {
   if (!shell.groups) shell.groups = whenGroupsChange(() => tree.paint()); // the device groups under Devices
   if (!shell.rules) shell.rules = whenRulesChange(() => tree.paint()); // what is under Rules and events
   if (!shell.xrules) shell.xrules = whenXRulesChange(() => tree.paint());
+  if (!shell.xpoints) shell.xpoints = whenXPointsChange(() => tree.paint());
   if (!shell.dashboards) shell.dashboards = whenDashboardsChange(() => tree.paint()); // the dashboards under Visuals
   if (!shell.alarmViews) shell.alarmViews = whenAlarmViewsChange(() => tree.paint());
   if (!shell.maps) shell.maps = whenMapsChange(() => tree.paint()); // and the maps
