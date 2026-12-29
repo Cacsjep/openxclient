@@ -459,7 +459,9 @@ Rules and alarm definitions in detail:
   the first line by their widths (the message's own width is not used; time keeps all of its width,
   the others at least 88 px, and the first line scrolls sideways when they do not fit, the message
   staying in sight); the message breaks in Activity and Log and stays one line in the Milestone logs.
-  A wider table is as above.
+  A wider table is as above. The XRules log (4.5.16) is a table of the same kind, without a message column.
+- **All of one record** of a log (a press on a row of Milestone's logs and of the XRules log) is `recordDialog` of
+  `ui.js`: each field with its value, Close, and what else can be done with it.
 - **The five logs as CSV**: the page action "CSV" (`csvButton`) downloads everything that matches what is set at the
   press (search, level, filters, range, order), not the rows in sight, and whatever columns are hidden. UTF-8 with the
   mark for Excel, times ISO with the offset of the service's clock. At most 50,000 rows of Activity and of the log (its
@@ -1347,7 +1349,7 @@ and watched.
   or of the rule. A node whose family has the name of its kind ("Event") says it once, as the title. The panel is 300 px
   wide (270 up to 1400 px of window); its left edge is dragged, or moved with ← and →, to make it
   wider, up to 40 % of the page, a double press goes back, and the width is kept in the browser (`oxc.xrules.panel`).
-  Below: the log, one list of the events that come in and the runs of the rules. The height between the two is dragged or set with the arrow
+  Below: the log, one table of the events that come in and the runs of the rules. The height between the two is dragged or set with the arrow
   keys and kept in the browser (`oxc.xrules.split`). The data points have the whole height, with nothing below.
 - **Adding a node** (owner's choice of a draft, "search first"): "Add a node" of the tools, `A` with no chosen node that
   puts something out, and "Add…" of an empty canvas open one dialog (`xadd.js`): a search that has the focus, chips of
@@ -1358,7 +1360,8 @@ and watched.
   puts something out ("Add after “…”"; the node comes below, or where the wire was let go, wired), and from "+" on a wire
   ("Add into this wire"). "+ condition" keeps a small menu.
 - The "+" below an output is on a short stub, shows while the node is pointed at or chosen, stands aside where a wire
-  already leaves, and is not shown while a wire is made or the rule has 40 nodes.
+  already leaves, and is not shown while a wire is made or the rule has 40 nodes. It and the "+" on a wire are one look:
+  a circle of 18 px with the plus icon (the icon set has no plus in a circle).
 - A right press on a node (the menu key on the chosen one) chooses it and opens its menu: for a node that starts a
   stored rule the entry of "Test", and "Delete", which does what the Delete key does.
 - A "Button" node has "Press" on its face and in its panel: off, with why, until the rule is saved and on. No question is
@@ -1370,7 +1373,8 @@ and watched.
   icon on a faint tint of the family's colour and the name; what they are set to stands after it only while the node is
   pointed at or chosen, a live value (and "Press" of a button) always. "Once in", "Wait" and "Only if" are chips on the
   wire and a join is one with its inputs along its top, both small pills of 22 px, numbered from the left for
-  "In order"; their live value follows a dot. A node is placed and wired by its width at rest and grows to the right.
+  "In order"; their live value follows a dot. A node is as wide as what it shows, 10 px free at each side, its content
+  centred (a join has a least width for its inputs). A node is placed and wired by its width at rest and grows to the right.
   A node that lacks something has a dashed orange edge, a warning sign and says it always. Wires are thin and grey, in
   the accent colour for the chosen node and a shown run; a state's wire is blue. Ports are small and hollow, filled
   while pointed at or wired to; a free input shows on the pointed or chosen node and while a wire is made. A node that
@@ -1415,27 +1419,32 @@ and watched.
 - What a picker, a menu or a question of the panel or the toolbar answers after another rule was opened changes
   nothing (`end` of `nodePanel`, `closeDialogs` when the page moves or stops).
 - Live: the socket is told which rule is watched; each status becomes lines under the nodes (`liveStatus`), counted
-  down every second between the messages; a new row of that rule flashes the nodes it passed. A row of the run log
-  lights its way, with each stop's sentence and each action's result, until "Back to live"; its line stands out, and a
+  down every second between the messages; a new row of that rule flashes the nodes it passed. A run shown from the log
+  lights its way, with each stop's sentence and each action's result, until "Back to live"; its row stands out, and a
   run older than the rule's `modified` says that the way shown may not match. "Only this rule" without a stored rule
   shows no runs.
-- **The log** (`xbottom.js`, owner's choice of a draft, "one stream") is one list, newest first: events quiet, runs
-  stronger with a rule's glyph (a clock for a run of its time), a failed outcome in red. A run that an event started
-  stands under that event's row, joined by a thin line (the run's `cause.id` is the row's `id`); any other run, and one
-  whose event the page does not hold, stands by its time and says its cause at the right (4.5.15), so no run is without
-  it. The head has the filter (event, source, rule name, outcome), All / Events / Runs, "Only this rule" (on the page of
-  a rule: its runs and the events that started one; a rule never saved has none), Pause and Clear. Events coming in are
-  asked for while the page is open (`{"feed":true}`), at most 500 kept; nothing of them is stored. Runs are read 100 at
-  a time, "Show older" at the end reads more. Pause ("Resume" while held, marked) holds new events and runs back and
-  counts them. A row that did not change stays the element it was, so a press is not lost while events come.
-- Clear is by the chip: "Events" empties the events the page holds, without a question; "Runs" is "Clear the run
-  log…", which asks first: the runs of all rules are deleted for everybody, also while "Only this rule" is on; "All"
-  asks and does both. It is off while there is nothing to clear.
-- A press on an event row (Enter) opens a dialog with all the page knows of that event:
-  time, event, source and its kind, how many were left out before it, and the ids of event and source, small (owner:
-  this dialog shows ids). Its "Use in a rule" adds an "Event" node for that event and source; a request that arrived at
-  a `hook` node shows as "HTTP request", its dialog with Close only. A press on a run row unfolds what was kept of the
-  run, with "Open this rule" for one of another rule.
+- **The log** (`xbottom.js`, owner: "the same as our other logs") is built as the logs of 4.5.3: a bar (search, All /
+  Events / Runs, "Only this rule", "Follow", "Clear", "Columns", "Show older") over an `ak-table` with `tableComfort`
+  (kept in `oxc.xrules.log.*`; Time and Canvas always stay), every cell one line, newest first. Columns: **Time**;
+  **Kind**, an icon with "Event" or "Run" as its name and tip, at a run that of the node that started it (`ICONS` of
+  the canvas; blue, red where an action failed, quiet where it was stopped), at an event that of its source's kind,
+  quiet; **What**, the event or the rule, "test" as a badge; **Source / started by**, the event's source or the run's
+  cause (4.5.15), so no run is without it; **Outcome** of a run, a failed one in red; **Canvas**, "Show" on a run of a
+  rule that exists, which opens that rule if need be and shows the run. Pointing at or choosing a run whose event is
+  listed (the run's `cause.id` is the event row's `id`) marks both with an accent line, and so from the event.
+  Search looks in event, source and its kind, rule name, outcome and cause. "Only this rule" (on the page of a rule):
+  its runs and the events that started one; a rule never saved has none. Events coming in are asked for while the page
+  is open (`{"feed":true}`), at most 500 kept; nothing of them is stored. Runs are read 100 at a time. With "Follow"
+  off new events and runs are held back and counted. The table is written again only when its rows change, not while
+  the pointer is held on it, and keeps what is in sight and the focus where they are.
+- "Clear" goes by the chosen kind: with "Events" it empties the events the page holds, without a question; with "Runs"
+  it asks "Clear the run log?" first: the runs of all rules are deleted for everybody, also while "Only this rule" is
+  on; with "All" it asks and does both. It is off while there is nothing to clear.
+- A press on a row (Enter) opens `recordDialog`. Of an event: time, event, source and its kind, how many were left out
+  before it, and the ids of event and source, small (owner: this dialog shows ids); "Use in a rule" adds an "Event"
+  node for that event and source (a request that arrived at a `hook` node shows as "HTTP request", with Close only).
+  Of a run: time, rule, what started it, outcome, picked values, why it stopped and what each action said, with "Show
+  on the canvas" (or "Open this rule" for another one).
 - The two HTTP nodes: the panel shows the address of a `hook` of the stored rule with "Copy" (where the browser
   allows it) and "New address" (effective with Save); a password, token or key is a field that stays empty and
   says whether one is set. The values a `hook` picks are rows (name, from, path); the choices "Compares",

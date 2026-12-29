@@ -553,6 +553,21 @@ export function about(seconds) {
 }
 
 /**
+ * All of one record of a log in a dialog: `fields` are `[name, value]` (text or a node), and `buttons` (with
+ * `slot: 'foot'`) stand after Close. Answers the dialog.
+ */
+export function recordDialog(label, fields, buttons = []) {
+  const d = h('ak-dialog', { label, class: 'record' },
+    h('div', { class: 'record-fields' }, fields.map(([name, value]) => [h('b', {}, name), h('span', {}, value)])),
+    h('button', { slot: 'foot', class: 'pill', type: 'button', 'data-close': true }, 'Close'),
+    buttons);
+  d.addEventListener('close', (e) => { if (e.target === d) setTimeout(() => d.remove(), 400); });
+  document.body.append(d);
+  d.open();
+  return d;
+}
+
+/**
  * "‹ 101–200 of 2,340 ›": moves through pages that the service cuts. `go(page)` is called with the new page, from 0.
  * `names` says what the two buttons are called: a list by time has "Newer" and "Older".
  */

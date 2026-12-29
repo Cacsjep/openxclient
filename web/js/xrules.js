@@ -110,7 +110,6 @@ export function xrulesPage(main, { chrome, param }) {
     onRulePage: () => !!draft,
     rule: () => (draft && base ? base : null),
     rules: () => rules,
-    show: (row) => (row ? startReplay(row) : endReplay()),
     open: openRun,
     told: (rows) => { for (const r of rows) if (!lastRun.has(r.rule) || lastRun.get(r.rule).id < r.id) lastRun.set(r.rule, r); if (!selected) paintPanel(); },
     emptied: () => { lastRun.clear(); endReplay(); if (!selected) paintPanel(true); },
@@ -543,6 +542,7 @@ export function xrulesPage(main, { chrome, param }) {
     canvas.light(runNodes(row));
     canvas.setStatus(runStatus(row, point));
     paintReplay();
+    log.showing(row.id);
   }
 
   function endReplay() {
@@ -551,7 +551,7 @@ export function xrulesPage(main, { chrome, param }) {
     canvas.light(null);
     paintLive();
     paintReplay();
-    log.close();
+    log.showing(null);
   }
 
   async function openRun(row) {

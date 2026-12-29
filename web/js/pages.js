@@ -3,7 +3,7 @@
 import { h, fill, icon, disc, arrow, isoDay, short, wall, when as whenText, dated, plural, byName, matches, debounce, toast, findToggle } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, now, user, group, groupsOf, membershipsOf, warningsOf, schedulesOf, groupUseText, isAdminUser, isOffShift, isDisabled, onShift, reloadAll, reloadLocal, refreshStatus } from './state.js';
-import { run, chip, menuAt, formDialog, confirmDialog, keepFocus, working, pager, tableComfort, filterMenu, momentField, faces, said, tag, tags, rowKeys, downloadButton } from './ui.js';
+import { run, chip, menuAt, formDialog, confirmDialog, keepFocus, working, pager, tableComfort, filterMenu, momentField, faces, said, tag, tags, rowKeys, downloadButton, recordDialog } from './ui.js';
 import { go } from './nav.js';
 import { poll } from './status.js';
 import { dismissWarnings } from './tree.js';
@@ -204,12 +204,7 @@ const logTime = (v, whole) => {
 /** Every field of one record, also the technical ones: first the columns of the table, then the others by name. */
 function logRecord(title, row, columns) {
   const keys = [...columns.filter((k) => k in row), ...Object.keys(row).filter((k) => !columns.includes(k)).sort(byName)];
-  const d = h('ak-dialog', { label: `${title} · ${logTime(row._time, true)}`, class: 'record' },
-    h('div', { class: 'record-fields' }, keys.map((k) => [h('b', {}, logLabel(k, keys)), h('span', {}, k === '_time' ? logTime(row[k], true) : row[k])])),
-    h('button', { slot: 'foot', class: 'pill', type: 'button', 'data-close': true }, 'Close'));
-  d.addEventListener('close', (e) => { if (e.target === d) setTimeout(() => d.remove(), 400); });
-  document.body.append(d);
-  d.open();
+  recordDialog(`${title} · ${logTime(row._time, true)}`, keys.map((k) => [logLabel(k, keys), k === '_time' ? logTime(row[k], true) : row[k]]));
 }
 
 export function milestoneLogPage(main, { chrome, param }) {

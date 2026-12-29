@@ -2236,28 +2236,29 @@ polyline.mp-dshape { fill: none; }
 .xr-edge:is(.xr-near, .xr-sel, .xr-lit) > .xr-wire { stroke: var(--accent); }
 .xr-edge:is(:hover, .xr-sel) > .xr-wire { stroke-width: 2.5; }
 .xr-lighting .xr-edge:not(.xr-lit, .xr-sel, .xr-near, .xr-flash) > .xr-wire { opacity: 0.3; }
-.xr-plus { position: absolute; z-index: 3; transform: translate(-50%, -50%); width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border: 1px solid var(--sec); border-radius: 50%; background: var(--surface); color: var(--text); font: 600 13px/1 var(--font); cursor: pointer; }
-.xr-plus:hover { background: var(--surface-hover); border-color: var(--text); }
+/* The "+" on a wire and below an output: one look. */
+.xr-plus, .xr-after > button { width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border: 1px solid var(--sec); border-radius: 50%; background: var(--surface); color: var(--text); cursor: pointer; }
+:is(.xr-plus, .xr-after) :is(.i, svg) { width: 12px; height: 12px; }
+.xr-plus { position: absolute; z-index: 3; transform: translate(-50%, -50%); }
+.xr-plus:hover, .xr-after > button:hover { background: var(--surface-hover); border-color: var(--text); }
 .xr-plus[hidden] { display: none; }
 /* A node is one line: a pill (event, time, action), or a small one for a chip on a wire (one input, and a state that is
    drawn) and a join with its inputs. It stands by its width at rest and grows to the right while pointed at or chosen. */
-.xr-node { --xr-family: var(--xr-event); position: absolute; z-index: 1; box-sizing: border-box; display: flex; align-items: center; gap: 7px; width: max-content; border: 1px solid var(--sep); border-radius: 999px; background: var(--surface); color: var(--text); white-space: nowrap; cursor: grab; touch-action: none; }
+.xr-node { --xr-family: var(--xr-event); position: absolute; z-index: 1; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 7px; padding: 0 10px; width: max-content; border: 1px solid var(--sep); border-radius: 999px; background: var(--surface); color: var(--text); white-space: nowrap; cursor: grab; touch-action: none; }
 .xr-f-state { --xr-family: var(--xr-state); } .xr-f-logic { --xr-family: var(--xr-logic); } .xr-f-action { --xr-family: var(--xr-action); }
 .xr-node:hover { z-index: 3; border-color: color-mix(in srgb, var(--xr-family) 60%, var(--sep)); }
-.xr-pill { padding: 0 12px 0 4px; }
-.xr-join, .xr-chip { justify-content: center; padding: 0 10px; border-color: color-mix(in srgb, var(--xr-family) 45%, var(--sep)); }
+.xr-join, .xr-chip { border-color: color-mix(in srgb, var(--xr-family) 45%, var(--sep)); }
 .xr-tint { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--xr-family); background: color-mix(in srgb, var(--xr-family) 16%, transparent); }
 .xr-tint .i, .xr-tint svg { width: 13px; height: 13px; }
 /* The icon of a kind in the dialog "Add a node". */
 .xr-badge { flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--xr-family); color: var(--panel); }
-.xr-press { flex: none; height: 20px; margin-right: -8px; padding: 0 9px; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); font: 600 12px var(--font); cursor: pointer; }
+.xr-press { flex: none; height: 20px; padding: 0 9px; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); font: 600 12px var(--font); cursor: pointer; }
 .xr-press:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 18%, transparent); }
 .xr-press:disabled { opacity: 0.45; cursor: default; }
 /* The "+" below an output, on a short stub; turned aside where a wire runs down from there. */
-.xr-after { position: absolute; display: none; flex-direction: column; align-items: center; width: 16px; margin-left: -8px; transform-origin: 50% 0; }
-.xr-after::before { content: ''; width: 1px; height: 10px; background: var(--sec); }
-.xr-after > button { flex: none; width: 16px; height: 16px; padding: 0; display: grid; place-items: center; border: 1px solid var(--sec); border-radius: 50%; background: var(--surface); color: var(--text); font: 600 12px/1 var(--font); cursor: pointer; }
-.xr-after > button:hover { background: var(--surface-hover); border-color: var(--text); }
+.xr-after { position: absolute; display: none; flex-direction: column; align-items: center; width: 18px; margin-left: -9px; transform-origin: 50% 0; }
+.xr-after::before { content: ''; width: 2px; height: 10px; background: var(--sec); }
+.xr-after > button { flex: none; }
 .xr-after.xr-aside { transform: rotate(-50deg); } .xr-after.xr-aside > button { transform: rotate(50deg); }
 .xr-node:is(:hover, .xr-sel) > .xr-after { display: flex; }
 .xr-wiring .xr-node > .xr-after, .xr-full .xr-node > .xr-after { display: none; }
@@ -2270,7 +2271,7 @@ polyline.mp-dshape { fill: none; }
 .xr-lighting .xr-node:not(.xr-lit, .xr-sel, .xr-flash) > :not(.xr-port) { opacity: 0.5; }
 .xr-warn { flex: none; display: grid; color: var(--orange); } .xr-warn .i, .xr-warn svg { width: 13px; height: 13px; }
 .xr-title, .xr-line, .xr-said > span, .xr-chip .xr-said, .xr-subtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.xr-title { font-size: 13px; font-weight: 600; line-height: 17px; max-width: 180px; }
+.xr-title { font-size: 13px; font-weight: 600; line-height: 16px; max-width: 180px; }
 :is(.xr-join, .xr-chip) > .xr-title { font-size: 12px; font-weight: 500; color: var(--xr-family); }
 .xr-chip > .xr-title { max-width: 320px; }
 .xr-status { display: flex; min-width: 0; max-width: 240px; } .xr-status:empty { display: none; }
@@ -2355,10 +2356,13 @@ ak-dialog.xr-add dialog.ak-dialog { width: min(560px, calc(100vw - 32px)); heigh
 .xr-split::after { content: ''; position: absolute; left: 50%; top: 4px; width: 48px; height: 2px; margin-left: -24px; border-radius: 1px; background: var(--sep); }
 .xr-split:hover::after, .xr-split.on::after, .xr-split:focus-visible::after { background: var(--accent); }
 .xr-split:focus-visible { outline: 0; }
-.xr-bottom { flex: 1 1 0; min-height: 110px; display: flex; flex-direction: column; min-width: 0; padding: 6px 10px; border-radius: var(--r); background: var(--group); }
+.xr-bottom { flex: 1 1 0; min-height: 130px; display: flex; flex-direction: column; min-width: 0; }
+/* The log: a table of the other logs, as high as what is below the canvas. */
+.xr-bottom > ak-table.comfy { flex: 1 1 0; min-height: 0; max-height: none; }
+/* The rows of one event, the event and the runs it started. */
+.xr-bottom tbody tr:is(.xr-kin, .xr-shown) > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .xr-alone > .xr-top { flex-grow: 1; }
 .xr-alone > .xr-split, .xr-alone > .xr-bottom { display: none; }
-.xr-run:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .xr-editor { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; }
 .xr-main { flex: 1; min-height: 0; display: flex; }
 /* The edge between canvas and panel that is dragged: the look of the side's, as the space between the two. */
@@ -2412,46 +2416,12 @@ code.xr-url { user-select: all; }
 .xr-places > code { font-family: var(--mono); font-size: 11px; user-select: all; }
 .xr-runbar { display: flex; gap: 8px; margin-top: 12px; }
 .xr-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--sec); }
-.xr-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 32px; }
-.xr-head > .cap { margin: 0; white-space: nowrap; }
-.xr-head > .xr-filter { flex: 0 1 220px; min-width: 0; }
-.xr-head > ak-seg { flex: none; height: var(--ctl-xs); margin: 0; }
-.xr-head > ak-seg button { padding: 0 12px; font-size: 12px; }
-.xr-head > .grow { flex: 1; }
-.xr-head > .pill { flex: none; }
-.xr-list { position: relative; flex: 1; min-height: 0; overflow: auto; }
-.xr-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 28px; box-sizing: border-box; padding: 0 4px; font-size: 13px; white-space: nowrap; }
-.xr-run { border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.xr-row:hover { background: var(--group-hover); }
-.xr-run[aria-expanded='true'] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-.xr-run[aria-current='true'] { background: color-mix(in srgb, var(--accent) 30%, transparent); box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
-.xr-at { flex: none; min-width: 58px; color: var(--sec); font-variant-numeric: tabular-nums; }
-/* Events are quiet, runs stronger; a run that an event started hangs under it by a thin line. */
-.xr-ev, .xr-from, .xr-cause { color: var(--sec); }
-.xr-ran { font-weight: 600; }
-.xr-ran > :is(.xr-at, .xr-out-said, .xr-cause) { font-weight: 400; }
-.xr-glyph { flex: none; display: grid; width: 14px; height: 14px; color: var(--accent); }
-.xr-glyph .i, .xr-glyph svg { width: 14px; height: 14px; }
-.xr-fail > .xr-glyph { color: var(--red); }
-.xr-stopped > .xr-glyph { color: var(--sec); }
-.xr-child { position: relative; }
-.xr-ran.xr-child > .xr-at { visibility: hidden; }
-.xr-ran.xr-child > .xr-glyph { margin-left: 16px; }
-.xr-ran.xr-child::before { content: ''; position: absolute; left: 73px; top: -5px; width: 10px; height: 19px; border-left: 1px solid var(--xr-rest); border-bottom: 1px solid var(--xr-rest); border-bottom-left-radius: 5px; }
-.xr-cause { flex: 0 1 auto; max-width: 40%; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
-.xr-what { flex: 0 1 auto; min-width: 60px; overflow: hidden; text-overflow: ellipsis; }
-.xr-from, .xr-out-said { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.xr-row > .badge { flex: none; }
 .xr-id { font-size: 12px; overflow-wrap: anywhere; user-select: all; }
-.xr-detail { padding: 2px 8px 8px 72px; font-size: 13px; }
-.xr-detail.xr-child { padding-left: 112px; }
-.xr-detail p { margin: 2px 0; }
-.xr-detail .bad, .xr-out-said.bad, p.bad.xr-none, .xr-note.bad { color: var(--red); }
 .xr-none { margin: 8px 4px; font-size: 13px; }
-.xr-older { margin: 6px 4px; }
+p.bad.xr-none, .xr-note.bad { color: var(--red); }
 .xr-note { flex: none; margin: 0 0 4px; font-size: 12px; color: var(--orange); }
 .xr-points { overflow: auto; }
-.xr-points tr:has(.xr-marked) td { background: color-mix(in srgb, var(--accent) 22%, var(--strip)); }
+.xr-points tr:has(.xr-marked) td, .xr-bottom tbody tr.xr-shown > td { background: color-mix(in srgb, var(--accent) 22%, var(--strip)); }
 .xr-points td:is(:nth-child(1), :nth-child(2), :nth-child(4)) { white-space: nowrap; } /* the name, the kind and the time on one line: the value gives way */
 .xr-textval { display: block; width: 100%; min-width: 120px; max-width: 260px; }
 .xr-acts { white-space: nowrap; }
