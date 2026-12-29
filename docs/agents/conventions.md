@@ -1186,6 +1186,13 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
   run that only waits for more, or is put into a "Wait", writes none; a test by hand always writes one. Of the
   stopped runs a rule writes at most one row in 10 s for each node; the next one says how many were left out.
   Tests and actions run by hand are not counted by the limit of a minute, nor stopped by it.
+- A row's `detail` is `passed`, `stops`, `actions`, `values` where the run carried picked ones, and `cause`, what
+  started it: `{kind, at}` (`at`: the time of what started it, ms), `kind` `event`, `hook`, `button`, `modbus`, `time`
+  (the clock) or `test` (a test or "Run now"). An event adds `id` (its own), `event` (the id of its type), `sourceKind`
+  and `source` (the id of its source): ids only, the page names them as it names those of the feed. A `hook` has
+  `source` (the node's label, else the rule's name) and `id`, a `button` and a `modbus` run `source` (the label). Each
+  word is cut to 100 characters; nothing of a request and no picked value. After "All within" and "In order" it is the
+  event that completed them, after a "Wait" the one that waited. A row without `cause` shows none.
 - Actions run one after another with the service account, never with a user's login. Before each one the rule must
   still be on and unchanged, or it is not carried out (what was asked for by hand is). The name of what an action
   acts on is read in 3 s of its own; the write has 15 s. "Nothing was sent" is said only when nothing was.
@@ -1220,7 +1227,8 @@ Two kinds speak HTTP (`xhttp.rs`; owner's wish: to start something when somebody
   (nothing at Milestone changes).
 - **`hook`, "HTTP request arrives"** (starts a rule, as an event): `key` (32 hex digits made by the service at
   the save; a page cannot choose it, and `"new"` asks for another), `auth` (those above and `query`) with `user`
-  or `name`, `secret`. The feed shows it as `{"event":"http","sourceKind":"hook","sourceId":"<label or rule>"}`.
+  or `name`, `secret`. The feed shows it as `{"event":"http","sourceKind":"hook","sourceId":"<label or rule>"}`, with an `id`
+  of its own that the row of the run names too.
   **`picks`**: up to 8 `{name, from, path}`. `name`: a letter, then letters, digits, `_`, at most 24, unique in
   the node, none of the seven places above nor `point`. `from`: `json` (`path` into the body, `sensors.temp`,
   `items[0].id`: 200 characters, 16 steps), `field` (a query parameter, else a field of a form body; `path` its
@@ -1339,7 +1347,7 @@ and watched.
   or of the rule. A node whose family has the name of its kind ("Event") says it once, as the title. The panel is 300 px
   wide (270 up to 1400 px of window); its left edge is dragged, or moved with ← and →, to make it
   wider, up to 40 % of the page, a double press goes back, and the width is kept in the browser (`oxc.xrules.panel`).
-  Below: the events that come in and the runs of the rules. The height between the two is dragged or set with the arrow
+  Below: the log, one list of the events that come in and the runs of the rules. The height between the two is dragged or set with the arrow
   keys and kept in the browser (`oxc.xrules.split`). The data points have the whole height, with nothing below.
 - **Adding a node** (owner's choice of a draft, "search first"): "Add a node" of the tools, `A` with no chosen node that
   puts something out, and "Add…" of an empty canvas open one dialog (`xadd.js`): a search that has the focus, chips of
@@ -1354,14 +1362,20 @@ and watched.
 - A right press on a node (the menu key on the chosen one) chooses it and opens its menu: for a node that starts a
   stored rule the entry of "Test", and "Delete", which does what the Delete key does.
 - A "Button" node has "Press" on its face and in its panel: off, with why, until the rule is saved and on. No question is
-  asked; the run shows in "Rule runs", a refusal as a toast.
+  asked; the run shows in the log, a refusal as a toast.
 - The canvas shows no frame for having the focus.
-- The canvas (owner's choice of a draft, "logic on the wire"; top to bottom by the owner's word): a rule runs from
-  events and time nodes at the top to actions at the bottom; an output is at the bottom middle, inputs are on top, wires
-  leave and enter upright. Events, time nodes and actions are pills with the icon in a round badge, the name and one
-  quiet line (the parameters, or the status while there is one). "Once in", "Wait" and "Only if" are chips on the wire,
-  with their live value after a dot. A join is a small box with its inputs along its top, numbered from the left for
-  "In order". A schedule or a comparison that one "Only if" takes, and nothing else, is not drawn: the chip says it
+- The canvas (owner's choice of drafts, "logic on the wire", "compact"; top to bottom by the owner's word): a rule runs
+  from events and time nodes at the top to actions at the bottom; an output is at the bottom middle, inputs are on top,
+  wires leave and enter upright. Every node is one line. Events, time nodes and actions are pills 30 px high with the
+  icon on a faint tint of the family's colour and the name; what they are set to stands after it only while the node is
+  pointed at or chosen, a live value (and "Press" of a button) always. "Once in", "Wait" and "Only if" are chips on the
+  wire and a join is one with its inputs along its top, both small pills of 22 px, numbered from the left for
+  "In order"; their live value follows a dot. A node is placed and wired by its width at rest and grows to the right.
+  A node that lacks something has a dashed orange edge, a warning sign and says it always. Wires are thin and grey, in
+  the accent colour for the chosen node and a shown run; a state's wire is blue. Ports are small and hollow, filled
+  while pointed at or wired to; a free input shows on the pointed or chosen node and while a wire is made. A node that
+  just ran has a green ring for a moment. A schedule or a comparison that one
+  "Only if" takes, and nothing else, is not drawn: the chip says it
   ("only if …"), and while the chip is chosen it stands to the right of it with a cross, above "+ condition" (below is
   where the wire goes on). A state taken by several or by none is a chip of its own, to the right of what it feeds, with
   a thin blue wire into the right side of the "Only if"; only then is there a legend. Deleting an "Only if" deletes the
@@ -1392,8 +1406,6 @@ and watched.
 - Undo: what is typed or chosen in one node's panel without a pause of a second is one step. The history stays over
   the first Save and is forgotten by Discard and "Load it". Typing a password, token or key is no step, and no step brings a typed one
   back (`xsecret.js`). A node id is not handed out twice while a rule is edited.
-- "Rule runs" has a button of an icon alone, "Clear the run log…", which asks first: the runs of all rules are deleted
-  for everybody, also while "Only this rule" is on. It is off while the list is empty and shows all rules.
 - Test and "Run now" act on the stored rule, so they wait for Save. A test with its actions and "Run now" ask first;
   a test without them says it changes nothing.
 - Names: the page resolves what a node has chosen from the lists it has (`named` and `learnNames` of `xnode.js`, ids
@@ -1407,13 +1419,23 @@ and watched.
   lights its way, with each stop's sentence and each action's result, until "Back to live"; its line stands out, and a
   run older than the rule's `modified` says that the way shown may not match. "Only this rule" without a stored rule
   shows no runs.
-- Events coming in are asked for while the page is open (`{"feed":true}`), at most 500 kept, newest first; Pause
-  holds the list and counts what came. A press on a row (Enter) opens a dialog with all the page knows of that event:
+- **The log** (`xbottom.js`, owner's choice of a draft, "one stream") is one list, newest first: events quiet, runs
+  stronger with a rule's glyph (a clock for a run of its time), a failed outcome in red. A run that an event started
+  stands under that event's row, joined by a thin line (the run's `cause.id` is the row's `id`); any other run, and one
+  whose event the page does not hold, stands by its time and says its cause at the right (4.5.15), so no run is without
+  it. The head has the filter (event, source, rule name, outcome), All / Events / Runs, "Only this rule" (on the page of
+  a rule: its runs and the events that started one; a rule never saved has none), Pause and Clear. Events coming in are
+  asked for while the page is open (`{"feed":true}`), at most 500 kept; nothing of them is stored. Runs are read 100 at
+  a time, "Show older" at the end reads more. Pause ("Resume" while held, marked) holds new events and runs back and
+  counts them. A row that did not change stays the element it was, so a press is not lost while events come.
+- Clear is by the chip: "Events" empties the events the page holds, without a question; "Runs" is "Clear the run
+  log…", which asks first: the runs of all rules are deleted for everybody, also while "Only this rule" is on; "All"
+  asks and does both. It is off while there is nothing to clear.
+- A press on an event row (Enter) opens a dialog with all the page knows of that event:
   time, event, source and its kind, how many were left out before it, and the ids of event and source, small (owner:
   this dialog shows ids). Its "Use in a rule" adds an "Event" node for that event and source; a request that arrived at
-  a `hook` node shows as "HTTP request", its dialog with Close only. Pause ("Resume" while held, marked) and Clear are
-  buttons of an icon alone, named by their tip; the filter is at the right before them. Nothing of the feed is stored
-  anywhere.
+  a `hook` node shows as "HTTP request", its dialog with Close only. A press on a run row unfolds what was kept of the
+  run, with "Open this rule" for one of another rule.
 - The two HTTP nodes: the panel shows the address of a `hook` of the stored rule with "Copy" (where the browser
   allows it) and "New address" (effective with Save); a password, token or key is a field that stays empty and
   says whether one is set. The values a `hook` picks are rows (name, from, path); the choices "Compares",

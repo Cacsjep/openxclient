@@ -11,8 +11,8 @@ which stay as they are.
 
 The folder holds **Data points**, with your data points under it, and your rules; a rule that is off is dimmed. Press a
 rule to see its canvas. At the right are the settings of the node
-you press; drag their left edge to make them wider. Below are the events that come in from Milestone and the runs of the
-rules; drag the line between to give one of the two more room. Right-click a rule or a data point in the tree to switch,
+you press; drag their left edge to make them wider. Below is the [log](#the-log) of the events that come in from
+Milestone and the runs of the rules; drag the line between to give one of the two more room. Right-click a rule or a data point in the tree to switch,
 duplicate, change or delete it.
 
 **New rule** (in the menu of the folder, or at the bottom of the start page) starts with one "Event" node and switched on. The **+** at the top right of the canvas (or the key `A`) opens **Add a node**: type a
@@ -33,7 +33,8 @@ A wire carries one of two things:
 
 A rule reads from top to bottom: what starts it is at the top, what it does at the bottom.
 
-Events and actions are the rounded boxes. **Once in**, **Wait** and **Only if** sit on the wire as small labels, so a
+Events and actions are the rounded boxes, one line each: point at one, or press it, to read what it is set to.
+**Once in**, **Wait** and **Only if** sit on the wire as small labels, so a
 simple rule reads as one column: "Motion started", "once in 30 s", "only if 22:00 to 06:00", "Add a bookmark". Point at a
 wire and press **+** to put a node into it.
 
@@ -202,23 +203,29 @@ lets "Write to Modbus" switch coil 0 of the relay box off.
 The chosen rule shows its state on the nodes: which inputs have been seen, how long a node still blocks or waits,
 whether a condition is true, and the last result of each action. The nodes a run passed light up for a moment.
 
-The events that come in are listed below, newest first. The pause button holds the list and the bin empties it. Press
-an event to see all that is known of it; **Use in a rule** there adds an "Event" node for that event and source to the
-chosen rule. The list is not stored.
-
 ## Test
 
 **Test** in the toolbar acts as if a node that starts the rule had fired. Without carrying out the actions it shows
 what would happen now and changes nothing. With them it acts, so it asks first, as does **Run now** on an
 action node, which carries out that one action. Both use the stored rule, so save first. What came of it is a line of
-the run log.
+the log.
 
-## The run log
+## The log
 
-Each run that reached an action, or that a node stopped, is a line with its outcome. Press it to see it on the
+Below the canvas one list shows, newest first, the events that come in from Milestone and the runs of the rules. A run
+that an event started stands right under that event. Any other run says at the right what started it, such as
+**Its time**, **Button** or an event and its source. **All**, **Events** and **Runs** choose what is listed, **Only
+this rule** keeps the runs of the open rule and the events that started them, and the filter matches events, sources,
+rule names and outcomes. The pause button holds new lines back.
+
+Press an event to see all that is known of it; **Use in a rule** there adds an "Event" node for that event and source to
+the chosen rule. Events are not stored: the page lists those that came since it was opened.
+
+Each run that reached an action, or that a node stopped, is a run line with its outcome. Press it to see it on the
 canvas: the way it took, why it stopped and what each action said. **Back to live** returns. A run from before the
-rule was last saved may not match what is on the canvas, and the page says so. The newest 2000 lines are kept. The bin
-beside **Rule runs** deletes the lines of all rules for everybody, after asking.
+rule was last saved may not match what is on the canvas, and the page says so. The newest 2000 runs are kept;
+**Show older** reads more of them. The bin empties the events with **Events** chosen. With **Runs** or **All** it
+deletes the runs of all rules for everybody, after asking.
 
 ## Data points
 
