@@ -1,7 +1,9 @@
 // XRules, the two panels below the canvas: the events that come in (nothing of them is kept by the service) and the
 // runs of the rules as the log of the service has them.
-import { h, fill, when, matches, plural, dated } from './util.js';
+import { h, fill, when, matches, plural, dated, icon } from './util.js';
 import { get } from './api.js';
+import { formDialog } from './ui.js';
+import { facts, pair } from './sheet.js';
 import { thingsOf, names as linkNames } from './fields.js';
 import { events, titleOf } from './xnode.js';
 import { runFailed, lower } from './xwords.js';
@@ -26,8 +28,9 @@ export function feedPanel({ use }) {
   const list = h('div', { class: 'xr-list', role: 'log', 'aria-live': 'off', 'aria-label': 'Events coming in' });
   const note = h('p', { class: 'xr-note', role: 'status', hidden: true });
   const search = h('ak-field', { type: 'search', placeholder: 'Filter…', 'aria-label': 'Filter events by name and source', class: 'xr-filter' });
-  const pause = h('button', { class: 'pill small', type: 'button', onclick: () => { paused = !paused; if (!paused) { rows = [...held, ...rows].slice(0, KEPT); held = []; draw(); } paint(); } }, 'Pause');
-  const clear = h('button', { class: 'pill small', type: 'button', onclick: () => { rows = []; held = []; pending = []; leftOut = 0; draw(); paint(); } }, 'Clear');
+  const pause = h('button', { class: 'pill tiny icon', type: 'button', onclick: () => { paused = !paused; if (!paused) { rows = [...held, ...rows].slice(0, KEPT); held = []; draw(); } paint(); } });
+  const clear = h('button', { class: 'pill tiny icon', type: 'button', title: 'Clear', 'aria-label': 'Clear', onclick: () => { rows = []; held = []; pending = []; leftOut = 0; draw(); paint(); } }, icon('trash'));
+  let shownPaused = null; // what the button of Pause shows: an icon is written only when it changes
   search.addEventListener('input', () => { term = String(search.value || ''); draw(); });
   const el = h('section', { class: 'xr-box' }, h('div', { class: 'xr-head' }, h('span', { class: 'cap' }, 'Events coming in'), search, pause, clear), note, list);
 
@@ -38,24 +41,40 @@ export function feedPanel({ use }) {
   const sourceWords = (r) => `${isHook(r) ? 'Node' : KINDS[r.sourceKind] || 'Source'} ${sourceName(r) === 'unknown' ? 'unknown' : `“${sourceName(r)}”`}`;
   const shows = (r) => !term || matches(`${eventName(r)} ${sourceName(r)} ${KINDS[r.sourceKind] || ''}`, term);
 
-  const line = (r) => h('div', { class: 'xr-row' },
+  const line = (r) => h('button', { class: 'xr-row xr-run', type: 'button', onclick: () => details(r) },
     h('span', { class: 'xr-at' }, when(r.time, 'time')),
     h('span', { class: 'xr-what', title: eventName(r) }, eventName(r)),
-    h('span', { class: 'sec xr-from', title: sourceWords(r) }, sourceWords(r)),
-    isHook(r) ? null : h('button', { class: 'pill tiny', type: 'button', onclick: (e) => take(r, e.currentTarget) }, 'Use in a rule'));
+    h('span', { class: 'sec xr-from', title: sourceWords(r) }, sourceWords(r)));
 
-  /** The group of an event is in the list of the events: until that is read, the button waits for it. */
-  async function take(r, button) {
-    button.disabled = true;
+  /** All the page knows of one event, the one that was pressed however the list goes on. */
+  async function details(r) {
+    const hook = isHook(r);
+    const id = { cls: 'sec xr-id' };
+    const body = facts(pair('Time', when(r.time)), pair('Event', eventName(r)), pair('Source', sourceName(r)), pair('Kind', hook ? 'Node' : KINDS[r.sourceKind] || r.sourceKind),
+      r.leftOut ? pair('Left out before it', String(r.leftOut)) : null,
+      hook ? null : [pair('Event id', r.event, id), pair('Source id', r.sourceId, id)]);
+    // A request at a node is no event a rule could start at.
+    const said = await formDialog({ title: eventName(r), body: [body], enter: false, cancel: hook ? null : 'Close', primary: { label: hook ? 'Close' : 'Use in a rule', run: () => {} } });
+    if (said === 'saved' && !hook && !gone) take(r);
+  }
+
+  /** The group of an event is in the list of the events: that is read first. */
+  async function take(r) {
     const all = catalogue.size ? catalogue : await events().names().catch(() => catalogue);
-    button.disabled = false;
     if (gone) return;
     const known = all.get(lower(r.event));
     use({ group: known?.group || '', event: lower(r.event), label: known?.name || '', source: { type: r.sourceKind, id: lower(r.sourceId) } });
   }
 
   function paint() {
-    pause.textContent = paused ? 'Resume' : 'Pause';
+    if (shownPaused !== paused) {
+      shownPaused = paused;
+      const word = paused ? 'Resume' : 'Pause';
+      pause.title = word;
+      pause.setAttribute('aria-label', word);
+      pause.classList.toggle('primary', paused); // stays marked while the list is held
+      fill(pause, icon(paused ? 'play' : 'pause'));
+    }
     const words = [full ? 'The service follows too many pages at once, so no events show here.' : null,
       paused ? `Paused. ${plural(held.length, 'event')} came meanwhile.` : null,
       leftOut ? `${plural(leftOut, 'event')} left out, too many came at once.` : null].filter(Boolean).join(' ');
@@ -94,6 +113,7 @@ export function feedPanel({ use }) {
 
   events().names().then((all) => { if (gone) return; catalogue = all; draw(); }, () => {});
   draw();
+  paint();
 
   return {
     el,

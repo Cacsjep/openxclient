@@ -1,10 +1,12 @@
 // XRules, the data points: numbers, on/off values and texts the service keeps, which rules change and compare. A table with
-// their values as the socket of the page tells them, changed by hand there. Dashboards and maps show them too: the words of a
-// value, the list and the choice of one are here.
-import { h, fill, when, toast, byNameOf } from './util.js';
-import { get, post, put, del } from './api.js';
-import { formDialog, confirmDialog } from './ui.js';
+// their values as the socket of the page tells them, changed by hand there, and what is done to one from the table and the
+// tree (xstore.js has the list). Dashboards and maps show them too: the words of a value and the choice of one are here.
+import { h, fill, when, toast } from './util.js';
+import { post, put, del } from './api.js';
+import { formDialog, confirmDialog, menuAt, working } from './ui.js';
 import { pickDialog } from './picker.js';
+import { rekey } from './nav.js';
+import { readPoints, loadPoints, xpointsList, xpointsError, whenXPointsChange, freeName } from './xstore.js';
 
 export const POINT_GONE = 'This data point is gone.';
 /** A value with as many decimals as asked for, else with those it has (six at most). */
@@ -17,8 +19,6 @@ export function valueWords(p) {
   if (kindOf(p) === 'text') return p.text || '–';
   return `${numberWords(p.value)}${p.unit ? ` ${p.unit}` : ''}`;
 }
-/** Every data point, by name (administrators). */
-export const readPoints = async () => ((await get('points')).points || []).sort(byNameOf);
 /** The points of an answer by their id, of the list (`points`) as of the values of one dashboard or map. */
 export const pointsById = (answer) => new Map((Array.isArray(answer?.points) ? answer.points.map((p) => [p.id, p]) : Object.entries(answer?.points || {})).map(([id, p]) => [String(id).toLowerCase(), p]));
 
@@ -48,28 +48,104 @@ function numberOf(el, empty) {
   return n;
 }
 
+/** What a change by hand sends: the name and the stamp as read, a unit for a number only, and the new value. */
+const sent = (p, more) => ({ name: p.name, ...(kindOf(p) === 'number' ? { unit: p.unit || '' } : {}), modified: p.modified, ...more });
+
+/** The dialog of a new point (`p` null) or of the name and unit of one. */
+export async function editPoint(p) {
+  const name = field('Name', p?.name || '');
+  const unit = field('Unit', p?.unit || '', { maxlength: '20' });
+  let kind = kindOf(p);
+  let value = null; // what the new point begins with, by its kind
+  const rest = h('div', { class: 'dash-col dash-gap' });
+  const seg = p ? null : h('ak-seg', { label: 'Kind', value: kind }, Object.entries(KIND_WORDS).map(([v, t]) => h('option', { value: v }, t)));
+  const draw = () => {
+    value = p ? null : kind === 'number' ? field('Value', '0') : kind === 'text' ? field('Text', '', { maxlength: '200' }) : onOff(false, { 'aria-label': 'Value' });
+    rest.replaceChildren(...[kind === 'number' ? unit : null, value].filter(Boolean));
+  };
+  seg?.addEventListener('change', (e) => { kind = String(e.detail ?? seg.value); draw(); });
+  draw();
+  const done = await formDialog({ title: p ? `Data point “${p.name}”` : 'New data point', body: [name, seg, rest].filter(Boolean), primary: { label: p ? 'Save' : 'Create', run: async () => {
+    const n = String(name.value || '').trim();
+    if (!n) throw new Error('A name is needed.');
+    const u = kind === 'number' ? { unit: String(unit.value || '').trim() } : {};
+    if (p) await put(`points/${p.id}`, { name: n, ...u, modified: p.modified });
+    else {
+      let first = {};
+      if (kind === 'switch') first = { value: value.checked ? 1 : 0 };
+      else if (kind === 'text') first = { text: String(value.value ?? '') };
+      else { const v = numberOf(value, true); if (v !== undefined) first = { value: v }; }
+      await post('points', { name: n, kind, ...u, ...first });
+    }
+    await loadPoints();
+  } } });
+  if (done && !p) toast(`Created data point “${String(name.value).trim()}”`);
+}
+
+export async function setPointValue(p) {
+  const value = field('Value', p.value);
+  await formDialog({ title: `Value of “${p.name}”`, body: [value], primary: { label: 'Set', run: async () => {
+    await put(`points/${p.id}`, sent(p, { value: numberOf(value, false) }));
+    await loadPoints();
+  } } });
+}
+
+export async function removePoint(p) {
+  let shown = []; // the dashboards and maps that showed it, as the service says after it is deleted
+  const ok = await confirmDialog('Its value is lost.', { title: `Delete data point “${p.name}”?`, ok: 'Delete', danger: true, run: async () => { shown = (await del(`points/${p.id}`))?.shown || []; await loadPoints(); } });
+  if (ok) toast(`Deleted data point “${p.name}”${shown.length ? `. It was shown on: ${shown.join(', ')}.` : ''}`);
+}
+
+/** A new point of the same kind and unit, with the value a new one has. */
+async function duplicatePoint(p) {
+  const name = freeName(`${p.name} copy`, xpointsList() || []);
+  await working(`Duplicating “${p.name}”…`, async () => {
+    await post('points', { name, kind: kindOf(p), ...(kindOf(p) === 'number' ? { unit: p.unit || '' } : {}) });
+    await loadPoints();
+  }, `Created data point “${name}”`);
+}
+
+/** The menu of a data point, in the table and in the tree. Each entry acts on the point as it is then: the list may be old. */
+export function pointActions({ id, kind }) {
+  const on = (run) => async () => {
+    await loadPoints();
+    const now = xpointsList()?.find((p) => p.id === id);
+    if (now) await run(now);
+    else toast(xpointsError() || POINT_GONE, { kind: 'bad' });
+  };
+  return [
+    kindOf({ kind }) === 'number' && { label: 'Set value…', icon: 'tune', run: on(setPointValue) },
+    { label: 'Rename…', icon: 'edit', run: on(editPoint) },
+    { label: 'Duplicate', icon: 'copy', run: on(duplicatePoint) },
+    { label: 'Delete…', icon: 'trash', danger: true, run: on(removePoint) },
+  ];
+}
+
 /** `told(points)` hears every change of the list. */
 export function pointsView({ told }) {
-  let points = [];
-  let error = '';
-  let loaded = false;
-  let gone = false;
-  let asked = 0;
+  let marked = ''; // the id the key of the page names
+  let seek = false; // its row is still to be scrolled into view
   const cells = new Map(); // id → { show(point), changed }
+  const points = () => xpointsList() || [];
 
   const body = h('div', {});
   const el = h('div', { class: 'xr-points' },
-    h('div', { class: 'xr-head' }, h('p', { class: 'sec grow' }, 'Numbers, on or off, and texts the service keeps. Rules change and compare them.'),
-      h('button', { class: 'pill primary small', type: 'button', onclick: () => edit(null) }, 'New data point')),
+    h('div', { class: 'xr-head' }, h('p', { class: 'sec grow' }, 'Numbers, on or off, and texts the service keeps. Rules change and compare them.')),
     body);
+  body.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('ak-field')) return; // the field keeps the browser's menu
+    const id = e.target.closest('tr[data-id]')?.dataset.id;
+    const p = points().find((x) => x.id === id);
+    if (!p) return;
+    e.preventDefault();
+    menuAt(e.clientX, e.clientY, pointActions(p), p.name);
+  });
 
   const changedAt = (p) => when(p.changed || p.modified) || '';
 
-  /** What a change by hand sends: the name and the stamp as read, a unit for a number only, and the new value. */
-  const sent = (p, more) => ({ name: p.name, ...(kindOf(p) === 'number' ? { unit: p.unit || '' } : {}), modified: p.modified, ...more });
   async function change(p, more) {
     try { await put(`points/${p.id}`, sent(p, more)); } catch (e) { toast(e.message, { kind: 'bad' }); }
-    await load();
+    await loadPoints();
   }
 
   /** The cell of a value: { el, show(point) } after the socket told a new one. */
@@ -92,92 +168,54 @@ export function pointsView({ told }) {
 
   function paint() {
     cells.clear();
-    if (error) return fill(body, h('ak-empty', { heading: error }));
-    if (!loaded) return fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
-    if (!points.length) return fill(body, h('ak-empty', { heading: 'No data points yet' }));
-    return fill(body, h('div', { class: 'matrix-wrap' }, h('table', { class: 'matrix xr-table' },
+    if (xpointsError()) return fill(body, h('ak-empty', { heading: xpointsError() }));
+    if (!xpointsList()) return fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
+    if (!points().length) return fill(body, h('ak-empty', { heading: 'No data points yet' }));
+    fill(body, h('div', { class: 'matrix-wrap' }, h('table', { class: 'matrix xr-table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Kind'), h('th', {}, 'Value'), h('th', {}, 'Last changed'), h('th', {}, h('span', { class: 'xr-live' }, 'Actions')))),
-      h('tbody', {}, points.map((p) => {
+      h('tbody', {}, points().map((p) => {
         const value = valueCell(p);
         const changed = h('td', { class: 'sec' }, changedAt(p));
         cells.set(String(p.id), { show: value.show, changed });
-        return h('tr', {}, h('th', { title: p.name }, p.name), h('td', { class: 'sec' }, KIND_WORDS[kindOf(p)]), value.el, changed, h('td', { class: 'xr-acts' },
-          kindOf(p) === 'number' ? h('button', { class: 'pill tiny', type: 'button', onclick: () => setValue(p) }, 'Set value…') : null,
-          h('button', { class: 'pill tiny', type: 'button', onclick: () => edit(p) }, 'Rename…'),
-          h('button', { class: 'pill tiny', type: 'button', onclick: () => remove(p) }, 'Delete…')));
+        return h('tr', { class: p.id === marked ? 'focus' : null, dataset: { id: p.id } }, h('th', { title: p.name }, p.name), h('td', { class: 'sec' }, KIND_WORDS[kindOf(p)]), value.el, changed, h('td', { class: 'xr-acts' },
+          kindOf(p) === 'number' ? h('button', { class: 'pill tiny', type: 'button', onclick: () => setPointValue(p) }, 'Set value…') : null,
+          h('button', { class: 'pill tiny', type: 'button', onclick: () => editPoint(p) }, 'Rename…'),
+          h('button', { class: 'pill tiny', type: 'button', onclick: () => removePoint(p) }, 'Delete…')));
       })))));
+    show();
   }
 
-  async function load() {
-    const mine = ++asked;
-    try {
-      const list = await readPoints();
-      if (gone || mine !== asked) return;
-      points = list;
-      error = '';
-      loaded = true;
-      told(points);
-    } catch (e) {
-      if (gone || mine !== asked) return;
-      error = e.message;
+  function show() {
+    const row = seek ? body.querySelector('tr.focus') : null;
+    if (!row) return;
+    seek = false;
+    row.scrollIntoView({ block: 'nearest' });
+  }
+
+  const unlisten = whenXPointsChange(() => {
+    if (!xpointsError()) {
+      // The marked one was deleted: the key names no point any more.
+      if (marked && !points().some((p) => p.id === marked)) { marked = ''; rekey('xrules/points'); }
+      told(points());
     }
     paint();
-  }
-
-  async function edit(p) {
-    const name = field('Name', p?.name || '');
-    const unit = field('Unit', p?.unit || '', { maxlength: '20' });
-    let kind = kindOf(p);
-    let value = null; // what the new point begins with, by its kind
-    const rest = h('div', { class: 'dash-col dash-gap' });
-    const seg = p ? null : h('ak-seg', { label: 'Kind', value: kind }, Object.entries(KIND_WORDS).map(([v, t]) => h('option', { value: v }, t)));
-    const draw = () => {
-      value = p ? null : kind === 'number' ? field('Value', '0') : kind === 'text' ? field('Text', '', { maxlength: '200' }) : onOff(false, { 'aria-label': 'Value' });
-      rest.replaceChildren(...[kind === 'number' ? unit : null, value].filter(Boolean));
-    };
-    seg?.addEventListener('change', (e) => { kind = String(e.detail ?? seg.value); draw(); });
-    draw();
-    const done = await formDialog({ title: p ? `Data point “${p.name}”` : 'New data point', body: [name, seg, rest].filter(Boolean), primary: { label: p ? 'Save' : 'Create', run: async () => {
-      const n = String(name.value || '').trim();
-      if (!n) throw new Error('A name is needed.');
-      const u = kind === 'number' ? { unit: String(unit.value || '').trim() } : {};
-      if (p) await put(`points/${p.id}`, { name: n, ...u, modified: p.modified });
-      else {
-        let first = {};
-        if (kind === 'switch') first = { value: value.checked ? 1 : 0 };
-        else if (kind === 'text') first = { text: String(value.value ?? '') };
-        else { const v = numberOf(value, true); if (v !== undefined) first = { value: v }; }
-        await post('points', { name: n, kind, ...u, ...first });
-      }
-      await load();
-    } } });
-    if (done && !p) toast(`Created data point “${String(name.value).trim()}”`);
-  }
-
-  async function setValue(p) {
-    const value = field('Value', p.value);
-    await formDialog({ title: `Value of “${p.name}”`, body: [value], primary: { label: 'Set', run: async () => {
-      await put(`points/${p.id}`, sent(p, { value: numberOf(value, false) }));
-      await load();
-    } } });
-  }
-
-  async function remove(p) {
-    let shown = []; // the dashboards and maps that showed it, as the service says after it is deleted
-    const ok = await confirmDialog('Its value is lost.', { title: `Delete data point “${p.name}”?`, ok: 'Delete', danger: true, run: async () => { shown = (await del(`points/${p.id}`))?.shown || []; await load(); } });
-    if (ok) toast(`Deleted data point “${p.name}”${shown.length ? `. It was shown on: ${shown.join(', ')}.` : ''}`);
-  }
+  });
 
   paint();
   return {
     el,
-    load,
-    points: () => points,
+    load: loadPoints,
+    /** Marks the row of a point and scrolls it into view; '' marks none. */
+    mark(id) {
+      marked = id;
+      seek = !!id;
+      paint();
+    },
     /** The values as the socket tells them, a number or { value, text } each: only the cells that moved are written. */
     values(map) {
       let unknown = false;
       for (const [id, v] of Object.entries(map || {})) {
-        const p = points.find((x) => String(x.id) === id);
+        const p = points().find((x) => String(x.id) === id);
         if (!p) { unknown = true; continue; }
         const now = v !== null && typeof v === 'object' ? { value: v.value ?? p.value, text: v.text ?? p.text } : typeof v === 'string' ? { value: p.value, text: v } : { value: v, text: p.text };
         if (p.value === now.value && p.text === now.text) continue;
@@ -186,8 +224,9 @@ export function pointsView({ told }) {
         const c = cells.get(id);
         if (c) { c.show(p); c.changed.textContent = changedAt(p); }
       }
-      if (unknown && loaded) load();
+      // One that is new, or one that is gone (all of them are told).
+      if (xpointsList() && (unknown || Object.keys(map || {}).length < points().length)) loadPoints();
     },
-    stop() { gone = true; },
+    stop: unlisten,
   };
 }
