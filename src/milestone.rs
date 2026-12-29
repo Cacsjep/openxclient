@@ -119,6 +119,11 @@ pub(crate) fn is_untrusted(e: &reqwest::Error) -> bool {
     cause_of(e.is_timeout(), &why.join(" | ")) == Some(UNTRUSTED)
 }
 
+/// Whether what a TLS handshake said is about the certificate.
+pub(crate) fn says_untrusted(said: &str) -> bool {
+    cause_of(false, said) == Some(UNTRUSTED)
+}
+
 /// What a server that answers a request with a redirect is to be told as: "This address sends on
 /// to https://other.example. Type that address." Of `location` only scheme, host, port and path,
 /// never a query; the part of the path that is this service's own request (`asked`) is left off.

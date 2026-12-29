@@ -11,7 +11,7 @@ import { nodeWords, SIGN_INS, ICONS } from './xcanvas.js';
 import { lower, ruleDay, nodeKind, pickNames, RELATIONS } from './xwords.js';
 import { kindOf } from './xpoints.js';
 import { keeps } from './xsecret.js';
-import { problems, META } from './xcheck.js';
+import { problems, META, MQTT } from './xcheck.js';
 import { pickFromRecordings } from './xmeta.js';
 import { xconnectorsList, xconnectorsError, whenXConnectorsChange } from './xstore.js';
 import { addressOf, editConnector } from './xconnectors.js';
@@ -53,7 +53,7 @@ export function named(node) {
     case 'trigger': return as(node.event && nameById(node.event));
     case 'output': return as(node.output && nameById(node.output));
     case 'record': return as(node.camera && nameById(node.camera));
-    case 'modbus': case 'modbusWrite': { const c = node.connector && connectorOf(node.connector); return c ? { ...node, connectorName: c.name } : node; }
+    case 'modbus': case 'modbusWrite': case 'mqtt': case 'mqttSend': { const c = node.connector && connectorOf(node.connector); return c ? { ...node, connectorName: c.name } : node; }
     case 'metadata': { const name = node.device && nameById(node.device); return name ? { ...node, deviceName: name } : node; }
     case 'compare': case 'point': { const p = node.point && pointOf(node.point); return p ? { ...as(p.name), of: kindOf(p) } : node; }
     case 'wall': {
@@ -347,24 +347,25 @@ const TYPES = ['uint16', 'int16', 'uint32', 'int32', 'float32'].map((t) => [t, t
 const ORDERS = [['high', 'High word first'], ['low', 'Low word first']];
 const NEW_CONNECTOR = 'new';
 
+/** The connector of the node, one of a `kind`, and the way to make one over this dialog. */
+function connectorRows(kind, now, set, connectors, alive, draw) {
+  const id = now().connector;
+  const all = connectors();
+  const list = (all || []).filter((c) => c.kind === kind);
+  const chosen = list.find((c) => lower(c.id) === lower(id));
+  const options = [['', 'Choose…'], ...(id && !chosen ? [[id, all ? 'Gone' : '…']] : []), ...list.map((c) => [c.id, c.enabled ? c.name : `${c.name} (off)`]), [NEW_CONNECTOR, 'New connector…']];
+  return [choice('Connector', options, chosen?.id || id, async (v) => {
+    if (v !== NEW_CONNECTOR) { set({ connector: v }); draw(); return; }
+    draw(); // the choice stays as it was until one is made
+    const made = await editConnector(null, kind);
+    if (made && alive()) { set({ connector: made.id }); draw(); }
+  }),
+  chosen ? (addressOf(chosen) === chosen.name ? null : h('p', { class: 'xr-note sec' }, addressOf(chosen))) : !all && xconnectorsError() ? h('p', { class: 'xr-note bad' }, xconnectorsError()) : null];
+}
+
 /** "Modbus value" and "Write to Modbus"; `names` are the values the rule names, `connectors()` the connectors as read. */
 function modbusRows(kind, now, set, put, names, ui, connectors, alive) {
   const reads = kind === 'modbus';
-  /** The connector of the node, and the way to make one over this dialog. */
-  const connectorRows = (draw) => {
-    const id = now().connector;
-    const all = connectors();
-    const list = (all || []).filter((c) => c.kind === 'modbus');
-    const chosen = list.find((c) => lower(c.id) === lower(id));
-    const options = [['', 'Choose…'], ...(id && !chosen ? [[id, all ? 'Gone' : '…']] : []), ...list.map((c) => [c.id, c.enabled ? c.name : `${c.name} (off)`]), [NEW_CONNECTOR, 'New connector…']];
-    return [choice('Connector', options, chosen?.id || id, async (v) => {
-      if (v !== NEW_CONNECTOR) { set({ connector: v }); draw(); return; }
-      draw(); // the choice stays as it was until one is made
-      const made = await editConnector(null);
-      if (made && alive()) { set({ connector: made.id }); draw(); }
-    }),
-    chosen ? (addressOf(chosen) === chosen.name ? null : h('p', { class: 'xr-note sec' }, addressOf(chosen))) : !all && xconnectorsError() ? h('p', { class: 'xr-note bad' }, xconnectorsError()) : null];
-  };
   const draw = () => {
     const node = now();
     const bits = node.table === 'coil' || node.table === 'input';
@@ -405,12 +406,75 @@ function modbusRows(kind, now, set, put, names, ui, connectors, alive) {
     }
     put(
       sect('Node', nameRow(ui, now, set)),
-      sect('Device', connectorRows(draw), whole('Unit', 'unit', 0, 255)),
+      sect('Device', connectorRows('modbus', now, set, connectors, alive, draw), whole('Unit', 'unit', 0, 255)),
       sect('Register', tableRow,
         whole('Address', 'address', 0, 65535),
         h('p', { class: 'xr-note sec' }, 'The address as it is sent: the first is 0. Many manuals count from 1, or write 40001 for holding register 0.'),
         registers),
       sect(reads ? 'Reading' : 'Value', more));
+  };
+  draw();
+  return { redraw: draw };
+}
+
+// ---------- the two MQTT nodes
+
+const MQTT_PICKED_FROM = [['json', 'JSON path'], ['text', 'Whole message'], ['topic', 'Topic level']];
+const QOS = [['0', '0: at most once'], ['1', '1: at least once']];
+const MQTT_BODIES = [['text', 'Text'], ['json', 'JSON']];
+
+/** A switch in a row of the form. */
+function toggle(label, on, set) {
+  const el = h('ak-switch', { checked: on ? true : null, 'aria-label': label });
+  el.addEventListener('change', () => set(!!el.checked));
+  return row(label, el);
+}
+
+/** "MQTT message arrives" and "Send MQTT message". */
+function mqttRows(kind, now, set, put, names, ui, connectors, alive) {
+  const topicRow = (placeholder) => row('Topic', ui.mark('topic', field('Topic', now().topic, (v) => set({ topic: v }), { maxlength: String(MQTT.topic), placeholder })));
+  const qosRow = () => choice('QoS', QOS, String(now().qos || 0), (v) => set({ qos: Number(v) }));
+  const draw = () => {
+    const node = now();
+    const broker = sect('Broker', connectorRows('mqtt', now, set, connectors, alive, draw));
+    if (kind === 'mqttSend') {
+      put(
+        sect('Node', nameRow(ui, now, set)),
+        broker,
+        sect('Message', topicRow('site/alarm'),
+          choice('Message is', MQTT_BODIES, node.content || 'text', (content) => set({ content })),
+          row('Message', ui.mark('body', field('Message', node.body, (v) => set({ body: v }), { rows: '5', maxlength: '8192' }))),
+          places('in the topic and the message', names),
+          qosRow(),
+          toggle('Retain', node.retain, (retain) => set({ retain }))));
+      return;
+    }
+    const picks = node.picks || [];
+    const change = (list) => set({ picks: list.length ? list : undefined });
+    const alter = (i, patch) => change((now().picks || []).map((x, at) => (at === i ? { ...x, ...patch } : x)));
+    const source = (x, i) => {
+      const select = tableSelect(`Where value ${i + 1} is taken from`, MQTT_PICKED_FROM, x.from, (from) => {
+        // A path into the message and the number of a level are not the same thing.
+        alter(i, { from, path: '' });
+        draw();
+      });
+      return select;
+    };
+    put(
+      sect('Node', nameRow(ui, now, set)),
+      broker,
+      sect('Message', topicRow('site/+/door'),
+        h('p', { class: 'xr-note sec' }, '+ stands for one level, # at the end for all below.'),
+        qosRow()),
+      sect('Values', table(['Name', 'Taken from', 'Path'], picks.map((x, i) => ({
+        key: `value-${i}`,
+        cells: [ui.mark(`pickName:${i}`, field(`Name of value ${i + 1}`, x.name, (v) => alter(i, { name: v }), { maxlength: '24', placeholder: 'Name' })),
+          source(x, i),
+          x.from === 'text' ? null : ui.mark(`pickPath:${i}`, field(x.from === 'json' ? `JSON path of value ${i + 1}` : `Topic level of value ${i + 1}`, x.path, (v) => alter(i, { path: v }),
+            x.from === 'json' ? { maxlength: '200', placeholder: 'sensors.temp' } : { maxlength: '3', placeholder: 'All' })),
+          removeButton(`value ${i + 1}`, () => { change(now().picks.filter((_, at) => at !== i)); draw(); })],
+      }))), ui.noted('picks'),
+      picks.length < PICKS_AT_MOST ? addOne('Add a value', () => { change([...(now().picks || []), { name: '', from: 'json', path: '' }]); draw(); }) : null));
   };
   draw();
   return { redraw: draw };
@@ -644,6 +708,7 @@ function wiredRows(nodes, wires, id, pick, empty) {
 /** The rows of one kind; `put(...rows)` fills the card, keeping the focus where it was. */
 function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, stored, ui }) {
   if (kind === 'modbus' || kind === 'modbusWrite') return modbusRows(kind, now, set, put, pickNames(nodes()), ui, connectors, alive);
+  if (kind === 'mqtt' || kind === 'mqttSend') return mqttRows(kind, now, set, put, pickNames(nodes()), ui, connectors, alive);
   if (kind === 'metadata') return metadataRows(now, set, put, alive, ui);
   if (kind === 'hook') return hookRows(now, set, put, stored, ui);
   if (kind === 'http') return httpRows(now, set, put, stored, pickNames(nodes()), ui);
@@ -761,7 +826,7 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
 /**
  * The form of one node. `ctx`: `node()` (the copy the dialog edits), `update(node)`, `nodes()` and `wires()` (all of the
  * rule), `stored()` (the node as saved), `points()` and `connectors()`. `end()` once the dialog is gone: what a picker or a list answers
- * after that changes nothing. `redraw()` draws the form of a Modbus kind again, as its list of connectors changed.
+ * after that changes nothing. `redraw()` draws the form of a Modbus or MQTT kind again, as its list of connectors changed.
  */
 export function nodeForm(ctx) {
   const form = h('div', { class: 'xr-form' });

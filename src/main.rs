@@ -56,6 +56,7 @@ mod xengine;
 mod xhttp;
 mod xmeta;
 mod xmodbus;
+mod xmqtt;
 mod xprotect;
 mod xrecord;
 

@@ -199,7 +199,7 @@ More than this is refused, not cut:
 | Rules, events, profiles or alarm definitions drawn in a list | 500; the search looks through all, and the list says how many it leaves out |
 | Cameras in the tree and on the Cameras page | 5000; a line says how many are left out |
 | Comment on an alarm | 1000 characters |
-| XRules | 200 rules, 40 nodes in a rule, 500 data points; 8 values picked by a node, 200 characters each; 200 "Modbus value" nodes in rules that are on; 32 Modbus connectors; 2000 lines of the run log; 4 pages of one user watch at once |
+| XRules | 200 rules, 40 nodes in a rule, 500 data points; 8 values picked by a node, 200 characters each; 200 "Modbus value" and 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus and 32 MQTT connectors; MQTT topic 300 characters, message sent 8 KB, received 128 KB; 2000 lines of the run log; 4 pages of one user watch at once |
 | XVideo-Wall | In one node 500 users and user groups and 16 cameras, 64 sources of an event; 8 open pages of one user follow it |
 | Reason before recordings are opened or exported | 500 characters, one line; more is cut |
 | A bookmark | A header of 100 characters, a description of 2000; at most a day long |

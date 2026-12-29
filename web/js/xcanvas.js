@@ -43,6 +43,7 @@ const KINDS = {
   event: { name: 'Event', help: 'Starts when Milestone reports the chosen event.', family: 'event', in: null, out: 'event', make: () => ({ group: '', event: '', sources: [] }) },
   hook: { name: 'HTTP request arrives', help: 'Starts when another program calls the address of this node.', family: 'event', in: null, out: 'event', make: () => ({ key: '', auth: 'none', secret: {} }) },
   modbus: { name: 'Modbus value', help: 'Reads a Modbus TCP device and starts when the value changes, or at every reading.', family: 'event', in: null, out: 'event', make: () => ({ connector: '', unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, every: 5, fires: 'change', name: 'value' }) },
+  mqtt: { name: 'MQTT message arrives', help: 'Starts when a message comes on a topic of an MQTT broker.', family: 'event', in: null, out: 'event', make: () => ({ connector: '', topic: '', qos: 0 }) },
   metadata: { name: 'Metadata arrives', help: 'Starts when a metadata device sends what is chosen, live.', family: 'event', in: null, out: 'event', make: () => ({ device: '', what: 'object', where: [], picks: [], fires: 'begins' }) },
   time: { name: 'Time', help: 'Starts every so many minutes, or at a time of day.', family: 'event', in: null, out: 'event', make: () => ({ every: 60 }) },
   button: { name: 'Button', help: 'Starts when somebody presses it on this page.', family: 'event', in: null, out: 'event', make: () => ({}) },
@@ -62,9 +63,10 @@ const KINDS = {
   record: { name: 'Record a camera', help: 'Starts or stops the recording of a camera, or records for a while.', family: 'action', in: 'one', out: null, make: () => ({ camera: '', on: true, for: 30 }) },
   point: { name: 'Change a data point', help: 'Counts, switches or sets a data point.', family: 'action', in: 'one', out: null, make: () => ({ point: '', op: 'up', value: 1 }) },
   modbusWrite: { name: 'Write to Modbus', help: 'Writes a coil or a register of a Modbus TCP device.', family: 'action', in: 'one', out: null, make: () => ({ connector: '', unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, value: 0 }) },
+  mqttSend: { name: 'Send MQTT message', help: 'Sends a message to a topic of an MQTT broker.', family: 'action', in: 'one', out: null, make: () => ({ connector: '', topic: '', qos: 0, retain: false, content: 'text', body: '' }) },
   http: { name: 'Send an HTTP request', help: 'Sends a GET or POST to an address.', family: 'action', in: 'one', out: null, make: () => ({ method: 'GET', url: '', content: 'json', auth: 'none', anyCertificate: false, secret: {} }) },
 };
-export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', record: 'radioon', point: 'database', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip', button: 'play', metadata: 'shapes' };
+export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', record: 'radioon', point: 'database', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip', mqtt: 'server', mqttSend: 'server', button: 'play', metadata: 'shapes' };
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
@@ -114,6 +116,17 @@ export function nodeWords(node, nodes = []) {
       chosen(node.connector, 'Choose the connector');
       chosen(node.name, 'Name the value');
       return say(label || `Modbus ${TABLES[node.table] || node.table} ${node.address}`, node.connectorName, node.fires === 'always' ? `Every ${node.every} s` : 'When it changes');
+    }
+    case 'mqtt': {
+      chosen(node.connector, 'Choose the connector');
+      chosen(node.topic, 'Type a topic');
+      if ((node.picks || []).some((p) => !p.name || (p.from === 'json' && !p.path))) need.push('Finish the values');
+      return say(label || 'MQTT message', node.topic, node.connectorName);
+    }
+    case 'mqttSend': {
+      chosen(node.connector, 'Choose the connector');
+      chosen(node.topic, 'Type a topic');
+      return say(label || 'Send MQTT message', node.topic, node.connectorName);
     }
     case 'metadata': {
       chosen(node.device, 'Choose the device');

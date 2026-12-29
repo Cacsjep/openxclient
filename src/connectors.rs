@@ -1,5 +1,5 @@
 //! Connectors: a connection to a device that is set up once and that the nodes of XRules choose
-//! from a list. So far Modbus TCP (xmodbus.rs). How a connector is comes from real use only (`said`,
+//! from a list: Modbus TCP (xmodbus.rs) and MQTT brokers (xmqtt.rs). How a connector is comes from real use only (`said`,
 //! `state`); nothing of that is kept in the database.
 
 use std::collections::{HashMap, HashSet};
@@ -14,17 +14,72 @@ use uuid::Uuid;
 use crate::store::Store;
 use crate::xhttp;
 use crate::xmodbus::{device_of, Target};
+use crate::xmqtt;
 
 pub const AT_MOST_OF_A_KIND: usize = 32;
 pub const NAME_MOST: usize = 60;
 const HOST_AT_MOST: usize = 253;
 pub const MODBUS_PORT: u32 = 502;
+pub const MQTT_PORT: u32 = 1883;
+pub const MQTTS_PORT: u32 = 8883;
+const PASSWORD_AGAIN: &str = "Type the password again: it is kept for the broker, the user and the certificate check it was typed for.";
 
 /// What a connector is of, with the fields of that kind.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Kind {
     Modbus { host: String, port: u32 },
+    Mqtt(Box<Mqtt>),
+}
+
+/// An MQTT broker.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Mqtt {
+    pub host: String,
+    pub port: u32,
+    pub tls: bool,
+    pub any_certificate: bool,
+    /// Empty: no sign-in.
+    pub user: String,
+    pub secret: xhttp::Secret,
+    /// Where "online" and "offline" are kept; empty: nowhere.
+    pub status_topic: String,
+}
+
+impl Mqtt {
+    /// A kept password belongs to the broker, the user and the check of the certificate it was typed
+    /// for: another broker, or whoever stands in for one once the connection is open, must not get it.
+    fn keep(&mut self, old: Option<&Mqtt>) -> Result<(), &'static str> {
+        if self.user.is_empty() {
+            return Ok(());
+        }
+        let old = old.filter(|o| !o.secret.sealed.is_empty());
+        let other = |o: &Mqtt| device_of(&o.host, o.port) != device_of(&self.host, self.port) || o.user != self.user || (o.tls && !self.tls) || (self.any_certificate && !o.any_certificate);
+        if self.secret.value.is_empty() && old.is_some_and(other) {
+            return Err(PASSWORD_AGAIN);
+        }
+        self.secret.keep(old.map(|o| &o.secret));
+        Ok(())
+    }
+}
+
+impl Kind {
+    /// As a page names it.
+    pub fn tag(&self) -> &'static str {
+        match self {
+            Kind::Modbus { .. } => "modbus",
+            Kind::Mqtt(_) => "mqtt",
+        }
+    }
+
+    /// As a sentence names it.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Kind::Modbus { .. } => "Modbus",
+            Kind::Mqtt(_) => "MQTT",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -40,10 +95,26 @@ pub struct Connector {
 }
 
 impl Connector {
-    /// Where its device is.
-    pub fn target(&self) -> Target {
-        let Kind::Modbus { host, port } = &self.kind;
-        Target { host: host.clone(), port: *port }
+    /// Where the device of a Modbus connector is.
+    pub fn modbus(&self) -> Option<Target> {
+        match &self.kind {
+            Kind::Modbus { host, port } => Some(Target { host: host.clone(), port: *port }),
+            Kind::Mqtt(_) => None,
+        }
+    }
+
+    /// The broker of an MQTT connector.
+    pub fn mqtt(&self) -> Option<xmqtt::Broker> {
+        let Kind::Mqtt(m) = &self.kind else { return None };
+        Some(xmqtt::Broker { host: m.host.clone(), port: m.port, tls: m.tls, any_certificate: m.any_certificate, user: m.user.clone(), password: m.secret.clone(), status_topic: m.status_topic.clone(), client_id: xmqtt::client_id(self.id) })
+    }
+
+    /// `host:port`, for Activity and the log.
+    pub fn address(&self) -> String {
+        match &self.kind {
+            Kind::Modbus { host, port } => device_of(host, *port),
+            Kind::Mqtt(m) => device_of(&m.host, m.port),
+        }
     }
 }
 
@@ -92,9 +163,33 @@ impl Held {
     }
 }
 
-/// The host and port as they are kept, else why they are not taken.
+/// The fields as they are kept, else why they are not taken.
 fn tidy(kind: &mut Kind) -> Result<(), &'static str> {
-    let Kind::Modbus { host, port } = kind;
+    match kind {
+        Kind::Modbus { host, port } => tidy_host(host, *port),
+        Kind::Mqtt(m) => {
+            tidy_host(&mut m.host, m.port)?;
+            m.any_certificate &= m.tls;
+            m.user = m.user.trim().to_string();
+            if !xhttp::line(&m.user, xhttp::USER_AT_MOST) {
+                return Err("The user name of a connector is at most 100 characters, on one line.");
+            }
+            if m.user.is_empty() {
+                m.secret = xhttp::Secret::default();
+            }
+            if !xhttp::line(&m.secret.value, xhttp::SECRET_AT_MOST) {
+                return Err("The password of a connector is at most 500 characters, on one line.");
+            }
+            m.status_topic = m.status_topic.trim().to_string();
+            if !m.status_topic.is_empty() && !xmqtt::topic_ok(&m.status_topic) {
+                return Err("The status topic of a connector is one topic, without + and #, at most 300 characters.");
+            }
+            Ok(())
+        }
+    }
+}
+
+fn tidy_host(host: &mut String, port: u32) -> Result<(), &'static str> {
     *host = host.trim().to_string();
     if host.is_empty() {
         return Err("A connector needs a host.");
@@ -110,10 +205,21 @@ fn tidy(kind: &mut Kind) -> Result<(), &'static str> {
             }
         }
     }
-    if !(1..=65_535).contains(&*port) {
+    if !(1..=65_535).contains(&port) {
         return Err("The port of a connector is from 1 to 65535.");
     }
     Ok(())
+}
+
+/// The password of a broker: kept where none was typed, and sealed.
+fn settle(kind: &mut Kind, old: Option<&Kind>) -> Result<(), Refused> {
+    let Kind::Mqtt(mqtt) = kind else { return Ok(()) };
+    let old = match old {
+        Some(Kind::Mqtt(old)) => Some(old.as_ref()),
+        _ => None,
+    };
+    mqtt.keep(old).map_err(Refused::Invalid)?;
+    mqtt.secret.seal().map_err(Refused::Store)
 }
 
 /// A name for the connector of a host that a rule named: the host, with the port when it is not the
@@ -133,7 +239,7 @@ fn name_for(known: &[Connector], host: &str, port: u32) -> String {
 /// The connector of this device, made and stored when there is none.
 fn connector_for(store: &Store, known: &mut Vec<Connector>, host: &str, port: u32) -> Result<Uuid, String> {
     let device = device_of(host, port);
-    if let Some(found) = known.iter().find(|c| c.target().device() == device) {
+    if let Some(found) = known.iter().find(|c| c.modbus().is_some_and(|t| t.device() == device)) {
         return Ok(found.id);
     }
     let made = Connector { id: Uuid::new_v4(), name: name_for(known, host, port), enabled: true, modified: Utc::now(), kind: Kind::Modbus { host: host.to_string(), port } };
@@ -225,6 +331,7 @@ impl Connectors {
                 return Err(Refused::Name);
             }
         }
+        settle(&mut kind, None)?;
         let made = Connector { id: Uuid::new_v4(), name, enabled, modified: Utc::now(), kind };
         self.store.try_save_connector(&made).map_err(Refused::Store)?;
         self.held().all.insert(made.id, made.clone());
@@ -242,6 +349,7 @@ impl Connectors {
             }
             before.clone()
         };
+        settle(&mut kind, Some(&before.kind))?;
         let mut after = Connector { id, name, enabled, modified: before.modified, kind };
         if after == before {
             return Ok(before);
@@ -301,6 +409,38 @@ mod tests {
 
     fn modbus(host: &str, port: u32) -> Kind {
         Kind::Modbus { host: host.into(), port }
+    }
+
+    fn mqtt(host: &str, user: &str, password: &str) -> Kind {
+        Kind::Mqtt(Box::new(Mqtt { host: host.into(), port: 1883, user: user.into(), secret: xhttp::Secret { value: password.into(), ..Default::default() }, ..Default::default() }))
+    }
+
+    #[test]
+    fn a_stored_modbus_connector_still_loads() {
+        let old = json!({ "id": Uuid::nil(), "name": "Meter", "enabled": true, "modified": "2026-01-01T00:00:00Z", "kind": "modbus", "host": "192.0.2.1", "port": 502 });
+        let read: Connector = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(read.kind, modbus("192.0.2.1", 502));
+        assert_eq!(serde_json::to_value(&read).unwrap(), old);
+    }
+
+    #[test]
+    fn the_password_of_a_broker_is_sealed_and_kept_only_for_what_it_was_typed_for() {
+        let store = temp_store("connectors-mqtt");
+        let hub = Connectors::new(store.clone());
+        let made = hub.add("Broker".into(), true, mqtt("192.0.2.20", "u", "Invented-Pw-1")).unwrap();
+        assert_eq!(made.mqtt().unwrap().password.open().as_deref(), Some("Invented-Pw-1"));
+        assert!(!serde_json::to_string(&store.connectors()).unwrap().contains("Invented"));
+        assert!(!format!("{made:?}").contains("Invented"));
+        // Nothing typed: kept, and nothing is written.
+        assert_eq!(hub.edit(made.id, "Broker".into(), true, mqtt("192.0.2.20", "u", "")), Ok(made.clone()));
+        for (host, user) in [("192.0.2.21", "u"), ("192.0.2.20", "v")] {
+            assert_eq!(hub.edit(made.id, "Broker".into(), true, mqtt(host, user, "")), Err(Refused::Invalid(PASSWORD_AGAIN)));
+        }
+        let moved = hub.edit(made.id, "Broker".into(), true, mqtt("192.0.2.21", "u", "Invented-Pw-2")).unwrap();
+        assert_eq!(moved.mqtt().unwrap().password.open().as_deref(), Some("Invented-Pw-2"));
+        // No user: no password is kept.
+        let open = hub.edit(made.id, "Broker".into(), true, mqtt("192.0.2.22", "", "")).unwrap();
+        assert!(!open.mqtt().unwrap().password.there());
     }
 
     #[test]

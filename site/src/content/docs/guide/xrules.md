@@ -1,6 +1,6 @@
 ---
 title: XRules
-description: Build your own rules from events, Modbus, time, logic and actions on a canvas and watch them work.
+description: Build your own rules from events, Modbus, MQTT, time, logic and actions on a canvas and watch them work.
 ---
 
 **XRules** is a folder under **Rules and events** in the tree. It is OpenXClient's own rule engine: rules of boxes joined by
@@ -66,6 +66,7 @@ Events:
 - **HTTP request arrives**: another program or a device calls the address of the node, see
   [HTTP requests](#http-requests).
 - **Modbus value**: reads a device and starts when the value changes, or at every reading, see [Modbus](#modbus).
+- **MQTT message arrives**: a message of a topic at a broker, see [MQTT](#mqtt).
 - **Metadata arrives**: follows a metadata device and starts when it sends an object or an event you chose, see
   [Metadata arrives](#metadata-arrives).
 - **Button**: starts the rule when you press **Press** on it, for example beside an event, both wired to **Any of**, to
@@ -105,6 +106,7 @@ Actions:
   [from metadata](#metadata-arrives).
 - **Send HTTP request**: a GET or POST to an address, see [HTTP requests](#http-requests).
 - **Write to Modbus**: switches a coil or writes a register of a device, see [Modbus](#modbus).
+- **Send MQTT message**: sends a message to a broker, see [MQTT](#mqtt).
 
 The actions at Milestone are carried out with the service account.
 
@@ -194,17 +196,18 @@ for secrets: every administrator can read them.
 
 ## Connectors
 
-A **connector** is a connection to a device that rules use: it is set up once, and the nodes choose it from a list.
+A **connector** is a connection to a device or an MQTT broker that rules use: it is set up once, and the nodes choose it from a list.
 **Connectors** in the folder lists them; **New connector** makes one, and so does **New connector…** in the list of a node.
-For [Modbus](#modbus) it has a name, the **Host** (a name or an IP address) and the **Port**, usually 502.
+It has a name, the **Host** (a name or an IP address) and the **Port**: for [Modbus](#modbus) usually 502, for
+[MQTT](#connect-to-a-broker) 1883, or 8883 with encryption.
 
 - **State** says whether the last exchange worked, or why not, and since when. "Not used yet" means that no rule has
   used it since the service started or the connector was changed.
-- **Test** connects to the device and closes the connection again. Nothing is read or written.
-- The switch turns a connector off: its nodes are not read, their actions fail, and both say so. The rules stay on.
+- **Test** connects, for MQTT with the sign-in, and closes the connection again. Nothing is read or written.
+- The switch turns a connector off: nothing is read or arrives, its actions fail, and the nodes say so. The rules stay on.
 - **Used by** says how many rules name it. A connector that a rule uses cannot be deleted.
 
-A change of the host or port holds for all rules at once.
+A change holds for all rules at once.
 
 ## Modbus
 
@@ -326,6 +329,53 @@ returns. A run from before the rule was last saved may not match what is on the 
 2000 runs are kept; **Show older** reads more of them. **Clear** empties the events with **Events** chosen. With
 **Runs** or **All** it deletes the runs of all rules for everybody, after asking.
 
+## MQTT
+
+XRules listens to and sends messages at an **MQTT** broker, such as Mosquitto, so sensors, gateways and home automation
+can start rules and be told by them. It speaks MQTT 3.1.1; OpenXClient is no broker itself.
+
+### Connect to a broker
+
+An MQTT [connector](#connectors) names the broker:
+
+- **Encryption (TLS)** encrypts the connection. Without it, the password and every message can be read on the way.
+- **Allow untrusted certificate** is for a broker with a certificate of its own.
+- **User** and **Password**, if the broker asks for them. The password is stored encrypted and never shown again; type
+  it again when you change the host, the port or the user, switch the encryption off or allow an untrusted certificate.
+- **Status topic**, if you like: `online` is kept there while OpenXClient is connected, and `offline` when it is not, also
+  when the connection is lost.
+
+One connection is held open for each connector while a rule that is on uses it, and made again when it breaks. Its client id is `openxclient-`
+and eight characters that stay the same.
+
+### A message starts a rule
+
+"MQTT message arrives" names the connector and the **Topic**, such as `site/north/door`. `+` stands for one level and
+`#` at the end for everything below: `site/+/door` hears the door of every site.
+
+The node can pick up to 8 values, used like [values from a request](#values-from-a-request):
+
+- **JSON path**: a place in a JSON message, such as `sensors.temp`.
+- **Whole message**: all the text.
+- **Topic level**: a level of the topic by its number. In `site/north/door` level 2 is `north`. Without a number it is the whole topic.
+
+A message the broker kept (retained) starts nothing: it says how something was, not that it happened. What is sent
+while the connection is down is missed. With **QoS** 1 the broker sends a message again when it is not
+sure that it arrived, so a rule may then run twice.
+
+### A rule sends a message
+
+"Send MQTT message" sends text or JSON to a topic. In both the topic and the message
+[places in braces](#a-rule-sends-a-request) are filled in, such as `{source}` or a picked value. In a topic `/`, `+` and
+`#` of such a value become `_`.
+
+- **QoS** 1 waits until the broker confirms the message. With 0 it is only sent.
+- **Retain** lets the broker keep the message and give it to whoever listens later. An empty message
+  that is kept deletes the one before.
+
+A message is sent once and not kept for later: without a connection the action fails, and the run log says why. A rule cannot be saved
+switched on when it sends what it waits for itself.
+
 ## Data points
 
 **Data points** are values the service keeps. Its page lists them, with a search by name and
@@ -339,7 +389,8 @@ deleting it says where it was shown.
 ## Limits
 
 - 200 rules, 40 nodes in a rule, 500 data points.
-- 200 "Modbus value" nodes in rules that are on, and 32 Modbus connectors.
+- 200 "Modbus value" nodes and 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus and 32 MQTT connectors.
+- MQTT: a topic of 300 characters, a sent message of 8 KB, an arriving one of 128 KB.
 - 32 different metadata devices named by rules that are on.
 - A rule that reaches its actions more than 60 times in a minute pauses for a minute. It stays switched on; beside the switch stands until when it is paused, and
   the log has one line for it.

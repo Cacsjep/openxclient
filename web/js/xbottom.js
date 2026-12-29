@@ -11,7 +11,9 @@ import { runFailed, lower } from './xwords.js';
 
 const KEPT = 500; // events held in the page, and runs that came in (what "Show older" read is on top)
 const KINDS = { cameras: 'Camera', microphones: 'Microphone', speakers: 'Speaker', metadata: 'Metadata', inputEvents: 'Input', outputs: 'Output', hardware: 'Hardware', recordingServers: 'Recording server', userDefinedEvents: 'User-defined event', genericEvents: 'Generic event', analyticsEvents: 'Analytics event' };
-const BY_NODE = { hook: 'HTTP request', button: 'Button', modbus: 'Modbus value', metadata: 'Metadata' };
+const BY_NODE = { hook: 'HTTP request', button: 'Button', modbus: 'Modbus value', mqtt: 'MQTT message', metadata: 'Metadata' };
+// What arrives at a node itself, by the kind of the node.
+const AT_NODE = { hook: 'HTTP request', mqtt: 'MQTT message' };
 
 /**
  * `use({ group, event, label, source: { type, id } })` puts an incoming event into a rule. `onRulePage()` is whether a
@@ -79,11 +81,11 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
   const note = h('p', { class: 'xr-note', role: 'status', hidden: true });
   const el = h('section', { class: 'xr-bottom' }, h('div', { class: 'bar' }, search, seg, onlyChip, follow, olderButton, h('span', { class: 'bar-gap' }), wipe, comfort.button), failed, note, table);
 
-  // A request that arrived at a node is no event of Milestone: its source is the node's name.
-  const isHook = (e) => e.sourceKind === 'hook';
-  const eventName = (e) => (isHook(e) ? 'HTTP request' : catalogue.get(lower(e.event))?.name || 'Unknown event');
-  const sourceName = (e) => (isHook(e) ? e.sourceId : linkNames.get(lower(e.sourceId)) || 'unknown');
-  const sourceWords = (e) => `${isHook(e) ? 'Node' : KINDS[e.sourceKind] || 'Source'} ${sourceName(e) === 'unknown' ? 'unknown' : `“${sourceName(e)}”`}`;
+  // What arrived at a node is no event of Milestone: its source is the node's name.
+  const atNode = (e) => Object.hasOwn(AT_NODE, e.sourceKind);
+  const eventName = (e) => (atNode(e) ? AT_NODE[e.sourceKind] : catalogue.get(lower(e.event))?.name || 'Unknown event');
+  const sourceName = (e) => (atNode(e) ? e.sourceId : linkNames.get(lower(e.sourceId)) || 'unknown');
+  const sourceWords = (e) => `${atNode(e) ? 'Node' : KINDS[e.sourceKind] || 'Source'} ${sourceName(e) === 'unknown' ? 'unknown' : `“${sourceName(e)}”`}`;
   const eventText = (e) => `${eventName(e)} ${sourceName(e)} ${KINDS[e.sourceKind] || ''}`;
 
   /** The event of a cause, as a row of the feed has it. */
@@ -104,7 +106,7 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
   // ---------- the rows
 
   const eventRow = (e) => ({ key: `e${e.n}`, event: e, ms: e.ms, time: when(e.ms, 'stamp'), kind: 'Event', tone: 'sec',
-    icon: isHook(e) ? ICONS.hook : kindIcon(e.sourceKind) || ICONS.event, what: eventName(e), source: sourceName(e), sourceTip: sourceWords(e), outcome: '', link: e.id });
+    icon: atNode(e) ? ICONS[e.sourceKind] : kindIcon(e.sourceKind) || ICONS.event, what: eventName(e), source: sourceName(e), sourceTip: sourceWords(e), outcome: '', link: e.id });
 
   function runRow(r) {
     const d = r.detail || {};
@@ -208,14 +210,14 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
 
   /** All the page knows of one event, the one that was pressed however the table goes on. */
   function eventDialog(e) {
-    const hook = isHook(e);
+    const node = atNode(e);
     const id = (v) => h('span', { class: 'xr-id' }, v);
-    // A request at a node is no event a rule could start at.
-    const button = hook ? null : h('button', { slot: 'foot', class: 'pill primary', type: 'button', onclick: () => { d.close(); if (!gone) take(e); } }, 'Use in a rule');
+    // What arrived at a node is no event a rule could start at.
+    const button = node ? null : h('button', { slot: 'foot', class: 'pill primary', type: 'button', onclick: () => { d.close(); if (!gone) take(e); } }, 'Use in a rule');
     const d = recordDialog(`${eventName(e)} · ${when(e.time, 'ms')}`, [
-      ['Time', when(e.time, 'ms')], ['Event', eventName(e)], ['Source', sourceName(e)], ['Kind', hook ? 'Node' : KINDS[e.sourceKind] || e.sourceKind],
+      ['Time', when(e.time, 'ms')], ['Event', eventName(e)], ['Source', sourceName(e)], ['Kind', node ? 'Node' : KINDS[e.sourceKind] || e.sourceKind],
       ...(e.leftOut ? [['Left out before it', String(e.leftOut)]] : []),
-      ...(hook ? [] : [['Event id', id(e.event)], ['Source id', id(e.sourceId)]]),
+      ...(node ? [] : [['Event id', id(e.event)], ['Source id', id(e.sourceId)]]),
     ], button);
   }
 

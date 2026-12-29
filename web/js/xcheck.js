@@ -1,9 +1,10 @@
 // XRules: what is wrong in the values of a node, as the service would say it, no DOM: the panel marks the field with it
 // and the node on the canvas warns with it (`nodeWords`). The service is the judge and checks everything again; this is
 // only a help, so where a rule changes in Rust, change it here: xrules.rs (`tidy_node`, `check_own_trigger`,
-// `completeness`), xhttp.rs (`Request`, `Hook`, `tidy_sign_in`), xmodbus.rs (`Reading`, `Writing`), connectors.rs,
+// `completeness`), xhttp.rs (`Request`, `Hook`, `tidy_sign_in`), xmodbus.rs (`Reading`, `Writing`), xmqtt.rs
+// (`Waiting`, `Sending`), connectors.rs,
 // wall.rs, xmeta.rs (`Watch::tidy_and_check`). What is still to be chosen or written is not here: `nodeWords` says that. `node tools\xrules-check.mjs` runs it.
-import { pickNames } from './xwords.js';
+import { pickNames, lower } from './xwords.js';
 
 const VALUE_MOST = 1e12; // points.rs
 const BUILT_IN = ['rule', 'time', 'event', 'source', 'eventId', 'sourceId', 'sourceType']; // xhttp.rs
@@ -60,6 +61,36 @@ function origin(url) {
   return of('2') === one ? one : null;
 }
 
+/** The limits of the MQTT nodes and connectors (xmqtt.rs). */
+export const MQTT = { topic: 300 };
+const PLACE = /\{(?:[A-Za-z][A-Za-z0-9_]{0,23}|point:[^{}]*)\}/g;
+
+/**
+ * What is wrong with the topic of the node called `name`, or ''. One that `listens` may have wildcards; one that is
+ * sent to may not, its places in braces being ordinary text here.
+ */
+export function topicSays(topic, name, listens) {
+  if (!line(topic, MQTT.topic)) return `The topic of "${name}" is at most ${MQTT.topic} characters, on one line.`;
+  if (!listens) return /[+#]/.test(topic.replace(PLACE, 'x')) ? `The topic of "${name}" is one topic: + and # are only for listening.` : '';
+  const levels = topic.split('/');
+  if (levels.some((l, i) => (l.includes('+') && l !== '+') || (l.includes('#') && (l !== '#' || i !== levels.length - 1)))) {
+    return `The topic of "${name}" may have + only as a whole level and # only as the last one.`;
+  }
+  return levels[0] === '$share' ? `The topic of "${name}" cannot begin with $share.` : '';
+}
+
+/** Whether a topic is one that `filter` listens for (MQTT 3.1.1; xmqtt.rs `matches`). */
+export function topicMatches(filter, topic) {
+  if (topic.startsWith('$') && /^[+#]/.test(filter)) return false;
+  const want = filter.split('/');
+  const is = topic.split('/');
+  for (let i = 0; i < want.length; i += 1) {
+    if (want[i] === '#') return true; // the level above it too
+    if (i >= is.length || (want[i] !== '+' && want[i] !== is[i])) return false;
+  }
+  return want.length === is.length;
+}
+
 /** The limits of "Metadata arrives" (xmeta.rs, and the picks of xhttp.rs). */
 export const META = { where: 4, path: 300, steps: 16, value: 200, picks: 8, topic: 300 };
 const META_NAME = '[A-Za-z_][A-Za-z0-9_.-]*';
@@ -109,8 +140,8 @@ function fitsRegisters(type, raw) {
   return type === 'float32' ? Number.isFinite(Math.fround(raw)) : whole >= least && whole <= most;
 }
 
-/** What is wrong with the host and port of a connector, in the service's words: [{ field: 'host' or 'port', said }]. */
-export function connectorProblems(host, port) {
+/** What is wrong with a connector, in the service's words: [{ field: 'host', 'port' or 'statusTopic', said }]. */
+export function connectorProblems(host, port, statusTopic = '') {
   const out = [];
   const name = trim(host);
   const bare = name.replace(/^\[(.*)\]$/, '$1');
@@ -119,6 +150,8 @@ export function connectorProblems(host, port) {
   else if (ip) { if (!reachable(bare)) out.push({ field: 'host', said: 'The host of a connector cannot be called.' }); }
   else if (!(name.length <= 253 && /^[A-Za-z0-9._-]*$/.test(name))) out.push({ field: 'host', said: 'The host of a connector is a name or an IP address, without a port or a path.' });
   if (!(Number.isInteger(port) && port >= 1 && port <= 65535)) out.push({ field: 'port', said: 'The port of a connector is from 1 to 65535.' });
+  const status = trim(statusTopic);
+  if (status && (!line(status, MQTT.topic) || /[+#]/.test(status))) out.push({ field: 'statusTopic', said: `The status topic of a connector is one topic, without + and #, at most ${MQTT.topic} characters.` });
   return out;
 }
 
@@ -140,6 +173,20 @@ export function problems(node, nodes = [], stored) {
   const text = (field, value) => bad(field, line(trim(value), 200) ? '' : 'The text is at most 200 characters, on one line.');
   /** A picked value that is used has to be one the rule picks (`completeness`). */
   const picked = (field, name) => bad(field, name && !names.includes(name) ? `No node of this rule picks “${name}”.` : '');
+  /** The names of the values a node picks, and whatever `path` says of where each is taken from. */
+  const picksOf = (path) => {
+    const seen = new Set();
+    (node.picks || []).forEach((p, i) => {
+      const name = trim(p.name);
+      const at = p.from === 'text' ? '' : trim(p.path);
+      if (!name && !at) return; // a row added and left empty says nothing
+      if (!pickNameOk(name)) bad(`pickName:${i}`, `This name cannot be used: ${NAME_RULE}`);
+      else if (seen.has(name)) bad(`pickName:${i}`, `Two values are called “${name}”.`);
+      seen.add(name);
+      if (at) path(p, at, i, name);
+    });
+  };
+  const jsonSays = 'The path is written like sensors.temp or items[0].id, at most 200 characters and 16 steps.';
   const signIn = () => {
     const auth = node.auth || 'none';
     const user = trim(node.user);
@@ -219,21 +266,34 @@ export function problems(node, nodes = [], stored) {
       }
       break;
     }
-    case 'hook': {
+    case 'hook':
       signIn();
-      const seen = new Set();
-      (node.picks || []).forEach((p, i) => {
-        const name = trim(p.name);
-        const path = p.from === 'text' ? '' : trim(p.path);
-        if (!name && !path) return; // a row added and left empty says nothing
-        if (!pickNameOk(name)) bad(`pickName:${i}`, `This name cannot be used: ${NAME_RULE}`);
-        else if (seen.has(name)) bad(`pickName:${i}`, `Two values are called “${name}”.`);
-        seen.add(name);
-        if (!path) return;
+      picksOf((p, path, i) => {
         if (p.from === 'field' && node.auth === 'query' && path === trim(node.name)) bad(`pickPath:${i}`, 'This is the field the key of the sign-in is in: the key is never picked.');
-        else if (p.from === 'json' && !pathOk(path)) bad(`pickPath:${i}`, 'The path is written like sensors.temp or items[0].id, at most 200 characters and 16 steps.');
+        else if (p.from === 'json' && !pathOk(path)) bad(`pickPath:${i}`, jsonSays);
         else if (p.from === 'field' && !line(path, 100)) bad(`pickPath:${i}`, 'The field is at most 100 characters, on one line.');
       });
+      break;
+    case 'mqtt': {
+      const title = trim(node.label) || 'MQTT message arrives';
+      const topic = trim(node.topic);
+      if (topic) bad('topic', topicSays(topic, title, true));
+      bad('picks', (node.picks || []).length > META.picks ? `"${title}" picks at most ${META.picks} values.` : '');
+      picksOf((p, path, i, name) => {
+        if (p.from === 'json' && !pathOk(path)) bad(`pickPath:${i}`, jsonSays);
+        else if (p.from === 'topic' && !(/^\d{1,3}$/.test(path) && Number(path) > 0)) bad(`pickPath:${i}`, `“${name}” of "${title}" names a level of the topic by its number, from 1.`);
+      });
+      break;
+    }
+    case 'mqttSend': {
+      const title = trim(node.label) || 'Send MQTT message';
+      const topic = trim(node.topic);
+      if (topic) {
+        const waits = !topic.match(PLACE) && nodes.some((n) => n.kind === 'mqtt' && n.connector && lower(n.connector) === lower(node.connector) && trim(n.topic) && topicMatches(trim(n.topic), topic));
+        bad('topic', topicSays(topic, title, false) || (waits ? `"${title}" sends a message this rule waits for, so it would never end.` : unknownPlace(topic, names)));
+      }
+      const body = node.body || '';
+      bad('body', new TextEncoder().encode(body).length <= 8192 && !/[^\P{Cc}\n\r\t]/u.test(body) ? unknownPlace(body, names) : 'The body is at most 8 KB of text.');
       break;
     }
     case 'metadata': {
@@ -250,16 +310,7 @@ export function problems(node, nodes = [], stored) {
         bad(`whereValue:${i}`, line(value, META.value) ? '' : `The value is at most ${META.value} characters, on one line.`);
         if (value && (w.is === 'above' || w.is === 'below') && !/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(value)) bad(`whereValue:${i}`, 'Write a number with a decimal point.');
       });
-      const seen = new Set();
-      picks.forEach((p, i) => {
-        const name = trim(p.name);
-        const path = trim(p.path);
-        if (!name && !path) return; // a row added and left empty says nothing
-        if (!pickNameOk(name)) bad(`pickName:${i}`, `This name cannot be used: ${NAME_RULE}`);
-        else if (seen.has(name)) bad(`pickName:${i}`, `Two values are called “${name}”.`);
-        seen.add(name);
-        if (path && !metaPathOk(path)) bad(`pickPath:${i}`, pathSays);
-      });
+      picksOf((p, path, i) => { if (!metaPathOk(path)) bad(`pickPath:${i}`, pathSays); });
       break;
     }
     case 'http': {

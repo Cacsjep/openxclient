@@ -38,6 +38,9 @@ export const N = {
   modbusEvery: 3600, // xmodbus.rs (Reading)
   alwaysLeast: 2, // xmodbus.rs (Reading, at every reading)
   connectors: 32, // connectors.rs AT_MOST_OF_A_KIND
+  mqttTopic: 300, // xmqtt.rs TOPIC_AT_MOST
+  mqttPacketKb: 128, // xmqtt.rs PACKET_AT_MOST
+  listened: 200, // xengine.rs LISTENED_AT_MOST
   polled: 200, // xengine.rs POLLED_AT_MOST
   wallCameras: 16, // wall.rs CAMERAS_AT_MOST
   wallSources: 64, // wall.rs SOURCES_AT_MOST
@@ -178,6 +181,29 @@ const deviceTerms = [
   ['Address', 'as it is sent: the first is **0**. Many manuals count from 1, or write 40001 for holding register 0: if a value looks wrong, try one less.'],
 ];
 
+// ---------- MQTT
+
+const MQTT_PICKS = [{ name: 'state', from: 'json', path: 'state' }, { name: 'room', from: 'topic', path: '2' }];
+
+/**
+ * A message that `node` could get, and what the rule then has of it: { topic, body (text), gets: [[name, value or
+ * null]] }. Its own values where it has some, else an example.
+ */
+export function message(node) {
+  const picks = node.picks?.length ? node.picks : MQTT_PICKS;
+  const topic = (node.topic || 'site/+/door').split('/').map((l) => (l === '+' || l === '#' ? 'a1' : l)).join('/');
+  const json = sample(picks);
+  const body = json === undefined ? TEXT_SAMPLE : JSON.stringify(json);
+  const rows = picks.map((p) => {
+    let v;
+    if (p.from === 'text') v = body;
+    else if (p.from === 'topic') v = p.path ? topic.split('/')[Number(p.path) - 1] : topic;
+    else v = (steps(p.path) || [null]).reduce((at, k) => (at !== null && typeof at === 'object' ? at[k] : undefined), json);
+    return [p.name || '?', ['string', 'number', 'boolean'].includes(typeof v) ? String(v) : null];
+  });
+  return { topic, body, gets: rows };
+}
+
 // ---------- the table
 
 const HOOK_LIMITS = () => `Up to ${N.picks} values, each one line of ${N.picked} characters · body up to ${N.hookKb} KB · ${N.fromOne} requests a minute from one computer and ${N.toOne} to one address · a rule acts ${N.acts} times a minute, then pauses for a minute.`;
@@ -278,6 +304,44 @@ export const HELP = {
       ];
     },
     limits: () => [{ lim: `A rule acts ${N.acts} times a minute · ${N.connectors} Modbus connectors.` }],
+  },
+  mqtt: {
+    doc: 'mqtt',
+    does: () => [
+      { p: 'Listens to a topic of an **MQTT broker** and starts the rule at each message that comes on it. The connector is set up once under XRules, Connectors.' },
+      { quiet: 'A message the broker kept (**retained**) starts nothing: it comes at every connect and says how it was, not that something happened.' },
+    ],
+    use: () => [
+      { h: 'Which topic' },
+      { kv: [
+        ['`site/a1/door`', 'exactly this topic'],
+        ['`site/+/door`', '`+` stands for one level'],
+        ['`site/#`', '`#`, only at the end, stands for the level above and all below'],
+      ] },
+    ],
+    values: (node) => {
+      const it = message(node);
+      return [
+        { h: 'Values: take something out of the message' },
+        { kv: [['JSON path', `a place in a JSON message: names joined by dots, \`[0]\` for the first of a list, up to ${N.steps} steps`], ['Whole message', 'all the text'], ['Topic level', 'a level of the topic by its number, from 1; empty is the whole topic']] },
+        { pair: [[{ quiet: 'This arrives' }, { code: `${it.topic}\n${it.body}` }], [{ quiet: 'The rule then has' }, { gets: it.gets }]] },
+        { quiet: 'Text, numbers, true and false are values; an object, a list or null is missing, as is all of a message that is no text. “Test” has no values.' },
+      ];
+    },
+    wiring: () => [{ h: 'Good to know' }, { ul: ['With QoS 1 a message may come twice.', 'What is sent while the service is not connected to the broker is not seen later.'] }],
+    limits: () => [{ lim: `A topic up to ${N.mqttTopic} characters · a message with its topic up to ${N.mqttPacketKb} KB · up to ${N.picks} values of ${N.picked} characters · ${N.listened} such nodes in rules that are on, ${N.connectors} MQTT connectors · a rule acts ${N.acts} times a minute.` }],
+  },
+  mqttSend: {
+    doc: 'mqtt',
+    does: () => [{ p: 'Sends a message to a topic of an **MQTT broker** when the rule reaches it.' }],
+    use: () => [
+      { h: 'What it sends' },
+      { p: 'In the topic and the message these are filled in: `{rule}`, `{time}`, `{event}`, `{source}`, `{eventId}`, `{sourceId}`, `{sourceType}`, the names of picked values and `{point:Name}` for a data point. A value filled into the topic never adds a level: `/`, `+` and `#` in it become `_`.' },
+      { p: `The message is sent once, with ${N.sendSeconds} seconds for it. The run log says “Sent”, or with QoS 1 “Sent and confirmed”. It is not kept to be sent later while the broker cannot be reached.` },
+      { quiet: '**Retain**: the broker keeps the last message of the topic and gives it to whoever subscribes. An empty message that is kept clears it.' },
+      { quiet: 'With QoS 1 the other side may get a message twice. A rule that sends to a topic it listens for would never end: it is not saved.' },
+    ],
+    limits: () => [{ lim: `A topic up to ${N.mqttTopic} characters · a message up to ${N.sentKb} KB · ${N.connectors} MQTT connectors · a rule acts ${N.acts} times a minute.` }],
   },
   metadata: {
     doc: 'metadata-arrives',

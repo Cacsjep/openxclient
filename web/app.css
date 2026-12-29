@@ -2404,6 +2404,7 @@ ak-dialog.xr-dlg.xr-helped dialog.ak-dialog { width: min(940px, calc(100vw - 32p
 .xr-dlg .ak-dialog > header h2 { flex: 0 1 auto; padding-top: 0; }
 .xr-dlg .ak-dialog > header small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .xr-dlg .xr-q[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.xr-rest { display: flex; flex-direction: column; gap: 14px; } .xr-rest > ak-field { width: auto; } /* the fields of a kind of connector, as those above them in the dialog */
 .xr-dlg .ak-dialog > .ak-body { overflow: hidden; padding: 4px 20px 14px; }
 .xr-cols { flex: 1 1 auto; min-height: 0; display: flex; gap: 14px; --xr-label: 104px; }
 .xr-form { flex: 55 1 0; min-width: 0; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 2px; }

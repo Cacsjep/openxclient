@@ -20,8 +20,8 @@ pub const HEADERS_AT_MOST: usize = 10;
 const HEADER_NAME_AT_MOST: usize = 64;
 const HEADER_VALUE_AT_MOST: usize = 500;
 pub const BODY_AT_MOST: usize = 8 * 1024;
-const USER_AT_MOST: usize = 100;
-const SECRET_AT_MOST: usize = 500;
+pub(crate) const USER_AT_MOST: usize = 100;
+pub(crate) const SECRET_AT_MOST: usize = 500;
 /// A value put into a place in braces is cut to this.
 const VALUE_AT_MOST: usize = 500;
 /// Values a "HTTP request arrives" node picks from what arrives, and the sizes of one.
@@ -317,9 +317,42 @@ fn value_of(url: &Option<reqwest::Url>, name: &str) -> Option<String> {
     url.as_ref()?.query_pairs().find(|(n, _)| n == name).map(|(_, v)| v.into_owned())
 }
 
+/// The value at `path` of a JSON document: a text, a number or a yes or no.
+pub(crate) fn json_value(json: &serde_json::Value, path: &str) -> Option<String> {
+    let found = steps(path)?.iter().try_fold(json, |at, step| match step {
+        Step::Key(key) => at.get(*key),
+        Step::Index(index) => at.get(*index),
+    })?;
+    match found {
+        serde_json::Value::String(text) => Some(picked(text)),
+        serde_json::Value::Number(number) => Some(picked(&number.to_string())),
+        serde_json::Value::Bool(on) => Some(on.to_string()),
+        _ => None,
+    }
+}
+
 // ---------- the check
 
-fn line(text: &str, most: usize) -> bool {
+/// The name of one picked value of a node: one that can be a place, and not one of `names`.
+pub(crate) fn check_pick_name<'a>(names: &mut std::collections::HashSet<&'a str>, name: &'a str, node: &str) -> Result<(), String> {
+    if !pick_name_ok(name) {
+        return Err(format!("A value of \"{node}\" has a name that cannot be used: a letter, then letters, digits and underscores, at most {PICK_NAME_AT_MOST}, and none of point, {}.", BUILT_IN.join(", ")));
+    }
+    if !names.insert(name) {
+        return Err(format!("\"{node}\" picks two values called “{name}”."));
+    }
+    Ok(())
+}
+
+/// The path of a value picked from JSON.
+pub(crate) fn check_pick_path(name: &str, path: &str, node: &str) -> Result<(), String> {
+    if steps(path).is_none() {
+        return Err(format!("The path of “{name}” of \"{node}\" is written like sensors.temp or items[0].id, at most {PATH_AT_MOST} characters and {STEPS_AT_MOST} steps."));
+    }
+    Ok(())
+}
+
+pub(crate) fn line(text: &str, most: usize) -> bool {
     text.chars().count() <= most && !text.chars().any(char::is_control)
 }
 
@@ -519,21 +552,16 @@ impl Hook {
         }
         let mut names = std::collections::HashSet::new();
         for pick in &self.picks {
-            if !pick_name_ok(&pick.name) {
-                return Err(format!("A value of \"{node}\" has a name that cannot be used: a letter, then letters, digits and underscores, at most {PICK_NAME_AT_MOST}, and none of point, {}.", BUILT_IN.join(", ")));
-            }
+            check_pick_name(&mut names, &pick.name, node)?;
             if pick.from == PickFrom::Field && self.auth == Scheme::Query && !self.name.is_empty() && pick.path == self.name {
                 return Err(format!("“{}” of \"{node}\" names the field the key of the sign-in is in: the key is never picked.", pick.name));
-            }
-            if !names.insert(pick.name.as_str()) {
-                return Err(format!("\"{node}\" picks two values called “{}”.", pick.name));
             }
             // An empty one is a draft; `lacks` asks for it.
             if pick.path.is_empty() {
                 continue;
             }
             match pick.from {
-                PickFrom::Json if steps(&pick.path).is_none() => return Err(format!("The path of “{}” of \"{node}\" is written like sensors.temp or items[0].id, at most {PATH_AT_MOST} characters and {STEPS_AT_MOST} steps.", pick.name)),
+                PickFrom::Json => check_pick_path(&pick.name, &pick.path, node)?,
                 PickFrom::Field if !line(&pick.path, FIELD_AT_MOST) => return Err(format!("The field of “{}” of \"{node}\" is at most {FIELD_AT_MOST} characters, on one line.", pick.name)),
                 _ => {}
             }
@@ -557,18 +585,7 @@ impl Hook {
         let form = body.filter(|_| form).and_then(pairs);
         let one = |pick: &Pick| -> Option<String> {
             match pick.from {
-                PickFrom::Json => {
-                    let found = steps(&pick.path)?.iter().try_fold(json.as_ref()?, |at, step| match step {
-                        Step::Key(key) => at.get(*key),
-                        Step::Index(index) => at.get(*index),
-                    })?;
-                    match found {
-                        serde_json::Value::String(text) => Some(picked(text)),
-                        serde_json::Value::Number(number) => Some(picked(&number.to_string())),
-                        serde_json::Value::Bool(on) => Some(on.to_string()),
-                        _ => None,
-                    }
-                }
+                PickFrom::Json => json_value(json.as_ref()?, &pick.path),
                 PickFrom::Field if self.auth == Scheme::Query && pick.path == self.name => None,
                 PickFrom::Field => value_of(&query, &pick.path).or_else(|| value_of(&form, &pick.path)).map(|v| picked(&v)),
                 PickFrom::Text => body.map(picked),
@@ -647,6 +664,8 @@ pub enum Escape {
     Xml,
     Form,
     Plain,
+    /// A part of an MQTT topic.
+    Topic,
 }
 
 /// A value as it may stand where it is put. A value comes from names of devices and of rules: it
@@ -665,6 +684,9 @@ pub fn escaped(value: &str, how: Escape) -> String {
         }
         Escape::Xml => crate::recorders::xml_escape(&value.chars().filter(|c| !c.is_control()).collect::<String>()),
         Escape::Plain => value,
+        // A value never adds a level or a wildcard. An empty one leaves a mark the sender refuses.
+        Escape::Topic if value.is_empty() => "\0".to_string(),
+        Escape::Topic => value.chars().map(|c| if matches!(c, '+' | '#' | '/') || c.is_control() { '_' } else { c }).collect(),
     }
 }
 

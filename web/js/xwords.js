@@ -10,8 +10,8 @@ export const lower = (id) => String(id ?? '').toLowerCase();
 export const ruleDay = (d, how) => dayWord(d % 7, how);
 export const daysList = (days) => (days?.length ? [...days].sort((a, b) => a - b).map((d) => ruleDay(d)).join(', ') : '');
 export const RELATIONS = { above: 'Above', below: 'Below', equal: 'Equal to', atleast: 'At least', atmost: 'At most' };
-/** The names of the values the "HTTP request arrives" and "Metadata arrives" nodes pick and the "Modbus value" nodes give, each once. */
-export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (n.kind === 'hook' || n.kind === 'metadata' ? (n.picks || []).map((p) => p.name) : n.kind === 'modbus' ? [n.name] : [])).filter(Boolean))];
+/** The names of the values the "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and the "Modbus value" nodes give, each once. */
+export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (['hook', 'mqtt', 'metadata'].includes(n.kind) ? (n.picks || []).map((p) => p.name) : n.kind === 'modbus' ? [n.name] : [])).filter(Boolean))];
 /** The tables of a Modbus device, as the page calls them. */
 export const TABLES = { coil: 'coil', input: 'input', holding: 'holding', inputRegister: 'input register' };
 /** What "Write to Modbus" writes: `on`, `off`, a number, or the place of a picked value. */
@@ -72,8 +72,8 @@ export function liveStatus(rule, status, now, { title, time, point }) {
     }
   }
   for (const [id, a] of Object.entries(status?.actions || {})) {
-    // Of a "Modbus value" or "Metadata arrives" node the time is since when it reads this.
-    const since = ['modbus', 'metadata'].includes(rule.nodes.find((n) => n.id === id)?.kind) ? ' since' : ',';
+    // Of a "Modbus value", "MQTT message arrives" or "Metadata arrives" node the time is since when it reads this.
+    const since = ['modbus', 'mqtt', 'metadata'].includes(rule.nodes.find((n) => n.id === id)?.kind) ? ' since' : ',';
     put(id, { text: `${saidWords({ ...a, node: id }, point).replace(/\.$/, '')}${since} ${time(a.time)}`, tone: a.ok ? 'ok' : 'bad' });
   }
   return out;

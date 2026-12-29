@@ -1,0 +1,1063 @@
+//! MQTT 3.1.1 for the two MQTT nodes of XRules (xrules.rs): the parameters of "MQTT message arrives"
+//! and "Send MQTT message" with their check, the topics, the packets and the connection to a broker.
+//! What a broker sends is read as that of a stranger: never more than a packet may have, every
+//! length checked. The connection that is held open is in xengine.rs.
+
+use std::collections::{BTreeMap, HashSet};
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use uuid::Uuid;
+
+use crate::imageserver::Io;
+use crate::xhttp::{self, Picked, PICKS_AT_MOST};
+use crate::xmodbus::device_of;
+use crate::xrules::chosen;
+
+pub const TOPIC_AT_MOST: usize = 300;
+/// A packet that arrives, whole.
+pub const PACKET_AT_MOST: usize = 128 * 1024;
+/// The look-up, the connection and the CONNACK together, a write, and one sending.
+pub const WITHIN: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
+/// After how many seconds without a packet a broker takes a connection for broken (times 1.5).
+const KEEP_ALIVE: u16 = 30;
+
+pub const PINGREQ: [u8; 2] = [0xC0, 0];
+const DISCONNECT: [u8; 2] = [0xE0, 0];
+
+const UNREACHABLE: &str = "The broker could not be reached";
+pub const SILENT: &str = "The broker did not answer in time";
+const UNTRUSTED: &str = "The certificate of the broker is not trusted. “Allow untrusted certificate” of the connector is for a broker with its own";
+const TLS_FAILED: &str = "The encrypted connection to the broker failed";
+pub const CLOSED: &str = "The broker closed the connection";
+const NOT_MQTT: &str = "What answered does not speak MQTT 3.1.1";
+const CANNOT_READ: &str = "The stored password cannot be read. Type it again at the connector";
+pub const NOT_CONFIRMED: &str = "The broker did not confirm in time. It may have arrived all the same";
+pub const ENDED: &str = "The connection ended before the broker confirmed. It may have arrived all the same";
+
+// ---------- the parameters of the two nodes
+
+/// Where a picked value of a message is taken from.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum PickFrom {
+    #[default]
+    Json,
+    Text,
+    /// A level of the topic, by its number from 1; without one the whole topic.
+    Topic,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Pick {
+    pub name: String,
+    pub from: PickFrom,
+    pub path: String,
+}
+
+/// What an "MQTT message arrives" node waits for.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct Waiting {
+    /// The id of the connector of the broker (connectors.rs); empty: none chosen.
+    pub connector: String,
+    pub topic: String,
+    pub qos: u8,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub picks: Vec<Pick>,
+}
+
+/// What a message is written as.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Content {
+    #[default]
+    Text,
+    Json,
+}
+
+/// The message of a "Send MQTT message" node.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct Sending {
+    pub connector: String,
+    pub topic: String,
+    pub qos: u8,
+    pub retain: bool,
+    pub content: Content,
+    pub body: String,
+}
+
+/// A message as it is sent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Message {
+    pub topic: String,
+    pub payload: Vec<u8>,
+    pub qos: u8,
+    pub retain: bool,
+}
+
+/// A message that arrived, read once for all nodes it starts.
+pub struct Arrived<'a> {
+    topic: &'a str,
+    /// None: empty, or not UTF-8.
+    text: Option<&'a str>,
+    json: Option<Value>,
+}
+
+impl<'a> Arrived<'a> {
+    pub fn new(topic: &'a str, payload: &'a [u8]) -> Arrived<'a> {
+        let text = std::str::from_utf8(payload).ok().map(|t| t.trim_start_matches('\u{feff}').trim()).filter(|t| !t.is_empty());
+        Arrived { topic, text, json: text.and_then(|t| serde_json::from_str(t).ok()) }
+    }
+}
+
+fn topic_line(topic: &str, node: &str) -> Result<(), String> {
+    if topic.chars().count() > TOPIC_AT_MOST || topic.chars().any(char::is_control) {
+        return Err(format!("The topic of \"{node}\" is at most {TOPIC_AT_MOST} characters, on one line."));
+    }
+    Ok(())
+}
+
+fn tidy_qos(qos: u8, node: &str) -> Result<(), String> {
+    if qos > 1 {
+        return Err(format!("The quality of service of \"{node}\" is 0 or 1."));
+    }
+    Ok(())
+}
+
+impl Waiting {
+    pub fn tidy_and_check(&mut self, node: &str) -> Result<(), String> {
+        chosen(&mut self.connector, "connector", node)?;
+        tidy_qos(self.qos, node)?;
+        self.topic = self.topic.trim().to_string();
+        if !self.topic.is_empty() {
+            topic_line(&self.topic, node)?;
+            if !wildcards_ok(&self.topic) {
+                return Err(format!("The topic of \"{node}\" may have + only as a whole level and # only as the last one."));
+            }
+            if self.topic.split('/').next() == Some("$share") {
+                return Err(format!("The topic of \"{node}\" cannot begin with $share."));
+            }
+        }
+        for pick in &mut self.picks {
+            pick.name = pick.name.trim().to_string();
+            pick.path = if pick.from == PickFrom::Text { String::new() } else { pick.path.trim().to_string() };
+        }
+        // A row added and left empty says nothing.
+        self.picks.retain(|p| !(p.name.is_empty() && p.path.is_empty()));
+        if self.picks.len() > PICKS_AT_MOST {
+            return Err(format!("\"{node}\" picks at most {PICKS_AT_MOST} values."));
+        }
+        let mut names = HashSet::new();
+        for pick in &self.picks {
+            xhttp::check_pick_name(&mut names, &pick.name, node)?;
+            if pick.path.is_empty() {
+                continue;
+            }
+            match pick.from {
+                PickFrom::Json => xhttp::check_pick_path(&pick.name, &pick.path, node)?,
+                PickFrom::Topic if level_of(&pick.path).is_none() => return Err(format!("“{}” of \"{node}\" names a level of the topic by its number, from 1.", pick.name)),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    pub fn lacks(&self) -> Option<&'static str> {
+        if self.connector.is_empty() {
+            return Some("a connector");
+        }
+        if self.topic.is_empty() {
+            return Some("a topic");
+        }
+        self.picks.iter().any(|p| p.from == PickFrom::Json && p.path.is_empty()).then_some("a path for each value it picks")
+    }
+
+    /// The values of this node out of a message.
+    pub fn pick(&self, message: &Arrived) -> Vec<Picked> {
+        let one = |pick: &Pick| -> Option<String> {
+            match pick.from {
+                PickFrom::Json => xhttp::json_value(message.json.as_ref()?, &pick.path),
+                PickFrom::Text => message.text.map(xhttp::picked),
+                PickFrom::Topic if pick.path.is_empty() => Some(xhttp::picked(message.topic)),
+                PickFrom::Topic => message.topic.split('/').nth(level_of(&pick.path)? - 1).map(xhttp::picked),
+            }
+        };
+        self.picks.iter().map(|p| (p.name.clone(), one(p))).collect()
+    }
+}
+
+/// The number of a level, from 1.
+fn level_of(path: &str) -> Option<usize> {
+    (path.len() <= 5 && path.bytes().all(|b| b.is_ascii_digit())).then(|| path.parse::<usize>().ok()).flatten().filter(|n| *n > 0)
+}
+
+impl Sending {
+    pub fn tidy_and_check(&mut self, node: &str) -> Result<(), String> {
+        chosen(&mut self.connector, "connector", node)?;
+        tidy_qos(self.qos, node)?;
+        self.topic = self.topic.trim().to_string();
+        topic_line(&self.topic, node)?;
+        if self.topic.contains(['+', '#']) {
+            return Err(format!("The topic of \"{node}\" is one topic: + and # are only for listening."));
+        }
+        if self.body.len() > xhttp::BODY_AT_MOST || self.body.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
+            return Err(format!("The message of \"{node}\" is at most 8 KB of text."));
+        }
+        Ok(())
+    }
+
+    pub fn lacks(&self) -> Option<&'static str> {
+        if self.connector.is_empty() {
+            return Some("a connector");
+        }
+        self.topic.is_empty().then_some("a topic")
+    }
+
+    /// Whether a place in braces stands anywhere in what is sent.
+    pub fn uses(&self, place: &str) -> bool {
+        self.topic.contains(place) || self.body.contains(place)
+    }
+
+    /// The message with its places filled.
+    pub fn filled(&self, values: &xhttp::Values) -> Result<Message, String> {
+        let topic = xhttp::fill(&self.topic, values, xhttp::Escape::Topic);
+        // What `Escape::Topic` puts for an empty value: a level would be another or none.
+        if topic.contains('\0') {
+            return Err("A place in the topic is empty once it is filled".to_string());
+        }
+        if topic.is_empty() {
+            return Err("The topic is empty once its places are filled".to_string());
+        }
+        if topic.chars().count() > TOPIC_AT_MOST {
+            return Err(format!("The topic is longer than {TOPIC_AT_MOST} characters once its places are filled"));
+        }
+        let how = match self.content {
+            Content::Json => xhttp::Escape::Json,
+            Content::Text => xhttp::Escape::Plain,
+        };
+        Ok(Message { topic, payload: xhttp::fill(&self.body, values, how).into_bytes(), qos: self.qos, retain: self.retain })
+    }
+}
+
+// ---------- topics
+
+/// `+` stands for a whole level, `#` for the last one.
+fn wildcards_ok(filter: &str) -> bool {
+    let mut levels = filter.split('/').peekable();
+    while let Some(level) = levels.next() {
+        let whole = level == "+" || (level == "#" && levels.peek().is_none());
+        if !whole && level.contains(['+', '#']) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether it is one topic, as a message is sent to.
+pub fn topic_ok(topic: &str) -> bool {
+    !topic.is_empty() && topic.chars().count() <= TOPIC_AT_MOST && !topic.chars().any(char::is_control) && !topic.contains(['+', '#'])
+}
+
+/// Whether a message of `topic` is one of the subscription `filter` (MQTT 3.1.1, 4.7).
+pub fn matches(filter: &str, topic: &str) -> bool {
+    // A wildcard at the first level leaves what the broker says of itself alone.
+    if topic.starts_with('$') && filter.starts_with(['+', '#']) {
+        return false;
+    }
+    let (mut filter, mut topic) = (filter.split('/'), topic.split('/'));
+    loop {
+        match (filter.next(), topic.next()) {
+            (Some("#"), _) => return true,
+            (Some("+"), Some(_)) => {}
+            (Some(a), Some(b)) if a == b => {}
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+/// Whether everything `b` matches is matched by `a` too.
+pub fn covers(a: &str, b: &str) -> bool {
+    if b.starts_with('$') && a.starts_with(['+', '#']) {
+        return false;
+    }
+    let (mut a, mut b) = (a.split('/'), b.split('/'));
+    loop {
+        match (a.next(), b.next()) {
+            (Some("#"), _) => return true,
+            (Some("+"), Some(level)) if level != "#" => {}
+            (Some(a), Some(b)) if a == b => {}
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+/// What is subscribed for these topics and their quality of service: each once, and none that
+/// another covers, which takes its quality. A broker may send a message once for every
+/// subscription it matches.
+pub fn subscriptions<'a>(wanted: impl Iterator<Item = (&'a str, u8)>) -> BTreeMap<String, u8> {
+    let mut all: BTreeMap<String, u8> = BTreeMap::new();
+    for (topic, qos) in wanted {
+        let held = all.entry(topic.to_string()).or_default();
+        *held = (*held).max(qos);
+    }
+    let covered: Vec<(String, u8)> = all.iter().filter(|(b, _)| all.keys().any(|a| a != *b && covers(a, b))).map(|(b, qos)| (b.clone(), *qos)).collect();
+    for (topic, _) in &covered {
+        all.remove(topic);
+    }
+    for (topic, qos) in covered {
+        for (by, held) in &mut all {
+            if covers(by, &topic) {
+                *held = (*held).max(qos);
+            }
+        }
+    }
+    all
+}
+
+// ---------- the packets
+
+/// A text with its length before it.
+fn put(out: &mut Vec<u8>, text: &[u8]) {
+    let length = u16::try_from(text.len()).unwrap_or(u16::MAX);
+    out.extend_from_slice(&length.to_be_bytes());
+    out.extend_from_slice(&text[..usize::from(length).min(text.len())]);
+}
+
+/// The first byte, the remaining length and the body.
+fn packet(first: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = vec![first];
+    let mut length = body.len();
+    loop {
+        let byte = (length % 128) as u8;
+        length /= 128;
+        out.push(if length > 0 { byte | 0x80 } else { byte });
+        if length == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(body);
+    out
+}
+
+/// CONNECT with a clean session; `will` is the topic of the last will "offline".
+pub fn connect(client_id: &str, user: &str, password: Option<&str>, will: Option<&str>) -> Vec<u8> {
+    let mut flags = 0x02u8;
+    if will.is_some() {
+        // Retained, quality of service 1.
+        flags |= 0x04 | 0x08 | 0x20;
+    }
+    if !user.is_empty() {
+        flags |= 0x80;
+        if password.is_some() {
+            flags |= 0x40;
+        }
+    }
+    let mut body = vec![];
+    put(&mut body, b"MQTT");
+    body.push(4);
+    body.push(flags);
+    body.extend_from_slice(&KEEP_ALIVE.to_be_bytes());
+    put(&mut body, client_id.as_bytes());
+    if let Some(topic) = will {
+        put(&mut body, topic.as_bytes());
+        put(&mut body, b"offline");
+    }
+    if !user.is_empty() {
+        put(&mut body, user.as_bytes());
+        if let Some(password) = password {
+            put(&mut body, password.as_bytes());
+        }
+    }
+    packet(0x10, &body)
+}
+
+/// PUBLISH; `id` is written only with quality of service 1.
+pub fn publish(message: &Message, id: u16) -> Vec<u8> {
+    let mut body = vec![];
+    put(&mut body, message.topic.as_bytes());
+    if message.qos > 0 {
+        body.extend_from_slice(&id.to_be_bytes());
+    }
+    body.extend_from_slice(&message.payload);
+    packet(0x30 | u8::from(message.qos > 0) << 1 | u8::from(message.retain), &body)
+}
+
+pub fn subscribe(id: u16, topic: &str, qos: u8) -> Vec<u8> {
+    let mut body = id.to_be_bytes().to_vec();
+    put(&mut body, topic.as_bytes());
+    body.push(qos);
+    packet(0x82, &body)
+}
+
+pub fn unsubscribe(id: u16, topic: &str) -> Vec<u8> {
+    let mut body = id.to_be_bytes().to_vec();
+    put(&mut body, topic.as_bytes());
+    packet(0xA2, &body)
+}
+
+pub fn puback(id: u16) -> Vec<u8> {
+    packet(0x40, &id.to_be_bytes())
+}
+
+/// What a broker sends.
+#[derive(Debug, PartialEq)]
+pub enum Packet {
+    Connack { code: u8 },
+    Publish { topic: String, payload: Vec<u8>, retain: bool, id: Option<u16> },
+    /// A PUBLISH of more than `PACKET_AT_MOST`, read to its end and dropped.
+    TooLarge { id: Option<u16> },
+    Puback(u16),
+    Suback { id: u16, codes: Vec<u8> },
+    Unsuback,
+    Pingresp,
+}
+
+/// The first byte, how long the fixed header is and how many bytes follow it; none: not all there yet.
+fn header(bytes: &[u8]) -> Result<Option<(u8, usize, usize)>, &'static str> {
+    let Some(first) = bytes.first() else { return Ok(None) };
+    let mut length = 0usize;
+    for n in 0..4 {
+        let Some(byte) = bytes.get(1 + n) else { return Ok(None) };
+        length |= usize::from(byte & 0x7F) << (7 * n);
+        if byte & 0x80 == 0 {
+            return Ok(Some((*first, 2 + n, length)));
+        }
+    }
+    Err(NOT_MQTT)
+}
+
+fn number(bytes: &[u8]) -> Result<u16, &'static str> {
+    bytes.first_chunk().map(|b| u16::from_be_bytes(*b)).ok_or(NOT_MQTT)
+}
+
+fn parse(first: u8, body: &[u8]) -> Result<Packet, &'static str> {
+    let flags = first & 0x0F;
+    match first >> 4 {
+        2 if flags == 0 => match body {
+            [_, code] => Ok(Packet::Connack { code: *code }),
+            _ => Err(NOT_MQTT),
+        },
+        3 => {
+            let qos = flags >> 1 & 3;
+            let length = usize::from(number(body)?);
+            let topic = body.get(2..2 + length).and_then(|t| std::str::from_utf8(t).ok()).ok_or(NOT_MQTT)?;
+            let mut rest = body.get(2 + length..).ok_or(NOT_MQTT)?;
+            let id = match qos {
+                0 => None,
+                1 => {
+                    let id = number(rest)?;
+                    rest = rest.get(2..).ok_or(NOT_MQTT)?;
+                    Some(id)
+                }
+                // Never asked for.
+                _ => return Err(NOT_MQTT),
+            };
+            Ok(Packet::Publish { topic: topic.to_string(), payload: rest.to_vec(), retain: flags & 1 != 0, id })
+        }
+        4 if flags == 0 && body.len() == 2 => Ok(Packet::Puback(number(body)?)),
+        9 if flags == 0 && body.len() > 2 => Ok(Packet::Suback { id: number(body)?, codes: body.get(2..).ok_or(NOT_MQTT)?.to_vec() }),
+        11 if flags == 0 && body.len() == 2 => Ok(Packet::Unsuback),
+        13 if flags == 0 && body.is_empty() => Ok(Packet::Pingresp),
+        _ => Err(NOT_MQTT),
+    }
+}
+
+/// A PUBLISH that is too large, on its way to its end.
+struct Skip {
+    left: usize,
+    id: Option<u16>,
+}
+
+/// Packets out of the bytes as they come. It never holds much more than one packet may have.
+#[derive(Default)]
+pub struct Reader {
+    buf: Vec<u8>,
+    skip: Option<Skip>,
+}
+
+impl Reader {
+    /// The next packet that is whole; none: more bytes are needed.
+    pub fn read(&mut self) -> Result<Option<Packet>, &'static str> {
+        loop {
+            if let Some(mut skip) = self.skip.take() {
+                let n = skip.left.min(self.buf.len());
+                self.buf.drain(..n);
+                skip.left -= n;
+                if skip.left > 0 {
+                    self.skip = Some(skip);
+                    return Ok(None);
+                }
+                return Ok(Some(Packet::TooLarge { id: skip.id }));
+            }
+            let Some((first, head, length)) = header(&self.buf)? else { return Ok(None) };
+            if head + length <= PACKET_AT_MOST {
+                if self.buf.len() < head + length {
+                    return Ok(None);
+                }
+                let body: Vec<u8> = self.buf.drain(..head + length).skip(head).collect();
+                return parse(first, &body).map(Some);
+            }
+            // Only a message may be that large: its topic and id are read, to acknowledge it.
+            let qos = first >> 1 & 3;
+            if first >> 4 != 3 || qos > 1 {
+                return Err(NOT_MQTT);
+            }
+            let Some(after) = self.buf.get(head..).filter(|after| after.len() >= 2) else { return Ok(None) };
+            let variable = 2 + usize::from(number(after)?) + if qos > 0 { 2 } else { 0 };
+            if variable > length {
+                return Err(NOT_MQTT);
+            }
+            if after.len() < variable {
+                return Ok(None);
+            }
+            let id = if qos > 0 { Some(number(after.get(variable - 2..).ok_or(NOT_MQTT)?)?) } else { None };
+            self.buf.drain(..head + variable);
+            self.skip = Some(Skip { left: length - variable, id });
+        }
+    }
+}
+
+// ---------- the connection
+
+/// A broker as its connector says. The password stays sealed until the moment it is sent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Broker {
+    pub host: String,
+    pub port: u32,
+    pub tls: bool,
+    pub any_certificate: bool,
+    pub user: String,
+    pub password: xhttp::Secret,
+    pub status_topic: String,
+    pub client_id: String,
+}
+
+impl Broker {
+    pub fn address(&self) -> String {
+        device_of(&self.host, self.port)
+    }
+}
+
+/// The id a connection of a connector signs in with: stable, so a broker may give it its rights.
+pub fn client_id(connector: Uuid) -> String {
+    let hex = connector.simple().to_string();
+    format!("openxclient-{}", hex.get(..8).unwrap_or(&hex))
+}
+
+/// Why there is no connection or it ended.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failed {
+    pub said: String,
+    /// The broker said no to the sign-in: it is not tried again soon.
+    pub refused_sign_in: bool,
+}
+
+impl From<String> for Failed {
+    fn from(said: String) -> Failed {
+        Failed { said, refused_sign_in: false }
+    }
+}
+
+impl From<&str> for Failed {
+    fn from(said: &str) -> Failed {
+        said.to_string().into()
+    }
+}
+
+/// A connection the broker took.
+pub struct Open {
+    io: Box<dyn Io>,
+    reader: Reader,
+    last_id: u16,
+    /// The topic "offline" is published to before an ordered end.
+    farewell: Option<String>,
+}
+
+fn status(topic: &str, text: &str) -> Message {
+    Message { topic: topic.to_string(), payload: text.as_bytes().to_vec(), qos: 1, retain: true }
+}
+
+impl Open {
+    /// A packet id: never 0.
+    pub fn id(&mut self) -> u16 {
+        self.last_id = self.last_id.wrapping_add(1).max(1);
+        self.last_id
+    }
+
+    pub async fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let work = async {
+            self.io.write_all(bytes).await?;
+            self.io.flush().await
+        };
+        match tokio::time::timeout(WITHIN, work).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_)) => Err(CLOSED.to_string()),
+            Err(_) => Err(SILENT.to_string()),
+        }
+    }
+
+    /// Waits for more bytes. It may be dropped while it waits (a `select!`): nothing is lost.
+    pub async fn read(&mut self) -> Result<(), String> {
+        self.reader.buf.reserve(4096);
+        match self.io.read_buf(&mut self.reader.buf).await {
+            Ok(0) | Err(_) => Err(CLOSED.to_string()),
+            Ok(_) => Ok(()),
+        }
+    }
+
+    pub fn packet(&mut self) -> Result<Option<Packet>, String> {
+        Ok(self.reader.read()?)
+    }
+
+    /// An ordered end: "offline" is said and the broker forgets the last will.
+    pub async fn close(mut self) {
+        if let Some(topic) = self.farewell.take() {
+            let id = self.id();
+            if self.write(&publish(&status(&topic, "offline"), id)).await.is_err() {
+                return;
+            }
+        }
+        if self.write(&DISCONNECT).await.is_err() {
+            return;
+        }
+        // Until the broker closes: a socket closed with something unread is reset, and what was written may be lost.
+        let _ = tokio::time::timeout(Duration::from_secs(1), async {
+            let _ = self.io.shutdown().await;
+            let mut rest = [0u8; 512];
+            while matches!(self.io.read(&mut rest).await, Ok(n) if n > 0) {}
+        })
+        .await;
+    }
+}
+
+async fn socket(broker: &Broker) -> Result<Box<dyn Io>, Failed> {
+    let port = u16::try_from(broker.port).map_err(|_| UNREACHABLE)?;
+    // The last line: an empty host would be looked up as this computer.
+    if broker.host.is_empty() {
+        return Err(UNREACHABLE.into());
+    }
+    let found = tokio::net::lookup_host((broker.host.as_str(), port)).await.map_err(|_| UNREACHABLE)?;
+    // A name cannot lead where its address could not be written.
+    let found: Vec<SocketAddr> = found.filter(|a| xhttp::reachable(a.ip())).collect();
+    let tcp = TcpStream::connect(found.as_slice()).await.map_err(|_| UNREACHABLE)?;
+    let _ = tcp.set_nodelay(true);
+    if !broker.tls {
+        return Ok(Box::new(tcp));
+    }
+    let stream = crate::events::encrypted(tcp, &broker.host, broker.any_certificate).await.map_err(|e| if crate::milestone::says_untrusted(&e) { UNTRUSTED } else { TLS_FAILED })?;
+    Ok(Box::new(stream))
+}
+
+async fn opening(broker: &Broker, will: bool) -> Result<Open, Failed> {
+    let password = if broker.user.is_empty() || !broker.password.there() { None } else { Some(broker.password.open().ok_or(CANNOT_READ)?) };
+    let farewell = (will && !broker.status_topic.is_empty()).then(|| broker.status_topic.clone());
+    let io = socket(broker).await?;
+    let mut open = Open { io, reader: Reader::default(), last_id: 0, farewell };
+    open.write(&connect(&broker.client_id, &broker.user, password.as_deref(), open.farewell.as_deref())).await?;
+    loop {
+        // Whatever else answers is told at once, not waited for.
+        if open.reader.buf.first().is_some_and(|first| *first != 0x20) {
+            return Err(NOT_MQTT.into());
+        }
+        if let Some(packet) = open.packet()? {
+            let Packet::Connack { code } = packet else { return Err(NOT_MQTT.into()) };
+            let (said, refused_sign_in) = match code {
+                0 => break,
+                2 => ("The broker refused the client id", false),
+                3 => ("The broker is not available now", false),
+                4 => ("The broker refused the user name or password", true),
+                5 => ("The broker refused the sign-in. Check the user name and password", true),
+                _ => (NOT_MQTT, false),
+            };
+            return Err(Failed { said: said.to_string(), refused_sign_in });
+        }
+        open.read().await?;
+    }
+    if let Some(topic) = open.farewell.clone() {
+        let id = open.id();
+        open.write(&publish(&status(&topic, "online"), id)).await?;
+    }
+    Ok(open)
+}
+
+/// Connects and signs in; with `will` the status topic is kept (`online`, and `offline` as last will).
+pub async fn open(broker: &Broker, will: bool) -> Result<Open, Failed> {
+    tokio::time::timeout(WITHIN, opening(broker, will)).await.unwrap_or_else(|_| Err(SILENT.into()))
+}
+
+async fn sent(open: &mut Open, message: &Message) -> Result<(), String> {
+    let id = open.id();
+    open.write(&publish(message, id)).await?;
+    if message.qos == 0 {
+        return Ok(());
+    }
+    loop {
+        while let Some(packet) = open.packet()? {
+            if packet == Packet::Puback(id) {
+                return Ok(());
+            }
+        }
+        open.read().await.map_err(|_| ENDED.to_string())?;
+    }
+}
+
+/// A connection of its own for one try or one message, without a last will and status topic.
+pub async fn once(broker: &Broker, message: Option<&Message>) -> Result<(), String> {
+    let by = tokio::time::Instant::now() + WITHIN;
+    let mut broker = broker.clone();
+    // Beside a held connection of the connector, which a broker would end for one of the same id.
+    let own = Uuid::new_v4().simple().to_string();
+    broker.client_id = format!("{}-{}", broker.client_id, own.get(..4).unwrap_or(&own));
+    let mut open = tokio::time::timeout_at(by, opening(&broker, false)).await.unwrap_or_else(|_| Err(SILENT.into())).map_err(|f| f.said)?;
+    if let Some(message) = message {
+        tokio::time::timeout_at(by, sent(&mut open, message)).await.unwrap_or_else(|_| Err(NOT_CONFIRMED.to_string()))?;
+    }
+    open.close().await;
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) mod broker {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::sync::broadcast;
+
+        use super::super::*;
+
+        /// How a stand-in broker behaves.
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub(crate) enum Mood {
+            Accept,
+            /// CONNACK with this code, then the connection is closed.
+            Refuse(u8),
+            /// Closes the connection without an answer.
+            Drop,
+            Silent,
+            /// Takes messages and never confirms one.
+            NoAck,
+        }
+
+        /// A broker: the packets it got (first byte and body), how many connections it took and how it
+        /// behaves now. It sends to every client what `send` is given, whatever it subscribed; a topic
+        /// that begins with "refused" is refused.
+        pub(crate) struct Stand {
+            pub port: u16,
+            pub got: Mutex<Vec<(u8, Vec<u8>)>>,
+            pub connections: AtomicUsize,
+            pub mood: Mutex<Mood>,
+            out: broadcast::Sender<Vec<u8>>,
+            end: broadcast::Sender<()>,
+        }
+
+        /// The text with its length at the start of `bytes`, and what follows.
+        pub(crate) fn text(bytes: &[u8]) -> (String, &[u8]) {
+            let length = usize::from(u16::from_be_bytes([bytes[0], bytes[1]]));
+            (String::from_utf8_lossy(&bytes[2..2 + length]).into_owned(), &bytes[2 + length..])
+        }
+
+        impl Stand {
+            pub(crate) fn send(&self, topic: &str, payload: &str, retain: bool) {
+                let message = Message { topic: topic.into(), payload: payload.as_bytes().to_vec(), qos: 0, retain };
+                let _ = self.out.send(publish(&message, 0));
+            }
+
+            /// Ends every connection there is.
+            pub(crate) fn drop_all(&self) {
+                let _ = self.end.send(());
+            }
+
+            fn bodies(&self, kind: u8) -> Vec<(u8, Vec<u8>)> {
+                self.got.lock().unwrap().iter().filter(|(first, _)| first >> 4 == kind).cloned().collect()
+            }
+
+            /// The topics of the SUBSCRIBE or UNSUBSCRIBE packets, in their order.
+            pub(crate) fn subscribed(&self) -> Vec<String> {
+                self.bodies(8).iter().map(|(_, body)| text(&body[2..]).0).collect()
+            }
+
+            pub(crate) fn unsubscribed(&self) -> Vec<String> {
+                self.bodies(10).iter().map(|(_, body)| text(&body[2..]).0).collect()
+            }
+
+            /// Topic, payload, quality of service and retain of what was published to the broker.
+            pub(crate) fn published(&self) -> Vec<(String, String, u8, bool)> {
+                self.bodies(3).iter().map(|(first, body)| {
+                    let (topic, rest) = text(body);
+                    let qos = first >> 1 & 3;
+                    let rest = if qos > 0 { &rest[2..] } else { rest };
+                    (topic, String::from_utf8_lossy(rest).into_owned(), qos, first & 1 != 0)
+                }).collect()
+            }
+
+            pub(crate) fn disconnects(&self) -> usize {
+                self.bodies(14).len()
+            }
+
+            /// Takes one packet: what is answered; none: the connection is closed.
+            fn take(&self, first: u8, body: Vec<u8>) -> Option<Vec<u8>> {
+                self.got.lock().unwrap().push((first, body.clone()));
+                let mood = *self.mood.lock().unwrap();
+                if mood == Mood::Drop {
+                    return None;
+                }
+                if mood == Mood::Silent {
+                    return Some(vec![]);
+                }
+                Some(match first >> 4 {
+                    1 => match mood {
+                        Mood::Refuse(code) => vec![0x20, 2, 0, code],
+                        _ => vec![0x20, 2, 0, 0],
+                    },
+                    8 => {
+                        let (topic, rest) = text(&body[2..]);
+                        vec![0x90, 3, body[0], body[1], if topic.starts_with("refused") { 0x80 } else { rest[0] }]
+                    }
+                    10 => vec![0xB0, 2, body[0], body[1]],
+                    3 if first >> 1 & 3 == 1 && mood != Mood::NoAck => {
+                        let (_, rest) = text(&body);
+                        vec![0x40, 2, rest[0], rest[1]]
+                    }
+                    12 => vec![0xD0, 0],
+                    14 => return None,
+                    _ => vec![],
+                })
+            }
+        }
+
+        pub(crate) async fn stand_in() -> Arc<Stand> {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let stand = Arc::new(Stand { port: listener.local_addr().unwrap().port(), got: Default::default(), connections: Default::default(), mood: Mutex::new(Mood::Accept), out: broadcast::Sender::new(64), end: broadcast::Sender::new(4) });
+            let held = stand.clone();
+            tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    held.connections.fetch_add(1, Ordering::SeqCst);
+                    let stand = held.clone();
+                    let (mut out, mut end) = (stand.out.subscribe(), stand.end.subscribe());
+                    tokio::spawn(async move {
+                        let mut bytes: Vec<u8> = vec![];
+                        loop {
+                            while let Ok(Some((first, head, length))) = header(&bytes) {
+                                if bytes.len() < head + length {
+                                    break;
+                                }
+                                let body: Vec<u8> = bytes.drain(..head + length).skip(head).collect();
+                                let refused = first >> 4 == 1 && matches!(*stand.mood.lock().unwrap(), Mood::Refuse(_));
+                                let Some(answer) = stand.take(first, body) else { return };
+                                if stream.write_all(&answer).await.is_err() || refused {
+                                    return;
+                                }
+                            }
+                            bytes.reserve(1024);
+                            tokio::select! {
+                                read = stream.read_buf(&mut bytes) => if !matches!(read, Ok(n) if n > 0) {
+                                    return;
+                                },
+                                Ok(packet) = out.recv() => if stream.write_all(&packet).await.is_err() {
+                                    return;
+                                },
+                                _ = end.recv() => return,
+                            }
+                        }
+                    });
+                }
+            });
+            stand
+        }
+    }
+
+    const CONNECTOR: &str = "6f1d2e4b-8c53-4a1f-9d22-0b7e3c8a5f69";
+
+    fn message(qos: u8, retain: bool) -> Message {
+        Message { topic: "a/b".into(), payload: b"hi".to_vec(), qos, retain }
+    }
+
+    #[test]
+    fn the_packets_are_those_of_the_specification() {
+        let id = client_id(Uuid::parse_str(CONNECTOR).unwrap());
+        assert_eq!(id, "openxclient-6f1d2e4b");
+        let mut wanted = vec![0x10, 0x3C, 0, 4, b'M', b'Q', b'T', b'T', 4, 0xEE, 0, 30, 0, 20];
+        wanted.extend_from_slice(b"openxclient-6f1d2e4b");
+        wanted.extend_from_slice(&[0, 11]);
+        wanted.extend_from_slice(b"site/status");
+        wanted.extend_from_slice(&[0, 7]);
+        wanted.extend_from_slice(b"offline");
+        wanted.extend_from_slice(&[0, 1, b'u', 0, 1, b'p']);
+        assert_eq!(connect(&id, "u", Some("p"), Some("site/status")), wanted);
+        assert_eq!(connect("c", "", None, None), [0x10, 13, 0, 4, b'M', b'Q', b'T', b'T', 4, 0x02, 0, 30, 0, 1, b'c']);
+        assert_eq!(connect("c", "u", None, None)[9], 0x82, "a user without a password");
+        assert_eq!(subscribe(1, "a/b", 1), [0x82, 8, 0, 1, 0, 3, b'a', b'/', b'b', 1]);
+        assert_eq!(unsubscribe(2, "a/b"), [0xA2, 7, 0, 2, 0, 3, b'a', b'/', b'b']);
+        assert_eq!(publish(&message(0, false), 7), [0x30, 7, 0, 3, b'a', b'/', b'b', b'h', b'i']);
+        assert_eq!(publish(&message(1, true), 10), [0x33, 9, 0, 3, b'a', b'/', b'b', 0, 10, b'h', b'i']);
+        assert_eq!(puback(10), [0x40, 2, 0, 10]);
+        assert_eq!((PINGREQ, DISCONNECT), ([0xC0, 0], [0xE0, 0]));
+        for (length, bytes) in [(0, vec![0]), (127, vec![0x7F]), (128, vec![0x80, 1]), (16_383, vec![0xFF, 0x7F]), (16_384, vec![0x80, 0x80, 1]), (2_097_152, vec![0x80, 0x80, 0x80, 1])] {
+            let made = packet(0x30, &vec![0; length]);
+            assert_eq!(made[1..=bytes.len()], bytes, "{length}");
+            assert_eq!(header(&made), Ok(Some((0x30, 1 + bytes.len(), length))), "{length}");
+        }
+    }
+
+    fn read(bytes: &[u8]) -> Result<Option<Packet>, &'static str> {
+        let mut reader = Reader { buf: bytes.to_vec(), skip: None };
+        reader.read()
+    }
+
+    #[test]
+    fn packets_are_read_as_they_come_and_what_is_wrong_is_refused() {
+        let whole = publish(&message(1, true), 10);
+        let mut reader = Reader::default();
+        for byte in &whole[..whole.len() - 1] {
+            reader.buf.push(*byte);
+            assert_eq!(reader.read(), Ok(None));
+        }
+        reader.buf.push(whole[whole.len() - 1]);
+        assert_eq!(reader.read(), Ok(Some(Packet::Publish { topic: "a/b".into(), payload: b"hi".to_vec(), retain: true, id: Some(10) })));
+        assert_eq!((reader.read(), reader.buf.len()), (Ok(None), 0));
+        assert_eq!(read(&[0x20, 2, 0, 5]), Ok(Some(Packet::Connack { code: 5 })));
+        assert_eq!(read(&[0x90, 3, 0, 1, 0x80]), Ok(Some(Packet::Suback { id: 1, codes: vec![0x80] })));
+        assert_eq!(read(&[0x40, 2, 0, 1]), Ok(Some(Packet::Puback(1))));
+        assert_eq!(read(&[0xD0, 0]), Ok(Some(Packet::Pingresp)));
+        let wrong: [&[u8]; 9] = [
+            &[0x30, 0xFF, 0xFF, 0xFF, 0xFF],
+            &[0x20, 1, 0],
+            &[0x00, 0],
+            &[0x10, 0],
+            // A topic longer than the packet, not UTF-8, quality 2 and 3.
+            &[0x30, 3, 0, 9, b'a'],
+            &[0x30, 3, 0, 1, 0xFF],
+            &[0x34, 5, 0, 1, b'a', 0, 1],
+            &[0x36, 5, 0, 1, b'a', 0, 1],
+            // Only a message may be large.
+            &[0x90, 0x80, 0x80, 0x10],
+        ];
+        for bytes in wrong {
+            assert_eq!(read(bytes), Err(NOT_MQTT), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn a_message_that_is_too_large_is_read_to_its_end_and_dropped() {
+        let large = Message { topic: "a".into(), payload: vec![7; 300_000], qos: 1, retain: false };
+        let mut bytes = publish(&large, 4);
+        bytes.extend_from_slice(&[0xD0, 0]);
+        let mut reader = Reader::default();
+        let mut got = vec![];
+        for chunk in bytes.chunks(4096) {
+            reader.buf.extend_from_slice(chunk);
+            while let Some(packet) = reader.read().unwrap() {
+                got.push(packet);
+            }
+            assert!(reader.buf.len() <= 4096);
+        }
+        assert_eq!(got, [Packet::TooLarge { id: Some(4) }, Packet::Pingresp]);
+    }
+
+    #[test]
+    fn topics_match_and_cover_as_the_specification_says() {
+        for (filter, topic, yes) in [
+            ("a/b", "a/b", true),
+            ("a/b", "a/b/c", false),
+            ("a/+", "a/b", true),
+            ("a/+", "a/", true),
+            ("a/+", "a", false),
+            ("a/#", "a", true),
+            ("a/#", "a/b/c", true),
+            ("#", "a/b", true),
+            ("+/+", "/a", true),
+            ("#", "$SYS/up", false),
+            ("+/up", "$SYS/up", false),
+            ("$SYS/#", "$SYS/up", true),
+            ("A", "a", false),
+        ] {
+            assert_eq!(matches(filter, topic), yes, "{filter} {topic}");
+        }
+        for (a, b, yes) in [("a/#", "a/b", true), ("a/#", "a", true), ("a/#", "a/+/c", true), ("a/+", "a/b", true), ("a/+", "a/#", false), ("a/b", "a/+", false), ("#", "+/#", true), ("+/#", "#", false), ("#", "$SYS/x", false), ("a/+/c", "a/b/+", false)] {
+            assert_eq!(covers(a, b), yes, "{a} {b}");
+        }
+        assert!(wildcards_ok("a/+/#") && wildcards_ok("#") && wildcards_ok("+"));
+        assert!(!wildcards_ok("a/#/b") && !wildcards_ok("a+/b") && !wildcards_ok("a/b#"));
+        assert!(topic_ok("a/b") && !topic_ok("a/+") && !topic_ok("") && !topic_ok(&"a".repeat(TOPIC_AT_MOST + 1)));
+        let wanted = [("a/b", 1), ("a/#", 0), ("c", 0), ("c", 1), ("+/x", 0), ("a/x", 0)];
+        assert_eq!(subscriptions(wanted.into_iter()), BTreeMap::from([("+/x".to_string(), 0), ("a/#".to_string(), 1), ("c".to_string(), 1)]));
+    }
+
+    #[test]
+    fn a_node_picks_from_the_message_and_the_topic() {
+        let pick = |name: &str, from, path: &str| Pick { name: name.into(), from, path: path.into() };
+        let node = Waiting { picks: vec![pick("state", PickFrom::Json, "door.state"), pick("all", PickFrom::Text, ""), pick("room", PickFrom::Topic, "2"), pick("topic", PickFrom::Topic, ""), pick("none", PickFrom::Topic, "9")], ..Waiting::default() };
+        let values = |payload: &[u8]| node.pick(&Arrived::new("site/hall/door", payload)).into_iter().map(|(_, v)| v).collect::<Vec<_>>();
+        let text = |t: &str| Some(t.to_string());
+        assert_eq!(values(br#"{"door":{"state":"open"}}"#), [text("open"), text(r#"{"door":{"state":"open"}}"#), text("hall"), text("site/hall/door"), None]);
+        assert_eq!(values(&[0xFF, 0xFE]), [None, None, text("hall"), text("site/hall/door"), None]);
+    }
+
+    #[test]
+    fn the_two_nodes_are_checked_with_a_sentence_each() {
+        let waiting = |topic: &str| Waiting { topic: topic.into(), ..Waiting::default() }.tidy_and_check("N");
+        assert_eq!(waiting(" site/+/door "), Ok(()));
+        assert_eq!(waiting("a/#/b"), Err("The topic of \"N\" may have + only as a whole level and # only as the last one.".into()));
+        assert_eq!(waiting("$share/g/a"), Err("The topic of \"N\" cannot begin with $share.".into()));
+        assert_eq!(waiting(&"a".repeat(301)), Err("The topic of \"N\" is at most 300 characters, on one line.".into()));
+        let mut wrong = Waiting { picks: vec![Pick { name: "x".into(), from: PickFrom::Topic, path: "0".into() }], ..Waiting::default() };
+        assert_eq!(wrong.tidy_and_check("N"), Err("“x” of \"N\" names a level of the topic by its number, from 1.".into()));
+        assert_eq!(Sending { topic: "a/+".into(), ..Sending::default() }.tidy_and_check("N"), Err("The topic of \"N\" is one topic: + and # are only for listening.".into()));
+        assert_eq!(Waiting::default().lacks(), Some("a connector"));
+        assert_eq!(Waiting { connector: CONNECTOR.into(), ..Waiting::default() }.lacks(), Some("a topic"));
+    }
+
+    #[test]
+    fn a_value_never_adds_a_level_to_a_topic() {
+        let node = Sending { topic: "site/{source}/x".into(), body: "{source}".into(), content: Content::Json, ..Sending::default() };
+        let with = |source: &str| node.filled(&xhttp::Values { source: source.into(), ..Default::default() });
+        let made = with("a/b+#\"").unwrap();
+        assert_eq!((made.topic.as_str(), made.payload.as_slice()), ("site/a_b__\"/x", br#"a/b+#\""#.as_slice()));
+        assert_eq!(with(""), Err("A place in the topic is empty once it is filled".into()));
+        assert!(with(&"a".repeat(400)).is_err());
+    }
+
+    #[test]
+    fn a_broker_never_shows_its_password() {
+        let broker = Broker { host: "192.0.2.20".into(), port: 1883, tls: false, any_certificate: false, user: "u".into(), password: xhttp::Secret { value: "Invented-Pw-1".into(), sealed: "Invented-Sealed".into(), set: true }, status_topic: String::new(), client_id: "c".into() };
+        let shown = format!("{broker:?}");
+        assert!(!shown.contains("Invented"), "{shown}");
+    }
+
+    fn at(port: u16) -> Broker {
+        Broker { host: "127.0.0.1".into(), port: port.into(), tls: false, any_certificate: false, user: String::new(), password: Default::default(), status_topic: "oxc/status".into(), client_id: "openxclient-test".into() }
+    }
+
+    #[tokio::test]
+    async fn one_message_over_a_connection_of_its_own_says_how_it_went() {
+        use broker::Mood;
+        let stand = broker::stand_in().await;
+        let broker = at(stand.port);
+        assert_eq!(once(&broker, Some(&message(1, false))).await, Ok(()));
+        assert_eq!(once(&broker, Some(&message(0, false))).await, Ok(()));
+        assert_eq!(once(&broker, None).await, Ok(()));
+        assert_eq!(stand.published().iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["a/b", "a/b"], "no status topic");
+        assert_eq!(stand.disconnects(), 3);
+        for (mood, said) in [(Mood::Refuse(4), "The broker refused the user name or password"), (Mood::Refuse(5), "The broker refused the sign-in. Check the user name and password"), (Mood::Refuse(2), "The broker refused the client id"), (Mood::Drop, CLOSED), (Mood::Silent, SILENT), (Mood::NoAck, NOT_CONFIRMED)] {
+            *stand.mood.lock().unwrap() = mood;
+            assert_eq!(once(&broker, Some(&message(1, false))).await, Err(said.to_string()), "{mood:?}");
+        }
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed = free.local_addr().unwrap().port();
+        drop(free);
+        assert_eq!(once(&at(closed), None).await, Err(UNREACHABLE.to_string()));
+    }
+}

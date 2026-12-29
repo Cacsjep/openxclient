@@ -5,6 +5,7 @@
 //! What a rule does at Milestone it does with the service's own connection, and writes it in
 //! Activity as "XRules: <rule>". What waits in a "Wait" or "Quiet for" node is in memory only: a restart drops it.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -14,7 +15,7 @@ use chrono::{DateTime, Datelike, Local, Timelike, Utc};
 use futures::stream::{FuturesUnordered, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::sync::{broadcast, Notify, Semaphore};
+use tokio::sync::{broadcast, mpsc, oneshot, Notify, Semaphore};
 use uuid::Uuid;
 
 use crate::api::Why;
@@ -31,6 +32,7 @@ use crate::wall::{Link, Show, Shown, Wall, When, Who};
 use crate::xhttp::{self, Picked};
 use crate::xmeta;
 use crate::xmodbus::{self, Fault, Fires};
+use crate::xmqtt;
 use crate::xrules::{applied, is_action, set_from, title, words, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
 
 pub const RULES_AT_MOST: usize = 200;
@@ -55,6 +57,18 @@ const FEEDS_AT_MOST: usize = 32;
 pub const PAGES_PER_USER: usize = 4;
 /// "Modbus value" nodes of rules that are on that are read, service-wide.
 pub const POLLED_AT_MOST: usize = 200;
+/// "MQTT message arrives" nodes of rules that are on that are listened for, service-wide.
+pub const LISTENED_AT_MOST: usize = 200;
+/// Messages that wait to be handed to a held connection of a broker.
+const OUTBOX: usize = 64;
+/// PINGREQ after this long without sending, and without a byte this long after it the connection is broken.
+const PING_AFTER: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 20_000 });
+const PONG_WITHIN: Duration = Duration::from_millis(if cfg!(test) { 1000 } else { 10_000 });
+/// A broker that refused the sign-in is not asked again sooner.
+const REFUSED_AT_LEAST: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 60_000 });
+/// What an "MQTT message arrives" node says while its topic is subscribed.
+const LISTENING: &str = "Listening";
+const REFUSED_TOPIC: &str = "The broker refused the topic";
 /// Different metadata devices the rules that are on follow, each over one connection.
 pub const FOLLOWED_AT_MOST: usize = 32;
 /// A metadata device that says nothing at all for this long, neither packet nor status, has lost its connection
@@ -227,7 +241,7 @@ struct How {
 
 /// What started a run, for the places in braces of an HTTP request and for its row in the log.
 /// `said`: what the event and its source are called where Milestone has no item for them. `kind`:
-/// "event", "hook", "button", "modbus" or "metadata". `id`: the event's, as the feed has it; empty where none.
+/// "event", "hook", "button", "modbus", "mqtt" or "metadata". `id`: the event's, as the feed has it; empty where none.
 struct Came {
     kind: &'static str,
     id: String,
@@ -304,11 +318,13 @@ struct Unit {
     until: Option<tokio::time::Instant>,
 }
 
-/// The connector a Modbus node names, with the unit it speaks to.
+/// The connector a Modbus or MQTT node names, with the unit it speaks to; a broker has none, 0.
 fn connector_of(node: &Node) -> Option<(Uuid, u32)> {
     let (connector, unit) = match &node.kind {
         Kind::Modbus(reading) => (&reading.connector, reading.unit),
         Kind::ModbusWrite(writing) => (&writing.connector, writing.unit),
+        Kind::Mqtt(waiting) => (&waiting.connector, 0),
+        Kind::MqttSend(sending) => (&sending.connector, 0),
         _ => return None,
     };
     Uuid::parse_str(connector).ok().map(|connector| (connector, unit))
@@ -316,6 +332,71 @@ fn connector_of(node: &Node) -> Option<(Uuid, u32)> {
 
 fn uses(node: &Node, connector: Uuid) -> bool {
     connector_of(node).is_some_and(|(used, _)| used == connector)
+}
+
+/// Whether the connector of a node is of its kind.
+fn fits(node: &Kind, connector: &crate::connectors::Kind) -> bool {
+    use crate::connectors::Kind as Of;
+    matches!((node, connector), (Kind::Modbus(_) | Kind::ModbusWrite(_), Of::Modbus { .. }) | (Kind::Mqtt(_) | Kind::MqttSend(_), Of::Mqtt(_)))
+}
+
+/// What an "MQTT message arrives" node waits for, when it is complete.
+fn waiting_of(node: &Node) -> Option<&xmqtt::Waiting> {
+    match &node.kind {
+        Kind::Mqtt(waiting) if waiting.lacks().is_none() => Some(waiting),
+        _ => None,
+    }
+}
+
+/// How many "MQTT message arrives" nodes a rule has.
+fn listens_of(rule: &Rule) -> usize {
+    rule.nodes.iter().filter(|n| matches!(n.kind, Kind::Mqtt(_))).count()
+}
+
+/// A message on its way to a held connection, with where the answer goes.
+struct Outgoing {
+    message: xmqtt::Message,
+    answer: oneshot::Sender<Result<String, String>>,
+}
+
+impl Outgoing {
+    fn not_sent(self, why: &str) {
+        // Whoever gave up hears nothing any more.
+        let _ = self.answer.send(Err(format!("Not connected to the broker: {why}")));
+    }
+}
+
+/// What a held connection of a broker keeps of its subscriptions and of what it sent.
+#[derive(Default)]
+struct Line {
+    /// Topics asked for and not answered yet, by packet id.
+    asked: HashMap<u16, String>,
+    /// What is subscribed, with its quality of service; then those the broker took and refused.
+    subscribed: BTreeMap<String, u8>,
+    granted: HashSet<String>,
+    refused: HashSet<String>,
+    /// Messages the broker has not confirmed yet, by packet id. At most one for each run.
+    waiting: HashMap<u16, oneshot::Sender<Result<String, String>>>,
+}
+
+impl Line {
+    fn free_id(&self, open: &mut xmqtt::Open) -> u16 {
+        loop {
+            let id = open.id();
+            if !self.asked.contains_key(&id) && !self.waiting.contains_key(&id) {
+                return id;
+            }
+        }
+    }
+
+    /// What a node that waits for `topic` says; none: the broker did not answer yet.
+    fn of(&self, topic: &str) -> Option<(bool, &'static str)> {
+        let holds = |all: &HashSet<String>| all.iter().any(|filter| filter == topic || xmqtt::covers(filter, topic));
+        if holds(&self.refused) {
+            return Some((false, REFUSED_TOPIC));
+        }
+        holds(&self.granted).then_some((true, LISTENING))
+    }
 }
 
 fn off(name: &str) -> String {
@@ -603,6 +684,8 @@ pub struct XRules {
     sockets: crate::live::Sockets,
     /// The connections to Modbus devices.
     modbus: xmodbus::Devices,
+    /// Who sends: by connector the way to the connection that is held to its broker.
+    links: Mutex<HashMap<Uuid, mpsc::Sender<Outgoing>>>,
     /// The cameras that record for a while.
     recordings: crate::xrecord::Recordings,
     /// A rule changed: the reading of Modbus devices and the following of metadata devices look which there are.
@@ -635,6 +718,7 @@ impl XRules {
             pages: Mutex::new(HashMap::new()),
             sockets: crate::live::Sockets::default(),
             modbus: xmodbus::Devices::default(),
+            links: Mutex::new(HashMap::new()),
             recordings,
             poll: Notify::new(),
         })
@@ -642,6 +726,10 @@ impl XRules {
 
     fn held(&self) -> MutexGuard<'_, HashMap<Uuid, Live>> {
         self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn links(&self) -> MutexGuard<'_, HashMap<Uuid, mpsc::Sender<Outgoing>>> {
+        self.links.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn queue(&self) -> MutexGuard<'_, VecDeque<LogRow>> {
@@ -692,7 +780,11 @@ impl XRules {
                 if polls_of(&rule) > 0 && others_read + polls_of(&rule) > POLLED_AT_MOST {
                     return Err(Refused::Invalid(format!("At most {POLLED_AT_MOST} \"Modbus value\" nodes of rules that are on are read. Switch a rule that has some off.")));
                 }
-                let gone = rule.nodes.iter().find(|n| connector_of(n).is_some_and(|(id, _)| self.connectors.get(id).is_none()));
+                let others_listened: usize = held.values().filter(|l| l.rule.enabled && l.rule.id != rule.id).map(|l| listens_of(&l.rule)).sum();
+                if listens_of(&rule) > 0 && others_listened + listens_of(&rule) > LISTENED_AT_MOST {
+                    return Err(Refused::Invalid(format!("At most {LISTENED_AT_MOST} \"MQTT message arrives\" nodes of rules that are on are listened for. Switch a rule that has some off.")));
+                }
+                let gone = rule.nodes.iter().find(|n| connector_of(n).is_some_and(|(id, _)| self.connectors.get(id).is_none_or(|c| !fits(&n.kind, &c.kind))));
                 if let Some(node) = gone {
                     return Err(Refused::Invalid(format!("The connector of \"{}\" no longer exists. Choose another.", title(node))));
                 }
@@ -1027,7 +1119,7 @@ impl XRules {
 
     /// One reading of a "Modbus value" node by hand: it starts no run and keeps nothing.
     pub async fn read_now(&self, reading: &xmodbus::Reading) -> Result<String, String> {
-        let target = self.usable(&reading.connector)?.target();
+        let target = self.usable(&reading.connector)?.modbus().ok_or(NO_CONNECTOR)?;
         self.modbus.read(&target, reading).await.map_err(Fault::said)
     }
 
@@ -1035,7 +1127,7 @@ impl XRules {
     fn polled_devices(&self) -> HashSet<String> {
         let held = self.held();
         let readings = held.values().filter(|l| l.rule.enabled).flat_map(|l| l.rule.nodes.iter()).filter_map(|n| match &n.kind {
-            Kind::Modbus(reading) if reading.lacks().is_none() => self.usable(&reading.connector).ok().map(|c| c.target().device()),
+            Kind::Modbus(reading) if reading.lacks().is_none() => self.usable(&reading.connector).ok().and_then(|c| c.modbus()).map(|t| t.device()),
             _ => None,
         });
         readings.collect()
@@ -1053,7 +1145,7 @@ impl XRules {
                     continue;
                 }
                 let Ok(connector) = self.usable(&reading.connector) else { continue };
-                let target = connector.target();
+                let Some(target) = connector.modbus() else { continue };
                 if target.device() != device {
                     continue;
                 }
@@ -1166,6 +1258,283 @@ impl XRules {
             crate::debug!("rule fired {} event=modbus node={}", crate::log::kv("rule", &due.rule.name), job.node);
             self.carry(due);
         }
+    }
+
+    // ---------- MQTT brokers
+
+    /// The connectors a rule that is on needs a connection for: those that are on and that a
+    /// complete MQTT node of such a rule names.
+    fn wanted_brokers(&self) -> HashSet<Uuid> {
+        let held = self.held();
+        let nodes = held.values().filter(|l| l.rule.enabled).flat_map(|l| l.rule.nodes.iter()).filter(|n| match &n.kind {
+            Kind::Mqtt(waiting) => waiting.lacks().is_none(),
+            Kind::MqttSend(sending) => sending.lacks().is_none(),
+            _ => false,
+        });
+        nodes.filter_map(connector_of).map(|(id, _)| id).filter(|id| self.connectors.get(*id).is_some_and(|c| c.enabled && c.mqtt().is_some())).collect()
+    }
+
+    /// The broker a connection is to be held to, with when its connector was last changed.
+    fn broker_of(&self, id: Uuid) -> Option<(xmqtt::Broker, DateTime<Utc>)> {
+        if !self.wanted_brokers().contains(&id) {
+            return None;
+        }
+        let connector = self.connectors.get(id)?;
+        Some((connector.mqtt()?, connector.modified))
+    }
+
+    /// Whether the connection to `broker` is still the one that is wanted.
+    fn still_wanted(&self, id: Uuid, broker: &xmqtt::Broker) -> bool {
+        self.broker_of(id).is_some_and(|(wanted, _)| wanted == *broker)
+    }
+
+    /// The complete "MQTT message arrives" nodes of rules that are on of a connector: each rule as it
+    /// is now with the place of the node.
+    fn listening(&self, connector: Uuid) -> Vec<(Arc<Rule>, usize)> {
+        let held = self.held();
+        let mut all = vec![];
+        for live in held.values().filter(|l| l.rule.enabled) {
+            for (at, node) in live.rule.nodes.iter().enumerate() {
+                if waiting_of(node).is_some() && uses(node, connector) {
+                    all.push((live.rule.clone(), at));
+                }
+            }
+        }
+        all
+    }
+
+    /// What the nodes that wait at a broker say, by their topic: told only where that changes.
+    fn say_of_broker(&self, connector: Uuid, said: impl Fn(&str) -> Option<(bool, String)>) {
+        let now = Utc::now().timestamp_millis();
+        let mut told = vec![];
+        for live in self.held().values_mut().filter(|l| l.rule.enabled) {
+            let rule = live.rule.clone();
+            let mut changed = false;
+            for node in rule.nodes.iter().filter(|n| uses(n, connector)) {
+                let Some((ok, said)) = waiting_of(node).and_then(|w| said(&w.topic)) else { continue };
+                if live.last.get(&node.id).is_none_or(|last| last.ok != ok || last.said != said) {
+                    live.last.insert(node.id.clone(), Last { time: now, ok, said });
+                    changed = true;
+                }
+            }
+            if changed {
+                told.push(rule.id);
+            }
+        }
+        for id in told {
+            self.tell(Told::Status(id));
+        }
+    }
+
+    /// Holds the connection to a broker as long as a rule needs it, connecting again after one that ended.
+    async fn follow_broker(self: Arc<Self>, id: Uuid, mut outbox: mpsc::Receiver<Outgoing>) -> Uuid {
+        let key = format!("mqtt {id}");
+        let mut failures = 0u32;
+        while let Some((broker, modified)) = self.broker_of(id) {
+            let began = tokio::time::Instant::now();
+            // Ended in order: the connector or what is needed changed.
+            let Err(failed) = self.broker_connection(id, &broker, &mut outbox).await else { continue };
+            if began.elapsed() >= self.live.pace.healthy {
+                failures = 0;
+            }
+            failures = failures.saturating_add(1);
+            crate::log::trouble("xrules", &key, &format!("an MQTT broker cannot be used {} {}", crate::log::kv("broker", &broker.address()), crate::log::kv("said", &failed.said)));
+            self.connectors.said(id, modified, 0, false, &failed.said);
+            self.say_of_broker(id, |_| Some((false, failed.said.clone())));
+            let wait = crate::live::back_off(&RETRY, failures);
+            let until = tokio::time::Instant::now() + if failed.refused_sign_in { wait.max(REFUSED_AT_LEAST) } else { wait };
+            while tokio::time::Instant::now() < until && self.still_wanted(id, &broker) {
+                tokio::select! {
+                    Some(out) = outbox.recv() => out.not_sent(&failed.said),
+                    _ = tokio::time::sleep_until(until.min(tokio::time::Instant::now() + LOOK)) => {}
+                }
+            }
+        }
+        while let Ok(out) = outbox.try_recv() {
+            out.not_sent("The connection was ended");
+        }
+        crate::log::forget("xrules", &key);
+        crate::log::forget("xrules", &format!("mqtt large {id}"));
+        id
+    }
+
+    /// One connection, until it ends: why it did, or nothing when it is not the wanted one any more.
+    async fn broker_connection(self: &Arc<Self>, id: Uuid, broker: &xmqtt::Broker, outbox: &mut mpsc::Receiver<Outgoing>) -> Result<(), xmqtt::Failed> {
+        let opening = xmqtt::open(broker, true);
+        tokio::pin!(opening);
+        let mut open = loop {
+            tokio::select! {
+                got = &mut opening => break got?,
+                _ = tokio::time::sleep(LOOK) => if !self.still_wanted(id, broker) {
+                    return Ok(());
+                }
+            }
+        };
+        crate::log::recovered("xrules", &format!("mqtt {id}"), &format!("the connection to the MQTT broker {}", broker.address()));
+        let mut line = Line::default();
+        let mut sent = tokio::time::Instant::now();
+        let mut pinged: Option<tokio::time::Instant> = None;
+        let mut look = tokio::time::interval(LOOK);
+        loop {
+            while let Some(packet) = open.packet()? {
+                let confirm = match packet {
+                    xmqtt::Packet::Publish { topic, payload, retain, id: confirm } => {
+                        // A kept message says how something was, not that something happened.
+                        if !retain {
+                            self.message_came(id, &topic, &payload);
+                        }
+                        confirm
+                    }
+                    xmqtt::Packet::TooLarge { id: confirm } => {
+                        crate::log::trouble("xrules", &format!("mqtt large {id}"), &format!("an MQTT message of more than {} KB was dropped {}", xmqtt::PACKET_AT_MOST / 1024, crate::log::kv("broker", &broker.address())));
+                        confirm
+                    }
+                    xmqtt::Packet::Puback(of) => {
+                        if let Some(answer) = line.waiting.remove(&of) {
+                            let _ = answer.send(Ok("Sent and confirmed".to_string()));
+                        }
+                        None
+                    }
+                    xmqtt::Packet::Suback { id: of, codes } => {
+                        if let Some(topic) = line.asked.remove(&of) {
+                            if codes.first() == Some(&0x80) {
+                                line.granted.remove(&topic);
+                                line.refused.insert(topic);
+                            } else {
+                                line.refused.remove(&topic);
+                                line.granted.insert(topic);
+                            }
+                        }
+                        None
+                    }
+                    xmqtt::Packet::Connack { .. } | xmqtt::Packet::Unsuback | xmqtt::Packet::Pingresp => None,
+                };
+                if let Some(confirm) = confirm {
+                    open.write(&xmqtt::puback(confirm)).await?;
+                    sent = tokio::time::Instant::now();
+                }
+            }
+            let due = match pinged {
+                Some(at) => at + PONG_WITHIN,
+                None => sent + PING_AFTER,
+            };
+            tokio::select! {
+                got = open.read() => {
+                    got?;
+                    // Also a part of a long message says that the broker is there.
+                    pinged = None;
+                }
+                Some(out) = outbox.recv(), if line.waiting.len() < RUNS_AT_ONCE => {
+                    // Whoever gave up was told it may not have arrived: then it is not sent.
+                    if out.answer.is_closed() {
+                        continue;
+                    }
+                    let message = out.message;
+                    let packet_id = if message.qos > 0 { line.free_id(&mut open) } else { 0 };
+                    open.write(&xmqtt::publish(&message, packet_id)).await?;
+                    sent = tokio::time::Instant::now();
+                    if message.qos == 0 {
+                        let _ = out.answer.send(Ok("Sent".to_string()));
+                    } else {
+                        line.waiting.insert(packet_id, out.answer);
+                    }
+                }
+                _ = look.tick() => {
+                    let Some((_, modified)) = self.broker_of(id).filter(|(wanted, _)| wanted == broker) else {
+                        open.close().await;
+                        return Ok(());
+                    };
+                    line.waiting.retain(|_, answer| !answer.is_closed());
+                    let listening = self.listening(id);
+                    let topics = xmqtt::subscriptions(listening.iter().filter_map(|(rule, at)| waiting_of(rule.nodes.get(*at)?)).map(|w| (w.topic.as_str(), w.qos)));
+                    // The new ones first: nothing is missed while one topic takes the place of another.
+                    for (topic, qos) in &topics {
+                        if line.subscribed.get(topic) != Some(qos) {
+                            let packet_id = line.free_id(&mut open);
+                            open.write(&xmqtt::subscribe(packet_id, topic, *qos)).await?;
+                            line.asked.insert(packet_id, topic.clone());
+                            sent = tokio::time::Instant::now();
+                        }
+                    }
+                    for topic in line.subscribed.keys().filter(|t| !topics.contains_key(*t)) {
+                        let packet_id = line.free_id(&mut open);
+                        open.write(&xmqtt::unsubscribe(packet_id, topic)).await?;
+                        line.granted.remove(topic);
+                        line.refused.remove(topic);
+                        sent = tokio::time::Instant::now();
+                    }
+                    line.subscribed = topics;
+                    // Of the connector as it is now: a new name alone keeps the connection.
+                    self.connectors.said(id, modified, 0, true, "");
+                    self.say_of_broker(id, |topic| line.of(topic).map(|(ok, said)| (ok, said.to_string())));
+                }
+                _ = tokio::time::sleep_until(due) => {
+                    if pinged.is_some() {
+                        return Err(xmqtt::SILENT.into());
+                    }
+                    open.write(&xmqtt::PINGREQ).await?;
+                    sent = tokio::time::Instant::now();
+                    pinged = Some(sent);
+                }
+            }
+        }
+    }
+
+    /// A message of a broker came: every node whose topic matches starts its rule. It is read once
+    /// for all of them, outside the lock.
+    fn message_came(self: &Arc<Self>, connector: Uuid, topic: &str, payload: &[u8]) {
+        let mut listening = self.listening(connector);
+        listening.retain(|(rule, at)| rule.nodes.get(*at).and_then(waiting_of).is_some_and(|w| xmqtt::matches(&w.topic, topic)));
+        if listening.is_empty() {
+            return;
+        }
+        let message = xmqtt::Arrived::new(topic, payload);
+        let found: Vec<(Arc<Rule>, usize, Vec<Picked>)> = listening
+            .into_iter()
+            .filter_map(|(rule, at)| {
+                let picks = waiting_of(rule.nodes.get(at)?)?.pick(&message);
+                Some((rule, at, picks))
+            })
+            .collect();
+        let values = self.points.values();
+        let now = now_at(Utc::now().timestamp_millis(), &values);
+        let mut due = vec![];
+        {
+            let mut held = self.held();
+            for (seen, at, picks) in found {
+                // Not for a rule that was switched off or saved meanwhile.
+                let Some(live) = held.get_mut(&seen.id).filter(|l| l.rule.enabled && l.rule.modified == seen.modified) else { continue };
+                let rule = live.rule.clone();
+                let Some(node) = rule.nodes.get(at) else { continue };
+                let label = if node.label.is_empty() { rule.name.clone() } else { node.label.clone() };
+                // Its row of the feed and the row of its run carry the same.
+                let request = Uuid::new_v4().simple().to_string();
+                let by = Came { kind: "mqtt", id: request.clone(), event: String::new(), source: String::new(), said: Some(("MQTT message".to_string(), label.clone())) };
+                let Some(run) = live.memory.fire(&rule, &node.id, Moment { picks: &picks, ..now }) else { continue };
+                due.push((node.id.clone(), request, label, live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at)));
+            }
+        }
+        for (node, request, label, due) in due {
+            self.pass(Seen { id: request, time: Utc::now().to_rfc3339(), event: "mqtt".to_string(), source_kind: "mqtt".to_string(), source_id: label, left_out: 0 });
+            crate::debug!("rule fired {} event=mqtt node={node}", crate::log::kv("rule", &due.rule.name));
+            self.carry(due);
+        }
+    }
+
+    /// One message of a "Send MQTT message" node: over the held connection, else over one of its
+    /// own. It is sent once.
+    async fn publish(&self, connector: Uuid, broker: &xmqtt::Broker, message: xmqtt::Message) -> Result<String, String> {
+        let link = self.links().get(&connector).filter(|link| !link.is_closed()).cloned();
+        let Some(link) = link else {
+            let done = if message.qos == 0 { "Sent" } else { "Sent and confirmed" };
+            return xmqtt::once(broker, Some(&message)).await.map(|()| done.to_string());
+        };
+        let (answer, got) = oneshot::channel();
+        let handed = async {
+            link.send(Outgoing { message, answer }).await.map_err(|_| xmqtt::ENDED.to_string())?;
+            got.await.unwrap_or_else(|_| Err(xmqtt::ENDED.to_string()))
+        };
+        tokio::time::timeout(xmqtt::WITHIN, handed).await.unwrap_or_else(|_| Err(xmqtt::NOT_CONFIRMED.to_string()))
     }
 
     // ---------- metadata devices
@@ -1402,8 +1771,8 @@ impl XRules {
         until.map_or(TICK, |u| u.clamp(Duration::from_millis(10), TICK))
     }
 
-    /// The clock, the writer of the run log, the reading of Modbus devices, the following of metadata devices
-    /// and the end of recordings: run as long as the service.
+    /// The clock, the writer of the run log, the reading of Modbus devices, the following of metadata devices,
+    /// the connections to MQTT brokers and the end of recordings: run as long as the service.
     pub async fn run(self: Arc<Self>) {
         let clock = async {
             loop {
@@ -1423,7 +1792,15 @@ impl XRules {
             let mut followed = HashSet::new();
             let mut sensors = FuturesUnordered::new();
             let mut watched = HashSet::new();
+            let mut brokers = FuturesUnordered::new();
             loop {
+                for id in self.wanted_brokers() {
+                    if let Entry::Vacant(free) = self.links().entry(id) {
+                        let (send, outbox) = mpsc::channel(OUTBOX);
+                        free.insert(send);
+                        brokers.push(self.clone().follow_broker(id, outbox));
+                    }
+                }
                 for device in self.polled_devices() {
                     if followed.insert(device.clone()) {
                         devices.push(self.clone().follow_device(device));
@@ -1438,6 +1815,7 @@ impl XRules {
                     _ = self.poll.notified() => {}
                     Some(device) = devices.next(), if !devices.is_empty() => { followed.remove(&device); }
                     Some(device) = sensors.next(), if !sensors.is_empty() => { watched.remove(&device); }
+                    Some(id) = brokers.next(), if !brokers.is_empty() => { self.links().remove(&id); }
                 }
             }
         };
@@ -1471,6 +1849,7 @@ impl XRules {
             let picks = match rule.node(node).map(|n| &n.kind) {
                 Some(Kind::Hook(hook)) => hook.pick(&xhttp::Arrived::default()),
                 Some(Kind::Modbus(reading)) => vec![(reading.name.clone(), None)],
+                Some(Kind::Mqtt(waiting)) => waiting.picks.iter().map(|p| (p.name.clone(), None)).collect(),
                 Some(Kind::Metadata(watch)) => watch.picks.iter().map(|p| (p.name.clone(), None)).collect(),
                 _ => vec![],
             };
@@ -1753,7 +2132,7 @@ impl XRules {
                     return Err(format!("\"{}\" needs {what}.", title(node)));
                 }
                 let connector = self.usable(&writing.connector)?;
-                let target = connector.target();
+                let target = connector.modbus().ok_or(NO_CONNECTOR)?;
                 let picked = match &writing.from {
                     Some(from) => Some(picks.iter().find(|(name, _)| name == from).and_then(|(_, v)| v.as_deref()).ok_or_else(|| missing(from))?),
                     None => None,
@@ -1772,6 +2151,18 @@ impl XRules {
                     self.audit(rule, "Modbus written", &(writing.detail(&connector.name, &target) + &more), &result);
                 }
                 result.map(|_| said)
+            }
+            // Nothing at Milestone is changed: the run log says what came of it, Activity nothing.
+            Kind::MqttSend(sending) => {
+                if let Some(what) = sending.lacks() {
+                    return Err(format!("\"{}\" needs {what}.", title(node)));
+                }
+                let connector = self.usable(&sending.connector)?;
+                let broker = connector.mqtt().ok_or(NO_CONNECTOR)?;
+                let values = self.values_of(rule, how, picks, |place| sending.uses(place)).await;
+                all_there(&values, |place| sending.uses(place))?;
+                let message = sending.filled(&values)?;
+                self.publish(connector.id, &broker, message).await
             }
             // Only actions are in a run's actions.
             _ => Err("This node is no action".to_string()),
@@ -3090,5 +3481,163 @@ mod tests {
         let Kind::Hook(new) = &renewed.nodes[0].kind else { panic!() };
         assert!(hub.hook(&new.key).is_none());
         hub.arrived(&at, &xhttp::Arrived::default());
+    }
+
+    use crate::xmqtt::tests::broker::{stand_in as broker_stand_in, Mood as BrokerMood, Stand};
+
+    /// A connector to the stand-in broker, with a status topic: its id as a node names it.
+    fn to_broker(hub: &XRules, port: u16) -> String {
+        let broker = crate::connectors::Mqtt { host: "127.0.0.1".into(), port: port.into(), status_topic: "oxc/status".into(), ..Default::default() };
+        let _editing = hub.store.editing();
+        hub.connectors.add("Broker".into(), true, crate::connectors::Kind::Mqtt(Box::new(broker))).unwrap().id.to_string()
+    }
+
+    /// A rule whose "MQTT message arrives" node "a" counts the data point up.
+    fn hearing(point: Uuid, broker: &str, topic: &str) -> Rule {
+        counting(point, json!({ "kind": "mqtt", "connector": broker, "topic": topic }), None)
+    }
+
+    async fn until(what: &str, holds: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if holds() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("not: {what}");
+    }
+
+    fn state_of(hub: &XRules, broker: &str) -> Option<bool> {
+        let id = Uuid::parse_str(broker).unwrap();
+        hub.connectors.state(id, &hub.units_of(id)).map(|h| h.ok)
+    }
+
+    async fn brokered(name: &str) -> (Arc<Stand>, Arc<Points>, Arc<XRules>, String) {
+        let stand = broker_stand_in().await;
+        let (_, _, points, hub) = hub_on(temp_store(name));
+        let broker = to_broker(&hub, stand.port);
+        tokio::spawn(hub.clone().run());
+        (stand, points, hub, broker)
+    }
+
+    #[tokio::test]
+    async fn a_message_starts_a_rule_with_its_picked_values_and_a_kept_one_does_not() {
+        let (stand, points, hub, broker) = brokered("xrules-mqtt").await;
+        let note = points.add("Note".into(), String::new(), Now::Text(String::new())).unwrap().id;
+        let mut rule = then(json!({ "kind": "point", "point": note.to_string(), "op": "set", "text": "{state} {room}" }));
+        let picks = json!([{ "name": "state", "from": "json", "path": "state" }, { "name": "room", "from": "topic", "path": "2" }]);
+        rule.nodes[0] = serde_json::from_value(json!({ "id": "a", "x": 0, "y": 0, "kind": "mqtt", "connector": broker, "topic": "site/+/door", "qos": 1, "picks": picks })).unwrap();
+        let id = hub.save(rule).unwrap().id;
+        says(&hub, id, LISTENING).await;
+        assert_eq!(state_of(&hub, &broker), Some(true));
+        assert_eq!(stand.published(), [("oxc/status".to_string(), "online".to_string(), 1, true)]);
+        let mut feed = hub.feed().unwrap();
+        stand.send("site/hall/door", r#"{"state":"kept"}"#, true);
+        stand.send("site/hall/window", r#"{"state":"other"}"#, false);
+        stand.send("site/hall/door", r#"{"state":"open"}"#, false);
+        let log = rows(&hub, 1).await;
+        assert_eq!((log.len(), &log[0].detail["cause"]["kind"], points.get(note).unwrap().text), (1, &json!("mqtt"), "open hall".to_string()));
+        let seen = feed.events.try_recv().unwrap();
+        assert_eq!((seen.event.as_str(), seen.source_kind.as_str(), seen.source_id.as_str()), ("mqtt", "mqtt", "Door"));
+    }
+
+    #[tokio::test]
+    async fn every_node_that_matches_fires_once_and_other_topics_are_subscribed_on_the_same_connection() {
+        let (stand, points, hub, broker) = brokered("xrules-mqtt-topics").await;
+        let point = points.add("Seen".into(), String::new(), 0.0).unwrap().id;
+        let all = hub.save(hearing(point, &broker, "a/#")).unwrap();
+        let one = hub.save(hearing(point, &broker, "a/b")).unwrap();
+        says(&hub, all.id, LISTENING).await;
+        says(&hub, one.id, LISTENING).await;
+        assert_eq!(stand.subscribed(), ["a/#"], "a covered topic is not asked for");
+        stand.send("a/b", "1", false);
+        rows(&hub, 2).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(rows(&hub, 2).await.len(), 2);
+        hub.remove(all.id).unwrap();
+        until("subscribed anew", || stand.subscribed().contains(&"a/b".to_string()) && stand.unsubscribed() == ["a/#"]).await;
+        let mut other = one.clone();
+        other.nodes[0] = hearing(point, &broker, "refused/x").nodes.remove(0);
+        hub.save(other).unwrap();
+        says(&hub, one.id, REFUSED_TOPIC).await;
+        assert_eq!(stand.connections.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_broker_connector_that_is_off_says_offline_and_a_broker_that_is_gone_is_said_on_the_node() {
+        let (stand, points, hub, broker) = brokered("xrules-mqtt-off").await;
+        let point = points.add("Seen".into(), String::new(), 0.0).unwrap().id;
+        let id = hub.save(hearing(point, &broker, "a")).unwrap().id;
+        says(&hub, id, LISTENING).await;
+        *stand.mood.lock().unwrap() = BrokerMood::Drop;
+        stand.drop_all();
+        says(&hub, id, "The broker closed the connection").await;
+        assert_eq!(state_of(&hub, &broker), Some(false));
+        *stand.mood.lock().unwrap() = BrokerMood::Accept;
+        says(&hub, id, LISTENING).await;
+        change(&hub, &broker, false, None);
+        until("offline", || stand.disconnects() == 1).await;
+        assert_eq!(stand.published().last().unwrap(), &("oxc/status".to_string(), "offline".to_string(), 1, true));
+        says(&hub, id, "The connector “Broker” is off").await;
+        change(&hub, &broker, true, None);
+        says(&hub, id, LISTENING).await;
+    }
+
+    /// A rule, on or off, whose action "p" sends a message.
+    fn sending(broker: &str, qos: u8, enabled: bool) -> Rule {
+        let mut rule = then(json!({ "kind": "mqttSend", "connector": broker, "topic": "site/{rule}", "qos": qos, "body": "by {rule}" }));
+        rule.enabled = enabled;
+        rule
+    }
+
+    async fn said_of(hub: &Arc<XRules>, rule: Uuid, rows_wanted: usize) -> String {
+        hub.run_now(rule, "p").unwrap();
+        rows(hub, rows_wanted).await[rows_wanted - 1].detail["actions"][0]["said"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn a_message_is_sent_over_the_held_connection_and_over_one_of_its_own_while_the_rule_is_off() {
+        let (stand, _, hub, broker) = brokered("xrules-mqtt-send").await;
+        let off = hub.save(sending(&broker, 1, false)).unwrap().id;
+        assert_eq!(said_of(&hub, off, 1).await, "Sent and confirmed");
+        assert_eq!(stand.published(), [("site/Door".to_string(), "by Door".to_string(), 1, false)], "no status topic");
+        let on = hub.save(sending(&broker, 0, true)).unwrap().id;
+        until("connected", || stand.published().iter().any(|p| p.1 == "online")).await;
+        assert_eq!(said_of(&hub, on, 2).await, "Sent");
+        let mut confirmed = hub.get(on).unwrap();
+        confirmed.nodes[1] = sending(&broker, 1, true).nodes.remove(1);
+        hub.save(confirmed).unwrap();
+        assert_eq!(said_of(&hub, on, 3).await, "Sent and confirmed");
+        assert_eq!(stand.connections.load(Ordering::SeqCst), 2);
+        *stand.mood.lock().unwrap() = BrokerMood::NoAck;
+        assert_eq!(said_of(&hub, on, 4).await, xmqtt::NOT_CONFIRMED);
+        *stand.mood.lock().unwrap() = BrokerMood::Refuse(5);
+        stand.drop_all();
+        let refused = "The broker refused the sign-in. Check the user name and password";
+        let id = Uuid::parse_str(&broker).unwrap();
+        until("refused", || hub.connectors.state(id, &hub.units_of(id)).is_some_and(|h| h.said == refused)).await;
+        assert_eq!(said_of(&hub, on, 5).await, format!("Not connected to the broker: {refused}"));
+        assert_eq!(hub.store.audit_page("MQTT", 0, 10).1, 0);
+    }
+
+    #[test]
+    fn a_rule_that_sends_what_it_waits_for_is_not_saved() {
+        let (_, _, _, hub) = hub_on(temp_store("xrules-mqtt-loop"));
+        let broker = to_broker(&hub, 1883);
+        let mut rule = then(json!({ "kind": "mqttSend", "connector": broker, "topic": "a/b" }));
+        rule.nodes[0] = hearing(Uuid::new_v4(), &broker, "a/+").nodes.remove(0);
+        assert_eq!(hub.save(rule.clone()), Err(Refused::Invalid("\"Send MQTT message\" sends a message this rule waits for, so it would never end.".into())));
+        // Over two rules.
+        let other = |topic: &str, send: &str| {
+            let mut rule = then(json!({ "kind": "mqttSend", "connector": broker, "topic": send }));
+            rule.nodes[0] = hearing(Uuid::new_v4(), &broker, topic).nodes.remove(0);
+            rule.id = Uuid::new_v4();
+            rule
+        };
+        hub.save(other("x", "y")).unwrap();
+        assert_eq!(hub.save(other("y", "x")), Err(Refused::Invalid("This rule and the rule “Door” would trigger each other without end.".into())));
+        let meter = to_device(&hub, 502);
+        rule.nodes[0] = serde_json::from_value(json!({ "id": "a", "x": 0, "y": 0, "kind": "mqtt", "connector": meter, "topic": "a" })).unwrap();
+        assert_eq!(hub.save(rule), Err(Refused::Invalid("The connector of \"MQTT message arrives\" no longer exists. Choose another.".into())));
     }
 }

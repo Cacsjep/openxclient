@@ -19,6 +19,7 @@ use crate::points::{Now, PointKind, TEXT_MOST, VALUE_MOST};
 use crate::xhttp::{self, Picked};
 use crate::xmeta;
 use crate::xmodbus;
+use crate::xmqtt;
 use crate::wall::{tidy_for, Show, When, Who};
 
 pub const NAME_AT_MOST: usize = 100;
@@ -188,6 +189,11 @@ pub enum Kind {
     /// Writes a coil or a register of a Modbus TCP device.
     #[serde(rename = "modbusWrite")]
     ModbusWrite(Box<xmodbus::Writing>),
+    /// Starts when an MQTT broker sends a message of a topic (xmqtt.rs).
+    Mqtt(Box<xmqtt::Waiting>),
+    /// Sends a message to an MQTT broker.
+    #[serde(rename = "mqttSend")]
+    MqttSend(Box<xmqtt::Sending>),
     /// Starts when a metadata device sends what is chosen (xmeta.rs).
     Metadata(Box<xmeta::Watch>),
     /// Starts when somebody presses it on the page of the rule.
@@ -334,6 +340,8 @@ fn kind_name(kind: &Kind) -> &'static str {
         Kind::Hook(_) => "HTTP request arrives",
         Kind::Modbus(_) => "Modbus value",
         Kind::ModbusWrite(_) => "Write to Modbus",
+        Kind::Mqtt(_) => "MQTT message arrives",
+        Kind::MqttSend(_) => "Send MQTT message",
         Kind::Metadata(_) => "Metadata arrives",
         Kind::Button {} => "Button",
     }
@@ -390,7 +398,7 @@ pub(crate) fn words(node: &Node) -> String {
 }
 
 pub(crate) fn is_action(kind: &Kind) -> bool {
-    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::ModbusWrite(_))
+    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::ModbusWrite(_) | Kind::MqttSend(_))
 }
 
 fn is_state(kind: &Kind) -> bool {
@@ -400,7 +408,7 @@ fn is_state(kind: &Kind) -> bool {
 /// How many inputs a kind has.
 fn slots(kind: &Kind) -> u32 {
     match kind {
-        Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => 0,
+        Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => 0,
         Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => JOINED_AT_MOST,
         Kind::Only {} => 1 + CONDITIONS_AT_MOST,
         _ => 1,
@@ -545,6 +553,8 @@ fn lacks(kind: &Kind) -> Option<&'static str> {
         Kind::Hook(hook) => return hook.lacks(),
         Kind::Modbus(reading) => return reading.lacks(),
         Kind::ModbusWrite(writing) => return writing.lacks(),
+        Kind::Mqtt(waiting) => return waiting.lacks(),
+        Kind::MqttSend(sending) => return sending.lacks(),
         Kind::Metadata(watch) => return watch.lacks(),
         _ => {}
     }
@@ -699,6 +709,8 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
         Kind::Hook(hook) => hook.tidy_and_check(name),
         Kind::Modbus(reading) => reading.tidy_and_check(name),
         Kind::ModbusWrite(writing) => writing.tidy_and_check(name),
+        Kind::Mqtt(waiting) => waiting.tidy_and_check(name),
+        Kind::MqttSend(sending) => sending.tidy_and_check(name),
         Kind::Metadata(watch) => watch.tidy_and_check(name),
     }
 }
@@ -708,7 +720,7 @@ impl Rule {
         self.nodes.iter().find(|n| n.id == id)
     }
 
-    /// The names of the values its "HTTP request arrives" and "Metadata arrives" nodes pick and its
+    /// The names of the values its "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and its
     /// "Modbus value" nodes give, each once.
     pub fn pick_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = vec![];
@@ -716,6 +728,7 @@ impl Rule {
             let given: Vec<&str> = match &node.kind {
                 Kind::Hook(hook) => hook.picks.iter().map(|pick| pick.name.as_str()).collect(),
                 Kind::Modbus(reading) => vec![reading.name.as_str()],
+                Kind::Mqtt(waiting) => waiting.picks.iter().map(|pick| pick.name.as_str()).collect(),
                 Kind::Metadata(watch) => watch.picks.iter().map(|pick| pick.name.as_str()).collect(),
                 _ => continue,
             };
@@ -893,17 +906,39 @@ impl Rule {
         })
     }
 
+    /// The connector and topic of its "Send MQTT message" actions whose topic is what is written:
+    /// one with places is another every time, which the limit of a minute holds.
+    fn sends(&self) -> impl Iterator<Item = (&Node, &str, &str)> {
+        self.nodes.iter().filter_map(|n| match &n.kind {
+            Kind::MqttSend(s) if s.lacks().is_none() && !s.topic.contains('{') => Some((n, s.connector.as_str(), s.topic.as_str())),
+            _ => None,
+        })
+    }
+
+    /// Whether an "MQTT message arrives" node of it waits for a message of this topic at the connector.
+    fn hears(&self, connector: &str, topic: &str) -> bool {
+        self.nodes.iter().any(|n| match &n.kind {
+            Kind::Mqtt(w) => w.lacks().is_none() && w.connector == connector && xmqtt::matches(&w.topic, topic),
+            _ => false,
+        })
+    }
+
+    /// Whether an action of it starts `other`.
+    fn leads_to(&self, other: &Rule) -> bool {
+        self.raises().any(|e| other.waits_for(e)) || self.sends().any(|(_, connector, topic)| other.hears(connector, topic))
+    }
+
     /// Whether what this rule raises comes back to it over the rules of `others` that are on: then
     /// the first of them on that way. Each rule is walked from once. What an "Output" action sets
     /// off at Milestone is not followed.
     pub fn loop_through<'a>(&self, others: &[&'a Rule]) -> Option<&'a Rule> {
         let next = |from: &Rule, seen: &mut HashSet<Uuid>| -> Vec<&'a Rule> {
-            others.iter().copied().filter(|o| o.enabled && o.id != self.id && from.raises().any(|e| o.waits_for(e)) && seen.insert(o.id)).collect()
+            others.iter().copied().filter(|o| o.enabled && o.id != self.id && from.leads_to(o) && seen.insert(o.id)).collect()
         };
         let mut seen = HashSet::new();
         let mut line: VecDeque<(&'a Rule, &'a Rule)> = next(self, &mut seen).into_iter().map(|r| (r, r)).collect();
         while let Some((rule, first)) = line.pop_front() {
-            if rule.raises().any(|e| self.waits_for(e)) {
+            if rule.leads_to(self) {
                 return Some(first);
             }
             line.extend(next(rule, &mut seen).into_iter().map(|r| (r, first)));
@@ -919,6 +954,9 @@ impl Rule {
             if !event.is_empty() && self.waits_for(event) {
                 return Err(format!("\"{}\" fires an event this rule waits for, so it would never end.", title(node)));
             }
+        }
+        if let Some((node, _, _)) = self.sends().find(|(_, connector, topic)| self.hears(connector, topic)) {
+            return Err(format!("\"{}\" sends a message this rule waits for, so it would never end.", title(node)));
         }
         Ok(())
     }
@@ -983,13 +1021,21 @@ impl Rule {
             };
             if let Some(pick) = named {
                 if !self.pick_names().contains(&pick.as_str()) {
-                    let givers = if self.nodes.iter().any(|n| matches!(n.kind, Kind::Modbus(_) | Kind::Metadata(_))) { "\"HTTP request arrives\", \"Modbus value\" or \"Metadata arrives\"" } else { "\"HTTP request arrives\"" };
+                    let mut givers = vec!["\"HTTP request arrives\""];
+                    if self.nodes.iter().any(|n| matches!(n.kind, Kind::Modbus(_) | Kind::Metadata(_))) {
+                        givers.extend(["\"Modbus value\"", "\"Metadata arrives\""]);
+                    }
+                    if self.nodes.iter().any(|n| matches!(n.kind, Kind::Mqtt(_))) {
+                        givers.push("\"MQTT message arrives\"");
+                    }
+                    let last = givers.pop().unwrap_or_default();
+                    let givers = if givers.is_empty() { last.to_string() } else { format!("{} or {last}", givers.join(", ")) };
                     return Err(format!("\"{name}\" uses “{pick}”, which no {givers} node of this rule picks."));
                 }
             }
             match &node.kind {
                 Kind::Event(when) if when.event.is_empty() => return Err(format!("Choose the event of \"{name}\".")),
-                Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+                Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } if inputs.len() < 2 => return Err(format!("\"{name}\" needs at least two events.")),
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => {}
                 Kind::Only {} if !inputs.contains(&0) => return Err(format!("\"{name}\" needs an event.")),
@@ -1147,17 +1193,17 @@ fn wait_for(rule: &Rule, node: &Node, missing: &[u32], run: &mut Run) {
 }
 
 impl Memory {
-    /// The event of the "Event", "HTTP request arrives", "Modbus value", "Metadata arrives" or "Button"
+    /// The event of the "Event", "HTTP request arrives", "Modbus value", "MQTT message arrives", "Metadata arrives" or "Button"
     /// node `node` came; none when the rule has no such node.
     pub fn fire(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Metadata(_) | Kind::Button {}))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {}))?;
         Some(self.follow(rule, node, now))
     }
 
     /// For a test by hand: as if the "Event", "HTTP request arrives", "Modbus value", "Metadata arrives", "Button" or "Time" node `node` had fired now; none
     /// when the rule has no such node. What the run leaves behind in the memory stays.
     pub fn pretend(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Time { .. }))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Time { .. }))?;
         Some(self.follow(rule, node, now))
     }
 
@@ -1282,7 +1328,7 @@ impl Memory {
     fn arrive<'a>(&mut self, rule: &'a Rule, node: &Node, slot: u32, now: Moment, run: &mut Run, line: &mut VecDeque<&'a Wire>) {
         let said = words(node);
         match &node.kind {
-            Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+            Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
             Kind::Any {} => send(rule, node, run, line),
             Kind::All { within } => {
                 let inputs = rule.inputs(&node.id);
@@ -1372,7 +1418,7 @@ impl Memory {
                     None => send(rule, node, run, line),
                 }
             }
-            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::ModbusWrite(_) => {
+            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::ModbusWrite(_) | Kind::MqttSend(_) => {
                 if !run.actions.contains(&node.id) {
                     run.passed.push(node.id.clone());
                     run.actions.push(node.id.clone());

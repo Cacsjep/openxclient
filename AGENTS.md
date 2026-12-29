@@ -20,7 +20,7 @@ Labels used for facts in the guide:
 | 0 Rules, 1 Product, 3 Build, run, test, 7 Safety rules, 10 Release, 11 Keeping the guide current | this file (the table of 0.6 is in `docs\agents\conventions.md`) |
 | 2 Repository map and architecture (2.1 to 2.10), 3.1 CI, 3.2 Documentation in the product | `docs\agents\architecture.md` |
 | 4 Conventions (4.1 code, 4.2 sentences, 4.3 errors, 4.4 Activity, 4.5 the page, 4.6 tests), 0.6 the table | `docs\agents\conventions.md` |
-| 5 Security model (5.1 to 5.13) | `docs\agents\security.md` |
+| 5 Security model (5.1 to 5.14) | `docs\agents\security.md` |
 | 6 Milestone API knowledge base (6.1 to 6.18) | `docs\agents\milestone-api.md` |
 | 8 Feature status | `docs\agents\features.md` (and `site\src\data\features.json`) |
 | 9 Decisions log | `docs\agents\decisions.md` |

@@ -34,6 +34,17 @@ export function restored(step, now) {
   return state;
 }
 
+/** The fields of a connector besides its name, as the service takes them; a stored password stays where it is. */
+export const connectorFields = (c) => (c.kind === 'mqtt'
+  ? { host: c.host, port: c.port, tls: !!c.tls, anyCertificate: !!(c.tls && c.anyCertificate), user: c.user || '', secret: c.secret?.value ? { value: c.secret.value } : c.secret?.set ? { set: true } : {}, statusTopic: c.statusTopic || '' }
+  : { host: c.host, port: c.port });
+
+export const RETYPE = 'Type the password again: it is kept for the broker, the user and the certificate check it was typed for.';
+
+/** Whether the password `stored` has must be typed again for the connector as it is now (the service's `keep`). */
+export const retype = (stored, now) => !!stored?.secret?.set && !!now.user && !now.secret?.value
+  && (stored.host !== now.host || stored.port !== now.port || stored.user !== now.user || !!(stored.tls && !now.tls) || !!(now.anyCertificate && !stored.anyCertificate));
+
 /**
  * Whether the stored secret of `stored` still serves the node as it is now: not for another sign-in,
  * nor once any certificate is accepted (the service refuses that, too).

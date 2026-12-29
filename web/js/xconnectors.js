@@ -1,17 +1,19 @@
-// XRules, the connectors: connections to devices, set up once, which the nodes of rules choose. A table with what the
+// XRules, the connectors: connections to devices and brokers, set up once, which the nodes of rules choose. A table with what the
 // service last saw of each, and what is done to one from the table and the tree (xstore.js has the list).
 import { h, fill, when, toast, matches, findToggle, kept, keep, byNameOf, plural } from './util.js';
 import { post, put, del } from './api.js';
-import { formDialog, confirmDialog, menuAt, said } from './ui.js';
+import { formDialog, confirmDialog, menuAt, said, unfilled } from './ui.js';
 import { rekey } from './nav.js';
 import { loadConnectors, xconnectorsList, xconnectorsError, whenXConnectorsChange, NAME_AT_MOST } from './xstore.js';
 import { onOff } from './xpoints.js';
 import { connectorProblems } from './xcheck.js';
+import { connectorFields, retype, RETYPE } from './xsecret.js';
 
 const CONNECTOR_GONE = 'This connector is gone.';
 const SORT = 'oxc.sort.xrules.connectors';
 const AGAIN_MS = 5000; // the state is what the rules last saw
-const KINDS = { modbus: 'Modbus TCP' };
+const KINDS = { modbus: 'Modbus TCP', mqtt: 'MQTT' };
+const MQTT_PORTS = { false: 1883, true: 8883 }; // the usual ones, by whether it is encrypted
 /** `host:port`, an IPv6 address in brackets. */
 export const addressOf = (c) => `${String(c.host).includes(':') && !String(c.host).startsWith('[') ? `[${c.host}]` : c.host}:${c.port}`;
 
@@ -24,30 +26,78 @@ function stateOf(c) {
 }
 
 /**
- * The dialog of a new connector (`c` null) or of one to change; answers the connector as stored, or null. One that was
- * just made is tried at once.
+ * The dialog of a new connector (`c` null) or of one to change; answers the connector as stored, or null. A new one is
+ * of `kind` where a node asks for one, else the kind is chosen here. One that was just made is tried at once.
  */
-export async function editConnector(c) {
-  const name = h('ak-field', { label: 'Name', value: c?.name || '', maxlength: String(NAME_AT_MOST) });
-  const host = h('ak-field', { label: 'Host', value: c?.host || '', maxlength: '253', placeholder: '192.0.2.10' });
-  const port = h('ak-field', { label: 'Port', type: 'number', value: String(c?.port ?? 502) });
-  const fields = { host, port };
-  const check = () => connectorProblems(String(host.value || ''), port.value === '' ? NaN : Number(port.value));
-  const mark = (key) => { fields[key].error = check().find((p) => p.field === key)?.said || ''; };
-  for (const [key, el] of Object.entries(fields)) {
+export async function editConnector(c, kind) {
+  let of = c?.kind || kind || 'modbus';
+  const text = (label, value, more = {}) => h('ak-field', { label, value: value || '', ...more });
+  const toggle = (label, on) => h('ak-switch', { checked: on ? true : null }, label);
+  const name = text('Name', c?.name, { maxlength: String(NAME_AT_MOST) });
+  const host = text('Host', c?.host, { maxlength: '253' });
+  const modbusPort = text('Port', String((c?.kind === 'modbus' && c.port) || 502), { type: 'number' });
+  const tls = toggle('Encryption (TLS)', c?.tls);
+  const mqttPort = text('Port', String((c?.kind === 'mqtt' && c.port) || MQTT_PORTS[!!c?.tls]), { type: 'number' });
+  const anyCertificate = toggle('Allow untrusted certificate', c?.anyCertificate);
+  const trusting = h('p', { class: 'sec' }, 'Self-signed, expired and wrong certificates are accepted: whoever is on the way can read and change the messages and the password.');
+  const user = text('User', c?.user, { maxlength: '100' });
+  const password = unfilled(text('Password', '', { type: 'password', maxlength: '500', placeholder: c?.secret?.set ? 'Set. Type a new one to replace it.' : '' }));
+  const statusTopic = text('Status topic', c?.statusTopic, { maxlength: '300', hint: 'Optional. “online” is kept there while connected, “offline” when not.' });
+
+  const port = () => (of === 'mqtt' ? mqttPort : modbusPort);
+  /** The fields of the kind as they are typed. */
+  const typed = () => {
+    const signedIn = !!String(user.value || '').trim();
+    return connectorFields({
+      kind: of, host: String(host.value || '').trim(), port: port().value === '' ? NaN : Number(port().value),
+      tls: !!tls.checked, anyCertificate: !!anyCertificate.checked, user: String(user.value || '').trim(),
+      secret: !signedIn ? {} : password.value ? { value: String(password.value) } : c?.secret,
+      statusTopic: String(statusTopic.value || '').trim(),
+    });
+  };
+  const check = () => { const now = typed(); return connectorProblems(now.host, now.port, now.statusTopic); };
+  const marked = () => ({ host, port: port(), ...(of === 'mqtt' ? { statusTopic } : {}) });
+  const mark = (key) => { marked()[key].error = check().find((p) => p.field === key)?.said || ''; };
+  for (const [key, el] of [['host', host], ['port', modbusPort], ['port', mqttPort], ['statusTopic', statusTopic]]) {
     el.addEventListener('input', () => { el.error = ''; });
     el.addEventListener('change', () => mark(key));
   }
+  /** A stored password is for the broker it was typed for. */
+  const markPassword = () => { password.error = of === 'mqtt' && retype(c, typed()) ? RETYPE : ''; };
+  for (const el of [host, mqttPort, user, anyCertificate]) el.addEventListener('change', markPassword);
+  password.addEventListener('input', () => { password.error = ''; });
+
+  const rest = h('div', { class: 'xr-rest' });
+  // Shown and hidden, not drawn anew: the switch that is pressed keeps the focus.
+  const unchecked = h('div', {}, anyCertificate, trusting);
+  const showTrust = () => { unchecked.hidden = !tls.checked; trusting.hidden = !anyCertificate.checked; };
+  const draw = () => {
+    host.setAttribute('placeholder', of === 'mqtt' ? '192.0.2.20' : '192.0.2.10');
+    fill(rest, of === 'mqtt' ? [tls, mqttPort, unchecked, user, password, statusTopic] : modbusPort);
+    showTrust();
+  };
+  tls.addEventListener('change', () => {
+    // The port follows while it is still the usual one of the other.
+    if (mqttPort.value === String(MQTT_PORTS[!tls.checked])) mqttPort.value = String(MQTT_PORTS[!!tls.checked]);
+    mqttPort.error = '';
+    showTrust();
+    markPassword();
+  });
+  anyCertificate.addEventListener('change', showTrust);
+  const chooser = c || kind ? null : h('ak-select', { label: 'Kind', value: of }, Object.entries(KINDS).map(([v, words]) => h('option', { value: v }, words)));
+  chooser?.addEventListener('change', (e) => { if (e.target !== chooser) return; of = String(e.detail ?? chooser.value); draw(); });
+  draw();
+
   let stored = null;
-  const done = await formDialog({ title: c ? `Connector “${c.name}”` : 'New connector', body: [name, host, port], primary: { label: c ? 'Save' : 'Create', run: async () => {
+  const done = await formDialog({ title: c ? `Connector “${c.name}”` : 'New connector', body: [chooser, name, host, rest], primary: { label: c ? 'Save' : 'Create', run: async () => {
     const n = String(name.value || '').trim();
     if (!n) throw new Error('A name is needed.');
-    if (check().length) { Object.keys(fields).forEach(mark); return false; }
-    const at = { host: String(host.value || '').trim(), port: Number(port.value) };
-    stored = c ? await put(`connectors/${c.id}`, { name: n, enabled: c.enabled, kind: c.kind, ...at, modified: c.modified })
-      : await post('connectors', { name: n, kind: 'modbus', ...at });
+    if (check().length) { Object.keys(marked()).forEach(mark); return false; }
+    stored = c ? await put(`connectors/${c.id}`, { name: n, enabled: c.enabled, kind: c.kind, ...typed(), modified: c.modified })
+      : await post('connectors', { name: n, kind: of, ...typed() });
     await loadConnectors();
   } } });
+  password.value = ''; // the field of a kind that is not shown is not in the dialog, which empties its own
   if (!done) return null;
   if (!c) {
     toast(`Created connector “${stored.name}”`);
@@ -73,7 +123,7 @@ async function testConnector(c) {
 }
 
 async function removeConnector(c) {
-  const ok = await confirmDialog('The device is not changed.', { title: `Delete connector “${c.name}”?`, ok: 'Delete', danger: true, run: async () => { await del(`connectors/${c.id}`); await loadConnectors(); } });
+  const ok = await confirmDialog('Nothing is changed there.', { title: `Delete connector “${c.name}”?`, ok: 'Delete', danger: true, run: async () => { await del(`connectors/${c.id}`); await loadConnectors(); } });
   if (ok) toast(`Deleted connector “${c.name}”`);
 }
 
@@ -103,7 +153,7 @@ export function connectorsView({ told }) {
   const all = () => xconnectorsList() || [];
 
   async function switched(c, on) {
-    try { await put(`connectors/${c.id}`, { name: c.name, enabled: on, kind: c.kind, host: c.host, port: c.port, modified: c.modified }); } catch (e) { toast(e.message, { kind: 'bad' }); }
+    try { await put(`connectors/${c.id}`, { name: c.name, enabled: on, kind: c.kind, ...connectorFields(c), modified: c.modified }); } catch (e) { toast(e.message, { kind: 'bad' }); }
     await loadConnectors();
     paint(); // after a refusal the list is as before and says nothing: the switch goes back
   }
@@ -145,7 +195,7 @@ export function connectorsView({ told }) {
   function paint() {
     if (!xconnectorsList()) return fill(body, xconnectorsError() ? h('ak-empty', { heading: xconnectorsError() }) : h('ak-empty', { kind: 'loading', heading: 'Reading' }));
     if (!all().length) {
-      return fill(body, h('ak-empty', { heading: 'No connectors yet', text: 'A connector is a connection to a device that rules use.' },
+      return fill(body, h('ak-empty', { heading: 'No connectors yet', text: 'A connector is a connection to a device or a broker that rules use.' },
         h('button', { class: 'pill small', type: 'button', onclick: () => editConnector(null) }, 'New connector')));
     }
     const rows = [...all()].sort(byNameOf).filter((c) => matches(c.name, term))

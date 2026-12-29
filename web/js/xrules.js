@@ -524,7 +524,7 @@ export function xrulesPage(main, { chrome, param }) {
     if (blocked()) return false;
     const id = draft.id;
     const n = draft.nodes.find((x) => x.id === node);
-    const what = { http: 'The request is sent now.', modbusWrite: 'The device is written now.' }[n?.kind] || 'The action is carried out now, at Milestone.';
+    const what = { http: 'The request is sent now.', modbusWrite: 'The device is written now.', mqttSend: 'The message is sent now.' }[n?.kind] || 'The action is carried out now, at Milestone.';
     return confirmDialog(what, { title: `Run “${titleOf(n)}” now?`, ok: 'Run now', run: async () => { if (!gone && draft?.id === id) await post(`xrules/${id}/run`, { node }); } });
   }
 
