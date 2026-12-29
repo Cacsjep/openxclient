@@ -1334,11 +1334,10 @@ and watched.
   keys and kept in the browser (`oxc.xrules.split`). The data points have the whole height, with nothing below.
 - **Adding a node** (owner's choice of a draft, "search first"): "Add a node" of the tools, `A` with no chosen node that
   puts something out, and "Add…" of an empty canvas open one dialog (`xadd.js`): a search that has the focus, chips of
-  the families, the kinds by family and beside them the marked one as a new node looks, with what it takes, puts out,
-  asks for, gives and holds. The search matches the name, the description and a few other words per kind; a name that
+  the families and the kinds by family, each with its icon, name and one line, in one column. The search matches the name, the description and a few other words per kind; a name that
   begins with what is typed stands first in its family and is marked. ↑ ↓ mark, Enter and one press add, Escape empties
   the search and then closes; hovering only marks. "+" on a wire, a wire let go on empty canvas and "+ condition" keep
-  small menus of what fits. A fact of a kind in `FACTS` must be true of the service (`lacks`, `values_of`).
+  small menus of what fits.
 - The canvas (owner's choice of a draft, "logic on the wire"; top to bottom by the owner's word): a rule runs from
   events and time nodes at the top to actions at the bottom; an output is at the bottom middle, inputs are on top, wires
   leave and enter upright. Events, time nodes and actions are pills with the icon in a round badge, the name and one

@@ -1000,20 +1000,9 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   const LOGIC = ofFamily('logic');
   const ACTIONS = ofFamily('action');
 
-  /** A new node of a kind as a canvas draws it, by itself. */
-  function look(kind) {
-    const canvas = ruleCanvas({ rule: { nodes: [{ id: 'n1', kind, x: 0, y: 0, ...KINDS[kind].make() }], wires: [] }, describe });
-    const node = canvas.el.querySelector('.xr-node');
-    canvas.stop();
-    node.removeAttribute('id');
-    node.style.left = '';
-    node.style.top = '';
-    return node;
-  }
-
   /** "Add a node": the dialog of every kind (xadd.js). */
   function openAdd() {
-    menu = addDialog({ kinds: KINDS, families: FAMILIES, icons: ICONS, full: data.nodes.length >= NODES_AT_MOST, look, add: (k) => add(k) });
+    menu = addDialog({ kinds: KINDS, families: FAMILIES, icons: ICONS, full: data.nodes.length >= NODES_AT_MOST, add: (k) => add(k) });
   }
 
   const conditionMenu = (x, y, only) => openMenu(x, y, entries(ofFamily('state'), (k) => addCondition(only, k)), 'Add a condition');
