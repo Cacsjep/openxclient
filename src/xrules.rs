@@ -517,7 +517,7 @@ fn canonical(id: &mut String) {
 }
 
 /// An id chosen from a list: empty (a draft) or one.
-fn chosen(id: &mut String, what: &str, node: &str) -> Result<(), String> {
+pub(crate) fn chosen(id: &mut String, what: &str, node: &str) -> Result<(), String> {
     *id = id.trim().to_lowercase();
     if id.is_empty() {
         return Ok(());
@@ -1860,8 +1860,8 @@ mod tests {
 
     #[test]
     fn the_value_of_a_modbus_node_is_named_like_a_picked_one() {
-        let meter = node("m", 0, json!({ "kind": "modbus", "host": "vms.example", "name": "power" }));
-        let relay = |from: &str| node("w", 90, json!({ "kind": "modbusWrite", "host": "vms.example", "table": "coil", "to": "from", "from": from }));
+        let meter = node("m", 0, json!({ "kind": "modbus", "connector": CAM, "name": "power" }));
+        let relay = |from: &str| node("w", 90, json!({ "kind": "modbusWrite", "connector": CAM, "table": "coil", "to": "from", "from": from }));
         let wired = |from: &str| {
             let mut rule = rule(vec![meter.clone(), relay(from)], &[("m", "w", 0)]);
             rule.enabled = true;
@@ -1879,7 +1879,7 @@ mod tests {
     #[test]
     fn a_metadata_node_starts_a_rule_and_gives_the_values_it_picks() {
         let seen = node("m", 0, json!({ "kind": "metadata", "device": CAM, "picks": [{ "name": "plate", "path": "@ObjectId" }] }));
-        let relay = |from: &str| node("w", 90, json!({ "kind": "modbusWrite", "host": "vms.example", "table": "coil", "to": "from", "from": from }));
+        let relay = |from: &str| node("w", 90, json!({ "kind": "modbusWrite", "connector": CAM, "table": "coil", "to": "from", "from": from }));
         let wired = |from: &str| rule(vec![seen.clone(), relay(from)], &[("m", "w", 0)]);
         let mut good = wired("plate");
         assert_eq!((good.tidy_and_check(), good.pick_names()), (Ok(()), vec!["plate"]));

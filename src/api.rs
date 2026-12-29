@@ -71,6 +71,7 @@ mod loginproviders;
 mod logcsv;
 mod overall;
 mod patrols;
+mod connectors;
 mod points;
 mod port;
 mod presets;
@@ -464,6 +465,8 @@ pub struct AppState {
     pub wall: Arc<crate::wall::Wall>,
     /// Data points: named values of our own.
     pub points: Arc<crate::points::Points>,
+    /// The connections to devices that the nodes of rules choose.
+    pub connectors: Arc<crate::connectors::Connectors>,
     /// The rules of XRules, what they remember and their run log.
     pub xrules: Arc<crate::xengine::XRules>,
     pub sessions: Mutex<HashMap<String, Session>>,
@@ -806,7 +809,7 @@ pub(crate) fn admin_only(_method: &Method, path: &str) -> bool {
     let under = |top: &str| path == top || path.strip_prefix(top).is_some_and(|rest| rest.starts_with('/'));
     // Removing a rule Milestone cannot read goes past Milestone's own checks (its configuration interface): administrators only.
     let unreadable_rule = path.starts_with("rules/") && path.ends_with("/remove-unreadable");
-    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "xrules", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events", "viewitems", "status/mobile", "status/online", "points"].into_iter().any(under)
+    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "xrules", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events", "viewitems", "status/mobile", "status/online", "points", "connectors"].into_iter().any(under)
 }
 
 const ADMIN_ONLY: &str = "Only members of the Administrators role in Milestone may do this";
@@ -932,7 +935,7 @@ fn shown_query(path: &str, query: Option<&str>) -> String {
 
 /// What the page asks for every few seconds: a line only as detail, unless something is off.
 fn polled(method: &Method, path: &str) -> bool {
-    *method == Method::GET && (matches!(path, "/api/status" | "/api/session" | "/api/log" | "/api/log/settings" | "/api/reports" | "/api/exports" | "/api/licenses/devices" | "/api/servers" | "/api/alarms/changes" | "/api/roleeditor/overall" | "/api/tasks") || path.starts_with("/api/status/") || path.starts_with("/api/viewing/") && path.ends_with("/points"))
+    *method == Method::GET && (matches!(path, "/api/status" | "/api/session" | "/api/log" | "/api/log/settings" | "/api/reports" | "/api/exports" | "/api/licenses/devices" | "/api/servers" | "/api/alarms/changes" | "/api/roleeditor/overall" | "/api/tasks" | "/api/connectors") || path.starts_with("/api/status/") || path.starts_with("/api/viewing/") && path.ends_with("/points"))
 }
 
 /// A tile or a part of a style: a map asks for tens of them at every move, and a place without a tile is a 404, in the
@@ -3964,6 +3967,9 @@ pub fn routes() -> Router<App> {
         .route("/api/tiles/{key}/{look}/{z}/{x}/{file}", get(smarttiles::tile))
         .route("/api/points", get(points::list).post(points::create))
         .route("/api/points/{id}", put(points::change).delete(points::remove))
+        .route("/api/connectors", get(connectors::list).post(connectors::create))
+        .route("/api/connectors/{id}", put(connectors::change).delete(connectors::remove))
+        .route("/api/connectors/{id}/test", post(connectors::test))
         .route("/api/warnings/dismiss", post(warnings::dismiss))
         .route("/api/workschedules", post(save_work_schedule))
         .route("/api/workschedules/{id}", delete(delete_work_schedule))
@@ -4254,7 +4260,8 @@ mod tests {
         let live = crate::live::Live::new(conn.clone(), recorders.clone(), store.clone());
         let wall = crate::wall::Wall::new(store.clone(), conn.clone());
         let points = crate::points::Points::new(store.clone());
-        let xrules = crate::xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone(), live.clone());
+        let connectors = crate::connectors::Connectors::new(store.clone());
+        let xrules = crate::xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone(), connectors.clone(), live.clone());
         let app: App = Arc::new(AppState {
             store: store.clone(),
             conn: conn.clone(),
@@ -4268,6 +4275,7 @@ mod tests {
             ptz: crate::ptz::Ptz::new(live.clone()),
             wall,
             points,
+            connectors,
             xrules,
             live,
             recorders,
@@ -4527,7 +4535,7 @@ mod tests {
             // Without a session: nothing, whatever the route.
             assert_eq!(ask(at, method, path, &[json], "{}").await, (401, "Sign in first".into()), "{method} {path} without a session");
             // What is OpenXClient's own: not for who is no administrator, reading included.
-            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/xrules", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events", "/api/viewitems", "/api/status/mobile", "/api/status/online", "/api/points"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
+            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/xrules", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events", "/api/viewitems", "/api/status/mobile", "/api/status/online", "/api/points", "/api/connectors"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
             let (status, said) = ask(at, method, path, &[("Cookie", "oxc_session=plain"), json], "{}").await;
             assert_eq!(status == 403 && said == ADMIN_ONLY, own, "{method} {path} for who is no administrator: {status} {said}");
         }
@@ -11571,14 +11579,15 @@ mod tests {
         // "Read now": the node as it is saved, for administrators only.
         let device = crate::xmodbus::tests::stand_in().await;
         device.registers.lock().unwrap().insert(0, 42);
-        let reads = json!({ "name": "Meter", "enabled": false, "nodes": [{ "id": "m", "x": 0, "y": 0, "kind": "modbus", "host": "127.0.0.1", "port": device.port, "name": "" }, { "id": "d", "x": 0, "y": 90, "kind": "modbus" }] });
+        let connector = app.connectors.add("Meter".into(), true, crate::connectors::Kind::Modbus { host: "127.0.0.1".into(), port: device.port.into() }).unwrap().id;
+        let reads = json!({ "name": "Meter", "enabled": false, "nodes": [{ "id": "m", "x": 0, "y": 0, "kind": "modbus", "connector": connector, "name": "" }, { "id": "d", "x": 0, "y": 90, "kind": "modbus" }] });
         let (status, meter) = ask_json(at, "POST", "/api/xrules", &me, &reads.to_string()).await;
         assert_eq!(status, 200, "{meter}");
         let read = format!("/api/xrules/{}/read", meter["id"].as_str().unwrap());
         assert_eq!(ask(at, "POST", &read, &[plain, json_type], r#"{"node":"m"}"#).await, (403, ADMIN_ONLY.into()));
         assert_eq!(ask_json(at, "POST", &read, &me, r#"{"node":"m"}"#).await, (200, json!({ "ok": true, "said": "42" })));
         assert_eq!(ask(at, "POST", &read, &me, r#"{"node":"zz"}"#).await, (404, "This node no longer exists".into()));
-        assert_eq!(ask(at, "POST", &read, &me, r#"{"node":"d"}"#).await, (400, "This node needs a host.".into()));
+        assert_eq!(ask(at, "POST", &read, &me, r#"{"node":"d"}"#).await, (400, "This node needs a connector.".into()));
         *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Refuses;
         assert_eq!(ask_json(at, "POST", &read, &me, r#"{"node":"m"}"#).await, (200, json!({ "ok": false, "said": "The device says: there is no such address" })));
         let audit: Vec<(String, String, bool)> = app.store.audit_page("XRule", 0, 20).0.into_iter().rev().map(|a| (a.action, a.detail, a.success)).collect();
@@ -11929,6 +11938,51 @@ mod tests {
         let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
         assert_eq!(told, [("XRule button pressed", false), ("XRule button pressed", true), ("XRules run log cleared", true), ("XRule button pressed", true), ("XRule button pressed", false)], "{audit:?}");
         assert_eq!(audit[2].1, "1 row");
+    }
+
+    #[tokio::test]
+    async fn connectors_are_for_administrators_checked_audited_tried_and_kept_while_a_rule_uses_them() {
+        let (app, at) = served("connectors-routes", None, true).await;
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
+        let (json_type, admin, plain) = (("Content-Type", "application/json"), ("Cookie", "oxc_session=tok"), ("Cookie", "oxc_session=plain"));
+        let me = [admin, json_type];
+        let other = "/api/connectors/c11c11cc-111c-cccc-1111-11c111111111";
+        let tried = format!("{other}/test");
+        for (method, path) in [("GET", "/api/connectors"), ("POST", "/api/connectors"), ("PUT", other), ("DELETE", other), ("POST", tried.as_str())] {
+            assert_eq!(ask(at, method, path, &[plain, json_type], "{}").await, (403, ADMIN_ONLY.into()), "{method} {path}");
+        }
+        let device = crate::xmodbus::tests::stand_in().await;
+        let asked = |name: &str, host: &str| json!({ "name": name, "kind": "modbus", "host": host, "port": device.port }).to_string();
+        let (status, made) = ask_json(at, "POST", "/api/connectors", &me, &asked("Meter room", "127.0.0.1")).await;
+        assert_eq!((status, &made["enabled"], &made["rules"], &made["state"], &made["kind"]), (200, &json!(true), &json!([]), &Value::Null, &json!("modbus")), "{made}");
+        assert_eq!(ask(at, "POST", "/api/connectors", &me, &asked("METER room", "192.0.2.10")).await, (409, "A connector named “METER room” exists already.".into()));
+        assert_eq!(ask(at, "POST", "/api/connectors", &me, &asked("Other", " ")).await, (400, "A connector needs a host.".into()));
+        let path = format!("/api/connectors/{}", made["id"].as_str().unwrap());
+        assert_eq!(ask_json(at, "POST", &format!("{path}/test"), &me, "").await, (200, json!({ "ok": true, "said": "The device can be reached" })));
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed = free.local_addr().unwrap().port();
+        drop(free);
+        let gone = app.connectors.add("Gone".into(), false, crate::connectors::Kind::Modbus { host: "127.0.0.1".into(), port: closed.into() }).unwrap().id;
+        assert_eq!(ask_json(at, "POST", &format!("/api/connectors/{gone}/test"), &me, "").await, (200, json!({ "ok": false, "said": "The device could not be reached" })));
+        let change = |name: &str, enabled: bool, modified: &Value| json!({ "name": name, "enabled": enabled, "kind": "modbus", "host": "127.0.0.1", "port": device.port, "modified": modified }).to_string();
+        let (status, off) = ask_json(at, "PUT", &path, &me, &change("Meter room", false, &made["modified"])).await;
+        assert_eq!((status, &off["enabled"]), (200, &json!(false)), "{off}");
+        assert_eq!(ask(at, "PUT", &path, &me, &change("Meter", false, &made["modified"])).await, (409, "This connector was changed by somebody else meanwhile. Open it again to see it as it is now, and make the change there.".into()));
+        // Saved as it is: nothing is written and nothing entered.
+        let (status, same) = ask_json(at, "PUT", &path, &me, &change("Meter room", false, &off["modified"])).await;
+        assert_eq!((status, &same["modified"]), (200, &off["modified"]), "{same}");
+        let rule = json!({ "name": "Gate", "enabled": false, "nodes": [{ "id": "w", "x": 0, "y": 0, "kind": "modbusWrite", "connector": made["id"] }] });
+        let (status, rule) = ask_json(at, "POST", "/api/xrules", &me, &rule.to_string()).await;
+        assert_eq!(status, 200, "{rule}");
+        let (_, listed) = ask_json(at, "GET", "/api/connectors", &[admin], "").await;
+        assert_eq!((&listed["connectors"][1]["name"], &listed["connectors"][1]["rules"]), (&json!("Meter room"), &json!(["Gate"])), "{listed}");
+        assert_eq!(ask(at, "DELETE", &path, &[admin], "").await, (409, "This connector is used by the rule “Gate”. Take it out of the rule first.".into()));
+        app.xrules.remove(uuid::Uuid::parse_str(rule["id"].as_str().unwrap()).unwrap()).unwrap();
+        assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
+        assert_eq!(ask(at, "DELETE", &path, &[admin], "").await, (404, "This connector no longer exists".into()));
+        let audit: Vec<(String, bool)> = app.store.audit_page("Connector ", 0, 20).0.into_iter().rev().map(|a| (a.action, a.success)).collect();
+        let told: Vec<(&str, bool)> = audit.iter().map(|(action, ok)| (action.as_str(), *ok)).collect();
+        assert_eq!(told, [("Connector created", true), ("Connector created", false), ("Connector created", false), ("Connector switched off", true), ("Connector changed", false), ("Connector deleted", false), ("Connector deleted", true)], "{audit:?}");
     }
 
     #[tokio::test]

@@ -13,6 +13,8 @@ import { kindOf } from './xpoints.js';
 import { keeps } from './xsecret.js';
 import { problems, META } from './xcheck.js';
 import { pickFromRecordings } from './xmeta.js';
+import { xconnectorsList, xconnectorsError, whenXConnectorsChange } from './xstore.js';
+import { addressOf, editConnector } from './xconnectors.js';
 
 export const LABEL_AT_MOST = 60;
 const cut = (text) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, LABEL_AT_MOST);
@@ -29,6 +31,7 @@ let eventNames = new Map(); // id → { name, group }
 let viewNames = new Map(); // id → { name, sub }
 export const usePoints = (list) => { points = list; };
 const pointOf = (id) => points.find((p) => lower(p.id) === lower(id));
+const connectorOf = (id) => (xconnectorsList() || []).find((c) => lower(c.id) === lower(id));
 /** { kind, unit } of the data point a node names, or null. */
 export const pointSays = (node) => { const p = node?.point && pointOf(node.point); return p ? { kind: kindOf(p), unit: p.unit || '' } : null; };
 
@@ -50,6 +53,7 @@ export function named(node) {
     case 'trigger': return as(node.event && nameById(node.event));
     case 'output': return as(node.output && nameById(node.output));
     case 'record': return as(node.camera && nameById(node.camera));
+    case 'modbus': case 'modbusWrite': { const c = node.connector && connectorOf(node.connector); return c ? { ...node, connectorName: c.name } : node; }
     case 'metadata': { const name = node.device && nameById(node.device); return name ? { ...node, deviceName: name } : node; }
     case 'compare': case 'point': { const p = node.point && pointOf(node.point); return p ? { ...as(p.name), of: kindOf(p) } : node; }
     case 'wall': {
@@ -341,10 +345,26 @@ const READ_TABLES = [['coil', 'Coil'], ['input', 'Discrete input'], ['holding', 
 const WRITE_TABLES = [['coil', 'Coil'], ['holding', 'Holding register']];
 const TYPES = ['uint16', 'int16', 'uint32', 'int32', 'float32'].map((t) => [t, t]);
 const ORDERS = [['high', 'High word first'], ['low', 'Low word first']];
+const NEW_CONNECTOR = 'new';
 
-/** "Modbus value" and "Write to Modbus"; `names` are the values the rule names. */
-function modbusRows(kind, now, set, put, names, ui) {
+/** "Modbus value" and "Write to Modbus"; `names` are the values the rule names, `connectors()` the connectors as read. */
+function modbusRows(kind, now, set, put, names, ui, connectors, alive) {
   const reads = kind === 'modbus';
+  /** The connector of the node, and the way to make one over this dialog. */
+  const connectorRows = (draw) => {
+    const id = now().connector;
+    const all = connectors();
+    const list = (all || []).filter((c) => c.kind === 'modbus');
+    const chosen = list.find((c) => lower(c.id) === lower(id));
+    const options = [['', 'Choose…'], ...(id && !chosen ? [[id, all ? 'Gone' : '…']] : []), ...list.map((c) => [c.id, c.enabled ? c.name : `${c.name} (off)`]), [NEW_CONNECTOR, 'New connector…']];
+    return [choice('Connector', options, chosen?.id || id, async (v) => {
+      if (v !== NEW_CONNECTOR) { set({ connector: v }); draw(); return; }
+      draw(); // the choice stays as it was until one is made
+      const made = await editConnector(null);
+      if (made && alive()) { set({ connector: made.id }); draw(); }
+    }),
+    chosen ? (addressOf(chosen) === chosen.name ? null : h('p', { class: 'xr-note sec' }, addressOf(chosen))) : !all && xconnectorsError() ? h('p', { class: 'xr-note bad' }, xconnectorsError()) : null];
+  };
   const draw = () => {
     const node = now();
     const bits = node.table === 'coil' || node.table === 'input';
@@ -385,9 +405,7 @@ function modbusRows(kind, now, set, put, names, ui) {
     }
     put(
       sect('Node', nameRow(ui, now, set)),
-      sect('Device', row('Host', ui.mark('host', field('Host', node.host, (v) => set({ host: v }), { maxlength: '253', placeholder: '192.0.2.10' }))),
-        whole('Port', 'port', 1, 65535),
-        whole('Unit', 'unit', 0, 255)),
+      sect('Device', connectorRows(draw), whole('Unit', 'unit', 0, 255)),
       sect('Register', tableRow,
         whole('Address', 'address', 0, 65535),
         h('p', { class: 'xr-note sec' }, 'The address as it is sent: the first is 0. Many manuals count from 1, or write 40001 for holding register 0.'),
@@ -395,6 +413,7 @@ function modbusRows(kind, now, set, put, names, ui) {
       sect(reads ? 'Reading' : 'Value', more));
   };
   draw();
+  return { redraw: draw };
 }
 
 // ---------- "Metadata arrives"
@@ -581,7 +600,7 @@ function httpRows(now, set, put, stored, names, ui) {
     const headers = node.headers || [];
     const change = (list) => set({ headers: list.length ? list : undefined });
     const alter = (i, patch) => change((now().headers || []).map((x, at) => (at === i ? { ...x, ...patch } : x)));
-    const secure = h('ak-switch', { checked: !!node.anyCertificate || null, 'aria-label': 'Accept any certificate' });
+    const secure = h('ak-switch', { checked: !!node.anyCertificate || null, 'aria-label': 'Allow untrusted certificate' });
     secure.addEventListener('change', () => {
       const anyCertificate = !!secure.checked;
       const is = now();
@@ -600,8 +619,9 @@ function httpRows(now, set, put, stored, names, ui) {
       sect('Node', nameRow(ui, now, set)),
       sect('Request', choice('Method', [['GET', 'GET'], ['POST', 'POST']], node.method, (method) => { set({ method }); draw(); }),
         row('Address', ui.mark('url', field('Address', node.url, (v) => set({ url: v }), { maxlength: '2000', placeholder: 'https://vms.example/path?rule={rule}' }))),
+        row('Allow untrusted certificate', secure),
+        node.anyCertificate ? h('p', { class: 'xr-note sec' }, 'Self-signed, expired and wrong certificates are accepted: whoever is on the way can read and change what is sent.') : null,
         row('Headers', headerTable, headers.length < HEADERS_AT_MOST ? addOne('Add a header', () => { change([...(now().headers || []), { name: '', value: '' }]); draw(); }) : null),
-        row('Accept any certificate', secure),
         node.method === 'POST' ? null : filled),
       node.method === 'POST' ? sect('Body', choice('Body is', BODIES, node.content || 'json', (content) => set({ content })),
         row('Body', ui.mark('body', field('Body', node.body, (v) => set({ body: v || undefined }), { rows: '5', maxlength: '8192' }))),
@@ -622,8 +642,8 @@ function wiredRows(nodes, wires, id, pick, empty) {
 }
 
 /** The rows of one kind; `put(...rows)` fills the card, keeping the focus where it was. */
-function editor(kind, { now, set, put, points, nodes, wires, alive, stored, ui }) {
-  if (kind === 'modbus' || kind === 'modbusWrite') return modbusRows(kind, now, set, put, pickNames(nodes()), ui);
+function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, stored, ui }) {
+  if (kind === 'modbus' || kind === 'modbusWrite') return modbusRows(kind, now, set, put, pickNames(nodes()), ui, connectors, alive);
   if (kind === 'metadata') return metadataRows(now, set, put, alive, ui);
   if (kind === 'hook') return hookRows(now, set, put, stored, ui);
   if (kind === 'http') return httpRows(now, set, put, stored, pickNames(nodes()), ui);
@@ -740,8 +760,8 @@ function editor(kind, { now, set, put, points, nodes, wires, alive, stored, ui }
 
 /**
  * The form of one node. `ctx`: `node()` (the copy the dialog edits), `update(node)`, `nodes()` and `wires()` (all of the
- * rule), `stored()` (the node as saved) and `points()`. `end()` once the dialog is gone: what a picker or a list answers
- * after that changes nothing.
+ * rule), `stored()` (the node as saved), `points()` and `connectors()`. `end()` once the dialog is gone: what a picker or a list answers
+ * after that changes nothing. `redraw()` draws the form of a Modbus kind again, as its list of connectors changed.
  */
 export function nodeForm(ctx) {
   const form = h('div', { class: 'xr-form' });
@@ -792,6 +812,6 @@ export function nodeForm(ctx) {
     paint(false);
     later();
   };
-  const ending = editor(now().kind, { now, set, put, points: ctx.points, nodes: ctx.nodes, wires: ctx.wires, alive, stored: ctx.stored, ui });
-  return { el: form, end: () => { ended = true; later.cancel(); if (typeof ending === 'function') ending(); } };
+  const ending = editor(now().kind, { now, set, put, points: ctx.points, connectors: ctx.connectors, nodes: ctx.nodes, wires: ctx.wires, alive, stored: ctx.stored, ui });
+  return { el: form, end: () => { ended = true; later.cancel(); if (typeof ending === 'function') ending(); }, redraw: () => ending?.redraw?.() };
 }

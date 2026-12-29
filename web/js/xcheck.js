@@ -1,7 +1,7 @@
 // XRules: what is wrong in the values of a node, as the service would say it, no DOM: the panel marks the field with it
 // and the node on the canvas warns with it (`nodeWords`). The service is the judge and checks everything again; this is
 // only a help, so where a rule changes in Rust, change it here: xrules.rs (`tidy_node`, `check_own_trigger`,
-// `completeness`), xhttp.rs (`Request`, `Hook`, `tidy_sign_in`), xmodbus.rs (`tidy_target`, `Reading`, `Writing`),
+// `completeness`), xhttp.rs (`Request`, `Hook`, `tidy_sign_in`), xmodbus.rs (`Reading`, `Writing`), connectors.rs,
 // wall.rs, xmeta.rs (`Watch::tidy_and_check`). What is still to be chosen or written is not here: `nodeWords` says that. `node tools\xrules-check.mjs` runs it.
 import { pickNames } from './xwords.js';
 
@@ -109,6 +109,19 @@ function fitsRegisters(type, raw) {
   return type === 'float32' ? Number.isFinite(Math.fround(raw)) : whole >= least && whole <= most;
 }
 
+/** What is wrong with the host and port of a connector, in the service's words: [{ field: 'host' or 'port', said }]. */
+export function connectorProblems(host, port) {
+  const out = [];
+  const name = trim(host);
+  const bare = name.replace(/^\[(.*)\]$/, '$1');
+  const ip = IPV4.test(bare) || (bare.includes(':') && /^[0-9a-f:.]+$/i.test(bare));
+  if (!name) out.push({ field: 'host', said: 'A connector needs a host.' });
+  else if (ip) { if (!reachable(bare)) out.push({ field: 'host', said: 'The host of a connector cannot be called.' }); }
+  else if (!(name.length <= 253 && /^[A-Za-z0-9._-]*$/.test(name))) out.push({ field: 'host', said: 'The host of a connector is a name or an IP address, without a port or a path.' });
+  if (!(Number.isInteger(port) && port >= 1 && port <= 65535)) out.push({ field: 'port', said: 'The port of a connector is from 1 to 65535.' });
+  return out;
+}
+
 /**
  * What is wrong in a node, the first thing first: [{ field, said }], `field` as the panel names it ('url', 'port',
  * 'headerName:0', 'pickPath:1'). `nodes` are all of the rule; `stored` is the node as saved, for its secret.
@@ -185,12 +198,6 @@ export function problems(node, nodes = [], stored) {
     }
     case 'modbus': case 'modbusWrite': {
       const reads = node.kind === 'modbus';
-      const host = trim(node.host);
-      const bare = host.replace(/^\[(.*)\]$/, '$1');
-      const ip = IPV4.test(bare) || (bare.includes(':') && /^[0-9a-f:.]+$/i.test(bare));
-      if (ip) bad('host', reachable(bare) ? '' : 'The host cannot be called.');
-      else bad('host', host.length <= 253 && /^[A-Za-z0-9._-]*$/.test(host) ? '' : 'The host is a name or an IP address, without a port or a path.');
-      range('port', node.port, 1, 65535, 'The port is from 1 to 65535.');
       range('unit', node.unit, 0, 255, 'The unit is from 0 to 255.');
       range('address', node.address, 0, 65535, 'The address is from 0 to 65535.');
       const bits = node.table === 'coil' || node.table === 'input';

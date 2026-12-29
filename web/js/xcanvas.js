@@ -42,7 +42,7 @@ const lower = (text) => text.charAt(0).toLowerCase() + text.slice(1);
 const KINDS = {
   event: { name: 'Event', help: 'Starts when Milestone reports the chosen event.', family: 'event', in: null, out: 'event', make: () => ({ group: '', event: '', sources: [] }) },
   hook: { name: 'HTTP request arrives', help: 'Starts when another program calls the address of this node.', family: 'event', in: null, out: 'event', make: () => ({ key: '', auth: 'none', secret: {} }) },
-  modbus: { name: 'Modbus value', help: 'Reads a Modbus TCP device and starts when the value changes, or at every reading.', family: 'event', in: null, out: 'event', make: () => ({ host: '', port: 502, unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, every: 5, fires: 'change', name: 'value' }) },
+  modbus: { name: 'Modbus value', help: 'Reads a Modbus TCP device and starts when the value changes, or at every reading.', family: 'event', in: null, out: 'event', make: () => ({ connector: '', unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, every: 5, fires: 'change', name: 'value' }) },
   metadata: { name: 'Metadata arrives', help: 'Starts when a metadata device sends what is chosen, live.', family: 'event', in: null, out: 'event', make: () => ({ device: '', what: 'object', where: [], picks: [], fires: 'begins' }) },
   time: { name: 'Time', help: 'Starts every so many minutes, or at a time of day.', family: 'event', in: null, out: 'event', make: () => ({ every: 60 }) },
   button: { name: 'Button', help: 'Starts when somebody presses it on this page.', family: 'event', in: null, out: 'event', make: () => ({}) },
@@ -61,7 +61,7 @@ const KINDS = {
   output: { name: 'Switch an output', help: 'Switches an output on or off.', family: 'action', in: 'one', out: null, make: () => ({ output: '', on: true }) },
   record: { name: 'Record a camera', help: 'Starts or stops the recording of a camera, or records for a while.', family: 'action', in: 'one', out: null, make: () => ({ camera: '', on: true, for: 30 }) },
   point: { name: 'Change a data point', help: 'Counts, switches or sets a data point.', family: 'action', in: 'one', out: null, make: () => ({ point: '', op: 'up', value: 1 }) },
-  modbusWrite: { name: 'Write to Modbus', help: 'Writes a coil or a register of a Modbus TCP device.', family: 'action', in: 'one', out: null, make: () => ({ host: '', port: 502, unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, value: 0 }) },
+  modbusWrite: { name: 'Write to Modbus', help: 'Writes a coil or a register of a Modbus TCP device.', family: 'action', in: 'one', out: null, make: () => ({ connector: '', unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, value: 0 }) },
   http: { name: 'Send an HTTP request', help: 'Sends a GET or POST to an address.', family: 'action', in: 'one', out: null, make: () => ({ method: 'GET', url: '', content: 'json', auth: 'none', anyCertificate: false, secret: {} }) },
 };
 export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', record: 'radioon', point: 'database', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip', button: 'play', metadata: 'shapes' };
@@ -111,9 +111,9 @@ export function nodeWords(node, nodes = []) {
       return say(label || 'HTTP request arrives', node.auth === 'none' ? 'No sign-in' : SIGN_INS[node.auth] || '');
     }
     case 'modbus': {
-      chosen(node.host, 'Write the host');
+      chosen(node.connector, 'Choose the connector');
       chosen(node.name, 'Name the value');
-      return say(label || `Modbus ${TABLES[node.table] || node.table} ${node.address}`, node.fires === 'always' ? `Every ${node.every} s` : 'When it changes');
+      return say(label || `Modbus ${TABLES[node.table] || node.table} ${node.address}`, node.connectorName, node.fires === 'always' ? `Every ${node.every} s` : 'When it changes');
     }
     case 'metadata': {
       chosen(node.device, 'Choose the device');
@@ -129,9 +129,9 @@ export function nodeWords(node, nodes = []) {
       return say(label || 'Metadata arrives', node.deviceName || '', node.what === 'event' ? (node.topic || '').split('/').pop() : sort || 'Object');
     }
     case 'modbusWrite': {
-      chosen(node.host, 'Write the host');
+      chosen(node.connector, 'Choose the connector');
       if (node.from !== undefined) chosen(node.from, 'Choose the value');
-      return say(label || `Write ${TABLES[node.table] || node.table} ${node.address}`, modbusWrites(node));
+      return say(label || `Write ${TABLES[node.table] || node.table} ${node.address}`, node.connectorName, modbusWrites(node));
     }
     case 'http': {
       chosen(node.url, 'Write the address');

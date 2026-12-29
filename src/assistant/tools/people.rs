@@ -562,4 +562,10 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("POST", "/api/points", "a change: stage 3"),
     ("PUT", "/api/points/{id}", "a change: stage 3"),
     ("DELETE", "/api/points/{id}", "a change: stage 3"),
+    // Connectors
+    ("GET", "/api/connectors", "addresses of devices on the network, which a person sets up for the canvas"),
+    ("POST", "/api/connectors", "a change: stage 3"),
+    ("PUT", "/api/connectors/{id}", "a change: stage 3"),
+    ("DELETE", "/api/connectors/{id}", "a change: stage 3"),
+    ("POST", "/api/connectors/{id}/test", "reaches a device"),
 ];

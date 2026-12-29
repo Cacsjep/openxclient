@@ -9,10 +9,10 @@ which stay as they are.
 
 ## The page
 
-The folder holds **Data points**, with your data points under it, and your rules; a rule that is off is dimmed. Press a
+The folder holds **Data points** and [**Connectors**](#connectors), each with its own under it, and your rules; a rule that is off is dimmed. Press a
 rule to see its canvas; beside the name and the switch stand the number of nodes and the last run. Below is the [log](#the-log) of the events that come in from
-Milestone and the runs of the rules; drag the line between to give one of the two more room. Right-click a rule or a data point in the tree to switch,
-duplicate, change or delete it.
+Milestone and the runs of the rules; drag the line between to give one of the two more room. Right-click a rule, a data point or a connector in the tree
+to change or delete it.
 
 **New rule** (in the menu of the folder, or at the bottom of the start page) makes an empty rule that is switched on. **Add…** in the middle, the **+** at the top left of the canvas (or the key `A`) opens **Add a node**: type a
 name or a word such as "webhook" or "delay", choose with the arrow keys and press Enter, or click a node. Point at a
@@ -184,12 +184,27 @@ with that name. The same places work in the headline of a bookmark and in the te
 server's name in the address is written out.
 
 A request is sent once and has 10 seconds. A redirect is not followed. An answer of 200 to 299 counts as done, any
-other as failed with its number, in the run log. "Accept any certificate" is for a device that signs its own.
+other as failed with its number, in the run log. **Allow untrusted certificate**, below the address, is for a device that signs its
+own certificate; it also takes expired ones and ones made for another name, so whoever is on the way can read what is sent.
 
 A password, token or key is stored encrypted and never shown again. It is kept when the rule is saved, but must be typed
-again when the address is changed to another server, when the sign-in is changed and when "Accept any certificate"
+again when the address is changed to another server, when the sign-in is changed and when "Allow untrusted certificate"
 is switched on. **Undo** never brings a typed password back. A copy of a rule has none. Headers, address and body are no place
 for secrets: every administrator can read them.
+
+## Connectors
+
+A **connector** is a connection to a device that rules use: it is set up once, and the nodes choose it from a list.
+**Connectors** in the folder lists them; **New connector** makes one, and so does **New connector…** in the list of a node.
+For [Modbus](#modbus) it has a name, the **Host** (a name or an IP address) and the **Port**, usually 502.
+
+- **State** says whether the last exchange worked, or why not, and since when. "Not used yet" means that no rule has
+  used it since the service started or the connector was changed.
+- **Test** connects to the device and closes the connection again. Nothing is read or written.
+- The switch turns a connector off: its nodes are not read, their actions fail, and both say so. The rules stay on.
+- **Used by** says how many rules name it. A connector that a rule uses cannot be deleted.
+
+A change of the host or port holds for all rules at once.
 
 ## Modbus
 
@@ -200,7 +215,7 @@ read and changed on the way. Keep such devices on a network you trust.
 
 ### Read a value
 
-A "Modbus value" node names the device (**Host**, **Port**, usually 502, and **Unit**), the **Table** (coil,
+A "Modbus value" node names the [connector](#connectors) and the **Unit**, the **Table** (coil,
 discrete input, holding register or input register) and the **Address**. The address is the one that is sent: the
 first is 0. Many manuals count from 1, or write 40001 for holding register 0, so try one less if a value looks wrong.
 
@@ -313,7 +328,7 @@ returns. A run from before the rule was last saved may not match what is on the 
 
 ## Data points
 
-**Data points**, the first entry of the folder, are values the service keeps. Its page lists them, with a search by name and
+**Data points** are values the service keeps. Its page lists them, with a search by name and
 **New data point** at the bottom; a press on a column head sorts the list, and pressing a point in the tree marks it there. A data point is a **number** (with a unit if
 you like), **on or off**, or a **text** of one line with up to 200 characters. Which of the three is chosen when it is made
 and cannot be changed. Rules change and compare them, and you can set a value by hand: a number with **Set value…**, the
@@ -324,13 +339,13 @@ deleting it says where it was shown.
 ## Limits
 
 - 200 rules, 40 nodes in a rule, 500 data points.
-- 200 "Modbus value" nodes in rules that are on, and 32 different Modbus devices named by rules that are on.
+- 200 "Modbus value" nodes in rules that are on, and 32 Modbus connectors.
 - 32 different metadata devices named by rules that are on.
 - A rule that reaches its actions more than 60 times in a minute pauses for a minute. It stays switched on; beside the switch stands until when it is paused, and
   the log has one line for it.
 - What a rule remembers, such as an event that is waiting, is forgotten when the rule is saved and when the service
   restarts.
-- 30 changes and 30 tests and runs by hand a minute for each person.
+- 30 changes and 30 tests and runs by hand a minute for each person; of connectors 30 changes and 30 tests.
 
-Making, changing, deleting and testing a rule, running an action, pressing a button and clearing the run log are written
-to [Activity](../activity-log/).
+Making, changing, deleting and testing a rule, running an action, pressing a button, clearing the run log and
+making, changing, switching and deleting a connector are written to [Activity](../activity-log/).

@@ -273,9 +273,9 @@ pub async fn read(State(app): State<App>, Extension(me): Extension<Me>, Path(id)
     not_too_often(&me.user, "XRules Modbus readings", TRIES_A_MINUTE)?;
     let rule = app.xrules.get(id).ok_or_else(|| not_found(WHAT))?;
     let Some(Kind::Modbus(reading)) = rule.node(&asked.node).map(|n| &n.kind) else { return Err(not_found("This node")) };
-    // Of what a rule needs, a reading needs the host only.
-    if reading.host.is_empty() {
-        return Err(bad("This node needs a host."));
+    // Of what a rule needs, a reading needs the connector only.
+    if reading.connector.is_empty() {
+        return Err(bad("This node needs a connector."));
     }
     let (ok, said) = match app.xrules.read_now(reading).await {
         Ok(value) => (true, value),

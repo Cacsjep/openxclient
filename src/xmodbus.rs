@@ -14,7 +14,7 @@ use tokio::net::TcpStream;
 
 use crate::points::{Now, VALUE_MOST};
 use crate::xhttp::{self, BUILT_IN};
-use crate::xrules::{as_number, set_from};
+use crate::xrules::{as_number, chosen, set_from};
 
 /// What the look-up of a name, the connecting and the answer to a request may each take.
 const RESOLVE_WITHIN: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 3000 });
@@ -30,7 +30,6 @@ const HEADER: usize = 7;
 /// The length field counts the unit id, the function and what follows: with the six bytes before
 /// it a frame has at most 260.
 const LENGTH: std::ops::RangeInclusive<usize> = 3..=254;
-const HOST_AT_MOST: usize = 253;
 
 const NOT_MODBUS: &str = "The device gave an answer that is not Modbus";
 const OTHER_REQUEST: &str = "The device answered another request";
@@ -137,8 +136,8 @@ pub enum To {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Reading {
-    pub host: String,
-    pub port: u32,
+    /// The id of the connector the device is set up in (connectors.rs); empty: none chosen.
+    pub connector: String,
     pub unit: u32,
     pub table: Table,
     /// As it is sent: the first is 0.
@@ -157,7 +156,7 @@ pub struct Reading {
 
 impl Default for Reading {
     fn default() -> Self {
-        Reading { host: String::new(), port: 502, unit: 1, table: Table::Holding, address: 0, value_type: ValueType::Uint16, order: Order::High, factor: 1.0, every: 5, fires: Fires::Change, name: "value".to_string() }
+        Reading { connector: String::new(), unit: 1, table: Table::Holding, address: 0, value_type: ValueType::Uint16, order: Order::High, factor: 1.0, every: 5, fires: Fires::Change, name: "value".to_string() }
     }
 }
 
@@ -165,8 +164,7 @@ impl Default for Reading {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Writing {
-    pub host: String,
-    pub port: u32,
+    pub connector: String,
     pub unit: u32,
     /// A coil or a holding register.
     pub table: Table,
@@ -189,27 +187,13 @@ pub struct Writing {
 
 impl Default for Writing {
     fn default() -> Self {
-        Writing { host: String::new(), port: 502, unit: 1, table: Table::Holding, address: 0, value_type: ValueType::Uint16, order: Order::High, factor: 1.0, to: None, value: None, from: None }
+        Writing { connector: String::new(), unit: 1, table: Table::Holding, address: 0, value_type: ValueType::Uint16, order: Order::High, factor: 1.0, to: None, value: None, from: None }
     }
 }
 
-/// The host, port, unit and address of a node, trimmed and in range; an empty host is a draft.
-fn tidy_target(host: &mut String, port: u32, unit: u32, address: u32, registers: u16, node: &str) -> Result<(), String> {
-    *host = host.trim().to_string();
-    let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host.as_str());
-    match bare.parse::<IpAddr>() {
-        // As the address of an HTTP request.
-        Ok(ip) if !xhttp::reachable(ip) => return Err(format!("The host of \"{node}\" cannot be called.")),
-        Ok(_) => *host = bare.to_string(),
-        Err(_) => {
-            if host.len() > HOST_AT_MOST || !host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')) {
-                return Err(format!("The host of \"{node}\" is a name or an IP address, without a port or a path."));
-            }
-        }
-    }
-    if !(1..=65_535).contains(&port) {
-        return Err(format!("The port of \"{node}\" is from 1 to 65535."));
-    }
+/// The connector, unit and address of a node, trimmed and in range; no connector is a draft.
+fn tidy_target(connector: &mut String, unit: u32, address: u32, registers: u16, node: &str) -> Result<(), String> {
+    chosen(connector, "connector", node)?;
     if unit > 255 {
         return Err(format!("The unit of \"{node}\" is from 0 to 255."));
     }
@@ -237,9 +221,22 @@ fn tidy_name(name: &mut String, what: &str, node: &str) -> Result<(), String> {
     Err(format!("The {what} of \"{node}\" cannot be used: a letter, then letters, digits and underscores, at most 24, and none of point, {}.", BUILT_IN.join(", ")))
 }
 
+/// Where a device is, as its connector says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    pub host: String,
+    pub port: u32,
+}
+
+impl Target {
+    pub fn device(&self) -> String {
+        device_of(&self.host, self.port)
+    }
+}
+
 /// `host:port` as one device is told from another: a name in small letters, an address written
 /// one way (`0::1` is `::1`).
-fn device_of(host: &str, port: u32) -> String {
+pub(crate) fn device_of(host: &str, port: u32) -> String {
     let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
     let host = bare.parse::<IpAddr>().map_or_else(|_| host.to_ascii_lowercase(), |ip| ip.to_canonical().to_string());
     if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") }
@@ -257,7 +254,7 @@ impl Reading {
             (self.value_type, self.order, self.factor) = (ValueType::Uint16, Order::High, 1.0);
         }
         let registers = self.registers();
-        tidy_target(&mut self.host, self.port, self.unit, self.address, registers, node)?;
+        tidy_target(&mut self.connector, self.unit, self.address, registers, node)?;
         tidy_factor(self.factor, node)?;
         if !(1..=3600).contains(&self.every) {
             return Err(format!("\"{node}\" is read every 1 to 3600 seconds."));
@@ -270,14 +267,10 @@ impl Reading {
     }
 
     pub fn lacks(&self) -> Option<&'static str> {
-        if self.host.is_empty() {
-            return Some("a host");
+        if self.connector.is_empty() {
+            return Some("a connector");
         }
         self.name.is_empty().then_some("a name for its value")
-    }
-
-    pub fn device(&self) -> String {
-        device_of(&self.host, self.port)
     }
 
     fn registers(&self) -> u16 {
@@ -344,7 +337,7 @@ impl Writing {
             Table::Input | Table::InputRegister => return Err(format!("\"{node}\" writes a coil or a holding register.")),
         }
         let registers = if self.table == Table::Coil { 1 } else { self.value_type.registers() };
-        tidy_target(&mut self.host, self.port, self.unit, self.address, registers, node)?;
+        tidy_target(&mut self.connector, self.unit, self.address, registers, node)?;
         tidy_factor(self.factor, node)?;
         // A fixed number that could never be written is not kept.
         if let Some(value) = self.value {
@@ -357,14 +350,10 @@ impl Writing {
     }
 
     pub fn lacks(&self) -> Option<&'static str> {
-        if self.host.is_empty() {
-            return Some("a host");
+        if self.connector.is_empty() {
+            return Some("a connector");
         }
         self.from.as_ref().is_some_and(String::is_empty).then_some("a picked value")
-    }
-
-    pub fn device(&self) -> String {
-        device_of(&self.host, self.port)
     }
 
     /// What is sent, and what is said when the device took it. `picked` is the value of `from`.
@@ -402,8 +391,8 @@ impl Writing {
         Ok((ask, format!("Written: {}", Now::Number(held))))
     }
 
-    /// What Activity says of the write. A picked value stays a place.
-    pub fn detail(&self) -> String {
+    /// What Activity says of the write, at the connector `name`. A picked value stays a place.
+    pub fn detail(&self, name: &str, target: &Target) -> String {
         let (what, table) = match (self.table, &self.from, self.to) {
             (Table::Coil, None, Some(To::Off)) => ("off".to_string(), "coil"),
             (Table::Coil, None, _) => ("on".to_string(), "coil"),
@@ -412,7 +401,7 @@ impl Writing {
                 (what, if table == Table::Coil { "coil" } else { "holding register" })
             }
         };
-        format!("{} unit {}, {table} {}: {what}", self.device(), self.unit, self.address)
+        format!("{name} ({}) unit {}, {table} {}: {what}", target.device(), self.unit, self.address)
     }
 }
 
@@ -706,16 +695,21 @@ impl Devices {
     }
 
     /// One reading of a "Modbus value" node, as text.
-    pub async fn read(&self, reading: &Reading) -> Result<String, Fault> {
+    pub async fn read(&self, target: &Target, reading: &Reading) -> Result<String, Fault> {
         let address = u16::try_from(reading.address).map_err(|_| link(NOT_CALLABLE))?;
-        let words = self.ask(&reading.host, reading.port, reading.unit, &Ask::Read { table: reading.table, address, count: reading.registers() }).await?;
+        let words = self.ask(&target.host, target.port, reading.unit, &Ask::Read { table: reading.table, address, count: reading.registers() }).await?;
         reading.value(&words).ok_or_else(|| Fault::Device(NOT_A_NUMBER.to_string()))
     }
 
     /// The write of a "Write to Modbus" node.
-    pub async fn write(&self, writing: &Writing, ask: &Ask) -> Result<(), String> {
-        self.ask(&writing.host, writing.port, writing.unit, ask).await.map(|_| ()).map_err(Fault::said)
+    pub async fn write(&self, target: &Target, writing: &Writing, ask: &Ask) -> Result<(), Fault> {
+        self.ask(&target.host, target.port, writing.unit, ask).await.map(|_| ())
     }
+}
+
+/// Whether the device takes a connection; it is closed again and nothing is sent.
+pub async fn reach(target: &Target) -> Result<(), String> {
+    connect(&target.host, target.port).await.map(drop).map_err(Fault::said)
 }
 
 #[cfg(test)]
@@ -821,8 +815,14 @@ pub(crate) mod tests {
         device
     }
 
-    pub(crate) fn reading(port: u16) -> Reading {
-        Reading { host: "127.0.0.1".into(), port: u32::from(port), ..Reading::default() }
+    const CONNECTOR: &str = "6f1d2e4b-8c53-4a1f-9d22-0b7e3c8a5f69";
+
+    fn reading() -> Reading {
+        Reading { connector: CONNECTOR.into(), ..Reading::default() }
+    }
+
+    fn target(port: u16) -> Target {
+        Target { host: "127.0.0.1".into(), port: u32::from(port) }
     }
 
     fn connections(device: &Device) -> usize {
@@ -945,7 +945,8 @@ pub(crate) mod tests {
             assert_eq!(coil.ask(Some(value)).map(|a| a.0), Ok(Ask::Coil { address: 0, on }), "{value}");
         }
         assert_eq!(coil.ask(Some("open")), Err("“door” is not on or off".into()));
-        assert_eq!(coil.detail(), ":502 unit 1, coil 0: {door}");
+        let meter = Target { host: "192.0.2.10".into(), port: 502 };
+        assert_eq!(coil.detail("Meter room", &meter), "Meter room (192.0.2.10:502) unit 1, coil 0: {door}");
         // Not held to what a data point takes before the factor is applied.
         let large = Writing { value_type: ValueType::Uint32, factor: 1e6, from: Some("count".into()), ..Writing::default() };
         assert_eq!(large.ask(Some("9e12")), Ok((Ask::Registers { address: 0, values: [(9_000_000u32 >> 16) as u16, 9_000_000u32 as u16] }, "Written: 9000000000000".into())));
@@ -958,21 +959,14 @@ pub(crate) mod tests {
     #[test]
     fn the_parameters_are_checked_with_a_sentence_each() {
         let said = |change: fn(&mut Reading)| {
-            let mut node = reading(502);
+            let mut node = reading();
             change(&mut node);
             node.tidy_and_check("Meter")
         };
         assert_eq!(said(|_| {}), Ok(()));
-        assert_eq!(said(|n| n.host = " vms.example ".into()), Ok(()));
-        assert_eq!(said(|n| n.host = "[::1]".into()), Ok(()));
-        assert_eq!(said(|n| n.host = "169.254.1.1".into()), Err("The host of \"Meter\" cannot be called.".into()));
-        assert_eq!(said(|n| n.host = "224.0.0.1".into()), Err("The host of \"Meter\" cannot be called.".into()));
-        for host in ["vms.example:502", "a/b", "{source}"] {
-            let mut node = reading(502);
-            node.host = host.into();
-            assert_eq!(node.tidy_and_check("Meter"), Err("The host of \"Meter\" is a name or an IP address, without a port or a path.".into()), "{host}");
-        }
-        assert_eq!(said(|n| n.port = 0), Err("The port of \"Meter\" is from 1 to 65535.".into()));
+        assert_eq!(said(|n| n.connector = format!(" {} ", CONNECTOR.to_uppercase())), Ok(()));
+        assert_eq!(said(|n| n.connector = String::new()), Ok(()));
+        assert_eq!(said(|n| n.connector = "vms.example".into()), Err("The connector of \"Meter\" is not valid.".into()));
         assert_eq!(said(|n| n.unit = 256), Err("The unit of \"Meter\" is from 0 to 255.".into()));
         assert_eq!(said(|n| n.address = 65_536), Err("The address of \"Meter\" is from 0 to 65535.".into()));
         assert_eq!(said(|n| (n.address, n.value_type) = (65_535, ValueType::Int32)), Err("The value of \"Meter\" takes two registers: its address is at most 65534.".into()));
@@ -992,8 +986,8 @@ pub(crate) mod tests {
         assert_eq!(said(|n| n.every = 1), Ok(()));
         assert_eq!(device_of("0::1", 502), device_of("::1", 502));
         assert_eq!((device_of("[0:0::1]", 502), device_of("VMS.Example", 502)), ("[::1]:502".to_string(), "vms.example:502".to_string()));
-        assert_eq!((Reading::default().lacks(), Writing::default().lacks()), (Some("a host"), Some("a host")));
-        assert_eq!(Reading { host: "a".into(), name: String::new(), ..Reading::default() }.lacks(), Some("a name for its value"));
+        assert_eq!((Reading::default().lacks(), Writing::default().lacks()), (Some("a connector"), Some("a connector")));
+        assert_eq!(Reading { name: String::new(), ..reading() }.lacks(), Some("a name for its value"));
     }
 
     #[tokio::test]
@@ -1001,12 +995,13 @@ pub(crate) mod tests {
         let device = stand_in().await;
         device.registers.lock().unwrap().insert(0, 215);
         let devices = Devices::default();
-        let node = Reading { factor: 0.1, ..reading(device.port) };
-        assert_eq!(devices.read(&node).await, Ok("21.5".into()));
-        let writing = Writing { host: node.host.clone(), port: node.port, value_type: ValueType::Int32, value: Some(-2.0), address: 4, ..Writing::default() };
+        let at = target(device.port);
+        let node = Reading { factor: 0.1, ..reading() };
+        assert_eq!(devices.read(&at, &node).await, Ok("21.5".into()));
+        let writing = Writing { value_type: ValueType::Int32, value: Some(-2.0), address: 4, ..Writing::default() };
         let (ask, _) = writing.ask(None).unwrap();
-        assert_eq!(devices.write(&writing, &ask).await, Ok(()));
-        assert_eq!(devices.read(&Reading { value_type: ValueType::Int32, address: 4, ..reading(device.port) }).await, Ok("-2".into()));
+        assert_eq!(devices.write(&at, &writing, &ask).await, Ok(()));
+        assert_eq!(devices.read(&at, &Reading { value_type: ValueType::Int32, address: 4, ..reading() }).await, Ok("-2".into()));
         assert_eq!(connections(&device), 1);
     }
 
@@ -1016,10 +1011,10 @@ pub(crate) mod tests {
         device.registers.lock().unwrap().insert(0, 1);
         let devices = Devices::default();
         *device.mood.lock().unwrap() = Mood::Late;
-        assert_eq!(devices.read(&reading(device.port)).await, Err(link(SILENT)));
+        assert_eq!(devices.read(&target(device.port), &reading()).await, Err(link(SILENT)));
         *device.mood.lock().unwrap() = Mood::Good;
         device.registers.lock().unwrap().insert(0, 2);
-        assert_eq!(devices.read(&reading(device.port)).await, Ok("2".into()));
+        assert_eq!(devices.read(&target(device.port), &reading()).await, Ok("2".into()));
         assert_eq!(connections(&device), 2);
     }
 
@@ -1028,14 +1023,14 @@ pub(crate) mod tests {
         let device = stand_in().await;
         let devices = Devices::default();
         *device.mood.lock().unwrap() = Mood::Closes;
-        assert_eq!(devices.read(&reading(device.port)).await, Ok("0".into()));
+        assert_eq!(devices.read(&target(device.port), &reading()).await, Ok("0".into()));
         tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(devices.read(&reading(device.port)).await, Ok("0".into()), "the end was seen before the request");
+        assert_eq!(devices.read(&target(device.port), &reading()).await, Ok("0".into()), "the end was seen before the request");
         *device.mood.lock().unwrap() = Mood::Garbage;
         tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(devices.read(&reading(device.port)).await, Err(link(NOT_MODBUS)));
+        assert_eq!(devices.read(&target(device.port), &reading()).await, Err(link(NOT_MODBUS)));
         *device.mood.lock().unwrap() = Mood::Refuses;
-        assert!(matches!(devices.read(&reading(device.port)).await, Err(Fault::Device(_))));
+        assert!(matches!(devices.read(&target(device.port), &reading()).await, Err(Fault::Device(_))));
         assert_eq!(connections(&device), 4);
     }
 

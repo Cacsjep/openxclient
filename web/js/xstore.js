@@ -1,4 +1,4 @@
-// The XRules and data points as last read, for the tree and the page (xrules.js, xpoints.js), their folder in the tree
+// The XRules, connectors and data points as last read, for the tree and the page (xrules.js, xconnectors.js, xpoints.js), their folder in the tree
 // under "Rules and events", and what is done to a rule from the tree and the page alike. Read when the folder is first
 // opened or the page is, and again after every change; administrators only.
 import { get, put, del } from './api.js';
@@ -19,17 +19,25 @@ let points = null;
 let pointsError = '';
 let pointsAsked = 0;
 let pointsBusy = 0;
+let connectors = null;
+let connectorsError = '';
+let connectorsAsked = 0;
+let connectorsBusy = 0;
 const listeners = new Set();
 const pointListeners = new Set();
+const connectorListeners = new Set();
 const written = new Set();
 const deleting = new Set();
-onReset(() => { asked++; list = null; error = ''; pointsAsked++; points = null; pointsError = ''; });
+onReset(() => { asked++; list = null; error = ''; pointsAsked++; points = null; pointsError = ''; connectorsAsked++; connectors = null; connectorsError = ''; });
 export const xrulesList = () => list;
 export const xrulesError = () => error;
 export const xpointsList = () => points;
 export const xpointsError = () => pointsError;
+export const xconnectorsList = () => connectors;
+export const xconnectorsError = () => connectorsError;
 export function whenXRulesChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function whenXPointsChange(fn) { pointListeners.add(fn); return () => pointListeners.delete(fn); }
+export function whenXConnectorsChange(fn) { connectorListeners.add(fn); return () => connectorListeners.delete(fn); }
 /** `fn(id, rule)` after a rule was switched on or off here (`rule` as stored) or deleted (null). */
 export function whenRuleWritten(fn) { written.add(fn); return () => written.delete(fn); }
 export const beingDeleted = (id) => deleting.has(id);
@@ -65,10 +73,27 @@ export async function loadPoints() {
   if (mine === pointsAsked) tell(pointListeners);
 }
 
+export const readConnectors = async () => ((await get('connectors')).connectors || []).sort(byNameOf);
+/** Reads the connectors again. Listeners hear only of a change: the page of the connectors asks every few seconds. */
+export async function loadConnectors() {
+  const mine = ++connectorsAsked;
+  connectorsBusy += 1;
+  const was = JSON.stringify([connectors, connectorsError]);
+  try {
+    const all = await readConnectors();
+    if (mine === connectorsAsked) { connectors = all; connectorsError = ''; }
+  } catch (e) {
+    if (mine === connectorsAsked) connectorsError = e.message;
+  }
+  connectorsBusy -= 1;
+  if (mine === connectorsAsked && JSON.stringify([connectors, connectorsError]) !== was) tell(connectorListeners);
+}
+
 export const needXRules = () => {
   if (!S.admin) return;
   if (!list && !busy && !error) loadXRules();
   if (!points && !pointsBusy && !pointsError) loadPoints();
+  if (!connectors && !connectorsBusy && !connectorsError) loadConnectors();
 };
 
 /** `wanted`, with a number after it where one of `others` has that name already. */
@@ -130,7 +155,7 @@ export function ruleActions(rule) {
 
 const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
 
-/** The folder "XRules": "Data points" with the data points and then the rules; one that is off is shown as a rule of Milestone that is off. */
+/** The folder "XRules": "Data points", "Connectors" and then the rules; one that is off is shown as a rule of Milestone that is off. */
 export function xrulesNode() {
   const rules = list
     ? (list.length ? list.map((r) => ({ key: `xrules/${r.id}`, kind: 'xrule', title: r.name, icon: 'flow', tone: r.enabled ? '' : 'off', tip: [r.name, r.enabled ? null : 'Switched off'].filter(Boolean).join('\n'), rule: r }))
@@ -138,5 +163,8 @@ export function xrulesNode() {
     : [error ? note('xrules/failed', 'Could not read them. Press F5 to try again.', error) : note('xrules/wait', 'Reading…')];
   const data = points ? points.map((p) => ({ key: `xrules/points/${p.id}`, kind: 'xpoint', title: p.name, icon: p.kind === 'switch' ? 'toggleon' : 'database', tip: p.name, point: p }))
     : pointsError ? [note('xrules/nopoints', 'Could not read them. Press F5 to try again.', pointsError)] : [];
-  return { key: 'xrules', kind: 'xrfolder', title: 'XRules', icon: 'flow', kids: [{ key: 'xrules/points', kind: 'xpoints', title: 'Data points', icon: 'database', kids: data }, ...rules] };
+  const links = connectors ? connectors.map((c) => ({ key: `xrules/connectors/${c.id}`, kind: 'xconnector', title: c.name, icon: 'link', tone: c.enabled ? '' : 'off', tip: [c.name, c.enabled ? null : 'Switched off'].filter(Boolean).join('\n'), connector: c }))
+    : connectorsError ? [note('xrules/noconnectors', 'Could not read them. Press F5 to try again.', connectorsError)] : [];
+  return { key: 'xrules', kind: 'xrfolder', title: 'XRules', icon: 'flow', kids: [{ key: 'xrules/points', kind: 'xpoints', title: 'Data points', icon: 'database', kids: data },
+    { key: 'xrules/connectors', kind: 'xconnectors', title: 'Connectors', icon: 'link', kids: links }, ...rules] };
 }

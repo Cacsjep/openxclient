@@ -89,7 +89,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   live, tested and logged; the events that come in; HTTP requests that arrive start a rule, and an action sends one;
   values picked from what arrives are used in places, data points and conditions; the recording of a camera is
   started, stopped or made for some seconds; Modbus TCP devices are read (a
-  change or every reading starts a rule) and written.
+  change or every reading starts a rule) and written, each set up once as a connector (name, host, port, switch, state, test).
   Built, not yet seen working against a real system; no request was sent to or from a real device, and no real
   Modbus device was read or written.
 - XRules "Metadata arrives" (4.5.15, 4.5.16): a metadata device is followed live and starts a rule at a matching object

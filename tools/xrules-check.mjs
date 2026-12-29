@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { bare, isStep, restored, keeps, draftOf } from '../web/js/xsecret.js';
 import { differs } from '../web/js/xwords.js';
 import { N, HELP, curl, callUrl, gets, sample } from '../web/js/xhelp.js';
-import { problems, pathOk, pickNameOk, metaPathOk, META } from '../web/js/xcheck.js';
+import { problems, connectorProblems, pathOk, pickNameOk, metaPathOk, META } from '../web/js/xcheck.js';
 import { pickNames, liveStatus, runStatus } from '../web/js/xwords.js';
 import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
@@ -95,12 +95,18 @@ assert.deepEqual(bad(picks([{ name: '1', from: 'json', path: 'a' }, { name: 't',
 assert.deepEqual(bad(picks([{ name: 't', from: 'field', path: 'key' }], { auth: 'query', name: 'key' })), ['pickPath:0']);
 
 // Modbus.
-const modbus = (patch) => ({ kind: 'modbus', host: '192.0.2.10', port: 502, unit: 1, table: 'holding', address: 0, type: 'uint16', factor: 1, every: 5, fires: 'change', name: 'value', ...patch });
+const modbus = (patch) => ({ kind: 'modbus', connector: 'c1', unit: 1, table: 'holding', address: 0, type: 'uint16', factor: 1, every: 5, fires: 'change', name: 'value', ...patch });
 assert.deepEqual(bad(modbus({})), []);
-for (const host of ['plc.vms.example', '::1', '[2001:db8::1]', '']) assert.deepEqual(bad(modbus({ host })), [], host);
-for (const host of ['a b', 'vms.example:502', 'http://vms.example', '224.0.0.1']) assert.deepEqual(bad(modbus({ host })), ['host'], host);
-assert.deepEqual(bad(modbus({ port: 0, unit: 256, address: 65536, factor: 0, every: 3601, name: 'rule' })), ['port', 'unit', 'address', 'factor', 'every', 'valueName']);
-assert.deepEqual(bad(modbus({ port: 65535, unit: 255, address: 65535 })), []);
+assert.deepEqual(bad(modbus({ unit: 256, address: 65536, factor: 0, every: 3601, name: 'rule' })), ['unit', 'address', 'factor', 'every', 'valueName']);
+assert.deepEqual(bad(modbus({ unit: 255, address: 65535 })), []);
+
+// The host and port of a connector.
+const link = (host, port = 502) => connectorProblems(host, port).map((p) => p.field);
+for (const host of ['192.0.2.10', 'plc.vms.example', '::1', '[2001:db8::1]']) assert.deepEqual(link(host), [], host);
+for (const host of ['', ' ', 'a b', 'vms.example:502', 'http://vms.example', '224.0.0.1']) assert.deepEqual(link(host), ['host'], host);
+for (const port of [1, 65535]) assert.deepEqual(link('vms.example', port), [], port);
+for (const port of [0, 65536, 1.5, NaN]) assert.deepEqual(link('vms.example', port), ['port'], port);
+assert.deepEqual(connectorProblems('', 502), [{ field: 'host', said: 'A connector needs a host.' }]);
 assert.deepEqual(bad(modbus({ type: 'float32', address: 65535 })), ['address']);
 assert.deepEqual(bad(modbus({ every: 1, fires: 'always' })), ['every']);
 const write = (patch) => modbus({ kind: 'modbusWrite', value: 0, ...patch });
@@ -199,7 +205,7 @@ console.log('XRules metadata: in order.');
 // ---------- the help
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-const sources = Object.fromEntries(['src/xhttp.rs', 'src/api.rs', 'src/api/xrules.rs', 'src/xrules.rs', 'src/xmodbus.rs', 'src/xengine.rs', 'src/wall.rs', 'src/points.rs', 'src/xmeta.rs'].map((f) => [f, read(f)]));
+const sources = Object.fromEntries(['src/xhttp.rs', 'src/api.rs', 'src/api/xrules.rs', 'src/xrules.rs', 'src/xmodbus.rs', 'src/xengine.rs', 'src/wall.rs', 'src/points.rs', 'src/xmeta.rs', 'src/connectors.rs'].map((f) => [f, read(f)]));
 /** The number a pattern finds in a Rust file; `8 * 1024` and `86_400` are read as written. */
 function rust(file, pattern) {
   const found = pattern.exec(sources[file]);
@@ -224,7 +230,7 @@ const service = {
   around: rust('src/xrules.rs', /seconds\(\*before, 0, ([\d_]+),/),
   modbusEvery: rust('src/xmodbus.rs', /if !\(1\.\.=(\d+)\)\.contains\(&self\.every\)/),
   alwaysLeast: rust('src/xmodbus.rs', /Fires::Always && self\.every < (\d+)/),
-  devices: constant('src/xmodbus.rs', 'DEVICES_AT_MOST'), polled: constant('src/xengine.rs', 'POLLED_AT_MOST'),
+  connectors: constant('src/connectors.rs', 'AT_MOST_OF_A_KIND'), polled: constant('src/xengine.rs', 'POLLED_AT_MOST'),
   wallCameras: constant('src/wall.rs', 'CAMERAS_AT_MOST'), wallSources: constant('src/wall.rs', 'SOURCES_AT_MOST'),
   wallCell: rust('src/wall.rs', /!\(1\.\.=(\d+)\)\.contains\(&c\)/),
   forLeast: constant('src/wall.rs', 'FOR_LEAST'), forMost: constant('src/wall.rs', 'FOR_MOST'),

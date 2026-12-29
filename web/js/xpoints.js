@@ -35,7 +35,7 @@ export async function pickPoint(now = '') {
 }
 
 const field = (label, value, more = {}) => h('ak-field', { label, value: String(value ?? ''), maxlength: '60', ...more });
-const onOff = (on, more = {}) => {
+export const onOff = (on, more = {}) => {
   const s = h('ak-switch', { checked: on ? true : null, ...more }, on ? 'On' : 'Off');
   s.addEventListener('change', () => { s.lastChild.textContent = s.checked ? 'On' : 'Off'; });
   return s;

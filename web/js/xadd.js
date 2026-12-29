@@ -5,7 +5,7 @@ import { h, icon, fill, matches, choiceChips } from './util.js';
 const WORDS = {
   event: 'milestone motion alarm trigger camera input',
   hook: 'webhook api rest incoming url call',
-  modbus: 'plc register coil sensor read',
+  modbus: 'plc register coil sensor read connector',
   metadata: 'onvif person vehicle plate analytics object',
   time: 'timer cron interval daily every',
   button: 'manual test press start',
@@ -24,7 +24,7 @@ const WORDS = {
   output: 'relay door gate light siren',
   record: 'recording start stop video manual rec',
   point: 'counter count increment variable set',
-  modbusWrite: 'plc relay coil register set',
+  modbusWrite: 'plc relay coil register set connector',
   http: 'webhook api rest call notify outgoing url',
 };
 const FAMILY_WORDS = { event: 'starts a rule', state: 'true or false', logic: 'between', action: 'does something' };

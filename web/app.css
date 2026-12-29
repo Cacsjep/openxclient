@@ -2497,3 +2497,5 @@ p.bad.xr-none, .xr-note.bad { color: var(--red); }
 .xr-textval { display: block; width: 100%; min-width: 120px; max-width: 260px; }
 .xr-acts { white-space: nowrap; }
 .xr-acts .pill { margin-left: 6px; }
+.xr-connectors td:is(:nth-child(3), :nth-child(5)) { white-space: nowrap; }
+.xr-connectors .said { white-space: normal; } /* why a device cannot be reached is a sentence */

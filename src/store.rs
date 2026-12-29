@@ -107,6 +107,7 @@ impl Store {
              CREATE TABLE IF NOT EXISTS open_tasks(id TEXT PRIMARY KEY, what TEXT NOT NULL, time TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS walls(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS points(id TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS connectors(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS xrules(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS xrule_log(id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, rule TEXT NOT NULL, name TEXT NOT NULL, test INTEGER NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS dashboards(id TEXT PRIMARY KEY, json TEXT NOT NULL);
@@ -437,6 +438,20 @@ impl Store {
         self.delete("points", "the removal of the data point", id)
     }
 
+    // ---------- connectors (connectors.rs, which alone writes them: it sets their times)
+
+    pub fn connectors(&self) -> Vec<crate::connectors::Connector> {
+        self.read("connectors")
+    }
+
+    pub fn try_save_connector(&self, c: &crate::connectors::Connector) -> Result<(), String> {
+        self.upsert("connectors", "the connector", c.id, c)
+    }
+
+    pub fn try_delete_connector(&self, id: Uuid) -> Result<(), String> {
+        self.delete("connectors", "the removal of the connector", id)
+    }
+
     // ---------- rules of XRules and their run log (xengine.rs, which alone writes them)
 
     pub fn xrules(&self) -> Vec<crate::xrules::Rule> {
@@ -445,6 +460,15 @@ impl Store {
 
     pub fn try_save_xrule(&self, r: &crate::xrules::Rule) -> Result<(), String> {
         self.upsert("xrules", "the rule", r.id, r)
+    }
+
+    /// The rules as their rows hold them, for what changes those an earlier version wrote (connectors.rs).
+    pub fn xrules_as_written(&self) -> Vec<serde_json::Value> {
+        self.read("xrules")
+    }
+
+    pub fn try_save_xrule_as_written(&self, id: Uuid, rule: &serde_json::Value) -> Result<(), String> {
+        self.upsert("xrules", "the rule", id, rule)
     }
 
     pub fn try_delete_xrule(&self, id: Uuid) -> Result<(), String> {

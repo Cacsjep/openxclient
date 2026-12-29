@@ -147,7 +147,7 @@ Everything that is OpenXClient's own (not Milestone's) is for administrators onl
 Decided by path in `admin_only(method, path)`, whatever the method: `settings` (server report and
 certificate included), `statistics`, `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,
 `groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards, maps and tile servers made, changed, copied, deleted and read whole with their roles; a tile-server entry is never read with its key), `xrules` (the rules of XRules, their run log and its clearing, tests, actions by hand, button presses and live socket; the XVideo-Wall socket `/api/wall` is
-open to every signed-in user), `points` (data points), `viewing/viewgroups` (Milestone's top-level view groups and deleting an
+open to every signed-in user), `points` (data points), `connectors` (the connections of XRules), `viewing/viewgroups` (Milestone's top-level view groups and deleting an
 empty one), `status/mobile` (who uses the mobile app is personal), `status/online` (who is connected: the same), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
 `rules.unreadable`, 409 otherwise; the one exception, undoing a look-ahead Milestone took as a rule, is
 in 6.17). `/api/data` and `/api/data/local` answer a non-administrator the same shape with empty groups
@@ -221,7 +221,7 @@ as text. The service downloads and runs nothing.
   ids and a node's label (4.5.15), passes). Picked text can
   still reach a model through what an action said (`xrules_log`) and through the text of a text data point
   (`points_list`): it is outside text, like a name from Milestone (0.3). A kept secret of a request is not sent to another server: a
-  changed server or way to sign in, and switching "Accept any certificate" on, asks for it again. In the page a
+  changed server or way to sign in, and switching "Allow untrusted certificate" on, asks for it again. In the page a
   typed secret is no step of undo and no step brings one back (`xsecret.js`). **Headers, address and body of a request are no secrets**:
   every administrator reads them.
 - Factory logins tried by a scan are kept in memory for about 30 minutes, then dropped.
@@ -493,7 +493,7 @@ different ways, and must come out the same; what follows `://` starts with the n
   the node is for. It can therefore reach whatever listens on the computer of the service, this service too (the
   limits of a hook and of 60 runs a minute end a rule that calls itself).
 - No redirect, no proxy, 10 s for the whole, 64 KB of the answer read and thrown away, never retried. The
-  certificate is checked unless the node says "Accept any certificate" (off by default).
+  certificate is checked unless the node says "Allow untrusted certificate" (off by default).
 - Of the answer only the status number is kept. The run log and the log hold no address, header or body.
 
 ### 5.13 Modbus devices
@@ -502,16 +502,16 @@ The two Modbus nodes of XRules (`xmodbus.rs`, 4.5.15). **Modbus TCP has no sign-
 reaches the device can read and write it, and whoever is on the way can read and change what is sent. The docs
 say so.
 
-- The device is chosen by an administrator in a rule; the address is always the saved node's, never a request's
-  ("Read now" takes a rule id and a node id). The host is checked as that of an HTTP request (5.12): a written
+- The device is a connector (`connectors.rs`, 4.5.15) an administrator made; the address is always the saved connector's, never a request's
+  ("Read now" takes a rule id and a node id, "Test" the id of a connector: it connects and closes, nothing is read or written). The host is checked as that of an HTTP request (5.12): a written
   address, and again what a name resolves to, never link-local, multicast or what names no single computer; this
   computer and the network are allowed. No proxy, nothing is followed or passed on.
 - **A device's answer is hostile input**: the header is checked (transaction id, protocol id, length 3 to 254,
   unit) before the rest is read, never more than 260 bytes, function, byte count and the echo of a write exactly.
   After anything but an answer the connection is closed, and one with something unread or an end on it is not
   used again, so a late answer is never taken for the next request.
-- Time limits and upper ends: 4.5.15; at most 32 different devices named by rules that are on. A write is never
-  retried. A node that lacks something (no host) sends nothing, and an empty host is never looked up. Nothing a model of the assistant can call reads
+- Time limits and upper ends: 4.5.15; at most 32 Modbus connectors. A write is never
+  retried. A node that lacks something (no connector), or whose connector is off, sends nothing, and an empty host is never looked up. Nothing a model of the assistant can call reads
   or writes a device (`NOT_TOOLS`).
 
 End of the guide.

@@ -39,7 +39,7 @@ function block(b) {
 
 /**
  * Opens the dialog of node `id`. `page`: `node(id)`, `nodes()` and `wires()` (the rule as the canvas has it),
- * `stored(id)`, `points()`, `apply(node)`, `save()`, `test(id)`, `press(id)`, `readNow(id)` (each a promise),
+ * `stored(id)`, `points()`, `connectors()`, `apply(node)`, `save()`, `test(id)`, `press(id)`, `readNow(id)` (each a promise),
  * `runNow(id)` (asks first; true once it ran), `blocked()` and `pressBlocked()` (why a button is off, or ''), and
  * `closed(dialog)`. Answers { changed(), apply(), close(), refresh(), redraw(), ran(row) }, or null.
  */
@@ -68,7 +68,7 @@ export function nodeDialog(id, page) {
     help.scrollTop = at;
   };
 
-  const makeForm = () => nodeForm({ node: () => copy, update: (next) => { copy = next; typed(); }, nodes, wires: page.wires, stored: () => page.stored(id), points: page.points });
+  const makeForm = () => nodeForm({ node: () => copy, update: (next) => { copy = next; typed(); }, nodes, wires: page.wires, stored: () => page.stored(id), points: page.points, connectors: page.connectors });
   let form = null;
 
   // ---------- the node's own buttons
@@ -143,8 +143,10 @@ export function nodeDialog(id, page) {
     apply: () => { apply(); d?.close(); },
     close: () => { done = true; d?.close(); },
     refresh,
-    /** The data points arrived: the lists of the form are made anew. */
+    /** The data points or connectors arrived: the lists of the form are made anew. */
     redraw: () => {
+      // Not made anew for Modbus: a connector made from its list is chosen by the form that asked.
+      if (!done && ['modbus', 'modbusWrite'].includes(kind)) return form.redraw();
       if (done || !['compare', 'point'].includes(kind)) return;
       const next = makeForm();
       form.el.replaceWith(next.el);

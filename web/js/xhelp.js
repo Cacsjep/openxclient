@@ -37,7 +37,7 @@ export const N = {
   recordFor: 86400, // xrules.rs (tidy_node, Record)
   modbusEvery: 3600, // xmodbus.rs (Reading)
   alwaysLeast: 2, // xmodbus.rs (Reading, at every reading)
-  devices: 32, // xmodbus.rs DEVICES_AT_MOST
+  connectors: 32, // connectors.rs AT_MOST_OF_A_KIND
   polled: 200, // xengine.rs POLLED_AT_MOST
   wallCameras: 16, // wall.rs CAMERAS_AT_MOST
   wallSources: 64, // wall.rs SOURCES_AT_MOST
@@ -173,7 +173,8 @@ function wordExample(node) {
 const bits = (node) => node.table === 'coil' || node.table === 'input';
 const factorOf = (node) => (Number.isFinite(node.factor) && node.factor !== 0 ? node.factor : 1);
 const deviceTerms = [
-  ['Unit', 'the number of the device behind this host, often 1'],
+  ['Connector', 'the device, set up once under XRules, Connectors'],
+  ['Unit', 'the number of the device behind the connector’s address, often 1'],
   ['Address', 'as it is sent: the first is **0**. Many manuals count from 1, or write 40001 for holding register 0: if a value looks wrong, try one less.'],
 ];
 
@@ -225,7 +226,7 @@ export const HELP = {
       { h: 'What it sends' },
       { p: 'In the address, the headers and the body these are filled in: `{rule}`, `{time}`, `{event}`, `{source}`, `{eventId}`, `{sourceId}`, `{sourceType}`, the names of picked values and `{point:Name}` for a data point. The server’s name in the address is written out.' },
       { p: `A request is sent once and has ${N.sendSeconds} seconds. A redirect is not followed. An answer of 200 to 299 counts as done, any other as failed with its number, in the run log.` },
-      { quiet: 'A password, token or key is stored encrypted and never shown again. It is typed again when the address is changed to another server, when the sign-in is changed and when “Accept any certificate” is switched on. That switch is for a device that signs its own certificate.' },
+      { quiet: 'A password, token or key is stored encrypted and never shown again. It is typed again when the address is changed to another server, when the sign-in is changed and when “Allow untrusted certificate” is switched on. That switch is for a device that signs its own certificate.' },
       { quiet: 'Headers, address and body are no place for secrets: every administrator can read them.' },
     ],
     limits: () => [{ lim: `Up to ${N.headers} headers · a body up to ${N.sentKb} KB.` }],
@@ -255,7 +256,7 @@ export const HELP = {
         { quiet: 'The first reading after a save or a restart is not a change. Modbus has no sign-in and no encryption: keep devices on a network you trust.' },
       ];
     },
-    limits: () => [{ lim: `Every 1 to ${N.modbusEvery} s, at every reading ${N.alwaysLeast} s or more · a rule acts ${N.acts} times a minute, all nodes together · ${N.polled} such nodes in rules that are on, ${N.devices} different devices.` }],
+    limits: () => [{ lim: `Every 1 to ${N.modbusEvery} s, at every reading ${N.alwaysLeast} s or more · a rule acts ${N.acts} times a minute, all nodes together · ${N.polled} such nodes in rules that are on, ${N.connectors} Modbus connectors.` }],
   },
   modbusWrite: {
     doc: 'write-a-value',
@@ -276,7 +277,7 @@ export const HELP = {
         { quiet: 'Modbus has no sign-in and no encryption: keep devices on a network you trust.' },
       ];
     },
-    limits: () => [{ lim: `A rule acts ${N.acts} times a minute · ${N.devices} different devices in rules that are on.` }],
+    limits: () => [{ lim: `A rule acts ${N.acts} times a minute · ${N.connectors} Modbus connectors.` }],
   },
   metadata: {
     doc: 'metadata-arrives',

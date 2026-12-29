@@ -729,7 +729,7 @@ const CANNOT_READ: &str = "The stored password, token or key cannot be read. Typ
 /// Why a request got no answer, without the address: it may hold what must not be written down.
 fn unanswered(e: reqwest::Error) -> String {
     if crate::milestone::is_untrusted(&e) {
-        "The certificate of the server is not trusted. “Accept any certificate” on the node is for a device with its own"
+        "The certificate of the server is not trusted. “Allow untrusted certificate” on the node is for a device with its own"
     } else if e.is_timeout() {
         "No answer in time. It may have arrived all the same"
     } else if e.is_connect() {

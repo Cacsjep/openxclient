@@ -8,6 +8,7 @@ mod av1;
 mod catalog;
 mod changes;
 mod command;
+mod connectors;
 mod datafolder;
 mod dxf;
 mod events;
@@ -380,7 +381,8 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     let live = live::Live::new(conn.clone(), recorders.clone(), store.clone());
     let wall = wall::Wall::new(store.clone(), conn.clone());
     let points = points::Points::new(store.clone());
-    let xrules = xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone(), live.clone());
+    let connectors = connectors::Connectors::new(store.clone());
+    let xrules = xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone(), connectors.clone(), live.clone());
     let state = Arc::new(AppState {
         store: store.clone(),
         conn: conn.clone(),
@@ -394,6 +396,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         ptz: ptz::Ptz::new(live.clone()),
         wall,
         points,
+        connectors,
         xrules,
         live,
         recorders,
