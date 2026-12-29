@@ -458,7 +458,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "xrules_log",
         area: "rules",
-        about: "The newest rows of the run log of XRules: which rule ran or was stopped, when and with what outcome. Administrators only.",
+        about: "The newest rows of the run log of XRules: which rule ran or was stopped, when, with what outcome and what started it (`cause`: ids of the event type and its source, or the label of the node). Administrators only.",
         says: "XRules run log read",
         class: Read,
         method: "GET",

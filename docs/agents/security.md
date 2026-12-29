@@ -206,7 +206,8 @@ as text. The service downloads and runs nothing.
 - **The secrets of the HTTP nodes of XRules** (password, token, key of a `http` or `hook` node) are sealed like the
   service account's password (DPAPI) inside the stored rule. No answer carries them, sealed or not (`Rule::shown`:
   `{"set":true}`); the address of a hook goes to administrators only, and not to the assistant's model (its
-  `xrules_list` holds the kinds of the nodes only, and `xrules_log` not the picked values of a run). Picked text can
+  `xrules_list` holds the kinds of the nodes only, and `xrules_log` not the picked values of a run, while its `cause`,
+  ids and a node's label (4.5.15), passes). Picked text can
   still reach a model through what an action said (`xrules_log`) and through the text of a text data point
   (`points_list`): it is outside text, like a name from Milestone (0.3). A kept secret of a request is not sent to another server: a
   changed server or way to sign in, and switching "Accept any certificate" on, asks for it again. In the page a

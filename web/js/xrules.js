@@ -1,6 +1,6 @@
 // XRules, the page of the rule engine, for administrators: the canvas of the rule chosen in the tree (xcanvas.js)
-// with the settings of the selected node (xnode.js), below it the events that come in and the runs of the rules
-// (xbottom.js). The keys: `xrules` the start, `xrules/<id>` a rule, `xrules/new` one not stored yet (`xrules/add` and
+// with the settings of the selected node (xnode.js), below it the log of the events that come in and the runs of the
+// rules (xbottom.js). The keys: `xrules` the start, `xrules/<id>` a rule, `xrules/new` one not stored yet (`xrules/add` and
 // `xrules/copy/<id>`, a copy of a rule, become it), `xrules/points` the data points (xpoints.js), `xrules/points/<id>` the same
 // with one marked; the page stays from one to the other (`move`). A socket (`/api/xrules/live`) says what
 // happens while it is open. A rule is edited as a draft and stored by Save; on and off are written at once.
@@ -12,7 +12,7 @@ import { xrulesList, xrulesError, loadXRules, whenXRulesChange, whenRuleWritten,
 import { ruleCanvas } from './xcanvas.js';
 import { liveStatus, runStatus, runNodes, canonical, copyOf } from './xwords.js';
 import { nodePanel, describe, titleOf, learnNames, usePoints, pointSays } from './xnode.js';
-import { feedPanel, runsPanel } from './xbottom.js';
+import { logPanel } from './xbottom.js';
 import { pointsView, editPoint } from './xpoints.js';
 
 const SPLIT = 'oxc.xrules.split'; // the share of the height the rules take, in per cent
@@ -105,8 +105,9 @@ export function xrulesPage(main, { chrome, param }) {
   editor.append(h('div', { class: 'xr-main' }, stage, widthHandle, panelBox));
 
   const pointList = pointsView({ told: (list) => { points = list; usePoints(list); renamed(); if (selected) paintPanel(); } });
-  const feed = feedPanel({ use: useEvent });
-  const runs = runsPanel({
+  const log = logPanel({
+    use: useEvent,
+    onRulePage: () => !!draft,
     rule: () => (draft && base ? base : null),
     rules: () => rules,
     show: (row) => (row ? startReplay(row) : endReplay()),
@@ -117,8 +118,7 @@ export function xrulesPage(main, { chrome, param }) {
 
   const top = h('div', { class: 'xr-top' });
   const handle = h('div', { class: 'xr-split', role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': 'Height of the rules', tabindex: '0' });
-  const bottom = h('div', { class: 'xr-bottom' }, feed.el, runs.el);
-  const page = h('div', { class: 'xr-page' }, top, handle, bottom);
+  const page = h('div', { class: 'xr-page' }, top, handle, log.el);
   fill(main, page);
 
   // ---------- the height of the two halves
@@ -176,7 +176,7 @@ export function xrulesPage(main, { chrome, param }) {
     replay = null;
     canvas.setRule(draft, { same: false });
     watch();
-    runs.ruleChanged();
+    log.ruleChanged();
     paint();
     learn();
   }
@@ -190,7 +190,7 @@ export function xrulesPage(main, { chrome, param }) {
     status = null;
     replay = null;
     watch();
-    runs.ruleChanged();
+    log.ruleChanged();
     paint();
   }
 
@@ -322,7 +322,7 @@ export function xrulesPage(main, { chrome, param }) {
         }
         // The same rule to the canvas, also where the service has given it its id.
         if (untouched || wasNew) canvas.setRule(draft, { same: true });
-        if (wasNew) { watch(); runs.ruleChanged(); rekey(`xrules/${r.id}`); }
+        if (wasNew) { watch(); log.ruleChanged(); rekey(`xrules/${r.id}`); }
         // The service made the address of a hook and keeps the secrets: the panel says so.
         if (['hook', 'http'].includes(draft.nodes.find((n) => n.id === selected)?.kind)) paintPanel();
         status = null;
@@ -551,7 +551,7 @@ export function xrulesPage(main, { chrome, param }) {
     canvas.light(null);
     paintLive();
     paintReplay();
-    runs.close();
+    log.close();
   }
 
   async function openRun(row) {
@@ -595,7 +595,7 @@ export function xrulesPage(main, { chrome, param }) {
       watch();
       send({ feed: true });
       // What was said meanwhile is lost: read what there is.
-      if (again) { loadXRules(); runs.load(); }
+      if (again) { loadXRules(); log.load(); }
     };
     s.onmessage = (m) => {
       if (socket !== s || gone) return;
@@ -622,7 +622,7 @@ export function xrulesPage(main, { chrome, param }) {
   function heard(word) {
     if (word.row) {
       const row = word.row;
-      runs.add(row);
+      log.addRun(row);
       lastRun.set(row.rule, row);
       if (row.rule === base?.id) {
         if (!replay) for (const id of runNodes(row)) canvas.flash(id);
@@ -632,11 +632,11 @@ export function xrulesPage(main, { chrome, param }) {
       if (word.status.rule !== base?.id) return;
       status = word.status;
       paintLive();
-    } else if (word.cleared) runs.cleared();
-    else if (word.event) feed.add(word.event);
+    } else if (word.cleared) log.cleared();
+    else if (word.event) log.addEvent(word.event);
     else if (word.points) pointList.values(word.points);
     else if (word.rules) loadXRules();
-    else if (word.feedFull) feed.feedFull();
+    else if (word.feedFull) log.feedFull();
   }
 
   const ticker = setInterval(() => { if (status && !replay) paintLive(); }, 1000);
@@ -654,7 +654,7 @@ export function xrulesPage(main, { chrome, param }) {
   show(param);
   loadXRules();
   if (section !== 'points') pointList.load();
-  runs.load();
+  log.load();
   connect();
 
   return {
@@ -675,8 +675,7 @@ export function xrulesPage(main, { chrome, param }) {
       socket = null;
       try { s?.close(1000); } catch { /* gone already */ }
       canvas.stop();
-      feed.stop();
-      runs.stop();
+      log.stop();
       pointList.stop();
     },
   };

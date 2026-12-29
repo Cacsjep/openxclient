@@ -1,8 +1,8 @@
-// XRules: the canvas of one rule, nodes joined by wires that run from top to bottom: events and actions are pills, the
-// logic with one input is a chip on the wire, a join is a small box with its inputs, and a state that only one "Only if"
-// takes is said inside that chip and drawn beside it only while it is chosen. What stands in a node is chosen beside the
-// canvas by the page, which hands in the words (`describe`) and hears of every change and selection. The shape of a rule
-// is the service's (xrules.rs): kinds, inputs and limits here say the same.
+// XRules: the canvas of one rule, nodes joined by wires that run from top to bottom: events and actions are pills of one
+// line, the logic with one input is a small pill (a chip) on the wire, a join is one with its inputs, and a state that
+// only one "Only if" takes is said inside that chip and drawn beside it only while it is chosen. What stands in a node
+// is chosen beside the canvas by the page, which hands in the words (`describe`) and hears of every change and
+// selection. The shape of a rule is the service's (xrules.rs): kinds, inputs and limits here say the same.
 import { h, icon, toast } from './util.js';
 import { menuAt, closeDialogs, isMenuKey } from './ui.js';
 import { addDialog } from './xadd.js';
@@ -21,12 +21,12 @@ const STEPS_AT_MOST = 100;
 // `y` whatever its shape, so nodes with the same `x` stand on one vertical wire.
 const AXIS = 130;
 const LINE = 22;
-const PILL_H = 44;
-const CHIP_H = 28;
+const PILL_H = 30;
+const CHIP_H = 22; // chips and joins
 const GRID = 10;
-const GAP = 36; // between a node and the one below it: room for the "+" on the wire
+const GAP = 30; // between a node and the one below it: room for the "+" on the wire
 const BESIDE = 20; // between nodes side by side
-const APART = 40; // between chains that are not joined
+const APART = 32; // between chains that are not joined
 
 const snap = (v) => Math.round(v / GRID) * GRID;
 const lower = (text) => text.charAt(0).toLowerCase() + text.slice(1);
@@ -59,8 +59,8 @@ const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
-const widthGuess = (kind) => (shapeOf(kind) === 'pill' ? 210 : 140);
-const heightFor = (kind) => (shapeOf(kind) === 'chip' ? CHIP_H : PILL_H);
+const widthGuess = (kind) => (shapeOf(kind) === 'pill' ? 150 : 90);
+const heightFor = (kind) => (shapeOf(kind) === 'pill' ? PILL_H : CHIP_H);
 const FAMILIES = { event: 'Event', state: 'State', logic: 'Logic', action: 'Action' };
 /** What a kind of node is called in menus and panels, what it does in a line, and its family. */
 export const kindName = (kind) => KINDS[kind]?.name || kind;
@@ -360,7 +360,7 @@ function layout(rule, { folded, widthOf, room }) {
     let bottom = 20;
     rows.forEach((row, i) => {
       const tall = Math.max(...row.ids.map(tallOf));
-      const top = bottom + (!i ? 0 : row.split && rows[i - 1].split ? 16 : GAP);
+      const top = bottom + (!i ? 0 : row.split && rows[i - 1].split ? 12 : GAP);
       for (const id of row.ids) mid.set(id, top + tall / 2);
       bottom = top + tall;
     });
@@ -554,11 +554,16 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     space.style.height = `${bottom - origin.y + 40}px`; // room for the "+" below the lowest node
   }
 
-  /** Takes the widths as they are; true where one of them changed. */
+  /**
+   * Takes the widths as they are at rest; true where one of them changed. A node that is pointed at or chosen says more
+   * and grows to the right: it is placed, and wired, by what it is without that.
+   */
   function measureWidths() {
     let other = false;
     for (const v of views.values()) {
+      v.el.classList.add('xr-rest');
       const width = v.el.offsetWidth || v.width;
+      v.el.classList.remove('xr-rest');
       if (width !== v.width) { v.width = width; other = true; }
     }
     return other;
@@ -619,13 +624,14 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     const count = kind.in === 'joined' || kind.in === 'only' ? `, ${inputs} ${inputs === 1 ? 'input' : 'inputs'}` : '';
     v.el.setAttribute('aria-label', `${FAMILIES[kind.family]}: ${[words.title, ...words.lines, ...conditions.map((c) => conditionWords(c).text)].join(', ')}${count}${missing ? `, ${wanting.lines[0]}` : ''}`);
     const warn = missing ? h('span', { class: 'xr-warn', title: wanting.lines[0] }, icon('warn')) : null;
-    v.title = h(shape === 'chip' ? 'span' : 'div', { class: 'xr-title' });
-    v.status = h(shape === 'chip' ? 'span' : 'div', { class: 'xr-status' });
-    v.line = shape === 'chip' ? null : h('div', { class: 'xr-line' });
-    v.el.style.minWidth = shape === 'join' ? `${Math.max(110, 28 * inputsOf(node).length)}px` : '';
-    /** A port at `f` along a side of the node. */
+    v.title = h('span', { class: 'xr-title' });
+    v.status = h('span', { class: 'xr-status' });
+    v.line = h('span', { class: 'xr-line' });
+    v.el.style.minWidth = shape === 'join' ? `${Math.max(70, 20 * (inputsOf(node).length + 1))}px` : '';
+    /** A port at `f` along a side of the node, of its width at rest (`--xr-w`, inside the border). */
+    const along = (f) => `calc((var(--xr-w) - 2px) * ${f})`;
     const put = (port, side, f) => {
-      port.style.left = side === 'top' || side === 'bottom' ? `${f * 100}%` : side === 'left' ? '0' : '100%';
+      port.style.left = side === 'top' || side === 'bottom' ? along(f) : side === 'left' ? '0' : along(1);
       port.style.top = side === 'left' || side === 'right' ? `${f * 100}%` : side === 'top' ? '0' : '100%';
       return port;
     };
@@ -645,10 +651,10 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
       // Below the port, aside where a wire already runs down from it. Before the port, which lies on top of its stub.
       after = put(h('span', { class: `xr-after${taken ? ' xr-aside' : ''}` }, h('button', { type: 'button', tabindex: '-1', title: 'Add a node after this one', 'aria-label': 'Add a node after this one', onclick: () => { scroll.focus({ preventScroll: true }); openAfter(node.id); } }, '+')), side, 0.5);
     }
-    const pressed = node.kind === 'button' ? h('button', { class: 'pill tiny xr-press', type: 'button', tabindex: '-1', onclick: () => press?.(node.id) }, 'Press') : null;
-    const inside = shape === 'chip' ? [icon(ICONS[node.kind], 'xr-ico'), v.title, v.status, warn]
-      : [shape === 'pill' ? h('span', { class: 'xr-badge' }, icon(ICONS[node.kind])) : null,
-        h('div', { class: 'xr-text' }, h('div', { class: 'xr-head-line' }, v.title, warn), v.line, v.status), pressed];
+    const pressed = node.kind === 'button' ? h('button', { class: 'xr-press', type: 'button', tabindex: '-1', onclick: () => press?.(node.id) }, 'Press') : null;
+    // A pill has its icon on a tint, a state chip the icon alone, logic only its words.
+    const drawing = shape === 'pill' ? h('span', { class: 'xr-tint' }, icon(ICONS[node.kind])) : kind.family === 'state' ? icon(ICONS[node.kind], 'xr-ico') : null;
+    const inside = [drawing, v.title, warn, v.line, v.status, pressed];
     v.el.replaceChildren(...[...inside, ...ports, after, out].filter(Boolean));
     drawStatus(node.id);
     if (pressed) paintPress();
@@ -663,7 +669,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     }
   }
 
-  /** The words of a node that may change with what runs: its second line, or what a chip says after the dot. */
+  /** The words of a node: what it says when pointed at, and what may change with what runs, which shows at rest. */
   function drawStatus(id) {
     const v = views.get(id);
     const node = nodeOf(id);
@@ -674,6 +680,11 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     const tone = lines.some((l) => l.tone === 'bad') ? 'bad' : ['ok', 'off'].find((t) => lines.every((l) => l.tone === t)) || '';
     const tip = lines.map((l) => l.text).join('\n');
     const said = (text, how = tone) => h('div', { class: `xr-said${how ? ` xr-${how}` : ''}`, title: tip }, h('i', {}), h('span', {}, text));
+    // What is still to be chosen or wrong shows at rest; a state chip says it in its own words.
+    if (shape === 'chip') {
+      v.line.textContent = words.missing && KINDS[node.kind].out !== 'state' ? words.lines[0] : '';
+      v.line.hidden = !v.line.textContent;
+    }
     if (shape !== 'chip') {
       // The first of a node's lines says what is still to choose; the rest are its parameters.
       const quiet = words.missing ? words.lines[0] : words.lines.join(' · ');
@@ -681,7 +692,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
       v.title.title = words.title;
       v.line.textContent = quiet;
       v.line.title = words.lines.join('\n');
-      v.line.hidden = lines.length > 0 || !quiet;
+      v.line.hidden = !quiet;
       const seen = shape === 'join' && lines.every((l) => typeof l.seen === 'boolean') ? lines.filter((l) => l.seen).length : null;
       v.status.replaceChildren(...(!lines.length ? [] : seen === null ? [said(lines.map((l) => l.text).join(' · '))] : [said(`${seen} of ${lines.length} seen`, seen === lines.length ? 'ok' : 'off')]));
       return;
@@ -728,7 +739,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     }
     const b = boxOf(nodeOf(id));
     subs.style.left = `${b.x + b.w + 12}px`;
-    subs.style.top = `${b.y + 1}px`;
+    subs.style.top = `${b.y}px`;
   }
 
   function position(node) {
@@ -737,6 +748,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     v.el.style.left = `${b.x}px`;
     v.el.style.top = `${b.y}px`;
     v.el.style.height = `${b.h}px`;
+    v.el.style.setProperty('--xr-w', `${b.w}px`);
   }
 
   function noticed(on) {
@@ -814,6 +826,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
     }
     for (const [key, view] of wires) {
       view.group.classList.toggle('xr-sel', selected?.wire === key);
+      view.group.classList.toggle('xr-near', !!selected?.node && (view.wire.from === selected.node || view.wire.to === selected.node));
       view.group.classList.toggle('xr-lit', !!lit && lit.has(view.wire.from) && lit.has(view.wire.to));
     }
     drawSubs();
@@ -1256,7 +1269,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords, pre
       const empty = scroll.contains(e.target) && !e.target.closest('.xr-node, .xr-subs');
       wireEnd(target);
       // The node comes with its top middle where the wire was let go.
-      if (!target && empty) openAfter(from, { x: at.x - AXIS, y: Math.max(origin.y, at.y) });
+      if (!target && empty) openAfter(from, { x: at.x - AXIS, y: Math.max(origin.y, at.y - LINE + PILL_H / 2) });
       return;
     }
     drop();

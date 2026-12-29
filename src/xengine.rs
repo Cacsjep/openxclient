@@ -68,6 +68,8 @@ const LOOK: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1000 })
 /// Of the picked values of a run its row in the log keeps so many characters of each, and in all.
 const SHOWN_AT_MOST: usize = 60;
 const SHOWN_IN_ALL: usize = 400;
+/// Of each word of what started a run its row keeps so many characters.
+const CAUSE_AT_MOST: usize = 100;
 
 const NOTHING_CHOSEN: &str = "Nothing is chosen for this action";
 const NOT_CONNECTED: &str = "Not connected to Milestone";
@@ -90,8 +92,8 @@ pub enum Refused {
     Store(String),
 }
 
-/// One row of the run log. `detail` is `{passed: [node], stops: [{node, said}], actions: [Done]}`,
-/// and of a run that carried picked values `values: ["name = value"]`.
+/// One row of the run log. `detail` is `{passed: [node], stops: [{node, said}], actions: [Done],
+/// cause}` (`cause` below), and of a run that carried picked values `values: ["name = value"]`.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct LogRow {
     pub id: i64,
@@ -144,6 +146,8 @@ pub enum Told {
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Seen {
+    /// The event's id, which the row of a run it started names too; empty when it has none.
+    pub id: String,
     pub time: String,
     /// The id of the event type.
     pub event: String,
@@ -206,9 +210,12 @@ struct How {
     came: Option<Arc<Came>>,
 }
 
-/// What started a run, for the places in braces of an HTTP request. `said`: what the event and its
-/// source are called where Milestone has no item for them.
+/// What started a run, for the places in braces of an HTTP request and for its row in the log.
+/// `said`: what the event and its source are called where Milestone has no item for them. `kind`:
+/// "event", "hook", "button" or "modbus". `id`: the event's, as the feed has it; empty where none.
 struct Came {
+    kind: &'static str,
+    id: String,
     event: String,
     source: String,
     said: Option<(String, String)>,
@@ -368,6 +375,29 @@ fn shown(picks: &[Picked]) -> Vec<String> {
             (!line.is_empty()).then_some(line)
         })
         .collect()
+}
+
+/// What started a run, as its row keeps it: `{kind, at}`, of an event also `id`, `event` (the id
+/// of its type), `sourceKind` and `source` (the id of its source), of a node that is no event of
+/// Milestone `source` (its label). `kind`: "event", "hook", "button", "modbus", and without
+/// anything that came "time" (the clock) or "test" (by hand). Never anything of a request.
+fn cause(how: &How) -> Value {
+    let Some(came) = &how.came else { return json!({ "kind": if how.test { "test" } else { "time" }, "at": how.at }) };
+    let cut = |word: &str| crate::models::cut(word, CAUSE_AT_MOST);
+    let mut cause = json!({ "kind": came.kind, "at": how.at });
+    match &came.said {
+        Some((_, label)) => cause["source"] = json!(cut(label)),
+        None => {
+            let (kind, id) = came.source.split_once('/').unwrap_or((came.source.as_str(), ""));
+            cause["event"] = json!(cut(&came.event));
+            cause["sourceKind"] = json!(cut(kind));
+            cause["source"] = json!(cut(id));
+        }
+    }
+    if !came.id.is_empty() {
+        cause["id"] = json!(cut(&came.id));
+    }
+    cause
 }
 
 /// "Ran: 3 actions ok", or how many failed and why the first of them did.
@@ -739,7 +769,7 @@ impl XRules {
 
     fn pass_on(&self, event: &Event) {
         let (kind, id) = event.source.split_once('/').unwrap_or((event.source.as_str(), ""));
-        self.pass(Seen { time: event.time.clone(), event: event.kind.clone(), source_kind: kind.to_string(), source_id: id.to_string(), left_out: 0 });
+        self.pass(Seen { id: crate::models::cut(&event.id, CAUSE_AT_MOST), time: event.time.clone(), event: event.kind.clone(), source_kind: kind.to_string(), source_id: id.to_string(), left_out: 0 });
     }
 
     /// One row of the feed, at most `FEED_A_SECOND` a second.
@@ -769,7 +799,7 @@ impl XRules {
         let values = self.points.values();
         let now = now_at(Utc::now().timestamp_millis(), &values);
         let came = DateTime::parse_from_rfc3339(&event.time).ok().map(|t| t.timestamp_millis());
-        let by = Came { event: event.kind.clone(), source: event.source.clone(), said: None };
+        let by = Came { kind: "event", id: event.id.clone(), event: event.kind.clone(), source: event.source.clone(), said: None };
         let how = How { at: came.unwrap_or(now.at), test: false, act: true, came: Some(Arc::new(by)) };
         let mut due = vec![];
         for live in self.held().values_mut().filter(|l| l.rule.enabled) {
@@ -814,6 +844,8 @@ impl XRules {
     pub fn arrived(self: &Arc<Self>, at: &HookAt, came: &xhttp::Arrived) {
         // Read before the lock is taken.
         let picks = at.hook.pick(came);
+        // Its row of the feed and the row of its run carry the same.
+        let request = Uuid::new_v4().simple().to_string();
         let values = self.points.values();
         let now = now_at(Utc::now().timestamp_millis(), &values);
         let (due, rule, label) = {
@@ -822,11 +854,11 @@ impl XRules {
             let rule = live.rule.clone();
             let Some(node) = rule.node(&at.node).filter(|n| matches!(&n.kind, Kind::Hook(h) if h.key == at.hook.key && h.picks == at.hook.picks)) else { return };
             let label = if node.label.is_empty() { rule.name.clone() } else { node.label.clone() };
-            let by = Came { event: String::new(), source: String::new(), said: Some(("HTTP request".to_string(), label.clone())) };
+            let by = Came { kind: "hook", id: request.clone(), event: String::new(), source: String::new(), said: Some(("HTTP request".to_string(), label.clone())) };
             let Some(run) = live.memory.fire(&rule, &at.node, Moment { picks: &picks, ..now }) else { return };
             (live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at), rule, label)
         };
-        self.pass(Seen { time: Utc::now().to_rfc3339(), event: "http".to_string(), source_kind: "hook".to_string(), source_id: label, left_out: 0 });
+        self.pass(Seen { id: request, time: Utc::now().to_rfc3339(), event: "http".to_string(), source_kind: "hook".to_string(), source_id: label, left_out: 0 });
         crate::debug!("rule fired {} event=http node={}", crate::log::kv("rule", &rule.name), at.node);
         self.carry(due);
     }
@@ -847,7 +879,7 @@ impl XRules {
                 return Err(Refused::Invalid(OFF_TO_PRESS.to_string()));
             }
             let label = if pressed.label.is_empty() { "Button".to_string() } else { pressed.label.clone() };
-            let by = Came { event: String::new(), source: String::new(), said: Some(("Button".to_string(), label)) };
+            let by = Came { kind: "button", id: String::new(), event: String::new(), source: String::new(), said: Some(("Button".to_string(), label)) };
             let run = live.memory.fire(&rule, node, now).ok_or(Refused::Gone)?;
             live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at)
         };
@@ -974,7 +1006,7 @@ impl XRules {
                 let rule = live.rule.clone();
                 let node = rule.node(&job.node)?;
                 let label = if node.label.is_empty() { rule.name.clone() } else { node.label.clone() };
-                let by = Came { event: String::new(), source: String::new(), said: Some(("Modbus value".to_string(), label)) };
+                let by = Came { kind: "modbus", id: String::new(), event: String::new(), source: String::new(), said: Some(("Modbus value".to_string(), label)) };
                 let picks = [(job.reading.name.clone(), Some(value))];
                 let run = live.memory.fire(&rule, &job.node, Moment { picks: &picks, ..now })?;
                 Some(live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at))
@@ -1133,13 +1165,13 @@ impl XRules {
                 }),
             };
             if let Some(said) = said {
-                self.row(&rule, how.test, said, &run, &[]);
+                self.row(&rule, &how, said, &run, &[]);
             }
             return;
         }
         if !how.act {
             let done = each(&run, true, TEST_ONLY);
-            self.row(&rule, how.test, TEST_ONLY.to_string(), &run, &done);
+            self.row(&rule, &how, TEST_ONLY.to_string(), &run, &done);
             return;
         }
         match storm {
@@ -1148,7 +1180,7 @@ impl XRules {
                 let said = format!("Stopped: more than {ACTS_AT_MOST} runs in a minute");
                 crate::warn!("rule stopped for a minute {} {}", crate::log::kv("rule", &rule.name), crate::log::kv("said", &said));
                 run.actions.clear();
-                self.row(&rule, how.test, said, &run, &[]);
+                self.row(&rule, &how, said, &run, &[]);
                 return;
             }
             Storm::Act => {}
@@ -1156,7 +1188,7 @@ impl XRules {
         let Ok(place) = self.running.clone().try_acquire_owned() else {
             let said = format!("Not carried out: {RUNS_AT_ONCE} runs are being carried out already");
             let done = each(&run, false, &said);
-            self.row(&rule, how.test, said, &run, &done);
+            self.row(&rule, &how, said, &run, &done);
             return;
         };
         let hub = self.clone();
@@ -1172,7 +1204,7 @@ impl XRules {
                 };
                 done.push(hub.ended(&rule, node, result));
             }
-            hub.row(&rule, how.test, outcome(&done), &run, &done);
+            hub.row(&rule, &how, outcome(&done), &run, &done);
             hub.tell(Told::Status(rule.id));
         });
     }
@@ -1416,9 +1448,10 @@ impl XRules {
 
     // ---------- the run log
 
-    fn row(&self, rule: &Rule, test: bool, outcome: String, run: &Run, actions: &[Done]) {
+    fn row(&self, rule: &Rule, how: &How, outcome: String, run: &Run, actions: &[Done]) {
+        let test = how.test;
         crate::info!("rule ran {} test={test} {}", crate::log::kv("rule", &rule.name), crate::log::kv("outcome", &outcome));
-        let mut detail = json!({ "passed": run.passed, "stops": run.stops, "actions": actions });
+        let mut detail = json!({ "passed": run.passed, "stops": run.stops, "actions": actions, "cause": cause(how) });
         if !run.picks.is_empty() {
             detail["values"] = json!(shown(&run.picks));
         }
@@ -1671,7 +1704,7 @@ mod tests {
         assert_eq!(next_command(&mut commands).await["command"], "removeSubscription");
         send.send(event("e2")).unwrap();
         let seen = tokio::time::timeout(Duration::from_secs(5), feed.events.recv()).await.unwrap().unwrap();
-        assert_eq!((seen.event.as_str(), seen.source_kind.as_str(), seen.source_id.as_str(), seen.left_out), (MOTION, "cameras", CAM, 0));
+        assert_eq!((seen.id.as_str(), seen.event.as_str(), seen.source_kind.as_str(), seen.source_id.as_str(), seen.left_out), ("e2", MOTION, "cameras", CAM, 0));
         drop(feed);
         // The rule goes: nothing is listened for any more.
         hub.remove(rule.id).unwrap();
@@ -1717,6 +1750,51 @@ mod tests {
         let lines = shown(&picks);
         assert_eq!((lines.len(), lines.iter().map(|l| l.chars().count()).sum::<usize>()), (7, SHOWN_IN_ALL), "{lines:?}");
         assert_eq!(lines[0], format!("v0 = {}…", "x".repeat(59)));
+    }
+
+    #[tokio::test]
+    async fn the_row_of_a_run_says_what_started_it_with_ids_and_words_cut() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-cause"));
+        let point = points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        // The time is that of what started it, whatever that is.
+        let cause = |row: &LogRow| {
+            let mut cause = row.detail["cause"].clone();
+            assert!(cause.as_object_mut().unwrap().remove("at").is_some_and(|at| at.is_i64()), "{row:?}");
+            cause
+        };
+
+        let event = hub.save(counting(point, motion(), None)).unwrap().id;
+        hub.take(&ev("e1"), &HashMap::new());
+        assert_eq!(cause(&rows(&hub, 1).await[0]), json!({ "kind": "event", "id": "e1", "event": MOTION, "sourceKind": "cameras", "source": CAM }));
+        hub.test(event, "a", true).unwrap();
+        assert_eq!(cause(&rows(&hub, 2).await[1]), json!({ "kind": "test" }));
+        hub.run_now(event, "p").unwrap();
+        assert_eq!(cause(&rows(&hub, 3).await[2]), json!({ "kind": "test" }));
+        let mut long = ev("e2");
+        long.source = format!("cameras/{}", "x".repeat(300));
+        hub.take(&long, &HashMap::new());
+        assert_eq!(cause(&rows(&hub, 4).await[3])["source"], json!(format!("{}…", "x".repeat(CAUSE_AT_MOST))));
+        hub.remove(event).unwrap();
+
+        let timed = hub.save(counting(point, json!({ "kind": "time", "at": "06:00" }), None)).unwrap().id;
+        let none = HashMap::new();
+        hub.tick(Moment { at: 360 * 60 * 1000, weekday: 1, minute: 360, points: &none, picks: &[] });
+        assert_eq!(cause(&rows(&hub, 5).await[4]), json!({ "kind": "time" }));
+        hub.remove(timed).unwrap();
+
+        let pressed = hub.save(counting(point, json!({ "kind": "button", "label": "Try" }), None)).unwrap().id;
+        hub.press(pressed, "a").unwrap();
+        assert_eq!(cause(&rows(&hub, 6).await[5]), json!({ "kind": "button", "source": "Try" }));
+        hub.remove(pressed).unwrap();
+
+        let called = hub.save(counting(point, json!({ "kind": "hook" }), None)).unwrap();
+        let Kind::Hook(hook) = &called.nodes[0].kind else { panic!() };
+        let mut feed = hub.feed().unwrap();
+        let at = hub.hook(&hook.key).unwrap();
+        hub.arrived(&at, &xhttp::Arrived::default());
+        let seen = feed.events.try_recv().unwrap();
+        assert!(!seen.id.is_empty());
+        assert_eq!(cause(&rows(&hub, 7).await[6]), json!({ "kind": "hook", "id": seen.id, "source": "Door" }));
     }
 
     #[tokio::test]
@@ -2080,6 +2158,7 @@ mod tests {
         device.registers.lock().unwrap().insert(0, 217);
         let log = rows(&hub, 1).await;
         assert_eq!((log[0].outcome.as_str(), &log[0].detail["values"]), ("Ran: 1 action ok", &json!(["value = 21.7"])));
+        assert_eq!((&log[0].detail["cause"]["kind"], &log[0].detail["cause"]["source"]), (&json!("modbus"), &json!("Door")));
         assert_eq!(points.values().get(&point), Some(&Now::Number(21.7)));
         asked_again(&device, 3).await;
         assert_eq!(rows(&hub, 1).await.len(), 1);
