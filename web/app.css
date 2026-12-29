@@ -2221,10 +2221,10 @@ polyline.mp-dshape { fill: none; }
 :root { --xr-event: var(--accent); --xr-state: var(--blue); --xr-logic: #c9a6ff; --xr-action: var(--green); --xr-rest: color-mix(in srgb, var(--text) 32%, transparent); }
 :root[data-theme='light'] { --xr-logic: #6b3fb5; }
 .xr { position: relative; height: 100%; min-height: 320px; overflow: hidden; background: var(--panel); border-radius: var(--r); }
-.xr-scroll { position: absolute; inset: 0; overflow: auto; outline: 0; cursor: grab; user-select: none; border-radius: inherit; background: radial-gradient(circle at 1px 1px, var(--sep) 1px, transparent 0) 0 0 / 20px 20px local; }
-.xr-scroll.xr-panning, .xr-wiring .xr-scroll { cursor: grabbing; }
-.xr-space { position: relative; min-width: 100%; min-height: 100%; }
-.xr-world { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+/* Nothing scrolls: the stage is moved and scaled (xcanvas.js), and the dots with it. */
+.xr-view { position: absolute; inset: 0; overflow: clip; outline: 0; cursor: grab; user-select: none; touch-action: none; border-radius: inherit; background-image: radial-gradient(circle at var(--xr-dot, 1px) var(--xr-dot, 1px), var(--sep) var(--xr-dot, 1px), transparent 0); background-size: 20px 20px; }
+.xr-view.xr-panning, .xr-wiring .xr-view { cursor: grabbing; }
+.xr-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 .xr-wires { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
 .xr-s-event { --xr-signal: var(--xr-event); } .xr-s-state { --xr-signal: var(--xr-state); }
 /* Thin and grey at rest; in the accent colour those of the chosen node and of a run that is shown. A state's is blue. */
@@ -2353,7 +2353,7 @@ ak-dialog.xr-add dialog.ak-dialog { width: min(560px, calc(100vw - 32px)); heigh
 .xr-add-keys kbd { font: 11px var(--mono, monospace); border: 1px solid var(--sep); border-radius: 4px; padding: 0 5px; }
 .xr-legend { position: absolute; left: 14px; bottom: 14px; display: flex; gap: 16px; padding: 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--panel) 85%, transparent); font-size: 11px; color: var(--sec); pointer-events: none; }
 /* While a run is shown, its bar lies above the drawing, not over the events at its top. */
-.xr-stage:has(> .xr-replay:not([hidden])) .xr-scroll { top: 56px; }
+.xr-stage:has(> .xr-replay:not([hidden])) .xr-view { top: 56px; }
 .xr-legend[hidden] { display: none; } .xr-legend span { display: flex; align-items: center; gap: 6px; } .xr-legend i { width: 22px; border-top: 1.5px solid var(--xr-state); }
 .xr-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
@@ -2385,12 +2385,14 @@ ak-dialog.xr-add dialog.ak-dialog { width: min(560px, calc(100vw - 32px)); heigh
 .xr-onoff { display: flex; align-items: center; gap: 6px; }
 .xr-stage { flex: 1; min-width: 0; min-height: 0; position: relative; }
 .xr-stage > .xr { min-height: 0; border: 1px solid var(--sep); }
-.xr-replay { position: absolute; z-index: 5; left: 0; right: 140px; margin-inline: auto; top: 10px; display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 14px; border: 1px solid var(--accent); border-radius: 999px; background: var(--surface); font-size: 13px; white-space: nowrap; }
+.xr-replay { position: absolute; z-index: 5; left: 0; right: 0; margin-inline: auto; top: 10px; display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 14px; border: 1px solid var(--accent); border-radius: 999px; background: var(--surface); font-size: 13px; white-space: nowrap; }
 .xr-replay[hidden] { display: none; }
-.xr-replay { width: fit-content; max-width: calc(100% - 150px); box-sizing: border-box; white-space: normal; border-radius: 16px; } /* centred in what the tools leave */
-/* The tools of the canvas, at its top right, clear of its scroll bar. */
-.xr-tools { position: absolute; z-index: 5; top: 10px; right: 18px; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: var(--r); background: var(--group); box-shadow: var(--shadow); }
+.xr-replay { width: fit-content; max-width: calc(100% - 120px); box-sizing: border-box; white-space: normal; border-radius: 16px; } /* centred, clear of the tools at the left */
+/* The tools of the canvas, at its top right. */
+.xr-tools { position: absolute; z-index: 5; top: 10px; left: 12px; display: grid; gap: 2px; /* at the top left, from top to bottom, as on a map */ padding: 4px; border-radius: var(--r); background: var(--group); box-shadow: var(--shadow); }
 .xr-tools svg { width: 16px; height: 16px; display: block; }
+.xr-zoom { font: 600 10px var(--font); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.xr-zoom[hidden] { display: none; }
 .xr-older-said { color: var(--orange); }
 /* The dialog of a node (xdialog.js): its form, and at its right the help while that is open. */
 ak-dialog.xr-dlg dialog.ak-dialog { width: min(560px, calc(100vw - 32px)); transition: width var(--t2) var(--ease-out), opacity var(--t2) var(--ease-out), transform var(--t2) var(--ease-out), overlay var(--t2) allow-discrete, display var(--t2) allow-discrete; }

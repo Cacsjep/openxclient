@@ -55,7 +55,9 @@ export function xrulesPage(main, { chrome, param }) {
   const addButton = tool('Add a node', icon('plus'), () => canvas.openAdd());
   const undoButton = tool('Undo', icon('undo'), () => canvas.undo());
   const redoButton = tool('Redo', icon('undo', 'i xr-mirrored'), () => canvas.redo());
-  const tools = h('div', { class: 'xr-tools', role: 'toolbar', 'aria-label': 'Canvas tools' }, addButton, undoButton, redoButton);
+  const zoomButton = h('button', { type: 'button', class: 'mp-tb xr-zoom', hidden: true, 'data-tip': 'Back to 100 %', onclick: () => canvas.resetZoom() });
+  const zoomed = (percent) => { zoomButton.hidden = percent === 100; zoomButton.textContent = `${percent}%`; };
+  const tools = h('div', { class: 'xr-tools', role: 'toolbar', 'aria-label': 'Canvas tools' }, addButton, undoButton, redoButton, zoomButton);
   const testButton = button('Test', (e) => testMenu(...under(e)));
   const saveButton = h('button', { class: 'pill primary small', type: 'button', onclick: () => save() }, 'Save');
   const deleteButton = button([icon('trash'), 'Delete…'], () => remove(), { class: 'pill small danger' });
@@ -75,6 +77,7 @@ export function xrulesPage(main, { chrome, param }) {
       changedByHand();
     },
     onSettings: (id) => openSettings(id),
+    onZoom: zoomed,
     press: (id) => press(id),
     pressBlocked: () => pressBlocked(),
     // Of a stored rule, a node that starts it is tried from its menu as from "Test".
