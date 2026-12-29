@@ -17,7 +17,7 @@ duplicate, change or delete it.
 **New rule** (in the menu of the folder, or at the bottom of the start page) starts with one "Event" node and switched on. The **+** at the top right of the canvas (or the key `A`) opens **Add a node**: type a
 name or a word such as "webhook" or "delay", choose with the arrow keys and press Enter, or click a node. Point at a
 node and press the small **+** below it, or drag from its dot into empty space: the same dialog offers what may follow
-it, and adds it already wired. Right-click a node for its settings, to delete it, or to test a node that starts the rule. **Tidy up**, **Undo** and **Redo** stand beside the **+**. A change is
+it, and adds it already wired. Right-click a node for its settings, to delete it, or to test a node that starts the rule. **Undo** and **Redo** stand beside the **+**. A change is
 kept with **Save** (Ctrl+S); the switch **On** of a stored rule is written at once. A rule that is off may have things
 not chosen yet; switching it on says what is missing. A value that cannot be saved, such as an address without
 `http://` or a port out of range, is marked below its field, and the node shows a warning. **Delete…** in the toolbar deletes the rule; **Duplicate** is in the
@@ -53,8 +53,6 @@ wire and press **+** to put a node into it.
 A condition stands inside its **only if**. Press the "only if" to see its conditions to the right of it: set one with its
 pencil or a double-click, remove it with its cross, or add one with **+ condition**. A state that several **only if** use, or none yet, is shown by
 itself with a thin blue wire.
-
-A rule that was arranged from left to right is shown as it was left; **Tidy up** arranges it from top to bottom.
 
 ## The nodes
 

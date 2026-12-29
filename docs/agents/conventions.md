@@ -1346,8 +1346,8 @@ and watched.
   its socket and the events that came in stay too.
 - The page: above, the chosen rule's toolbar (name, On and Off, one quiet line "3 nodes · last run 15.03. 07:45:
   Ran: 1 action ok", cut with the whole as tip, then Test, Save, Delete…) and the canvas as wide as the page,
-  with its tools (Add a node, Tidy up, Undo, Redo) in a bar floating at its top right in the look of a map's (`.xr-tools`
-  with `.mp-tb`; below the line of a sideways rule where that shows).
+  with its tools (Add a node, Undo, Redo) in a bar floating at its top right in the look of a map's (`.xr-tools`
+  with `.mp-tb`).
   Below: the log, one table of the events that come in and the runs of the rules. The height between the two is dragged or set with the arrow
   keys and kept in the browser (`oxc.xrules.split`). The data points have the whole height, with nothing below.
 - **Adding a node** (owner's choice of a draft, "search first"): "Add a node" of the tools, `A` with no chosen node that
@@ -1384,11 +1384,8 @@ and watched.
   a thin blue wire into the right side of the "Only if"; only then is there a legend. Deleting an "Only if" deletes the
   conditions said in it. A node is centred on one point right of and below its stored place whatever its shape, so
   nodes with equal `x` stand on one upright wire. A node added after another goes below it, or beside what is there; one
-  put into a wire lands on it, and what follows moves down where there is no room. "Tidy up" makes each connected part a
-  column of rows: a chain straight down, what follows one output side by side, several events above their join, actions
-  that do not fit side by side into the canvas in a second row, separate parts beside each other; a long rule grows
-  downwards. A rule stored as arranged from left to right (wider than high, most wires running to the right) is drawn as
-  stored, with a line above the canvas that offers "Tidy up" and can be closed; nothing is moved on opening.
+  put into a wire lands on it, and what follows moves down where there is no room. A stored rule is drawn with its
+  nodes where they are, whichever way it runs; nothing is moved on opening.
 - **The settings of a node are a dialog** (owner, 2026-12-29; `xdialog.js`, the form of `xnode.js`). A single press
   only chooses a node; a double press, Enter on the chosen one, "Settings…" of its menu and the pencil at the corner of
   a node that is pointed at or chosen (on a condition, beside its cross) open it. A node just added opens by itself
