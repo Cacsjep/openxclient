@@ -159,7 +159,7 @@ powershell -ExecutionPolicy Bypass -File tools\build-services.ps1
 Get-ChildItem web\js\*.js | ForEach-Object { node --check $_.FullName }
 node tools\saytext-check.mjs               # the reader of a model's words (saytext.js)
 node tools\objects-check.mjs               # what is reckoned about an object model's output (detect.js)
-node tools\xrules-check.mjs                # typed secrets of XRules nodes in the page (xsecret.js)
+node tools\xrules-check.mjs                # XRules nodes in the page: typed secrets, marked values (xsecret.js, xcheck.js)
 
 # site (documentation); scripts of dependencies never run
 cd site; npm ci --ignore-scripts; npm audit --audit-level=high; npm run build; npm run build:offline; cd ..
