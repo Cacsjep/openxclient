@@ -790,6 +790,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   two tabs.
 - Keys: arrows, Home, End, Delete in the row; Alt+1…9 anywhere in the mode (9 the last; AltGr is
   Ctrl+Alt and not taken; Ctrl+Tab and Ctrl+PageUp/Down are the browser's).
+- **Who may play back none of their cameras has no switch between Live and Archive** (`tab` in `view.js`), no key L, and no "Archive"
+  or "Go to a time…" in the smart bar; an administrator always has the switch, as it leads to the Configuration too.
 - **Live / Archive is one for all tabs**; Archive carries its moment to the next tab. A tab switch
   rebuilds the grid as a pick does, but **a camera live before and after keeps its
   connection** (`render`, whatever size it asked for; the cell asks for another stream once it rests); others are closed. Zoom and enlargement go. A sequence step or tab choice

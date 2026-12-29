@@ -213,13 +213,14 @@ function viewingSettings(cmd) {
 function commands() {
   const mode = shell?.mode();
   const now = shown();
+  const plays = !cache.cams?.body || cache.cams.body.cameras.some((c) => c.playback); // else Live is all there is for this user
   const full = !!document.fullscreenElement;
   const cmd = (name, icon, run, search = '') => ({ id: `cmd:${name}`, kind: 'cmd', title: name, sub: '', icon, run, search });
   return [
     S.viewingOnly ? null : mode === 'viewing' ? cmd('Configuration', ic('cog'), () => shell.setMode('config'), 'mode switch settings') : cmd('Viewing', ic('camera'), () => shell.setMode('viewing'), 'mode switch live cameras'),
     now && now.archive ? cmd('Live', ic('camera'), () => view(now.what), 'mode') : null,
-    now && !now.archive ? cmd('Archive', ic('history'), () => view(`${now.what}/archive`), 'recordings playback mode') : null,
-    now ? cmd('Go to a time…', ic('clock'), () => goToTime(now), 'archive recordings playback date jump') : null,
+    plays && now && !now.archive ? cmd('Archive', ic('history'), () => view(`${now.what}/archive`), 'recordings playback mode') : null,
+    plays && now ? cmd('Go to a time…', ic('clock'), () => goToTime(now), 'archive recordings playback date jump') : null,
     cache.alarms?.denied ? null : { ...cmd('Alarms', ic('bell'), () => view('alarms'), 'panel sheet'), title: mode === 'viewing' ? 'Alarms (Alt+A)' : 'Alarms' }, // the key works in the Viewing mode
     cache.alarms?.denied ? null : cmd('Alarm statistics', ic('chart'), () => view('alarmstats'), 'count time camera priority state'),
     mode === 'viewing' ? cmd('Sync views', ic('sync'), syncViews, 'refresh reload update folders dashboards maps milestone') : null,

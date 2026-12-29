@@ -2256,7 +2256,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (e.key === 'Escape' && big !== null) { enlarge(null); return; }
     if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.closest?.('.vw-cell') && !e.target.closest('button')) { const c = cells[Number(e.target.closest('.vw-cell').dataset.cell)]; if (c && !c.hot && fillSpots(c.cam?.id)) { e.preventDefault(); render(); cells[c.index]?.box.focus({ preventScroll: true }); } return; }
     if (e.key === 'Enter' && e.target.closest?.('.vw-cell') && !e.target.closest('button')) { const i = Number(e.target.closest('.vw-cell').dataset.cell); enlarge(big === i ? null : i); return; }
-    if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.altKey && !e.metaKey && shown) { e.preventDefault(); setMode(mode === 'live' ? 'archive' : 'live'); return; }
+    if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.altKey && !e.metaKey && shown && !tab.hidden) { e.preventDefault(); setMode(mode === 'live' ? 'archive' : 'live'); return; }
     if (mode !== 'archive' || !session) return;
     const acts = {
       ' ': () => togglePlay(),
@@ -2393,6 +2393,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         const c = await get('viewing/cameras');
         if (dead) return;
         cams = new Map(c.cameras.map((x) => [x.id, x]));
+        tab.hidden = !configure && !c.cameras.some((x) => x.playback); // Live is all there is for this user: nothing to switch
         playMost = Number(c.limits?.cells) || playMost;
         groups = c.groups;
         loaded = true;

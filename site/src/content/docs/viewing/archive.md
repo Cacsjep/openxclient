@@ -37,6 +37,8 @@ enlarged, the timeline shows the row of that camera alone.
 The mouse wheel on a picture is the [digital zoom](../live/#digital-zoom), as in Live; a zoom stays when you
 switch between Live and Archive.
 
+Where your role lets you play back none of your cameras, there is no Archive: the switch at the bottom edge is left out.
+
 ## Bookmarks
 
 A **bookmark** marks a moment of a camera's recordings, with a header and a description, as in Milestone's own
