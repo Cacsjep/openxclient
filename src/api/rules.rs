@@ -135,7 +135,12 @@ pub async fn things(Extension(me): Extension<Me>, Path(kind): Path<String>, Quer
         let list = if kind == "mipItems" { &things["items"] } else { kinds };
         for x in list.as_object().into_iter().flatten().map(|(_, x)| x) {
             let sub = if kind == "mipItems" { x["kind"].as_str().map(|k| words(&kinds[k])).unwrap_or_default() } else { x["plugin"].as_str().unwrap_or("").to_string() };
-            out.push(json!({ "id": x["id"], "name": x["name"], "sub": sub, "off": false }));
+            let mut one = json!({ "id": x["id"], "name": x["name"], "sub": sub, "off": false });
+            // An item says its kind, so the picker can keep to the kinds an event can come from.
+            if kind == "mipItems" {
+                one["kind"] = x["kind"].clone();
+            }
+            out.push(one);
         }
         return Ok(Json(json!({ "items": out })));
     }
@@ -584,7 +589,13 @@ pub async fn draft(State(app): State<App>, Extension(me): Extension<Me>, Json(as
     if values.len() > 400 {
         return Err(bad("Too many values"));
     }
-    let answer = look_ahead(&app, &me, &values).await?;
+    let mut answer = look_ahead(&app, &me, &values).await?;
+    // Measured on 2026 R2: the look-ahead names no plug-in kind for the sources of a plug-in's event; its event type does.
+    if let Some(event) = values.get("startEventType").and_then(Value::as_str).filter(|_| answer["definitions"]["startEventSources"].is_object()) {
+        if let Some(kinds) = event_kinds(&app, &me, &event.to_lowercase()).await {
+            answer["definitions"]["startEventSources"]["kinds"] = kinds;
+        }
+    }
     let asks: Vec<&String> = answer["params"].as_object().into_iter().flatten().map(|(k, _)| k).filter(|k| !values.contains_key(*k)).collect();
     Ok(Json(json!({ "params": answer["params"], "definitions": answer["definitions"], "asks": asks, "said": answer["error"]["details"][0]["errorText"] })))
 }
@@ -1161,21 +1172,57 @@ pub(crate) async fn kept<F: std::future::Future<Output = Option<Value>>>(client:
     Some(v)
 }
 
-/// The names of all event types, by id in small letters: one reading of `eventTypes` (516 on the
-/// test system, about 400 KB, 0.3 s) with the service account, kept five minutes.
-pub(crate) async fn event_types(app: &App, me: &Me) -> Option<Map<String, Value>> {
+/// A plug-in event's `sourceFilterArray` longer than this is taken for nonsense: nothing is narrowed
+/// (one kind each was seen, 2026 R2).
+const KINDS_AT_MOST: usize = 64;
+
+/// The plug-in kinds whose items can be the source of an event type: the ids in its
+/// `sourceFilterArray` (small letters), when `sourceArray` says its sources are plug-in items.
+fn source_kinds(event: &Value) -> Vec<String> {
+    let plugin = event["sourceArray"].as_array().is_some_and(|a| a.iter().any(|s| s == "MIPItem"));
+    let Some(filter) = event["sourceFilterArray"].as_array().filter(|f| plugin && f.len() <= KINDS_AT_MOST) else { return vec![] };
+    filter.iter().filter_map(Value::as_str).filter(|id| uuid::Uuid::parse_str(id).is_ok()).map(str::to_lowercase).collect()
+}
+
+/// One reading of `eventTypes` (604 on the test system, 0.1 to 0.3 s) with the service account,
+/// kept five minutes: `{names: {id: name}, kinds: {id: [kind id]}}`, ids in small letters; `kinds`
+/// only of the events that have some (`source_kinds`).
+async fn read_event_types(app: &App, me: &Me) -> Option<Value> {
     let client = shared(app, me);
-    let read = kept(&client, "eventTypes", async {
+    kept(&client, "eventTypes", async {
         let read = client.call(Method::GET, "eventTypes", None).await.ok()?;
-        let mut out = Map::new();
+        let (mut names, mut kinds) = (Map::new(), Map::new());
         for x in read["array"].as_array().into_iter().flatten() {
-            if let (Some(id), Some(name)) = (x["id"].as_str(), x["displayName"].as_str().or(x["name"].as_str()).filter(|n| !n.trim().is_empty())) {
-                out.insert(id.to_lowercase(), json!(name));
+            let Some(id) = x["id"].as_str().map(str::to_lowercase) else { continue };
+            let of = source_kinds(x);
+            if !of.is_empty() {
+                kinds.insert(id.clone(), json!(of));
+            }
+            if let Some(name) = x["displayName"].as_str().or(x["name"].as_str()).filter(|n| !n.trim().is_empty()) {
+                names.insert(id, json!(name));
             }
         }
-        Some(Value::Object(out))
-    }).await?;
-    read.as_object().cloned()
+        Some(json!({ "names": names, "kinds": kinds }))
+    }).await
+}
+
+/// The names of all event types, by id in small letters.
+pub(crate) async fn event_types(app: &App, me: &Me) -> Option<Map<String, Value>> {
+    read_event_types(app, me).await?["names"].as_object().cloned()
+}
+
+/// The plug-in kinds the sources of an event type must be of, if it names any. A look-ahead asks
+/// this often, so a reading that failed is not tried again for a minute (`failed_lately`).
+async fn event_kinds(app: &App, me: &Me, event: &str) -> Option<Value> {
+    let client = shared(app, me);
+    if failed_lately(&client, "eventTypes") {
+        return None;
+    }
+    let Some(read) = read_event_types(app, me).await else {
+        note_failed(&client, "eventTypes");
+        return None;
+    };
+    read["kinds"].get(event).cloned()
 }
 
 /// The name of an event type that the definitions of a rule do not offer, read with the service
@@ -1185,7 +1232,7 @@ pub(crate) async fn event_types(app: &App, me: &Me) -> Option<Map<String, Value>
 pub(crate) async fn event_name(app: &App, me: &Me, event: &str) -> Option<String> {
     let client = shared(app, me);
     // The kept reading of all event types names most of them.
-    if let Some(name) = kept_with(&client, "eventTypes", |all| all[event].as_str().map(String::from)) {
+    if let Some(name) = kept_with(&client, "eventTypes", |all| all["names"][event].as_str().map(String::from)) {
         return Some(name);
     }
     // `Null` when Milestone has no event type of this id.
