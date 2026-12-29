@@ -25,7 +25,8 @@ import * as dialogs from './dialogs.js';
 import { KINDS as RX, needKind, whenRulesChange, canKind, create, kindOf, trigger } from './rules.js';
 import { kindIcon } from './maps.js';
 import { formDialog, momentField } from './ui.js';
-import { AI, ask, attachTalk, chooseEntry, chosenEntry, forgetTalk, offeredEntries, outsideMark, readEntries, talking, talkNode, talkRows, stepTurn, thingNamed, turnSeen, turnTo, working } from './assistant.js';
+import { AI, ask, attachTalk, chooseEntry, chosenEntry, forgetTalk, offer, offeredEntries, outsideMark, readEntries, talking, talkNode, talkRows, stepTurn, thingNamed, turnSeen, turnTo, working } from './assistant.js';
+import { asksForExamples, examples } from './examples.js';
 
 const MOST = 50; // rows shown: the best of what matches
 const RECENT = 10; // picks remembered per user
@@ -357,6 +358,14 @@ function thingOf(index, kind, id) {
   return (own && index.get(own + lower(id))) || null;
 }
 
+/** The questions offered to who asks for help, with names of what the bar finds for this user. */
+function examplesOf(all) {
+  const names = (kind) => all.filter((x) => x.kind === kind && x.id !== 'grp:all').sort((a, b) => byName(a.title, b.title)).map((x) => x.title);
+  const cams = all.filter((x) => x.cam && x.state !== 'disabled').sort((a, b) => ((b.state === 'online') - (a.state === 'online')) || byName(a.title, b.title));
+  const changes = !!chosenEntry()?.changes && can('cameras');
+  return examples({ cameras: cams.map((x) => x.title), groups: names('grp'), roles: names('role'), admin: S.admin, changes });
+}
+
 /** Words that read like a sentence: three or more, or with a question mark. */
 const sentence = (text) => text.includes('?') || text.split(/\s+/).length >= 3;
 
@@ -423,7 +432,7 @@ export function openSmartBar() {
     const chosen = isPicked(x);
     const word = WORD[x.state]; // as in the trees: the icon says it, the word is in the tip and what is read out
     return h('div', { class: `sb-row${chosen ? ' on' : ''}`, role: 'option', 'aria-selected': 'false', 'aria-label': word ? [x.title, word, x.sub].filter(Boolean).join(', ') : null, 'data-tip': word ? `${x.title}: ${word}` : null },
-      h('span', { class: `sb-ri${x.kind === 'ask' ? ' is-ai' : CAM_TONE[x.state] ? ` is-${CAM_TONE[x.state]}` : ''}`, prop: { innerHTML: chosen ? ic('check') : x.icon } }),
+      h('span', { class: `sb-ri${x.kind === 'ask' || x.kind === 'example' ? ' is-ai' : CAM_TONE[x.state] ? ` is-${CAM_TONE[x.state]}` : ''}`, prop: { innerHTML: chosen ? ic('check') : x.icon } }),
       h('span', { class: 'sb-t' }, x.title),
       x.sub ? h('span', { class: 'sb-s' }, x.sub) : null,
       x.page && x.run !== x.page ? h('button', { class: 'sb-page', type: 'button', tabindex: '-1', 'aria-label': 'Configuration', 'data-tip': 'Configuration', prop: { innerHTML: ic('cog') } }) : null,
@@ -496,6 +505,7 @@ export function openSmartBar() {
     let says = FOOT;
     const esc = [['Esc'], inTalk ? 'Back' : 'Close'];
     if (rows[at]?.kind === 'fold') says = [FOOT[0], rows[at].open ? [['←'], 'Close group'] : [['→'], 'Open group'], esc];
+    else if (rows[at]?.kind === 'example') says = [FOOT[0], [['↵'], 'Ask'], esc];
     else if (rows[at]?.id === 'ask') says = [[['↵'], 'Ask'], ...(only === ASK || inTalk ? [] : [[['Alt', String(offered().indexOf(ASK) + 1)], 'Always ask']]), esc];
     else if (inTalk) says = rows.length ? [FOOT[0], FOOT[1], FOOT[2], FOOT[3], esc] : [esc];
     if (!who.hidden && says !== FOOT && says.length < 5) says = [...says.slice(0, -1), [['Alt', 'P'], 'Assistant'], esc];
@@ -552,13 +562,13 @@ export function openSmartBar() {
     inMode,
     syncViews,
   };
-  const askNow = () => {
-    const text = input.value.trim();
+  const askNow = (text = input.value.trim()) => {
     input.value = '';
     away = false;
     moved = false;
     follow = true;
-    if (!ask(text, host)) input.value = text; // the answer before is still coming
+    const taken = asksForExamples(text) ? offer(text, examplesOf(all), host) : ask(text, host);
+    if (!taken) input.value = text; // the answer before is still coming
     paint(false);
   };
   /** Opens or closes a group of an answer; its line is then the chosen one. */
@@ -579,6 +589,7 @@ export function openSmartBar() {
     if (!x) return;
     if (x.kind === 'fold') { fold(x); return; }
     if (x.id === 'ask') { askNow(); return; }
+    if (x.kind === 'example') { askNow(x.title); return; }
     const job = how === 'act' ? x.act.run : how === 'page' && x.page ? x.page : x.cam && picked.length && how === 'run' ? () => view(inMode(`cam/${[...new Set([...picked, x.cam])].join(',')}`)) : x.run;
     remember(x.id);
     d.close();
