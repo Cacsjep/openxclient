@@ -2244,12 +2244,13 @@ polyline.mp-dshape { fill: none; }
 .xr-plus[hidden] { display: none; }
 /* A node is one line: a pill (event, time, action), or a small one for a chip on a wire (one input, and a state that is
    drawn) and a join with its inputs. It stands by its width at rest and grows to the right while pointed at or chosen. */
-.xr-node { --xr-family: var(--xr-event); position: absolute; z-index: 1; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 7px; padding: 0 10px; width: max-content; border: 1px solid var(--sep); border-radius: 999px; background: var(--surface); color: var(--text); white-space: nowrap; cursor: grab; touch-action: none; }
+.xr-node { --xr-family: var(--xr-event); position: absolute; z-index: 1; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px 0 4px; width: max-content; border: 1px solid var(--sep); border-radius: 999px; background: var(--surface); color: var(--text); white-space: nowrap; cursor: grab; touch-action: none; }
 .xr-f-event { --xr-family: var(--xr-event); } .xr-f-state { --xr-family: var(--xr-state); } .xr-f-logic { --xr-family: var(--xr-logic); } .xr-f-action { --xr-family: var(--xr-action); }
 .xr-node:hover { z-index: 3; border-color: color-mix(in srgb, var(--xr-family) 60%, var(--sep)); }
-.xr-join, .xr-chip { border-color: color-mix(in srgb, var(--xr-family) 45%, var(--sep)); }
-.xr-tint { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--xr-family); background: color-mix(in srgb, var(--xr-family) 16%, transparent); }
-.xr-tint .i, .xr-tint svg { width: 13px; height: 13px; }
+.xr-join, .xr-chip { gap: 5px; padding-left: 2px; border-color: color-mix(in srgb, var(--xr-family) 45%, var(--sep)); }
+/* The icon at the head of a node's dialog. */
+.xr-tint { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: var(--xr-family); background: color-mix(in srgb, var(--xr-family) 16%, transparent); }
+.xr-tint .i, .xr-tint svg { width: 15px; height: 15px; }
 /* The icon of a kind in the dialog "Add a node". */
 .xr-badge { flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--xr-family); color: var(--panel); }
 .xr-press { flex: none; height: 20px; padding: 0 9px; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); font: 600 12px var(--font); cursor: pointer; }
@@ -2262,13 +2263,22 @@ polyline.mp-dshape { fill: none; }
 .xr-after.xr-aside { transform: rotate(-50deg); } .xr-after.xr-aside > button { transform: rotate(50deg); }
 .xr-node:is(:hover, .xr-sel) > .xr-after { display: flex; }
 .xr-wiring .xr-node > .xr-after, .xr-full .xr-node > .xr-after { display: none; }
-/* The pencil at the corner of a node that is pointed at or chosen, which opens its dialog. */
-.xr-set { position: absolute; display: none; place-items: center; right: -9px; top: -9px; width: 18px; height: 18px; padding: 0; border: 1px solid var(--sec); border-radius: 50%; background: var(--surface); color: var(--text); cursor: pointer; }
-.xr-set:hover { background: var(--surface-hover); border-color: var(--text); }
-.xr-set :is(.i, svg) { width: 11px; height: 11px; }
-.xr-node:is(:hover, .xr-sel) > .xr-set { display: grid; }
-.xr-wiring .xr-node > .xr-set { display: none; }
-.xr-ico { flex: none; display: grid; color: var(--xr-family); } .xr-ico .i, .xr-ico svg { width: 12px; height: 12px; }
+/* The icon of a node, which opens its dialog: a quiet ring at rest, clearer while the node is pointed at, and a pencil on
+   the family's colour under the pointer. As far from the top, the bottom and the left edge of its pill; hit in a circle
+   wider than it is drawn. */
+.xr-set { position: relative; flex: none; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; color: var(--xr-family); background: color-mix(in srgb, var(--xr-family) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--xr-family) 55%, transparent); cursor: pointer; }
+.xr-set::before { content: ''; position: absolute; inset: -4px; border-radius: 50%; }
+.xr-set > .i { grid-area: 1 / 1; transition: opacity 0.15s; }
+.xr-set .i, .xr-set svg { width: 12px; height: 12px; }
+.xr-set.xr-dot { width: 16px; height: 16px; }
+.xr-set.xr-dot::before { inset: -3px; }
+.xr-set.xr-dot :is(.i, svg) { width: 10px; height: 10px; }
+.xr-set > .xr-pen { opacity: 0; }
+:is(.xr-node, .xr-sub):hover > .xr-set { box-shadow: inset 0 0 0 1px var(--xr-family); }
+:is(.xr-node, .xr-sub) > .xr-set:hover { background: var(--xr-family); color: var(--panel); box-shadow: none; }
+.xr-set:hover > .xr-kind { opacity: 0; }
+.xr-set:hover > .xr-pen { opacity: 1; }
+.xr-wiring .xr-set { pointer-events: none; } /* a press there ends the wire on the node */
 .xr-node.xr-sel { z-index: 2; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .xr-node.xr-missing { border-color: var(--orange); border-style: dashed; }
 .xr-node.xr-lit { border-color: var(--green); box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 40%, transparent); }
@@ -2281,7 +2291,7 @@ polyline.mp-dshape { fill: none; }
 :is(.xr-join, .xr-chip) > .xr-title { font-size: 12px; font-weight: 500; color: var(--xr-family); }
 .xr-chip > .xr-title { max-width: 320px; }
 .xr-status { display: flex; min-width: 0; max-width: 240px; } .xr-status:empty { display: none; }
-.xr-chip > .xr-status { max-width: 160px; margin-left: -7px; }
+.xr-chip > .xr-status { max-width: 160px; margin-left: -5px; }
 /* What a node is set to: only while it is pointed at or chosen, but what is missing or wrong always. */
 .xr-line { display: none; max-width: 240px; font-size: 12px; line-height: 16px; color: var(--sec); }
 .xr-node.xr-missing > .xr-line:not([hidden]), .xr-node:is(:hover, .xr-sel):not(.xr-rest) > .xr-line:not([hidden]) { display: block; }
@@ -2295,6 +2305,7 @@ polyline.mp-dshape { fill: none; }
    there. It is hit in a ring far wider than it is drawn. */
 .xr-port { position: absolute; box-sizing: border-box; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border: 1.5px solid var(--xr-rest); border-radius: 50%; background: var(--panel); cursor: crosshair; }
 .xr-port::before { content: ''; position: absolute; inset: -8px; border-radius: 50%; }
+.xr-node > .xr-out.xr-s-state::before { right: 0; } /* it leaves at the left, beside the icon: hit outwards only */
 .xr-in:not(.xr-taken) { opacity: 0; }
 .xr-node:is(:hover, .xr-sel) > .xr-port, .xr-wiring .xr-in { opacity: 1; border-color: var(--xr-signal); }
 .xr-node > .xr-cond:not(.xr-taken), .xr-cond:not(.xr-taken) { opacity: 0; pointer-events: none; }
@@ -2306,7 +2317,7 @@ polyline.mp-dshape { fill: none; }
 /* The conditions of the chosen "Only if", beside it. */
 .xr-subs { position: absolute; z-index: 4; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: max-content; }
 .xr-subs[hidden] { display: none; }
-.xr-sub { --xr-family: var(--xr-state); position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 5px; height: 22px; max-width: 300px; padding: 0 3px 0 8px; border: 1px solid color-mix(in srgb, var(--xr-family) 45%, var(--sep)); border-radius: 999px; background: var(--surface); color: var(--text); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.xr-sub { --xr-family: var(--xr-state); position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 5px; height: 22px; max-width: 300px; padding: 0 3px 0 2px; border: 1px solid color-mix(in srgb, var(--xr-family) 45%, var(--sep)); border-radius: 999px; background: var(--surface); color: var(--text); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .xr-sub.xr-sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .xr-sub.xr-missing { border-color: var(--orange); border-style: dashed; }
 .xr-sub > .xr-port { top: 50%; left: 100%; }
@@ -2387,7 +2398,6 @@ ak-dialog.xr-dlg.xr-helped dialog.ak-dialog { width: min(940px, calc(100vw - 32p
 .xr-dlg .ak-dialog > header { align-items: center; }
 .xr-dlg .ak-dialog > header h2 { flex: 0 1 auto; padding-top: 0; }
 .xr-dlg .ak-dialog > header small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.xr-dlg .ak-dialog > header .xr-tint { width: 26px; height: 26px; } .xr-dlg .ak-dialog > header .xr-tint :is(.i, svg) { width: 15px; height: 15px; }
 .xr-dlg .xr-q[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 28%, transparent); }
 .xr-dlg .ak-dialog > .ak-body { overflow: hidden; padding: 4px 20px 14px; }
 .xr-cols { flex: 1 1 auto; min-height: 0; display: flex; gap: 14px; --xr-label: 104px; }

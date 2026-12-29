@@ -1361,6 +1361,13 @@ and watched.
 - The "+" below an output is on a short stub, shows while the node is pointed at or chosen, stands aside where a wire
   already leaves, and is not shown while a wire is made or the rule has 40 nodes. It and the "+" on a wire are one look:
   a circle of 18 px with the plus icon (the icon set has no plus in a circle).
+- **The icon of a node is its settings button** (owner's choice of a draft, "the icon is the button"): first in every
+  pill, chip and condition. A circle of 20 px with a 12 px glyph in a pill of 30, a dot of 16 px with a 10 px glyph in one
+  of 22 (conditions too), as far from the top, the bottom and the left edge (4 px, 2 px), hit in a circle of 28 and 22 px.
+  It is the family's colour on a faint tint with a ring, the ring clearer while the node is pointed at; under the pointer
+  it is filled with the colour and shows a pencil. A press that moves less than 4 px chooses the node and opens its
+  dialog; one that moves further drags the node as the body does (a condition beside its chip is not dragged). While a
+  wire is made it is no target of its own. A shown run changes nothing about it.
 - A right press on a node (the menu key on the chosen one) chooses it and opens its menu: "Settings…", for a node
   that starts a stored rule the entry of "Test", and "Delete", which does what the Delete key does.
 - A "Button" node has "Press" on its face and in its dialog: off, with why, until the rule is saved and on. No question is
@@ -1368,11 +1375,11 @@ and watched.
 - The canvas shows no frame for having the focus.
 - The canvas (owner's choice of drafts, "logic on the wire", "compact"; top to bottom by the owner's word): a rule runs
   from events and time nodes at the top to actions at the bottom; an output is at the bottom middle, inputs are on top,
-  wires leave and enter upright. Every node is one line. Events, time nodes and actions are pills 30 px high with the
-  icon on a faint tint of the family's colour and the name; what they are set to stands after it only while the node is
+  wires leave and enter upright. Every node is one line. Events, time nodes and actions are pills 30 px high with their
+  icon and the name; what they are set to stands after it only while the node is
   pointed at or chosen, a live value (and "Press" of a button) always. "Once in", "Wait" and "Only if" are chips on the
   wire and a join is one with its inputs along its top, both small pills of 22 px, numbered from the left for
-  "In order"; their live value follows a dot. A node is as wide as what it shows, 10 px free at each side, its content
+  "In order"; their live value follows a dot. A node is as wide as what it shows, 10 px free at its right, its content
   centred (a join has a least width for its inputs). A node is placed and wired by its width at rest and grows to the right.
   A node that lacks something has a dashed orange edge, a warning sign and says it always. Wires are thin and grey, in
   the accent colour for the chosen node and a shown run; a state's wire is blue. Ports are small and hollow, filled
@@ -1387,8 +1394,8 @@ and watched.
   put into a wire lands on it, and what follows moves down where there is no room. A stored rule is drawn with its
   nodes where they are, whichever way it runs; nothing is moved on opening.
 - **The settings of a node are a dialog** (owner, 2026-12-29; `xdialog.js`, the form of `xnode.js`). A single press
-  only chooses a node; a double press, Enter on the chosen one, "Settings…" of its menu and the pencil at the corner of
-  a node that is pointed at or chosen (on a condition, beside its cross) open it. A node just added opens by itself
+  on a node only chooses it; a press on its icon, a double press, Enter on the chosen one and "Settings…" of its menu
+  open it. A node just added opens by itself
   where `describe` says it lacks something (`missing`); one that is complete as added (Wait, Any of, Button) does not.
   The dialog is 560 px wide and no higher than the window (the body scrolls); its title is the kind's icon and name and
   the node's own name. It works on a copy of the node (`draftOf`): **Apply** puts it into the rule's draft as one step
