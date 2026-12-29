@@ -60,6 +60,7 @@ function add(el, kids) {
 
 // Icons the kit does not have. Paths are from Material Design Icons (Apache 2.0).
 const PATHS = {
+  dropper: 'M20.71 5.63l-2.34-2.34a1 1 0 0 0-1.41 0l-3.12 3.12-1.93-1.91-1.41 1.41 1.42 1.42L3 16.25V21h4.75l8.92-8.92 1.42 1.42 1.41-1.41-1.92-1.92 3.12-3.12a1 1 0 0 0 .01-1.42zM6.92 19L5 17.08l8.06-8.06 1.92 1.92L6.92 19z',
   wall: 'M21,17H3V5H21M21,3H3A2,2 0 0,0 1,5V17A2,2 0 0,0 3,19H8V21H16V19H21A2,2 0 0,0 23,17V5A2,2 0 0,0 21,3ZM5,7V11H11V7ZM13,7V11H19V7ZM5,12V15H11V12ZM13,12V15H19V12Z',
   user: 'M12,4A4,4 0 0,1 16,8A4,4 0 0,1 12,12A4,4 0 0,1 8,8A4,4 0 0,1 12,4M12,14C16.42,14 20,15.79 20,18V20H4V18C4,15.79 7.58,14 12,14Z',
   group: 'M16,13C15.71,13 15.38,13 15.03,13.05C16.19,13.89 17,15 17,16.5V19H23V16.5C23,14.17 18.33,13 16,13M8,13C5.67,13 1,14.17 1,16.5V19H15V16.5C15,14.17 10.33,13 8,13M8,11A3,3 0 0,0 11,8A3,3 0 0,0 8,5A3,3 0 0,0 5,8A3,3 0 0,0 8,11M16,11A3,3 0 0,0 19,8A3,3 0 0,0 16,5A3,3 0 0,0 13,8A3,3 0 0,0 16,11Z',
@@ -155,6 +156,9 @@ export function icon(name, cls = 'i') {
 /** The round icon at the start of a row, and the arrow at its end that says it opens something. */
 export const disc = (name) => h('span', { class: 'cut start' }, icon(name, 'go'));
 export const arrow = () => h('span', { class: 'cut end' }, icon('next', 'go'));
+
+/** Puts a text on the clipboard and says so. Only where there is a `navigator.clipboard` (HTTPS or this computer): the button is left out else. */
+export const copyText = (text) => navigator.clipboard.writeText(text).then(() => toast('Copied', { kind: 'ok' }), (e) => toast(e.message, { kind: 'bad' }));
 
 /** A small choice of this browser, as text. `keep` without a value forgets it; a browser that keeps nothing gives the fallback. */
 export const kept = (key, fallback = '') => { try { return localStorage.getItem(key) || fallback; } catch { return fallback; } };

@@ -79,15 +79,17 @@ export function unfilled(field) {
 /**
  * A dialog with a form. `primary.run({ say })` saves: when it throws, the sentence is shown and the
  * dialog stays; `remove.run()` is a red button on the left that must be pressed twice.
- * Resolves to "saved", "removed" or "" when it was closed. `ready({ save })` is given the saving
- * button once it is there, for a dialog that enables it only when something was typed.
+ * Resolves to "saved", "removed" or "" when it was closed. `ready({ save, dialog })` is given the saving
+ * button and the dialog before it opens, for one that enables the button only when something was typed.
  * While a job runs its button turns and the dialog cannot be closed: what was sent is not taken
  * for cancelled, and nothing is started twice. A job ends when Milestone has answered and the page
  * shows it; `say(text)` tells under the form how far it is. `enter: false` leaves saving to the
  * button alone. `cancel: null` leaves the second button out (a dialog that only shows).
+ * With `discard` (`{ changed: () => bool, title }`) Cancel, ✕ and Escape ask `title` first while something was
+ * changed, and a press beside it does not close then.
  * Passwords typed into it go when it closes.
  */
-export function formDialog({ title, wide = false, body, primary, remove = null, ready = null, enter = true, cancel: cancelText = 'Cancel' }) {
+export function formDialog({ title, wide = false, body, primary, remove = null, ready = null, enter = true, cancel: cancelText = 'Cancel', discard = null }) {
   return new Promise((resolve) => {
     const error = h('p', { class: 'form-error', hidden: true, role: 'alert' });
     const far = h('p', { class: 'form-busy', hidden: true, role: 'status' });
@@ -143,9 +145,22 @@ export function formDialog({ title, wide = false, body, primary, remove = null, 
     });
     // What was typed is not lost to a press beside the dialog: from then on it closes by its buttons and Escape only.
     const typed = typedIn(d);
-    d.addEventListener('click', (e) => { if (typed() && e.target === d.querySelector('dialog')) e.stopPropagation(); }, true); // before the kit's own listener, which closes on it
+    let asking = false;
+    const drop = async () => {
+      if (busy || asking) return;
+      asking = true;
+      try { if (await confirmDialog('', { title: discard.title, ok: 'Discard', danger: true })) d.close(); } finally { asking = false; }
+    };
+    d.addEventListener('click', (e) => { // before the kit's own listener, which closes
+      const beside = e.target === d.querySelector('dialog');
+      const closing = e.target.closest?.('[data-close]');
+      if (!beside && !closing) return;
+      if (discard?.changed()) { e.stopPropagation(); if (closing) drop(); }
+      else if (beside && typed()) e.stopPropagation();
+    }, true);
+    if (discard) d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && discard.changed()) { e.preventDefault(); drop(); } });
     document.body.append(d);
-    ready?.({ save });
+    ready?.({ save, dialog: d });
     d.open();
     setTimeout(() => (d.querySelector('.ak-body input:not([type=checkbox])') || (primary.danger ? cancel : save)).focus(), 50);
   });
@@ -553,6 +568,21 @@ export function about(seconds) {
 }
 
 /**
+ * All of one record of a log in a dialog: `fields` are `[name, value]` (text or a node), and `buttons` (with
+ * `slot: 'foot'`) stand after Close. Answers the dialog.
+ */
+export function recordDialog(label, fields, buttons = []) {
+  const d = h('ak-dialog', { label, class: 'record' },
+    h('div', { class: 'record-fields' }, fields.map(([name, value]) => [h('b', {}, name), h('span', {}, value)])),
+    h('button', { slot: 'foot', class: 'pill', type: 'button', 'data-close': true }, 'Close'),
+    buttons);
+  d.addEventListener('close', (e) => { if (e.target === d) setTimeout(() => d.remove(), 400); });
+  document.body.append(d);
+  d.open();
+  return d;
+}
+
+/**
  * "‹ 101–200 of 2,340 ›": moves through pages that the service cuts. `go(page)` is called with the new page, from 0.
  * `names` says what the two buttons are called: a list by time has "Newer" and "Older".
  */
@@ -732,7 +762,10 @@ export function tableComfort(table, { hidden: hiddenKey, widths: widthsKey, fixe
   // Set a frame later, as a message that wraps anew changes the height of the table.
   new ResizeObserver(() => requestAnimationFrame(() => table.style.setProperty('--comfy-seen', `${table.clientWidth}px`))).observe(table);
   let fitting = 0;
-  new MutationObserver(() => { lay(); clearTimeout(fitting); fitting = setTimeout(fit, 30); }).observe(table, { childList: true, subtree: true });
+  // New rows get their widths before the next frame too (a list that follows what happens would flash
+  // otherwise: rows first as wide as their words, then as wide as their columns); once more a moment later,
+  // when the table has finished writing itself.
+  new MutationObserver(() => { lay(); fit(); clearTimeout(fitting); fitting = setTimeout(fit, 30); }).observe(table, { childList: true, subtree: true });
   const button = h('button', { class: 'pill', type: 'button', 'aria-haspopup': 'dialog' }, 'Columns');
   button.addEventListener('click', async () => {
     const free = all.filter((c) => !fixed.includes(c.key));

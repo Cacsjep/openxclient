@@ -2,7 +2,7 @@
 // recorded, the packets newest first and the XML of the chosen one. The packets come 50 at a time from the service
 // (metadata.rs); the filter and the search look through those that are loaded only. At the newest the list follows by itself.
 //   recordedMetadata(id, main) → { el, stop() }; `main` is the page it is on, in the document already
-import { h, fill, when, icon, bytes, labelled, toast, debounce, isoDay } from './util.js';
+import { h, fill, when, icon, bytes, labelled, copyText, debounce, isoDay } from './util.js';
 import { get } from './api.js';
 import { rowKeys } from './ui.js';
 import { EVERY, poll } from './status.js';
@@ -10,7 +10,7 @@ import { EVERY, poll } from './status.js';
 const HOUR = 3_600_000;
 /** Longer XML is shown as it came: cut into lines and colours it would take the page long. */
 const PRETTY_AT_MOST = 200_000;
-const milliseconds = (t) => `${when(t, 'time')}.${String(new Date(t).getMilliseconds()).padStart(3, '0')}`;
+export const milliseconds = (t) => `${when(t, 'time')}.${String(new Date(t).getMilliseconds()).padStart(3, '0')}`;
 
 /** The tags and texts of XML in one pass, whatever it holds: what does not end is one last piece. */
 function pieces(xml) {
@@ -35,7 +35,7 @@ function pieces(xml) {
 }
 
 /** XML with every element on a line of its own, indented; an element with nothing but a text in it stays on one line. */
-function indented(xml) {
+export function indented(xml) {
   if (xml.length > PRETTY_AT_MOST) return xml;
   const tokens = pieces(xml);
   const starts = (t) => /^<[^/!?]/.test(t) && !t.endsWith('/>');
@@ -56,7 +56,7 @@ function indented(xml) {
 }
 
 /** The text with tag names and values in their colours: nodes, never markup. */
-function painted(text) {
+export function painted(text) {
   if (text.length > PRETTY_AT_MOST) return [text];
   const out = [];
   let at = 0;
@@ -106,7 +106,7 @@ export function recordedMetadata(id, main) {
   const nothing = h('div', { class: 'md-none', hidden: true });
   const el = h('section', { class: 'md', 'aria-label': 'Recorded metadata' }, h('div', { class: 'md-tools' }, h('div', { class: 'cap grow' }, 'Recorded metadata'), range, newest), there, nothing);
 
-  const copyShown = () => chosen && navigator.clipboard.writeText(indented(chosen.xml)).then(() => toast('Copied', { kind: 'ok' }), (e) => toast(e.message, { kind: 'bad' }));
+  const copyShown = () => chosen && copyText(indented(chosen.xml));
   const title = (p) => `${when(p.time, 'date')}, ${milliseconds(p.time)}, ${bytes(p.size)}${p.cut ? ', only its begin is shown' : ''}`;
 
   function enlarge() {

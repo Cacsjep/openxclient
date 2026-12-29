@@ -2,17 +2,18 @@
 // address (with {z}/{x}/{y}) or a vector style; one is active, the base map everybody starts with, and those users may choose are the others. The service
 // calls the addresses, never the browser. The key of an entry is written here and never read back: the page only learns that there
 // is one. The first entry, Local, is the service itself: it serves one MBTiles file that is uploaded here (api\localtiles.rs); it has no
-// address and no Edit, and cannot be deleted. The search address of an entry (`geocoder`) has no field: the service can do it, the product does
+// address and no Edit, and cannot be deleted. Behind a switch its file is also read by Milestone's Smart Client, at an address with a key
+// (api\smarttiles.rs). The search address of an entry (`geocoder`) has no field: the service can do it, the product does
 // not offer it yet. A geographic map draws from the entry its user chose (geomap.js). A new entry is made in a wizard, which has the service
 // test it.
-import { h, fill, icon, toast, byNameOf, bytes } from './util.js';
+import { h, fill, icon, toast, byNameOf, bytes, copyText } from './util.js';
 import { get, post, put, del } from './api.js';
 import { onReset } from './state.js';
 import { chip, confirmDialog, formDialog, keepFocus, loading, said, tag, tags, unfilled, uploadDialog } from './ui.js';
 import { wizard } from './fields.js';
 
 let list = null;
-let local = null; // what the service says of the Local file: { entry, file, maxGb, freeBytes }
+let local = null; // what the service says of the Local file: { entry, file, maxGb, freeBytes, external }
 let error = '';
 let asked = 0;
 const listeners = new Set();
@@ -258,6 +259,40 @@ async function sizeLimit() {
   return saved === 'saved';
 }
 
+/** The address Smart Client is given: our own, with the key of the switch. The look is that of a vector file. */
+async function smartClient() {
+  const under = h('div', { class: 'wiz-part' });
+  let look = 'light';
+  const ask = async (body) => take(await put(`${LOCAL}/external`, body));
+  const on = h('ak-switch', { checked: local.external?.on || null }, 'Allow use in Smart Client');
+  const paint = () => {
+    if (!local?.external?.on) return fill(under);
+    const address = () => `${location.origin}/api/tiles/${local?.external?.key}/${look}/`;
+    const field = h('ak-field', { label: 'Address', value: address(), readonly: true, hint: `Enter it in Management Client under Smart Client Profiles > Smart map > OpenStreetMap server. Whoever has the address can load the map.${location.protocol === 'https:' ? ' The computer of the Smart Client must trust the certificate of OpenXClient.' : ''}` });
+    let seg = null;
+    if (local.file?.kind === 'vector') {
+      seg = h('ak-seg', { label: 'Look', value: look }, h('option', { value: 'light' }, 'Light'), h('option', { value: 'dark' }, 'Dark'));
+      seg.addEventListener('change', () => { look = seg.value; field.value = address(); });
+    }
+    const renew = async () => {
+      if (await confirmDialog('The address in use stops working.', { title: 'New address?', ok: 'New address', danger: true, run: () => ask({ newKey: true }) })) field.value = address();
+    };
+    return fill(under, seg, field, h('div', {},
+      navigator.clipboard ? h('button', { class: 'pill small', type: 'button', onclick: () => copyText(address()) }, 'Copy') : null, ' ',
+      h('button', { class: 'pill small', type: 'button', onclick: renew }, 'New address…')));
+  };
+  on.addEventListener('change', async () => {
+    on.disabled = true;
+    try { await ask({ on: !!on.checked }); } catch (e) { toast(e.message, { kind: 'bad' }); }
+    on.checked = !!local?.external?.on;
+    on.disabled = false;
+    paint();
+  });
+  paint();
+  // Everything is saved at once: the one button closes.
+  await formDialog({ title: 'Use in Smart Client', wide: true, cancel: null, body: [h('div', { class: 'wiz-part' }, on, under)], primary: { label: 'Close', run: () => {} } });
+}
+
 async function deleteFile(t) {
   const gone = 'The file is deleted from the computer of the service.';
   const lost = t.active ? 'Local is the base map of all geographic maps. They show no background until a file is uploaded again.'
@@ -310,9 +345,12 @@ export function tileServersPage(main, { chrome }) {
     return h('div', { class: 'row' },
       icon(t.local ? 'server' : 'tiles', 'go'),
       h('span', { class: 'grow' }, h('span', { class: 'title' }, t.name), unread ? h('span', { class: 'sub bad' }, 'The map file cannot be read') : h('span', { class: 'sub' }, words)),
+      t.local && local?.external?.on ? tags(tag('link', 'Smart Client')) : null,
       t.local ? offer : tags(...[t.allowUntrusted ? tag('warn', 'Untrusted certificate allowed') : null, t.keySet ? tag('lock', 'Key set') : null, t.offered ? tag('user', 'Users can choose it') : null].filter(Boolean)),
       on,
       t.local ? [
+        // A file that cannot be read cannot be switched on; it can still be switched off.
+        file || (unread && local?.external?.on) ? button(t, 'smart', 'Smart Client…', async () => { await smartClient(); back(`${t.id}:smart`); }) : null,
         button(t, 'limit', 'Size limit…', async () => { if (await sizeLimit()) back(`${t.id}:limit`); }),
         button(t, 'upload', file || unread ? 'Replace…' : 'Upload…', () => choose(t)),
         file || unread ? button(t, 'delete', 'Delete file…', async () => { if (await deleteFile(t)) back(`${t.id}:upload`); }, 'danger') : null,

@@ -47,8 +47,8 @@ Run the `.msi`. It asks no questions, and refuses a Windows before Windows 10 or
   Windows makes for this one service; it has no password and nobody can sign in with it),
 - creates the data folder `C:\ProgramData\OpenXClient` and gives it to SYSTEM, the Administrators and the account
   of the service only ([when one is there already](#a-data-folder-that-is-there-already)),
-- opens the Windows firewall for the program (TCP, whatever its port) in the network profiles **Domain** and
-  **Private** (rule **OpenXClient**),
+- opens the Windows firewall for the program (TCP, whatever its port) in every network profile, **Domain**,
+  **Private** and **Public** (rule **OpenXClient**),
 - adds the Start menu entries **OpenXClient** (the page) and **OpenXClient documentation** (these pages, served
   by the service itself),
 - puts **OpenXClient** (the page) on the desktop of all users.
@@ -61,21 +61,20 @@ they are of use on the computer of the service.
 Start the installer from an administrator command line to change what it does:
 
 ```powershell
-msiexec /i OpenXClient-<version>-win-x64.msi PORT=8443 FIREWALLPUBLIC=1 INSTALLFOLDER="C:\Program Files\Web\OpenXClient"
+msiexec /i OpenXClient-<version>-win-x64.msi PORT=8443 INSTALLFOLDER="C:\Program Files\Web\OpenXClient"
 ```
 
 | Property | |
 | --- | --- |
 | `PORT=<number>` | The port of the page, a number from 1 to 65535; anything else is refused. Standard 5290. Remembered: an update keeps it, unless you give another one then. Later you [change it in the page](#change-the-port). |
-| `FIREWALLPUBLIC=1` | The firewall rule also covers the **Public** profile. Needed on a server whose network Windows holds for public. Remembered for updates. |
 | `DESKTOPSHORTCUT=0` | No **OpenXClient** on the desktop. Remembered for updates; `DESKTOPSHORTCUT=1` with an update brings it back. |
 | `INSTALLFOLDER="<folder>"` | Where the program goes. Remembered for updates. Choose a folder that only administrators may write to: the installer runs the program with the rights of the system, and whoever can replace it gets them. |
 
 Add `/qn` to install without windows.
 
 These properties take effect when OpenXClient is installed and when a **newer version** is installed
-over it. Running the installer that is already installed once more only repairs it: the port, the firewall
-rule, the folder and the desktop entry stay as they are, whatever the command line says. (An installer of the same version that was built anew replaces the installed one, like a
+over it. Running the installer that is already installed once more only repairs it: the port,
+the folder and the desktop entry stay as they are, whatever the command line says. (An installer of the same version that was built anew replaces the installed one, like a
 newer version.) The port is [changed in the page](#change-the-port). To change the others for an installed version, uninstall it (the data folder stays, with
 everything in it) and install again with the property, or give the property when you install the next version.
 
@@ -148,7 +147,7 @@ wait a minute, or activate the users in Management Client.
 ## Certificate and HTTPS
 
 The page is served over HTTPS only. At the first start the service makes a certificate of its own (self-signed)
-for `localhost` and the names of the computer. It is valid for a bit more than two years; the service renews it
+for `localhost`, the names of the computer and the IPv4 addresses it has at that moment. It is valid for a bit more than two years; the service renews it
 a month before it runs out, also while it runs.
 
 A browser does not trust a self-signed certificate, so it warns. Two ways to end the warning:
@@ -188,18 +187,24 @@ not be taken is renamed to `<name>.rejected`, and `openxclient.log` says why.
 1. Copy `C:\ProgramData\OpenXClient\tls\cert.pem` to the computer of the browser and name it `openxclient.cer`.
 2. Double-click it, *Install Certificate*, **Local Machine**, *Place all certificates in the following store*:
    **Trusted Root Certification Authorities**.
-3. Open the page with the **name of the computer**, not its IP address: the certificate is made for the names.
+3. Open the page with the name of the computer or one of its IP addresses.
 
 Repeat this after the service renewed the certificate (about every two years).
+
+- **After an update from version 1.5.0 or older** the service replaces its self-signed certificate once, because the
+  earlier one did not name the IP addresses. Trust the new one on each computer that trusted the old one. A certificate
+  of your own is not touched.
+- **When the IP address of the computer changes**, the certificate stays as it is: open the page with the name. For a
+  new certificate with the new address, stop the service, delete `cert.pem` and `key.pem` in
+  `C:\ProgramData\OpenXClient\tls` and start it again.
 
 A certificate the browser trusts is also what [Install as app](../install-as-app/) needs.
 
 ## Firewall and port
 
-- The installer opens the Windows firewall of the computer of the service for the port, in the profiles Domain
-  and Private. If people cannot reach the page and Windows shows the network of the server as **Public**,
-  either change the network to Private or install with `FIREWALLPUBLIC=1` (for a version that is installed
-  already: [uninstall it first](#options-on-the-command-line)).
+- The installer opens the Windows firewall of the computer of the service for the port, in every network
+  profile (Domain, Private and Public). Version 1.5.0 and older left out Public unless asked; an update adds it. To
+  keep the page off public networks, change the rule **OpenXClient** in the Windows firewall; an update opens it again.
 - A firewall between a browser and the service must let TCP 5290 (or your port) through.
 - The browser only talks to the service. The service needs to reach the management server (HTTPS, 443 unless
   changed) and every recording server (7563 unless changed).
@@ -228,7 +233,7 @@ administrators see a warning. If you cannot reach the page at all, see
 ## Update
 
 Run the newer `.msi`. It replaces the program and keeps everything else: the data folder, the certificate, the
-port, the folder of the program, the firewall choice, the choice about the desktop entry (unless you give another
+port, the folder of the program, the choice about the desktop entry (unless you give another
 value on the command line) and the stored service
 account. Everybody is signed out once, because the service
 restarts ([why](../signing-in/#when-you-are-signed-out)).

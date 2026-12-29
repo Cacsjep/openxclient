@@ -21,6 +21,7 @@ mod mobilestatus;
 mod objectsearch;
 mod live;
 mod log;
+mod mapdraw;
 mod migrate;
 mod metadata;
 mod metasearch;
@@ -52,6 +53,8 @@ mod win;
 mod windows_login;
 mod xengine;
 mod xhttp;
+mod xmeta;
+mod xmodbus;
 mod xprotect;
 
 use std::collections::HashMap;
@@ -376,7 +379,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     let live = live::Live::new(conn.clone(), recorders.clone(), store.clone());
     let wall = wall::Wall::new(store.clone(), conn.clone());
     let points = points::Points::new(store.clone());
-    let xrules = xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone());
+    let xrules = xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone(), live.clone());
     let state = Arc::new(AppState {
         store: store.clone(),
         conn: conn.clone(),

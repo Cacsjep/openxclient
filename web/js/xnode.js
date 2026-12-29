@@ -1,16 +1,18 @@
-// XRules, the settings of one node beside the canvas: what it does in a sentence, its parameters, and the names it is
-// labelled with (the service looks no names up). The events and their sources are read by rule look-aheads, which make
-// nothing; who sees it and what is shown go by the one picker.
-import { h, choiceChips, byName, toast } from './util.js';
+// XRules, the form of one node, which its dialog shows (xdialog.js): its parameters, in parts where a kind has several,
+// and the names it is labelled with (the service looks no names up). The events and their sources are read by rule
+// look-aheads, which make nothing; who sees it and what is shown go by the one picker.
+import { h, icon, fill, when, choiceChips, byName, debounce, copyText } from './util.js';
 import { unfilled } from './ui.js';
 import { get, post } from './api.js';
 import { S, onReset } from './state.js';
-import { control, names as linkNames, learn, choiceWords, thingsOf, pickLinks, filler, formRow as row, chooser, ALL_GROUPS } from './fields.js';
+import { control, names as linkNames, learn, choiceWords, thingsOf, pickLinks, filler, formRow, chooser, ALL_GROUPS } from './fields.js';
 import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
-import { nodeWords, kindName, kindHelp, familyName, SIGN_INS } from './xcanvas.js';
-import { lower, ruleDay, nodeKind, RELATIONS } from './xwords.js';
+import { nodeWords, SIGN_INS, ICONS } from './xcanvas.js';
+import { lower, ruleDay, nodeKind, pickNames, RELATIONS } from './xwords.js';
 import { kindOf } from './xpoints.js';
 import { keeps } from './xsecret.js';
+import { problems, META } from './xcheck.js';
+import { pickFromRecordings } from './xmeta.js';
 
 export const LABEL_AT_MOST = 60;
 const cut = (text) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, LABEL_AT_MOST);
@@ -39,7 +41,7 @@ function whoWords(who) {
     groups.length ? `${groups.length} ${groups.length === 1 ? 'group' : 'groups'}` : ''].filter(Boolean).join(' and ');
 }
 
-/** The node with the names the lists have, for the canvas, the sentence and the menus; never stored. */
+/** The node with the names the lists have, for the canvas and the menus; never stored. */
 export function named(node) {
   const as = (name, label = name) => (name ? { ...node, label: cut(label) } : node);
   switch (node.kind) {
@@ -47,6 +49,7 @@ export function named(node) {
     case 'bookmark': { const name = node.camera && nameById(node.camera); return as(name, `Bookmark on ${name}`); }
     case 'trigger': return as(node.event && nameById(node.event));
     case 'output': return as(node.output && nameById(node.output));
+    case 'metadata': { const name = node.device && nameById(node.device); return name ? { ...node, deviceName: name } : node; }
     case 'compare': case 'point': { const p = node.point && pointOf(node.point); return p ? { ...as(p.name), of: kindOf(p) } : node; }
     case 'wall': {
       const s = node.show || {};
@@ -67,14 +70,15 @@ export function learnNames(nodes, arrived) {
   if (has((n) => (n.kind === 'bookmark' && unknown(n.camera)) || (n.kind === 'wall' && (n.show?.cameras || []).some(unknown)))) say(thingsOf('cameras'));
   if (has((n) => n.kind === 'trigger' && unknown(n.event))) say(thingsOf('userDefinedEvents'));
   if (has((n) => n.kind === 'output' && unknown(n.output))) say(thingsOf('outputs'));
+  if (has((n) => n.kind === 'metadata' && unknown(n.device))) say(thingsOf('metadata'));
   if (has((n) => n.kind === 'wall' && n.show?.kind === 'xview' && n.show.id && !viewNames.has(lower(n.show.id)))) say(readViews());
 }
 
 /** What a node is called in menus, toasts and the log: its name, else its own words. */
 export const titleOf = (node) => { const n = named(node); return n.label || nodeWords(n).title; };
 
-/** The words of a node on the canvas: a schedule's label would say its times twice. */
-export const describe = (node) => nodeWords(node.kind === 'schedule' ? { ...node, label: '' } : named(node));
+/** The words of a node on the canvas: a schedule's label would say its times twice. `nodes` are all of the rule. */
+export const describe = (node, nodes) => nodeWords(node.kind === 'schedule' ? { ...node, label: '' } : named(node), nodes);
 
 // ---------- the events of Milestone, by group, read once for a user
 
@@ -135,23 +139,46 @@ function readViews() {
   return views;
 }
 
-// ---------- the pieces of a panel
+// ---------- the pieces of the form
+//
+// A part is a caption over rows; a row is a label and its controls, in one grid for all (app.css); what there is
+// several of is a table. `ui.mark(field, control)` shows what is wrong with a field below it (`problems` of xcheck.js),
+// `ui.noted(field)` is the place of that sentence where the control has none.
 
-/** A number with its unit. An empty field is `null` where `empty` says it may be, else it is not taken. */
-function number(label, value, set, { min, max, unit = '', empty = false, whole = true } = {}) {
-  const def = { valueType: whole ? 'int' : 'double', canSet: true, MinValue: min, MaxValue: max };
-  const field = control(label, def, value ?? '', (x, ok) => {
-    if (x === '') { if (empty) set(null); return; }
-    if (ok) set(Number(x));
-  }, { label });
-  return row(label, unit ? h('span', { class: 'xr-unit' }, field, h('span', { class: 'sec' }, unit)) : field);
+const row = (label, ...controls) => formRow(label, h('div', { class: 'xr-control' }, ...controls));
+
+/** One part of the form, with its caption where a kind has several; nothing where it has no rows. */
+function sect(caption, ...rows) {
+  const list = rows.flat(Infinity).filter(Boolean);
+  return list.length ? h('section', { class: 'xr-sect' }, caption ? h('div', { class: 'cap' }, caption) : null, h('div', { class: 'set-rows xr-rows' }, list)) : null;
 }
 
-/** A choice of a few, as a select. */
-function choice(label, options, value, set) {
+/** A table of what there are several of: `rows` are { key, cells }, the last cell the button that takes one out. */
+const table = (heads, rows) => (rows.length ? h('table', { class: 'xr-table' },
+  h('thead', {}, h('tr', {}, heads.map((t) => h('th', {}, t)), h('th', {}))),
+  h('tbody', {}, rows.map((r) => h('tr', { 'data-key': r.key }, r.cells.map((c) => h('td', {}, c)))))) : null);
+
+/** A line of text; `set` is told every change. */
+function field(label, value, set, more = {}) {
+  const el = h('ak-field', { 'aria-label': label, value: value || '', ...more });
+  el.addEventListener('input', () => set(String(el.value || '')));
+  return el;
+}
+
+/** A number with its unit. An empty field is `null` where `empty` says it may be, else it is not taken. */
+function number(ui, label, key, value, set, { min, max, unit = null, empty = false } = {}) {
+  const el = field(label, String(value ?? ''), (text) => {
+    if (text === '') { if (empty) set(null); return; }
+    if (Number.isFinite(Number(text))) set(Number(text));
+  }, { type: 'number', unit, 'data-tip': min !== undefined && max !== undefined ? `${min} to ${max}` : null });
+  return row(label, ui.mark(key, el, () => (!empty && (el.value === '' || !Number.isFinite(Number(el.value))) ? 'Type a number.' : '')));
+}
+
+/** A choice of a few, as a select; `more` stands below it. */
+function choice(label, options, value, set, ...more) {
   const select = h('ak-select', { value: String(value ?? ''), 'aria-label': label }, options.map(([v, text]) => h('option', { value: v }, text)));
   select.addEventListener('change', (e) => { if (e.target === select) set(String(e.detail ?? select.value)); });
-  return row(label, select);
+  return row(label, select, ...more);
 }
 
 function time(label, value, set) {
@@ -159,6 +186,15 @@ function time(label, value, set) {
   el.addEventListener('change', () => { const t = String(el.value || '').slice(0, 5); if (/^\d\d:\d\d$/.test(t)) set(t); });
   return row(label, el);
 }
+
+/** The name the node has on the canvas. */
+const nameRow = (ui, now, set) => row('Name', ui.mark('label', field('Name', now().label, (v) => set({ label: v.slice(0, LABEL_AT_MOST) || undefined }), { maxlength: String(LABEL_AT_MOST) })));
+
+/** The button that takes one of several out. */
+const removeButton = (what, remove) => h('button', { class: 'pill tiny icon', type: 'button', title: `Remove ${what}`, 'aria-label': `Remove ${what}`, onclick: remove }, icon('close'));
+
+/** The button below the last of them. */
+const addOne = (text, add) => h('button', { class: 'pill tiny xr-add-one', type: 'button', onclick: add }, text);
 
 /** The seven days as toggles; none pressed is every day. */
 function days(list, set) {
@@ -175,7 +211,7 @@ function days(list, set) {
 }
 
 /** One link ({type, id}) chosen in the one picker, with its name. */
-function oneThing({ label, type, id, pick, alive }) {
+function oneThing({ label, type, id, pick, alive, more = [] }) {
   const said = () => (id ? nameById(id) || 'Gone' : 'None');
   const box = chooser(said(), `Choose the ${label.toLowerCase()}`, async () => {
     const r = await pickLinks({ title: label, types: [type], many: false, picked: id ? [{ type, id }] : [] });
@@ -186,20 +222,20 @@ function oneThing({ label, type, id, pick, alive }) {
   });
   // The names are learned from the list of its kind.
   if (id && !nameById(id)) thingsOf(type).then(() => { box.querySelector('.link-said').textContent = said(); }, () => {});
-  return row(label, box);
+  return row(label, box, ...more);
 }
 
 /** What a "Compare" or "Data point" node holds when a data point of another kind is chosen. */
 const FRESH = {
   compare: { number: { is: 'atleast', value: 1, text: undefined }, switch: { is: 'on', value: undefined, text: undefined }, text: { is: 'exactly', text: '', value: undefined } },
-  point: { number: { op: 'up', value: 1, text: undefined }, switch: { op: 'on', value: undefined, text: undefined }, text: { op: 'set', text: '', value: undefined } },
+  point: { number: { op: 'up', value: 1, text: undefined, from: undefined }, switch: { op: 'on', value: undefined, text: undefined, from: undefined }, text: { op: 'set', text: '', value: undefined, from: undefined } },
 };
 
 // ---------- the editors, by kind. `now()` is the node as the canvas has it, `set(patch)` changes it.
 
 const SHOWS = [['cameras', 'Cameras', 'cctv'], ['xview', 'View', 'dashboard'], ['blank', 'Nothing', 'square'], ['back', 'What showed before', 'history']];
 
-function eventRows(now, set, put, alive) {
+function eventRows(now, set, put, alive, ui) {
   const cat = events();
   let def = null; // the definition of the sources this event may have
   const sourcesOf = async () => {
@@ -220,7 +256,7 @@ function eventRows(now, set, put, alive) {
     const node = now();
     const name = eventNames.get(lower(node.event))?.name || node.label || (node.event ? 'Unknown event' : 'None');
     put(
-      row('Event', chooser(name, 'Choose the event', async () => {
+      sect(null, row('Event', chooser(name, 'Choose the event', async () => {
         try {
           const r = await pickEvent({ title: 'Event', groups: await cat.groups(), eventsOf: cat.eventsOf, cache: cat.cache, now: { group: node.group, type: node.event } });
           if (!alive() || !r || (r.group === node.group && lower(r.type) === lower(node.event))) return;
@@ -231,14 +267,14 @@ function eventRows(now, set, put, alive) {
         } catch (e) { failed = e.message; }
         draw();
       })),
-      node.event && def ? row('Sources', control('startEventSources', def, node.sources, (x) => { set({ sources: (Array.isArray(x) ? x : x ? [x] : []).map(({ type, id }) => (id === undefined ? { type } : { type, id: lower(id) })) }); }, { none: 'Any', label: 'Sources' })) : null,
-      failed ? h('p', { class: 'xr-note bad' }, failed) : null);
+      node.event && def ? row('Sources', control('startEventSources', def, node.sources, (x) => { set({ sources: (Array.isArray(x) ? x : x ? [x] : []).map(({ type, id }) => (id === undefined ? { type } : { type, id: lower(id) })) }); }, { none: 'Any', label: 'Sources' }), ui.noted('sources')) : null,
+      failed ? h('p', { class: 'xr-note bad' }, failed) : null));
   };
   draw();
   if (now().event) sourcesOf().then(draw, (e) => { failed = e.message; draw(); });
 }
 
-function wallRows(now, set, put, alive) {
+function wallRows(now, set, put, alive, ui) {
   const users = S.data.users || [];
   const userGroups = S.data.groups || [];
   const userName = (id) => users.find((u) => lower(u.sid) === lower(id))?.displayName || 'A user that is gone';
@@ -262,8 +298,8 @@ function wallRows(now, set, put, alive) {
     if (s.kind === 'cameras') {
       more = [row('Cameras', control('cameras', { valueType: 'pathList', type: ['cameras'], canSet: true }, s.cameras.map((id) => ({ type: 'cameras', id })), (x) => {
         show({ cameras: (Array.isArray(x) ? x : x ? [x] : []).filter((l) => l.id && !Object.values(ALL_GROUPS).some(([g]) => g === l.id)).map((l) => lower(l.id)) });
-      }, { label: 'Cameras' })),
-      number('Into cell', s.cell, (n) => show({ cell: n }), { min: 1, max: 64, empty: true })];
+      }, { label: 'Cameras' }), ui.noted('cameras')),
+      number(ui, 'Into cell', 'cell', s.cell, (n) => show({ cell: n }), { min: 1, max: 64, empty: true })];
     } else if (s.kind === 'xview') {
       more = row('View', chooser(s.id ? viewName(s.id) : 'None', 'Choose the view', async () => {
         views = null;
@@ -275,7 +311,7 @@ function wallRows(now, set, put, alive) {
       }));
     }
     put(
-      row('Users', chooser(w.users.map(userName).join(', ') || 'None', 'Choose the users', async () => {
+      sect('Who sees it', row('Users', chooser(w.users.map(userName).join(', ') || 'None', 'Choose the users', async () => {
         const items = userItems(users);
         const r = await pickDialog({ title: 'Users', many: true, picked: spelled(w.users, items), items, placeholder: 'Search users…', label: 'Users', sort: false });
         if (r) { who({ users: r.map((x) => x.id) }); draw(); }
@@ -284,15 +320,188 @@ function wallRows(now, set, put, alive) {
         const items = userGroups.map((g) => ({ id: String(g.id), name: g.name, icon: 'group' }));
         const r = await pickDialog({ title: 'User groups', many: true, picked: spelled(w.groups, items), items, placeholder: 'Search user groups…', label: 'User groups' });
         if (r) { who({ groups: r.map((x) => x.id) }); draw(); }
-      })),
-      row('Shows', choiceChips(SHOWS, s.kind, (k) => { if (k === now().show.kind) return; show({ kind: k, id: '', cameras: [], cell: null }); draw(); }, 'What it shows')),
+      }), ui.noted('who'))),
+      sect('What it shows', row('Shows', choiceChips(SHOWS, s.kind, (k) => { if (k === now().show.kind) return; show({ kind: k, id: '', cameras: [], cell: null }); draw(); }, 'What it shows')),
       more,
-      number('For', node.for, (n) => set({ for: n }), { min: 5, max: 86400, unit: 's', empty: true }));
+      number(ui, 'For', 'for', node.for, (n) => set({ for: n }), { min: 5, max: 86400, unit: 's', empty: true })));
   };
   draw();
   const s = now().show;
   if (s.kind === 'xview') readViews().then((all) => { shown = all; draw(); });
   if (s.kind === 'cameras' && s.cameras.some((c) => !nameById(c))) thingsOf('cameras').then(draw, () => {});
+}
+
+/** A choice among the values the rule names. */
+const pickChoice = (ui, key, names, name, set) => choice('Picked value', [['', 'Choose…'], ...(name && !names.includes(name) ? [[name, 'Gone']] : []), ...names.map((x) => [x, x])], name, set, ui.noted(key));
+
+// ---------- the two Modbus nodes
+
+const READ_TABLES = [['coil', 'Coil'], ['input', 'Discrete input'], ['holding', 'Holding register'], ['inputRegister', 'Input register']];
+const WRITE_TABLES = [['coil', 'Coil'], ['holding', 'Holding register']];
+const TYPES = ['uint16', 'int16', 'uint32', 'int32', 'float32'].map((t) => [t, t]);
+const ORDERS = [['high', 'High word first'], ['low', 'Low word first']];
+
+/** "Modbus value" and "Write to Modbus"; `names` are the values the rule names. */
+function modbusRows(kind, now, set, put, names, ui) {
+  const reads = kind === 'modbus';
+  const draw = () => {
+    const node = now();
+    const bits = node.table === 'coil' || node.table === 'input';
+    const wide = ['uint32', 'int32', 'float32'].includes(node.type);
+    const whole = (label, key, min, max, unit) => number(ui, label, key, node[key], (v) => set({ [key]: v }), { min, max, unit });
+    const tableRow = choice('Table', reads ? READ_TABLES : WRITE_TABLES, node.table, (v) => {
+      // What a write takes goes with its table.
+      set(reads ? { table: v } : { table: v, type: 'uint16', order: 'high', factor: 1, from: undefined, ...(v === 'coil' ? { to: 'on', value: undefined } : { to: undefined, value: 0 }) });
+      draw();
+    });
+    const registers = bits ? null : [
+      choice('Type', TYPES, node.type, (type) => { set({ type }); draw(); }),
+      wide ? choice('Word order', ORDERS, node.order, (order) => set({ order })) : null,
+      number(ui, 'Factor', 'factor', node.factor, (factor) => set({ factor })),
+    ];
+    let more;
+    if (reads) {
+      const always = node.fires === 'always';
+      more = [whole('Every', 'every', always ? 2 : 1, 3600, 's'),
+        always ? h('p', { class: 'xr-note sec' }, 'At every reading: every 2 s or more.') : null,
+        choice('Starts', [['change', 'When the value changes'], ['always', 'At every reading']], node.fires, (fires) => {
+          set({ fires, ...(fires === 'always' && now().every < 2 ? { every: 2 } : {}) });
+          draw();
+        }),
+        row('Value name', ui.mark('valueName', field('Value name', node.name, (v) => set({ name: v }), { maxlength: '24' })))];
+    } else if (bits) {
+      const from = names.length || node.from !== undefined ? [['from', 'A picked value']] : [];
+      more = [choice('Writes', [['on', 'On'], ['off', 'Off'], ...from], node.to || 'on', (to) => { set({ to, from: to === 'from' ? now().from ?? '' : undefined }); draw(); }),
+        node.to === 'from' ? pickChoice(ui, 'from', names, node.from, (v) => { set({ from: v }); draw(); }) : null];
+    } else {
+      const picked = node.from !== undefined;
+      more = [names.length || picked ? choice('Takes', [['fixed', 'A fixed value'], ['pick', 'A picked value']], picked ? 'pick' : 'fixed', (v) => {
+        if ((v === 'pick') === (now().from !== undefined)) return;
+        set(v === 'pick' ? { from: '', value: undefined } : { from: undefined, value: 0 });
+        draw();
+      }) : null,
+      picked ? pickChoice(ui, 'from', names, node.from, (v) => { set({ from: v }); draw(); }) : number(ui, 'Value', 'value', node.value, (value) => set({ value }))];
+    }
+    put(
+      sect('Node', nameRow(ui, now, set)),
+      sect('Device', row('Host', ui.mark('host', field('Host', node.host, (v) => set({ host: v }), { maxlength: '253', placeholder: '192.0.2.10' }))),
+        whole('Port', 'port', 1, 65535),
+        whole('Unit', 'unit', 0, 255)),
+      sect('Register', tableRow,
+        whole('Address', 'address', 0, 65535),
+        h('p', { class: 'xr-note sec' }, 'The address as it is sent: the first is 0. Many manuals count from 1, or write 40001 for holding register 0.'),
+        registers),
+      sect(reads ? 'Reading' : 'Value', more));
+  };
+  draw();
+}
+
+// ---------- "Metadata arrives"
+
+const WHATS = [['object', 'Object'], ['event', 'Event']];
+const WHERE_IS = [['is', 'Is'], ['not', 'Is not'], ['contains', 'Contains'], ['above', 'Above'], ['below', 'Below'], ['there', 'Is there']];
+const STARTS_WHEN = [['begins', 'When it begins'], ['change', 'When a value changes'], ['always', 'At every match']];
+const TRY_TIMES = [['10', 'Last 10 minutes'], ['60', 'Last hour'], ['1440', 'Last 24 hours']];
+/** An object starts a rule once when it shows, an event every time it is said. */
+const firesOf = (what) => (what === 'event' ? 'always' : 'begins');
+
+/** A select in a table, with no caption. */
+function tableSelect(label, options, value, set) {
+  const select = h('ak-select', { value, 'aria-label': label }, options.map(([v, text]) => h('option', { value: v }, text)));
+  select.addEventListener('change', (e) => { if (e.target === select) set(String(e.detail ?? select.value)); });
+  return select;
+}
+
+function metadataRows(now, set, put, alive, ui) {
+  let minutes = '60';
+  let asked = 0; // an answer to an earlier "Try it", or to a node that was changed since, writes nothing
+  const tried = h('div', { class: 'xr-tried', role: 'status' });
+  const forget = () => { asked += 1; fill(tried); };
+  const change = (patch) => { set(patch); forget(); };
+  let picking = null;
+  const tryIt = async (button) => {
+    forget();
+    const mine = asked;
+    button.disabled = true;
+    fill(tried, h('span', { class: 'sec' }, 'Reading…'));
+    try {
+      const got = await post('xrules/metadata/try', { node: now(), minutes: Number(minutes) });
+      if (!alive() || mine !== asked) return;
+      const sinceToday = new Date(got.from).toDateString() === new Date().toDateString();
+      const line = `${got.starts ? `Would have started ${got.starts === 1 ? 'once' : `${got.starts.toLocaleString()} times`}` : 'Would not have started'} since ${when(got.from, sinceToday ? 'minute' : 'short')}`;
+      const times = got.times || [];
+      if (!times.length) { fill(tried, h('span', { class: 'sec' }, line)); return; }
+      const list = h('ul', { class: 'xr-times', hidden: true }, times.map((t) => h('li', {}, h('span', { class: 'mono' }, when(t.time, 'ms')), h('span', {}, (t.values || []).join(', ')))));
+      const more = h('button', { class: 'link sec', type: 'button', 'aria-expanded': 'false', onclick: () => { list.hidden = !list.hidden; more.setAttribute('aria-expanded', String(!list.hidden)); } }, line);
+      fill(tried, more, list);
+    } catch (e) {
+      if (alive() && mine === asked) fill(tried, h('span', { class: 'bad' }, e.message));
+    } finally {
+      button.disabled = false;
+    }
+  };
+  const draw = () => {
+    const node = now();
+    const what = node.what || 'object';
+    const where = node.where || [];
+    const picks = node.picks || [];
+    const changeWhere = (list) => change({ where: list });
+    const changePicks = (list) => change({ picks: list });
+    const alterWhere = (i, patch) => changeWhere((now().where || []).map((x, at) => {
+      if (at !== i) return x;
+      const next = { ...x, ...patch };
+      if (next.is === 'there') delete next.value;
+      return next;
+    }));
+    const alterPick = (i, patch) => changePicks((now().picks || []).map((x, at) => (at === i ? { ...x, ...patch } : x)));
+    /** The dialog for the whole node, or for one `row` of the two tables. */
+    const pick = (row) => {
+      picking = pickFromRecordings({ node: now(), row, apply: (got) => {
+        if (!alive()) return;
+        change({ what: got.what, topic: got.what === 'event' ? got.topic : undefined, where: got.where, picks: got.picks, ...(got.what !== (now().what || 'object') ? { fires: firesOf(got.what) } : {}) });
+        draw();
+      } });
+    };
+    const fromRecordings = h('button', { class: 'pill small', type: 'button', disabled: !node.device, 'data-tip': node.device ? null : 'Choose the device first', onclick: () => pick(null) }, 'Pick from recordings…');
+    const rowButtons = (what, list, at, remove) => h('span', { class: 'xr-two' },
+      h('button', { class: 'pill tiny icon', type: 'button', disabled: !node.device, title: node.device ? 'Pick from recordings' : 'Choose the device first', 'aria-label': `Pick ${what} from recordings`, onclick: () => pick({ list, at }) }, icon('dropper')),
+      removeButton(what, remove));
+    const whereTable = table(['Path', 'Is', 'Value'], where.map((x, i) => ({
+      key: `where-${i}`,
+      cells: [ui.mark(`wherePath:${i}`, field(`Path of condition ${i + 1}`, x.path, (v) => alterWhere(i, { path: v }), { maxlength: String(META.path), placeholder: 'Appearance/Class/Type', title: x.path || null })),
+        tableSelect(`Relation of condition ${i + 1}`, WHERE_IS, x.is || 'is', (is) => { alterWhere(i, { is }); draw(); }),
+        x.is === 'there' ? null : ui.mark(`whereValue:${i}`, field(`Value of condition ${i + 1}`, x.value, (v) => alterWhere(i, { value: v }), { maxlength: String(META.value) })),
+        rowButtons(`condition ${i + 1}`, 'where', i, () => { changeWhere(now().where.filter((_, at) => at !== i)); draw(); })],
+    })));
+    const pickTable = table(['Name', 'Path'], picks.map((x, i) => ({
+      key: `value-${i}`,
+      cells: [ui.mark(`pickName:${i}`, field(`Name of value ${i + 1}`, x.name, (v) => alterPick(i, { name: v }), { maxlength: '24', placeholder: 'Name' })),
+        ui.mark(`pickPath:${i}`, field(`Path of value ${i + 1}`, x.path, (v) => alterPick(i, { path: v }), { maxlength: String(META.path), title: x.path || null })),
+        rowButtons(`value ${i + 1}`, 'picks', i, () => { changePicks(now().picks.filter((_, at) => at !== i)); draw(); })],
+    })));
+    if (whereTable) whereTable.classList.add('xr-where');
+    if (pickTable) pickTable.classList.add('xr-picks');
+    const time = tableSelect('Time to try', TRY_TIMES, minutes, (v) => { minutes = v; forget(); });
+    const go = h('button', { class: 'pill small', type: 'button', onclick: () => tryIt(go) }, 'Try');
+    put(
+      sect('Node', nameRow(ui, now, set)),
+      sect('Metadata', oneThing({ label: 'Device', type: 'metadata', id: node.device, pick: (id, name) => { change({ device: id, deviceName: name.slice(0, 200) }); draw(); }, alive }),
+        choice('What', WHATS, what, (v) => {
+          if (v === (now().what || 'object')) return;
+          change({ what: v, topic: v === 'event' ? '' : undefined, fires: firesOf(v) });
+          draw();
+        }, fromRecordings),
+        what === 'event' ? row('Topic', ui.mark('topic', field('Topic', node.topic, (v) => change({ topic: v }), { maxlength: String(META.topic), title: node.topic || null }))) : null),
+      sect('Only when', whereTable, ui.noted('where'),
+        where.length < META.where ? addOne('Add a condition', () => { changeWhere([...(now().where || []), { path: '', is: 'is', value: '' }]); draw(); }) : null),
+      sect('Values', pickTable, ui.noted('picks'),
+        picks.length < META.picks ? addOne('Add a value', () => { changePicks([...(now().picks || []), { name: '', path: '' }]); draw(); }) : null),
+      sect('Starts', choice('When', STARTS_WHEN, node.fires || firesOf(what), (fires) => change({ fires })),
+        row('Try it', h('div', { class: 'xr-try' }, time, go), tried)));
+  };
+  draw();
+  if (now().device && !nameById(now().device)) thingsOf('metadata').then(draw, () => {});
+  return () => picking?.end();
 }
 
 // ---------- the two HTTP nodes
@@ -301,51 +510,71 @@ const INCOMING = ['none', 'basic', 'digest', 'bearer', 'apikey', 'query'];
 const OUTGOING = ['none', 'basic', 'digest', 'bearer', 'apikey'];
 const BODIES = [['json', 'JSON'], ['text', 'Text'], ['form', 'Form'], ['xml', 'XML']];
 const HEADERS_AT_MOST = 10;
+const PICKS_AT_MOST = 8;
+const PICKED_FROM = [['json', 'JSON path'], ['field', 'Field'], ['text', 'Whole body']];
 
-/** A line of text; `set` is told every change. */
-function field(label, value, set, more = {}) {
-  const el = h('ak-field', { 'aria-label': label, class: 'cam-in text', value: value || '', ...more });
-  el.addEventListener('input', () => set(String(el.value || '')));
-  return el;
-}
+/** The places a text of a rule takes, with the values its "HTTP request arrives" nodes pick. */
+const places = (where, names) => h('div', { class: 'xr-note xr-places' }, h('span', {}, `Filled ${where}:`),
+  ['rule', 'time', 'event', 'source', 'eventId', 'sourceId', 'sourceType', 'point:Name', ...names].map((n) => h('code', { class: 'tag-chip' }, `{${n}}`)));
 
 /** How somebody signs in, with what that way asks for. A secret is never shown: only whether one is set. */
-function signRows(kind, now, set, schemes, draw, stored) {
+function signRows(kind, now, set, schemes, draw, stored, ui) {
   const node = now();
   const out = [choice('Sign-in', schemes.map((s) => [s, SIGN_INS[s]]), node.auth || 'none', (auth) => {
     set({ auth, user: undefined, name: undefined, secret: keeps(stored(), { ...now(), auth }) ? { set: true } : {} });
     draw();
   })];
-  if (node.auth === 'basic' || node.auth === 'digest') out.push(row('User name', field('User name', node.user, (v) => set({ user: v || undefined }), { maxlength: '100' })));
+  if (node.auth === 'basic' || node.auth === 'digest') out.push(row('User name', ui.mark('user', field('User name', node.user, (v) => set({ user: v || undefined }), { maxlength: '100' }))));
   if (node.auth === 'apikey' || node.auth === 'query') {
     const what = node.auth === 'query' ? 'Parameter' : 'Header';
-    out.push(row(what, field(what, node.name, (v) => set({ name: v || undefined }), { maxlength: '64' })));
+    out.push(row(what, ui.mark('name', field(what, node.name, (v) => set({ name: v || undefined }), { maxlength: '64' }))));
   }
   if (node.auth && node.auth !== 'none') {
     const word = node.auth === 'bearer' ? 'Token' : node.auth === 'apikey' || node.auth === 'query' ? 'Key' : 'Password';
     const kept = () => keeps(stored(), now());
-    out.push(row(word, unfilled(field(word, node.secret?.value, (v) => set({ secret: v ? { value: v } : kept() ? { set: true } : {} }), { type: 'password', maxlength: '500', placeholder: kept() ? 'Set. Type a new one to replace it.' : '' }))));
+    out.push(row(word, ui.mark('secret', unfilled(field(word, node.secret?.value, (v) => set({ secret: v ? { value: v } : kept() ? { set: true } : {} }), { type: 'password', maxlength: '500', placeholder: kept() ? 'Set. Type a new one to replace it.' : '' })))));
   }
   return out;
 }
 
-function hookRows(now, set, put, stored) {
+/** The address a stored "HTTP request arrives" node is called at, or ''. */
+export const hookAddress = (node) => (node?.key ? `${location.origin}/api/hook/${node.key}` : '');
+
+function hookRows(now, set, put, stored, ui) {
   const draw = () => {
-    const key = stored()?.key;
-    const address = key && now().key !== 'new' ? `${location.origin}/api/hook/${key}` : '';
-    const copy = () => navigator.clipboard.writeText(address).then(() => toast('Copied', { kind: 'ok' }), (e) => toast(e.message, { kind: 'bad' }));
+    const address = hookAddress(stored());
+    const picks = now().picks || [];
+    const change = (list) => set({ picks: list.length ? list : undefined });
+    const alter = (i, patch) => change((now().picks || []).map((x, at) => (at === i ? { ...x, ...patch } : x)));
+    const source = (x, i) => {
+      const select = h('ak-select', { value: x.from, 'aria-label': `Where value ${i + 1} is taken from` }, PICKED_FROM.map(([v, text]) => h('option', { value: v }, text)));
+      select.addEventListener('change', (e) => {
+        if (e.target !== select) return;
+        const from = String(e.detail ?? select.value);
+        alter(i, from === 'text' ? { from, path: '' } : { from });
+        draw();
+      });
+      return select;
+    };
     put(
-      row('Name', field('Name', now().label, (v) => set({ label: v.slice(0, LABEL_AT_MOST) || undefined }), { maxlength: String(LABEL_AT_MOST) })),
-      row('Address', h('span', { class: 'xr-address' },
-        h('code', {}, address || (key ? 'A new address is made when you save.' : 'The address is made when you save.')),
-        address && navigator.clipboard ? h('button', { class: 'pill tiny', type: 'button', onclick: copy }, 'Copy') : null,
-        address ? h('button', { class: 'pill tiny', type: 'button', 'data-tip': 'The address there is stops working when the rule is saved.', onclick: () => { set({ key: 'new' }); draw(); } }, 'New address') : null)),
-      signRows('hook', now, set, INCOMING, draw, stored));
+      sect('Node', nameRow(ui, now, set)),
+      sect('Address', row('Address', address ? h('div', { class: 'xr-address' }, h('code', { class: 'xr-url' }, address),
+        navigator.clipboard ? h('button', { class: 'pill small icon', type: 'button', title: 'Copy the address', 'aria-label': 'Copy the address', onclick: () => copyText(address) }, icon('copy')) : null)
+        : h('span', { class: 'sec' }, 'The address is made when the rule is saved.'))),
+      sect('Sign-in', signRows('hook', now, set, INCOMING, draw, stored, ui)),
+      sect('Values', table(['Name', 'Taken from', 'Path'], picks.map((x, i) => ({
+        key: `value-${i}`,
+        cells: [ui.mark(`pickName:${i}`, field(`Name of value ${i + 1}`, x.name, (v) => alter(i, { name: v }), { maxlength: '24', placeholder: 'Name' })),
+          source(x, i),
+          x.from === 'text' ? null : ui.mark(`pickPath:${i}`, field(x.from === 'json' ? `JSON path of value ${i + 1}` : `Field of value ${i + 1}`, x.path, (v) => alter(i, { path: v }), { maxlength: x.from === 'json' ? '200' : '100', placeholder: x.from === 'json' ? 'sensors.temp' : 'Field' })),
+          removeButton(`value ${i + 1}`, () => { change(now().picks.filter((_, at) => at !== i)); draw(); })],
+      }))),
+      picks.length < PICKS_AT_MOST ? addOne('Add a value', () => { change([...(now().picks || []), { name: '', from: 'json', path: '' }]); draw(); }) : null));
   };
   draw();
 }
 
-function httpRows(now, set, put, stored) {
+function httpRows(now, set, put, stored, names, ui) {
   const draw = () => {
     const node = now();
     const headers = node.headers || [];
@@ -359,46 +588,65 @@ function httpRows(now, set, put, stored) {
       set({ anyCertificate, secret: is.secret?.value ? is.secret : keeps(stored(), { ...is, anyCertificate }) ? { set: true } : {} });
       draw();
     });
+    const headerTable = table(['Name', 'Value'], headers.map((x, i) => ({
+      key: `header-${i}`,
+      cells: [ui.mark(`headerName:${i}`, field(`Name of header ${i + 1}`, x.name, (v) => alter(i, { name: v }), { maxlength: '64', placeholder: 'Name' })),
+        ui.mark(`headerValue:${i}`, field(`Value of header ${i + 1}`, x.value, (v) => alter(i, { value: v }), { maxlength: '500', placeholder: 'Value' })),
+        removeButton(`header ${i + 1}`, () => { change(now().headers.filter((_, at) => at !== i)); draw(); })],
+    })));
+    const filled = places('in the address, headers and body', names);
     put(
-      row('Name', field('Name', node.label, (v) => set({ label: v.slice(0, LABEL_AT_MOST) || undefined }), { maxlength: String(LABEL_AT_MOST) })),
-      choice('Method', [['GET', 'GET'], ['POST', 'POST']], node.method, (method) => { set({ method }); draw(); }),
-      row('Address', field('Address', node.url, (v) => set({ url: v }), { maxlength: '2000', placeholder: 'https://vms.example/path?rule={rule}' })),
-      headers.map((x, i) => row(`Header ${i + 1}`, h('span', { class: 'xr-pair' },
-        field(`Name of header ${i + 1}`, x.name, (v) => alter(i, { name: v }), { maxlength: '64', placeholder: 'Name' }),
-        field(`Value of header ${i + 1}`, x.value, (v) => alter(i, { value: v }), { maxlength: '500', placeholder: 'Value' }),
-        h('button', { class: 'pill tiny', type: 'button', 'aria-label': `Remove header ${i + 1}`, onclick: () => { change(now().headers.filter((_, at) => at !== i)); draw(); } }, 'Remove')))),
-      headers.length < HEADERS_AT_MOST ? row('Headers', h('button', { class: 'pill tiny', type: 'button', onclick: () => { change([...(now().headers || []), { name: '', value: '' }]); draw(); } }, 'Add a header')) : null,
-      node.method === 'POST' ? [choice('Body is', BODIES, node.content || 'json', (content) => set({ content })),
-        row('Body', field('Body', node.body, (v) => set({ body: v || undefined }), { rows: '5', maxlength: '8192' }))] : null,
-      signRows('http', now, set, OUTGOING, draw, stored),
-      row('Accept any certificate', secure),
-      h('p', { class: 'xr-note sec' }, 'In the address, the headers and the body: {rule}, {time}, {event}, {source}, {eventId}, {sourceId}, {sourceType}.'));
+      sect('Node', nameRow(ui, now, set)),
+      sect('Request', choice('Method', [['GET', 'GET'], ['POST', 'POST']], node.method, (method) => { set({ method }); draw(); }),
+        row('Address', ui.mark('url', field('Address', node.url, (v) => set({ url: v }), { maxlength: '2000', placeholder: 'https://vms.example/path?rule={rule}' }))),
+        row('Headers', headerTable, headers.length < HEADERS_AT_MOST ? addOne('Add a header', () => { change([...(now().headers || []), { name: '', value: '' }]); draw(); }) : null),
+        row('Accept any certificate', secure),
+        node.method === 'POST' ? null : filled),
+      node.method === 'POST' ? sect('Body', choice('Body is', BODIES, node.content || 'json', (content) => set({ content })),
+        row('Body', ui.mark('body', field('Body', node.body, (v) => set({ body: v || undefined }), { rows: '5', maxlength: '8192' }))),
+        filled) : null,
+      sect('Sign-in', signRows('http', now, set, OUTGOING, draw, stored, ui)));
   };
   draw();
 }
 
+/** What is wired into a "Any of" or an "Only if", each with its words; `empty` says so where there is none. */
+function wiredRows(nodes, wires, id, pick, empty) {
+  const inputs = wires.filter((w) => w.to === id && pick(w)).sort((a, b) => a.slot - b.slot).map((w) => nodes.find((n) => n.id === w.from)).filter(Boolean);
+  if (!inputs.length) return h('p', { class: 'xr-note sec' }, empty);
+  return h('ul', { class: 'xr-wired' }, inputs.map((n) => {
+    const words = describe(n, nodes);
+    return h('li', {}, icon(ICONS[n.kind]), h('span', {}, [words.title, ...words.lines].filter(Boolean).join(' · ')));
+  }));
+}
+
 /** The rows of one kind; `put(...rows)` fills the card, keeping the focus where it was. */
-function editor(kind, { now, set, put, points, alive, stored }) {
-  if (kind === 'hook') return hookRows(now, set, put, stored);
-  if (kind === 'http') return httpRows(now, set, put, stored);
-  if (kind === 'event') return eventRows(now, set, put, alive);
-  if (kind === 'wall') return wallRows(now, set, put, alive);
+function editor(kind, { now, set, put, points, nodes, wires, alive, stored, ui }) {
+  if (kind === 'modbus' || kind === 'modbusWrite') return modbusRows(kind, now, set, put, pickNames(nodes()), ui);
+  if (kind === 'metadata') return metadataRows(now, set, put, alive, ui);
+  if (kind === 'hook') return hookRows(now, set, put, stored, ui);
+  if (kind === 'http') return httpRows(now, set, put, stored, pickNames(nodes()), ui);
+  if (kind === 'button') return put(sect(null, nameRow(ui, now, set)));
+  if (kind === 'any') return put(sect(null, wiredRows(nodes(), wires(), now().id, () => true, 'Nothing is wired into it yet.')));
+  if (kind === 'only') return put(sect('Conditions', wiredRows(nodes(), wires(), now().id, (w) => w.slot > 0, 'No condition yet. Add one with “+ condition” beside the node.')));
+  if (kind === 'event') return eventRows(now, set, put, alive, ui);
+  if (kind === 'wall') return wallRows(now, set, put, alive, ui);
   if (kind === 'time') {
     const draw = () => {
       const n = now();
       const at = n.at !== undefined && n.at !== null;
-      put(row('Runs', choiceChips([['every', 'Every so often'], ['at', 'At a time']], at ? 'at' : 'every', (v) => {
+      put(sect(null, row('Runs', choiceChips([['every', 'Every so often'], ['at', 'At a time']], at ? 'at' : 'every', (v) => {
         set(v === 'at' ? { at: '07:00', every: undefined, days: [] } : { every: 60, at: undefined, days: undefined });
         draw();
       }, 'When it runs')),
-      at ? [time('At', n.at, (t) => set({ at: t })), days(n.days, (d) => set({ days: d }))] : number('Every', n.every, (v) => set({ every: v }), { min: 1, max: 1440, unit: 'min' }));
+      at ? [time('At', n.at, (t) => set({ at: t })), days(n.days, (d) => set({ days: d }))] : number(ui, 'Every', 'every', n.every, (v) => set({ every: v }), { min: 1, max: 1440, unit: 'min' })));
     };
     return draw();
   }
   if (kind === 'schedule') {
     const relabel = (patch) => { const n = { ...now(), ...patch }; set({ ...patch, label: cut(`${n.from} to ${n.to}`) }); };
     const n = now();
-    return put(time('From', n.from, (t) => relabel({ from: t })), time('To', n.to, (t) => relabel({ to: t })), days(n.days, (d) => set({ days: d })));
+    return put(sect(null, time('From', n.from, (t) => relabel({ from: t })), time('To', n.to, (t) => relabel({ to: t })), days(n.days, (d) => set({ days: d }))));
   }
   if (kind === 'compare' || kind === 'point') {
     const draw = () => {
@@ -413,82 +661,123 @@ function editor(kind, { now, set, put, points, alive, stored }) {
         set({ point: id, label: cut(p?.name), ...(p && kindOf(p) !== nodeKind(now()) ? FRESH[kind][kindOf(p)] : {}) });
         draw();
       });
-      const textRow = (label) => {
-        const field = control(label, { valueType: 'string', canSet: true }, n.text ?? '', (v) => set({ text: String(v).slice(0, 200) }), { label });
-        field.setAttribute('maxlength', '200');
-        return row(label, field);
-      };
+      const textRow = (label) => row(label, ui.mark('text', field(label, n.text, (v) => set({ text: v.slice(0, 200) }), { maxlength: '200' })));
+      // What a picked value may stand in for, once the rule picks one.
+      const names = pickNames(nodes());
+      const pickRow = (name, key) => pickChoice(ui, key, names, name, (v) => { set({ [key]: v }); draw(); });
       if (kind === 'compare') {
-        if (of === 'switch') return put(pointRow, choice('Is', [['on', 'On'], ['off', 'Off']], n.is, (v) => set({ is: v })));
-        if (of === 'text') return put(pointRow, textRow('Is exactly'));
-        return put(pointRow, choice('Is', Object.entries(RELATIONS), n.is, (v) => set({ is: v })),
-          number('Value', n.value, (v) => set({ value: v }), { whole: false }));
+        const picked = n.pick !== undefined;
+        const subject = names.length || picked ? choice('Compares', [['point', 'A data point'], ['pick', 'A picked value']], picked ? 'pick' : 'point', (v) => {
+          if ((v === 'pick') === (now().pick !== undefined)) return;
+          set({ pick: v === 'pick' ? '' : undefined, point: '', is: 'atleast', value: 1, text: undefined, label: undefined });
+          draw();
+        }) : null;
+        if (picked) {
+          const is = choice('Is', [...Object.entries(RELATIONS), ['exactly', 'Exactly'], ['missing', 'Missing']], n.is, (v) => {
+            set({ is: v, value: v === 'exactly' || v === 'missing' ? undefined : now().value ?? 1, text: v === 'exactly' ? now().text ?? '' : undefined });
+            draw();
+          });
+          return put(sect(null, subject, pickRow(n.pick, 'pick'), is, n.is === 'missing' ? null : n.is === 'exactly' ? textRow('Text') : number(ui, 'Value', 'value', n.value, (v) => set({ value: v }))));
+        }
+        if (of === 'switch') return put(sect(null, subject, pointRow, choice('Is', [['on', 'On'], ['off', 'Off']], n.is, (v) => set({ is: v }))));
+        if (of === 'text') return put(sect(null, subject, pointRow, textRow('Is exactly')));
+        return put(sect(null, subject, pointRow, choice('Is', Object.entries(RELATIONS), n.is, (v) => set({ is: v })),
+          number(ui, 'Value', 'value', n.value, (v) => set({ value: v }))));
       }
-      if (of === 'switch') return put(pointRow, choice('Does', [['on', 'Switch on'], ['off', 'Switch off'], ['toggle', 'Switch over']], n.op, (v) => set({ op: v })));
-      if (of === 'text') return put(pointRow, textRow('Set to'));
-      return put(pointRow, choice('Does', [['up', 'Count up'], ['down', 'Count down'], ['set', 'Set to']], n.op, (v) => { set({ op: v, value: v === 'set' ? 0 : 1 }); draw(); }),
-        number(n.op === 'set' ? 'Value' : 'By', n.value ?? (n.op === 'set' ? 0 : 1), (v) => set({ value: v }), { whole: false }));
+      const fromPick = n.from !== undefined;
+      /** "Set" takes what is written here, or a picked value. */
+      const takes = (fixed) => (names.length || fromPick ? choice('Takes', [['fixed', 'A fixed value'], ['pick', 'A picked value']], fromPick ? 'pick' : 'fixed', (v) => {
+        if ((v === 'pick') === (now().from !== undefined)) return;
+        set(v === 'pick' ? { from: '', value: undefined, text: undefined } : { from: undefined, ...fixed });
+        draw();
+      }) : null);
+      if (of === 'switch') {
+        const ops = [['on', 'Switch on'], ['off', 'Switch off'], ['toggle', 'Switch over'], ...(names.length || fromPick ? [['set', 'Set from a picked value']] : [])];
+        return put(sect(null, pointRow, choice('Does', ops, n.op, (v) => { set({ op: v, from: v === 'set' ? now().from ?? '' : undefined }); draw(); }),
+          n.op === 'set' ? pickRow(n.from, 'from') : null));
+      }
+      if (of === 'text') {
+        return put(sect(null, pointRow, takes({ text: '' }), fromPick ? pickRow(n.from, 'from') : [textRow('Set to'), places('in the text', names)]));
+      }
+      return put(sect(null, pointRow, choice('Does', [['up', 'Count up'], ['down', 'Count down'], ['set', 'Set to']], n.op, (v) => { set({ op: v, value: v === 'set' ? 0 : 1, from: undefined }); draw(); }),
+        n.op === 'set' ? takes({ value: 0 }) : null,
+        fromPick ? pickRow(n.from, 'from') : number(ui, n.op === 'set' ? 'Value' : 'By', 'value', n.value ?? (n.op === 'set' ? 0 : 1), (v) => set({ value: v }))));
     };
     return draw();
   }
   const n = now();
-  if (kind === 'all' || kind === 'order') return put(number('Within', n.within, (v) => set({ within: v }), { min: 1, max: 3600, unit: 's' }));
-  if (kind === 'once') return put(number('Once in', n.in, (v) => set({ in: v }), { min: 1, max: 86400, unit: 's' }));
-  if (kind === 'wait') return put(number('Wait', n.for, (v) => set({ for: v }), { min: 1, max: 3600, unit: 's' }));
+  if (kind === 'all' || kind === 'order') return put(sect(null, number(ui, 'Within', 'within', n.within, (v) => set({ within: v }), { min: 1, max: 3600, unit: 's' })));
+  if (kind === 'once') return put(sect(null, number(ui, 'Once in', 'in', n.in, (v) => set({ in: v }), { min: 1, max: 86400, unit: 's' })));
+  if (kind === 'wait') return put(sect(null, number(ui, 'Wait', 'for', n.for, (v) => set({ for: v }), { min: 1, max: 3600, unit: 's' })));
   if (kind === 'bookmark') {
-    const header = control('header', { valueType: 'string', canSet: true }, n.header, (v) => set({ header: v.slice(0, 100) }), { label: 'Headline' });
-    header.setAttribute('maxlength', '100');
-    return put(oneThing({ label: 'Camera', type: 'cameras', id: n.camera, pick: (id, name) => set({ camera: id, label: cut(`Bookmark on ${name}`) }), alive }),
-      row('Headline', header),
-      number('Before', n.before, (v) => set({ before: v }), { min: 0, max: 3600, unit: 's' }),
-      number('After', n.after, (v) => set({ after: v }), { min: 0, max: 3600, unit: 's' }));
+    return put(sect('Bookmark', oneThing({ label: 'Camera', type: 'cameras', id: n.camera, pick: (id, name) => set({ camera: id, label: cut(`Bookmark on ${name}`) }), alive }),
+      row('Headline', ui.mark('header', field('Headline', n.header, (v) => set({ header: v.slice(0, 100) }), { maxlength: '100' }))),
+      places('in the headline', pickNames(nodes()))),
+      sect('Time', number(ui, 'Before', 'before', n.before, (v) => set({ before: v }), { min: 0, max: 3600, unit: 's' }),
+        number(ui, 'After', 'after', n.after, (v) => set({ after: v }), { min: 0, max: 3600, unit: 's' })));
   }
-  if (kind === 'trigger') return put(oneThing({ label: 'User-defined event', type: 'userDefinedEvents', id: n.event, pick: (id, name) => set({ event: id, label: cut(name) }), alive }));
+  if (kind === 'trigger') return put(sect(null, oneThing({ label: 'User-defined event', type: 'userDefinedEvents', id: n.event, pick: (id, name) => set({ event: id, label: cut(name) }), alive, more: [ui.noted('event')] })));
   if (kind === 'output') {
-    return put(oneThing({ label: 'Output', type: 'outputs', id: n.output, pick: (id, name) => set({ output: id, label: cut(name) }), alive }),
-      choice('Does', [['on', 'Switch on'], ['off', 'Switch off']], n.on ? 'on' : 'off', (v) => set({ on: v === 'on' })));
+    return put(sect(null, oneThing({ label: 'Output', type: 'outputs', id: n.output, pick: (id, name) => set({ output: id, label: cut(name) }), alive }),
+      choice('Does', [['on', 'Switch on'], ['off', 'Switch off']], n.on ? 'on' : 'off', (v) => set({ on: v === 'on' }))));
   }
-  return put(); // "Any of" and "Only if" have nothing to set
+  return put();
 }
 
 /**
- * The panel of a node. `ctx`: `node(id)` (as the canvas has it now), `update(node)`, `points()`, `test(id, act)`,
- * `runNow(id)`, `blocked` (why neither runs now, or ''). `end()` once the panel is replaced: what a picker or a list
- * answers after that changes nothing.
+ * The form of one node. `ctx`: `node()` (the copy the dialog edits), `update(node)`, `nodes()` and `wires()` (all of the
+ * rule), `stored()` (the node as saved) and `points()`. `end()` once the dialog is gone: what a picker or a list answers
+ * after that changes nothing.
  */
-export function nodePanel(node, ctx) {
-  const rows = h('div', { class: 'group set-rows xr-rows' });
-  const fillRows = filler(rows);
+export function nodeForm(ctx) {
+  const form = h('div', { class: 'xr-form' });
+  const fillForm = filler(form);
   let ended = false;
   const alive = () => !ended;
-  const put = (...x) => { if (alive()) fillRows(...x); };
-  let last = node;
-  const now = () => ctx.node(node.id) || last;
+  const now = ctx.node;
+  // What is wrong with a field is said below it: at once where it holds something as the form is drawn, else once it
+  // was left or the typing rests. A field that is empty and was never left says nothing: the node says what is missing.
+  let marks = []; // { key, el, value(), local(), show(sentence) }
+  const touched = new Set();
+  /** With `add` false only what has been put right goes away. */
+  const paint = (add = true) => {
+    if (ended) return;
+    const found = problems(now(), ctx.nodes(), ctx.stored());
+    for (const m of marks) {
+      const said = m.value() !== '' || touched.has(m.key) ? m.local?.() || found.find((p) => p.field === m.key)?.said || '' : '';
+      if (add || !said) m.show(said);
+    }
+  };
+  const later = debounce(() => paint(), 700);
+  const ui = {
+    mark(key, el, local) {
+      marks.push({ key, el, local, value: () => el.value, show: (said) => { el.error = said; } });
+      el.addEventListener('input', () => { paint(false); later(); });
+      const left = (e) => { if (el.contains(e.relatedTarget)) return; touched.add(key); paint(); };
+      el.addEventListener('focusout', left);
+      el.addEventListener('change', left);
+      return el;
+    },
+    noted(key) {
+      const el = h('span', { class: 'ak-fh bad', role: 'alert', hidden: true });
+      marks.push({ key, el, value: () => key, show: (said) => { el.textContent = said; el.hidden = !said; } });
+      return el;
+    },
+  };
+  const put = (...x) => {
+    if (!alive()) return;
+    fillForm(...x);
+    marks = marks.filter((m) => form.contains(m.el));
+    paint();
+  };
   const set = (patch) => {
     if (!alive()) return;
     const next = { ...now(), ...patch };
     for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key];
-    last = next;
     ctx.update(next);
+    paint(false);
+    later();
   };
-  editor(node.kind, { now, set, put, points: ctx.points, alive, stored: () => ctx.stored(node.id) });
-  const family = familyName(node.kind);
-  const action = family === 'Action';
-  const source = node.kind === 'event' || node.kind === 'time' || node.kind === 'hook';
-  const tip = source ? 'Shows what would happen now and changes nothing.' : '';
-  const run = (text, act) => h('button', { class: 'pill small', type: 'button', disabled: !!ctx.blocked(), 'data-tip': ctx.blocked() || tip || null, onclick: act }, text);
-  const bar = h('div', { class: 'xr-runbar' }, action ? run('Run now', () => ctx.runNow(node.id)) : null, source ? run('Test', () => ctx.test(node.id, false)) : null);
-  const el = h('div', { class: 'xr-panel' },
-    h('div', { class: 'cap' }, family),
-    h('h3', {}, kindName(node.kind)),
-    h('p', { class: 'sec' }, kindHelp(node.kind)),
-    rows.childElementCount ? rows : null,
-    bar.childElementCount ? bar : null);
-  const refresh = () => {
-    for (const b of bar.children) {
-      b.disabled = !!ctx.blocked();
-      if (ctx.blocked() || tip) b.dataset.tip = ctx.blocked() || tip; else delete b.dataset.tip;
-    }
-  };
-  return { el, focus: () => el.querySelector('input, button, [tabindex="0"]')?.focus(), refresh, end: () => { ended = true; } };
+  const ending = editor(now().kind, { now, set, put, points: ctx.points, nodes: ctx.nodes, wires: ctx.wires, alive, stored: ctx.stored, ui });
+  return { el: form, end: () => { ended = true; later.cancel(); if (typeof ending === 'function') ending(); } };
 }

@@ -10,7 +10,7 @@ const COLOURS = [['green', 'Green'], ['amber', 'Amber'], ['red', 'Red'], ['blue'
 /** The theme's variable for a colour as it is stored. */
 export const colourVar = (c) => `var(--${{ green: 'green', amber: 'orange', red: 'red', blue: 'blue' }[c] || 'sec'})`;
 /** The icons of a look "icon"; the names are what is stored and drawings of `mapicons.js`. */
-export const LOOK_ICONS = [['lamp', 'Lamp'], ['door', 'Door'], ['lock', 'Lock'], ['bell', 'Bell'], ['power', 'Power'], ['shield', 'Shield'], ['person', 'Person'], ['car', 'Car'], ['barrier', 'Barrier'], ['alarm', 'Alarm'], ['fan', 'Fan'], ['flame', 'Flame']];
+export const LOOK_ICONS = [['lamp', 'Lamp'], ['door', 'Door'], ['lock', 'Lock'], ['bell', 'Bell'], ['power', 'Power'], ['shield', 'Shield'], ['person', 'Person'], ['car', 'Car'], ['barrier', 'Barrier'], ['alarm', 'Alarm'], ['fan', 'Fan'], ['flame', 'Flame'], ['thermometer', 'Thermometer'], ['drop', 'Drop'], ['gauge', 'Gauge']];
 export const iconOf = (name) => (LOOK_ICONS.some(([v]) => v === name) ? name : 'lamp');
 
 /** The looks a widget offers for a kind of data point; the first is what a new choice gets. */
@@ -174,32 +174,44 @@ export function lookFields(w, kind, changed) {
 }
 
 /**
- * The fields of the look of an on/off point on a map item: badge (left out), lamp or icon, its colours and icon. No words
- * on a map. `changed()` after every change.
+ * The fields of the look of a data point on a map item: for on/off the look badge (left out), lamp or icon and its colours;
+ * the icon of a badge (or none) or of the look icon; whether the name is shown. No words on a map. `changed()` after every
+ * change.
  */
-export function mapLookFields(item, changed) {
+export function mapLookFields(item, kind, changed) {
   const box = h('div', { class: 'mp-looks' });
+  // A number or a text is always a badge.
+  if (kind !== 'switch') for (const k of ['look', 'onColour', 'offColour']) delete item[k];
   const draw = () => {
     const look = item.look || 'badge';
-    const seg = h('ak-seg', { value: look, label: 'Look' }, [['badge', 'Badge'], ['lamp', 'Lamp'], ['icon', 'Icon']].map(([v, t]) => h('option', { value: v }, t)));
-    seg.addEventListener('change', (e) => {
-      const next = String(e.detail ?? seg.value);
-      if (next === 'badge') for (const k of ['look', 'onColour', 'offColour', 'icon']) delete item[k];
-      else {
-        item.look = next;
-        item.onColour ||= 'green';
-        item.offColour ||= 'grey';
-        if (next === 'icon') item.icon ||= 'lamp'; else delete item.icon;
-      }
-      changed();
-      draw();
-    });
-    const rows = [h('div', { class: 'mp-f' }, h('span', {}, 'Look'), seg)];
+    const rows = [];
+    if (kind === 'switch') {
+      const seg = h('ak-seg', { value: look, label: 'Look' }, [['badge', 'Badge'], ['lamp', 'Lamp'], ['icon', 'Icon']].map(([v, t]) => h('option', { value: v }, t)));
+      seg.addEventListener('change', (e) => {
+        const next = String(e.detail ?? seg.value);
+        if (next === 'badge') for (const k of ['look', 'onColour', 'offColour']) delete item[k];
+        else {
+          item.look = next;
+          item.onColour ||= 'green';
+          item.offColour ||= 'grey';
+          if (next === 'icon') item.icon ||= 'lamp'; else delete item.icon;
+        }
+        changed();
+        draw();
+      });
+      rows.push(h('div', { class: 'mp-f' }, h('span', {}, 'Look'), seg));
+    }
     if (look !== 'badge') {
       rows.push(line(h('span', {}, 'On'), colourSelect('Colour while on', item.onColour || 'green', (c) => { item.onColour = c; changed(); }),
         h('span', {}, 'Off'), colourSelect('Colour while off', item.offColour || 'grey', (c) => { item.offColour = c; changed(); })));
     }
     if (look === 'icon') rows.push(iconField(LOOK_ICONS, iconOf(item.icon), (v) => { item.icon = v; changed(); }));
+    if (look === 'badge') {
+      rows.push(iconField([['none', 'None'], ...LOOK_ICONS], item.icon ? iconOf(item.icon) : 'none', (v) => { if (v === 'none') delete item.icon; else item.icon = v; changed(); }));
+    }
+    const named = h('ak-check', { checked: item.hideName ? null : true }, 'Show the name');
+    named.addEventListener('change', () => { if (named.checked) delete item.hideName; else item.hideName = true; changed(); });
+    rows.push(h('div', { class: 'mp-f' }, named));
     box.replaceChildren(...rows);
   };
   draw();

@@ -677,6 +677,15 @@ mod tests {
     }
 
     #[test]
+    fn a_model_gets_no_picked_value_of_a_run_of_xrules() {
+        // What started the run is ids and labels of nodes, which other tools give too.
+        let cause = json!({ "kind": "event", "at": 1, "id": "e", "event": "t", "sourceKind": "cameras", "source": "c" });
+        let mut value = json!({ "rows": [{ "outcome": "Ran: 1 action ok", "detail": { "passed": ["h"], "values": ["temp = 21"], "actions": [], "cause": cause.clone() } }] });
+        hide(&mut value, super::tools::tool("xrules_log").unwrap().hide);
+        assert_eq!(value, json!({ "rows": [{ "outcome": "Ran: 1 action ok", "detail": { "passed": ["h"], "actions": [], "cause": cause } }] }));
+    }
+
+    #[test]
     fn a_model_gets_the_data_points_of_a_map_and_no_corner_of_its_areas() {
         let items = json!({ "areas": [{ "name": "Yard", "points": [[0.1, 0.2]] }], "points": [{ "id": "p1", "point": "d1" }] });
         let shown = json!({ "areas": [{ "name": "Yard" }], "points": [{ "id": "p1", "point": "d1" }] });

@@ -9,13 +9,17 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
-- **XRules**: Build your own rules from events, HTTP requests in and out, time, logic and actions on a canvas, with data points you can show on maps and dashboards; XVideo-Wall entries are rules now. See the docs for the limits.
+- **XRules**: Build your own rules from events, HTTP requests in and out, metadata, Modbus, time, logic and actions on a canvas, with data points you can show on maps and dashboards; XVideo-Wall entries are rules now. See the docs for the limits.
+- **Map in Smart Client**: Smart Map in Milestone's Smart Client can draw its background from the map file you uploaded; see the docs for the limits - Use OpenXClient as offline tile server.
 - **Jump to bookmarks**: The jump buttons beside Play in the Archive can go to the next or previous bookmark of the camera or of the whole view.
 - **Examples for the assistant**: Ask the assistant "help" or "what can you do" and it shows questions to press, some with the names of your cameras, groups and roles.
+- **Links to bookmarks**: Copy a link to a bookmark, alone or with its view; it opens only for who may see the bookmark in Milestone.
 
 ### Changed
 
 - **Choosing an event**: Where a rule, an alarm definition or an XRules node chooses its event, the event groups are in alphabetical order and groups without events are no longer listed.
+- **Self-signed certificate**: It names the IP addresses of the computer too; an update replaces it once, so trust the new one on each computer that trusted the old one.
+- **Firewall on public networks**: The installer opens the Windows firewall on networks Windows holds for public too, also with an update.
 
 ## [1.5.0] - 2026-12-27
 

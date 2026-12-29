@@ -139,7 +139,7 @@ pub(super) fn point_icon(v: Option<&Value>) -> Result<String, String> {
     v.and_then(Value::as_str)
         .filter(|s| (1..=30).contains(&s.len()) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
         .map(str::to_string)
-        .ok_or_else(|| "A data point shown as an icon needs the icon.".to_string())
+        .ok_or_else(|| "The icon of a data point is missing or is not the name of a drawing.".to_string())
 }
 
 /// The scale of a gauge or bar: `least`, `most` and the coloured `ranges`, by where they begin.

@@ -458,7 +458,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "xrules_log",
         area: "rules",
-        about: "The newest rows of the run log of XRules: which rule ran or was stopped, when and with what outcome. Administrators only.",
+        about: "The newest rows of the run log of XRules: which rule ran or was stopped, when, with what outcome and what started it (`cause`: ids of the event type and its source, or the label of the node). Administrators only.",
         says: "XRules run log read",
         class: Read,
         method: "GET",
@@ -467,7 +467,8 @@ pub static TOOLS: &[Tool] = &[
             Param { name: "rule", place: Query, kind: Id, needed: false, about: "Id of one rule, from xrules_list. Without it: all rules." },
             Param { name: "take", place: Query, kind: Whole, needed: false, about: "How many rows, at most 200; 100 without it." },
         ],
-        hide: &[],
+        // What a rule picked from a request that arrived: words of whoever sent it.
+        hide: &["values"],
         core: false,
     },
     // Data points
@@ -548,6 +549,12 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("DELETE", "/api/xrules/{id}", "a change: stage 3"),
     ("POST", "/api/xrules/{id}/test", "a test acts at Milestone"),
     ("POST", "/api/xrules/{id}/run", "an action at Milestone"),
+    ("POST", "/api/xrules/{id}/press", "a person presses it"),
+    ("DELETE", "/api/xrules/log", "destroys records: a person does it"),
+    ("POST", "/api/xrules/{id}/read", "asks a device on the network"),
+    ("POST", "/api/xrules/metadata/sends", "reads recorded metadata for the canvas, where a person picks from it"),
+    ("POST", "/api/xrules/metadata/find", "reads recorded metadata for the canvas, where a person picks from it"),
+    ("POST", "/api/xrules/metadata/try", "tries a node a person is building on the canvas"),
     ("GET", "/api/hook/{key}", "a foreign program calls it, with the secret address of a rule"),
     ("POST", "/api/hook/{key}", "a foreign program calls it, with the secret address of a rule"),
     ("GET", "/api/xrules/live", "a socket"),

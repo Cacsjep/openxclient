@@ -899,6 +899,16 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
 - Two minutes of packets (266) were read in 0.1 s, so an hour takes a few seconds.
 - For a device whose camera the recording server does not reach and that has no recordings, `connect` is closed after 5 s without
   an answer. A camera that is offline does the same.
+- **Live** ([D] Milestone's pages "Image Server protocol" and "Introduction to metadata"; [M] 2026 R2, 2026-12-29, an AXIS camera, for a minute):
+  `connect` with the id of the metadata device, without `multipartdata`, then `live` with `sendinitialimage` no, as for a microphone.
+  The first packet came after about 10 ms, then one each 100 ms while something moved (441 in 60 s, 1 to 1.5 KB each), with the header above. A
+  `livepackage` with a status comes every 4 s, also with no metadata: a connection that says nothing for longer is dead. Two
+  connections to one device got the same packets.
+- [M] the same day: an object keeps its `ObjectId` while the camera follows it (374 packets in a row); `ObjectTree/Delete` says that it is gone.
+  Its `Likelihood` differs in nearly every packet, and its class is missing in some.
+- [M] the same day: events (`NotificationMessage`) are recorded with topics such as `tns1:Device/tnsaxis:IO/VirtualInput`; 49 of 50 had
+  `PropertyOperation="Initialized"`: how things stood when the stream began, not that something happened. An hour of that camera (9800 packets) was
+  read and parsed in 1.7 s by a debug build. [U] events live: none came while it was watched.
 - [U] metadata of other makers, an object with several frames in a packet, what comes outside the time limit of a role.
 
 ### 6.13 Playback, sequences, timeline, PTZ, export (in the code)
@@ -1681,6 +1691,19 @@ only.
   lists every plug-in item under "<plug-in> › <kind>" (and every kind under its plug-in); an existing value
   passes the check (a link of an allowed kind). [M] An item of a kind the action does not take is refused at the `POST`,
   nothing made: 400 "… Object with id … does not match allowed item types of parameter Items2".
+- **The sources of an event** [M] 2026 R2: `GET eventTypes` (604 types on the test system; `GET eventTypes/<id>` answers the
+  same object) gives each with `generatorType` (seen: DriverDevice, Recorder, DriverHardware, Hardware, Server,
+  SystemDashboard, System, Device, MIP, External, RecorderPlugin, MIPDevice), `generatorName` (a plug-in's name for its
+  events), `generatorGroupName` / `generatorGroupId` (the look-ahead's `startEventGroup`), `sourceArray` (the kinds of source
+  as words: Camera, CameraGroup, RecordingServer, Hardware, System, Microphone, MicrophoneGroup, Speaker, SpeakerGroup,
+  Metadata, MetadataGroup, InputEvent, InputEventGroup, Output, OutputGroup, MIPItem, UserDefinedEvent) and
+  `sourceFilterArray`. For a plug-in event (`generatorType` "MIP", 24 there) `sourceArray` is `["MIPItem"]` and
+  `sourceFilterArray` holds the id of the plug-in kind (`mipKinds/<id>`) whose items can be the source, then an empty
+  string. The rule look-ahead says only `type: ["mipItems","mipKinds"]` for the same event, so `rules/draft` adds `kinds`
+  to `definitions.startEventSources` from the kept event types (`event_kinds`, also asked for the event that ends a rule)
+  and the picker keeps to them (4.5). The service refuses no other source: [U] whether Milestone refuses a rule whose
+  source is an item of another kind, whether `sourceFilterArray` can hold several kinds, and what it holds for events
+  that are not a plug-in's.
 - **Plug-in items and kinds** [M] 2026 R2: `GET mipItems` (no kind) lists the items of every kind (84 on the
   test system, 123 KB, 0.2 to 0.4 s; `?disabled` answered the same; each with `Id`, `Name`, `displayName`,
   `FQID.Kind`, plug-in fields and an encrypted `Payload`), `GET mipKinds` every kind (123, 14 ms; `name`,
@@ -1913,6 +1936,12 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
   or on a map of ours in a cell (`chosen` of `mapShown`; no large picture opens then, and the picture over a camera that is rested on is a fifth smaller, `cardSize`);
   a tool of the cell empties it; that is never written into the view, and is kept per view while the Viewing mode is (`hotOf`: over a
   save and a change of tab). Several cameras dropped at once pass over a hotspot. The map of a Smart Map cell is kept when the grid is built again.
+- [D] The pages about the "OpenStreetMap server" of a Smart Client profile name no sign-in, so the address the product gives
+  for it carries a key (5.3). [M] 2026-12-29, Smart Client on the
+  computer of the service: it takes `https://<host>:<port>/<path with a key>/` and draws the map from it. A certificate the
+  computer does not trust: every tile is a red cross with "An error occurred while sending the request.", and `ClientLog.txt`
+  says "OpenStreetMap drawing exception." with the same words and no more; once trusted, and after a new start, it works.
+  [U] What it shows for a 404, and how long it keeps tiles.
 
 ### 6.20 MIP messaging: who is connected (`services\mip`, `mip.rs`)
 

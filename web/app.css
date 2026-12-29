@@ -1285,6 +1285,7 @@
   .bm-form > ak-field { width: 100%; } .bm-form > ak-field textarea { resize: none; } /* as wide as the row of times, and it keeps its size */
   .bm-find { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .bm-find > ak-select { flex: 1; min-width: 160px; }
   .bm-row .el-row-ic { color: var(--accent); }
+  .bm-links { display: flex; flex-wrap: wrap; gap: 8px; }
   .bm-span { display: flex; flex-wrap: wrap; gap: 16px; }
   .bm-span > div { display: flex; flex-direction: column; gap: 4px; } .bm-form .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; } /* the label of a field stays quiet */
 
@@ -2038,6 +2039,7 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .mp-pt { transform: translate(-50%, -50%); display: flex; align-items: baseline; gap: 6px; width: max-content; padding: 4px 10px; border: 0; border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; line-height: 16px; white-space: nowrap; box-shadow: 0 0 0 1px var(--sec), 0 2px 8px rgba(0, 0, 0, .4); cursor: pointer; touch-action: none; }
 .mp-pt > * { pointer-events: none; } .mp-pt b { font-weight: 600; font-variant-numeric: tabular-nums; } .mp-pt span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; color: var(--sec); }
 .mp-pt:is(:hover, :focus-visible, .sel) { box-shadow: 0 0 0 2px var(--accent), 0 2px 8px rgba(0, 0, 0, .4); outline: 0; }
+.mp-pt > .mic { display: flex; align-self: center; overflow: visible; color: var(--sec); } .mp-pt svg.mi.mp-pbi { width: 14px; height: 14px; }
 .mp-pt.gone { box-shadow: 0 0 0 1.5px var(--red), 0 2px 8px rgba(0, 0, 0, .4); } .mp-pt.gone span { max-width: none; color: var(--red); }
 /* an on/off point as a lamp or an icon: a round marker in the colour of its state, its name beside it as with other items */
 .mp-pt.sym { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; gap: 0; color: var(--lc); } .mp-pt.sym .mp-lbl { max-width: 220px; color: var(--text); --off: 6px; pointer-events: none; }
@@ -2218,95 +2220,142 @@ polyline.mp-dshape { fill: none; }
 .vw-cell:has(> .ow-bar:not([hidden])) .live-marks { left: 58px; }
 
 /* ---------- XRules: the canvas of a rule (xcanvas.js) ---------- */
-:root { --xr-event: var(--accent); --xr-state: var(--blue); --xr-logic: #c9a6ff; --xr-action: var(--green); }
+:root { --xr-event: var(--accent); --xr-state: var(--blue); --xr-logic: #c9a6ff; --xr-action: var(--green); --xr-rest: color-mix(in srgb, var(--text) 32%, transparent); }
 :root[data-theme='light'] { --xr-logic: #6b3fb5; }
 .xr { position: relative; height: 100%; min-height: 320px; overflow: hidden; background: var(--panel); border-radius: var(--r); }
-.xr-scroll { position: absolute; inset: 0; overflow: auto; outline: 0; cursor: grab; user-select: none; border-radius: inherit; background: radial-gradient(circle at 1px 1px, var(--sep) 1px, transparent 0) 0 0 / 20px 20px local; }
-.xr-scroll:focus-visible:not(.xr-mouse) { box-shadow: inset 0 0 0 2px var(--accent); }
-.xr-scroll.xr-panning, .xr-wiring .xr-scroll { cursor: grabbing; }
-.xr-space { position: relative; min-width: 100%; min-height: 100%; }
-.xr-world { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+/* Nothing scrolls: the stage is moved and scaled (xcanvas.js), and the dots with it. */
+.xr-view { position: absolute; inset: 0; overflow: clip; outline: 0; cursor: grab; user-select: none; touch-action: none; border-radius: inherit; background-image: radial-gradient(circle at var(--xr-dot, 1px) var(--xr-dot, 1px), var(--sep) var(--xr-dot, 1px), transparent 0); background-size: 20px 20px; }
+.xr-view.xr-panning, .xr-wiring .xr-view { cursor: grabbing; }
+.xr-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 .xr-wires { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
 .xr-s-event { --xr-signal: var(--xr-event); } .xr-s-state { --xr-signal: var(--xr-state); }
-.xr-wire { fill: none; stroke: var(--xr-signal); stroke-width: 2; pointer-events: none; }
-.xr-s-state > .xr-wire, .xr-wire.xr-s-state { stroke-width: 1.5; }
-.xr-draft.xr-snapped { stroke-width: 3; } .xr-draft:not([d]) { display: none; }
+/* Thin and grey at rest; in the accent colour those of the chosen node and of a run that is shown. A state's is blue. */
+.xr-wire { fill: none; stroke: var(--xr-rest); stroke-width: 1.5; pointer-events: none; }
+.xr-draft { stroke: var(--accent); }
+.xr-s-state > .xr-wire, .xr-wire.xr-s-state { stroke: var(--xr-state); }
+.xr-draft.xr-snapped { stroke-width: 2.5; } .xr-draft:not([d]) { display: none; }
 .xr-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
-.xr-edge:hover > .xr-wire { stroke-width: 3; }
-.xr-edge.xr-sel > .xr-wire { stroke: var(--text); stroke-width: 3; }
-.xr-edge.xr-lit > .xr-wire { stroke-width: 3.5; }
-.xr-lighting .xr-edge:not(.xr-lit, .xr-sel, .xr-flash) > .xr-wire { opacity: 0.3; }
-.xr-plus { position: absolute; z-index: 3; transform: translate(-50%, -50%); width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border: 1px solid var(--sec); border-radius: 50%; background: var(--surface); color: var(--text); font: 600 15px/1 var(--font); cursor: pointer; }
-.xr-plus:hover { background: var(--surface-hover); border-color: var(--text); }
+.xr-edge:is(.xr-near, .xr-sel, .xr-lit) > .xr-wire { stroke: var(--accent); }
+.xr-edge:is(:hover, .xr-sel) > .xr-wire { stroke-width: 2.5; }
+.xr-lighting .xr-edge:not(.xr-lit, .xr-sel, .xr-near, .xr-flash) > .xr-wire { opacity: 0.3; }
+/* The "+" on a wire and below an output: one look. */
+.xr-plus, .xr-after > button { width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border: 0; background: none; color: var(--accent); cursor: pointer; }
+:is(.xr-plus, .xr-after) :is(.i, svg) { width: 18px; height: 18px; }
+.xr-plus { position: absolute; z-index: 3; transform: translate(-50%, -50%); }
+.xr-plus:hover, .xr-after > button:hover { color: var(--text); }
 .xr-plus[hidden] { display: none; }
-/* A pill (event, time, action), a chip on a wire (one input, and a state that is drawn) and a join with its inputs. */
-.xr-node { --xr-family: var(--xr-event); position: absolute; z-index: 1; box-sizing: border-box; display: flex; align-items: center; width: max-content; border: 1px solid color-mix(in srgb, var(--xr-family) 55%, var(--sep)); background: var(--surface); color: var(--text); cursor: grab; touch-action: none; }
-.xr-f-state { --xr-family: var(--xr-state); } .xr-f-logic { --xr-family: var(--xr-logic); } .xr-f-action { --xr-family: var(--xr-action); }
-.xr-pill { min-width: 180px; max-width: 260px; gap: 9px; padding: 0 16px 0 5px; border-radius: 999px; }
-.xr-join { max-width: 240px; justify-content: center; padding: 0 16px; border-radius: 22px; }
-.xr-chip { max-width: 340px; gap: 6px; padding: 0 10px; border-radius: 8px; font-size: 13px; white-space: nowrap; }
-.xr-badge { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--xr-family); color: var(--panel); }
-.xr-badge svg { width: 18px; height: 18px; }
-.xr-ico { flex: none; display: grid; color: var(--xr-family); } .xr-ico svg { width: 14px; height: 14px; }
-.xr-text { min-width: 0; flex: 1; }
-.xr-join > .xr-text { flex: 0 1 auto; text-align: center; }
-.xr-head-line { display: flex; align-items: center; gap: 5px; min-width: 0; } .xr-join .xr-head-line { justify-content: center; }
+/* A node is one line: a pill (event, time, action), or a small one for a chip on a wire (one input, and a state that is
+   drawn) and a join with its inputs. It stands by its width at rest and grows to the right while pointed at or chosen. */
+.xr-node { --xr-family: var(--xr-event); position: absolute; z-index: 1; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px 0 4px; width: max-content; border: 1px solid var(--sep); border-radius: 999px; background: var(--surface); color: var(--text); white-space: nowrap; cursor: grab; touch-action: none; }
+.xr-f-event { --xr-family: var(--xr-event); } .xr-f-state { --xr-family: var(--xr-state); } .xr-f-logic { --xr-family: var(--xr-logic); } .xr-f-action { --xr-family: var(--xr-action); }
+.xr-node:hover { z-index: 3; border-color: color-mix(in srgb, var(--xr-family) 60%, var(--sep)); }
+.xr-join, .xr-chip { gap: 5px; padding-left: 2px; border-color: color-mix(in srgb, var(--xr-family) 45%, var(--sep)); }
+/* The icon at the head of a node's dialog. */
+.xr-tint { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: var(--xr-family); background: color-mix(in srgb, var(--xr-family) 16%, transparent); }
+.xr-tint .i, .xr-tint svg { width: 15px; height: 15px; }
+/* The icon of a kind in the dialog "Add a node". */
+.xr-badge { flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--xr-family); color: var(--panel); }
+.xr-press { flex: none; height: 20px; padding: 0 9px; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); font: 600 12px var(--font); cursor: pointer; }
+.xr-press:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 18%, transparent); }
+.xr-press:disabled { opacity: 0.45; cursor: default; }
+/* The "+" below an output, on a short stub; turned aside where a wire runs down from there. */
+.xr-after { position: absolute; display: none; flex-direction: column; align-items: center; width: 18px; margin-left: -9px; transform-origin: 50% 0; }
+.xr-after::before { content: ''; width: 2px; height: 10px; background: var(--sec); }
+.xr-after > button { flex: none; }
+.xr-after.xr-aside { transform: rotate(-50deg); } .xr-after.xr-aside > button { transform: rotate(50deg); }
+.xr-node:is(:hover, .xr-sel) > .xr-after { display: flex; }
+.xr-wiring .xr-node > .xr-after, .xr-full .xr-node > .xr-after { display: none; }
+/* The icon of a node, which opens its dialog: a quiet ring at rest, clearer while the node is pointed at, and a pencil on
+   the family's colour under the pointer. As far from the top, the bottom and the left edge of its pill; hit in a circle
+   wider than it is drawn. */
+.xr-set { position: relative; flex: none; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; color: var(--xr-family); background: color-mix(in srgb, var(--xr-family) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--xr-family) 55%, transparent); cursor: pointer; }
+.xr-set::before { content: ''; position: absolute; inset: -4px; border-radius: 50%; }
+.xr-set > .i { grid-area: 1 / 1; transition: opacity 0.15s; }
+.xr-set .i, .xr-set svg { width: 12px; height: 12px; }
+.xr-set.xr-dot { width: 16px; height: 16px; }
+.xr-set.xr-dot::before { inset: -3px; }
+.xr-set.xr-dot :is(.i, svg) { width: 10px; height: 10px; }
+.xr-set > .xr-pen { opacity: 0; }
+:is(.xr-node, .xr-sub):hover > .xr-set { box-shadow: inset 0 0 0 1px var(--xr-family); }
+:is(.xr-node, .xr-sub) > .xr-set:hover { background: var(--xr-family); color: var(--panel); box-shadow: none; }
+.xr-set:hover > .xr-kind { opacity: 0; }
+.xr-set:hover > .xr-pen { opacity: 1; }
+.xr-wiring .xr-set { pointer-events: none; } /* a press there ends the wire on the node */
+.xr-node.xr-sel { z-index: 2; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .xr-node.xr-missing { border-color: var(--orange); border-style: dashed; }
-.xr-node.xr-sel { z-index: 2; box-shadow: 0 0 0 2px var(--text); }
-.xr-node.xr-lit { border-color: var(--xr-family); box-shadow: 0 0 0 3px color-mix(in srgb, var(--xr-family) 35%, transparent); }
-.xr-node.xr-lit.xr-sel { box-shadow: 0 0 0 2px var(--text), 0 0 0 6px color-mix(in srgb, var(--xr-family) 35%, transparent); }
+.xr-node.xr-lit { border-color: var(--green); box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 40%, transparent); }
+.xr-node.xr-lit.xr-sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in srgb, var(--green) 40%, transparent); }
 .xr-lighting .xr-node:not(.xr-lit, .xr-sel, .xr-flash) { border-color: var(--sep); }
 .xr-lighting .xr-node:not(.xr-lit, .xr-sel, .xr-flash) > :not(.xr-port) { opacity: 0.5; }
-.xr-warn { flex: none; display: grid; color: var(--orange); } .xr-warn svg { width: 13px; height: 13px; }
+.xr-warn { flex: none; display: grid; color: var(--orange); } .xr-warn .i, .xr-warn svg { width: 13px; height: 13px; }
 .xr-title, .xr-line, .xr-said > span, .xr-chip .xr-said, .xr-subtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.xr-title { font-size: 13px; font-weight: 600; line-height: 17px; }
-.xr-chip > .xr-title { flex: 0 1 auto; font-weight: 500; } .xr-chip:not(.xr-k-only) > .xr-title { flex: none; }
-.xr-chip > .xr-status { flex: 0 1000 auto; min-width: 0; display: flex; max-width: 150px; margin-left: -6px; } .xr-chip > .xr-status:empty { display: none; }
-.xr-line { font-size: 12px; line-height: 16px; color: var(--sec); }
-.xr-line[hidden] { display: none; }
+.xr-title { font-size: 13px; font-weight: 600; line-height: 16px; max-width: 180px; }
+:is(.xr-join, .xr-chip) > .xr-title { font-size: 12px; font-weight: 500; color: var(--xr-family); }
+.xr-chip > .xr-title { max-width: 320px; }
+.xr-status { display: flex; min-width: 0; max-width: 240px; } .xr-status:empty { display: none; }
+.xr-chip > .xr-status { max-width: 160px; margin-left: -5px; }
+/* What a node is set to: only while it is pointed at or chosen, but what is missing or wrong always. */
+.xr-line { display: none; max-width: 240px; font-size: 12px; line-height: 16px; color: var(--sec); }
+.xr-node.xr-missing > .xr-line:not([hidden]), .xr-node:is(:hover, .xr-sel):not(.xr-rest) > .xr-line:not([hidden]) { display: block; }
 .xr-missing .xr-line { color: var(--orange); }
-.xr-said { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: var(--sec); }
+.xr-said { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; line-height: 16px; color: var(--sec); }
 .xr-said > i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.xr-chip .xr-said { display: block; white-space: pre; font-size: 13px; }
+.xr-chip .xr-said { display: block; white-space: pre; }
 .xr-said.xr-ok, .xr-truth.xr-true { color: var(--green); } .xr-said.xr-bad { color: var(--red); } .xr-truth { color: var(--sec); font-weight: 400; white-space: pre; }
-/* A dot where a wire meets a node: filled where one does, a ring where one can start or end. */
-/* Where a port lies the canvas says, along the side it is on; here its middle is put there. */
-.xr-port { position: absolute; box-sizing: border-box; width: 10px; height: 10px; margin: -5px 0 0 -5px; border: 2px solid var(--xr-signal); border-radius: 50%; background: var(--panel); cursor: crosshair; }
-.xr-port::before { content: ''; position: absolute; inset: -5px; border-radius: 50%; }
-.xr-cond:not(.xr-taken) { opacity: 0; pointer-events: none; }
-.xr-in:not(.xr-taken) { border-style: dashed; }
-.xr-taken, .xr-out:hover { background: var(--xr-signal); }
-.xr-in.xr-fits { opacity: 1; box-shadow: 0 0 0 4px color-mix(in srgb, var(--xr-signal) 35%, transparent); }
-.xr-in.xr-over { background: var(--xr-signal); border-style: solid; box-shadow: 0 0 0 6px color-mix(in srgb, var(--xr-signal) 50%, transparent); }
-.xr-in.xr-no { opacity: 0.25; } .xr-cond.xr-no:not(.xr-taken) { opacity: 0; }
-.xr-portcap { position: absolute; margin: -16px 0 0 -12px; font-size: 11px; line-height: 16px; color: var(--sec); pointer-events: none; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel); }
+/* A dot where a wire meets a node, filled while it is pointed at or a wire is made; a free input shows only on the node
+   that is pointed at or chosen. Where a port lies the canvas says, along the side it is on; here its middle is put
+   there. It is hit in a ring far wider than it is drawn. */
+.xr-port { position: absolute; box-sizing: border-box; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border: 1.5px solid var(--xr-rest); border-radius: 50%; background: var(--panel); cursor: crosshair; }
+.xr-port::before { content: ''; position: absolute; inset: -8px; border-radius: 50%; }
+.xr-node > .xr-out.xr-s-state::before { right: 0; } /* it leaves at the left, beside the icon: hit outwards only */
+.xr-in:not(.xr-taken) { opacity: 0; }
+.xr-node:is(:hover, .xr-sel) > .xr-port, .xr-wiring .xr-in { opacity: 1; border-color: var(--xr-signal); }
+.xr-node > .xr-cond:not(.xr-taken), .xr-cond:not(.xr-taken) { opacity: 0; pointer-events: none; }
+.xr-node > .xr-port:hover, .xr-port:hover { background: var(--xr-signal); border-color: var(--xr-signal); }
+.xr-wiring .xr-node > .xr-in.xr-fits, .xr-in.xr-fits { opacity: 1; background: var(--xr-signal); box-shadow: 0 0 0 4px color-mix(in srgb, var(--xr-signal) 35%, transparent); }
+.xr-wiring .xr-node > .xr-in.xr-over { background: var(--xr-signal); box-shadow: 0 0 0 6px color-mix(in srgb, var(--xr-signal) 50%, transparent); }
+.xr-wiring .xr-node > .xr-in.xr-no { opacity: 0.25; } .xr-wiring .xr-node > .xr-cond.xr-no:not(.xr-taken) { opacity: 0; }
+.xr-portcap { position: absolute; margin: -15px 0 0 -12px; font-size: 10px; line-height: 14px; color: var(--sec); pointer-events: none; text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel); }
 /* The conditions of the chosen "Only if", beside it. */
 .xr-subs { position: absolute; z-index: 4; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: max-content; }
 .xr-subs[hidden] { display: none; }
-.xr-sub { --xr-family: var(--xr-state); position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 26px; max-width: 300px; padding: 0 6px 0 10px; border: 1px solid color-mix(in srgb, var(--xr-family) 55%, var(--sep)); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; white-space: nowrap; cursor: pointer; }
-.xr-sub.xr-sel { box-shadow: 0 0 0 2px var(--text); }
+.xr-sub { --xr-family: var(--xr-state); position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 5px; height: 22px; max-width: 300px; padding: 0 3px 0 2px; border: 1px solid color-mix(in srgb, var(--xr-family) 45%, var(--sep)); border-radius: 999px; background: var(--surface); color: var(--text); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.xr-sub.xr-sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .xr-sub.xr-missing { border-color: var(--orange); border-style: dashed; }
 .xr-sub > .xr-port { top: 50%; left: 100%; }
-.xr-x { flex: none; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--sec); cursor: pointer; }
+.xr-x { flex: none; display: grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--sec); cursor: pointer; }
 .xr-x:hover { background: var(--surface-hover); color: var(--text); } .xr-x svg { width: 12px; height: 12px; }
-.xr-addcond { height: 24px; padding: 0 10px; border: 1px dashed var(--sec); border-radius: 8px; background: var(--panel); color: var(--sec); font: 12px var(--font); cursor: pointer; }
+.xr-addcond { height: 22px; padding: 0 10px; border: 1px dashed var(--sec); border-radius: 11px; background: var(--panel); color: var(--sec); font: 12px var(--font); cursor: pointer; }
 .xr-addcond:hover { color: var(--text); border-color: var(--text); }
+/* A node that just ran has a quiet green ring for a moment, and its wire the accent colour. */
 .xr-node.xr-flash { animation: xr-pulse 900ms var(--ease-out); }
 .xr-edge.xr-flash > .xr-wire { animation: xr-pulse-wire 900ms var(--ease-out); }
-@keyframes xr-pulse { 0%, 30% { border-color: var(--xr-family); box-shadow: 0 0 0 8px color-mix(in srgb, var(--xr-family) 55%, transparent); } }
-@keyframes xr-pulse-wire { 0%, 30% { stroke-width: 7; } }
-@media (prefers-reduced-motion: reduce) { .xr-node.xr-flash { animation: none; border-color: var(--xr-family); box-shadow: 0 0 0 5px color-mix(in srgb, var(--xr-family) 55%, transparent); } .xr-edge.xr-flash > .xr-wire { animation: none; stroke-width: 5; } }
+@keyframes xr-pulse { 0%, 60% { border-color: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 40%, transparent); } }
+@keyframes xr-pulse-wire { 0%, 60% { stroke: var(--accent); stroke-width: 2.5; } }
+@media (prefers-reduced-motion: reduce) { .xr-node.xr-flash { animation: none; border-color: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 40%, transparent); } .xr-edge.xr-flash > .xr-wire { animation: none; stroke: var(--accent); stroke-width: 2.5; } }
 .xr-hint { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--sec); pointer-events: none; }
 .xr-hint p { margin: 0 0 8px; } .xr-hint button { pointer-events: auto; }
+/* "Add a node" (xadd.js): the search, the families and the list of kinds. */
+ak-dialog.xr-add dialog.ak-dialog { width: min(560px, calc(100vw - 32px)); height: min(620px, calc(100vh - 48px)); }
+.xr-add { --xr-family: var(--xr-event); }
+.xr-add .ak-dialog > .ak-body { overflow: hidden; padding: 4px 10px 8px; gap: 8px; }
+.xr-add-list { flex: 1; min-height: 0; overflow: auto; }
+.xr-add-group { display: flex; align-items: center; gap: 8px; padding: 10px 10px 4px; font-size: 12px; font-weight: 600; color: var(--sec); }
+.xr-add-group > i { width: 8px; height: 8px; border-radius: 50%; background: var(--xr-family); }
+.xr-add-group > span { font-weight: 400; }
+.xr-add-row { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 4px 8px 4px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.xr-add-row.xr-on { background: var(--surface); }
+.xr-add-row.xr-on::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--accent); }
+.xr-add-row:disabled { opacity: 0.5; cursor: default; }
+.xr-add-row .xr-badge { width: 28px; height: 28px; } .xr-add-row .xr-badge .i, .xr-add-row .xr-badge svg { width: 16px; height: 16px; }
+.xr-add-row > span:last-child { flex: 1; min-width: 0; display: grid; } .xr-add-row b { font-weight: 600; }
+.xr-add-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--sec); }
+.xr-add-none { padding: 24px 12px; color: var(--sec); }
+.xr-add-keys { flex: none; display: flex; gap: 14px; padding: 8px 10px 0; border-top: 1px solid var(--sep); font-size: 12px; color: var(--sec); }
+.xr-add-keys kbd { font: 11px var(--mono, monospace); border: 1px solid var(--sep); border-radius: 4px; padding: 0 5px; }
 .xr-legend { position: absolute; left: 14px; bottom: 14px; display: flex; gap: 16px; padding: 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--panel) 85%, transparent); font-size: 11px; color: var(--sec); pointer-events: none; }
-/* Said above the canvas of a rule that was arranged from left to right. */
-.xr-old { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 10px; min-height: 36px; box-sizing: border-box; padding: 4px 8px 4px 14px; border-bottom: 1px solid var(--sep); font-size: 12px; color: var(--sec); }
-.xr-old[hidden] { display: none; } .xr-old > span { flex: 1; min-width: 0; } .xr-old > button { flex: none; }
-.xr-sideways > .xr-scroll { top: 52px; }
-.xr-stage:has(.xr-sideways) .xr-replay { top: 62px; }
 /* While a run is shown, its bar lies above the drawing, not over the events at its top. */
-.xr-stage:has(> .xr-replay:not([hidden])) .xr-scroll { top: 56px; }
-.xr-stage:has(> .xr-replay:not([hidden])) .xr-sideways > .xr-scroll { top: 108px; }
+.xr-stage:has(> .xr-replay:not([hidden])) .xr-view { top: 56px; }
 .xr-legend[hidden] { display: none; } .xr-legend span { display: flex; align-items: center; gap: 6px; } .xr-legend i { width: 22px; border-top: 1.5px solid var(--xr-state); }
 .xr-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
@@ -2320,64 +2369,131 @@ polyline.mp-dshape { fill: none; }
 .xr-split::after { content: ''; position: absolute; left: 50%; top: 4px; width: 48px; height: 2px; margin-left: -24px; border-radius: 1px; background: var(--sep); }
 .xr-split:hover::after, .xr-split.on::after, .xr-split:focus-visible::after { background: var(--accent); }
 .xr-split:focus-visible { outline: 0; }
-.xr-bottom { flex: 1 1 0; min-height: 110px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
-.xr-run:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.xr-bottom { flex: 1 1 0; min-height: 130px; display: flex; flex-direction: column; min-width: 0; }
+/* The log: a table of the other logs, as high as what is below the canvas. */
+.xr-bottom > .bar > .xr-find { flex: 0 1 240px; width: 240px; }
+.xr-bottom > ak-table.comfy { flex: 1 1 0; min-height: 0; max-height: none; }
+/* The rows of one event, the event and the runs it started. */
+.xr-bottom tbody tr:is(.xr-kin, .xr-shown) > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.xr-alone > .xr-top { flex-grow: 1; }
+.xr-alone > .xr-split, .xr-alone > .xr-bottom { display: none; }
 .xr-editor { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; }
-.xr-main { flex: 1; min-height: 0; display: flex; gap: 10px; }
 .xr-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .xr-bar svg { width: 16px; height: 16px; }
-.xr-bar > .grow { flex: 1 0 0; }
+/* The rule's facts take the room between its switch and the buttons, cut where it is short. */
+.xr-facts.xr-paused { color: var(--orange); } .xr-paused .i { vertical-align: middle; margin-top: -2px; }
+.xr-facts { flex: 1 1 0; min-width: 0; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .xr-mirrored { transform: scaleX(-1); }
 .xr-name { flex: 0 1 260px; min-width: 120px; }
 .xr-onoff { display: flex; align-items: center; gap: 6px; }
-.xr-sentence { flex: none; margin: 0; max-height: 3.1em; overflow: auto; font-size: 13px; line-height: 1.5; color: var(--sec); }
 .xr-stage { flex: 1; min-width: 0; min-height: 0; position: relative; }
 .xr-stage > .xr { min-height: 0; border: 1px solid var(--sep); }
-.xr-replay { position: absolute; z-index: 5; left: 50%; top: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 14px; border: 1px solid var(--accent); border-radius: 999px; background: var(--surface); font-size: 13px; white-space: nowrap; }
+.xr-replay { position: absolute; z-index: 5; left: 0; right: 0; margin-inline: auto; top: 10px; display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 14px; border: 1px solid var(--accent); border-radius: 999px; background: var(--surface); font-size: 13px; white-space: nowrap; }
 .xr-replay[hidden] { display: none; }
-.xr-replay { width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; white-space: normal; border-radius: 16px; }
+.xr-replay { width: fit-content; max-width: calc(100% - 120px); box-sizing: border-box; white-space: normal; border-radius: 16px; } /* centred, clear of the tools at the left */
+/* The tools of the canvas, at its top right. */
+.xr-tools { position: absolute; z-index: 5; top: 10px; left: 12px; display: grid; gap: 2px; /* at the top left, from top to bottom, as on a map */ padding: 4px; border-radius: var(--r); background: var(--group); box-shadow: var(--shadow); }
+.xr-tools svg { width: 16px; height: 16px; display: block; }
+.xr-zoom { font: 600 10px var(--font); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.xr-zoom[hidden] { display: none; }
 .xr-older-said { color: var(--orange); }
-.xr-side { flex: none; width: 300px; box-sizing: border-box; min-height: 0; overflow: auto; padding: 12px; border-radius: var(--r); background: var(--group); }
-@media (max-width: 1400px) { .xr-side { width: 270px; } }
-.xr-panel h3 { margin: 2px 0 4px; font-size: 15px; }
-.xr-panel > p { margin: 0 0 8px; font-size: 13px; overflow-wrap: anywhere; }
-.xr-rows .row .cam-key { max-width: 40%; }
-.xr-rows .cam-ctl .chips { flex-wrap: wrap; }
-.set-rows.xr-rows > .row:has(.chips) { flex-wrap: wrap; } .set-rows.xr-rows > .row > .cam-ctl:has(> .chips) { flex-basis: 100%; justify-content: flex-start; }
-.set-rows.xr-rows > .row > .cam-ctl > .chips { justify-content: flex-start; }
-.xr-rows .chips.days .chip { min-width: 0; padding: 0 6px; }
-.set-rows.xr-rows > .row .cam-ctl > :is(ak-select, .cam-in:not(.text)) { flex: 0 1 160px; width: 160px; min-width: 0; }
-.set-rows.xr-rows > .row .cam-ctl .xr-unit > .cam-in { width: 90px; }
-.xr-unit { display: flex; align-items: center; gap: 6px; }
-.xr-address, .xr-pair { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.xr-address code { flex-basis: 100%; min-width: 0; font-size: 12px; overflow-wrap: anywhere; user-select: all; }
-.xr-pair > ak-field { flex: 1 1 90px; min-width: 0; }
-.xr-runbar { display: flex; gap: 8px; margin-top: 12px; }
+/* The dialog of a node (xdialog.js): its form, and at its right the help while that is open. */
+ak-dialog.xr-dlg dialog.ak-dialog { width: min(560px, calc(100vw - 32px)); transition: width var(--t2) var(--ease-out), opacity var(--t2) var(--ease-out), transform var(--t2) var(--ease-out), overlay var(--t2) allow-discrete, display var(--t2) allow-discrete; }
+ak-dialog.xr-dlg.xr-helped dialog.ak-dialog { width: min(940px, calc(100vw - 32px)); }
+.xr-dlg .ak-dialog > header { align-items: center; }
+.xr-dlg .ak-dialog > header h2 { flex: 0 1 auto; padding-top: 0; }
+.xr-dlg .ak-dialog > header small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.xr-dlg .xr-q[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.xr-dlg .ak-dialog > .ak-body { overflow: hidden; padding: 4px 20px 14px; }
+.xr-cols { flex: 1 1 auto; min-height: 0; display: flex; gap: 14px; --xr-label: 104px; }
+.xr-form { flex: 55 1 0; min-width: 0; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 2px; }
+.xr-sect > .cap { margin: 0 0 6px; color: var(--accent); }
+.xr-rows { display: flex; flex-direction: column; gap: 4px; }
+/* One grid for every row: the label in its column, the controls from one edge of theirs to the other. */
+.set-rows.xr-rows > .row { display: grid; grid-template-columns: var(--xr-label) minmax(0, 1fr); gap: 8px; align-items: start; }
+.set-rows.xr-rows > .row > .cam-key { display: flex; align-items: center; min-height: var(--ctl-s); max-width: none; overflow-wrap: anywhere; }
+.set-rows.xr-rows > .row > .cam-ctl { display: block; max-width: none; margin: 0; padding: 0; }
+.xr-control { display: flex; flex-direction: column; justify-content: center; gap: 6px; min-width: 0; min-height: var(--ctl-s); }
+.xr-control > :is(ak-field, ak-select) { width: 100%; }
+.xr-control > :is(ak-switch, ak-date, .pill) { align-self: flex-start; }
+.xr-control .link-said { flex: 1; text-align: left; color: var(--text); font-size: 13px; }
+.xr-control > .chips { gap: 4px; }
+.xr-rows .chips.days { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); }
+.xr-rows .chips.days .chip { min-width: 0; padding: 0 4px; }
+/* What there are several of (headers, picked values) is a table, one line each, the last cell the button that takes it out. */
+.xr-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.xr-table th { padding: 0 6px 4px 0; text-align: left; font-weight: 500; font-size: 12px; color: var(--sec); }
+.xr-table td { padding: 0 6px 6px 0; vertical-align: top; }
+.xr-table td > :is(ak-field, ak-select) { width: 100%; }
+.xr-table :is(th, td):last-child { width: var(--ctl-xs); padding-right: 0; }
+.xr-table td:last-child > .pill { margin-top: calc((var(--ctl-s) - var(--ctl-xs)) / 2); }
+.xr-table :is(ak-field, ak-select) .ak-fb { height: var(--ctl-s); border-radius: calc(var(--ctl-s) / 2); box-shadow: inset 0 0 0 1px var(--sep); }
+.xr-table :is(ak-field, ak-select) .ak-fb:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+.xr-table ak-field .ak-fb:has([aria-invalid]) { box-shadow: inset 0 0 0 2px var(--red); }
+.xr-add-one { align-self: flex-start; }
+.xr-address { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.xr-url { flex: 1; min-width: 0; font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+.xr-wired { margin: 0; padding: 0; list-style: none; }
+.xr-wired > li { display: flex; align-items: center; gap: 8px; min-height: var(--ctl-s); font-size: 13px; overflow-wrap: anywhere; } .xr-wired svg { width: 14px; height: 14px; }
+.xr-rows > .xr-note { margin-left: calc(var(--xr-label) + 8px); }
+.xr-rows > .xr-note:not(.bad) { color: var(--sec); }
+.xr-rows > .xr-places { margin-left: 0; }
+.xr-places { display: flex; flex-wrap: wrap; gap: 4px; }
+.xr-places > span { flex-basis: 100%; }
+.xr-places > code { font-family: var(--mono); font-size: 11px; user-select: all; }
+/* The node's own buttons at the left of the dialog's foot, with what came of them. */
+.xr-runbar { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
+.xr-got { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; } .xr-got.bad { color: var(--red); }
+/* The help of a kind, on demand. */
+.xr-help { flex: 45 1 0; min-width: 0; overflow: auto; padding: 12px 14px; border-radius: var(--r); background: var(--group); font-size: 13px; }
+.xr-help[hidden] { display: none; }
+.xr-help > :first-child { margin-top: 0; }
+.xr-help p { margin: 0 0 6px; }
+.xr-help h4 { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--accent); }
+.xr-help ul { margin: 0 0 6px; padding-left: 16px; } .xr-help li { margin: 2px 0; }
+.xr-help code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.xr-help a { color: var(--accent); }
+.xr-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; margin-bottom: 8px; }
+.xr-snip { position: relative; margin: 0 0 6px; padding: 8px 10px; border-radius: 8px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--sep); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.xr-snip.xr-copy { padding-right: 36px; } .xr-copy > .pill { position: absolute; top: 4px; right: 4px; }
+.xr-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: start; margin-bottom: 8px; }
+.xr-gets { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin-bottom: 8px; } .xr-gets > code:nth-child(odd) { color: var(--accent); }
+.xr-help mark { padding: 0 2px; border-radius: 3px; background: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; }
+.xr-help mark > sup { margin-left: 3px; font: 600 10px var(--font); color: var(--accent); }
+.xr-help .xr-limits { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--sep); font-size: 12px; }
+/* "Metadata arrives": its two tables, "Try it" and the dialog that picks from recordings. */
+.xr-table:is(.xr-where, .xr-picks) :is(th, td):last-child { width: calc(2 * var(--ctl-xs) + 4px); } .xr-two { display: flex; gap: 4px; margin-top: calc((var(--ctl-s) - var(--ctl-xs)) / 2); }
+.xr-table.xr-where th:nth-child(2) { width: 108px; } .xr-table.xr-where th:nth-child(3) { width: 26%; } .xr-table.xr-picks th:first-child { width: 30%; }
+.xr-try { display: flex; align-items: center; gap: 8px; } .xr-try > ak-select { flex: 1; min-width: 0; } .xr-try > .pill { flex: none; }
+.xr-tried { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 12px; min-width: 0; } .xr-tried:empty { display: none; } .xr-tried .bad { color: var(--red); }
+.xr-times { margin: 0; padding: 0; width: 100%; max-height: 180px; overflow: auto; list-style: none; } .xr-times > li { display: flex; gap: 10px; min-height: 22px; align-items: center; overflow-wrap: anywhere; } .xr-times .mono { flex: none; }
+ak-dialog.xr-meta dialog.ak-dialog { width: min(1100px, calc(100vw - 32px)); }
+.xr-meta-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .xr-meta-bar > .grow { flex: 1; min-width: 160px; }
+.xr-meta-cols { display: grid; grid-template-columns: 190px 150px minmax(0, 1fr); gap: 8px; height: min(52vh, 440px); margin-top: 8px; }
+.xr-meta-col { min-width: 0; min-height: 0; overflow: auto; padding: 4px; border-radius: 14px; background: var(--group); }
+.xr-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 30px; padding: 4px 10px; border: 0; border-radius: 9px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.xr-meta-row > span:first-child { min-width: 0; overflow-wrap: anywhere; } .xr-meta-row.mono { font-family: var(--mono, monospace); font-size: 12px; }
+.xr-meta-row:hover { background: var(--group-hover); } .xr-meta-row[aria-current='true'] { background: color-mix(in srgb, var(--accent) 22%, transparent); } .xr-meta-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.xr-meta-packet { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.xr-meta-head { display: flex; flex: none; align-items: center; gap: 8px; min-height: 36px; padding: 4px 8px 4px 14px; border-bottom: 1px solid var(--sep); } .xr-meta-head > .grow { flex: 1; min-width: 0; font-size: 12px; }
+.xr-meta-tree { flex: 1; min-height: 0; overflow: auto; padding: 8px 12px; font-family: var(--mono, monospace); font-size: 12px; } .xr-meta-tree > .md-xml { height: auto; padding: 0; }
+.xr-meta-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 22px; } .xr-meta-attr { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
+.xr-meta-val { max-width: 100%; min-height: 20px; padding: 0 6px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--green); font: inherit; overflow-wrap: anywhere; text-align: left; cursor: pointer; }
+.xr-meta-val:hover { background: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--text); } .xr-meta-val:focus-visible { outline: 2px solid var(--accent); }
+.xr-meta-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; min-height: var(--ctl-s); max-height: 120px; overflow: auto; }
+.xr-meta-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: var(--ctl-s); padding: 0 6px 0 10px; border-radius: calc(var(--ctl-s) / 2); background: var(--group); font-size: 12px; }
+.xr-meta-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 360px; }
+.xr-meta-chip > ak-field { width: 130px; } .xr-meta-chip ak-field .ak-fb { height: var(--ctl-xs); border-radius: calc(var(--ctl-xs) / 2); box-shadow: inset 0 0 0 1px var(--sep); }
+.xr-meta-chip ak-field .ak-fb:focus-within { box-shadow: inset 0 0 0 2px var(--accent); } .xr-meta-chip ak-field .ak-fb:has([aria-invalid]) { box-shadow: inset 0 0 0 2px var(--red); }
+@media (max-width: 760px) { .xr-meta-cols { grid-template-columns: minmax(0, 1fr); grid-template-rows: 120px 140px 260px; height: auto; } }
 .xr-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--sec); }
-.xr-box { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 6px 10px; border-radius: var(--r); background: var(--group); }
-.xr-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 32px; }
-.xr-head > .cap { margin: 0; white-space: nowrap; }
-.xr-head > .xr-filter { flex: 1; min-width: 0; }
-.xr-head > p { margin: 0; }
-.xr-list { flex: 1; min-height: 0; overflow: auto; }
-.xr-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 28px; box-sizing: border-box; padding: 0 4px; font-size: 13px; white-space: nowrap; }
-.xr-run { border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.xr-row:hover { background: var(--group-hover); }
-.xr-run[aria-expanded='true'] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-.xr-run[aria-current='true'] { background: color-mix(in srgb, var(--accent) 30%, transparent); box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
-.xr-at { flex: none; color: var(--sec); font-variant-numeric: tabular-nums; }
-.xr-what { flex: 0 1 auto; min-width: 60px; overflow: hidden; text-overflow: ellipsis; }
-.xr-from, .xr-out-said { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.xr-row > .pill, .xr-row > .badge { flex: none; }
-.xr-detail { padding: 2px 8px 8px 14px; font-size: 13px; }
-.xr-detail p { margin: 2px 0; }
-.xr-detail .bad, .xr-out-said.bad, p.bad.xr-none, .xr-note.bad { color: var(--red); }
+.xr-id { font-size: 12px; overflow-wrap: anywhere; user-select: all; }
 .xr-none { margin: 8px 4px; font-size: 13px; }
-.xr-older { margin: 6px 4px; }
+p.bad.xr-none, .xr-note.bad { color: var(--red); }
 .xr-note { flex: none; margin: 0 0 4px; font-size: 12px; color: var(--orange); }
 .xr-points { overflow: auto; }
-.xr-points .matrix-wrap { max-height: none; }
-.xr-table th:first-child { width: 30%; }
-.xr-textval { display: block; width: 260px; max-width: 100%; }
-.xr-acts { text-align: right; }
+.xr-points tr:has(.xr-marked) td, .xr-bottom tbody tr.xr-shown > td { background: color-mix(in srgb, var(--accent) 22%, var(--strip)); }
+.xr-points td:is(:nth-child(1), :nth-child(2), :nth-child(4)) { white-space: nowrap; } /* the name, the kind and the time on one line: the value gives way */
+.xr-textval { display: block; width: 100%; min-width: 120px; max-width: 260px; }
+.xr-acts { white-space: nowrap; }
 .xr-acts .pill { margin-left: 6px; }

@@ -1,6 +1,6 @@
 ---
 title: XRules
-description: Build your own rules from events, time, logic and actions on a canvas and watch them work.
+description: Build your own rules from events, Modbus, time, logic and actions on a canvas and watch them work.
 ---
 
 **XRules** is a folder under **Rules and events** in the tree. It is OpenXClient's own rule engine: rules of boxes joined by
@@ -9,14 +9,35 @@ which stay as they are.
 
 ## The page
 
-The folder holds **Data points** and your rules; a rule that is off is dimmed. Press a rule to see its canvas, with one
-sentence above it that reads the rule back. At the right are the settings of the node you press. Below are the events
-that come in from Milestone and the runs of the rules; drag the line between to give one of the two more room.
+The folder holds **Data points**, with your data points under it, and your rules; a rule that is off is dimmed. Press a
+rule to see its canvas; beside the name and the switch stand the number of nodes and the last run. Below is the [log](#the-log) of the events that come in from
+Milestone and the runs of the rules; drag the line between to give one of the two more room. Right-click a rule or a data point in the tree to switch,
+duplicate, change or delete it.
 
-**New rule** (in the menu of the folder, under **More** in the toolbar, or on the start page) starts with one "Event" node. **Add** puts another node on the canvas, and dragging from the dot of a
-node into empty space offers what may follow it. **Tidy up**, **Undo** and **Redo** work on the canvas. A change is
+**New rule** (in the menu of the folder, or at the bottom of the start page) makes an empty rule that is switched on. **Add…** in the middle, the **+** at the top left of the canvas (or the key `A`) opens **Add a node**: type a
+name or a word such as "webhook" or "delay", choose with the arrow keys and press Enter, or click a node. Point at a
+node and press the small **+** below it, or drag from its dot into empty space: the same dialog offers what may follow
+it, and adds it already wired. Right-click a node for its settings, to delete it, or to test a node that starts the rule. **Undo** and **Redo** stand beside the **+**. A change is
 kept with **Save** (Ctrl+S); the switch **On** of a stored rule is written at once. A rule that is off may have things
-not chosen yet; switching it on says what is missing.
+not chosen yet; switching it on says what is missing. A value that cannot be saved, such as an address without
+`http://` or a port out of range, is marked below its field, and the node shows a warning. **Delete…** in the toolbar deletes the rule; **Duplicate** is in the
+menu of the rule in the tree.
+
+Drag the empty background to move the view, and turn the mouse wheel to zoom towards the pointer. While the zoom is not
+100 %, a button beside **Redo** shows it and sets it back.
+
+## Set a node
+
+A press on a node chooses it. Its settings open in a dialog: press the icon at its left (a pencil under the pointer),
+double-click the node, press Enter on it, or choose **Settings…** in its right-click menu. A drag that starts on the icon
+moves the node. A node that still lacks something opens the dialog as soon as it is added. **Apply** puts the values into the rule, as one step for **Undo**; **Cancel** drops them. The rule is
+stored by **Save** on the page. Ctrl+S in the dialog does both.
+
+At the left of the dialog's foot are the node's own buttons: **Test**, **Read now**, **Run now** or **Press**. They act
+on the stored rule, so apply and save first. What came of one is said beside it.
+
+The **?** in the title shows help for this kind of node beside the form: what it does, how it is used or wired, and for
+a request an example that follows what the form says. It stays open for the next node until you close it.
 
 ## Events and conditions
 
@@ -27,15 +48,14 @@ A wire carries one of two things:
 
 A rule reads from top to bottom: what starts it is at the top, what it does at the bottom.
 
-Events and actions are the rounded boxes. **Once in**, **Wait** and **Only if** sit on the wire as small labels, so a
+Events and actions are the rounded boxes, one line each: point at one, or press it, to read what it is set to.
+**Once in**, **Wait** and **Only if** sit on the wire as small labels, so a
 simple rule reads as one column: "Motion started", "once in 30 s", "only if 22:00 to 06:00", "Add a bookmark". Point at a
 wire and press **+** to put a node into it.
 
-A condition stands inside its **only if**. Press the "only if" to see its conditions to the right of it: press one to set it,
-remove it with its cross, or add one with **+ condition**. A state that several **only if** use, or none yet, is shown by
+A condition stands inside its **only if**. Press the "only if" to see its conditions to the right of it: set one with its
+icon or a double-click, remove it with its cross, or add one with **+ condition**. A state that several **only if** use, or none yet, is shown by
 itself with a thin blue wire.
-
-A rule that was arranged from left to right is shown as it was left; **Tidy up** arranges it from top to bottom.
 
 ## The nodes
 
@@ -45,12 +65,19 @@ Events:
 - **Time**: every so many minutes, or at a time of day on chosen days.
 - **HTTP request arrives**: another program or a device calls the address of the node, see
   [HTTP requests](#http-requests).
+- **Modbus value**: reads a device and starts when the value changes, or at every reading, see [Modbus](#modbus).
+- **Metadata arrives**: follows a metadata device and starts when it sends an object or an event you chose, see
+  [Metadata arrives](#metadata-arrives).
+- **Button**: starts the rule when you press **Press** on it, for example beside an event, both wired to **Any of**, to
+  try the rule by hand. A press acts as the event would, so the rule must be saved and on. It counts among the 60 runs a
+  minute, and in texts `{event}` is "Button" and `{source}` the name of the node.
 
 States:
 
 - **Schedule**: true between two times of day, on chosen days. One that passes midnight belongs to the day it begins on.
 - **Compare**: true while a [data point](#data-points) is above, below, equal to, at least or at most a number, is on or
-  off, or is exactly a text.
+  off, or is exactly a text. It can also compare a [value picked from an HTTP request](#values-from-a-request): a number,
+  an exact text, or whether it is missing.
 
 Logic:
 
@@ -69,7 +96,10 @@ Actions:
 - **Trigger event**: a [user-defined event](../rules-events/#user-defined-events).
 - **Set an output**: on or off.
 - **Data point**: counts a number up or down or sets it, switches an on/off data point on, off or over, or sets a text.
+  It can set any of them from a value picked [from an HTTP request](#values-from-a-request) or
+  [from metadata](#metadata-arrives).
 - **Send HTTP request**: a GET or POST to an address, see [HTTP requests](#http-requests).
+- **Write to Modbus**: switches a coil or writes a register of a device, see [Modbus](#modbus).
 
 The actions at Milestone are carried out with the service account.
 
@@ -77,15 +107,16 @@ The actions at Milestone are carried out with the service account.
 
 ### A request starts a rule
 
-A "HTTP request arrives" node has an address of its own, shown in its settings once the rule is saved. A GET or a POST
+A "HTTP request arrives" node has an address of its own, shown in its settings once the rule is saved, with a button
+that copies it. A GET or a POST
 to it starts the rule, as an event would:
 
 ```sh
 curl -X POST https://vms.example:5290/api/hook/0123456789abcdef0123456789abcdef
 ```
 
-Whoever knows the address can call it, so hand it out like a password; **New address** and **Save** make the old one
-useless. The node can ask for a sign-in on top: a user name and password (Basic or Digest), a Bearer token, or a key in
+Whoever knows the address can call it, so hand it out like a password. For a new one, delete the node, add it again and
+save: the old address is then useless. The node can ask for a sign-in on top: a user name and password (Basic or Digest), a Bearer token, or a key in
 a header or in the address.
 
 ```sh
@@ -93,18 +124,45 @@ curl --digest -u device:your-password -X POST https://vms.example:5290/api/hook/
 ```
 
 The answer is `204` at once and says nothing about the rule. An address of a rule that is off answers like one that does
-not exist. Whatever is sent with the request is not used; a body may have up to 64 KB. Up to 120 requests a minute
+not exist. Of what is sent with the request only the [values the node picks](#values-from-a-request) are used; a body
+may have up to 64 KB. Up to 120 requests a minute
 are taken from one computer, and 120 to one address; where the node asks for a sign-in, only requests that passed it
 count for the address, and wrong passwords at one address do not close another. With the certificate the service
 made itself, a program must be told to accept it (`curl -k`) or be given that certificate. Without encryption, anything
 sent can be read on the way.
+
+### Values from a request
+
+The node "HTTP request arrives" can pick up to 8 values from what arrives. Each has a name and a place to take it from:
+
+- **JSON path**: a place in a JSON body, such as `sensors.temp` or `items[0].id`.
+- **Field**: a parameter of the address, or a field of a form body.
+- **Whole body**: all the text.
+
+```sh
+curl -X POST 'https://vms.example:5290/api/hook/0123456789abcdef0123456789abcdef?door=on' -d '{"sensors":{"temp":21.5}}'
+```
+
+A value is one line of up to 200 characters. A name begins with a letter, holds letters, digits and `_`, and has up to
+24 characters. Write `{name}` where a text takes places, set a data point from it, or compare it. A number is written
+with a decimal point; on is `on`, `true` or `1`, and off is `off`, `false` or `0`. What is not there is missing: an
+action that names it, in a request, a headline or a text, is not carried out and says so in the run log, and so is one
+that sets a data point from a value of the wrong kind. A value that is there but empty is not missing. The run log
+shows the values of each run, each cut to 60 characters. A test by hand has no values.
+
+After **All within** and **In order** a rule has the values of the event that came last, the one that completed it.
+
+In a JSON body write a place inside quotes, as in `{"temp":"{temp}"}`. Without quotes, whoever sends the value decides
+what the body looks like.
 
 ### A rule sends a request
 
 "Send HTTP request" takes GET or POST, an `http` or `https` address, up to 10 headers, for a POST a body as JSON,
 text, form or XML, and a sign-in: Basic, Digest, Bearer token or an API key in a header. In the address, the headers
 and the body these are filled in: `{rule}`, `{time}`, `{event}`, `{source}`, `{eventId}`, `{sourceId}`,
-`{sourceType}`. The server's name in the address is written out.
+`{sourceType}`, the names of [picked values](#values-from-a-request) and `{point:Name}` for the value of the data point
+with that name. The same places work in the headline of a bookmark and in the text a data point is set to. The
+server's name in the address is written out.
 
 A request is sent once and has 10 seconds. A redirect is not followed. An answer of 200 to 299 counts as done, any
 other as failed with its number, in the run log. "Accept any certificate" is for a device that signs its own.
@@ -114,30 +172,130 @@ again when the address is changed to another server, when the sign-in is changed
 is switched on. **Undo** never brings a typed password back. A copy of a rule has none. Headers, address and body are no place
 for secrets: every administrator can read them.
 
+## Modbus
+
+XRules reads and writes devices that speak **Modbus TCP**, such as energy meters, relay boxes and controllers.
+
+Modbus has no sign-in and no encryption: whoever reaches a device can read and switch it, and what is sent can be
+read and changed on the way. Keep such devices on a network you trust.
+
+### Read a value
+
+A "Modbus value" node names the device (**Host**, **Port**, usually 502, and **Unit**), the **Table** (coil,
+discrete input, holding register or input register) and the **Address**. The address is the one that is sent: the
+first is 0. Many manuals count from 1, or write 40001 for holding register 0, so try one less if a value looks wrong.
+
+For registers choose the **Type** (16 or 32 bits, with or without sign, or a floating-point number) and for 32 bits
+the **Word order**, which differs from maker to maker. The number read is multiplied with the **Factor**: with 0.1,
+a device that says 215 gives 21.5. A coil or input gives `on` or `off`.
+
+**Every** says how often it is read. The rule starts when the value changes, or at every reading; the first reading
+after the service starts or the rule is saved is not a change, and neither is the same value after a failure. A rule
+that starts at every reading is read every 2 seconds or more. A rule acts at most 60 times in a minute, all its nodes
+together, so two such nodes read every 2 seconds already reach that. The value is used like a
+[value from a request](#values-from-a-request), under the name in **Value name**: as `{value}` in a text, to set a
+data point, or in **Compare**.
+
+**Read now** reads the saved node once and shows what it got, without running the rule. The node shows what it reads
+and since when, or why it fails. A float register that holds no number (NaN) counts as a failed reading. When a unit of a device
+gives no answer three times in a row, it is tried only every 30 seconds, once for all its nodes, until it answers
+again. When the device answers but says no, such as for an address it does not have, only that node slows down.
+
+### Write a value
+
+"Write to Modbus" switches a coil on or off, or writes a holding register: a fixed number or a picked value. The
+number is divided by the factor, so the same factor works for reading and writing. A fixed number that does not fit
+the type cannot be saved; a picked value that does not fit is not written, and the run log says so. For the whole
+number types the run log says what was written after rounding, for a floating-point number the number asked for. A
+write is sent once. [Activity](../activity-log/) does not list every write: a node is entered when its write ends
+otherwise than before (it works, it fails, it fails for another reason) and else once an hour, with the number of
+writes in between. A **Run now** and a test with actions are always entered. The run log keeps every run.
+
+For example, an energy meter and a relay box: a "Modbus value" node reads input register 0 of the meter as
+`float32` every 10 seconds, with the value name `power`. "Compare" asks whether `{power}` is above 3000, and "Only if"
+lets "Write to Modbus" switch coil 0 of the relay box off.
+
+## Metadata arrives
+
+A camera that analyses its picture can send what it finds as **metadata**: the objects it sees, with their class and
+colours, and events of its own, such as a licence plate it has read. A "Metadata arrives" node follows one metadata
+device live and starts the rule when a packet matches what you chose.
+
+Choose the **Device**, then **What** you wait for: an **Object** of the picture, or an **Event** with its **Topic**.
+**Only when** holds up to four conditions, all of which must be true, each on a path of the item: **Is**, **Is not**,
+**Contains** (all three ignore case), **Above**, **Below** (numbers with a decimal point) or **Is there**. **Values**
+holds up to eight values the node takes from the item that matched. They are used like a
+[value from a request](#values-from-a-request): as `{plate}` in a text, to set a data point, or in **Compare**. A value
+that is not in the item is missing.
+
+### Pick from recordings
+
+**Pick from recordings…** shows what the device sent in the last 10 minutes, hour, day or 3 days: at the left the kinds
+of objects and the events, in the middle the packets, at the right the chosen packet as a tree (or its XML). Press a
+value to **take it as a value** or to start only when it is what you pressed. **Use** puts what you picked into the node.
+The pick icon beside a condition or a value opens the same list for that line alone: press a value and the line is filled.
+
+### When it starts
+
+- **When it begins**: at a match when the last one was more than 5 seconds ago. For objects, so a person who stays in
+  the picture starts the rule once.
+- **When a value changes**: when the picked values are not those of the last match. The first match after the rule is
+  saved or switched on is no change.
+- **At every match**: at each packet that matches. For events.
+
+An event that only says how things stand (it is marked as initial) never starts a rule. **Try it** runs the node over
+the recorded metadata of the last 10 minutes, hour or day and says when it would have started, with the values.
+
+### An example
+
+A camera reads licence plates. Choose its metadata device, **Event**, and pick from the recordings the text of the
+plate as the value `plate`, with the topic of the plate event. Set **When** to **At every match**. Behind the node put
+**Only if** with a **Compare** that says `{plate}` is exactly `ABC123`, then **Set an output** to switch the gate
+relay on.
+
+### What it needs
+
+- The metadata device must be fed: a rule of Milestone has to start its feed.
+- Recording is needed only to pick values and for **Try it**, which look at the last 3 days. Watching live needs none.
+- The service account needs access to the device.
+- Rules that are on follow at most 32 different metadata devices.
+- Picked values stand in the run log.
+- Counting objects, and areas and lines in the picture, are not part of this node.
+
 ## Watch a rule work
 
 The chosen rule shows its state on the nodes: which inputs have been seen, how long a node still blocks or waits,
 whether a condition is true, and the last result of each action. The nodes a run passed light up for a moment.
 
-The events that come in are listed below, newest first. **Pause** holds the list, and **Use in a rule** adds an
-"Event" node for that event and source to the chosen rule. The list is not stored.
-
 ## Test
 
-**Test** in the toolbar acts as if an "Event", "HTTP request arrives" or "Time" node had fired. Without carrying out the actions it shows
+**Test** in the toolbar acts as if a node that starts the rule had fired. Without carrying out the actions it shows
 what would happen now and changes nothing. With them it acts, so it asks first, as does **Run now** on an
 action node, which carries out that one action. Both use the stored rule, so save first. What came of it is a line of
-the run log.
+the log.
 
-## The run log
+## The log
 
-Each run that reached an action, or that a node stopped, is a line with its outcome. Press it to see it on the
-canvas: the way it took, why it stopped and what each action said. **Back to live** returns. A run from before the
-rule was last saved may not match what is on the canvas, and the page says so. The newest 2000 lines are kept.
+Below the canvas a table, built like [Activity](../activity-log/), shows, newest first, the events that come in from
+Milestone and the runs of the rules. **Source / started by** gives an event's source, and for a run what started it,
+such as **Its time**, **Button** or an event and its source. Point at a run whose event is listed and both rows are
+marked. **All**, **Events** and **Runs** choose what is listed, **Only this rule** keeps the runs of the open rule and
+the events that started them, and the search looks in events, sources, rule names and outcomes. Turn **Follow** off to
+hold new rows back. **Columns** chooses what is shown.
+
+Press an event to see all that is known of it; **Use in a rule** there adds an "Event" node for that event and source to
+the chosen rule. Events are not stored: the page lists those that came since it was opened.
+
+Each run that reached an action, or that a node stopped, is a row with its outcome. Press it to read why it stopped
+and what each action said. **Show** in the column **Canvas** shows the way it took on the canvas, and **Back to live**
+returns. A run from before the rule was last saved may not match what is on the canvas, and the page says so. The newest
+2000 runs are kept; **Show older** reads more of them. **Clear** empties the events with **Events** chosen. With
+**Runs** or **All** it deletes the runs of all rules for everybody, after asking.
 
 ## Data points
 
-**Data points**, the first entry of the folder, are values the service keeps. A data point is a **number** (with a unit if
+**Data points**, the first entry of the folder, are values the service keeps. Its page lists them, with a search by name and
+**New data point** at the bottom; a press on a column head sorts the list, and pressing a point in the tree marks it there. A data point is a **number** (with a unit if
 you like), **on or off**, or a **text** of one line with up to 200 characters. Which of the three is chosen when it is made
 and cannot be changed. Rules change and compare them, and you can set a value by hand: a number with **Set value…**, the
 others in their row. A data point that a rule uses cannot be deleted. You can also show one on a
@@ -147,9 +305,13 @@ deleting it says where it was shown.
 ## Limits
 
 - 200 rules, 40 nodes in a rule, 500 data points.
-- A rule that reaches its actions more than 60 times in a minute pauses for a minute.
+- 200 "Modbus value" nodes in rules that are on, and 32 different Modbus devices named by rules that are on.
+- 32 different metadata devices named by rules that are on.
+- A rule that reaches its actions more than 60 times in a minute pauses for a minute. It stays switched on; beside the switch stands until when it is paused, and
+  the log has one line for it.
 - What a rule remembers, such as an event that is waiting, is forgotten when the rule is saved and when the service
   restarts.
 - 30 changes and 30 tests and runs by hand a minute for each person.
 
-Making, changing, deleting and testing a rule and running an action are written to [Activity](../activity-log/).
+Making, changing, deleting and testing a rule, running an action, pressing a button and clearing the run log are written
+to [Activity](../activity-log/).

@@ -32,6 +32,8 @@ const HEADER_AT_MOST: usize = 100;
 const DESCRIPTION_AT_MOST: usize = 2000;
 /// A moment before this (2000-01-01) is no moment of a recording.
 const EARLIEST_MS: i64 = 946_684_800_000;
+/// Said alike of a bookmark that is gone and of one the user may not see: who has a link learns nothing from it.
+const NOT_YOURS: &str = "This bookmark is gone, or not yours to see.";
 const NO_ADD: &str = "You may not add bookmarks to this camera.";
 const NO_EDIT: &str = "You may not change the bookmarks of this camera.";
 const NO_DELETE: &str = "You may not delete the bookmarks of this camera.";
@@ -102,6 +104,19 @@ fn refused_by_milestone(e: MsError) -> ApiError {
         not_found("This bookmark")
     } else {
         super::refused(e)
+    }
+}
+
+fn not_yours() -> ApiError {
+    fail(StatusCode::NOT_FOUND, NOT_YOURS)
+}
+
+/// A failed reading of one bookmark. What Milestone answered may tell "not there" from "not allowed", so any answer
+/// of its is `NOT_YOURS` (its words are in the log); only that it could not be asked is said as it is.
+fn unread(e: MsError) -> ApiError {
+    match e.status {
+        Some(status) if !e.bad_login && !matches!(status, 401 | 502..=504) => not_yours(),
+        _ => super::refused(e),
     }
 }
 
@@ -283,15 +298,23 @@ pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Extens
     Ok(Json(json!({ "ok": true, "bookmark": made?.json() })))
 }
 
-/// The bookmark as Milestone has it now, and the camera's name; refused when the user may not see it.
+/// `GET /api/bookmarks/{id}`: one bookmark, for a link to it. Who may not see it gets what a bookmark that is gone gets.
+pub async fn one(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
+    not_too_often(&me.user, "bookmarks read", READS_A_MINUTE)?;
+    let (found, _, _) = current(&app, &me, &id).await?;
+    Ok(Json(json!({ "bookmark": found.json() })))
+}
+
+/// The bookmark as Milestone has it now, and the camera's name; `NOT_YOURS` when the user may not see it. The rights
+/// are read first, so that the time the answer takes does not tell the two apart either.
 async fn current(app: &App, me: &Me, id: &str) -> Result<(Bookmark, String, Option<std::sync::Arc<Visible>>), ApiError> {
     let id = uuid::Uuid::parse_str(id.trim()).map_err(|_| bad("This is not the id of a bookmark"))?.to_string();
-    let token = token(me).await?;
-    let reply = server_command(&me.client, "BookmarkGet", &token, &format!("<bookmarkId>{id}</bookmarkId>"), true).await.map_err(refused_by_milestone)?;
-    let found = bookmarks_of(&reply).into_iter().next().ok_or_else(|| not_found("This bookmark"))?;
     let seen = me.sees(app, true).await;
+    let token = token(me).await?;
+    let reply = server_command(&me.client, "BookmarkGet", &token, &format!("<bookmarkId>{id}</bookmarkId>"), true).await.map_err(unread)?;
+    let found = bookmarks_of(&reply).into_iter().next().ok_or_else(not_yours)?;
     if !right(&seen, &found.camera, |s| &s.bookmarks) {
-        return Err(not_found("This bookmark"));
+        return Err(not_yours());
     }
     let name = camera_name(me, &found.camera).await;
     Ok((found, name, seen))

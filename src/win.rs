@@ -1,6 +1,7 @@
 //! What is asked of Windows itself: keeping the service password (DPAPI, for the account the
 //! service runs as), finding the SID of a Windows account, who may read a file or folder, and the
-//! client's side of a sign-in with a Windows account (SSPI); MD5 for the digest login of cameras; and the job that ends child processes with this one.
+//! client's side of a sign-in with a Windows account (SSPI); MD5 for the digest login of cameras; the job that ends child processes with this one;
+//! and drawing into a picture in memory (GDI).
 
 use std::ffi::c_void;
 use std::fs::File;
@@ -332,6 +333,21 @@ pub fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetComputerNameExW(kind: i32, buffer: *mut u16, len: *mut u32) -> i32;
+}
+
+/// The full DNS name of this computer (`server.vms.example`), the plain name where it has no domain. Asked of Windows:
+/// the variable USERDNSDOMAIN belongs to somebody who signed in, a service has none.
+pub fn full_computer_name() -> Option<String> {
+    let mut buffer = [0u16; 512];
+    let mut len = buffer.len() as u32;
+    // SAFETY: `len` is the room of the buffer in characters. 3 is ComputerNameDnsFullyQualified.
+    let ok = unsafe { GetComputerNameExW(3, buffer.as_mut_ptr(), &mut len) };
+    Some(text(&buffer)).filter(|name| ok != 0 && !name.is_empty())
 }
 
 fn text(buffer: &[u16]) -> String {
@@ -1120,6 +1136,360 @@ pub fn drive_is_remote(letter: char) -> bool {
     let root = wide(&format!("{letter}:\\"));
     // SAFETY: `root` ends with a zero and lives for the call.
     unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
+}
+
+#[repr(C)]
+struct BitmapHeader {
+    size: u32,
+    width: i32,
+    height: i32,
+    planes: u16,
+    bits: u16,
+    compression: u32,
+    image_size: u32,
+    across: i32,
+    down: i32,
+    used: u32,
+    important: u32,
+}
+
+#[repr(C)]
+struct LogBrush {
+    style: u32,
+    color: u32,
+    hatch: usize,
+}
+
+#[repr(C)]
+struct GdiPoint {
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
+struct GdiSize {
+    x: i32,
+    y: i32,
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn CreateCompatibleDC(dc: *mut c_void) -> *mut c_void;
+    fn DeleteDC(dc: *mut c_void) -> i32;
+    fn CreateDIBSection(dc: *mut c_void, header: *const BitmapHeader, usage: u32, bits: *mut *mut c_void, section: *mut c_void, offset: u32) -> *mut c_void;
+    fn SelectObject(dc: *mut c_void, object: *mut c_void) -> *mut c_void;
+    fn DeleteObject(object: *mut c_void) -> i32;
+    fn GetStockObject(which: i32) -> *mut c_void;
+    fn CreateSolidBrush(color: u32) -> *mut c_void;
+    fn ExtCreatePen(style: u32, width: u32, brush: *const LogBrush, count: u32, pattern: *const u32) -> *mut c_void;
+    fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> *mut c_void;
+    fn SelectClipRgn(dc: *mut c_void, region: *mut c_void) -> i32;
+    fn SetPolyFillMode(dc: *mut c_void, mode: i32) -> i32;
+    fn SetMiterLimit(dc: *mut c_void, limit: f32, before: *mut f32) -> i32;
+    fn PolyPolygon(dc: *mut c_void, points: *const GdiPoint, counts: *const i32, polygons: i32) -> i32;
+    fn PolyPolyline(dc: *mut c_void, points: *const GdiPoint, counts: *const u32, lines: u32) -> i32;
+    fn CreateFontW(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, out_precision: u32, clip_precision: u32, quality: u32, pitch: u32, face: *const u16) -> *mut c_void;
+    fn SetTextCharacterExtra(dc: *mut c_void, extra: i32) -> i32;
+    fn GetTextExtentPoint32W(dc: *mut c_void, text: *const u16, len: i32, size: *mut GdiSize) -> i32;
+    fn SetBkMode(dc: *mut c_void, mode: i32) -> i32;
+    fn TextOutW(dc: *mut c_void, x: i32, y: i32, text: *const u16, len: i32) -> i32;
+    fn BeginPath(dc: *mut c_void) -> i32;
+    fn EndPath(dc: *mut c_void) -> i32;
+    fn StrokePath(dc: *mut c_void) -> i32;
+    fn FillPath(dc: *mut c_void) -> i32;
+    fn GdiFlush() -> i32;
+}
+
+/// The side of the largest canvas: a block of map tiles drawn three times as large.
+const CANVAS_AT_MOST: u32 = 4096;
+
+/// A brush, pen, font or region of our own, deleted when it goes.
+struct Gdi(*mut c_void);
+
+impl Drop for Gdi {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: Made by us, and no longer selected: who selects it holds a `Chosen`, which goes first.
+            unsafe { DeleteObject(self.0) };
+        }
+    }
+}
+
+/// An object selected into a device context for as long as this lives.
+struct Chosen {
+    dc: *mut c_void,
+    before: *mut c_void,
+}
+
+impl Chosen {
+    fn new(dc: *mut c_void, object: *mut c_void) -> Chosen {
+        // SAFETY: Both are live handles: the context of a canvas and an object its caller holds.
+        Chosen { dc, before: unsafe { SelectObject(dc, object) } }
+    }
+}
+
+impl Drop for Chosen {
+    fn drop(&mut self) {
+        // SAFETY: Puts back what was selected before, in the same context.
+        unsafe { SelectObject(self.dc, self.before) };
+    }
+}
+
+/// How a name is written: the height of its em in pixels, the weight, and the room added between letters.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Font {
+    pub height: i32,
+    pub weight: i32,
+    pub spacing: i32,
+}
+
+/// The colours of a name (0xRRGGBB) and the width of the ring around its letters, 0 for none.
+#[derive(Clone, Copy)]
+pub struct Ink {
+    pub color: u32,
+    pub halo: u32,
+    pub halo_width: u32,
+}
+
+/// A picture in memory that GDI draws into; no window and no screen, so a service may use it. The raw
+/// pointers keep it on the thread that made it.
+pub struct Canvas {
+    dc: *mut c_void,
+    bitmap: *mut c_void,
+    before: *mut c_void,
+    bits: *mut u8,
+    side: u32,
+    /// The font last used and its angle: a name is measured word by word with the same one.
+    font: Option<(Font, i32, Gdi)>,
+}
+
+/// 0xRRGGBB as GDI wants it (0x00BBGGRR).
+fn colorref(rgb: u32) -> u32 {
+    ((rgb & 0xff) << 16) | (rgb & 0xff00) | ((rgb >> 16) & 0xff)
+}
+
+/// The points of all parts in a row and the length of each, without parts GDI cannot draw (under 2 points).
+fn flattened(parts: &[Vec<(i32, i32)>]) -> (Vec<GdiPoint>, Vec<u32>) {
+    let mut points = Vec::new();
+    let mut counts = Vec::new();
+    for part in parts {
+        let Ok(len) = i32::try_from(part.len()) else { continue };
+        if len >= 2 {
+            counts.push(len.unsigned_abs());
+            points.extend(part.iter().map(|&(x, y)| GdiPoint { x, y }));
+        }
+    }
+    (points, counts)
+}
+
+impl Canvas {
+    /// A square picture of `side` pixels, 4 bytes each (blue, green, red, unused), rows from the top.
+    pub fn new(side: u32) -> std::io::Result<Canvas> {
+        if side == 0 || side > CANVAS_AT_MOST {
+            return Err(std::io::Error::other("no picture of this size"));
+        }
+        // SAFETY: A context in memory, as the screen's would be.
+        let dc = unsafe { CreateCompatibleDC(null_mut()) };
+        if dc.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        // From here `drop` frees what has been made, also when a later step fails.
+        let mut canvas = Canvas { dc, bitmap: null_mut(), before: null_mut(), bits: null_mut(), side, font: None };
+        // A negative height: the first row is the top one. `side` is at most `CANVAS_AT_MOST`.
+        let header = BitmapHeader { size: std::mem::size_of::<BitmapHeader>() as u32, width: side as i32, height: -(side as i32), planes: 1, bits: 32, compression: 0, image_size: 0, across: 0, down: 0, used: 0, important: 0 };
+        let mut bits: *mut c_void = null_mut();
+        // SAFETY: The header lives through the call; 32 bits without compression needs no colour table.
+        let bitmap = unsafe { CreateDIBSection(dc, &header, 0, &mut bits, null_mut(), 0) };
+        if bitmap.is_null() || bits.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        canvas.bitmap = bitmap;
+        canvas.bits = bits.cast();
+        // SAFETY: The bitmap was made just now and is selected nowhere else.
+        canvas.before = unsafe { SelectObject(dc, bitmap) };
+        // SAFETY: Settings of our own context: transparent text background (1), miter joins cut at 2 as the map styles expect.
+        unsafe {
+            SetBkMode(dc, 1);
+            SetMiterLimit(dc, 2.0, null_mut());
+        }
+        Ok(canvas)
+    }
+
+    fn bytes(&self) -> usize {
+        self.side as usize * self.side as usize * 4
+    }
+
+    /// Every pixel in one colour.
+    pub fn fill(&mut self, rgb: u32) {
+        // SAFETY: GDI has finished drawing before the memory is touched; the section has exactly `bytes()` bytes.
+        let pixels = unsafe {
+            GdiFlush();
+            std::slice::from_raw_parts_mut(self.bits, self.bytes())
+        };
+        let [_, r, g, b] = rgb.to_be_bytes();
+        pixels.as_chunks_mut::<4>().0.fill([b, g, r, 0]);
+    }
+
+    /// What is drawn from now on stays inside this rectangle (left, top, right, bottom).
+    pub fn clip(&mut self, (left, top, right, bottom): (i32, i32, i32, i32)) {
+        // SAFETY: The context keeps a copy of the region, so ours is deleted right after.
+        let region = Gdi(unsafe { CreateRectRgn(left, top, right, bottom) });
+        if !region.0.is_null() {
+            // SAFETY: A live region into our own context.
+            unsafe { SelectClipRgn(self.dc, region.0) };
+        }
+    }
+
+    /// No clipping any more.
+    pub fn unclip(&mut self) {
+        // SAFETY: A null region takes the clipping away.
+        unsafe { SelectClipRgn(self.dc, null_mut()) };
+    }
+
+    /// Fills the rings together, a ring inside another being a hole.
+    pub fn polygons(&mut self, rings: &[Vec<(i32, i32)>], rgb: u32) {
+        let (points, counts) = flattened(rings);
+        let Ok(many) = i32::try_from(counts.len()) else { return };
+        // `flattened` took no part longer than i32 holds.
+        let counts: Vec<i32> = counts.iter().map(|&c| c as i32).collect();
+        // SAFETY: A brush of one colour; null when GDI has none left.
+        let brush = Gdi(unsafe { CreateSolidBrush(colorref(rgb)) });
+        if many == 0 || brush.0.is_null() {
+            return;
+        }
+        // SAFETY: The null pen (8) is a stock object: no outline, and it is never deleted.
+        let _pen = Chosen::new(self.dc, unsafe { GetStockObject(8) });
+        let _brush = Chosen::new(self.dc, brush.0);
+        // SAFETY: The counts add up to the number of points, and both slices live through the call. 1 is ALTERNATE.
+        unsafe {
+            SetPolyFillMode(self.dc, 1);
+            PolyPolygon(self.dc, points.as_ptr(), counts.as_ptr(), many);
+        }
+    }
+
+    /// A geometric pen: solid, `width` pixels, with flat or round ends and mitred or round corners.
+    fn pen(width: u32, rgb: u32, round_caps: bool, round_joins: bool) -> Gdi {
+        let brush = LogBrush { style: 0, color: colorref(rgb), hatch: 0 };
+        let style = 0x0001_0000 | if round_caps { 0 } else { 0x200 } | if round_joins { 0 } else { 0x2000 };
+        // SAFETY: The brush description lives through the call; a solid pen takes no pattern.
+        Gdi(unsafe { ExtCreatePen(style, width.max(1), &brush, 0, null()) })
+    }
+
+    /// Draws several lines with one pen.
+    pub fn lines(&mut self, lines: &[Vec<(i32, i32)>], width: u32, rgb: u32, round_caps: bool, round_joins: bool) {
+        let (points, counts) = flattened(lines);
+        let Ok(many) = u32::try_from(counts.len()) else { return };
+        let pen = Canvas::pen(width, rgb, round_caps, round_joins);
+        if many == 0 || pen.0.is_null() {
+            return;
+        }
+        let _pen = Chosen::new(self.dc, pen.0);
+        // SAFETY: The counts add up to the number of points, and both slices live through the call.
+        unsafe { PolyPolyline(self.dc, points.as_ptr(), counts.as_ptr(), many) };
+    }
+
+    /// The font in "Segoe UI", turned by `angle` (tenths of a degree, against the clock).
+    fn font(&mut self, font: Font, angle: i32) -> *mut c_void {
+        if let Some((had, turned, made)) = &self.font {
+            if *had == font && *turned == angle {
+                return made.0;
+            }
+        }
+        let face = wide("Segoe UI");
+        // SAFETY: A negative height asks for the em, not the line. 1 is DEFAULT_CHARSET, 7 OUT_TT_ONLY_PRECIS: only
+        // an outline font can be turned and drawn as a path. The face name ends in a zero.
+        let made = Gdi(unsafe { CreateFontW(-font.height, 0, angle, angle, font.weight, 0, 0, 0, 1, 7, 0, 0, 0, face.as_ptr()) });
+        let handle = made.0;
+        self.font = Some((font, angle, made));
+        handle
+    }
+
+    /// Width and height of a line of text in this font, not turned; nothing when it cannot be measured.
+    pub fn text_size(&mut self, text: &str, font: &Font) -> (i32, i32) {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let handle = self.font(*font, 0);
+        let Ok(len) = i32::try_from(units.len()) else { return (0, 0) };
+        if handle.is_null() {
+            return (0, 0);
+        }
+        let _font = Chosen::new(self.dc, handle);
+        let mut size = GdiSize { x: 0, y: 0 };
+        // SAFETY: The length is the slice's own; `size` is ours.
+        let ok = unsafe {
+            SetTextCharacterExtra(self.dc, font.spacing);
+            GetTextExtentPoint32W(self.dc, units.as_ptr(), len, &mut size)
+        };
+        if ok == 0 {
+            (0, 0)
+        } else {
+            (size.x, size.y)
+        }
+    }
+
+    /// Writes a line of text whose upper left corner (before turning) is at `x`, `y`, turned around that
+    /// point, the ring first and the letters over it.
+    pub fn text(&mut self, (x, y): (i32, i32), angle: i32, text: &str, font: &Font, ink: Ink) {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let handle = self.font(*font, angle);
+        let Ok(len) = i32::try_from(units.len()) else { return };
+        if handle.is_null() || len == 0 {
+            return;
+        }
+        let dc = self.dc;
+        let _font = Chosen::new(dc, handle);
+        // SAFETY: The outline of the letters as a path: the length is the slice's own. A failed path draws nothing.
+        let outline = || unsafe {
+            SetTextCharacterExtra(dc, font.spacing);
+            BeginPath(dc);
+            TextOutW(dc, x, y, units.as_ptr(), len);
+            EndPath(dc);
+        };
+        if ink.halo_width > 0 {
+            let pen = Canvas::pen(ink.halo_width, ink.halo, true, true);
+            if !pen.0.is_null() {
+                let _pen = Chosen::new(dc, pen.0);
+                outline();
+                // SAFETY: Strokes and forgets the path just made.
+                unsafe { StrokePath(dc) };
+            }
+        }
+        // SAFETY: A brush of one colour for the letters.
+        let brush = Gdi(unsafe { CreateSolidBrush(colorref(ink.color)) });
+        if brush.0.is_null() {
+            return;
+        }
+        let _brush = Chosen::new(dc, brush.0);
+        outline();
+        // SAFETY: 2 is WINDING, as outline fonts mean their contours; fills and forgets the path.
+        unsafe {
+            SetPolyFillMode(dc, 2);
+            FillPath(dc);
+        }
+    }
+
+    /// The picture as drawn so far.
+    pub fn pixels(&mut self) -> &[u8] {
+        // SAFETY: GDI has finished drawing before the memory is read; the section has exactly `bytes()` bytes and
+        // lives as long as the canvas, which is borrowed.
+        unsafe {
+            GdiFlush();
+            std::slice::from_raw_parts(self.bits, self.bytes())
+        }
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        // SAFETY: The font is not selected (each call puts back what was there); the bitmap is taken out of the
+        // context before both are deleted.
+        unsafe {
+            if !self.bitmap.is_null() {
+                SelectObject(self.dc, self.before);
+                DeleteObject(self.bitmap);
+            }
+            DeleteDC(self.dc);
+        }
+    }
 }
 
 #[cfg(test)]

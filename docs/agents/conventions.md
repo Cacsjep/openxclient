@@ -22,6 +22,7 @@ Look here first, and extend what is there before writing a second one:
 | several steps, fields from definitions | `wizard`, `control` (`fields.js`), `pane` (`device.js`) |
 | settings as cards, as a table to read | `section`, `card`, `cards`, `grouped` with `groupCards` / `groupTables`, `cell` (`sheet.js`) |
 | values that are only read, on a card; an id to copy | `facts` of `pair`, `copyId` with `shownId` (`sheet.js`) |
+| a text on the clipboard | `copyText` (`util.js`), behind a button that is there only with `navigator.clipboard` |
 | requests, rights, state of a user | `get`, `post`, `put`, `del`, `download`, `socketUrl` (`api.js`), `can`, `onReset`, `sameId` (`state.js`) |
 | this browser's storage | `keep`, `kept` (`util.js`) |
 | errors of a route | `bad`, `conflict`, `gone`, `kept` … (4.3) |
@@ -54,7 +55,7 @@ Look here first, and extend what is there before writing a second one:
   allow you to do this: …", "Sign in first", "Only members of the Administrators role in Milestone may
   do this", "This request did not come from the page of this service".
 - A missing thing is "… is gone" style through `gone(what)`.
-- Buttons are verbs ("Save", "Remove", "Add hardware"). No in-app help texts, no tooltips explaining
+- Buttons are verbs ("Save", "Remove", "Add hardware"). No in-app help texts (but for the two exceptions of 4.5.1), no tooltips explaining
   the obvious; documentation lives in `site\`.
 - **One term per thing**: "sign in" / "sign out" (never "log in"; a *login* is the name and password of
   a device), "Delete" for what ceases to exist, "Remove" for taking something out of a list or off the
@@ -107,8 +108,8 @@ some failed; the page must show them.
 | Identity provider | "Identity provider created" / "changed" (`<name>; clientId: "old" -> "new", clientSecret: (changed)`) / "deleted", "Claim registered", "Registered claim removed" (`<provider>: <claim>`), "Claim added to role" (`<claim> = <value> → '<role>'`), "Claim removed from role" (`←`). "Signed in" says "Through an external identity provider". |
 | Site | "Site changed" (`<name>: name: "old" -> "new"`). |
 | Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted".. "Storage moved" / "Archive moved" (`<server>: <storage>: <old path> -> <new path>`), "Storage encrypted" (`…: Light`), "Storage encryption changed" / "password changed" / "removed": when the task has ended and was read back, never with a password |
-| XRules (the page) | "XRule created", "XRule changed" (`<name before>: name: "old" -> "new"; off -> on; nodes or wires changed`, the parts that apply), "XRule switched on" / "XRule switched off" (a change of nothing but the switch), "XRule deleted", "XRule tested" (`<name>: with its actions` / `without its actions`), "XRule action run" (`<name>`): each also refused (`ok=false`); a save that changes nothing writes none. A deletion of a data point a rule uses is "Data point deleted", refused. Milestone's own rules are "Rule …". |
-| XRules (`xengine.rs`) | What a rule changed at Milestone, under who = `XRules: <rule>`, the failure too (with Milestone's reason): "User-defined event triggered" (the event), "Output activated" / "Output deactivated" (the output), "Bookmark added" (`<camera>: “<header>”, <begin> to <end>`). A request a rule sends, and one that arrives, write none. What a rule shows on XVideo-Wall or writes to a data point writes no entry: the run log has it. Once, at the start: "XVideo-Wall entries moved to XRules" (the rules' names, without a user). |
+| XRules (the page) | "XRule created", "XRule changed" (`<name before>: name: "old" -> "new"; off -> on; nodes or wires changed`, the parts that apply), "XRule switched on" / "XRule switched off" (a change of nothing but the switch), "XRule deleted", "XRule tested" (`<name>: with its actions` / `without its actions`), "XRule action run" (`<name>`), "XRule button pressed" (`<name>`), "XRules run log cleared" (`412 rows`): each also refused (`ok=false`); a save that changes nothing writes none. A deletion of a data point a rule uses is "Data point deleted", refused. Milestone's own rules are "Rule …". |
+| XRules (`xengine.rs`) | What a rule changed at Milestone, under who = `XRules: <rule>`, the failure too (with Milestone's reason): "User-defined event triggered" (the event), "Output activated" / "Output deactivated" (the output), "Bookmark added" (`<camera>: “<header>”, <begin> to <end>`). A request a rule sends, and one that arrives, write none. A write to a Modbus device is "Modbus written" (`<host>:502 unit 1, holding register 7: 21.5`, a picked value as its place `{value}`), the failure too, but not every write (a rule may write at every change): per node an entry is written when the outcome differs from the node's last entry (the first after a start or a save, a failure after a success, a success after a failure, another sentence), else the writes are counted until that entry is an hour old; the next entry ends "; 412 writes like the one before were not entered since <moment>" (before the reason of a failure). "Run now" and a test with actions are always entered and not counted. The count is kept in memory with the rule. What is refused before it is sent is in the run log only; readings write none. What a rule shows on XVideo-Wall or writes to a data point writes no entry: the run log has it. Once, at the start: "XVideo-Wall entries moved to XRules" (the rules' names, without a user). |
 | Data points | "Data point created" (`<name>: value 0 cars`; a switch `<name>: off`, a text `<name>: text "…"`), "Data point changed" (`<name before>: name: "old" -> "new"; unit: "" -> "cars"; value: 0 -> 7`), "Data point value set" (only the value: `<name>: value: 0 -> 7`, `<name>: state: off -> on`, `<name>: text: "a" -> "b"`), "Data point deleted" (`<name>`, with `; shown on Dashboard “X”, Map “Y”` where dashboards or maps show it). A value a rule writes writes no entry. |
 | AI Assistant | "Assistant added" (`<name>: <host>, "<model>", apiKey: (changed), untrusted certificate allowed`, the last two as they apply), "Assistant changed" (`<name before>: name: "old" -> "new"; address: "host" -> "host"` or `address changed`; `model`; `untrusted certificate: allowed / not allowed`; `apiKey: (changed)` or `(removed)`; `on -> off` or `off -> on`; last `used by: nobody -> Administrators, groups “A”, “B”, users “x”`, by names; "Assistant added" ends with `used by: …` and `on` as they apply), "Assistant removed" (`<name>: <host>`), "Assistant settings changed" (`answer and open things: off -> on; propose changes: …`). Of an address only the host. A save that changes nothing and a test write none; a turn writes none of its own (what a tool's route writes, it writes: a read of Milestone's logs, the question to the recording servers). A card of the assistant that is pressed writes the entries of the routes it sends to, each marked `via` "assistant" (a tag "Assistant" in the list, the column "Through" of the CSV), never words in the text; a failed item always has its entry: one that no route wrote gets a failed "Camera changed" / "Device changed" |
 | Viewing | "Live sound started", "Recorded sound opened" (the camera; once per ten minutes per user and camera), "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Metadata searched" (cameras and span), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "Privacy mask lift approved" (`<camera>; approved by <approver>`, under who asked; refused: `<camera> (why)`, `ok=false`, without the name typed), "Privacy mask lifted" (`<camera>, live, for 30 minutes` or `, archive, …`, and `; approved by <approver>` for a lift another user approved; one per lift pressed for, a lift a new connection of the same view carries on within ten minutes is a log line only; refused: `ok=false` with why, once a minute per user and camera (each refusal is a log line); the mask coming back is a log line "privacy mask back" with `why`), "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells, cameras and dashboards put in and what was kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "XProtect view moved" (`<folder> / <name> -> <folder>`; when the old one could not be deleted `; made there, but the old view could not be deleted, both are there`, `ok=false`; a name the folder has, the folder it is in, a group at the top: `ok=false` with the sentence, nothing sent; a save that made the view anew and a move end with `; XRules rule “<name>” follows it` (`rules “x”, “y” follow it`) when entries showed it), "View group created" (`<folder> / <name>`), "View group renamed" (`<folder> / <name>: name: "old" -> "new"`), "View group deleted" (`<folder> / <name>`; one that is not empty is refused, `ok=false`, with what it holds; the private group is "Private"), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`), "PTZ presets taken over from the camera" (`<camera>: <n> taken over, <n> replaced; named by “<rule>”`; refused or failed before the replacing only `<camera>`, `ok=false`), "Patrolling profile created" (`<camera>: <name>; presets: “x” for 5 s, then speed 1, 3 s, …; at the end: …`; `; it was deleted again` when it could not be made whole), "Patrolling profile changed" (the parts that differ, `presets: … -> …`; nothing changed, no entry), "Patrolling profile deleted" (`; named by “<rule>”`), "PTZ patrolling started" / "PTZ patrolling stopped" (`<camera>: <name>`). "Bookmark added" (`<camera>: “<header>”, <from> to <to>`), "Bookmark changed" (`<camera>: “<header>”; header: "a" -> "b", description: …, time: <from> to <to> -> <from> to <to>`; nothing changed, nothing sent and no entry), "Bookmark deleted". "Evidence lock set" (`<cameras>: “<header>”, <from> to <to>; kept until it is lifted` or `; kept until <moment>`), "Evidence lock lifted" (`<cameras>: “<header>”, <from> to <to>`). "Task stopped" (`<name of the task> (<what it is about>)` or `(task <n>)`; `; it had not ended yet` after 8 s), "Recordings retrieved from the camera" (`<camera>: <from> to <to>`), written when the task ended (or at once when Milestone answered without one), `ok=false` with why when it was refused (no right, edge storage off, disabled), not known or failed; a task still running after 30 minutes is told later as "Task ended". |
@@ -165,8 +166,8 @@ Rules and alarm definitions in detail:
 - **Busy until it is really done**: a dialog stays busy until Milestone has finished the task **and**
   the tree or page shows the result (`confirmDialog({run})`, `formDialog`, `progressDialog`, `working`
   after 350 ms, `treeShows` polls up to 12 × 1.5 s).
-- **No Refresh buttons** (F5 on the tree reloads a node; pages reload themselves; the one exception is "Sync views" of the smart bar, 4.5.8), **no in-app help** (the one
-  exception is the first-start tour, below and section 9), **no "Advanced" section**: rows that are not useful are hidden by a list (`LEFT.hardware`,
+- **No Refresh buttons** (F5 on the tree reloads a node; pages reload themselves; the one exception is "Sync views" of the smart bar, 4.5.8), **no in-app help** (the two
+  exceptions are the first-start tour, below, and the help of an XRules node, on demand (4.5.16); section 9), **no "Advanced" section**: rows that are not useful are hidden by a list (`LEFT.hardware`,
   `LEFT.camera`, `HIDDEN` in `sheet.js`).
 - **A form is cards in two columns** (owner's choice of before and after pictures, 2026-12-26; `columns` and `card` of `sheet.js`, `.form-cols`):
   the External identity provider (General and Redirect addresses left, Claims right), a rule (General over its drawing), a time profile,
@@ -459,7 +460,9 @@ Rules and alarm definitions in detail:
   the first line by their widths (the message's own width is not used; time keeps all of its width,
   the others at least 88 px, and the first line scrolls sideways when they do not fit, the message
   staying in sight); the message breaks in Activity and Log and stays one line in the Milestone logs.
-  A wider table is as above.
+  A wider table is as above. The XRules log (4.5.16) is a table of the same kind, without a message column.
+- **All of one record** of a log (a press on a row of Milestone's logs and of the XRules log) is `recordDialog` of
+  `ui.js`: each field with its value, Close, and what else can be done with it.
 - **The five logs as CSV**: the page action "CSV" (`csvButton`) downloads everything that matches what is set at the
   press (search, level, filters, range, order), not the rows in sight, and whatever columns are hidden. UTF-8 with the
   mark for Excel, times ISO with the offset of the service's clock. At most 50,000 rows of Activity and of the log (its
@@ -637,6 +640,12 @@ see: Visuals and System are for administrators only, and Security shows others t
   and Save only by the rights). "Add a bookmark here" (B) after the search in the control row, for the selected camera where the role lets the
   user add one: from 10 s before the time shown to 30 s after (as a rule sets one), changed before it is added. Read
   with the rows, for the same part; when they cannot be read the rows are drawn without them.
+- **Links to bookmarks**: `#viewing/bookmark/<id>` opens the bookmark's camera in the Archive at its moment,
+  `#viewing/bookmark/<id>/xview/<view>` the view, with the camera's cell chosen (`openBookmarkLink` of `view.js`). The view is opened only when it
+  holds that camera as Milestone has it, and plays it (a view beyond the cameras played at once does not); else a message
+  says so and the camera is shown alone. The link holds ids only, never the camera or the time, and nothing is shown before the service has
+  answered (5.2). "Copy link" and, in a view that holds the camera, "Copy link with this view" stand in `bookmarkDialog` where the browser
+  has a clipboard (HTTPS).
 - **Evidence locks on the Archive timeline** (2026-12-17): a round badge in orange (`--tl-lock`) with a black lock in it on each row of a camera the lock
   holds, at its begin, and a 2 px line along its span under the row; the pointer on it shows its card (header, time, how long
   it is kept, description, who set it), a press opens it (`lockView`, Lift by the right on every camera of the lock,
@@ -1034,6 +1043,11 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
   (`CreateLogEntry`, start and stop) "Add to the text" puts a name where the cursor is (`LOG_VARS`: `$DeviceName$`,
   `$EventName$`, `$TriggerTime$`, `$RuleName$`, as the Management Client's "Add system information" 2026 R2 writes them;
   [U] the one of "Recording server name", so it is not offered).
+- The sources of a plug-in event (the look-ahead's definition carries `kinds`, 6.17): "Plug-in items" lists only the
+  items of those kinds and "Plug-in kinds" only those kinds, under a line that names them ("Only <kind> items of
+  <plug-in> can be the source of this event."). There is no "show all": an item of another kind cannot raise the event.
+  One already chosen stays listed, marked in red as "Cannot be the source of this event", to be taken out. A
+  definition without `kinds` lists everything.
 - The event of a rule and of an alarm definition is chosen in one tree, a folder per event group
   (plug-in groups too), the groups in natural order like their events (owner, 2026-12-28); a folder's events are one look-ahead of that group, read when it is opened or
   when a search reaches it, one group at a time and once while the wizard or page lives; a group without
@@ -1122,7 +1136,7 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
 #### 4.5.13 Maps
 
 - **Thousands of cameras**: only what is in or near sight (`inSight`, 240 pixels round it) has a marker, a cone or a bubble in the page (`placeMarkers`, `drawCones`, `layout`); the chosen item and the one with the keyboard always have theirs. A marker is looked up in `boxes` and may be missing. A cone is drawn again only when what it is drawn from changed. The limits of a map stand in `api\maps.rs` alone; the editor gets them as `limits` with the list and with a map. Measured in Edge with a graphics card, 1600 × 900, per step of a drag (2026-12-20): a geographic map 10 ms with 1000 cameras and 11 ms with 5000; a floor plan 10 ms with 1000, 17 ms with 2000, 0.4 to 0.7 s with 5000 when 3000 of them are in sight.
-- A plan (`floorplan.js`) keeps positions as fractions of its picture (0 to 1) and the cone range as a fraction of its width; a geographic map keeps `x` = longitude, `y` = latitude and the range in metres (the same code draws both; only the ground differs: a picture, a drawing in `drawing.js` or MapLibre in `geomap.js`; a picture is zoomed up to 4 times, a drawing up to 32; a new ground opens at the default view). The layers and the scale of a drawing are part of the map and saved with it; in the Viewing mode each browser may show other layers, by the picture token, so that a new drawing begins anew. The scale is only known once an administrator measured a length (the unit of the file is a proposal, it is often wrong); then there is a scale bar, and the hint of a chosen camera says how far its cone reaches (no number field, section 9). The search box finds the texts of the layers that show once something is typed (`typed`). On a geographic map cameras, links and other items within 56 pixels of each other (one joins a group when it is that near to one member) are gathered into a bubble with their number (`mapmath.clusterPoints`, never from zoom 17 on, never the chosen item); a press on a bubble fits its members; the bubbles are made anew only when their members or their mark change, and after the markers are drawn again the one that had the keyboard has it back. The editor has "Add cameras…" (a picker, the cameras are put at the middle of the plan or of what the map shows) as the keyboard's way to place a camera. **The place of a camera on a geographic map is Milestone's `gisPoint`** (owner's decision, 2026-12-19): a new geographic map has every enabled camera with a place from the start (as many as a map holds, the rest is said); a camera added later that has one goes there with its view cone, wherever it was dropped, and the whole map comes into view; a save gives Milestone the place of every camera that is new or was moved and the changed parts of every cone that is new or was changed (`camerasToTell`), without a question also where it has another one (owner's word: Save is the question), through `PUT cameras/<id>` (Activity "Camera changed"). A camera without a cone on our map leaves Milestone's as it is; one that gets a cone in the editor starts with Milestone's, where it has one. A cone there is metres long, so from far it is smaller than its marker: its handles are there only where it reaches out of the marker (`coneInReach`), else the hint says to zoom in, as the words of the tick do (owner, 2026-12-20). Microphones, speakers, inputs and outputs (`PLACED`) do as cameras do, through `PUT devices/<kind>/<id>`, but a new map begins with cameras alone; servers, events and plug-in items stand in our map only. **The saved positions of a geographic map are the locations of Smart Map**, the same list on every one: a save first asks whether somebody else changed the map meanwhile (then nothing is made), makes a location of each new position (links go to them by its id; one just like it is taken), then saves the map, then writes the changed and the removed ones. What was not shown (more than 5000, or an answer that failed) is never written or deleted; the question before removing one names Smart Map. Above 15 the list behind the button is a dialog with a search. A floor plan keeps its own. A map follows a place changed elsewhere: the service puts every camera and device where Milestone has it, with the cone Milestone has if it has one on the map, when a geographic map is read (`maps::where_they_stand`), so an open map shows it when it is opened again; the place in the map counts only where Milestone has none or does not answer. A floor plan has nothing to do with it; several failed requests to the tile server are said once on the map ("The tile server did not answer. Check it under Tile Servers.") and the sentence goes when a tile comes; MapLibre reports no 404 of a tile, so while tiles are asked for `viewing/mapbase` is read again at most once a minute and the map restyled when the entry is another. MapLibre is the ground only: markers, bubbles, cones and panels are our own elements over it, and every address it asks for is the service's (`api/viewing/maptiles`, `mapassets`), built from `viewing/mapbase` (ids, never addresses). The **base map** is the user's choice, never the theme's: a button in the left bar, there only when there is more than one, lists the active entry and those with "Users can choose it as base map"; the choice is kept in the browser for every geographic map. "Layer" is kept for what lies over the base map. **Camera kinds and icons** (maps plan, 18): a camera is `default` or `ptz` (PTZ dome), each with its drawing; the view cone may have any angle up to 360 for both, and 360 draws a full circle. A link picks its icon from a row of buttons in its panel (a radio group like the area colours): link, building, floor up, floor down, floors, stairs, pin, home, back; none is link. **Other items** are round badges with a neutral ring, green and thicker for an active input or output; a press in the Viewing mode opens the menu of their actions, where there is one. **Saved positions** have a button in the left bar (only when there is one) and are found by the search box; what a link opens is chosen in a dialog with a search (`pickDialog`: Back and home, this map with its saved positions, other maps), the positions of another map in a field of their own once it is chosen. A jump on a map (a saved position, a find, a bubble, a link to a place of the same map, "Show everything") puts the place it left on a list of 20, and a Back button in the left bar, there only then, goes back one by one (`leave`, `go`). **The search list is the list of what is on the map**: opened without a text it has everything, a line each, grouped by kind, the icon and the name only (the icon has the state of a camera and a link whose map is gone); there is no second list. A press in it, also on its scroll bar, leaves it open. New items go to the free places nearest the middle of what is in sight, several dropped cameras to those round the drop, in rows inside the plan or the visible map (`mapmath.placesInRows`); one camera that is dropped lies exactly where it was let go. A plan has a **default view** (`view` of its items: a middle and a zoom; none is the whole plan), set in the editor from what is in sight: it opens with it, keeps it when its room changes, and a link with a place of its own goes before it. There are no zoom buttons but the one back to that view (off while the plan has it; "Show everything" on a geographic map): the wheel zooms a plan towards the pointer and a drag of the empty ground moves it, as on a geographic map; the keys + and - zoom both. The markers of a geographic map are hidden until it is drawn. The picture is set and removed with the `modified` of the map, as a save is. Removing an item (button and Delete key), the picture or a tile server asks first (`confirmDialog`). A map saved by an earlier version still loads (the service and `copyOf` read dome as PTZ, fixed and panoramic as default, map and gate as link, floor as floors). A link to a map the viewer may not see shows the lock. **Data points** (`points` of the items, at most 50, `{id, point, x, y}`) are added by the plus ("Data point…"), stand as one pill with the value (On or Off, a text cut) and the name; an on/off one may instead be a lamp or an icon (`look` `lamp` or `icon` with `onColour`, `offColour`, `icon`, chosen in its panel as Badge, Lamp or Icon; no words), a round marker in the colour of its state with the name beside it as other items have; they move and are removed like the other items, are gathered into bubbles with them and found by the search box; a deleted one says "This data point is gone.". In the Viewing mode a press or a rest shows name, value and when it was read, nothing more. Their values are read every 5 s while the map shows one and is in sight (`viewing/maps/{id}/points`, in the editor the list `points`). **The camera marker** (maps plan, 15): a round badge in the theme's surface colour with the kind's drawing in the text colour, no number (a cluster bubble keeps its count); its ring is the state (ok solid, warning a thicker ring with a second ring, down thicker still with a dashed second ring, so colour is not the only sign; no further sign stands on the marker, by the owner's word). **The name of every item** is the same pill (`.mp-lbl`, `nameEl`), on the right of its marker unless its panel sets `label` to top, left or bottom; a name that would be cut at the edge, or lie on a marker or another name, goes to the other side (where no side was chosen, to any free one), one above or below slides back in, and one with no free side shows only while its item is rested on (`fitLabels`). **The view cone is set by its handles only**, no number fields: the middle of the arc is the range, its end the angle (from 350 on it closes to 360), the dot beyond the direction. The view cone is neutral (the text colour: white on dark, black on light), 10 % opaque, with an outline in the opposite colour under a thin line of its own so that it shows on any picture or basemap; a cone of a camera that is down is dimmer and dashed. All of it is CSS on the theme's variables (`.mp-cam`, `.mp-cone`), nothing hard-coded. The column on the right (panel of the chosen item, the hint) shrinks the plan instead of lying over it (class `side`; a geographic map is under it); a plan is fitted whole into the room that is left, centred, and scrolls only when zoomed in (class `pan`); the card over a camera is only its live picture, up to 660 px wide and 60 % of the stage, without name or state (those stand in a small card where there is no picture: a camera that is down, the editor); a press opens the large live picture (`openLive`) at once; the card is put beside the marker where it hides the least of the cone, its still area in the surface colour with the camera drawing until a picture is there. The search box finds cameras, links and (on a geographic map) other maps live, and places only on Enter (`viewing/mapsearch`). `mapmath.js` has no import so that it runs under `node` alone. The page names of the maps never trust a name for a camera: names reach it through `h()` as text. **Areas** (decision in 9): stored as `areas` of the item JSON, drawn translucent (fill 20 %, chosen 22 % with a thicker, full outline; outline 1.75 px at 85 %) in a colour of the palette (`mapmath.AREA_COLOURS`, set as the CSS variable `--ac`, never a text of the map) with the name inside, under the cameras and links; the shapes take no pointer (a click is tested in the page with `mapmath.inArea`, the one on top is the last drawn), so a map still pans over an area, except the chosen area's shape in the editor, which moves by dragging. Editor: the plus offers "Draw an area" with Polygon (click corners, a click on the first corner, a double-click or Enter ends, Backspace takes the last corner back), Rectangle and Circle (drag; a map does not pan while one of these is on), Esc cancels the drawing and then the tool; the chosen area has handles (corners, a dot between two corners adds one, a double-click on a corner removes it, a circle's edge), the panel of name and colour (the same side panel as a camera's), arrow keys move it, Delete removes it. Viewing mode: the panel lists the cameras inside with their state and "Open as live grid" (a tab of its own through `openCameras` of `mapview.js`; more than 16 are refused with "A grid shows at most 16 cameras.", not cut; the cameras the user may not read are not on the map they get, so not in the list); with none inside it says "No cameras in this area.". Areas are also found by the search box. A map in a tab keeps its Back trail in the shown object (at most 8, the first one always kept: Home leads there) and loses it with the Viewing mode.
+- A plan (`floorplan.js`) keeps positions as fractions of its picture (0 to 1) and the cone range as a fraction of its width; a geographic map keeps `x` = longitude, `y` = latitude and the range in metres (the same code draws both; only the ground differs: a picture, a drawing in `drawing.js` or MapLibre in `geomap.js`; a picture is zoomed up to 4 times, a drawing up to 32; a new ground opens at the default view). The layers and the scale of a drawing are part of the map and saved with it; in the Viewing mode each browser may show other layers, by the picture token, so that a new drawing begins anew. The scale is only known once an administrator measured a length (the unit of the file is a proposal, it is often wrong); then there is a scale bar, and the hint of a chosen camera says how far its cone reaches (no number field, section 9). The search box finds the texts of the layers that show once something is typed (`typed`). On a geographic map cameras, links and other items within 56 pixels of each other (one joins a group when it is that near to one member) are gathered into a bubble with their number (`mapmath.clusterPoints`, never from zoom 17 on, never the chosen item); a press on a bubble fits its members; the bubbles are made anew only when their members or their mark change, and after the markers are drawn again the one that had the keyboard has it back. The editor has "Add cameras…" (a picker, the cameras are put at the middle of the plan or of what the map shows) as the keyboard's way to place a camera. **The place of a camera on a geographic map is Milestone's `gisPoint`** (owner's decision, 2026-12-19): a new geographic map has every enabled camera with a place from the start (as many as a map holds, the rest is said); a camera added later that has one goes there with its view cone, wherever it was dropped, and the whole map comes into view; a save gives Milestone the place of every camera that is new or was moved and the changed parts of every cone that is new or was changed (`camerasToTell`), without a question also where it has another one (owner's word: Save is the question), through `PUT cameras/<id>` (Activity "Camera changed"). A camera without a cone on our map leaves Milestone's as it is; one that gets a cone in the editor starts with Milestone's, where it has one. A cone there is metres long, so from far it is smaller than its marker: its handles are there only where it reaches out of the marker (`coneInReach`), else the hint says to zoom in, as the words of the tick do (owner, 2026-12-20). Microphones, speakers, inputs and outputs (`PLACED`) do as cameras do, through `PUT devices/<kind>/<id>`, but a new map begins with cameras alone; servers, events and plug-in items stand in our map only. **The saved positions of a geographic map are the locations of Smart Map**, the same list on every one: a save first asks whether somebody else changed the map meanwhile (then nothing is made), makes a location of each new position (links go to them by its id; one just like it is taken), then saves the map, then writes the changed and the removed ones. What was not shown (more than 5000, or an answer that failed) is never written or deleted; the question before removing one names Smart Map. Above 15 the list behind the button is a dialog with a search. A floor plan keeps its own. A map follows a place changed elsewhere: the service puts every camera and device where Milestone has it, with the cone Milestone has if it has one on the map, when a geographic map is read (`maps::where_they_stand`), so an open map shows it when it is opened again; the place in the map counts only where Milestone has none or does not answer. A floor plan has nothing to do with it; several failed requests to the tile server are said once on the map ("The tile server did not answer. Check it under Tile Servers.") and the sentence goes when a tile comes; MapLibre reports no 404 of a tile, so while tiles are asked for `viewing/mapbase` is read again at most once a minute and the map restyled when the entry is another. MapLibre is the ground only: markers, bubbles, cones and panels are our own elements over it, and every address it asks for is the service's (`api/viewing/maptiles`, `mapassets`), built from `viewing/mapbase` (ids, never addresses). The **base map** is the user's choice, never the theme's: a button in the left bar, there only when there is more than one, lists the active entry and those with "Users can choose it as base map"; the choice is kept in the browser for every geographic map. "Layer" is kept for what lies over the base map. **Camera kinds and icons** (maps plan, 18): a camera is `default` or `ptz` (PTZ dome), each with its drawing; the view cone may have any angle up to 360 for both, and 360 draws a full circle. A link picks its icon from a row of buttons in its panel (a radio group like the area colours): link, building, floor up, floor down, floors, stairs, pin, home, back; none is link. **Other items** are round badges with a neutral ring, green and thicker for an active input or output; a press in the Viewing mode opens the menu of their actions, where there is one. **Saved positions** have a button in the left bar (only when there is one) and are found by the search box; what a link opens is chosen in a dialog with a search (`pickDialog`: Back and home, this map with its saved positions, other maps), the positions of another map in a field of their own once it is chosen. A jump on a map (a saved position, a find, a bubble, a link to a place of the same map, "Show everything") puts the place it left on a list of 20, and a Back button in the left bar, there only then, goes back one by one (`leave`, `go`). **The search list is the list of what is on the map**: opened without a text it has everything, a line each, grouped by kind, the icon and the name only (the icon has the state of a camera and a link whose map is gone); there is no second list. A press in it, also on its scroll bar, leaves it open. New items go to the free places nearest the middle of what is in sight, several dropped cameras to those round the drop, in rows inside the plan or the visible map (`mapmath.placesInRows`); one camera that is dropped lies exactly where it was let go. A plan has a **default view** (`view` of its items: a middle and a zoom; none is the whole plan), set in the editor from what is in sight: it opens with it, keeps it when its room changes, and a link with a place of its own goes before it. There are no zoom buttons but the one back to that view (off while the plan has it; "Show everything" on a geographic map): the wheel zooms a plan towards the pointer and a drag of the empty ground moves it, as on a geographic map; the keys + and - zoom both. The markers of a geographic map are hidden until it is drawn. The picture is set and removed with the `modified` of the map, as a save is. Removing an item (button and Delete key), the picture or a tile server asks first (`confirmDialog`). A map saved by an earlier version still loads (the service and `copyOf` read dome as PTZ, fixed and panoramic as default, map and gate as link, floor as floors). A link to a map the viewer may not see shows the lock. **Data points** (`points` of the items, at most 50, `{id, point, x, y}`) are added by the plus ("Data point…"), stand as one pill with the value (On or Off, a text cut) and the name, before the value an icon if one is chosen (`icon`, none by default); an on/off one may instead be a lamp or an icon (`look` `lamp` or `icon` with `onColour`, `offColour`, for `icon` also `icon`, chosen in its panel as Badge, Lamp or Icon; no words), a round marker in the colour of its state with the name beside it as other items have; "Show the name" unticked (`hideName: true`) leaves the name off the pill or marker only (the label for screen readers, the card, the panel and the search keep it); they move and are removed like the other items, are gathered into bubbles with them and found by the search box; a deleted one says "This data point is gone.". In the Viewing mode a press or a rest shows name, value and when it was read, nothing more. Their values are read every 5 s while the map shows one and is in sight (`viewing/maps/{id}/points`, in the editor the list `points`). **The camera marker** (maps plan, 15): a round badge in the theme's surface colour with the kind's drawing in the text colour, no number (a cluster bubble keeps its count); its ring is the state (ok solid, warning a thicker ring with a second ring, down thicker still with a dashed second ring, so colour is not the only sign; no further sign stands on the marker, by the owner's word). **The name of every item** is the same pill (`.mp-lbl`, `nameEl`), on the right of its marker unless its panel sets `label` to top, left or bottom; a name that would be cut at the edge, or lie on a marker or another name, goes to the other side (where no side was chosen, to any free one), one above or below slides back in, and one with no free side shows only while its item is rested on (`fitLabels`). **The view cone is set by its handles only**, no number fields: the middle of the arc is the range, its end the angle (from 350 on it closes to 360), the dot beyond the direction. The view cone is neutral (the text colour: white on dark, black on light), 10 % opaque, with an outline in the opposite colour under a thin line of its own so that it shows on any picture or basemap; a cone of a camera that is down is dimmer and dashed. All of it is CSS on the theme's variables (`.mp-cam`, `.mp-cone`), nothing hard-coded. The column on the right (panel of the chosen item, the hint) shrinks the plan instead of lying over it (class `side`; a geographic map is under it); a plan is fitted whole into the room that is left, centred, and scrolls only when zoomed in (class `pan`); the card over a camera is only its live picture, up to 660 px wide and 60 % of the stage, without name or state (those stand in a small card where there is no picture: a camera that is down, the editor); a press opens the large live picture (`openLive`) at once; the card is put beside the marker where it hides the least of the cone, its still area in the surface colour with the camera drawing until a picture is there. The search box finds cameras, links and (on a geographic map) other maps live, and places only on Enter (`viewing/mapsearch`). `mapmath.js` has no import so that it runs under `node` alone. The page names of the maps never trust a name for a camera: names reach it through `h()` as text. **Areas** (decision in 9): stored as `areas` of the item JSON, drawn translucent (fill 20 %, chosen 22 % with a thicker, full outline; outline 1.75 px at 85 %) in a colour of the palette (`mapmath.AREA_COLOURS`, set as the CSS variable `--ac`, never a text of the map) with the name inside, under the cameras and links; the shapes take no pointer (a click is tested in the page with `mapmath.inArea`, the one on top is the last drawn), so a map still pans over an area, except the chosen area's shape in the editor, which moves by dragging. Editor: the plus offers "Draw an area" with Polygon (click corners, a click on the first corner, a double-click or Enter ends, Backspace takes the last corner back), Rectangle and Circle (drag; a map does not pan while one of these is on), Esc cancels the drawing and then the tool; the chosen area has handles (corners, a dot between two corners adds one, a double-click on a corner removes it, a circle's edge), the panel of name and colour (the same side panel as a camera's), arrow keys move it, Delete removes it. Viewing mode: the panel lists the cameras inside with their state and "Open as live grid" (a tab of its own through `openCameras` of `mapview.js`; more than 16 are refused with "A grid shows at most 16 cameras.", not cut; the cameras the user may not read are not on the map they get, so not in the list); with none inside it says "No cameras in this area.". Areas are also found by the search box. A map in a tab keeps its Back trail in the shown object (at most 8, the first one always kept: Home leads there) and loses it with the Viewing mode.
 
 #### 4.5.14 Alarm view
 
@@ -1173,8 +1187,14 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
   struck: one that is new, changed or in a rule that was off counts as struck in this minute, so saving never fires
   at once. Ids are kept as lower-case hyphenated text.
 - The action "Data point" (`point`) has an `op`: `up`, `down`, `set` with `value` for a number; `on`, `off`,
-  `toggle` for a switch; `set` with `text` for a text. "Compare" has an `is`: `above`, `below`, `equal`,
-  `atleast`, `atmost` with `value`; `on`, `off`; `exactly` with `text` (the whole text, case counts). A text is
+  `toggle` for a switch; `set` with `text` for a text, which takes the places below. In place of `value` or
+  `text`, `set` may name a picked value in `from`, for a point of any kind: a number takes a finite number
+  with a decimal point, a switch `on`/`true`/`1` or `off`/`false`/`0` (case ignored), a text the value;
+  otherwise, and where the value is missing, the action fails with a sentence. "Compare" has an `is`: `above`, `below`, `equal`,
+  `atleast`, `atmost` with `value`; `on`, `off`; `exactly` with `text` (the whole text, case counts). It names a
+  data point (`point`) or a picked value (`pick`): a picked value takes the number relations (not a number or
+  missing: false), `exactly` and `missing`, is judged for the run that carries it, and the canvas shows no state
+  for it. A rule that is on is refused when `pick` or `from` names a value none of its hook nodes picks. A text is
   at most 200 characters on one line, its ends trimmed. A node keeps only what its `op` or `is` goes by. A save
   is refused when they do not fit the kind of a point that exists; should a stored rule not fit all the same,
   the action fails in the run log and "Compare" is not known.
@@ -1182,16 +1202,30 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
   other"). Known limit: what an output sets off at Milestone is not followed; the only brake on such a loop is the
   60 runs a minute.
 - One row of the run log per run that reached an action ("Ran: 3 actions ok", "Ran, 1 of 3 failed: <first
-  sentence>") or was stopped ("Once in", "Only if", "In order", a full "Wait", more than 60 runs in a minute). A
+  sentence>") or was stopped ("Once in", "Only if", "In order", a full "Wait"; more than 60 runs in a minute: "Paused for a minute: …"). A
   run that only waits for more, or is put into a "Wait", writes none; a test by hand always writes one. Of the
   stopped runs a rule writes at most one row in 10 s for each node; the next one says how many were left out.
   Tests and actions run by hand are not counted by the limit of a minute, nor stopped by it.
+- A row's `detail` is `passed`, `stops`, `actions`, `values` where the run carried picked ones, and `cause`, what
+  started it: `{kind, at}` (`at`: the time of what started it, ms), `kind` `event`, `hook`, `button`, `modbus`, `time`
+  (the clock) or `test` (a test or "Run now"). An event adds `id` (its own), `event` (the id of its type), `sourceKind`
+  and `source` (the id of its source): ids only, the page names them as it names those of the feed. A `hook` has
+  `source` (the node's label, else the rule's name) and `id`, a `button` and a `modbus` run `source` (the label). Each
+  word is cut to 100 characters; nothing of a request and no picked value. After "All within" and "In order" it is the
+  event that completed them, after a "Wait" the one that waited. A row without `cause` shows none.
 - Actions run one after another with the service account, never with a user's login. Before each one the rule must
   still be on and unchanged, or it is not carried out (what was asked for by hand is). The name of what an action
   acts on is read in 3 s of its own; the write has 15 s. "Nothing was sent" is said only when nothing was.
 - A test without acting runs on a copy of what the rule remembers: it changes nothing, carries nothing out, and
   puts nothing into a "Wait" (its row says where it would wait). A test with acting is as an event is. A rule that
   is off finishes the waits of such a test; its "Time" nodes do not strike. An action of one node can be run by itself.
+- **`button`, "Button"** (starts a rule, as an event; no parameters but the node's label, nothing required): pressed by
+  an administrator on the page. A press is a real run of the stored rule, not a test: the rule is on, the run is counted
+  by the limit of a minute (one that limit drops without a row is refused to who pressed), it waits, stops and writes its
+  row as any run. `{event}` is "Button", `{source}` the node's label, else "Button"; `{eventId}`, `{sourceId}` and
+  `{sourceType}` are empty. It does not show among the events that come in. A test by hand takes it as any start node.
+- Clearing the run log takes away every row, of all rules, also the rows that wait to be written; a run that is being
+  carried out writes its row afterwards. Open pages are told.
 - An XVideo-Wall entry of an earlier version becomes a rule with the same id at the start: "Event" wired to
   "XVideo-Wall"; one that the check does not take as complete is tidied and switched off.
 
@@ -1202,7 +1236,9 @@ Two kinds speak HTTP (`xhttp.rs`; owner's wish: to start something when somebody
   `Connection`, `Content-Type`, nor the header of the sign-in), for a POST a `body` (8 KB) and `content`
   (`json`, `text`, `form`, `xml`), `auth` (`none`, `basic`, `digest`, `bearer`, `apikey`) with `user` or `name`
   (the header of the key), `anyCertificate`, `secret` (`query` is refused). In the address, the header values and the body `{rule}`,
-  `{time}`, `{event}`, `{source}`, `{eventId}`, `{sourceId}`, `{sourceType}` are filled, once, each escaped for
+  `{time}`, `{event}`, `{source}`, `{eventId}`, `{sourceId}`, `{sourceType}`, `{point:Name}` (the value of the
+  data point of exactly that name; empty when there is none) and `{<name>}` of every value the rule picks
+  are filled, once, each escaped for
   where it stands (`xhttp::escaped`: percent-encoded in an address and a form, `%XX` for what is no printable ASCII
   in a header, escaped in JSON and XML; a value of dots only never leaves its folder of an address). Event and
   source names are asked of Milestone only where there is a place for them. Sent once, 10 s for the whole, no
@@ -1211,12 +1247,90 @@ Two kinds speak HTTP (`xhttp.rs`; owner's wish: to start something when somebody
   (nothing at Milestone changes).
 - **`hook`, "HTTP request arrives"** (starts a rule, as an event): `key` (32 hex digits made by the service at
   the save; a page cannot choose it, and `"new"` asks for another), `auth` (those above and `query`) with `user`
-  or `name`, `secret`. The feed shows it as `{"event":"http","sourceKind":"hook","sourceId":"<label or rule>"}`.
+  or `name`, `secret`. The feed shows it as `{"event":"http","sourceKind":"hook","sourceId":"<label or rule>"}`, with an `id`
+  of its own that the row of the run names too.
+  **`picks`**: up to 8 `{name, from, path}`. `name`: a letter, then letters, digits, `_`, at most 24, unique in
+  the node, none of the seven places above nor `point`. `from`: `json` (`path` into the body, `sensors.temp`,
+  `items[0].id`: 200 characters, 16 steps), `field` (a query parameter, else a field of a form body; `path` its
+  name, 100; the name of the key of `auth: query` is refused), `text` (the whole body, trimmed; `path` empty). A value is one
+  line of at most 200 characters (control characters, bidi controls, zero-width characters, U+FFFE and U+FFFF
+  become spaces, longer is cut); a JSON string, number or
+  true/false, anything else is missing, as is a body that is not UTF-8. A row without name and path is dropped.
+  A body is read for a GET as for a POST (413, 408; nothing runs). After "All within" and "In order" the values
+  are those of the event that completed it. In a JSON body a place belongs inside quotes: unquoted, whoever
+  sends the value shapes the structure. Only the picked values go on with the
+  run and with what waits; the body and the query are kept nowhere. A test by hand has every value missing. The
+  row of the run log has `detail.values`: `["name = value"]`, a value cut to 60 characters, `missing`, 400
+  characters in all. Picked values are never written to the log of the service or to Activity (a bookmark's entry
+  keeps their places as written, and those of data points). One exception: a text data point changed by hand
+  writes its earlier text into Activity, which may be a picked value.
+- **Places** also fill the headline of "Bookmark" (one line, cut to 100; empty afterwards: not carried out) and
+  the `text` of "Data point" `set`. An `http` action, a bookmark or such a text that names a picked value the run
+  does not have (also one started by another event, or by hand) is not carried out and says
+  "“<name>” is missing in what arrived"; a value that is there and empty is not missing, and `{point:Name}` of no
+  point is empty. A body that is not sent (GET) does not count.
 - **A `secret`** is `{"value":"…"}` from a page that sets one and `{"set":true}` in every answer. It is stored as
   `{"sealed":"…"}` (`win::protect`). A save without a value keeps the stored one of the node with that id;
   changing the server of the address or the way to sign in of an `http` node, or accepting any certificate, asks
   for it again. A copy of a rule
   has none, and new addresses.
+
+Two kinds speak Modbus TCP (`xmodbus.rs`, 5.13):
+
+- **`modbus`, "Modbus value"** (starts a rule, as an event): `host` (a name or an IP address, no port), `port`
+  (502), `unit` (0 to 255, 1), `table` (`coil`, `input` (discrete input), `holding`, `inputRegister`), `address`
+  (0 to 65535 as sent on the wire, zero-based), of registers `type` (`uint16`, `int16`, `uint32`, `int32`,
+  `float32`), `order` of the two words of a 32-bit value (`high` first, or `low`) and `factor` (finite, not 0; the
+  number read is multiplied with it), `every` (1 to 3600 s, 5; 2 or more with `always`, so one node does not use up
+  the 60 runs a minute of a rule), `fires` (`change`: the value differs from the
+  last reading, not at the first one after a start or a save; `always`) and `name` (of the value, as a pick's,
+  `value`). The value is a picked value of that name: places, "Data point" `from`, "Compare" `pick`; it is
+  text as a data point writes a number (12 significant figures), of a bit `on` / `off`, and stands in the run
+  log as picked values do. A run has `{event}` "Modbus value" and `{source}` the node's label, else the rule's
+  name. A test by hand has no value. The feed of events does not show readings.
+- **Reading** (`xengine.rs`): only nodes of rules that are on with a host and a name; at most 200 service-wide (a
+  save over it is refused). The nodes of one device (`host:port`) are read one after another, the one due longest
+  first, `every` counted from the start of the last reading. A reading that fails starts no run, and the last
+  value is kept, so the same value after a failure is no change. After 3 readings in a row without an answer (no
+  connection, time-out, closed, none that is Modbus) **all nodes of that host, port and unit** wait 30 s between
+  tries, one try for all; after 3 exception answers in a row ("no such address", a float register holding NaN)
+  only that node waits 30 s (or `every` if longer). The value or the sentence why not stands on the node, with the
+  time **since when it is that** ("27.4 since 22:08"; the status is sent only when it changes), in the status of
+  the rule (`actions`, beside the actions). Saving or switching forgets it all.
+- **`modbusWrite`, "Write to Modbus"** (an action): `host`, `port`, `unit`, `table` (`coil` or `holding`),
+  `address`; a coil `to` `on`, `off` or `from` (with `from`, a picked value read as a switch data point reads
+  it); a register `type`, `order`, `factor` and `value`, or `from` (a picked value that is a number). The number
+  is divided by `factor`, rounded to a whole one for the integer types, and must fit the type, else nothing is
+  sent ("70000 does not fit uint16"; of a picked value its name, never its value). A fixed value that does not fit
+  is refused at save ("In "<node>", 70000 does not fit uint16."). A picked value is taken as the number it is, not
+  held to what a data point takes. One register by function 6, two by 16, a coil by 5. Sent once. The row says
+  "Written: 21.5" (of an integer type what was written after rounding, of `float32` the number asked for) or
+  "Switched on". A node that lacks something sends nothing, also run by hand. A test without its actions writes
+  nothing; "Run now" and a test with them write.
+- Rules that are on name at most 32 different devices, both kinds together (host and port; a name in small
+  letters, an address written one way); a save or switch-on over it is refused.
+- Frames: a request waits 3 s for the look-up, 3 s for the connection, 3 s for the answer and 5 s for its turn
+  at the device. One connection for each device, shared, closed after 60 s unused and after anything but an
+  answer (an exception answer keeps it), at most 32 at once.
+
+One kind follows metadata (`xmeta.rs`; the protocol is 6.12):
+
+- **`metadata`, "Metadata arrives"** (starts a rule, as an event): `device` (the id of a metadata device) with `deviceName`,
+  `what` `object` (each `Object` of a frame) or `event` (each `NotificationMessage` whose topic is `topic`), up to 4
+  conditions `where` `{path, is, value}`, up to 8 `picks` `{name, path}` (names as those of a `hook`) and `fires`. The first
+  item of a packet that meets every condition is the match, and the values are taken from it.
+- A **path** goes from the item down, by local names whatever the prefix: `Appearance/Class/Type`,
+  `Appearance/Class/Type/@Likelihood`, `Message/Message/Data/SimpleItem[Name="text"]/@Value`, `@ObjectId`; 300 characters,
+  16 steps. It gives every match; a condition holds when any of them does, a value is the first. `is`: `is`, `not`,
+  `contains` (case ignored), `above`, `below`, `there`.
+- **`fires`**: `begins` (a match after 5 s without one, by the time of the packets), `change` (the values differ from
+  those of the last match; the first match after a start or a save is none), `always`. The page starts with `begins` for
+  objects and `always` for events: a likelihood differs in nearly every packet, so "change" would start all the time.
+  What a device says of how things stand (`PropertyOperation="Initialized"`) starts nothing.
+- **Following** (`xengine.rs`): live, with the service account, only nodes of rules that are on; one connection for each device,
+  however many nodes, at most 32 devices (a save over it is refused). A packet is parsed once for all of them; one over
+  512 KB is not looked into. Nothing for 30 s (a status comes every 4 s) is a lost connection; it is
+  taken up again by itself. The node says "Following", or why not. The feed of events does not show packets.
 
 The service side (`api\xrules.rs`, administrators only but for the hook; a rule is the JSON of `xrules::Rule`):
 
@@ -1227,84 +1341,206 @@ The service side (`api\xrules.rs`, administrators only but for the hook; a rule 
 | `PUT /api/xrules/{id}` (the whole rule with the `modified` it was read with) | the stored rule; 409 when changed meanwhile, 404 "This rule no longer exists" |
 | `DELETE /api/xrules/{id}` | `{"ok":true}` |
 | `GET /api/xrules/log?rule=&before=&take=` (100 rows, 200 at most) | `{"rows":[…]}` newest first, each an `xengine::LogRow` |
+| `DELETE /api/xrules/log` | `{"ok":true}`: every row of the run log is deleted. 30 a minute, with the changes of rules |
+| `POST /api/xrules/{id}/press` `{"node"}` | `{"ok":true}`: the "Button" node of the rule **as saved** is pressed; the run arrives as a row. 404 "This node no longer exists" for a node of another kind, 400 for a rule that is off or paused by the limit. 30 a minute, with tests and runs by hand |
 | `POST /api/xrules/{id}/test` `{"node","act"}`, `…/run` `{"node"}` | `{"ok":true}`; what came of it arrives as a row. 404 "This node no longer exists" for a node of another kind |
+| `POST /api/xrules/{id}/read` `{"node"}` | `{"ok","said"}`: the "Modbus value" node **as saved** read once (the value, or why not); no run, nothing kept, no Activity entry. 404 "This node no longer exists", 400 "This node needs a host." 30 a minute |
+| `POST /api/xrules/metadata/sends` `{device, minutes}` (3 days at most) | `{sends:[{what, name, packets, last}], from, to, packets}`: what a metadata device recorded, by class and topic; `from` is how far back 15 s or 50 000 packets reached. 30 a minute, with `try` |
+| `POST /api/xrules/metadata/find` `{device, minutes, before?, what?, name?, text?}` | `{packets:[{time, size, xml, cut}], older, from}`: 50, newest first, 10 s; `older` is where to go on. 120 a minute |
+| `POST /api/xrules/metadata/try` `{node, minutes}` (a day at most) | `{starts, times:[{time, values}], matches, packets, from, to}`: what the node would have done with what was recorded. These three write nothing, and read with the user's own token and right to play; one waits up to 5 s for the user's other readings (two at once), as a reading runs to its end also when the browser is gone |
 | `GET /api/xrules/live` | a WebSocket |
 | `GET`, `POST /api/hook/{key}` (no session, 5.4) | 204, the rule runs after; 404 "There is no such address" for an unknown key and a rule that is off; 401 with `WWW-Authenticate`; 405 for other methods; 429 |
+| `GET /api/tiles/{key}/{look}/{z}/{x}/{y}.png` (no session, 5.3; `HEAD` too) | a PNG or the raster tile as stored, 304 for its tag; 404 "There is nothing at this address." for an unknown key, switched off and another look; 400 bad coordinates; 429; 503 while the block is drawn longer than 30 s |
+| `PUT /api/viewitems/tileservers/local/external` `{"on"}` or `{"newKey":true}` (administrators) | as `GET viewitems/tileservers/local`, with `external: {on, key}` (`key` null while off); 400 "Upload a map file first." |
 
 The page sends `{"watch":"<rule id>"|null}` and `{"feed":true|false}`; anything else is ignored, a message over 1 KiB
-ends the socket. The service sends `{"row":…}` for every new row (all rules); `{"status":{"rule","nodes","actions"}}`
-of the watched rule after `watch`, at each change and every 2 s; `{"event":…}` (an `xengine::Seen`) while the feed is
+ends the socket. The service sends `{"row":…}` for every new row (all rules); `{"status":{"rule","nodes","actions","paused"}}`
+(`paused`: until when it carries nothing out after 60 runs in a minute, or null; the page says it with the reason beside the switch, in place of the last run) of the watched rule after `watch`, at each change and every 2 s; `{"event":…}` (an `xengine::Seen`) while the feed is
 wanted, or `{"feedFull":true}` once when 32 pages have it; `{"points":{"<id>":value}}` (a number, of a switch 1 or 0; of a text point its text, a string)
-at the start and at most once a second while values change; `{"rules":true}` when a rule was saved or removed, also by this page. A page that does not
+at the start and at most once a second while values change; `{"rules":true}` when a rule was saved or removed, also by this page; `{"cleared":true}` when the run log was cleared. A page that does not
 take what it is sent, or falls behind the hub, is closed. Deleting a data point a rule uses is refused (409).
 
 #### 4.5.16 The XRules page
 
-- **Data points** have a kind (Number, On or off, Text), asked when one is made and never changed. The table says the kind
+- **Data points** have a kind (Number, On or off, Text), asked when one is made and never changed. Their table is an
+  `ak-table` sorted by a press on a head (natural order by name until chosen, kept in `oxc.sort.xrules.points`); its search,
+  by name, stands in the page actions beside "New data point" and is emptied when the page is left or a point is opened from
+  the tree. A value that changes keeps its row where it is until the table is drawn or sorted anew. The table says the kind
   and the value in its words; a switch is a switch and a text a field there, each writing at once (`Set value…` is for
   numbers); only a number has a unit. In a node the choices follow the kind of the chosen point (count up, down or set
   to; switch on, off or over; set a text; compare a number, is on or off, is exactly a text), and choosing a point of
   another kind starts them anew. Where the point is not known, the fields of the node say the kind (`nodeKind`).
 
-**XRules** (under "Rules and events", administrators only; `xrules.js`, `xstore.js`, `xnode.js`, `xbottom.js`,
-`xpoints.js`, `xwords.js`, the canvas `xcanvas.js`, styles `xr-` in `app.css`) is where rules of 4.5.15 are built
+**XRules** (under "Rules and events", administrators only; `xrules.js`, `xstore.js`, `xdialog.js`, `xnode.js`, `xhelp.js`, `xbottom.js`,
+`xpoints.js`, `xwords.js`, `xcheck.js`, `xsecret.js`, the canvas `xcanvas.js` with `xadd.js`, styles `xr-` in `app.css`) is where rules of 4.5.15 are built
 and watched.
 
 - The rules are items of the tree (owner): the folder "XRules" holds "Data points" and then the rules in natural order,
-  one that is off as a switched-off rule of Milestone; no mark for a failed run. "New rule" is in the folder's menu,
-  in the toolbar's More and on the start. Keys: `xrules` (the start), `xrules/<id>`, `xrules/new`, `xrules/points`;
-  the page stays from one to another, so its socket and the events that came in stay too.
-- The page: above, the chosen rule's toolbar (it spans canvas and panel), the sentence that reads it back (`sentence`
-  of `xwords.js`: a shape it cannot say well it says less of), the canvas and beside it the panel of the selected node
-  or of the rule, 300 px (270 up to 1400 px of window); or the data points. Below: the events that come in and the
-  runs of the rules. The height between the two is dragged or set with the arrow keys and kept in the browser
-  (`oxc.xrules.split`).
-- The canvas (owner's choice of a draft, "logic on the wire"; top to bottom by the owner's word): a rule runs from
-  events and time nodes at the top to actions at the bottom; an output is at the bottom middle, inputs are on top, wires
-  leave and enter upright. Events, time nodes and actions are pills with the icon in a round badge, the name and one
-  quiet line (the parameters, or the status while there is one). "Once in", "Wait" and "Only if" are chips on the wire,
-  with their live value after a dot. A join is a small box with its inputs along its top, numbered from the left for
-  "In order". A schedule or a comparison that one "Only if" takes, and nothing else, is not drawn: the chip says it
+  one that is off as a switched-off rule of Milestone; no mark for a failed run. "Data points" holds the data points in
+  natural order (icon of a switch for on or off, else of a data point). Menus: "New rule" on the folder; on a rule
+  Switch on or off, Duplicate and Delete…; "New data point" on "Data points"; on a data point, as on its row of the
+  table, Set value… (a number), Rename…, Duplicate and Delete…. "New rule" is in the cut-out at the bottom on the start
+  too, and the toolbar of a rule has "Delete…" (of one never saved: discard it); "New data point" is in the cut-out beside the data points. Keys: `xrules` (the
+  start), `xrules/<id>`, `xrules/new`, `xrules/add` (the menu's "New rule") and `xrules/copy/<id>` (a copy of that rule),
+  which both become `xrules/new`,
+  `xrules/points`, `xrules/points/<id>` (that row marked and scrolled into view); the page stays from one to another, so
+  its socket and the events that came in stay too.
+- The page: above, the chosen rule's toolbar (name, On and Off, one quiet line "3 nodes · last run 15.03. 07:45:
+  Ran: 1 action ok", cut with the whole as tip, then Test, Save, Delete…) and the canvas as wide as the page,
+  with its tools (Add a node, Undo, Redo and, while the zoom is not 100 %, the zoom as "80%", which sets 100 % again
+  about the centre of the view) in a bar floating at its top left, from top to bottom, in the look of a map's (`.xr-tools`
+  with `.mp-tb`).
+- **The view of the canvas** (owner's wish: pan, wheel zoom, a button back): pressing the empty background and dragging
+  moves it (a press that moves less than 4 px only deselects), the wheel and a trackpad's pinch zoom about the pointer
+  in steps of 10 % from 40 to 200 %; the page does not scroll with it. The canvas has no scroll bars: the stage is moved
+  and scaled by one transform, the dots of the background with it, and every place is reckoned in canvas units
+  (`toWorld`). At least 80 px of the rule stay in sight. The view is of the open page alone, not stored in the rule, no
+  undo step and nothing unsaved; a rule is opened at 100 % at the top middle (one too wide for it
+  at the left, clear of the tools also when live values widen its nodes), and the view stays while that rule does.
+  Below: the log, one table of the events that come in and the runs of the rules. The height between the two is dragged or set with the arrow
+  keys and kept in the browser (`oxc.xrules.split`). The data points have the whole height, with nothing below.
+- **Adding a node** (owner's choice of a draft, "search first"): "Add a node" of the tools, `A` with no chosen node that
+  puts something out, and "Add…" of an empty canvas open one dialog (`xadd.js`): a search that has the focus, chips of
+  the families and the kinds by family, each with its icon, name and one line, in one column. The search matches the name, the description and a few other words per kind; a name that
+  begins with what is typed stands first in its family and is marked. ↑ ↓ mark, Enter and one press add, Escape empties
+  the search and then closes; hovering only marks. The same dialog opens with only what fits, under a title that says
+  where: from the "+" below an output of a node, from a wire let go on empty canvas and with `A` on a chosen node that
+  puts something out ("Add after “…”"; the node comes below, or where the wire was let go, wired), and from "+" on a wire
+  ("Add into this wire"). "+ condition" keeps a small menu.
+- The "+" below an output is on a short stub, shows while the node is pointed at or chosen, stands aside where a wire
+  already leaves, and is not shown while a wire is made or the rule has 40 nodes. It and the "+" on a wire are one look:
+  the plus icon alone, 18 px in the accent colour, no circle round it (owner).
+- **The icon of a node is its settings button** (owner's choice of a draft, "the icon is the button"): first in every
+  pill, chip and condition. A circle of 20 px with a 12 px glyph in a pill of 30, a dot of 16 px with a 10 px glyph in one
+  of 22 (conditions too), as far from the top, the bottom and the left edge (4 px, 2 px), hit in a circle of 28 and 22 px.
+  It is the family's colour on a faint tint with a ring, the ring clearer while the node is pointed at; under the pointer
+  it is filled with the colour and shows a pencil. A press that moves less than 4 px chooses the node and opens its
+  dialog; one that moves further drags the node as the body does (a condition beside its chip is not dragged). While a
+  wire is made it is no target of its own. A shown run changes nothing about it.
+- A right press on a node (the menu key on the chosen one) chooses it and opens its menu: "Settings…", for a node
+  that starts a stored rule the entry of "Test", and "Delete", which does what the Delete key does.
+- A "Button" node has "Press" on its face and in its dialog: off, with why, until the rule is saved and on. No question is
+  asked; the run shows in the log, a refusal as a toast (in the dialog at its buttons).
+- The canvas shows no frame for having the focus.
+- The canvas (owner's choice of drafts, "logic on the wire", "compact"; top to bottom by the owner's word): a rule runs
+  from events and time nodes at the top to actions at the bottom; an output is at the bottom middle, inputs are on top,
+  wires leave and enter upright. Every node is one line. Events, time nodes and actions are pills 30 px high with their
+  icon and the name; what they are set to stands after it only while the node is
+  pointed at or chosen, a live value (and "Press" of a button) always. "Once in", "Wait" and "Only if" are chips on the
+  wire and a join is one with its inputs along its top, both small pills of 22 px, numbered from the left for
+  "In order"; their live value follows a dot. A node is as wide as what it shows, 10 px free at its right, its content
+  centred (a join has a least width for its inputs). A node is placed and wired by its width at rest and grows to the right.
+  A node that lacks something has a dashed orange edge, a warning sign and says it always. Wires are thin and grey, in
+  the accent colour for the chosen node and a shown run; a state's wire is blue. Ports are small and hollow, filled
+  while pointed at or wired to; a free input shows on the pointed or chosen node and while a wire is made. A node that
+  just ran has a green ring for a moment. A schedule or a comparison that one
+  "Only if" takes, and nothing else, is not drawn: the chip says it
   ("only if …"), and while the chip is chosen it stands to the right of it with a cross, above "+ condition" (below is
   where the wire goes on). A state taken by several or by none is a chip of its own, to the right of what it feeds, with
   a thin blue wire into the right side of the "Only if"; only then is there a legend. Deleting an "Only if" deletes the
   conditions said in it. A node is centred on one point right of and below its stored place whatever its shape, so
   nodes with equal `x` stand on one upright wire. A node added after another goes below it, or beside what is there; one
-  put into a wire lands on it, and what follows moves down where there is no room. "Tidy up" makes each connected part a
-  column of rows: a chain straight down, what follows one output side by side, several events above their join, actions
-  that do not fit side by side into the canvas in a second row, separate parts beside each other; a long rule grows
-  downwards. A rule stored as arranged from left to right (wider than high, most wires running to the right) is drawn as
-  stored, with a line above the canvas that offers "Tidy up" and can be closed; nothing is moved on opening.
+  put into a wire lands on it, and what follows moves down where there is no room. A stored rule is drawn with its
+  nodes where they are, whichever way it runs; nothing is moved on opening.
+- **The settings of a node are a dialog** (owner, 2026-12-29; `xdialog.js`, the form of `xnode.js`). A single press
+  on a node only chooses it; a press on its icon, a double press, Enter on the chosen one and "Settings…" of its menu
+  open it. A node just added opens by itself
+  where `describe` says it lacks something (`missing`); one that is complete as added (Wait, Any of, Button) does not.
+  The dialog is 560 px wide and no higher than the window (the body scrolls); its title is the kind's icon and name and
+  the node's own name. It works on a copy of the node (`draftOf`): **Apply** puts it into the rule's draft as one step
+  to undo and closes, **Cancel**, Escape and ✕ drop it and ask "Discard the changes of this node?" only where
+  something differs (`differs`; `formDialog`'s `discard`). Apply is never held back by a marked value. Ctrl+S in it
+  applies and saves the rule. What is stored is the rule, by Save on the page; leaving the page asks also for what is
+  only in the dialog. A change of the rule by somebody else, or its deletion, closes the dialog with "The rule was
+  changed meanwhile": nothing is applied onto a replaced draft. The dialog is not opened while the rule is saved.
+- **The form** is one grid: every row has its label in a column of one width and its controls from one edge to the
+  other (`.xr-rows`). Where a kind has groups they are parts with a caption ("HTTP request arrives": Node, Address,
+  Sign-in, Values; "Send an HTTP request": Node, Request, Body, Sign-in; Modbus: Node, Device, Register, Reading or
+  Value). What there are several of (headers, picked values) is a table with a head row, one line each, an icon alone
+  to take it out and "Add …" below. A number with a unit holds it in the field. Hints are quiet, places are chips at the
+  foot of their part; orange and red are for what is wrong or missing. "Only if" and "Any of" have nothing to set: they
+  list what is wired into them, each with its words ("Only if" its conditions only).
+- **The node's own buttons** stand at the left of the dialog's foot (Run now of an action, Read now of "Modbus value",
+  Press of a button, Test of what starts a rule), off with the reason as tip and beside them: "Apply and save first"
+  while the dialog differs from the node, else the page's ("Save the rule first.", "Switch the rule on first."). What
+  came of one is a quiet line there: what "Read now" got, or the outcome of the run's line of the log, or the failure.
+- **Help on demand** (owner, 2026-12-29: the second exception to "no in-app help"): a "?" in the title of a node's
+  dialog, only for a kind with an entry in `HELP` of `xhelp.js`, shows it at the right in a column of its own (the
+  dialog then 940 px, form and help scroll each on its own); open or not is kept in the browser (`oxc.xrules.help`,
+  forgotten at sign-out). The texts are one table by kind, plain data, with every number in one object `N` that
+  `node tools\xrules-check.mjs` compares with the constants of the service, each "Read more" a heading of
+  `site\src\content\docs\guide\xrules.md`. The example call of "HTTP request arrives" is built from the form as it
+  is (the address only of a stored node) with placeholders, never a secret. No help anywhere else in XRules.
+- **A value the service would refuse is marked where it stands** (`xcheck.js`, `problems`: one place for dialog and
+  canvas, only a help, the service judges; a rule changed in Rust is changed there): below its field in the service's
+  words (`ak-field`'s `error`, `.ak-fh.bad` under a choice), at once for what the form is drawn with, else when the
+  field is left or the typing rests 0.7 s. The node on the canvas is drawn as one with something missing, its warning
+  mark with the first sentence as tip. A place in braces that nothing in the rule gives is marked too, though the
+  service takes it. An empty field says nothing: the node says what is still to choose. Save is never held back; a
+  number is put into the node also where it is out of range, so the service refuses it instead of keeping the one typed
+  before.
 - A rule is edited as a draft. Save (Ctrl+S) stores it whole; choosing another item or leaving the page asks. The switch On and
   Off of a stored rule writes at once, onto the rule as stored. What the service refuses is shown as its sentence.
   A change by somebody else never replaces an edit: a banner offers to load it.
-  A new rule as "New rule" made it is left without a question; "Delete…" asks also where it was never saved. A read
+  "New rule" makes an empty rule that is switched on (owner's rules); "Use in a rule" of the log begins with its event. A node added with none chosen goes to the top middle of what is in sight. A new rule as "New rule" made it is left without a question; "Delete…" asks also where it was never saved. A read
   of the list that failed changes nothing on the page.
-- Undo: what is typed or chosen in one node's panel without a pause of a second is one step. The history stays over
-  the first Save and is forgotten by Discard and "Load it". Typing a password, token or key is no step, and no step brings a typed one
-  back (`xsecret.js`). A node id is not handed out twice while a rule is edited.
+- Undo: what one Apply changed is one step. The history stays over
+  the first Save and is forgotten by Discard and "Load it". A password, token or key alone is no step, and no step brings a typed one
+  back (`xsecret.js`); one that is typed and cancelled is nowhere. A node id is not handed out twice while a rule is edited.
 - Test and "Run now" act on the stored rule, so they wait for Save. A test with its actions and "Run now" ask first;
   a test without them says it changes nothing.
 - Names: the page resolves what a node has chosen from the lists it has (`named` and `learnNames` of `xnode.js`, ids
-  compared without regard to case), for the canvas, the sentence and the menus, and draws again as a list arrives. The
+  compared without regard to case), for the canvas and the menus, and draws again as a list arrives. The
   `label` the page stored when it was chosen stands in while a list is not there or the thing is gone; the service
   looks no names up.
-- What a picker, a menu or a question of the panel or the toolbar answers after another rule was opened changes
-  nothing (`end` of `nodePanel`, `closeDialogs` when the page moves or stops).
+- What a picker, a menu or a question of the dialog or the toolbar answers after the dialog is gone or another rule
+  was opened changes nothing (`end` of `nodeForm`, `closeDialogs` when the page moves or stops).
 - Live: the socket is told which rule is watched; each status becomes lines under the nodes (`liveStatus`), counted
-  down every second between the messages; a new row of that rule flashes the nodes it passed. A row of the run log
-  lights its way, with each stop's sentence and each action's result, until "Back to live"; its line stands out, and a
+  down every second between the messages; a new row of that rule flashes the nodes it passed. A run shown from the log
+  lights its way, with each stop's sentence and each action's result, until "Back to live"; its row stands out, and a
   run older than the rule's `modified` says that the way shown may not match. "Only this rule" without a stored rule
   shows no runs.
-- Events coming in are asked for while the page is open (`{"feed":true}`), at most 500 kept, newest first; Pause
-  holds the list and counts what came; "Use in a rule" adds an "Event" node for that event and source (a request
-  that arrived at a `hook` node shows as "HTTP request" without that button). Nothing of the feed is stored anywhere.
-- The two HTTP nodes: the panel shows the address of a `hook` of the stored rule with "Copy" (where the browser
-  allows it) and "New address" (effective with Save); a password, token or key is a field that stays empty and
-  says whether one is set. The canvas and the sentence show of an address the server only (`hostOf`), never its
-  path or query.
+- **The log** (`xbottom.js`, owner: "the same as our other logs") is built as the logs of 4.5.3: a bar (search, All /
+  Events / Runs, "Only this rule", "Follow", "Show older", and at the right end the icon buttons to clear and for the columns) over an `ak-table` with `tableComfort`
+  (kept in `oxc.xrules.log.*`; Time and Canvas always stay), every cell one line, newest first. Columns: **Time**;
+  **Kind**, an icon with "Event" or "Run" as its name and tip, at a run that of the node that started it (`ICONS` of
+  the canvas; blue, red where an action failed, quiet where it was stopped), at an event that of its source's kind,
+  quiet; **What**, the event or the rule, "test" as a badge; **Source / started by**, the event's source or the run's
+  cause (4.5.15), so no run is without it; **Outcome** of a run, a failed one in red; **Canvas**, "Show" on a run of a
+  rule that exists, which opens that rule if need be and shows the run. Pointing at or choosing a run whose event is
+  listed (the run's `cause.id` is the event row's `id`) marks both with an accent line, and so from the event.
+  Search looks in event, source and its kind, rule name, outcome and cause. "Only this rule" (on the page of a rule):
+  its runs and the events that started one; a rule never saved has none. Events coming in are asked for while the page
+  is open (`{"feed":true}`), at most 500 kept; nothing of them is stored. Runs are read 100 at a time. With "Follow"
+  off new events and runs are held back and counted. The table is written again only when its rows change, not while
+  the pointer is held on it, and keeps what is in sight and the focus where they are.
+- "Clear" goes by the chosen kind: with "Events" it empties the events the page holds, without a question; with "Runs"
+  it asks "Clear the run log?" first: the runs of all rules are deleted for everybody, also while "Only this rule" is
+  on; with "All" it asks and does both. It is off while there is nothing to clear.
+- A press on a row (Enter) opens `recordDialog`. Of an event: time, event, source and its kind, how many were left out
+  before it, and the ids of event and source, small (owner: this dialog shows ids); "Use in a rule" adds an "Event"
+  node for that event and source (a request that arrived at a `hook` node shows as "HTTP request", with Close only).
+  Of a run: time, rule, what started it, outcome, picked values, why it stopped and what each action said, with "Show
+  on the canvas" (or "Open this rule" for another one).
+- The two HTTP nodes: the form shows the address of a `hook` of the stored rule with one icon that copies it (where
+  the browser allows it), else that it is made when the rule is saved; a new address is had by deleting the node and
+  adding it again. A password, token or key is a field that stays empty and
+  says whether one is set. The values a `hook` picks are rows (name, from, path); the choices "Compares",
+  "Takes" and "Set from a picked value" appear only when the rule picks a value (or the node uses one), and
+  under a field that takes places a line lists them. The canvas shows of an address the server only (`hostOf`), never its path or query.
+- **"Metadata arrives"**: "Pick from recordings…" (`xmeta.js`) opens a dialog over the node's one: left what the device sent, then the
+  packets, right the chosen one as a tree whose values are pressed ("Take as a value", "Only when it is …"), below what was taken. It works on
+  a copy that "Use" puts into the form. What was found goes at once when something else is chosen, so no value is taken of the kind
+  before; presses in quick succession are one question. A value of another kind of item asks before it replaces what was chosen. A `SimpleItem` is
+  always addressed by its `Name`, nothing by its position. The pick icon of a condition or a value opens the same dialog for that
+  row alone (`fillRow`): a press fills it (a condition keeps its relation, a value its name) and closes the dialog. "Try it" says how often the node as it stands in the form would have started.
+- The two Modbus nodes: the form shows type, word order (32-bit types only) and factor for registers only; "Read
+  now" (the saved node, so it waits for Save like "Test") writes the value or the sentence at the buttons. The
+  node's face shows what it reads and since when, or why it fails; "Read now" is off while a reading runs. The
+  title of a node without a label names the register ("Modbus holding 100", "Write coil 5").
 - Names of events are read once per sign-in with the look-ahead `rules/draft`, group by group (there is no list of
-  event types); names of sources with `rules/things`. An id without a name is never shown as the main words.
+  event types); names of sources with `rules/things`. An id without a name is never shown as the main words. The
+  picker of the sources keeps to the plug-in kinds of the event, as on the rules page (`pluginKinds`).
 
 ### 4.6 Tests
 

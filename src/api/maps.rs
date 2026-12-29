@@ -174,8 +174,9 @@ fn thing(v: &Value, kind: &str) -> Result<Value, String> {
     Ok(out)
 }
 
-/// A data point on the map: which one, where, and how it is drawn (a badge, left out; a lamp or an
-/// icon with its colours). Its name and value are the point's own (`seen_points`).
+/// A data point on the map: which one, where, and how it is drawn (a badge, left out, with an icon
+/// if one is chosen; a lamp or an icon with its colours), and whether its name is hidden. Its name
+/// and value are the point's own (`seen_points`).
 fn data_point(v: &Value, kind: &str) -> Result<Value, String> {
     let o = v.as_object().ok_or("A data point of a map is an object.")?;
     let point = o.get("point").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s.trim()).ok()).ok_or("A data point of a map is named by its id.")?;
@@ -192,9 +193,14 @@ fn data_point(v: &Value, kind: &str) -> Result<Value, String> {
         out["look"] = json!(look);
         out["onColour"] = json!(point_colour(o.get("onColour"), "green")?);
         out["offColour"] = json!(point_colour(o.get("offColour"), "grey")?);
-        if look == "icon" {
-            out["icon"] = json!(point_icon(o.get("icon"))?);
-        }
+    }
+    if look == "icon" || (look == "badge" && !matches!(o.get("icon"), None | Some(Value::Null))) {
+        out["icon"] = json!(point_icon(o.get("icon"))?);
+    }
+    match o.get("hideName") {
+        None | Some(Value::Null | Value::Bool(false)) => {}
+        Some(Value::Bool(true)) => out["hideName"] = json!(true),
+        Some(_) => return Err("The name of a data point on a map is shown or hidden.".into()),
     }
     Ok(out)
 }
@@ -1395,21 +1401,29 @@ mod tests {
             p.as_object_mut().unwrap().extend(o.as_object().unwrap().clone());
             checked(&json!({ "points": [p] }), kind).map(|v| v["points"][0].clone())
         };
-        assert_eq!(of(json!({ "id": "p1", "label": "top", "name": "x", "icon": "pin" }), "floorplan").unwrap(), json!({ "id": "p1", "point": CAM, "x": 0.5, "y": 0.5, "label": "top" }));
+        assert_eq!(of(json!({ "id": "p1", "label": "top", "name": "x", "icon": "pin" }), "floorplan").unwrap(), json!({ "id": "p1", "point": CAM, "x": 0.5, "y": 0.5, "label": "top", "icon": "pin" }));
         assert!(of(json!({ "label": "right" }), "floorplan").unwrap().get("label").is_none());
         assert!(of(json!({ "x": 16.37, "y": 48.2 }), "geo").is_ok());
         for bad in [json!({ "point": "x" }), json!({ "point": null }), json!({ "x": 2 }), json!({ "y": -0.1 }), json!({ "x": "0.5" }), json!({ "label": "middle" })] {
             assert!(of(bad.clone(), "floorplan").is_err(), "{bad}");
         }
         // The look: a badge is the usual one and is not written; a lamp and an icon keep their colours.
-        for none in [json!({}), json!({ "look": "badge", "onColour": "red", "icon": "door" })] {
+        for none in [json!({}), json!({ "look": "badge", "onColour": "red", "icon": null, "hideName": false }), json!({ "hideName": null })] {
             assert_eq!(of(none, "floorplan").unwrap().as_object().unwrap().len(), 4);
+        }
+        // A badge may have an icon, not colours.
+        let badge = of(json!({ "id": "p1", "look": "badge", "icon": "door", "onColour": "red" }), "floorplan").unwrap();
+        assert_eq!(badge, json!({ "id": "p1", "point": CAM, "x": 0.5, "y": 0.5, "icon": "door" }));
+        for look in [json!({}), json!({ "look": "lamp" }), json!({ "look": "icon", "icon": "door" })] {
+            let mut hidden = look.clone();
+            hidden["hideName"] = json!(true);
+            assert_eq!(of(hidden, "floorplan").unwrap()["hideName"], json!(true), "{look}");
         }
         let lamp = of(json!({ "id": "p1", "look": "lamp", "icon": "door" }), "floorplan").unwrap();
         assert_eq!(lamp, json!({ "id": "p1", "point": CAM, "x": 0.5, "y": 0.5, "look": "lamp", "onColour": "green", "offColour": "grey" }));
         let icon = of(json!({ "id": "p1", "look": "icon", "icon": "door", "onColour": "amber", "offColour": "blue", "onWord": "x" }), "floorplan").unwrap();
         assert_eq!(icon, json!({ "id": "p1", "point": CAM, "x": 0.5, "y": 0.5, "look": "icon", "icon": "door", "onColour": "amber", "offColour": "blue" }));
-        for bad in [json!({ "look": "gauge" }), json!({ "look": 1 }), json!({ "look": "lamp", "onColour": "#fff" }), json!({ "look": "icon" }), json!({ "look": "icon", "icon": "a b" })] {
+        for bad in [json!({ "look": "gauge" }), json!({ "look": 1 }), json!({ "look": "lamp", "onColour": "#fff" }), json!({ "look": "icon" }), json!({ "look": "icon", "icon": "a b" }), json!({ "icon": "a b" }), json!({ "icon": 1 }), json!({ "hideName": "yes" }), json!({ "hideName": 1 })] {
             assert!(of(bad.clone(), "floorplan").is_err(), "{bad}");
         }
         assert!(of(json!({ "x": 181 }), "geo").is_err() && of(json!({ "y": 89 }), "geo").is_err());

@@ -1,29 +1,38 @@
-// XRules: the canvas of one rule, nodes joined by wires that run from top to bottom: events and actions are pills, the
-// logic with one input is a chip on the wire, a join is a small box with its inputs, and a state that only one "Only if"
-// takes is said inside that chip and drawn beside it only while it is chosen. What stands in a node is chosen beside the
-// canvas by the page, which hands in the words (`describe`) and hears of every change and selection. The shape of a rule
-// is the service's (xrules.rs): kinds, inputs and limits here say the same.
+// XRules: the canvas of one rule, nodes joined by wires that run from top to bottom: events and actions are pills of one
+// line, the logic with one input is a small pill (a chip) on the wire, a join is one with its inputs, and a state that
+// only one "Only if" takes is said inside that chip and drawn beside it only while it is chosen. What stands in a node
+// is set in a dialog of the page, which hands in the words (`describe`), hears of every change and is asked for the
+// dialog of a node (`onSettings`). The shape of a rule is the service's (xrules.rs): kinds, inputs and limits here say the same.
 import { h, icon, toast } from './util.js';
-import { menuAt, closeDialogs } from './ui.js';
-import { copyOf, daysList, hostOf, nodeKind, quoted, RELATIONS } from './xwords.js';
+import { menuAt, closeDialogs, isMenuKey } from './ui.js';
+import { addDialog } from './xadd.js';
+import { copyOf, daysList, hostOf, modbusWrites, nodeKind, quoted, RELATIONS, TABLES } from './xwords.js';
 import { bare, isStep, restored } from './xsecret.js';
+import { problems } from './xcheck.js';
 
 const NODES_AT_MOST = 40;
 const WIRES_AT_MOST = 80;
 const JOINED_AT_MOST = 8; // inputs of "All within", "Any of" and "In order"
 const CONDITIONS_AT_MOST = 4; // slots 1 to 4 of "Only if"
+const INTO_WIRE = ['once', 'wait', 'only', 'all', 'any', 'order']; // what fits into an event wire
 const STEPS_AT_MOST = 100;
 
 // Places on the canvas, in its own pixels. A node is centred on the point `AXIS` right of its `x` and `LINE` below its
 // `y` whatever its shape, so nodes with the same `x` stand on one vertical wire.
 const AXIS = 130;
 const LINE = 22;
-const PILL_H = 44;
-const CHIP_H = 28;
+const PILL_H = 30;
+const CHIP_H = 22; // chips and joins
 const GRID = 10;
-const GAP = 36; // between a node and the one below it: room for the "+" on the wire
-const BESIDE = 20; // between nodes side by side
-const APART = 40; // between chains that are not joined
+const GAP = 30; // between a node and the one below it: room for the "+" on the wire
+// The view: the zoom in per cent, and how much of the rule (screen pixels) stays in sight however far it is moved.
+const ZOOM_LEAST = 40;
+const ZOOM_MOST = 200;
+const ZOOM_STEP = 10;
+const SEEN = 80;
+// Where an opened rule begins: at the top, and at the left where it is too wide for the middle.
+const HOME_TOP = 50;
+const HOME_LEFT = 140;
 
 const snap = (v) => Math.round(v / GRID) * GRID;
 const lower = (text) => text.charAt(0).toLowerCase() + text.slice(1);
@@ -33,7 +42,10 @@ const lower = (text) => text.charAt(0).toLowerCase() + text.slice(1);
 const KINDS = {
   event: { name: 'Event', help: 'Starts when Milestone reports the chosen event.', family: 'event', in: null, out: 'event', make: () => ({ group: '', event: '', sources: [] }) },
   hook: { name: 'HTTP request arrives', help: 'Starts when another program calls the address of this node.', family: 'event', in: null, out: 'event', make: () => ({ key: '', auth: 'none', secret: {} }) },
+  modbus: { name: 'Modbus value', help: 'Reads a Modbus TCP device and starts when the value changes, or at every reading.', family: 'event', in: null, out: 'event', make: () => ({ host: '', port: 502, unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, every: 5, fires: 'change', name: 'value' }) },
+  metadata: { name: 'Metadata arrives', help: 'Starts when a metadata device sends what is chosen, live.', family: 'event', in: null, out: 'event', make: () => ({ device: '', what: 'object', where: [], picks: [], fires: 'begins' }) },
   time: { name: 'Time', help: 'Starts every so many minutes, or at a time of day.', family: 'event', in: null, out: 'event', make: () => ({ every: 60 }) },
+  button: { name: 'Button', help: 'Starts when somebody presses it on this page.', family: 'event', in: null, out: 'event', make: () => ({}) },
   schedule: { name: 'Schedule', help: 'True between two times of day, on the chosen days.', family: 'state', in: null, out: 'state', make: () => ({ from: '22:00', to: '06:00', days: [] }) },
   compare: { name: 'Compare a data point', help: 'True while a data point is as said.', family: 'state', in: null, out: 'state', make: () => ({ point: '', is: 'atleast', value: 1 }) },
   all: { name: 'All within', help: 'Passes once every input came within the time.', family: 'logic', in: 'joined', out: 'event', make: () => ({ within: 10 }) },
@@ -47,18 +59,18 @@ const KINDS = {
   trigger: { name: 'Trigger an event', help: 'Triggers a user-defined event of Milestone.', family: 'action', in: 'one', out: null, make: () => ({ event: '' }) },
   output: { name: 'Switch an output', help: 'Switches an output on or off.', family: 'action', in: 'one', out: null, make: () => ({ output: '', on: true }) },
   point: { name: 'Change a data point', help: 'Counts, switches or sets a data point.', family: 'action', in: 'one', out: null, make: () => ({ point: '', op: 'up', value: 1 }) },
+  modbusWrite: { name: 'Write to Modbus', help: 'Writes a coil or a register of a Modbus TCP device.', family: 'action', in: 'one', out: null, make: () => ({ host: '', port: 502, unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, value: 0 }) },
   http: { name: 'Send an HTTP request', help: 'Sends a GET or POST to an address.', family: 'action', in: 'one', out: null, make: () => ({ method: 'GET', url: '', content: 'json', auth: 'none', anyCertificate: false, secret: {} }) },
 };
-const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', point: 'database', hook: 'inbound', http: 'send' };
+export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', point: 'database', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip', button: 'play', metadata: 'shapes' };
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
-const widthGuess = (kind) => (shapeOf(kind) === 'pill' ? 210 : 140);
-const heightFor = (kind) => (shapeOf(kind) === 'chip' ? CHIP_H : PILL_H);
+const widthGuess = (kind) => (shapeOf(kind) === 'pill' ? 150 : 90);
+const heightFor = (kind) => (shapeOf(kind) === 'pill' ? PILL_H : CHIP_H);
 const FAMILIES = { event: 'Event', state: 'State', logic: 'Logic', action: 'Action' };
-/** What a kind of node is called in menus and panels, what it does in a line, and its family. */
+/** What a kind of node is called in menus and dialogs, and its family. */
 export const kindName = (kind) => KINDS[kind]?.name || kind;
-export const kindHelp = (kind) => KINDS[kind]?.help || '';
 export const familyName = (kind) => FAMILIES[KINDS[kind]?.family] || '';
 
 // ---------- words
@@ -74,13 +86,16 @@ function signInNeeds(node, need) {
 }
 
 /**
- * What stands on a node, in plain words from its parameters: { title, lines (at most three), missing }. The page hands
- * in the names it knows: the node's `label`, and for the wall `shown` ({ view, to }).
+ * What stands on a node, in plain words from its parameters: { title, lines (at most three), missing }. A node is
+ * `missing` where something is still to be chosen or a value is wrong (`problems`, which says it in the first line).
+ * The page hands in the names it knows: the node's `label`, and for the wall `shown` ({ view, to }), and the `nodes` of
+ * the rule.
  */
-export function nodeWords(node) {
+export function nodeWords(node, nodes = []) {
   const label = node.label || '';
+  const wrong = problems(node, nodes).map((p) => p.said);
   const need = []; // what is still to be chosen
-  const say = (title, ...lines) => ({ title, lines: [...need, ...lines.filter(Boolean)].slice(0, 3), missing: need.length > 0 });
+  const say = (title, ...lines) => ({ title, lines: [...wrong, ...need, ...lines.filter(Boolean)].slice(0, 3), missing: wrong.length + need.length > 0 });
   const chosen = (value, words) => { if (!value) need.push(words); };
   switch (node.kind) {
     case 'event': {
@@ -89,8 +104,32 @@ export function nodeWords(node) {
       return say(label || 'Event', node.event ? (n ? `${n} ${n === 1 ? 'source' : 'sources'}` : 'Any source') : '');
     }
     case 'hook': {
+      if ((node.picks || []).some((p) => !p.name || (p.from !== 'text' && !p.path))) need.push('Finish the values');
       signInNeeds(node, need);
       return say(label || 'HTTP request arrives', node.auth === 'none' ? 'No sign-in' : SIGN_INS[node.auth] || '');
+    }
+    case 'modbus': {
+      chosen(node.host, 'Write the host');
+      chosen(node.name, 'Name the value');
+      return say(label || `Modbus ${TABLES[node.table] || node.table} ${node.address}`, node.fires === 'always' ? `Every ${node.every} s` : 'When it changes');
+    }
+    case 'metadata': {
+      chosen(node.device, 'Choose the device');
+      if (node.what === 'event') chosen(node.topic, 'Write the topic');
+      const where = node.where || [];
+      const picks = node.picks || [];
+      // A row left wholly empty is dropped; one without its path, or without the value it asks for, is a draft.
+      if (where.some((w) => (w.path ? w.is !== 'there' && !w.value : !!w.value))) need.push('Finish the conditions');
+      if (picks.some((p) => !p.name !== !p.path)) need.push('Finish the values');
+      if (node.fires === 'change' && !picks.some((p) => p.name)) need.push('Pick a value');
+      // What an object is chosen by says more than "Object".
+      const sort = where.find((w) => w.path === 'Appearance/Class/Type' && w.is === 'is')?.value;
+      return say(label || 'Metadata arrives', node.deviceName || '', node.what === 'event' ? (node.topic || '').split('/').pop() : sort || 'Object');
+    }
+    case 'modbusWrite': {
+      chosen(node.host, 'Write the host');
+      if (node.from !== undefined) chosen(node.from, 'Choose the value');
+      return say(label || `Write ${TABLES[node.table] || node.table} ${node.address}`, modbusWrites(node));
     }
     case 'http': {
       chosen(node.url, 'Write the address');
@@ -98,15 +137,17 @@ export function nodeWords(node) {
       const host = hostOf(node.url);
       return say(label || 'Send HTTP request', host ? `${node.method} to ${host}` : '');
     }
+    case 'button': return say(label || 'Button', 'Press to start the rule');
     case 'time': {
       if (node.at) return say(`${daysList(node.days) || 'Every day'} at ${node.at}`);
       return say(node.every === 60 ? 'Every hour' : node.every === 1 ? 'Every minute' : `Every ${node.every} min`);
     }
     case 'schedule': return say(label || 'Schedule', `${node.from} to ${node.to}`, daysList(node.days) || 'Every day');
     case 'compare': {
-      chosen(node.point, 'Choose the data point');
-      const is = nodeKind(node) === 'switch' ? `Is ${node.is}` : nodeKind(node) === 'text' ? `Is exactly ${quoted(node.text, 24)}` : `${RELATIONS[node.is] || node.is} ${node.value}`;
-      return say(label || 'Data point', is);
+      const picked = node.pick !== undefined;
+      chosen(picked ? node.pick : node.point, picked ? 'Choose the value' : 'Choose the data point');
+      const is = node.is === 'missing' ? 'Is missing' : nodeKind(node) === 'switch' ? `Is ${node.is}` : nodeKind(node) === 'text' ? `Is exactly ${quoted(node.text, 24)}` : `${RELATIONS[node.is] || node.is} ${node.value}`;
+      return say(picked ? (node.pick ? `{${node.pick}}` : 'Picked value') : label || 'Data point', is);
     }
     case 'all': return say(`All within ${node.within} s`, label);
     case 'any': return say('Any of', label);
@@ -141,6 +182,10 @@ export function nodeWords(node) {
     case 'point': {
       chosen(node.point, 'Choose the data point');
       const value = node.value ?? (node.op === 'set' ? 0 : 1);
+      if (node.from !== undefined) {
+        chosen(node.from, 'Choose the value');
+        return say(node.from ? `Set to {${node.from}}` : 'Set', label);
+      }
       const does = nodeKind(node) === 'switch' ? { on: 'Switch on', off: 'Switch off', toggle: 'Switch over' }[node.op]
         : nodeKind(node) === 'text' ? `Set to ${quoted(node.text, 24)}`
           : node.op === 'set' ? `Set to ${value}` : `Count ${node.op === 'down' ? 'down' : 'up'} by ${value}`;
@@ -205,175 +250,6 @@ function foldsOf(rule) {
   return out;
 }
 
-/**
- * Nodes of one row, in their order, each as near to where it wants to be as the others let it: those that would cover
- * each other are moved together, around the middle of what they want. `items` are { want, width, gap } by their centre;
- * the answer is the centres.
- */
-function spread(items) {
-  const blocks = [];
-  for (const item of items) {
-    let block = { at: [0], items: [item], mid: item.want };
-    for (let before = blocks.at(-1); before; before = blocks.at(-1)) {
-      const last = before.items.at(-1);
-      const step = before.at.at(-1) + (last.width + block.items[0].width) / 2 + last.gap;
-      if (before.mid + step <= block.mid) break;
-      const at = [...before.at, ...block.at.map((a) => a + step)];
-      const all = [...before.items, ...block.items];
-      block = { at, items: all, mid: all.reduce((sum, x, i) => sum + x.want - at[i], 0) / all.length };
-      blocks.pop();
-    }
-    blocks.push(block);
-  }
-  return blocks.flatMap((b) => b.at.map((a) => b.mid + a));
-}
-
-/**
- * Where "Tidy up" puts the nodes that are drawn: Map id → { x, y }. Each connected part is a column of its own, in rows
- * from top to bottom: a chain stands straight, what follows the same output side by side below it, what leads into the
- * same join side by side above it, and a state that is drawn to the right of what takes it. Actions that do not fit
- * side by side into `room` take a further row.
- */
-function layout(rule, { folded, widthOf, room }) {
-  const nodes = rule.nodes.filter((n) => !folded.has(n.id)).sort((a, b) => a.x - b.x || a.y - b.y);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const into = new Map(nodes.map((n) => [n.id, []]));
-  const outOf = new Map(nodes.map((n) => [n.id, []]));
-  for (const w of [...rule.wires].sort((a, b) => a.slot - b.slot)) {
-    if (!byId.has(w.from) || !byId.has(w.to)) continue;
-    into.get(w.to).push(w.from);
-    outOf.get(w.from).push(w.to);
-  }
-  const isState = (id) => KINDS[byId.get(id).kind].out === 'state';
-  const tallOf = (id) => heightFor(byId.get(id).kind);
-  const before = (id) => into.get(id).filter((f) => !isState(f));
-  const depth = new Map();
-  const deep = (id, on) => {
-    if (depth.has(id)) return depth.get(id);
-    if (on.has(id)) return 0; // a circle cannot be made here; a stored one must not hang the page
-    on.add(id);
-    const d = Math.max(0, ...before(id).map((from) => deep(from, on) + 1));
-    depth.set(id, d);
-    return d;
-  };
-  for (const n of nodes) deep(n.id, new Set());
-  // What starts something stands right above what it starts.
-  for (const n of nodes) {
-    if (!into.get(n.id).length && outOf.get(n.id).length) depth.set(n.id, Math.max(0, Math.min(...outOf.get(n.id).map((to) => depth.get(to))) - 1));
-  }
-
-  const seen = new Set();
-  const places = new Map();
-  let left = 0;
-  const parts = [];
-  for (const first of nodes) {
-    if (seen.has(first.id)) continue;
-    const part = [first.id];
-    seen.add(first.id);
-    for (const id of part) {
-      for (const next of [...into.get(id), ...outOf.get(id)]) if (!seen.has(next)) { seen.add(next); part.push(next); }
-    }
-    parts.push(part);
-  }
-  for (const part of parts) {
-    // The order from left to right: that of the inputs, followed back from the ends.
-    const order = new Map();
-    const visit = (id) => {
-      if (order.has(id)) return;
-      order.set(id, 0);
-      for (const from of into.get(id)) visit(from);
-      order.set(id, order.size);
-    };
-    part.filter((id) => !outOf.get(id).length).sort((a, b) => byId.get(a).x - byId.get(b).x).forEach(visit);
-    part.forEach(visit);
-
-    const flow = part.filter((id) => !isState(id)).sort((a, b) => order.get(a) - order.get(b));
-    const byDepth = [];
-    for (const id of flow) (byDepth[depth.get(id)] ||= []).push(id);
-    const rows = []; // { ids, split }
-    for (const ids of byDepth.filter(Boolean)) {
-      const wide = ids.reduce((sum, id) => sum + widthOf(id) + BESIDE, -BESIDE);
-      if (wide <= room || ids.some((id) => outOf.get(id).length)) { rows.push({ ids }); continue; }
-      let row = [];
-      let used = 0;
-      for (const id of ids) {
-        if (row.length && used + 12 + widthOf(id) > room) { rows.push({ ids: row, split: true }); row = []; used = 0; }
-        used += (row.length ? 12 : 0) + widthOf(id);
-        row.push(id);
-      }
-      rows.push({ ids: row, split: true });
-    }
-
-    const at = new Map(); // id → centre
-    const gapOf = (row) => (row.split ? 12 : BESIDE);
-    const settle = (row, want) => {
-      const items = row.ids.map((id) => ({ want: want(id), width: widthOf(id), gap: gapOf(row) }));
-      spread(items).forEach((x, i) => at.set(row.ids[i], x));
-    };
-    const mean = (ids, or) => (ids.length ? ids.reduce((sum, id) => sum + at.get(id), 0) / ids.length : or);
-    for (const row of rows) {
-      let x = 0;
-      for (const id of row.ids) { at.set(id, x + widthOf(id) / 2); x += widthOf(id) + gapOf(row); }
-    }
-    const down = () => { for (const row of rows) settle(row, (id) => mean(before(id), at.get(id))); };
-    for (let pass = 0; pass < 4; pass += 1) {
-      down();
-      for (const row of [...rows].reverse()) settle(row, (id) => mean(outOf.get(id), at.get(id)));
-    }
-    down();
-    // The wire to a further row of actions runs down between two of the row above it.
-    for (const row of rows) {
-      if (!row.split || row.ids.length !== 2) continue;
-      const axis = mean(before(row.ids[0]), null);
-      if (axis === null) continue;
-      at.set(row.ids[0], axis - 6 - widthOf(row.ids[0]) / 2);
-      at.set(row.ids[1], axis + 6 + widthOf(row.ids[1]) / 2);
-    }
-
-    const mid = new Map(); // id → height of its centre
-    let bottom = 20;
-    rows.forEach((row, i) => {
-      const tall = Math.max(...row.ids.map(tallOf));
-      const top = bottom + (!i ? 0 : row.split && rows[i - 1].split ? 16 : GAP);
-      for (const id of row.ids) mid.set(id, top + tall / 2);
-      bottom = top + tall;
-    });
-    // A state that is drawn stands beside what takes it, below another that is there.
-    let under = -Infinity;
-    for (const id of part.filter(isState).sort((a, b) => order.get(a) - order.get(b))) {
-      const takers = outOf.get(id).filter((to) => mid.has(to));
-      let y = takers.length ? takers.reduce((sum, to) => sum + mid.get(to), 0) / takers.length : 20 + CHIP_H / 2;
-      y = Math.max(y, under + CHIP_H + 12);
-      const beside = [...mid.keys()].filter((o) => Math.abs(mid.get(o) - y) < (tallOf(o) + CHIP_H) / 2 + 4);
-      const right = Math.max(...beside.map((o) => at.get(o) + widthOf(o) / 2), ...takers.map((o) => at.get(o) + widthOf(o) / 2), -30);
-      at.set(id, right + 30 + widthOf(id) / 2);
-      mid.set(id, y);
-      under = y;
-    }
-
-    const least = Math.min(...part.map((id) => at.get(id) - widthOf(id) / 2));
-    for (const id of part) places.set(id, { x: left + at.get(id) - least, y: Math.round(mid.get(id) - LINE) });
-    left += Math.max(...part.map((id) => at.get(id) + widthOf(id) / 2)) - least + APART;
-  }
-  // A margin at the left, a small one where the drawing needs the whole width.
-  const margin = left - APART > room - 14 ? 6 : 20;
-  for (const p of places.values()) p.x = snap(p.x + margin - AXIS);
-  return places;
-}
-
-/**
- * Whether a rule was arranged from left to right: it is wider than high, its wires run mostly to the right and none runs
- * straight down (what follows one output side by side, from top to bottom, has one of those).
- */
-function sideways(rule) {
-  const at = new Map(rule.nodes.map((n) => [n.id, n]));
-  const wires = rule.wires.filter((w) => at.has(w.from) && at.has(w.to) && KINDS[at.get(w.from).kind].out === 'event')
-    .map((w) => ({ dx: at.get(w.to).x - at.get(w.from).x, dy: at.get(w.to).y - at.get(w.from).y }));
-  const span = (key) => Math.max(...rule.nodes.map((n) => n[key])) - Math.min(...rule.nodes.map((n) => n[key]));
-  return wires.filter((w) => w.dx > Math.abs(w.dy)).length * 2 > wires.length
-    && !wires.some((w) => Math.abs(w.dx) < 60 && w.dy > 40) && span('x') > span('y');
-}
-
 /** The entry of `list` ({ key, x, y }) nearest to `at` in the direction of an arrow key, or null. */
 function nearest(list, at, key) {
   const [ax, ay] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[key];
@@ -414,13 +290,24 @@ const svgEl = (tag, cls) => {
   return el;
 };
 
+let canvases = 0; // how many canvases this page has made: each gets element ids of its own
+
 /**
- * The canvas of a rule. `onChange(rule)` after every change, `onSelect(node | null, { enter })` when another node is
- * selected or the selected one was changed by undo or redo, and with `enter` when Enter asks for its settings.
- * `describe(node)` gives { title, lines, missing }.
+ * The icon of a node, which is the way into its dialog: a press on it that does not move opens it (`down`, `up`), so it
+ * has no click of its own, and a chip that is drawn anew by being chosen still gets it. A `dot` is that of the 22 px pills.
  */
-export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = {}) {
-  const uid = `xr${Math.random().toString(36).slice(2, 8)}`;
+const settingsButton = (kind, title, dot) => h('button', { class: `xr-set${dot ? ' xr-dot' : ''}`, type: 'button', tabindex: '-1', title: `Settings of “${title}”`, 'aria-label': `Settings of “${title}”` },
+  icon(ICONS[kind], 'i xr-kind'), icon('edit', 'i xr-pen'));
+
+/**
+ * The canvas of a rule. `onZoom(percent)` when the zoom is set; the view is of the open canvas alone, not of the rule.
+ * `onChange(rule)` after every change, `onSettings(id)` when the dialog of a node is asked for
+ * (a double press, Enter, a press on its icon, its menu, or a node just added that lacks something).
+ * `describe(node)` gives { title, lines, missing }. `press(id)` presses a "Button" node, `pressBlocked()` says why that
+ * is not possible now, or ''. `nodeEntries(node)` are the page's own entries of the menu of a node.
+ */
+export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = nodeWords, press, pressBlocked = () => '', nodeEntries = () => [] } = {}) {
+  const uid = `xr${++canvases}`; // the prefix of this canvas's element ids, nothing secret
   let data = null; // the rule, a copy of our own
   let past = []; // earlier { nodes, wires } as text, for undo
   let future = [];
@@ -428,37 +315,34 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   let lit = null; // Set of ids
   let selected = null; // { node: id } or { wire: key }
   let act = null; // a drag, a pan or a wire being made
-  let origin = { x: 0, y: 0 }; // where the canvas begins, left of or above 0 for a rule that has nodes there
+  let pan = { x: 0, y: 0 }; // where the point 0, 0 of the canvas lies in the view, in screen pixels
+  let zoom = 100; // per cent
+  let turned = 0; // of the wheel, not yet a step
+  let unaimed = false; // the rule was taken before the canvas had a size
   const views = new Map(); // id → { el, status, height }
   const wires = new Map(); // key → { line, hit, group, wire }, those that are drawn
   let folded = new Map(); // state node → the "Only if" it is said in (foldsOf), as last drawn
   let subsDrawn = ''; // what the conditions beside the chosen "Only if" were drawn from
-  let old = false; // the rule was opened arranged from left to right, and nothing was said to that yet
   const flashing = new Map(); // element → timer
   let plusKey = null;
   let plusTimer = 0;
   let menu = null;
   let highest = 0; // the highest number of a node id the rule has had while it is edited: none is handed out again
-  let stretch = null; // { id, at } of the last change the page made to one node: more of the same is one step
 
   const svg = svgEl('svg', 'xr-wires');
   svg.setAttribute('aria-hidden', 'true');
   const draft = svgEl('path', 'xr-wire xr-draft');
   const boxes = h('div', {});
   const subs = h('div', { class: 'xr-subs', hidden: true });
-  const plus = h('button', { class: 'xr-plus', type: 'button', tabindex: '-1', hidden: true, 'aria-label': 'Add a node into this wire', title: 'Add a node into this wire' }, '+');
+  const plus = h('button', { class: 'xr-plus', type: 'button', tabindex: '-1', hidden: true, 'aria-label': 'Add a node into this wire', title: 'Add a node into this wire' }, icon('plus'));
   const world = h('div', { class: 'xr-world' });
   world.append(svg, boxes, subs, plus);
-  const space = h('div', { class: 'xr-space' }, world);
-  const scroll = h('div', { class: 'xr-scroll', tabindex: '0', role: 'application', 'aria-label': 'The nodes of the rule. Arrow keys choose a node, A adds one, C starts a wire.' }, space);
+  const viewport = h('div', { class: 'xr-view', tabindex: '0', role: 'application', 'aria-label': 'The nodes of the rule. Arrow keys choose a node, A adds one, C starts a wire.' }, world);
   const hint = h('div', { class: 'xr-hint', hidden: true }, h('p', {}, 'Add an event to start a rule.'),
-    h('button', { class: 'pill small', type: 'button', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); addMenu(r.left, r.bottom + 4); } }, 'Add…'));
+    h('button', { class: 'pill small', type: 'button', onclick: () => openAdd() }, 'Add…'));
   const legend = h('div', { class: 'xr-legend', 'aria-hidden': 'true' }, h('span', {}, h('i', {}), 'State, true or false'));
   const live = h('div', { class: 'xr-live', 'aria-live': 'polite' });
-  const notice = h('div', { class: 'xr-old', hidden: true }, h('span', {}, 'This rule was arranged from left to right. Tidy up arranges it from top to bottom.'),
-    h('button', { class: 'pill tiny', type: 'button', onclick: () => { tidy(); scroll.focus({ preventScroll: true }); } }, 'Tidy up'),
-    h('button', { class: 'xr-x', type: 'button', 'aria-label': 'Close', title: 'Close', onclick: () => { noticed(false); scroll.focus({ preventScroll: true }); } }, icon('close')));
-  const el = h('div', { class: 'xr' }, notice, scroll, hint, legend, live);
+  const el = h('div', { class: 'xr' }, viewport, hint, legend, live);
 
   const nodeOf = (id) => data.nodes.find((n) => n.id === id);
   const keyOf = (w) => `${w.from}>${w.to}:${w.slot}`;
@@ -507,31 +391,97 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     const f = shapeOf(node.kind) === 'join' ? (Math.max(0, ports.indexOf(slot)) + 1) / (ports.length + 1) : 0.5;
     return { x: b.x + b.w * f, y: b.y, side: 'top', f };
   }
-  /** A point of the window on the canvas. */
-  const toWorld = (e) => { const r = world.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-  const toWindow = (p) => { const r = world.getBoundingClientRect(); return { x: r.left + p.x, y: r.top + p.y }; };
+  /** A point of the window on the canvas, and back: `world` is moved and scaled, its box begins at 0, 0 of the canvas. */
+  const toWorld = (e) => { const r = world.getBoundingClientRect(); return { x: (e.clientX - r.left) * 100 / zoom, y: (e.clientY - r.top) * 100 / zoom }; };
+  const toWindow = (p) => { const r = world.getBoundingClientRect(); return { x: r.left + p.x * zoom / 100, y: r.top + p.y * zoom / 100 }; };
 
-  function size() {
-    let right = 0;
-    let bottom = 0;
-    for (const n of drawn()) {
-      const b = boxOf(n);
-      right = Math.max(right, b.x + b.w);
-      bottom = Math.max(bottom, b.y + b.h);
-    }
-    if (!subs.hidden) {
-      right = Math.max(right, subs.offsetLeft + subs.offsetWidth);
-      bottom = Math.max(bottom, subs.offsetTop + subs.offsetHeight);
-    }
-    space.style.width = `${right - origin.x + 4}px`;
-    space.style.height = `${bottom - origin.y + 16}px`;
+  // ---------- the view
+
+  /** What the drawn nodes take up on the canvas, or null. */
+  function bounds() {
+    const boxed = drawn().map(boxOf);
+    if (!subs.hidden) boxed.push({ x: subs.offsetLeft, y: subs.offsetTop, w: subs.offsetWidth, h: subs.offsetHeight });
+    if (!boxed.length) return null;
+    return { left: Math.min(...boxed.map((b) => b.x)), top: Math.min(...boxed.map((b) => b.y)), right: Math.max(...boxed.map((b) => b.x + b.w)), bottom: Math.max(...boxed.map((b) => b.y + b.h)) };
   }
 
-  /** Takes the widths as they are; true where one of them changed. */
+  /** The stage and the dots behind it, which move and grow with it. */
+  function applyView() {
+    const z = zoom / 100;
+    const [x, y] = [Math.round(pan.x), Math.round(pan.y)];
+    world.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+    viewport.style.backgroundPosition = `${x}px ${y}px`;
+    viewport.style.backgroundSize = `${20 * z}px ${20 * z}px`;
+    viewport.style.setProperty('--xr-dot', `${Math.max(0.7, z)}px`); // smaller dots are not seen
+  }
+
+  /** Moves the view, no further than leaves some of the rule in sight. */
+  function panTo(x, y) {
+    const b = bounds();
+    const within = (at, size, lo, hi) => {
+      const seen = Math.min(SEEN, size / 2);
+      return Math.min(Math.max(at, seen - hi * zoom / 100), size - seen - lo * zoom / 100);
+    };
+    const { clientWidth: w, clientHeight: tall } = viewport;
+    pan = b && w ? { x: within(x, w, b.left, b.right), y: within(y, tall, b.top, b.bottom) } : { x, y };
+    applyView();
+  }
+
+  /** Zooms to `percent`; the point of the window at `cx`, `cy` stays where it is. */
+  function zoomTo(percent, cx, cy) {
+    const next = Math.min(ZOOM_MOST, Math.max(ZOOM_LEAST, percent));
+    if (next === zoom) return;
+    const r = viewport.getBoundingClientRect();
+    const [px, py] = [cx - r.left, cy - r.top];
+    const by = next / zoom;
+    zoom = next;
+    panTo(px - (px - pan.x) * by, py - (py - pan.y) * by);
+    onZoom?.(zoom);
+  }
+
+  function resetZoom() {
+    const r = viewport.getBoundingClientRect();
+    zoomTo(100, r.left + r.width / 2, r.top + r.height / 2);
+    viewport.focus({ preventScroll: true }); // the button that was pressed is gone
+  }
+
+  /**
+   * The view a rule is opened in: at 100 %, at the top middle, where its first node was put too. One that is too wide for that
+   * begins at the left, clear of the tools also when its nodes grow by the live values that come later.
+   */
+  function home() {
+    const b = bounds();
+    const w = viewport.clientWidth;
+    zoom = 100;
+    pan = b ? { x: Math.round(Math.max(HOME_LEFT - b.left, (w - b.left - b.right) / 2)), y: HOME_TOP - b.top } : { x: 0, y: 0 };
+    unaimed = !w;
+    applyView();
+    onZoom?.(zoom);
+  }
+
+  /** The wheel zooms, and so does the pinch of a trackpad, which comes as the wheel with Ctrl and in small steps. */
+  function wheel(e) {
+    e.preventDefault(); // the page does not scroll
+    if (act && act.type !== 'wire') return; // a drag counts from where it began
+    const by = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1);
+    if (!by) return;
+    turned = Math.sign(by) === Math.sign(turned) ? turned + by : by;
+    if (Math.abs(turned) < (e.ctrlKey ? 10 : 40)) return;
+    zoomTo(zoom - Math.sign(turned) * ZOOM_STEP, e.clientX, e.clientY);
+    turned = 0;
+    if (act?.moved) wireAim(wireTarget(e), toWorld(e));
+  }
+
+  /**
+   * Takes the widths as they are at rest; true where one of them changed. A node that is pointed at or chosen says more
+   * and grows to the right: it is placed, and wired, by what it is without that.
+   */
   function measureWidths() {
     let other = false;
     for (const v of views.values()) {
+      v.el.classList.add('xr-rest');
       const width = v.el.offsetWidth || v.width;
+      v.el.classList.remove('xr-rest');
       if (width !== v.width) { v.width = width; other = true; }
     }
     return other;
@@ -543,7 +493,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       for (const view of wires.values()) drawWire(view);
       drawSubs();
     }
-    size();
+    if (unaimed) home();
   }
 
   /** The box of a node where it shows: its own, or its place beside the "Only if". */
@@ -557,20 +507,20 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
 
   function reveal(id) {
     const b = shownBox(id);
-    if (!b || !scroll.clientWidth) return;
-    const x = b.x - origin.x;
-    const y = b.y - origin.y;
-    if (x < scroll.scrollLeft) scroll.scrollLeft = x - 20;
-    else if (x + b.w > scroll.scrollLeft + scroll.clientWidth) scroll.scrollLeft = x + b.w + 20 - scroll.clientWidth;
-    if (y < scroll.scrollTop) scroll.scrollTop = y - 20;
-    else if (y + b.h > scroll.scrollTop + scroll.clientHeight) scroll.scrollTop = y + b.h + 20 - scroll.clientHeight;
+    if (!b || !viewport.clientWidth) return;
+    const along = (at, from, length, size) => {
+      const lo = at + from * zoom / 100;
+      const hi = lo + length * zoom / 100;
+      return lo < 0 ? at + 20 - lo : hi > size ? at + size - 20 - hi : at;
+    };
+    panTo(along(pan.x, b.x, b.w, viewport.clientWidth), along(pan.y, b.y, b.h, viewport.clientHeight));
   }
 
   // ---------- drawing
 
   /** What a condition says inside its "Only if" and on its own chip. */
   function conditionWords(node) {
-    const words = describe(node);
+    const words = describe(node, data.nodes);
     if (words.missing) return { text: lower(words.lines[0] || words.title), missing: true };
     if (node.kind === 'compare') return { text: `${words.title} ${lower(words.lines[0] || '')}` };
     const [times, days] = words.lines;
@@ -582,22 +532,24 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
 
   function drawNode(node, v) {
     const kind = KINDS[node.kind];
-    const words = describe(node);
+    const words = describe(node, data.nodes);
     const shape = shapeOf(node.kind);
     const conditions = node.kind === 'only' ? conditionsOf(node.id) : [];
-    const missing = words.missing || conditions.some((c) => describe(c).missing);
+    const wanting = [words, ...conditions.map((c) => describe(c, data.nodes))].find((w) => w.missing);
+    const missing = !!wanting;
     v.el.className = `xr-node xr-${shape} xr-k-${node.kind} xr-f-${kind.family}${missing ? ' xr-missing' : ''}`;
     const inputs = data.wires.filter((w) => w.to === node.id).length;
     const count = kind.in === 'joined' || kind.in === 'only' ? `, ${inputs} ${inputs === 1 ? 'input' : 'inputs'}` : '';
-    v.el.setAttribute('aria-label', `${FAMILIES[kind.family]}: ${[words.title, ...words.lines, ...conditions.map((c) => conditionWords(c).text)].join(', ')}${count}${missing ? ', something is still to choose' : ''}`);
-    const warn = missing ? icon('warn', 'xr-warn') : null;
-    v.title = h(shape === 'chip' ? 'span' : 'div', { class: 'xr-title' });
-    v.status = h(shape === 'chip' ? 'span' : 'div', { class: 'xr-status' });
-    v.line = shape === 'chip' ? null : h('div', { class: 'xr-line' });
-    v.el.style.minWidth = shape === 'join' ? `${Math.max(110, 28 * inputsOf(node).length)}px` : '';
-    /** A port at `f` along a side of the node. */
+    v.el.setAttribute('aria-label', `${FAMILIES[kind.family]}: ${[words.title, ...words.lines, ...conditions.map((c) => conditionWords(c).text)].join(', ')}${count}${missing ? `, ${wanting.lines[0]}` : ''}`);
+    const warn = missing ? h('span', { class: 'xr-warn', title: wanting.lines[0] }, icon('warn')) : null;
+    v.title = h('span', { class: 'xr-title' });
+    v.status = h('span', { class: 'xr-status' });
+    v.line = h('span', { class: 'xr-line' });
+    v.el.style.minWidth = shape === 'join' ? `${Math.max(70, 20 * (inputsOf(node).length + 1))}px` : '';
+    /** A port at `f` along a side of the node, of its width at rest (`--xr-w`, inside the border). */
+    const along = (f) => `calc((var(--xr-w) - 2px) * ${f})`;
     const put = (port, side, f) => {
-      port.style.left = side === 'top' || side === 'bottom' ? `${f * 100}%` : side === 'left' ? '0' : '100%';
+      port.style.left = side === 'top' || side === 'bottom' ? along(f) : side === 'left' ? '0' : along(1);
       port.style.top = side === 'left' || side === 'right' ? `${f * 100}%` : side === 'top' ? '0' : '100%';
       return port;
     };
@@ -609,27 +561,46 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       return [port, put(h('span', { class: 'xr-portcap', 'aria-hidden': 'true' }, String(i + 1)), at.side, at.f)];
     });
     let out = null;
+    let after = null;
     if (kind.out) {
-      out = put(h('i', { class: `xr-port xr-out xr-s-${kind.out}${data.wires.some((w) => w.from === node.id) ? ' xr-taken' : ''}` }), kind.out === 'state' ? 'left' : 'bottom', 0.5);
+      const taken = data.wires.some((w) => w.from === node.id);
+      const side = kind.out === 'state' ? 'left' : 'bottom';
+      out = put(h('i', { class: `xr-port xr-out xr-s-${kind.out}${taken ? ' xr-taken' : ''}` }), side, 0.5);
+      // Below the port, aside where a wire already runs down from it. Before the port, which lies on top of its stub.
+      after = put(h('span', { class: `xr-after${taken ? ' xr-aside' : ''}` }, h('button', { type: 'button', tabindex: '-1', title: 'Add a node after this one', 'aria-label': 'Add a node after this one', onclick: () => { viewport.focus({ preventScroll: true }); openAfter(node.id); } }, icon('plus'))), side, 0.5);
     }
-    const inside = shape === 'chip' ? [icon(ICONS[node.kind], 'xr-ico'), v.title, v.status, warn]
-      : [shape === 'pill' ? h('span', { class: 'xr-badge' }, icon(ICONS[node.kind])) : null,
-        h('div', { class: 'xr-text' }, h('div', { class: 'xr-head-line' }, v.title, warn), v.line, v.status)];
-    v.el.replaceChildren(...[...inside, ...ports, out].filter(Boolean));
+    const pressed = node.kind === 'button' ? h('button', { class: 'xr-press', type: 'button', tabindex: '-1', onclick: () => press?.(node.id) }, 'Press') : null;
+    const inside = [settingsButton(node.kind, words.title, shape !== 'pill'), v.title, warn, v.line, v.status, pressed];
+    v.el.replaceChildren(...[...inside, ...ports, after, out].filter(Boolean));
     drawStatus(node.id);
+    if (pressed) paintPress();
   }
 
-  /** The words of a node that may change with what runs: its second line, or what a chip says after the dot. */
+  /** The buttons of the "Button" nodes: off where the page says why. */
+  function paintPress() {
+    const why = pressBlocked();
+    for (const b of boxes.querySelectorAll('.xr-press')) {
+      b.disabled = !!why;
+      if (why) b.dataset.tip = why; else delete b.dataset.tip;
+    }
+  }
+
+  /** The words of a node: what it says when pointed at, and what may change with what runs, which shows at rest. */
   function drawStatus(id) {
     const v = views.get(id);
     const node = nodeOf(id);
     if (!v?.status || !node) return;
-    const words = describe(node);
+    const words = describe(node, data.nodes);
     const shape = shapeOf(node.kind);
     const lines = status[id]?.lines || [];
     const tone = lines.some((l) => l.tone === 'bad') ? 'bad' : ['ok', 'off'].find((t) => lines.every((l) => l.tone === t)) || '';
     const tip = lines.map((l) => l.text).join('\n');
     const said = (text, how = tone) => h('div', { class: `xr-said${how ? ` xr-${how}` : ''}`, title: tip }, h('i', {}), h('span', {}, text));
+    // What is still to be chosen or wrong shows at rest; a state chip says it in its own words.
+    if (shape === 'chip') {
+      v.line.textContent = words.missing && KINDS[node.kind].out !== 'state' ? words.lines[0] : '';
+      v.line.hidden = !v.line.textContent;
+    }
     if (shape !== 'chip') {
       // The first of a node's lines says what is still to choose; the rest are its parameters.
       const quiet = words.missing ? words.lines[0] : words.lines.join(' · ');
@@ -637,7 +608,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       v.title.title = words.title;
       v.line.textContent = quiet;
       v.line.title = words.lines.join('\n');
-      v.line.hidden = lines.length > 0 || !quiet;
+      v.line.hidden = !quiet;
       const seen = shape === 'join' && lines.every((l) => typeof l.seen === 'boolean') ? lines.filter((l) => l.seen).length : null;
       v.status.replaceChildren(...(!lines.length ? [] : seen === null ? [said(lines.map((l) => l.text).join(' · '))] : [said(`${seen} of ${lines.length} seen`, seen === lines.length ? 'ok' : 'off')]));
       return;
@@ -670,21 +641,21 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     subs.hidden = !id;
     if (!id) { subsDrawn = ''; subs.replaceChildren(); return; }
     const all = conditionsOf(id);
-    const list = all.filter((c) => folded.has(c.id)).map((c) => ({ id: c.id, kind: c.kind, ...conditionWords(c), on: truthOf(c.id) }));
+    const list = all.filter((c) => folded.has(c.id)).map((c) => ({ id: c.id, kind: c.kind, name: describe(c, data.nodes).title, ...conditionWords(c), on: truthOf(c.id) }));
     const more = all.length < CONDITIONS_AT_MOST;
     const from = JSON.stringify([id, selected.node, more, list]);
     // Only what changed is drawn anew: a press on a button that is replaced gets no click.
     if (from !== subsDrawn) {
       subsDrawn = from;
       subs.replaceChildren(...list.map((c) => h('div', { class: `xr-sub${c.missing ? ' xr-missing' : ''}${selected.node === c.id ? ' xr-sel' : ''}`, id: `${uid}-${c.id}`, dataset: { id: c.id }, title: c.text },
-        icon(ICONS[c.kind], 'xr-ico'), h('span', { class: 'xr-subtext' }, c.text), truth(c.on),
+        settingsButton(c.kind, c.name, true), h('span', { class: 'xr-subtext' }, c.text), truth(c.on),
         h('button', { class: 'xr-x', type: 'button', 'aria-label': `Remove the condition ${c.text}`, title: 'Remove this condition', onclick: () => removeCondition(c.id) }, icon('close')),
         h('i', { class: 'xr-port xr-out xr-s-state xr-taken' }))),
       ...(more ? [h('button', { class: 'xr-addcond', type: 'button', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); conditionMenu(r.left, r.bottom + 4, id); } }, '+ condition')] : []));
     }
     const b = boxOf(nodeOf(id));
     subs.style.left = `${b.x + b.w + 12}px`;
-    subs.style.top = `${b.y + 1}px`;
+    subs.style.top = `${b.y}px`;
   }
 
   function position(node) {
@@ -693,12 +664,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     v.el.style.left = `${b.x}px`;
     v.el.style.top = `${b.y}px`;
     v.el.style.height = `${b.h}px`;
-  }
-
-  function noticed(on) {
-    old = on;
-    notice.hidden = !on;
-    el.classList.toggle('xr-sideways', on);
+    v.el.style.setProperty('--xr-w', `${b.w}px`);
   }
 
   function drawWire(view) {
@@ -710,17 +676,8 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     if (plusKey === keyOf(view.wire)) placePlus(view);
   }
 
-  /** The canvas begins left of or above 0 where a node lies there. */
-  function place() {
-    const boxed = drawn().map(boxOf);
-    origin = { x: Math.min(0, ...boxed.map((b) => Math.floor(b.x - 6))), y: Math.min(0, ...boxed.map((b) => Math.floor(b.y - 20))) };
-    world.style.left = `${-origin.x}px`;
-    world.style.top = `${-origin.y}px`;
-  }
-
   function render() {
     folded = foldsOf(data);
-    place();
     for (const [id, v] of views) if (!nodeOf(id) || folded.has(id)) { sized.unobserve(v.el); v.el.remove(); views.delete(id); }
     for (const node of drawn()) {
       let v = views.get(node.id);
@@ -734,10 +691,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       position(node);
     }
     // Where a node lies and where its wires run depend on how wide it turned out.
-    if (measureWidths()) {
-      place();
-      for (const node of drawn()) position(node);
-    }
+    if (measureWidths()) for (const node of drawn()) position(node);
     wires.clear();
     plusHide();
     svg.replaceChildren();
@@ -755,9 +709,9 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     }
     svg.append(draft);
     hint.hidden = data.nodes.length > 0;
+    el.classList.toggle('xr-full', data.nodes.length >= NODES_AT_MOST);
     legend.hidden = ![...wires.values()].some((w) => KINDS[nodeOf(w.wire.from).kind].out === 'state');
     marks();
-    size();
   }
 
   /** The classes of selection and of the lit way, and the conditions that show under the chosen chip. */
@@ -769,36 +723,39 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     }
     for (const [key, view] of wires) {
       view.group.classList.toggle('xr-sel', selected?.wire === key);
+      view.group.classList.toggle('xr-near', !!selected?.node && (view.wire.from === selected.node || view.wire.to === selected.node));
       view.group.classList.toggle('xr-lit', !!lit && lit.has(view.wire.from) && lit.has(view.wire.to));
     }
     drawSubs();
-    size();
-    if (selected?.node) scroll.setAttribute('aria-activedescendant', `${uid}-${selected.node}`);
-    else scroll.removeAttribute('aria-activedescendant');
+    if (selected?.node) viewport.setAttribute('aria-activedescendant', `${uid}-${selected.node}`);
+    else viewport.removeAttribute('aria-activedescendant');
     if (selected?.wire && wires.has(selected.wire)) plusShow(selected.wire);
   }
 
   // ---------- selection and changes
 
   const picked = () => (selected?.node ? nodeOf(selected.node) : null);
-  const tell = (more) => onSelect?.(picked() ? copyOf(picked()) : null, more || {});
 
   function choose(next) {
-    const before = selected?.node || null;
     if (selected?.wire && next?.wire !== selected.wire) plusHide();
     selected = next;
-    if ((next?.node || null) !== before) stretch = null;
     marks();
-    if ((next?.node || null) !== before) tell();
   }
+
+  /** The node is chosen and its dialog asked for. */
+  function settings(id) {
+    if (!nodeOf(id)) return;
+    choose({ node: id });
+    onSettings?.(id);
+  }
+
+  /** A node just added opens its dialog where something of it must be chosen or typed before the rule can be on. */
+  const settle = (id) => { if (nodeOf(id) && describe(nodeOf(id), data.nodes).missing) onSettings?.(id); };
 
   /** After the rule was altered: a selection of what is gone ends, the canvas is drawn, the page hears of it. */
   function changed() {
-    const gone = (selected?.node && !nodeOf(selected.node)) || (selected?.wire && !data.wires.some((w) => keyOf(w) === selected.wire));
-    const was = !!selected?.node;
-    if (gone) selected = null;
+    if ((selected?.node && !nodeOf(selected.node)) || (selected?.wire && !data.wires.some((w) => keyOf(w) === selected.wire))) selected = null;
     render();
-    if (gone && was) tell();
     onChange?.(copyOf(data));
   }
 
@@ -811,7 +768,6 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   /** One step: what `alter` does to the rule can be undone at once. `quiet` adds it to the step before. */
   function change(alter, quiet) {
     stopAct();
-    stretch = null;
     const before = state();
     alter();
     const after = state();
@@ -823,13 +779,10 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
 
   function step(from, to) {
     stopAct();
-    stretch = null;
     if (!from.length) return;
-    const node = picked() && JSON.stringify(picked());
     to.push(bare(state()));
     Object.assign(data, restored(from.pop(), data.nodes));
     changed();
-    if (picked() && JSON.stringify(picked()) !== node) tell();
   }
   const undo = () => step(past, future);
   const redo = () => step(future, past);
@@ -883,8 +836,8 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   function add(kind, at, from, params) {
     if (!KINDS[kind] || full() || (from && wiresFull())) return null;
     const before = picked() && (folded.has(picked().id) ? nodeOf(folded.get(picked().id)) : picked());
-    // Below what was chosen; beside it where nothing can follow it.
-    const near = !before ? { x: origin.x + scroll.scrollLeft + 20 + widthGuess(kind) / 2 - AXIS, y: origin.y + scroll.scrollTop + 20 }
+    // Below what was chosen; beside it where nothing can follow it; else at the top middle of what is in sight, clear of the tools.
+    const near = !before ? { x: snap((viewport.clientWidth / 2 - pan.x) * 100 / zoom - AXIS), y: snap((HOME_TOP - pan.y) * 100 / zoom) }
       : KINDS[before.kind].out === 'event' ? belowOf(before, kind) : { x: before.x, y: before.y };
     const node = { ...make(kind, at || freePlace(near, kind)), ...params };
     change(() => {
@@ -894,6 +847,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     });
     choose({ node: node.id });
     reveal(node.id);
+    settle(node.id);
     return node.id;
   }
 
@@ -916,6 +870,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     });
     choose({ node: node.id });
     reveal(node.id);
+    settle(node.id);
   }
 
   /** A new state node as a condition of an "Only if", said in its chip from the start. */
@@ -932,6 +887,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     });
     choose({ node: node.id });
     reveal(node.id);
+    settle(node.id);
   }
 
   function removeCondition(id) {
@@ -942,7 +898,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       closeSlots(data);
     });
     choose({ node: only });
-    scroll.focus({ preventScroll: true });
+    viewport.focus({ preventScroll: true });
   }
 
   const connect = (from, to, slot) => !wiresFull() && change(() => { if (fits(data, from, to, slot)) data.wires.push({ from, to, slot }); });
@@ -960,16 +916,6 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     });
   }
 
-  function tidy() {
-    noticed(false);
-    change(() => {
-      const places = layout(data, { folded, widthOf, room: (scroll.clientWidth || 10000) - 10 });
-      for (const n of data.nodes) Object.assign(n, places.get(n.id));
-    });
-    scroll.scrollLeft = 0;
-    scroll.scrollTop = 0;
-  }
-
   // ---------- menus
 
   function openMenu(x, y, items, title) {
@@ -981,24 +927,37 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   const LOGIC = ofFamily('logic');
   const ACTIONS = ofFamily('action');
 
-  /** "Add a node": the four families, each with its kinds. */
-  function addMenu(x, y, at) {
-    openMenu(x, y, Object.entries(FAMILIES).map(([family, label]) => ({ label, items: entries(ofFamily(family), (k) => add(k, at)) })), 'Add a node');
+  /** "Add a node" (xadd.js): every kind, or those of `only` under `title`; `run(kind)` puts the chosen one. */
+  function openAdd({ only, title, run = (k) => add(k) } = {}) {
+    menu = addDialog({ kinds: KINDS, families: FAMILIES, icons: ICONS, full: data.nodes.length >= NODES_AT_MOST, only, title, add: run });
   }
 
   const conditionMenu = (x, y, only) => openMenu(x, y, entries(ofFamily('state'), (k) => addCondition(only, k)), 'Add a condition');
 
-  /** What can follow the output of `from`; the chosen one comes at `at`, wired. */
-  function followMenu(x, y, from, at) {
+  /** The kinds that can be wired to the output of `from`. */
+  const followsOf = (from) => (KINDS[nodeOf(from).kind].out === 'event' ? [...LOGIC, ...ACTIONS] : ['only']);
+
+  /** What can follow the output of `from`; the chosen one comes at `at`, or below it, wired. */
+  function openAfter(from, at) {
     if (wiresFull()) return;
-    const event = KINDS[nodeOf(from).kind].out === 'event';
-    const run = (k) => {
-      const node = nodeOf(from);
-      // A drop near the wire straight down lands on it.
-      const near = at && Math.abs(at.x - node.x) <= 40 ? { x: node.x, y: at.y } : at;
-      add(k, near || freePlace(KINDS[node.kind].out === 'event' ? belowOf(node, k) : { x: node.x, y: node.y + PILL_H + GAP }, k), from);
-    };
-    openMenu(x, y, event ? [...entries(LOGIC, run), { sep: true }, ...entries(ACTIONS, run)] : entries(['only'], run), `What can follow this ${event ? 'event' : 'state'}`);
+    openAdd({
+      only: followsOf(from),
+      title: `Add after “${describe(nodeOf(from)).title}”`,
+      run: (k) => {
+        const node = nodeOf(from);
+        if (!node) return; // gone while the dialog was open
+        // A drop near the wire straight down lands on it.
+        const near = at && Math.abs(at.x - node.x) <= 40 ? { x: node.x, y: at.y } : at;
+        add(k, near || freePlace(KINDS[node.kind].out === 'event' ? belowOf(node, k) : { x: node.x, y: node.y + PILL_H + GAP }, k), from);
+      },
+    });
+  }
+
+  /** The menu of a node: "Settings…", the page's entries and "Delete", which does what the Delete key does. */
+  function nodeMenu(id, x, y) {
+    choose({ node: id });
+    const del = () => { if (!nodeOf(id)) return; choose({ node: id }); remove(); viewport.focus({ preventScroll: true }); };
+    openMenu(x, y, [{ label: 'Settings…', icon: 'edit', run: () => settings(id) }, ...nodeEntries(copyOf(nodeOf(id))), { label: 'Delete', icon: 'trash', danger: true, run: del }], describe(nodeOf(id)).title);
   }
 
   // ---------- the "+" on a wire
@@ -1031,9 +990,8 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   plus.addEventListener('click', () => {
     const key = plusKey;
     if (!key) return;
-    const r = plus.getBoundingClientRect();
-    const run = (k) => insert(k, key);
-    openMenu(r.right + 4, r.top, [...entries(['once', 'wait', 'only'], run), { sep: true }, ...entries(['all', 'any', 'order'], run)], 'Add into this wire');
+    viewport.focus({ preventScroll: true }); // the dialog gives the focus back to the canvas
+    openAdd({ only: INTO_WIRE, title: 'Add into this wire', run: (k) => insert(k, key) });
   });
   svg.addEventListener('pointerover', (e) => { if (!act && e.target.dataset.key) plusShow(e.target.dataset.key); });
   svg.addEventListener('pointerout', (e) => { if (e.target.dataset.key) plusLater(); });
@@ -1069,7 +1027,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     const p = toWorld(e);
     const fit = targets(act.from);
     let best = null;
-    let near = 20;
+    let near = 2000 / zoom; // 20 pixels of the screen
     for (const t of fit) {
       const d = Math.hypot(t.x - p.x, t.y - p.y);
       if (d < near) { best = t; near = d; }
@@ -1099,7 +1057,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     const was = act;
     act = null;
     listen(false);
-    scroll.classList.remove('xr-panning');
+    viewport.classList.remove('xr-panning');
     if (was.type === 'wire') {
       el.classList.remove('xr-wiring');
       for (const port of boxes.querySelectorAll('.xr-in')) port.classList.remove('xr-fits', 'xr-no', 'xr-over');
@@ -1107,16 +1065,12 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       live.textContent = '';
     }
     // A drag broken off puts the node back.
-    if (was.type === 'node' && was.moved) {
+    if (was.type === 'node' && was.moved && !folded.has(was.id)) {
       const node = nodeOf(was.id);
       if (node) { Object.assign(node, was.at); moveNode(node); }
     }
   }
   const cancel = () => stopAct();
-
-  // A node is not moved left of or above where the canvas begins.
-  const leastX = (node) => Math.ceil(origin.x + widthOf(node.id) / 2 - AXIS);
-  const leastY = (node) => Math.ceil(origin.y + heightOf(node.id) / 2 - LINE);
 
   function moveNode(node) {
     position(node);
@@ -1125,11 +1079,11 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   }
 
   function down(e) {
-    if (e.button !== 0 || e.target.closest('button')) return; // the "+" and the buttons under a chip press themselves
+    const set = e.target.closest('.xr-set'); // the icon of a node: pressed it opens, moved it drags the node
+    if (e.button !== 0 || (!set && e.target.closest('button'))) return; // the other buttons press themselves
     // The canvas has the focus whatever was pressed on it, for the keys.
     e.preventDefault();
-    scroll.classList.add('xr-mouse'); // no ring round the whole canvas after a press
-    scroll.focus({ preventScroll: true });
+    viewport.focus({ preventScroll: true });
     if (act && act.type !== 'wire') drop(); // its release was lost outside the window
     const node = e.target.closest('.xr-node, .xr-sub');
     const id = node?.dataset.id;
@@ -1143,17 +1097,16 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       if (!act) return;
     } else if (node) {
       choose({ node: id });
-      if (e.target.classList.contains('xr-in') || folded.has(id)) return;
+      // A condition beside its chip is not dragged.
+      if (e.target.classList.contains('xr-in') || (folded.has(id) && !set)) return;
       const n = nodeOf(id);
-      act = { type: 'node', id, x: e.clientX, y: e.clientY, at: { x: n.x, y: n.y }, moved: false, before: state() };
+      act = { type: 'node', id, set: !!set, x: e.clientX, y: e.clientY, at: { x: n.x, y: n.y }, moved: false, before: state() };
     } else if (e.target.dataset.key) {
       choose({ wire: e.target.dataset.key });
       return;
     } else {
-      const r = scroll.getBoundingClientRect();
-      if (e.clientX - r.left > scroll.clientWidth || e.clientY - r.top > scroll.clientHeight) return; // a scrollbar
-      act = { type: 'pan', x: e.clientX, y: e.clientY, left: scroll.scrollLeft, top: scroll.scrollTop, moved: false };
-      scroll.classList.add('xr-panning');
+      act = { type: 'pan', x: e.clientX, y: e.clientY, from: pan, moved: false };
+      viewport.classList.add('xr-panning');
     }
     listen(true);
   }
@@ -1171,18 +1124,17 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     if (!act.moved && Math.hypot(dx, dy) < 4) return;
     act.moved = true;
     if (act.type === 'pan') {
-      scroll.scrollLeft = act.left - dx;
-      scroll.scrollTop = act.top - dy;
+      panTo(act.from.x + dx, act.from.y + dy);
       return;
     }
+    if (folded.has(act.id)) return;
     const n = nodeOf(act.id);
-    const x = Math.max(leastX(n), snap(act.at.x + dx));
-    const y = Math.max(leastY(n), snap(act.at.y + dy));
+    const x = snap(act.at.x + dx * 100 / zoom);
+    const y = snap(act.at.y + dy * 100 / zoom);
     if (x === n.x && y === n.y) return;
     n.x = x;
     n.y = y;
     moveNode(n);
-    size();
   }
 
   function up(e) {
@@ -1197,13 +1149,15 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       const { from } = act;
       const target = wireTarget(e);
       const at = toWorld(e);
-      const empty = scroll.contains(e.target) && !e.target.closest('.xr-node, .xr-subs');
+      const empty = viewport.contains(e.target) && !e.target.closest('.xr-node, .xr-subs');
       wireEnd(target);
       // The node comes with its top middle where the wire was let go.
-      if (!target && empty) followMenu(e.clientX, e.clientY, from, { x: at.x - AXIS, y: Math.max(origin.y, at.y) });
+      if (!target && empty) openAfter(from, { x: at.x - AXIS, y: at.y - LINE + PILL_H / 2 });
       return;
     }
+    const { set, moved, id } = act;
     drop();
+    if (set && !moved) settings(id);
   }
 
   /** Ends a drag of a node or of the canvas where it is. */
@@ -1211,20 +1165,33 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     const was = act;
     act = null;
     listen(false);
-    scroll.classList.remove('xr-panning');
+    viewport.classList.remove('xr-panning');
     if (was.type === 'pan') {
       if (!was.moved) choose(null);
     } else if (was.moved && state() !== was.before) {
-      stretch = null;
       remember(was.before);
       measure();
       onChange?.(copyOf(data));
     }
   }
 
-  scroll.addEventListener('pointerdown', down);
+  viewport.addEventListener('pointerdown', down);
+  viewport.addEventListener('dblclick', (e) => {
+    const on = e.target.closest('.xr-node, .xr-sub');
+    if (!on || e.target.closest('button, .xr-port')) return;
+    stopAct();
+    settings(on.dataset.id);
+  });
+  viewport.addEventListener('contextmenu', (e) => {
+    const on = e.target.closest('.xr-node, .xr-sub');
+    if (!on) return;
+    e.preventDefault();
+    stopAct();
+    viewport.focus({ preventScroll: true });
+    nodeMenu(on.dataset.id, e.clientX, e.clientY);
+  });
   // A wire waiting for its second press ends when the focus goes elsewhere.
-  scroll.addEventListener('blur', () => { if (act?.sticky) stopAct(); });
+  viewport.addEventListener('blur', () => { if (act?.sticky) stopAct(); });
 
   // ---------- the keys
 
@@ -1240,17 +1207,14 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     live.textContent = `To ${describe(nodeOf(next.to)).title}, input ${portsOf(data, nodeOf(next.to)).indexOf(next.slot) + 1}`;
   }
 
-  /** Where a menu opened by a key lies: at the selected node, else in the middle of what shows. */
+  /** Where the menu of the chosen node lies when a key opens it. */
   function menuPlace() {
-    const b = picked() && shownBox(picked().id);
-    if (b) return toWindow({ x: b.x + b.w + 6, y: b.y });
-    const r = scroll.getBoundingClientRect();
-    return { x: r.left + r.width / 2 - 100, y: r.top + r.height / 3 };
+    const b = shownBox(picked().id);
+    return toWindow({ x: b.x + b.w + 6, y: b.y });
   }
 
   function keys(e) {
     if (e.altKey) return;
-    scroll.classList.remove('xr-mouse');
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     const arrowKey = k.startsWith('Arrow');
@@ -1275,7 +1239,7 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
         const dx = k === 'ArrowLeft' ? -GRID : k === 'ArrowRight' ? GRID : 0;
         const dy = k === 'ArrowUp' ? -GRID : k === 'ArrowDown' ? GRID : 0;
         // A key held down is one step to undo.
-        change(() => { n.x = Math.max(leastX(n), n.x + dx); n.y = Math.max(leastY(n), n.y + dy); }, e.repeat);
+        change(() => { n.x += dx; n.y += dy; }, e.repeat);
         reveal(n.id);
       } else {
         const list = data.nodes.map(centre).filter(Boolean);
@@ -1283,8 +1247,12 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
         if (next) { choose({ node: next.key }); reveal(next.key); }
       }
     } else if (k === 'Enter') {
-      if (e.target !== scroll || !picked()) return;
-      tell({ enter: true });
+      if (e.target !== viewport || !picked()) return;
+      settings(picked().id);
+    } else if (isMenuKey(e)) {
+      if (!picked()) return;
+      const at = menuPlace();
+      nodeMenu(picked().id, at.x, at.y);
     } else if (k === 'Delete' || k === 'Backspace') {
       remove();
     } else if (k === 'c') {
@@ -1304,10 +1272,9 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       choose({ wire: keyOf(wire) });
       live.textContent = `Wire from ${describe(nodeOf(wire.from)).title} to ${describe(nodeOf(wire.to)).title}`;
     } else if (k === 'a') {
-      const at = menuPlace();
       const n = picked();
-      if (n && KINDS[n.kind].out) followMenu(at.x, at.y, n.id);
-      else addMenu(at.x, at.y);
+      if (n && KINDS[n.kind].out) openAfter(n.id);
+      else openAdd();
     } else return;
     e.preventDefault();
     e.stopPropagation();
@@ -1322,7 +1289,6 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
    */
   function setRule(next, { same = !!data && data.id === next?.id } = {}) {
     stopAct();
-    stretch = null;
     data = copyOf(next || {});
     data.nodes = (data.nodes || []).filter((n) => KINDS[n.kind]);
     data.wires = data.wires || [];
@@ -1333,13 +1299,11 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
       status = {};
       lit = null;
       selected = null;
-      scroll.scrollLeft = 0;
-      scroll.scrollTop = 0;
-      noticed(sideways(data));
     } else if ((selected?.node && !nodeOf(selected.node)) || (selected?.wire && !data.wires.some((w) => keyOf(w) === selected.wire))) {
       selected = null;
     }
     render();
+    if (!same) home();
   }
 
   /** What could be undone is forgotten: the rule shown is another one's work now. */
@@ -1348,20 +1312,12 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     future = [];
   }
 
-  /**
-   * New parameters or a new label of one node. Wires stay as they are. Changes to the same node that follow each other
-   * within a second (typing in a field) are one step to undo.
-   */
+  /** New parameters or a new label of one node, one step to undo. Wires stay as they are. */
   function update(node) {
-    const now = Date.now();
-    const more = stretch?.id === node.id && now - stretch.at < 1000 && !future.length;
-    // A keystroke of a secret is no step (xsecret.js), so what follows it starts one of its own.
-    const old = data.nodes.find((n) => n.id === node.id);
-    const step = !old || isStep(JSON.stringify(old), JSON.stringify(node));
-    if (change(() => {
+    change(() => {
       const at = data.nodes.findIndex((n) => n.id === node.id);
       if (at >= 0) data.nodes[at] = copyOf(node);
-    }, more) && step) stretch = { id: node.id, at: now };
+    });
   }
 
   function setStatus(map) {
@@ -1389,11 +1345,6 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
     marks();
   }
 
-  function select(id) {
-    choose(id && nodeOf(id) ? { node: id } : null);
-    if (id) reveal(id);
-  }
-
   function stop() {
     stopAct();
     clearTimeout(plusTimer);
@@ -1406,28 +1357,31 @@ export function ruleCanvas({ rule, onChange, onSelect, describe = nodeWords } = 
   // Widths are only known once the canvas is in the page, and change with a font that arrives late.
   const sized = new ResizeObserver(() => measure());
   setRule(rule);
-  sized.observe(scroll);
+  sized.observe(viewport);
+  el.addEventListener('wheel', wheel, { passive: false });
 
   return {
     el,
+    resetZoom,
     setRule,
     forget,
     /** The words of the nodes are drawn again: a name has arrived. */
     repaint: () => render(),
-    addMenu: (x, y) => addMenu(x, y),
+    openAdd,
+    paintPress,
     getRule: () => copyOf(data),
     update,
-    select,
     setStatus,
     flash,
     light,
-    tidy,
     undo,
     redo,
     canUndo: () => past.length > 0,
     canRedo: () => future.length > 0,
     add: (kind, at, params) => add(kind, at, undefined, params),
-    focus: () => scroll.focus({ preventScroll: true }),
+    /** A copy of node `id`, or null. */
+    node: (id) => { const n = nodeOf(id); return n ? copyOf(n) : null; },
+    focus: () => viewport.focus({ preventScroll: true }),
     stop: () => { sized.disconnect(); stop(); },
   };
 }

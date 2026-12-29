@@ -500,7 +500,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     return box;
   }
 
-  // ---------- data points: a pill with the value and the name, or for on/off a lamp or an icon; values read every 5 s in sight
+  // ---------- data points: a pill with the value (an icon before it, the name after it), or for on/off a lamp or an icon; values read every 5 s in sight
 
   const pointOf = (i) => pointValues?.get(String(i.point).toLowerCase());
   function paintPoint(b, i) {
@@ -509,7 +509,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const said = p ? `${p.name}, ${valueWords(p)}` : lost ? POINT_GONE : 'Data point';
     // A lamp or icon only for on/off; before the first reading it is drawn as neither on nor off.
     const sym = (i.look === 'lamp' || i.look === 'icon') && !lost && (!p || kindOf(p) === 'switch') ? i.look : '';
-    const sig = JSON.stringify([said, sym, i.onColour, i.offColour, i.icon]);
+    const sig = JSON.stringify([said, sym, i.onColour, i.offColour, i.icon, i.hideName]);
     if (b.dataset.sig === sig) return;
     b.dataset.sig = sig;
     b.setAttribute('aria-label', said);
@@ -517,8 +517,11 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     b.classList.toggle('sym', !!sym);
     b.classList.toggle('off', !!sym && !p?.value);
     b.style.setProperty('--lc', colourVar(!p ? 'grey' : p.value ? i.onColour || 'green' : i.offColour || 'grey'));
-    if (sym) b.replaceChildren(sym === 'icon' ? mi(iconOf(i.icon), 'mp-pico') : h('i', { class: 'mp-lamp' }), nameEl({}, p?.name || 'Data point'));
-    else b.replaceChildren(...(p ? [h('b', {}, valueWords(p)), h('span', {}, p.name)] : [h('span', {}, lost ? POINT_GONE : '…')]));
+    if (sym) b.replaceChildren(sym === 'icon' ? mi(iconOf(i.icon), 'mp-pico') : h('i', { class: 'mp-lamp' }), ...(i.hideName ? [] : [nameEl({}, p?.name || 'Data point')]));
+    else {
+      const words = p ? [h('b', {}, valueWords(p)), ...(i.hideName ? [] : [h('span', {}, p.name)])] : [h('span', {}, lost ? POINT_GONE : '…')];
+      b.replaceChildren(...(i.icon ? [mi(iconOf(i.icon), 'mp-pbi')] : []), ...words);
+    }
   }
   function pointMarker(i) {
     const b = h('button', { type: 'button', class: `mp-pt${selected?.id === i.id ? ' sel' : ''}`, dataset: { id: i.id } });
@@ -1136,15 +1139,15 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   function pointPanel(i) {
     const title = h('span', { class: 'grow' });
     const value = h('div', {});
-    let looks = null; // the fields of its look, once it is known to be on/off
+    let looks = null; // the fields of its look, once its kind is known
     const holder = h('div', {});
     const sync = () => {
       const p = pointOf(i);
       title.textContent = p?.name || 'Data point';
       value.className = !p && pointValues ? 'mp-note bad' : 'mp-ptv';
       value.textContent = p ? valueWords(p) : pointValues ? POINT_GONE : 'Reading…';
-      if (!looks && p && kindOf(p) === 'switch') {
-        looks = mapLookFields(i, () => { drawMarkers(); tell(); });
+      if (!looks && p) {
+        looks = mapLookFields(i, kindOf(p), () => { drawMarkers(); tell(); });
         holder.append(looks);
       }
     };

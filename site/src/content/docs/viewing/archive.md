@@ -53,6 +53,12 @@ bookmark to change its header, description and times, or to delete it.
 Type a word of the header, the description or the user, choose one camera or a period up to a year, and press a bookmark
 to go there. At most 1000 bookmarks are read at once; **Read older bookmarks** reads the ones before them.
 
+**Copy link** in the dialog of a bookmark copies a link that opens its camera in the Archive at its moment. When you see it in a
+view that has the camera, **Copy link with this view** opens the view instead, with the camera selected. Whoever opens the link signs in and needs
+the right to read the bookmarks of that camera: without it the page says only that the bookmark is gone or not theirs to
+see, and neither the camera nor the time is in the link. Playing the recordings needs that right too. When the view is not theirs, no longer has the
+camera, or has too many cameras to play it, the camera is shown alone. The buttons need a page served over HTTPS.
+
 What you see and do follows the four bookmark rights of your role on the camera in Milestone (read, create, edit,
 delete): without them the icons, the button or the buttons of the dialog are not there. Every bookmark added,
 changed or deleted is in Activity.

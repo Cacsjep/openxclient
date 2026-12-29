@@ -57,6 +57,7 @@ mod tileservers;
 pub(crate) use tileservers::encoded;
 mod localtiles;
 pub use localtiles::LocalTiles;
+mod smarttiles;
 mod objecttools;
 pub use objecttools::ObjectModel;
 mod tiles;
@@ -937,7 +938,7 @@ fn polled(method: &Method, path: &str) -> bool {
 /// A tile or a part of a style: a map asks for tens of them at every move, and a place without a tile is a 404, in the
 /// local file a 410 (`localtiles.rs`).
 fn of_a_map(method: &Method, path: &str) -> bool {
-    *method == Method::GET && (path.starts_with("/api/viewing/maptiles/") || path.starts_with("/api/viewing/mapassets/"))
+    *method == Method::GET && (path.starts_with("/api/viewing/maptiles/") || path.starts_with("/api/viewing/mapassets/") || path.starts_with(TILES))
 }
 
 /// Stands before every route. Gives the request its id (the one the page sent, or a new one),
@@ -953,8 +954,8 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     }
     let rid = crate::log::given_id(request.headers().get("x-request-id").and_then(|v| v.to_str().ok())).unwrap_or_else(crate::log::new_id);
     let method = request.method().clone();
-    // The query of a hook may hold its key: nothing of it is written.
-    let query = if path.starts_with(HOOKS) { String::new() } else { shown_query(&path, request.uri().query()) };
+    // The query of a hook may hold its key: nothing of it is written, nor of the map's address for Smart Client.
+    let query = if path.starts_with(HOOKS) || path.starts_with(TILES) { String::new() } else { shown_query(&path, request.uri().query()) };
     let peer = request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip().to_canonical().to_string()).unwrap_or_default();
     let agent: String = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").chars().take(160).collect();
     let socket = request.headers().get(header::UPGRADE).is_some();
@@ -1043,10 +1044,21 @@ async fn without_os_errors(response: Response) -> Response {
 /// Where the hooks of XRules are (`xrules::hook`).
 const HOOKS: &str = "/api/hook/";
 
-/// The last part of the address of a hook is its secret: a line shows its first four characters.
+/// Where the tiles for Smart Client are (`smarttiles::tile`).
+const TILES: &str = "/api/tiles/";
+
+/// The last part of the address of a hook is its secret, and so is the part after `TILES`: a line shows its first
+/// four characters.
 fn hidden_path(path: &str) -> std::borrow::Cow<'_, str> {
+    let first = |key: &str| key.chars().take(4).collect::<String>();
+    if let Some(rest) = path.strip_prefix(TILES) {
+        // A doubled slash in an address typed by hand must not put the key out of this reach.
+        let rest = rest.trim_start_matches('/');
+        let (key, after) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        return format!("{TILES}{}…{after}", first(key)).into();
+    }
     match path.strip_prefix(HOOKS) {
-        Some(key) if !key.is_empty() => format!("{HOOKS}{}…", key.chars().take(4).collect::<String>()).into(),
+        Some(key) if !key.is_empty() => format!("{HOOKS}{}…", first(key)).into(),
         _ => path.into(),
     }
 }
@@ -1090,6 +1102,10 @@ async fn admit(app: &App, mut request: Request, next: Next, path: &str, method: 
         return (as_sentence(next.run(request).await, method).await, None);
     }
     let reading = matches!(*method, Method::GET | Method::HEAD);
+    // Smart Client cannot sign in: it reads a tile of the map with the key in the address, which `smarttiles::tile` asks.
+    if reading && path.starts_with(TILES) {
+        return (as_sentence(next.run(request).await, method).await, None);
+    }
     // Reading is not harmless everywhere (a look into Milestone's logs is written into Activity,
     // a check asks every recording server): a browser that says the request comes from the page
     // of another site is refused. The page itself, a download link in it, an address typed by
@@ -3852,6 +3868,7 @@ pub fn routes() -> Router<App> {
         .route("/api/viewitems/tileservers/local", get(localtiles::show))
         .route("/api/viewitems/tileservers/local/file", put(localtiles::upload).delete(localtiles::remove))
         .route("/api/viewitems/tileservers/local/limit", put(localtiles::limit))
+        .route("/api/viewitems/tileservers/local/external", put(smarttiles::change))
         .route("/api/viewing/snapshot", post(viewing::snapshot))
         .route("/api/settings/objecttools", get(objecttools::get).put(objecttools::put))
         .route("/api/settings/objecttools/model", put(objecttools::upload).delete(objecttools::remove))
@@ -3864,7 +3881,7 @@ pub fn routes() -> Router<App> {
         .route("/api/archive/sequence", get(viewing::sequence))
         .route("/api/bookmarks", get(bookmarks::list).post(bookmarks::create))
         .route("/api/bookmarks/beside", get(bookmarks::beside))
-        .route("/api/bookmarks/{id}", put(bookmarks::change).delete(bookmarks::remove))
+        .route("/api/bookmarks/{id}", get(bookmarks::one).put(bookmarks::change).delete(bookmarks::remove))
         .route("/api/locks", get(locks::list).post(locks::create))
         .route("/api/locks/{id}", delete(locks::remove))
         .route("/api/archive/timelines", get(viewing::timelines))
@@ -3934,11 +3951,17 @@ pub fn routes() -> Router<App> {
         .route("/api/wall", get(walls::socket))
         .route("/api/xrules", get(xrules::list).post(xrules::create))
         .route("/api/xrules/live", get(xrules::live))
-        .route("/api/xrules/log", get(xrules::log))
+        .route("/api/xrules/log", get(xrules::log).delete(xrules::clear_log))
         .route("/api/xrules/{id}", put(xrules::change).delete(xrules::remove))
         .route("/api/xrules/{id}/test", post(xrules::test))
         .route("/api/xrules/{id}/run", post(xrules::run))
+        .route("/api/xrules/{id}/press", post(xrules::press))
+        .route("/api/xrules/{id}/read", post(xrules::read))
+        .route("/api/xrules/metadata/sends", post(xrules::metadata_sends))
+        .route("/api/xrules/metadata/find", post(xrules::metadata_find))
+        .route("/api/xrules/metadata/try", post(xrules::metadata_try))
         .route("/api/hook/{key}", get(xrules::hook).post(xrules::hook))
+        .route("/api/tiles/{key}/{look}/{z}/{x}/{file}", get(smarttiles::tile))
         .route("/api/points", get(points::list).post(points::create))
         .route("/api/points/{id}", put(points::change).delete(points::remove))
         .route("/api/warnings/dismiss", post(warnings::dismiss))
@@ -4231,7 +4254,7 @@ mod tests {
         let live = crate::live::Live::new(conn.clone(), recorders.clone(), store.clone());
         let wall = crate::wall::Wall::new(store.clone(), conn.clone());
         let points = crate::points::Points::new(store.clone());
-        let xrules = crate::xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone());
+        let xrules = crate::xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone(), live.clone());
         let app: App = Arc::new(AppState {
             store: store.clone(),
             conn: conn.clone(),
@@ -4449,7 +4472,8 @@ mod tests {
             let file = path.ends_with("/csv") || path.ends_with("/pdf") || path.ends_with("/file") || path.ends_with("/video") || path.ends_with("/picture") || path.ends_with("/export")
                 || ["/api/reports/{id}/{kind}", "/api/settings/report/{id}"].contains(&path) || path.starts_with("/api/viewing/maptiles/") || path.starts_with("/api/viewing/mapassets/");
             let socket = ["/api/live/{camera}", "/api/archive", "/api/sound/{camera}", "/api/ptz/{camera}", "/api/archive/search", "/api/archive/objects", "/api/wall", "/api/xrules/live"].contains(&path);
-            assert!(!(signs_in || guarded || licence || file || socket), "{}: {method} {path} is never a tool", tool.name);
+            let keyed = path.starts_with("/api/tiles/") || path.ends_with("/local/external");
+            assert!(!(signs_in || guarded || licence || file || socket || keyed), "{}: {method} {path} is never a tool", tool.name);
         }
     }
 
@@ -4489,7 +4513,9 @@ mod tests {
         for (method, path) in &routes {
             // A hook is the one route a foreign program calls: no session, no origin (`admit`); its
             // own test is `a_hook_takes_who_knows_its_address_and_its_sign_in`.
-            if path.starts_with("/api/hook/") {
+            // The tiles for Smart Client are the other one, with a key in the address as well
+            // (`the_map_for_smart_client_is_read_with_its_key_alone_and_is_off_at_first`).
+            if path.starts_with("/api/hook/") || path.starts_with("/api/tiles/") {
                 continue;
             }
             // From the page of another site, with the session of an administrator: never.
@@ -11203,6 +11229,49 @@ mod tests {
         // The picker lists plug-in items under their plug-in and kind.
         let (status, things) = ask_json(at, "GET", "/api/rules/things/mipItems", &me, "").await;
         assert_eq!((status, &things["items"][0]["name"], &things["items"][0]["sub"]), (200, &json!("Relay 1"), &json!("Commend › Subscriber")), "{things}");
+        assert_eq!(things["items"][0]["kind"], json!(COMMEND), "{things}");
+    }
+
+    #[tokio::test]
+    async fn the_sources_of_a_plugin_event_are_narrowed_to_the_kinds_its_event_type_names() {
+        const KIND: &str = "aaaaaaaa-0000-4000-8000-0000000000a1";
+        const OF_PLUGIN: &str = "eeeeeeee-0000-4000-8000-0000000000a1";
+        const OF_CAMERA: &str = "eeeeeeee-0000-4000-8000-0000000000a2";
+        const JUNK: &str = "eeeeeeee-0000-4000-8000-0000000000a3";
+        const ENDLESS: &str = "eeeeeeee-0000-4000-8000-0000000000a4";
+        let reads = Arc::new(Mutex::new(0));
+        let counted = reads.clone();
+        let milestone = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/");
+            match path {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                "eventTypes" => {
+                    *counted.lock().unwrap() += 1;
+                    let event = |id: &str, sources: &str, filter: Value| json!({ "id": id.to_uppercase(), "displayName": "Call", "sourceArray": [sources], "sourceFilterArray": filter });
+                    (200, json!({ "array": [event(OF_PLUGIN, "MIPItem", json!([KIND.to_uppercase(), ""])), event(OF_CAMERA, "Camera", json!([KIND])),
+                        event(JUNK, "MIPItem", json!([5, null, {}, "nonsense", ""])), event(ENDLESS, "MIPItem", json!(vec![KIND; 10_000]))] }).to_string())
+                }
+                "rules?definitions" => {
+                    let given: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+                    (400, json!({ "error": { "httpCode": 400, "details": [{ "errorText": "Bad request: parameters missing" }] },
+                        "params": { "name": given["name"], "startEventType": given["startEventType"], "startEventSources": "" },
+                        "definitions": { "startEventSources": { "canSet": true, "valueType": "pathList", "type": ["mipItems", "mipKinds"] } } }).to_string())
+                }
+                _ => (404, String::new()),
+            }
+        });
+        let (_app, at) = served("event-kinds", Some(&milestone), true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        for (event, kinds) in [(OF_PLUGIN, json!([KIND])), (OF_CAMERA, Value::Null), (JUNK, Value::Null), (ENDLESS, Value::Null)] {
+            let asked = json!({ "values": { "name": "x", "startRuleType": "Event", "startEventType": event.to_uppercase() } }).to_string();
+            let (status, said) = ask_json(at, "POST", "/api/rules/draft", &me, &asked).await;
+            assert_eq!((status, &said["definitions"]["startEventSources"]["kinds"]), (200, &kinds), "{event} {said}");
+        }
+        assert_eq!(*reads.lock().unwrap(), 1);
     }
 
     #[tokio::test]
@@ -11456,10 +11525,15 @@ mod tests {
         let (json_type, admin, plain) = (("Content-Type", "application/json"), ("Cookie", "oxc_session=tok"), ("Cookie", "oxc_session=plain"));
         let other = "/api/xrules/c11c11cc-111c-cccc-1111-11c111111111";
         let (test, run) = (format!("{other}/test"), format!("{other}/run"));
-        for (method, path) in [("GET", "/api/xrules"), ("POST", "/api/xrules"), ("PUT", other), ("DELETE", other), ("GET", "/api/xrules/log"), ("POST", test.as_str()), ("POST", run.as_str())] {
+        for (method, path) in [("GET", "/api/xrules"), ("POST", "/api/xrules"), ("PUT", other), ("DELETE", other), ("GET", "/api/xrules/log"), ("POST", test.as_str()), ("POST", run.as_str()), ("POST", "/api/xrules/metadata/sends"), ("POST", "/api/xrules/metadata/find"), ("POST", "/api/xrules/metadata/try")] {
             assert_eq!(ask(at, method, path, &[plain, json_type], "{}").await, (403, ADMIN_ONLY.into()), "{method} {path}");
         }
         let me = [admin, json_type];
+        // The metadata routes check what they are asked before anything is read.
+        let device = "6f1d2e4b-8c53-4a1f-9d22-0b7e3c8a5f69";
+        assert_eq!(ask(at, "POST", "/api/xrules/metadata/sends", &me, &json!({ "device": device, "minutes": 4321 }).to_string()).await, (400, "Choose between 1 and 4320 minutes.".into()));
+        assert_eq!(ask(at, "POST", "/api/xrules/metadata/find", &me, &json!({ "device": device, "minutes": 1, "text": "x".repeat(201) }).to_string()).await, (400, "Search for at most 200 characters.".into()));
+        assert_eq!(ask(at, "POST", "/api/xrules/metadata/try", &me, &json!({ "node": { "id": "m", "x": 0, "y": 0, "kind": "metadata" }, "minutes": 10 }).to_string()).await, (400, "This node needs a metadata device.".into()));
         let point = app.points.add("Cars".into(), String::new(), 0.0).unwrap().id;
         let whole = counting_rule(point);
         let mut gone = whole.clone();
@@ -11494,9 +11568,22 @@ mod tests {
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await, (404, "This rule no longer exists".into()));
         assert!(app.store.xrules().is_empty());
+        // "Read now": the node as it is saved, for administrators only.
+        let device = crate::xmodbus::tests::stand_in().await;
+        device.registers.lock().unwrap().insert(0, 42);
+        let reads = json!({ "name": "Meter", "enabled": false, "nodes": [{ "id": "m", "x": 0, "y": 0, "kind": "modbus", "host": "127.0.0.1", "port": device.port, "name": "" }, { "id": "d", "x": 0, "y": 90, "kind": "modbus" }] });
+        let (status, meter) = ask_json(at, "POST", "/api/xrules", &me, &reads.to_string()).await;
+        assert_eq!(status, 200, "{meter}");
+        let read = format!("/api/xrules/{}/read", meter["id"].as_str().unwrap());
+        assert_eq!(ask(at, "POST", &read, &[plain, json_type], r#"{"node":"m"}"#).await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask_json(at, "POST", &read, &me, r#"{"node":"m"}"#).await, (200, json!({ "ok": true, "said": "42" })));
+        assert_eq!(ask(at, "POST", &read, &me, r#"{"node":"zz"}"#).await, (404, "This node no longer exists".into()));
+        assert_eq!(ask(at, "POST", &read, &me, r#"{"node":"d"}"#).await, (400, "This node needs a host.".into()));
+        *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Refuses;
+        assert_eq!(ask_json(at, "POST", &read, &me, r#"{"node":"m"}"#).await, (200, json!({ "ok": false, "said": "The device says: there is no such address" })));
         let audit: Vec<(String, String, bool)> = app.store.audit_page("XRule", 0, 20).0.into_iter().rev().map(|a| (a.action, a.detail, a.success)).collect();
         let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
-        assert_eq!(told, [("XRule created", false), ("XRule created", false), ("XRule created", true), ("XRule changed", true), ("XRule changed", false), ("XRule switched on", true), ("XRule switched off", true), ("XRule deleted", true)], "{audit:?}");
+        assert_eq!(told, [("XRule created", false), ("XRule created", false), ("XRule created", true), ("XRule changed", true), ("XRule changed", false), ("XRule switched on", true), ("XRule switched off", true), ("XRule deleted", true), ("XRule created", true)], "{audit:?}");
         assert_eq!((audit[1].1.as_str(), audit[3].1.as_str(), audit[5].1.as_str()), ("Gate (A rule needs at least one action)", "Gate: nodes or wires changed", "Gate"));
     }
 
@@ -11592,6 +11679,176 @@ mod tests {
         assert_eq!(ask(at, "POST", &format!("/api/hook/{other}"), &[], "").await.0, 401);
     }
 
+    /// A rule that picks values from what arrives at its hook and writes them into data points.
+    #[tokio::test]
+    async fn a_hook_picks_values_from_what_arrives_and_its_rule_uses_them() {
+        let (app, at) = served("xrules-hook-values", None, true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let number = app.points.add("Temp".into(), String::new(), 0.0).unwrap().id;
+        let switch = app.points.add("Door".into(), String::new(), crate::points::Now::Switch(false)).unwrap().id;
+        let text = app.points.add("Note".into(), String::new(), crate::points::Now::Text(String::new())).unwrap().id;
+        let set = |id: &str, point: uuid::Uuid, more: Value| {
+            let mut node = json!({ "id": id, "x": 0, "y": 0, "kind": "point", "point": point.to_string(), "op": "set" });
+            node.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            node
+        };
+        // The device the rule calls, which counts.
+        let called = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = called.clone();
+        let device = axum::Router::new().route("/got", get(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { "ok" }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let got = format!("http://{}/got?who={{who}}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, device).await });
+        let calls = move || called.load(std::sync::atomic::Ordering::SeqCst);
+        let picks = json!([{ "name": "temp", "from": "json", "path": "sensors[0].temp" }, { "name": "open", "from": "field", "path": "open" }, { "name": "who", "from": "json", "path": "who" }]);
+        let asked = json!({ "name": "Values", "enabled": true,
+            "nodes": [
+                { "id": "h", "x": 0, "y": 0, "kind": "hook", "picks": picks },
+                set("n", number, json!({ "from": "temp" })),
+                set("s", switch, json!({ "from": "open" })),
+                set("t", text, json!({ "text": "{who} {temp}{nothing}|{point:Door}" })),
+                { "id": "u", "x": 0, "y": 0, "kind": "http", "url": got }
+            ],
+            "wires": [{ "from": "h", "to": "n", "slot": 0 }, { "from": "h", "to": "s", "slot": 0 }, { "from": "h", "to": "t", "slot": 0 }, { "from": "h", "to": "u", "slot": 0 }] });
+        for (bad, said) in [(json!([{ "name": "rule", "from": "text" }]), "has a name that cannot be used"), (json!([{ "name": "a", "from": "json", "path": "a[" }]), "is written like"), (json!([{ "name": "a", "from": "text" }, { "name": "a", "from": "text" }]), "picks two values")] {
+            let mut wrong = asked.clone();
+            wrong["nodes"][0]["picks"] = bad;
+            let (status, answer) = ask(at, "POST", "/api/xrules", &me, &wrong.to_string()).await;
+            assert!(status == 400 && answer.contains(said), "{status} {answer}");
+        }
+        let (status, made) = ask_json(at, "POST", "/api/xrules", &me, &asked.to_string()).await;
+        assert_eq!((status, &made["nodes"][0]["picks"]), (200, &json!([{ "name": "temp", "from": "json", "path": "sensors[0].temp" }, { "name": "open", "from": "field", "path": "open" }, { "name": "who", "from": "json", "path": "who" }])), "{made}");
+        let address = format!("/api/hook/{}", made["nodes"][0]["key"].as_str().unwrap());
+
+        let long = "Unseen-Value-7712".repeat(8);
+        let body = json!({ "sensors": [{ "temp": 21.5 }], "who": long, "extra": "Unseen-Body-7713" }).to_string();
+        assert_eq!(ask(at, "POST", &format!("{address}?open=ON&more=Unseen-Query-7714"), &[("Content-Type", "application/json")], &body).await.0, 204);
+        logged(&app, 1).await;
+        assert_eq!(app.points.get(number).unwrap().value, 21.5);
+        assert_eq!(app.points.get(switch).unwrap().value, 1.0);
+        // The actions run from the left and down: the switch is on by the time the text is filled.
+        assert_eq!(app.points.get(text).unwrap().text, format!("{long} 21.5{{nothing}}|on"));
+        let row = app.store.rule_log(None, None, 10)[0].clone();
+        let short = format!("{}…", &long[..59]);
+        assert_eq!(row.detail["values"], json!(["temp = 21.5", "open = ON", format!("who = {short}")]), "{row:?}");
+        assert!(!row.detail.to_string().contains(&long), "{row:?}");
+        assert_eq!(calls(), 1);
+
+        // Nothing there and no number: the actions say so, the points stay and nothing is sent.
+        assert_eq!(ask(at, "POST", &address, &[("Content-Type", "application/json")], r#"{"sensors":[{"temp":"warm"}]}"#).await.0, 204);
+        logged(&app, 2).await;
+        let row = app.store.rule_log(None, None, 10)[0].clone();
+        assert_eq!(row.detail["values"], json!(["temp = warm", "open = missing", "who = missing"]));
+        let said: Vec<&str> = row.detail["actions"].as_array().unwrap().iter().filter(|a| a["ok"] == false).filter_map(|a| a["said"].as_str()).collect();
+        assert_eq!(said, ["“temp” is not a number", "“open” is missing in what arrived", "“who” is missing in what arrived", "“who” is missing in what arrived"], "{row:?}");
+        assert_eq!((app.points.get(number).unwrap().value, app.points.get(switch).unwrap().value), (21.5, 1.0));
+        assert_eq!((app.points.get(text).unwrap().text, calls()), (format!("{long} 21.5{{nothing}}|on"), 1));
+
+        // A GET is read to the same limit as a POST: too large runs nothing.
+        assert_eq!(ask(at, "GET", &address, &[], &"a".repeat(64 * 1024 + 1)).await.0, 413);
+        app.xrules.flush();
+        assert_eq!(app.store.rule_log(None, None, 10).len(), 2);
+        // A small body of a GET is picked from. What is there and empty is not missing.
+        assert_eq!(ask(at, "GET", &format!("{address}?open=0"), &[], r#"{"sensors":[{"temp":3}],"who":""}"#).await.0, 204);
+        logged(&app, 3).await;
+        let row = app.store.rule_log(None, None, 10)[0].clone();
+        assert_eq!((row.outcome.as_str(), app.points.get(number).unwrap().value, calls()), ("Ran: 4 actions ok", 3.0, 2), "{row:?}");
+        // A body that is not UTF-8 gives no values.
+        assert_eq!(ask_bytes(at, "GET", &address, &[], b"{\"who\":\"\xff\"}").await.0, 204);
+        logged(&app, 4).await;
+        assert_eq!(app.store.rule_log(None, None, 10)[0].detail["values"], json!(["temp = missing", "open = missing", "who = missing"]));
+
+        // A test by hand carries nothing.
+        let test = format!("/api/xrules/{}/test", made["id"].as_str().unwrap());
+        assert_eq!(ask(at, "POST", &test, &me, &json!({ "node": "h", "act": false }).to_string()).await.0, 200);
+        logged(&app, 5).await;
+        assert_eq!(app.store.rule_log(None, None, 10)[0].detail["values"], json!(["temp = missing", "open = missing", "who = missing"]));
+
+        let written = crate::log::seen().join("") + &app.store.audit_page("", 0, 500).0.iter().map(|a| a.detail.clone()).collect::<String>();
+        for of in ["Unseen-Value-7712", "Unseen-Body-7713", "Unseen-Query-7714"] {
+            assert!(!written.contains(of), "{of}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rule_compares_a_value_picked_from_what_arrived() {
+        let (app, at) = served("xrules-hook-compare", None, true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let point = app.points.add("Hot".into(), String::new(), 0.0).unwrap().id;
+        let asked = json!({ "name": "Heat", "enabled": true,
+            "nodes": [
+                { "id": "h", "x": 0, "y": 0, "kind": "hook", "picks": [{ "name": "temp", "from": "json", "path": "t" }] },
+                { "id": "c", "x": 0, "y": 0, "kind": "compare", "pick": "temp", "is": "above", "value": 30 },
+                { "id": "o", "x": 0, "y": 90, "kind": "only" },
+                { "id": "p", "x": 0, "y": 180, "kind": "point", "point": point.to_string(), "op": "up" }
+            ],
+            "wires": [{ "from": "h", "to": "o", "slot": 0 }, { "from": "c", "to": "o", "slot": 1 }, { "from": "o", "to": "p", "slot": 0 }] });
+        let (status, made) = ask_json(at, "POST", "/api/xrules", &me, &asked.to_string()).await;
+        assert_eq!(status, 200, "{made}");
+        let address = format!("/api/hook/{}", made["nodes"][0]["key"].as_str().unwrap());
+        assert_eq!(ask(at, "POST", &address, &[], r#"{"t":31}"#).await.0, 204);
+        logged(&app, 1).await;
+        assert_eq!(ask(at, "POST", &address, &[], r#"{"t":29}"#).await.0, 204);
+        logged(&app, 2).await;
+        let row = app.store.rule_log(None, None, 10)[0].clone();
+        assert!(row.outcome.starts_with("Stopped") && row.detail["values"] == json!(["temp = 29"]), "{row:?}");
+        assert_eq!(app.points.get(point).unwrap().value, 1.0);
+    }
+
+    /// The headline of a bookmark takes picked values; Activity keeps the place as written.
+    #[tokio::test]
+    async fn a_bookmark_of_a_rule_takes_a_picked_value_into_its_headline() {
+        let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = sent.clone();
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/IDP/connect/token") {
+                return (200, json!({ "access_token": "service", "expires_in": 3600 }).to_string());
+            }
+            if line.contains("ServerCommandServiceOAuth.svc") {
+                let method = head.lines().find_map(|l| l.to_lowercase().starts_with("soapaction:").then(|| l.rsplit('/').next().unwrap_or("").trim().trim_matches('"').to_string())).unwrap_or_default();
+                if method == "Login" {
+                    return (200, crate::recorders::tests::LOGIN_REPLY.into());
+                }
+                if method == "BookmarkCreate" {
+                    seen.lock().unwrap().push(body.to_string());
+                }
+                return (200, format!("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><{method}Response xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><{method}Result><Reference>no.000184</Reference></{method}Result></{method}Response></s:Body></s:Envelope>"));
+            }
+            let answer = if line.contains(&format!("/cameras/{CAM1}")) { json!({ "data": { "id": CAM1, "name": "Yard" } }) } else if line.contains("/sites") { json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }) } else { json!({ "array": [] }) };
+            (200, answer.to_string())
+        });
+        let (app, at) = served("xrules-hook-bookmark", Some(&base), true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let asked = json!({ "name": "Door", "enabled": true,
+            "nodes": [
+                { "id": "h", "x": 0, "y": 0, "kind": "hook", "picks": [{ "name": "who", "from": "field", "path": "who" }] },
+                { "id": "b", "x": 0, "y": 90, "kind": "bookmark", "camera": CAM1, "header": "{who}" }
+            ],
+            "wires": [{ "from": "h", "to": "b", "slot": 0 }] });
+        let (status, made) = ask_json(at, "POST", "/api/xrules", &me, &asked.to_string()).await;
+        assert_eq!(status, 200, "{made}");
+        let address = format!("/api/hook/{}", made["nodes"][0]["key"].as_str().unwrap());
+        assert_eq!(ask(at, "POST", &format!("{address}?who={}", "v".repeat(150)), &[], "").await.0, 204);
+        logged(&app, 1).await;
+        let row = app.store.rule_log(None, None, 10)[0].clone();
+        assert_eq!(row.outcome, "Ran: 1 action ok", "{row:?}");
+        assert!(sent.lock().unwrap()[0].contains(&format!("<header>{}</header>", "v".repeat(100))), "{sent:?}");
+        let entry = app.store.audit_page("Bookmark added", 0, 10).0[0].clone();
+        assert!(entry.success && entry.detail.starts_with("Yard: “{who}”, "), "{}", entry.detail);
+        // There and empty: nothing is left of the headline. Not there: the value is missing.
+        for (query, said) in [("?who=", "The headline is empty once its places are filled"), ("", "“who” is missing in what arrived")] {
+            let had = app.store.rule_log(None, None, 10).len();
+            assert_eq!(ask(at, "POST", &format!("{address}{query}"), &[], "").await.0, 204);
+            logged(&app, had + 1).await;
+            assert_eq!(app.store.rule_log(None, None, 10)[0].detail["actions"][0]["said"], said);
+        }
+        assert_eq!(sent.lock().unwrap().len(), 1);
+    }
+
     #[test]
     fn wrong_sign_ins_at_one_hook_close_no_other() {
         let signins = SignIns::default();
@@ -11640,6 +11897,38 @@ mod tests {
         let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
         assert_eq!(told, [("XRule tested", true), ("XRule tested", false), ("XRule action run", false), ("XRule action run", true)], "{audit:?}");
         assert_eq!(audit[0].1, "Gate: without its actions");
+    }
+
+    #[tokio::test]
+    async fn a_button_of_a_rule_is_pressed_and_the_run_log_is_cleared_by_an_administrator_only() {
+        let (app, at) = served("xrules-press", None, true).await;
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
+        let (json_type, admin, plain) = (("Content-Type", "application/json"), ("Cookie", "oxc_session=tok"), ("Cookie", "oxc_session=plain"));
+        let me = [admin, json_type];
+        let point = app.points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        let mut asked = counting_rule(point);
+        asked["nodes"][0] = json!({ "id": "a", "x": 0, "y": 0, "kind": "button" });
+        let rule = app.xrules.save(serde_json::from_value(asked).unwrap()).unwrap();
+        let press = format!("/api/xrules/{}/press", rule.id);
+        assert_eq!(ask(at, "POST", &press, &[plain, json_type], r#"{"node":"a"}"#).await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask(at, "DELETE", "/api/xrules/log", &[plain], "").await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask(at, "POST", &press, &me, r#"{"node":"p"}"#).await, (404, "This node no longer exists".into()));
+        assert_eq!(ask(at, "POST", &press, &me, r#"{"node":"a"}"#).await.0, 200);
+        logged(&app, 1).await;
+        assert_eq!(app.points.get(point).unwrap().value, 1.0);
+        assert_eq!(ask(at, "DELETE", "/api/xrules/log", &[admin], "").await.0, 200);
+        assert!(app.store.rule_log(None, None, 200).is_empty());
+        // A later run is logged again.
+        assert_eq!(ask(at, "POST", &press, &me, r#"{"node":"a"}"#).await.0, 200);
+        logged(&app, 1).await;
+        let mut off = app.xrules.get(rule.id).unwrap();
+        off.enabled = false;
+        app.xrules.save(off).unwrap();
+        assert_eq!(ask(at, "POST", &press, &me, r#"{"node":"a"}"#).await, (400, "This rule is switched off. Switch it on to press its button.".into()));
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("XRule", 0, 20).0.into_iter().rev().map(|a| (a.action, a.detail, a.success)).collect();
+        let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
+        assert_eq!(told, [("XRule button pressed", false), ("XRule button pressed", true), ("XRules run log cleared", true), ("XRule button pressed", true), ("XRule button pressed", false)], "{audit:?}");
+        assert_eq!(audit[2].1, "1 row");
     }
 
     #[tokio::test]
@@ -12021,6 +12310,9 @@ mod tests {
     /// What a stand-in was sent: (user, method).
     type Sent = Arc<Mutex<Vec<(String, String)>>>;
 
+    const GONE_BOOKMARK: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c01";
+    const REFUSED_BOOKMARK: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c02";
+
     fn milestone_with_bookmarks() -> (String, Sent) {
         let sent = Arc::new(Mutex::new(vec![]));
         let log = sent.clone();
@@ -12041,6 +12333,9 @@ mod tests {
                 return match method.as_str() {
                     "Login" => (200, crate::recorders::tests::LOGIN_REPLY.into()),
                     "BookmarkSearchTime2" => (200, envelope(format!("<BookmarkSearchTime2Response xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><BookmarkSearchTime2Result><Bookmark>{}</Bookmark></BookmarkSearchTime2Result></BookmarkSearchTime2Response>", one("Night shift")))),
+                    // As a server may answer that has no such bookmark, or refuses it in its own words.
+                    "BookmarkGet" if body.contains(GONE_BOOKMARK) => (200, envelope("<BookmarkGetResponse xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"/>".into())),
+                    "BookmarkGet" if body.contains(REFUSED_BOOKMARK) => (500, envelope("<s:Fault><faultstring>Access to Yard denied</faultstring></s:Fault>".into())),
                     "BookmarkGet" => (200, envelope(format!("<BookmarkGetResponse xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><BookmarkGetResult>{}</BookmarkGetResult></BookmarkGetResponse>", one("Night shift")))),
                     "BookmarkGetNewReference" => (200, envelope("<BookmarkGetNewReferenceResponse xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><BookmarkGetNewReferenceResult><Reference>no.000184</Reference></BookmarkGetNewReferenceResult></BookmarkGetNewReferenceResponse>".into())),
                     "BookmarkCreate" | "BookmarkUpdate" => (200, envelope(format!("<{method}Response xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><{method}Result>{}</{method}Result></{method}Response>", one("Gate")))),
@@ -12137,6 +12432,37 @@ mod tests {
             let entries = app.store.audit_page(action, 0, 10).0;
             assert!(entries.len() == 1 && entries[0].success && entries[0].detail.starts_with(detail), "{action}: {:?}", entries.iter().map(|e| &e.detail).collect::<Vec<_>>());
         }
+    }
+
+    #[tokio::test]
+    async fn a_link_to_a_bookmark_tells_who_may_not_see_it_no_more_than_that_of_one_that_is_gone() {
+        let (base, _) = milestone_with_bookmarks();
+        let (app, at) = served("bookmark-link", Some(&base), true).await;
+        for (user, admin) in [("boss", true), ("viewer", false), ("nobody", false)] {
+            sign_in(&app, user, user, admin, &base);
+        }
+        let go = |user: &'static str, method: &'static str, id: &'static str, body: &'static str| async move {
+            let cookie = format!("oxc_session={user}");
+            ask(at, method, &format!("/api/bookmarks/{id}"), &[("Cookie", cookie.as_str()), ("Content-Type", "application/json")], body).await
+        };
+        for user in ["boss", "viewer"] {
+            let (status, body) = go(user, "GET", BOOKMARK, "").await;
+            let read: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!((status, &read["bookmark"]["camera"], &read["bookmark"]["at"]), (200, &json!(CAM1), &json!(1797536218328i64)), "{body}");
+        }
+        let same = (404, "This bookmark is gone, or not yours to see.".to_string());
+        assert_eq!(go("nobody", "GET", BOOKMARK, "").await, same);
+        for user in ["boss", "viewer", "nobody"] {
+            assert_eq!(go(user, "GET", GONE_BOOKMARK, "").await, same);
+            assert_eq!(go(user, "GET", REFUSED_BOOKMARK, "").await, same);
+        }
+        // Changing and deleting tell nothing more.
+        for id in [BOOKMARK, GONE_BOOKMARK, REFUSED_BOOKMARK] {
+            assert_eq!(go("nobody", "PUT", id, r#"{"header":"Gate","begin":1797535697536,"at":1797535707536,"end":1797535737536}"#).await, same);
+            assert_eq!(go("nobody", "DELETE", id, "").await, same);
+        }
+        assert_eq!(go("viewer", "GET", "no-id", "").await.0, 400);
+        assert_eq!(ask(at, "GET", &format!("/api/bookmarks/{BOOKMARK}"), &[], "").await.0, 401);
     }
 
     #[tokio::test]
@@ -13183,6 +13509,109 @@ mod tests {
         let (status, head, body) = ask_whole(at, "GET", &tile(0, 0, 0), &anna, "").await;
         assert_eq!((status, header(&head, "content-type"), header(&head, "content-encoding")), (200, Some("application/x-protobuf"), Some("gzip")), "{head}");
         assert!(body.starts_with(&[0x1f, 0x8b]), "sent as stored");
+    }
+
+    #[tokio::test]
+    async fn the_map_for_smart_client_is_read_with_its_key_alone_and_is_off_at_first() {
+        let (app, at) = served_local("local-smart", "local-smart").await;
+        sign_in(&app, "anna", "anna-smart", false, "http://127.0.0.1:9");
+        let (admin, anna) = ([("Cookie", "oxc_session=maps"), ("Content-Type", "application/json")], [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")]);
+        let local = "/api/viewitems/tileservers/local";
+        let switch = "/api/viewitems/tileservers/local/external";
+        let address = |key: &str, look: &str, z: u32, x: u32, y: u32| format!("/api/tiles/{key}/{look}/{z}/{x}/{y}.png");
+        let nothing = (404, "There is nothing at this address.".to_string());
+        let any = "0123456789abcdef0123456789abcdef";
+
+        // Off at first: no key is said, and no key opens anything.
+        assert_eq!(ask_json(at, "GET", local, &admin, "").await.1["external"], json!({ "on": false, "key": null }));
+        assert_eq!(ask(at, "GET", &address(any, "light", 0, 0, 0), &[], "").await, nothing);
+        assert_eq!(ask(at, "PUT", switch, &admin, "{\"on\":true}").await, (400, "Upload a map file first.".into()));
+        assert_eq!(ask(at, "PUT", switch, &admin, "{\"newKey\":true}").await.0, 400);
+        assert_eq!(upload(at, &raster_file(&[])).await.0, 200);
+        assert_eq!(ask(at, "GET", local, &anna, "").await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask(at, "PUT", switch, &anna, "{\"on\":true}").await, (403, ADMIN_ONLY.into()));
+        for bad in ["{}", "{\"on\":true,\"newKey\":true}", "{\"newKey\":false}"] {
+            assert_eq!(ask(at, "PUT", switch, &admin, bad).await.0, 400, "{bad}");
+        }
+
+        let (status, on) = ask_json(at, "PUT", switch, &admin, "{\"on\":true}").await;
+        assert_eq!((status, &on["external"]["on"]), (200, &json!(true)), "{on}");
+        let key = on["external"]["key"].as_str().unwrap().to_string();
+        assert!(crate::xhttp::is_key(&key), "{key}");
+
+        // The key is in no line of the log: a refusal shows the first four characters of it.
+        let bad = format!("/api/tiles/{key}/light/1/9/0.png?again={key}");
+        assert_eq!(ask(at, "GET", &bad, &[("X-Request-Id", "rid0smarttil")], "").await.0, 400);
+        let written = lines_of("rid0smarttil");
+        assert!(written.iter().any(|l| l.2.contains(&format!("/api/tiles/{}…/light/1/9/0.png", &key[..4]))), "{written:?}");
+        assert!(crate::log::seen().iter().all(|l| !l.contains(&key)));
+        assert_eq!(super::hidden_path(&format!("/api/tiles//{key}/light/0/0/0.png")), format!("/api/tiles/{}…/light/0/0/0.png", &key[..4]));
+
+        // Without a session and without an origin, also as from another site. Rows are counted from the north.
+        let (status, head, body) = ask_whole(at, "GET", &address(&key, "light", 1, 0, 1), &[("Sec-Fetch-Site", "cross-site")], "").await;
+        assert_eq!((status, body.as_slice()), (200, PNG_SOUTH), "{head}");
+        assert_eq!((header(&head, "content-type"), header(&head, "cache-control"), header(&head, "access-control-allow-origin"), header(&head, "set-cookie")), (Some("image/png"), Some("private, no-cache"), None, None), "{head}");
+        let tag = header(&head, "etag").expect("a tag").to_string();
+        let (status, _, body) = ask_whole(at, "GET", &address(&key, "dark", 1, 0, 1), &[("If-None-Match", &tag)], "").await;
+        assert_eq!((status, body.len()), (304, 0));
+        // No tile there is a plain 404 here.
+        assert_eq!(ask(at, "GET", &address(&key, "light", 1, 0, 0), &[], "").await, (404, "The map file has no tile here.".into()));
+
+        // One sentence for a wrong key and a wrong look.
+        for wrong in [address(any, "light", 0, 0, 0), address("short", "light", 0, 0, 0), address(&key, "sepia", 0, 0, 0)] {
+            assert_eq!(ask(at, "GET", &wrong, &[], "").await, nothing, "{wrong}");
+        }
+        for wrong in [format!("/api/tiles/{key}/light/0/0/0"), format!("/api/tiles/{key}/light/0/0/0.jpg"), address(&key, "light", 1, 2, 0), address(&key, "light", 23, 0, 0)] {
+            assert_eq!(ask(at, "GET", &wrong, &[], "").await.0, 400, "{wrong}");
+        }
+        assert_eq!(ask(at, "HEAD", &address(&key, "light", 0, 0, 0), &[], "").await.0, 200);
+        for method in ["POST", "PUT", "DELETE"] {
+            assert!(ask(at, method, &address(&key, "light", 0, 0, 0), &[], "").await.0 >= 400, "{method}");
+        }
+        assert!(crate::log::seen().iter().all(|l| !l.contains(&key)));
+
+        // A new key: the old address is gone.
+        let (status, renewed) = ask_json(at, "PUT", switch, &admin, "{\"newKey\":true}").await;
+        let other = renewed["external"]["key"].as_str().unwrap().to_string();
+        assert!(status == 200 && crate::xhttp::is_key(&other) && other != key, "{renewed}");
+        assert_eq!(ask(at, "GET", &address(&key, "light", 0, 0, 0), &[], "").await, nothing);
+        assert_eq!(ask_whole(at, "GET", &address(&other, "light", 0, 0, 0), &[], "").await.0, 200);
+
+        // Off, and on again with the same address.
+        let (status, off) = ask_json(at, "PUT", switch, &admin, "{\"on\":false}").await;
+        assert_eq!((status, &off["external"]), (200, &json!({ "on": false, "key": null })), "{off}");
+        assert_eq!(ask(at, "GET", &address(&other, "light", 0, 0, 0), &[], "").await, nothing);
+        let again = ask_json(at, "PUT", switch, &admin, "{\"on\":true}").await.1;
+        assert_eq!(again["external"]["key"], json!(other), "{again}");
+
+        // A vector file is drawn: a picture also where the file has no tile of its own.
+        assert_eq!(upload(at, &vector_file()).await.0, 200);
+        for (look, z, x, y) in [("light", 0, 0, 0), ("dark", 0, 0, 0), ("light", 5, 17, 11)] {
+            let (status, head, body) = ask_whole(at, "GET", &address(&other, look, z, x, y), &[], "").await;
+            assert_eq!((status, header(&head, "content-type")), (200, Some("image/png")), "{look} {z}/{x}/{y}: {head}");
+            assert!(body.starts_with(b"\x89PNG\r\n\x1a\n"), "{look} {z}/{x}/{y}");
+            let tag = header(&head, "etag").expect("a tag").to_string();
+            assert!(tag.contains(look), "{tag}");
+            let (status, _, body) = ask_whole(at, "GET", &address(&other, look, z, x, y), &[("If-None-Match", &tag)], "").await;
+            assert_eq!((status, body.len()), (304, 0));
+        }
+
+        // Without the file the switch stays and the address has nothing.
+        assert_eq!(ask_json(at, "DELETE", LOCAL_FILE, &admin, "").await.1["external"]["on"], json!(true));
+        assert_eq!(ask(at, "GET", &address(&other, "light", 0, 0, 0), &[], "").await, (404, "There is no map file.".into()));
+
+        // An entry of Activity for each outcome, and none has a key; neither has what a model is told.
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("", 0, 100).0.into_iter().map(|a| (a.action, a.detail, a.success)).collect();
+        for (action, ok) in [("Local map for Smart Client switched on", true), ("Local map for Smart Client switched on", false), ("Local map for Smart Client switched off", true), ("New address of the local map for Smart Client", true), ("New address of the local map for Smart Client", false)] {
+            assert!(audit.iter().any(|(a, _, fine)| a == action && *fine == ok), "{action} {ok}: {audit:?}");
+        }
+        assert!(audit.iter().all(|(_, d, _)| !d.contains(&key) && !d.contains(&other)), "{audit:?}");
+        let inside = crate::assistant::Inside(guarded(routes(), &app).with_state(app.clone()));
+        let asker = crate::assistant::Asker { cookie: "oxc_session=maps".into(), rid: "rid0smartool".into(), admin: true, changes: false };
+        match crate::assistant::run(&inside, &asker, "tile_server_local_get", &Value::Null).await {
+            crate::assistant::Outcome::Answer(answer) => assert!(answer.get("external").is_none() && !answer.to_string().contains(&other), "{answer}"),
+            _ => panic!("the tool did not answer"),
+        }
     }
 
     #[tokio::test]

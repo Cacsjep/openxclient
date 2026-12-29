@@ -1,7 +1,15 @@
-// Self-check of what the page does with the secrets of XRules nodes (web\js\xsecret.js): node tools\xrules-check.mjs
+// Self-check of what the page does with XRules nodes: their secrets (web\js\xsecret.js), what it marks as wrong
+// (web\js\xcheck.js) and what their help says (web\js\xhelp.js, against the service's numbers in src\ and the headings of
+// the documentation): node tools\xrules-check.mjs
 // All values are invented: no page, no service.
 import assert from 'node:assert/strict';
-import { bare, isStep, restored, keeps } from '../web/js/xsecret.js';
+import { readFileSync } from 'node:fs';
+import { bare, isStep, restored, keeps, draftOf } from '../web/js/xsecret.js';
+import { differs } from '../web/js/xwords.js';
+import { N, HELP, curl, callUrl, gets, sample } from '../web/js/xhelp.js';
+import { problems, pathOk, pickNameOk, metaPathOk, META } from '../web/js/xcheck.js';
+import { pickNames, liveStatus, runStatus } from '../web/js/xwords.js';
+import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
 const node = (patch) => ({ id: 'n1', x: 0, y: 0, auth: 'bearer', url: 'http://vms.example/a', secret: {}, ...patch });
 const state = (patch) => JSON.stringify({ nodes: [node(patch)], wires: [] });
@@ -32,4 +40,225 @@ assert.equal(keeps({ ...stored, anyCertificate: true }, node({ anyCertificate: t
 assert.equal(keeps({ ...stored, anyCertificate: true }, node({})), true);
 assert.equal(keeps(undefined, node({})), false);
 
+// The dialog of a node works on a copy: a typed secret that is cancelled is nowhere, one that is applied is the node's.
+const before = node({ secret: { set: true } });
+const copy = draftOf(before);
+assert.equal(differs(copy, before), false);
+copy.secret = { value: 'Typed-Secret-2' };
+assert.deepEqual(before.secret, { set: true });
+assert.equal(differs(copy, before), true);
+assert.equal(isStep(state({ secret: { set: true } }), JSON.stringify({ nodes: [copy], wires: [] })), false);
+assert.ok(!bare(JSON.stringify({ nodes: [copy], wires: [] })).includes('Typed-Secret-2'));
+// What Save would not store is no change: an empty name, a key left out.
+assert.equal(differs({ ...before, label: '' }, before), false);
+
 console.log('XRules secrets: in order.');
+
+// The fields `problems` names, in its order.
+const bad = (patch, nodes, stored) => problems({ id: 'n1', x: 0, y: 0, ...patch }, nodes, stored).map((p) => p.field);
+const http = (patch) => ({ kind: 'http', method: 'GET', url: 'http://vms.example/a', auth: 'none', ...patch });
+
+// An address: http or https and a server written out.
+for (const url of ['https://vms.example/a?r={rule}', 'http://192.0.2.10:8080/', 'http://127.0.0.1/', '']) assert.deepEqual(bad(http({ url })), [], url);
+for (const url of ['sad', 'ftp://vms.example/', 'http://{source}/', 'http:///a', 'http://user:pw@vms.example/', 'http://169.254.1.1/', `http://vms.example/${'a'.repeat(2000)}`]) {
+  assert.deepEqual(bad(http({ url })), ['url'], url);
+}
+// Places nothing gives, but for those the rule picks.
+assert.deepEqual(bad(http({ url: 'http://vms.example/?t={temp}' })), ['url']);
+assert.deepEqual(bad(http({ url: 'http://vms.example/?t={temp}' }), [{ kind: 'modbus', name: 'temp' }]), []);
+assert.deepEqual(bad(http({ method: 'POST', body: '{"a":"{point:Cars in}"}' })), []);
+
+// Headers, and the body.
+assert.deepEqual(bad(http({ headers: [{ name: 'X-Site', value: '1' }, { name: '', value: '' }] })), []);
+assert.deepEqual(bad(http({ headers: [{ name: 'Host', value: '' }, { name: 'a b', value: 'x' }, { name: '', value: 'x' }] })), ['headerName:0', 'headerName:1', 'headerName:2']);
+assert.deepEqual(bad(http({ auth: 'basic', headers: [{ name: 'Authorization', value: 'x' }] })), ['headerName:0']);
+assert.deepEqual(bad(http({ headers: [{ name: 'A', value: 'x'.repeat(501) }] })), ['headerValue:0']);
+assert.deepEqual(bad(http({ method: 'POST', body: 'é'.repeat(4097) })), ['body']);
+assert.deepEqual(bad(http({ method: 'GET', body: 'é'.repeat(4097) })), []);
+
+// Sign-in, and a stored secret with another server.
+assert.deepEqual(bad(http({ auth: 'basic', user: 'a:b' })), ['user']);
+assert.deepEqual(bad(http({ auth: 'apikey', name: 'X-Key', secret: { value: 'abc' } })), []);
+assert.deepEqual(bad(http({ auth: 'apikey', name: 'Host', secret: { value: 'a b' } })), ['name', 'secret']);
+const kept = http({ auth: 'bearer', secret: { set: true } });
+assert.deepEqual(bad(kept, [], kept), []);
+assert.deepEqual(bad({ ...kept, url: 'https://vms.example/a' }, [], kept), ['secret']);
+
+// Picked values.
+for (const name of ['temp', 'a_1', 'a'.repeat(24)]) assert.ok(pickNameOk(name), name);
+for (const name of ['', '1a', 'a b', 'rule', 'point', 'a'.repeat(25)]) assert.ok(!pickNameOk(name), name);
+for (const path of ['sensors.temp', 'items[0].id', '[1]', 'a']) assert.ok(pathOk(path), path);
+for (const path of ['', '.a', 'a.', 'a..b', 'a[', 'a[x]', 'a[123456]', 'a]b', 'a.'.repeat(16) + 'b']) assert.ok(!pathOk(path), path);
+const picks = (list, more) => ({ kind: 'hook', auth: 'none', picks: list, ...more });
+assert.deepEqual(bad(picks([{ name: 't', from: 'json', path: 'a.b' }, { name: '', from: 'json', path: '' }, { name: 'u', from: 'json', path: '' }])), []);
+assert.deepEqual(bad(picks([{ name: '1', from: 'json', path: 'a' }, { name: 't', from: 'json', path: 'a..b' }, { name: 't', from: 'text', path: '' }])), ['pickName:0', 'pickPath:1', 'pickName:2']);
+assert.deepEqual(bad(picks([{ name: 't', from: 'field', path: 'key' }], { auth: 'query', name: 'key' })), ['pickPath:0']);
+
+// Modbus.
+const modbus = (patch) => ({ kind: 'modbus', host: '192.0.2.10', port: 502, unit: 1, table: 'holding', address: 0, type: 'uint16', factor: 1, every: 5, fires: 'change', name: 'value', ...patch });
+assert.deepEqual(bad(modbus({})), []);
+for (const host of ['plc.vms.example', '::1', '[2001:db8::1]', '']) assert.deepEqual(bad(modbus({ host })), [], host);
+for (const host of ['a b', 'vms.example:502', 'http://vms.example', '224.0.0.1']) assert.deepEqual(bad(modbus({ host })), ['host'], host);
+assert.deepEqual(bad(modbus({ port: 0, unit: 256, address: 65536, factor: 0, every: 3601, name: 'rule' })), ['port', 'unit', 'address', 'factor', 'every', 'valueName']);
+assert.deepEqual(bad(modbus({ port: 65535, unit: 255, address: 65535 })), []);
+assert.deepEqual(bad(modbus({ type: 'float32', address: 65535 })), ['address']);
+assert.deepEqual(bad(modbus({ every: 1, fires: 'always' })), ['every']);
+const write = (patch) => modbus({ kind: 'modbusWrite', value: 0, ...patch });
+assert.deepEqual(bad(write({ value: 6553.5, factor: 0.1 })), []);
+assert.deepEqual(bad(write({ value: 70000 })), ['value']);
+assert.deepEqual(bad(write({ type: 'int16', value: -32769 })), ['value']);
+assert.deepEqual(bad(write({ from: 'gone', value: undefined })), ['from']);
+
+// Numbers and texts of the other kinds.
+for (const [kind, key, good, wrong] of [['time', 'every', 1440, 1441], ['all', 'within', 3600, 0], ['order', 'within', 1, 3601], ['once', 'in', 86400, 86401], ['wait', 'for', 1, 1.5]]) {
+  assert.deepEqual(bad({ kind, [key]: good }), [], kind);
+  assert.deepEqual(bad({ kind, [key]: wrong }), [key], kind);
+}
+assert.deepEqual(bad({ kind: 'wall', show: { kind: 'cameras', cell: 65 }, for: 4 }), ['cell', 'for']);
+assert.deepEqual(bad({ kind: 'wall', who: { users: [], groups: [] }, show: { kind: 'cameras', cameras: Array(17).fill('c') } }), ['cameras']);
+assert.deepEqual(bad({ kind: 'event', sources: Array(65).fill({ type: 'cameras' }) }), ['sources']);
+assert.deepEqual(bad({ kind: 'bookmark', header: '{nothing}', before: -1, after: 3601 }), ['header', 'before', 'after']);
+assert.deepEqual(bad({ kind: 'point', op: 'up', value: 0 }), ['value']);
+assert.deepEqual(bad({ kind: 'point', op: 'set', value: -5 }), []);
+assert.deepEqual(bad({ kind: 'compare', is: 'above', value: 2e12 }), ['value']);
+assert.deepEqual(bad({ kind: 'compare', is: 'exactly', text: 'x'.repeat(201) }), ['text']);
+assert.deepEqual(bad({ kind: 'trigger', event: 'e1' }, [{ kind: 'event', event: 'e1' }]), ['event']);
+assert.deepEqual(bad({ kind: 'button', label: 'x'.repeat(61) }), ['label']);
+
+console.log('XRules checks: in order.');
+
+// ---------- "Metadata arrives": paths, checks and what "Pick from recordings" makes of a packet
+
+for (const path of ['@ObjectId', 'Appearance/Class/Type', 'Message/Message/Data/SimpleItem[Name="text"]/@Value', 'A[Name="a/b]c"]/B', 'x.y-z_1', 'a/'.repeat(15) + 'b']) assert.ok(metaPathOk(path), path);
+for (const path of ['A[Name="a\nb"]', '', '/a', 'a/', 'a//b', '@a/b', 'a/@', '1a', 'a b', 'a[1]', 'a[Name=x]', 'a[Name="x"y"]', 'a/'.repeat(16) + 'b', 'a'.repeat(301)]) assert.ok(!metaPathOk(path), path);
+
+const meta = (patch) => ({ kind: 'metadata', device: 'd', what: 'object', where: [], picks: [], fires: 'begins', ...patch });
+assert.deepEqual(bad(meta({ where: [{ path: '', is: 'is', value: '' }, { path: 'a b', is: 'above', value: 'x' }] })), ['wherePath:1', 'whereValue:1']);
+assert.deepEqual(bad(meta({ where: [{ path: 'a', is: 'there' }, { path: 'a', is: 'below', value: '2.5' }] })), []);
+assert.deepEqual(bad(meta({ picks: [{ name: '', path: '' }, { name: 'rule', path: 'a' }, { name: 't', path: 'a//' }, { name: 't', path: 'a' }] })), ['pickName:1', 'pickPath:2', 'pickName:3']);
+assert.deepEqual(bad(meta({ where: Array(5).fill({ path: 'a', is: 'there' }), picks: Array.from({ length: 9 }, (_, i) => ({ name: `v${i}`, path: 'a' })) })), ['where', 'picks']);
+assert.deepEqual(bad(meta({ what: 'event', topic: 'a\nb' })), ['topic']);
+assert.deepEqual(pickNames([meta({ picks: [{ name: 'plate', path: 'a' }] })]), ['plate']);
+
+// A packet as the tree reads it, without a DOM: only localName, attributes and childNodes.
+const el = (localName, attrs = {}, ...kids) => ({ nodeType: 1, localName, attributes: Object.entries(attrs).map(([name, value]) => ({ name, localName: name, prefix: null, value })),
+  childNodes: kids.map((k) => (typeof k === 'string' ? { nodeType: 3, nodeValue: k } : k)) });
+const packet = el('MetadataStream', {},
+  el('VideoAnalytics', {}, el('Frame', { UtcTime: 'x' }, el('Object', { ObjectId: '9' }, el('Appearance', {}, el('Class', {}, el('Type', { Likelihood: '0.5' }, ' Human ')))))),
+  el('Event', {}, el('NotificationMessage', {}, el('Topic', {}, ' a:B/C/Plates '), el('Message', {}, el('Message', {}, el('Data', {}, el('SimpleItem', { Name: 'text', Value: 'ABC123' })))))));
+const lines = linesOf(packet);
+const line1 = (name) => lines.find((l) => l.name === name);
+assert.equal(line1('Frame').attrs[0].sel, null); // outside an item nothing is pressable
+assert.equal(line1('Object').attrs[0].sel.path, '@ObjectId');
+assert.deepEqual([line1('Type').text.value, line1('Type').text.sel.path, line1('Type').text.sel.what], ['Human', 'Appearance/Class/Type', 'object']);
+assert.equal(line1('Type').attrs[0].sel.path, 'Appearance/Class/Type/@Likelihood');
+const item = line1('SimpleItem').attrs[1].sel;
+assert.deepEqual([item.path, item.what, item.topic], ['Message/Message/Data/SimpleItem[Name="text"]/@Value', 'event', 'a:B/C/Plates']);
+assert.equal(line1('Topic').text.sel.path, 'Topic');
+assert.equal(proposed(item), 'text');
+assert.equal(proposed(line1('Type').text.sel), 'type');
+assert.equal(proposed(line1('Type').attrs[0].sel), 'likelihood');
+// Siblings of one name are told apart by Name only where they differ; a quote cannot be written.
+const pair = [el('Value', { Name: 'a' }), el('Value', { Name: 'b' })];
+assert.equal(segmentOf(pair[0], pair).text, 'Value[Name="a"]');
+assert.equal(segmentOf(pair[0], [pair[0]]).text, 'Value');
+assert.equal(segmentOf(el('SimpleItem', { Name: 'a"b' }), []).text, 'SimpleItem');
+assert.equal(pathOf([{ text: 'a'.repeat(301) }]), null);
+assert.deepEqual([nameFor('text', []), nameFor('text', ['text']), nameFor('1 x', []), nameFor('rule', []), nameFor('???', [])], ['text', 'text2', 'x', 'rule2', 'value']);
+assert.ok(pickNameOk(nameFor('a'.repeat(40), ['a'.repeat(24)])));
+assert.ok(linesOf(el('R', {}, ...Array.from({ length: 2000 }, () => el('a')))).length === LINES_AT_MOST);
+
+// Taking a value of an object with "Human" chosen at the left adds that condition, once.
+const empty = { what: 'object', topic: '', where: [], picks: [] };
+const human = { what: 'object', name: 'Human' };
+const first = takeValue(empty, line1('Type').attrs[0].sel, human);
+assert.deepEqual(first.where, [{ path: 'Appearance/Class/Type', is: 'is', value: 'Human' }]);
+assert.equal(takeValue(first, line1('Object').attrs[0].sel, human).where.length, 1);
+assert.equal(takeValue(empty, line1('Type').attrs[0].sel, null).where.length, 0);
+// One row alone: a condition keeps its relation, a value its name; another kind of item leaves only that row.
+const typeSel = line1('Type').text.sel;
+const twoRows = { what: 'object', topic: '', where: [{ path: 'a', is: 'there' }, { path: '', is: 'contains', value: '' }], picks: [{ name: 'mine', path: 'b' }, { name: '', path: '' }] };
+assert.deepEqual(fillRow(twoRows, { list: 'where', at: 1 }, typeSel, 'Human').where, [{ path: 'a', is: 'there' }, { path: typeSel.path, is: 'contains', value: 'Human' }]);
+assert.deepEqual(fillRow(twoRows, { list: 'where', at: 0 }, typeSel, 'Human').where[0], { path: typeSel.path, is: 'there' });
+// A text a condition cannot hold leaves no value of before.
+assert.equal(fillRow({ ...twoRows, where: [{ path: 'a', is: 'is', value: 'old' }] }, { list: 'where', at: 0 }, typeSel, 'x'.repeat(201)).where[0].value, '');
+assert.equal(fillRow(twoRows, { list: 'picks', at: 0 }, typeSel, 'Human').picks[0].name, 'mine');
+assert.deepEqual(fillRow(twoRows, { list: 'picks', at: 1 }, typeSel, 'Human').picks[1], { name: proposed(typeSel), path: typeSel.path });
+assert.deepEqual(fillRow(twoRows, { list: 'picks', at: 1 }, item, 'x'), { what: 'event', topic: item.topic, where: [], picks: [{ name: proposed(item), path: item.path }] });
+assert.ok(!differsItem(empty, line1('Type').text.sel) && differsItem(empty, item) && !differsItem({ what: 'event', topic: item.topic }, item));
+
+// A node id is any word, also one every object has.
+const odd = liveStatus({ nodes: [], wires: [] }, { nodes: [{ node: '__proto__', on: true }], actions: {} }, 0, { title: String, time: String });
+assert.deepEqual([Object.keys(odd), odd['__proto__'].on, {}.on], [['__proto__'], true, undefined]);
+assert.deepEqual(Object.keys(runStatus({ detail: { stops: [{ node: '__proto__', said: 'x' }] } })), ['__proto__']);
+
+console.log('XRules metadata: in order.');
+
+// ---------- the help
+
+const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+const sources = Object.fromEntries(['src/xhttp.rs', 'src/api.rs', 'src/api/xrules.rs', 'src/xrules.rs', 'src/xmodbus.rs', 'src/xengine.rs', 'src/wall.rs', 'src/points.rs', 'src/xmeta.rs'].map((f) => [f, read(f)]));
+/** The number a pattern finds in a Rust file; `8 * 1024` and `86_400` are read as written. */
+function rust(file, pattern) {
+  const found = pattern.exec(sources[file]);
+  assert.ok(found, `${file}: nothing matches ${pattern}`);
+  return found[1].split('*').reduce((n, x) => n * Number(x.trim().replaceAll('_', '')), 1);
+}
+const constant = (file, name) => rust(file, new RegExp(`const ${name}: \\w+ = ([\\d_ *]+);`));
+const service = {
+  picks: constant('src/xhttp.rs', 'PICKS_AT_MOST'), pickName: constant('src/xhttp.rs', 'PICK_NAME_AT_MOST'), picked: constant('src/xhttp.rs', 'PICKED_AT_MOST'),
+  path: constant('src/xhttp.rs', 'PATH_AT_MOST'), steps: constant('src/xhttp.rs', 'STEPS_AT_MOST'), field: constant('src/xhttp.rs', 'FIELD_AT_MOST'),
+  headers: constant('src/xhttp.rs', 'HEADERS_AT_MOST'), sentKb: constant('src/xhttp.rs', 'BODY_AT_MOST') / 1024,
+  sendSeconds: rust('src/xhttp.rs', /const SEND_WITHIN: Duration = Duration::from_secs\(if cfg!\(test\) \{ \d+ \} else \{ (\d+) \}\);/),
+  hookKb: constant('src/api.rs', 'UNKNOWN_BODY_AT_MOST') / 1024,
+  fromOne: constant('src/api/xrules.rs', 'CALLS_FROM_ONE'), toOne: constant('src/api/xrules.rs', 'CALLS_TO_ONE'),
+  acts: constant('src/xrules.rs', 'ACTS_AT_MOST'), waiting: constant('src/xrules.rs', 'WAITING_AT_MOST'), conditions: constant('src/xrules.rs', 'CONDITIONS_AT_MOST'), joined: constant('src/xrules.rs', 'JOINED_AT_MOST'),
+  timeEvery: rust('src/xrules.rs', /if !\(1\.\.=(\d+)\)\.contains\(every\)/),
+  within: rust('src/xrules.rs', /Kind::Order \{ within \} => seconds\(\*within, 1, ([\d_]+),/),
+  once: rust('src/xrules.rs', /seconds\(\*in_s, 1, ([\d_]+),/),
+  wait: rust('src/xrules.rs', /seconds\(\*for_s, 1, ([\d_]+),/),
+  around: rust('src/xrules.rs', /seconds\(\*before, 0, ([\d_]+),/),
+  modbusEvery: rust('src/xmodbus.rs', /if !\(1\.\.=(\d+)\)\.contains\(&self\.every\)/),
+  alwaysLeast: rust('src/xmodbus.rs', /Fires::Always && self\.every < (\d+)/),
+  devices: constant('src/xmodbus.rs', 'DEVICES_AT_MOST'), polled: constant('src/xengine.rs', 'POLLED_AT_MOST'),
+  wallCameras: constant('src/wall.rs', 'CAMERAS_AT_MOST'), wallSources: constant('src/wall.rs', 'SOURCES_AT_MOST'),
+  wallCell: rust('src/wall.rs', /!\(1\.\.=(\d+)\)\.contains\(&c\)/),
+  forLeast: constant('src/wall.rs', 'FOR_LEAST'), forMost: constant('src/wall.rs', 'FOR_MOST'),
+  shownEvery: rust('src/wall.rs', /const ONCE_PER: Duration = Duration::from_secs\((\d+)\);/),
+  metaWhere: constant('src/xmeta.rs', 'WHERE_AT_MOST'), metaPath: constant('src/xmeta.rs', 'PATH_AT_MOST'), metaSteps: constant('src/xmeta.rs', 'STEPS_AT_MOST'),
+  metaValue: constant('src/xmeta.rs', 'VALUE_AT_MOST'), metaGapMs: constant('src/xmeta.rs', 'GAP_MS'), metaTopic: constant('src/xmeta.rs', 'TOPIC_AT_MOST'), metaDevices: constant('src/xengine.rs', 'FOLLOWED_AT_MOST'),
+  points: constant('src/points.rs', 'POINTS_AT_MOST'), text: constant('src/points.rs', 'TEXT_MOST'),
+};
+assert.deepEqual(N, service);
+assert.deepEqual(META, { where: N.metaWhere, path: N.metaPath, steps: N.metaSteps, value: N.metaValue, picks: N.picks, topic: N.metaTopic });
+
+// Every "Read more" goes to a heading the documentation has.
+const headings = new Set([...read('site/src/content/docs/guide/xrules.md').matchAll(/^#{2,4} (.+?)\r?$/gm)].map((m) => m[1].toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replaceAll(' ', '-')));
+for (const [kind, entry] of Object.entries(HELP)) assert.ok(headings.has(entry.doc), `${kind}: no heading #${entry.doc}`);
+
+// Every part of every entry can be drawn, of a node with nothing in it too.
+for (const [kind, entry] of Object.entries(HELP)) {
+  for (const part of ['does', 'use', 'values', 'wiring', 'limits']) {
+    for (const n of [{ kind, picks: [] }, { kind, picks: [{ name: '', from: 'json', path: '' }], type: 'float32', table: 'holding', factor: 0, pick: '' }]) {
+      entry[part]?.(n, { address: 'https://vms.example:5290/api/hook/0' });
+    }
+  }
+}
+
+// The call a caller is shown never holds a secret, whatever the sign-in: placeholders only.
+const picked = [{ name: 'temp', from: 'json', path: 'sensors.temp' }, { name: 'door', from: 'field', path: 'door' }];
+for (const auth of ['none', 'basic', 'digest', 'bearer', 'apikey', 'query']) {
+  const hook = { kind: 'hook', auth, user: "o'x", name: 'key', secret: { value: 'Typed-Secret-3' }, picks: picked };
+  const shown = [curl(hook, 'https://vms.example:5290/api/hook/0'), callUrl(hook, 'https://vms.example:5290/api/hook/0'), JSON.stringify(HELP.hook.use(hook, { address: 'https://vms.example:5290/api/hook/0' }))].join('\n');
+  assert.ok(!shown.includes('Typed-Secret-3'), auth);
+  if (auth === 'basic' || auth === 'digest') assert.ok(shown.includes(`'o'\\''x:PASSWORD'`), 'quoted for the shell');
+  if (auth === 'bearer') assert.ok(shown.includes('YOUR-TOKEN'));
+  if (auth === 'apikey' || auth === 'query') assert.ok(shown.includes('YOUR-KEY'));
+}
+// The example has what the rule picks, and a path is a name like any other.
+assert.deepEqual(gets({ picks: picked }), [['temp', '21.5'], ['door', 'on']]);
+assert.equal(sample([{ from: 'json', path: '__proto__.x' }]).__proto__.x, 21.5);
+assert.equal({}.x, undefined);
+
+console.log('XRules help: in order.');
+

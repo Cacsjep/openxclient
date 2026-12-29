@@ -1,18 +1,39 @@
-// The list of XRules as last read, for the tree and the page (xrules.js), and its folder in the tree under "Rules and
-// events". Read when the folder is first opened or the page is, and again after every change; administrators only.
-import { get } from './api.js';
+// The XRules and data points as last read, for the tree and the page (xrules.js, xpoints.js), their folder in the tree
+// under "Rules and events", and what is done to a rule from the tree and the page alike. Read when the folder is first
+// opened or the page is, and again after every change; administrators only.
+import { get, put, del } from './api.js';
 import { S, onReset } from './state.js';
-import { byNameOf } from './util.js';
+import { byNameOf, toast } from './util.js';
+import { confirmDialog } from './ui.js';
+import { go } from './nav.js';
+import { copyOf } from './xwords.js';
+
+export const NAME_AT_MOST = 60;
+const POINTS_AT_MOST = 500; // the service keeps no more
 
 let list = null;
 let error = '';
 let asked = 0;
 let busy = 0;
+let points = null;
+let pointsError = '';
+let pointsAsked = 0;
+let pointsBusy = 0;
 const listeners = new Set();
-onReset(() => { asked++; list = null; error = ''; });
+const pointListeners = new Set();
+const written = new Set();
+const deleting = new Set();
+onReset(() => { asked++; list = null; error = ''; pointsAsked++; points = null; pointsError = ''; });
 export const xrulesList = () => list;
 export const xrulesError = () => error;
+export const xpointsList = () => points;
+export const xpointsError = () => pointsError;
 export function whenXRulesChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+export function whenXPointsChange(fn) { pointListeners.add(fn); return () => pointListeners.delete(fn); }
+/** `fn(id, rule)` after a rule was switched on or off here (`rule` as stored) or deleted (null). */
+export function whenRuleWritten(fn) { written.add(fn); return () => written.delete(fn); }
+export const beingDeleted = (id) => deleting.has(id);
+const tell = (set, ...what) => { for (const fn of [...set]) fn(...what); };
 
 /** Reads the rules again. The last reading that was started counts; what was read before stays after a failure. */
 export async function loadXRules() {
@@ -25,17 +46,97 @@ export async function loadXRules() {
     if (mine === asked) error = e.message;
   }
   busy -= 1;
-  if (mine === asked) for (const fn of [...listeners]) fn();
+  if (mine === asked) tell(listeners);
 }
-export const needXRules = () => { if (S.admin && !list && !busy && !error) loadXRules(); };
+
+/** Every data point, by name (administrators). */
+export const readPoints = async () => ((await get('points')).points || []).sort(byNameOf);
+/** Reads the data points again, as `loadXRules` does the rules. */
+export async function loadPoints() {
+  const mine = ++pointsAsked;
+  pointsBusy += 1;
+  try {
+    const all = await readPoints();
+    if (mine === pointsAsked) { points = all.slice(0, POINTS_AT_MOST); pointsError = ''; }
+  } catch (e) {
+    if (mine === pointsAsked) pointsError = e.message;
+  }
+  pointsBusy -= 1;
+  if (mine === pointsAsked) tell(pointListeners);
+}
+
+export const needXRules = () => {
+  if (!S.admin) return;
+  if (!list && !busy && !error) loadXRules();
+  if (!points && !pointsBusy && !pointsError) loadPoints();
+};
+
+/** `wanted`, with a number after it where one of `others` has that name already. */
+export function freeName(wanted, others) {
+  const has = (n) => others.some((x) => x.name.toLowerCase() === n.toLowerCase());
+  let name = wanted.slice(0, NAME_AT_MOST);
+  for (let i = 2; has(name); i += 1) name = `${wanted.slice(0, NAME_AT_MOST - 4)} ${i}`;
+  return name;
+}
+
+/** A copy of a rule that is not stored yet: off and named apart from `others`. */
+export function ruleCopy(rule, others) {
+  const copy = copyOf(rule);
+  delete copy.modified;
+  // A copy has no stored secret and gets an address of its own.
+  for (const n of copy.nodes) {
+    if (n.secret) n.secret = {};
+    if (n.kind === 'hook') n.key = '';
+  }
+  return { ...copy, name: freeName(`${copy.name} copy`, others), enabled: false };
+}
+
+/** On or off, written onto the rule as stored (`rule`). The caller reads the list again. */
+export async function switchRule(rule, on) {
+  const now = await put(`xrules/${rule.id}`, { ...rule, enabled: on });
+  tell(written, now.id, now);
+}
+
+/** Deletes a stored rule after a question; answers whether it did. */
+export async function deleteRule(rule) {
+  const ok = await confirmDialog('The rule is not run any more. Its runs stay in the log.', { title: `Delete rule “${rule.name}”?`, ok: 'Delete', danger: true,
+    // Until the page has heard of it, its list without the rule is not one that somebody else changed.
+    run: async () => { deleting.add(rule.id); try { await del(`xrules/${rule.id}`); } catch (e) { deleting.delete(rule.id); throw e; } } });
+  if (!ok) return false;
+  toast(`Deleted rule “${rule.name}”`);
+  // After the dialog: the page that hears it goes to another key, which closes dialogs.
+  tell(written, rule.id, null);
+  deleting.delete(rule.id);
+  loadXRules();
+  return true;
+}
+
+/** The menu of a rule in the tree. */
+export function ruleActions(rule) {
+  const on = !rule.enabled;
+  return [
+    { label: on ? 'Switch on' : 'Switch off', icon: on ? 'toggleon' : 'toggleoff', run: async () => {
+      await loadXRules(); // the tree's rule may be old
+      const now = list?.find((r) => r.id === rule.id);
+      if (!now) return toast('This rule no longer exists', { kind: 'bad' });
+      if (now.enabled === on) return undefined;
+      try { await switchRule(now, on); } catch (e) { toast(e.message, { kind: 'bad' }); }
+      return loadXRules();
+    } },
+    { label: 'Duplicate', icon: 'copy', run: () => go(`xrules/copy/${rule.id}`) },
+    { label: 'Delete…', icon: 'trash', danger: true, run: () => deleteRule(rule) },
+  ];
+}
 
 const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
 
-/** The folder "XRules": "Data points" and then the rules; one that is off is shown as a rule of Milestone that is off. */
+/** The folder "XRules": "Data points" with the data points and then the rules; one that is off is shown as a rule of Milestone that is off. */
 export function xrulesNode() {
   const rules = list
-    ? (list.length ? list.map((r) => ({ key: `xrules/${r.id}`, kind: 'xrule', title: r.name, icon: 'flow', tone: r.enabled ? '' : 'off', tip: [r.name, r.enabled ? null : 'Switched off'].filter(Boolean).join('\n') }))
+    ? (list.length ? list.map((r) => ({ key: `xrules/${r.id}`, kind: 'xrule', title: r.name, icon: 'flow', tone: r.enabled ? '' : 'off', tip: [r.name, r.enabled ? null : 'Switched off'].filter(Boolean).join('\n'), rule: r }))
       : [note('xrules/none', 'No rules')])
     : [error ? note('xrules/failed', 'Could not read them. Press F5 to try again.', error) : note('xrules/wait', 'Reading…')];
-  return { key: 'xrules', kind: 'xrfolder', title: 'XRules', icon: 'flow', kids: [{ key: 'xrules/points', kind: 'page', title: 'Data points', icon: 'database' }, ...rules] };
+  const data = points ? points.map((p) => ({ key: `xrules/points/${p.id}`, kind: 'xpoint', title: p.name, icon: p.kind === 'switch' ? 'toggleon' : 'database', tip: p.name, point: p }))
+    : pointsError ? [note('xrules/nopoints', 'Could not read them. Press F5 to try again.', pointsError)] : [];
+  return { key: 'xrules', kind: 'xrfolder', title: 'XRules', icon: 'flow', kids: [{ key: 'xrules/points', kind: 'xpoints', title: 'Data points', icon: 'database', kids: data }, ...rules] };
 }

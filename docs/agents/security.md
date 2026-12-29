@@ -76,14 +76,15 @@
 | Map tiles and the parts of a vector style (`viewing/maptiles`, `viewing/mapassets`; every signed-in user, of the active entry only) | no login of Milestone: the service calls the tile provider of the settings with the key of the entry (5.9) |
 | Tree, status and live view data shared by everyone | service account, then filtered to what the user may see (`Me::sees`) |
 | The assistant's tools (5.10), `/api/find` and `/api/streams` | the user's own login, as the page: `find` reads each kind as its page does (recording servers, cameras and hardware filtered by `Me::sees`, dashboards and maps by the user's roles), `streams` reads only cameras `Me::sees` holds |
-| Background worker, reports, task clean-up, device licence figures, alarm states / priorities / definitions / close reasons (6.16), event types and their names, the event groups of alarm definitions and the events of a group (6.17; `rules::shared`) | service account (the user's own login while the service is not connected; what is kept is kept under the login that read it) |
+| Background worker, reports, task clean-up, device licence figures, alarm states / priorities / definitions / close reasons (6.16), event types, their names and the plug-in kinds their sources can be, the event groups of alarm definitions and the events of a group (6.17; `rules::shared`) | service account (the user's own login while the service is not connected; what is kept is kept under the login that read it) |
 | XRules and XVideo-Wall: the events socket of the management server (6.18) | service account; what the pages then show is read with each user's own login |
+| XRules "Metadata arrives": the live metadata of the devices that rules that are on name (6.12); what the page shows to pick from is read with the user's own login and their right to play it | service account |
 | What a rule of XRules does at Milestone (user-defined event, output, bookmark; only administrators make rules) | service account; each in Activity as "XRules: <rule>" (4.4) |
 | Configuration changes on the events socket (`changes.rs`, 6.18) | service account |
 | Names of plug-in items and kinds (`plugin_things`, 6.17) | the user's own, kept per login |
 | Smart Map for our maps (`viewitems/smartmap`, 6.19): the placed cameras, microphones, speakers, inputs and outputs, the tile servers of the Smart Client profiles, making, changing and deleting locations; administrators only. Where the cameras and devices of a geographic map stand now, and the locations of Smart Map (`maps.rs`), for everyone who sees the map | the user's own login; cameras, inputs and outputs filtered by `Me::sees` |
 | Members of the roles an alarm may be assigned to (6.16) | service account; which roles these are is asked with the user's own login |
-| Bookmarks: read, add, change, delete | the user's own token of `Login` (`Me::vms_token`) on the management server's `ServerCommandService`; the four rights of the camera asked first |
+| Bookmarks: read, add, change, delete | the user's own token of `Login` (`Me::vms_token`) on the management server's `ServerCommandService`; the four rights of the camera asked first. One bookmark by its id (a link, a change, a deletion) is refused in the same words when it is gone, when Milestone refuses it and when the user may not see it (`NOT_YOURS`): no camera, time or existence is told |
 | Evidence locks: read, set, lift | the same token and service; the three rights of each camera asked first |
 | Recordings retrieved from a camera's own storage | the user's own login; Read and Retrieve remote recordings of the camera asked first (`Visible.retrieve`); the task record cleaned up with the service account |
 | The status of the mobile servers and who uses them (`status/mobile`, 6.10) | service account, signed in to each mobile server as `Basic` or, a Windows account, `ActiveDirectory`; administrators only |
@@ -109,7 +110,8 @@
 - Every write (and every WebSocket) needs `same_origin` (`Origin` equal to the service's own address; a request
   without `Origin` only when `Sec-Fetch-Site` is absent or says `same-origin`; `Referer` is never read); otherwise 403 "This request did not come from the page of this service".
 - No CORS headers are ever sent. Pages cannot be framed.
-- **One route is outside all of this: the hook of XRules** (`/api/hook/{key}`, one segment; 4.5.15), because a
+- **Two routes are outside all of this**, because who calls them has no session and no origin: the hook of XRules and,
+  below, the tiles for Smart Client. **The hook** (`/api/hook/{key}`, one segment; 4.5.15) is called by a
   foreign program has no session and no origin. `admit` lets it through before the origin and session checks. It
   reads no cookie, sends no CORS header, takes `GET` and `POST` only (`HEAD` is refused: it must fire nothing), and
   does one thing: fires the rule that has this address. What guards it: the key (128 random bits from the system's
@@ -119,10 +121,21 @@
   own so that a device with an old password locks nobody out of the page, and the count of all of them is kept for
   each hook, so that one hook's guesser closes no other. 120 requests a minute from one address (1000 addresses
   counted apart, the rest together) and 120 to one hook, where the node has a sign-in only those that passed it
-  (a replayed Digest header does not). An unknown key, a rule that is off and a draft are one 404. A body is at most 64 KB and is read
-  whole before the hook looks at its own limits, then thrown away; and the caller learns nothing of what the rule does. The log shows the first four characters of the
+  (a replayed Digest header does not). An unknown key, a rule that is off and a draft are one 404. A body is at most 64 KB; of it and of
+  the query only the values the node picks go on (4.5.15: hostile text, bounded, one line, escaped per place like
+  any other value, never in the service's log; in Activity only as the earlier text of a text point changed by hand,
+  4.5.15); and the caller learns nothing of what the rule does. The log shows the first four characters of the
   key and nothing of the query. Without a sign-in of the node, and over `http` with any sign-in but Digest, whoever
   can read the traffic can call it.
+- **The tiles for Smart Client** (`/api/tiles/{key}/{look}/{z}/{x}/{file}`, `api\smarttiles.rs`) are the second:
+  Milestone's Smart Client asks an "OpenStreetMap server" for tiles and cannot sign in. `admit` lets `GET` and `HEAD`
+  under the prefix through before the origin and session checks; the route reads no cookie and sends no CORS header.
+  What guards it: **off at first**; a key of 128 random bits from the system's generator, compared in constant time,
+  with one 404 for an unknown key and a switch that is off; an administrator switches it on and can make another
+  address. It gives **only the one uploaded map file** (Local), never a tile of a provider and nothing else of the
+  service. 6000 requests a minute from one address; 16 raster readings and 2 to 4 drawings at once. The log shows the first
+  four characters of the key and nothing of the query; Activity and the assistant's model never get the key. Whoever
+  has the address can load the map, and over `http` whoever can read the traffic has it.
 - An external sign-in (5.8) needs no exception: the browser comes back to the static page, which posts `code` and `state` from
   its own origin; the `SameSite=Strict` cookie goes along with that post.
 
@@ -133,7 +146,7 @@
 Everything that is OpenXClient's own (not Milestone's) is for administrators only, **reads included**.
 Decided by path in `admin_only(method, path)`, whatever the method: `settings` (server report and
 certificate included), `statistics`, `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,
-`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards, maps and tile servers made, changed, copied, deleted and read whole with their roles; a tile-server entry is never read with its key), `xrules` (the rules of XRules, their run log, tests, actions by hand and live socket; the XVideo-Wall socket `/api/wall` is
+`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards, maps and tile servers made, changed, copied, deleted and read whole with their roles; a tile-server entry is never read with its key), `xrules` (the rules of XRules, their run log and its clearing, tests, actions by hand, button presses and live socket; the XVideo-Wall socket `/api/wall` is
 open to every signed-in user), `points` (data points), `viewing/viewgroups` (Milestone's top-level view groups and deleting an
 empty one), `status/mobile` (who uses the mobile app is personal), `status/online` (who is connected: the same), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
 `rules.unreadable`, 409 otherwise; the one exception, undoing a look-ahead Milestone took as a rule, is
@@ -204,7 +217,10 @@ as text. The service downloads and runs nothing.
 - **The secrets of the HTTP nodes of XRules** (password, token, key of a `http` or `hook` node) are sealed like the
   service account's password (DPAPI) inside the stored rule. No answer carries them, sealed or not (`Rule::shown`:
   `{"set":true}`); the address of a hook goes to administrators only, and not to the assistant's model (its
-  `xrules_list` holds the kinds of the nodes only). A kept secret of a request is not sent to another server: a
+  `xrules_list` holds the kinds of the nodes only, and `xrules_log` not the picked values of a run, while its `cause`,
+  ids and a node's label (4.5.15), passes). Picked text can
+  still reach a model through what an action said (`xrules_log`) and through the text of a text data point
+  (`points_list`): it is outside text, like a name from Milestone (0.3). A kept secret of a request is not sent to another server: a
   changed server or way to sign in, and switching "Accept any certificate" on, asks for it again. In the page a
   typed secret is no step of undo and no step brings one back (`xsecret.js`). **Headers, address and body of a request are no secrets**:
   every administrator reads them.
@@ -218,7 +234,10 @@ as text. The service downloads and runs nothing.
 ### 5.6 Certificate
 
 A self-signed certificate is made at first start (820 days, renewed 30 days before the end, also while
-running by the hourly check: "Certificate renewed"; the machine's names as SANs). Administrators
+running by the hourly check: "Certificate renewed"; as SANs `localhost`, the loopback addresses, the computer's name, its full DNS name and its IPv4 addresses
+at that moment, `tls::names`). One without any address of the network, as 1.5.0 and older made them, is replaced once
+at a start (`lacks_addresses`); an address that changes later replaces nothing, because every new certificate has to be
+trusted again. Administrators
 replace it under System with a PEM or PFX: checked first, taken by the listener without a restart
 (`RustlsConfig::reload_from_pem`: open connections keep the old one until they close), the old one
 kept as `.bak` for 30 days. The replace is all or nothing (`tls::swap`); a start that finds half a pair,
@@ -302,7 +321,7 @@ certificate (it sends nothing and follows no redirect).
 
 ### 5.9 Outbound calls to tile providers
 
-- **The only outbound calls that are not to Milestone** (beside the checks of a device, 5.11, and the requests of XRules, 5.12) are those of `tiles.rs`, the geocoder among them, the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit), and the calls to the address of an assistant (5.10). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
+- **The only outbound calls that are not to Milestone** (beside the checks of a device, 5.11, and the requests and Modbus connections of XRules, 5.12, 5.13) are those of `tiles.rs`, the geocoder among them, the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit), and the calls to the address of an assistant (5.10). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
 - **Every address is checked twice**, when it is saved and again before each call (`tileservers::may_be_called`): http or https, no user name or password, never the service itself (`Own`: the name the page was opened with, and `localhost` or any loopback address, on the port it was opened with or the port the service listens on), never an address that is link-local (169.254/16, fe80::/10: where clouds answer with their secrets), multicast, reserved or names no single computer, also inside an IPv6 form that carries an IPv4 address (mapped, IPv4-compatible, NAT64, 6to4) and in any spelling of an IPv4 address. **A server of the customer's own network or of this computer, `localhost` with another port, may be named** (owner's decision, 2026-12-19: an administrator sets it). A **name** is resolved by the service's own resolver (`tiles::Reachable`), which leaves out the addresses that may not be called (loopback too, unless the name is `localhost`: its port was checked), and the call goes to what it answered. What keeps a provider's name that begins to answer with an address of the own network harmless: nothing but a tile, a glyph, a sprite or parsed JSON is passed on, and over https the certificate must be valid for that name. Over http, or with "Allow untrusted certificate", only the first holds, and over http the key of the entry crosses the network readable: the administrator's choice.
 - **The test of an entry** (`viewitems/tileservers/test`, administrators only, 30 a minute) calls an address of the request, as `settings/assistant/test` does (5.10): it passes the same checks as a save (`shaped`, `may_be_called`, `Reachable`) and the same client, keeps nothing, and answers a sentence of ours for each part and, for a raster tile, the picture as a `data:` address (PNG, JPEG, WebP or AVIF by its declared type, at most 2 MiB), never the key, a text of the provider or a part of a style. The page shows it in an `img` only. A save does not trust it and tests again.
 - **Two shared clients** (`CLIENTS`), no redirect followed (a 3xx is an error), one that checks the certificate and one that takes any: the second only for an entry with "Allow untrusted certificate" (`allow_untrusted`, off by default, in Activity; the setting "Accept untrusted certificates" belongs to Milestone alone), 10 s for a call and 5 s to connect, an answer of at most 2 MiB (refused while it is read, not after; a gzip answer is unpacked here and counts unpacked too, another `Content-Encoding` is refused), no system proxy (`no_proxy`, which would resolve the name itself and go past `Reachable`), a generic client name (`OpenXClient`) and nothing of the user in the call but an `If-None-Match` the browser sent.
@@ -463,7 +482,8 @@ administrator types the address. What makes it acceptable, and must stay:
 ### 5.12 Requests a rule sends
 
 The "Send HTTP request" node of XRules (`xhttp.rs`, 4.5.15) calls an address an administrator wrote into a rule, not
-one of the settings or of Milestone, and never one that came with a request or an event: a value in braces cannot
+one of the settings or of Milestone, and never one that came with a request or an event: a value in braces (a picked
+value and a data point too, which may be empty and are not filled while the address is checked) cannot
 stand where the server is named (scheme, host and port are read from the address as it is called, filled two
 different ways, and must come out the same; what follows `://` starts with the name, not with a slash).
 
@@ -475,5 +495,23 @@ different ways, and must come out the same; what follows `://` starts with the n
 - No redirect, no proxy, 10 s for the whole, 64 KB of the answer read and thrown away, never retried. The
   certificate is checked unless the node says "Accept any certificate" (off by default).
 - Of the answer only the status number is kept. The run log and the log hold no address, header or body.
+
+### 5.13 Modbus devices
+
+The two Modbus nodes of XRules (`xmodbus.rs`, 4.5.15). **Modbus TCP has no sign-in and no encryption**: whoever
+reaches the device can read and write it, and whoever is on the way can read and change what is sent. The docs
+say so.
+
+- The device is chosen by an administrator in a rule; the address is always the saved node's, never a request's
+  ("Read now" takes a rule id and a node id). The host is checked as that of an HTTP request (5.12): a written
+  address, and again what a name resolves to, never link-local, multicast or what names no single computer; this
+  computer and the network are allowed. No proxy, nothing is followed or passed on.
+- **A device's answer is hostile input**: the header is checked (transaction id, protocol id, length 3 to 254,
+  unit) before the rest is read, never more than 260 bytes, function, byte count and the echo of a write exactly.
+  After anything but an answer the connection is closed, and one with something unread or an end on it is not
+  used again, so a late answer is never taken for the next request.
+- Time limits and upper ends: 4.5.15; at most 32 different devices named by rules that are on. A write is never
+  retried. A node that lacks something (no host) sends nothing, and an empty host is never looked up. Nothing a model of the assistant can call reads
+  or writes a device (`NOT_TOOLS`).
 
 End of the guide.

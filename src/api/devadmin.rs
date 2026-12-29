@@ -1296,7 +1296,7 @@ impl MetadataSpan {
 
 /// The id of a metadata device whose recordings this user may play. When Milestone does not answer about the
 /// right, the recording server decides by the user's own token.
-async fn playable_metadata(me: &Me, id: &str, sequences: bool) -> Result<String, ApiError> {
+pub(super) async fn playable_metadata(me: &Me, id: &str, sequences: bool) -> Result<String, ApiError> {
     let id = guid(id, METADATA.this)?;
     if me.client.may_play_metadata(&id, sequences).await.is_ok_and(|may| !may) {
         return Err(fail(StatusCode::FORBIDDEN, if sequences { NO_METADATA_LINE } else { NO_METADATA }));

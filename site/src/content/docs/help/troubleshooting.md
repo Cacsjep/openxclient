@@ -28,9 +28,9 @@ for one file to send to somebody who helps.
   way may block the new port. Change it back on the computer of the service. If that is not possible either, stop the
   service, run `openxclient.exe --reset-port` once in an administrator command line (it says "The port set in the page
   was removed." and ends) and start the service again: it listens on the port it was installed with.
-- **It opens there but not from another computer**: a firewall. The installer opens the Windows firewall in the
-  profiles Domain and Private only. If Windows holds the network of the server for **Public**, change that, or
-  uninstall and install again with `FIREWALLPUBLIC=1` (the data folder stays); see [Firewall and port](../../start/installation/#firewall-and-port).
+- **It opens there but not from another computer**: a firewall. The installer opens the Windows firewall in
+  every network profile. Version 1.5.0 and older left out networks Windows holds for **Public**: install the newest version.
+  Otherwise look for another firewall between the two; see [Firewall and port](../../start/installation/#firewall-and-port).
 - **Use `https://`**, not `http://`. The service does not answer plain HTTP.
 - **The browser warns about the certificate**: expected with the certificate the service made itself. See
   [Certificate and HTTPS](../../start/installation/#certificate-and-https).

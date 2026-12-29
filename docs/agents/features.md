@@ -86,8 +86,14 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   real system with a throwaway user-defined event (2026-12-16); views, a cell, nothing and "what showed before" run
   by hand.
 - XRules (4.5.15, 4.5.16), for administrators: rules of events, time, logic and actions built on a canvas, watched
-  live, tested and logged; the events that come in; HTTP requests that arrive start a rule, and an action sends one.
-  Built, not yet seen working against a real system; no request was sent to or from a real device.
+  live, tested and logged; the events that come in; HTTP requests that arrive start a rule, and an action sends one;
+  values picked from what arrives are used in places, data points and conditions; Modbus TCP devices are read (a
+  change or every reading starts a rule) and written.
+  Built, not yet seen working against a real system; no request was sent to or from a real device, and no real
+  Modbus device was read or written.
+- XRules "Metadata arrives" (4.5.15, 4.5.16): a metadata device is followed live and starts a rule at a matching object
+  or event, with values picked from its recorded metadata. The page was not seen; the live stream of a real camera was
+  measured (6.12), the node not run against it.
 - Data points (4.5.15): numbers, on/off values and texts the service keeps, which rules change and compare, and which dashboards and maps
   show with their live value (4.5.10, 4.5.13). Built, not yet seen working against a real system; on dashboards and
   maps the page was seen with invented data in headless Chrome.
@@ -101,7 +107,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Privacy masks painted over the pictures of a camera, in Live, the Archive, the alarm dialog and the tiles; the liftable ones
   lifted for 30 minutes by who has the right, or with the approval of another user who has it (4.5, 6.12).
 - Bookmarks on the Archive timeline (4.5, 6.13): seen, added, changed and deleted against a real system (2026-12-17),
-  as an administrator.
+  as an administrator. Links to bookmarks: opened against a real system (2026-12-28); the refusal without the right is tested with a stand-in only.
 - Evidence locks on the Archive timeline (4.5, 6.13): seen, set and lifted against a real system (2026-12-17), as an administrator.
 - Recordings retrieved from a camera's own storage for a span, from the Archive (4.5, 6.8).
 - Dashboards (4.5): OpenXClient's own under Visuals, seen by the roles chosen, in a tab or named by a cell of an XProtect
@@ -134,6 +140,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Other items of a map, icons, saved positions, links back and home: the service by unit tests, the page with invented data in headless Edge (dark and light); not against a real system, so no output was switched and no event triggered from a map.
 - Camera places and view cones, and places of microphones, speakers, inputs and outputs, and saved positions as Smart Map locations, shared with Milestone's Smart Map both ways (cone values, one device of each kind and one location measured on a real system, 2026-12-20), tile servers taken over from it (`viewitems/smartmap`, 6.19): the service against a stand-in, the page with invented data in a browser (that places are written from a map was seen on a real system, 2026-12-19).
 - The Local tile server (an uploaded MBTiles file, raster or vector with our own dark and light style; `api\localtiles.rs`): the service by its tests, with small files made in them; the fields the styles read compared with 400 tiles of a real OpenMapTiles extract of one country (2026-12-26). Not seen in a page: the upload with its progress, a map over the file in both themes, the labels in a font of the computer [U]. The coarser tile and the hatch where the file has no tile: seen 2026-12-26 in headless Chrome with the map library, `mapmath.js` and a stand-in for the service over a vector file of one country and a raster file with holes, in both themes; not seen through `geomap.js` in the page [U].
+- The Local map for Milestone's Smart Client (an address with a key, off at first; `api\smarttiles.rs`, drawn by `mapdraw.rs` for a vector file): the service by its tests; blocks of a real extract of one country drawn and looked at in both looks, zoom 0 to 16, 0.02 to 1.2 s each (2026-12-29). Works in a Smart Client with a vector file (the owner, 2026-12-29); a raster file not tried there [U].
 - The wizard of a new tile server and its test (`viewitems/tileservers/test`): the service against a stand-in, the page with invented data in a browser; the test route and the map also against OpenFreeMap (2026-12-22).
 - Privacy masks in the page and their lift (6.12; the header was measured with the probe, the service and page only against stand-ins).
 - Recordings retrieved from a camera's own storage (6.8; tested with stand-ins only: the test system has no camera that records there).
@@ -154,7 +161,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   output switched by hand (only against a stand-in, 6.8).
 - Licence activation in every one of its ways: no task was ever called (6.9); the owner tries it.
 - Installer and Windows service (installed and set up with a real Milestone system; these were not looked at there): the log and server
-  report under the installed service, `FIREWALLPUBLIC`, `PrepareData` as SYSTEM
+  report under the installed service, `PrepareData` as SYSTEM
   (its code is tested in temporary folders with junctions), command-line values over remembered ones, launch conditions, the same-version upgrade,
   the stop within the 30 s of Windows Installer, the take-over of the data of the earlier name under
   the installed service's own account.
