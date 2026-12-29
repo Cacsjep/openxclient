@@ -271,8 +271,15 @@ const svgEl = (tag, cls) => {
 let canvases = 0; // how many canvases this page has made: each gets element ids of its own
 
 /**
+ * The icon of a node, which is the way into its dialog: a press on it that does not move opens it (`down`, `up`), so it
+ * has no click of its own, and a chip that is drawn anew by being chosen still gets it. A `dot` is that of the 22 px pills.
+ */
+const settingsButton = (kind, title, dot) => h('button', { class: `xr-set${dot ? ' xr-dot' : ''}`, type: 'button', tabindex: '-1', title: `Settings of “${title}”`, 'aria-label': `Settings of “${title}”` },
+  icon(ICONS[kind], 'i xr-kind'), icon('edit', 'i xr-pen'));
+
+/**
  * The canvas of a rule. `onChange(rule)` after every change, `onSettings(id)` when the dialog of a node is asked for
- * (a double press, Enter, the pencil beside it, its menu, or a node just added that lacks something).
+ * (a double press, Enter, a press on its icon, its menu, or a node just added that lacks something).
  * `describe(node)` gives { title, lines, missing }. `press(id)` presses a "Button" node, `pressBlocked()` says why that
  * is not possible now, or ''. `nodeEntries(node)` are the page's own entries of the menu of a node.
  */
@@ -476,12 +483,9 @@ export function ruleCanvas({ rule, onChange, onSettings, describe = nodeWords, p
       // Below the port, aside where a wire already runs down from it. Before the port, which lies on top of its stub.
       after = put(h('span', { class: `xr-after${taken ? ' xr-aside' : ''}` }, h('button', { type: 'button', tabindex: '-1', title: 'Add a node after this one', 'aria-label': 'Add a node after this one', onclick: () => { scroll.focus({ preventScroll: true }); openAfter(node.id); } }, icon('plus'))), side, 0.5);
     }
-    const pencil = h('button', { class: 'xr-set', type: 'button', tabindex: '-1', title: 'Settings', 'aria-label': 'Settings', onclick: () => { scroll.focus({ preventScroll: true }); settings(node.id); } }, icon('edit'));
     const pressed = node.kind === 'button' ? h('button', { class: 'xr-press', type: 'button', tabindex: '-1', onclick: () => press?.(node.id) }, 'Press') : null;
-    // A pill has its icon on a tint, a state chip the icon alone, logic only its words.
-    const drawing = shape === 'pill' ? h('span', { class: 'xr-tint' }, icon(ICONS[node.kind])) : kind.family === 'state' ? icon(ICONS[node.kind], 'xr-ico') : null;
-    const inside = [drawing, v.title, warn, v.line, v.status, pressed];
-    v.el.replaceChildren(...[...inside, ...ports, after, out, pencil].filter(Boolean));
+    const inside = [settingsButton(node.kind, words.title, shape !== 'pill'), v.title, warn, v.line, v.status, pressed];
+    v.el.replaceChildren(...[...inside, ...ports, after, out].filter(Boolean));
     drawStatus(node.id);
     if (pressed) paintPress();
   }
@@ -551,15 +555,14 @@ export function ruleCanvas({ rule, onChange, onSettings, describe = nodeWords, p
     subs.hidden = !id;
     if (!id) { subsDrawn = ''; subs.replaceChildren(); return; }
     const all = conditionsOf(id);
-    const list = all.filter((c) => folded.has(c.id)).map((c) => ({ id: c.id, kind: c.kind, ...conditionWords(c), on: truthOf(c.id) }));
+    const list = all.filter((c) => folded.has(c.id)).map((c) => ({ id: c.id, kind: c.kind, name: describe(c, data.nodes).title, ...conditionWords(c), on: truthOf(c.id) }));
     const more = all.length < CONDITIONS_AT_MOST;
     const from = JSON.stringify([id, selected.node, more, list]);
     // Only what changed is drawn anew: a press on a button that is replaced gets no click.
     if (from !== subsDrawn) {
       subsDrawn = from;
       subs.replaceChildren(...list.map((c) => h('div', { class: `xr-sub${c.missing ? ' xr-missing' : ''}${selected.node === c.id ? ' xr-sel' : ''}`, id: `${uid}-${c.id}`, dataset: { id: c.id }, title: c.text },
-        icon(ICONS[c.kind], 'xr-ico'), h('span', { class: 'xr-subtext' }, c.text), truth(c.on),
-        h('button', { class: 'xr-x', type: 'button', tabindex: '-1', 'aria-label': `Settings of the condition ${c.text}`, title: 'Settings', onclick: () => { scroll.focus({ preventScroll: true }); settings(c.id); } }, icon('edit')),
+        settingsButton(c.kind, c.name, true), h('span', { class: 'xr-subtext' }, c.text), truth(c.on),
         h('button', { class: 'xr-x', type: 'button', 'aria-label': `Remove the condition ${c.text}`, title: 'Remove this condition', onclick: () => removeCondition(c.id) }, icon('close')),
         h('i', { class: 'xr-port xr-out xr-s-state xr-taken' }))),
       ...(more ? [h('button', { class: 'xr-addcond', type: 'button', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); conditionMenu(r.left, r.bottom + 4, id); } }, '+ condition')] : []));
@@ -990,7 +993,7 @@ export function ruleCanvas({ rule, onChange, onSettings, describe = nodeWords, p
       live.textContent = '';
     }
     // A drag broken off puts the node back.
-    if (was.type === 'node' && was.moved) {
+    if (was.type === 'node' && was.moved && !folded.has(was.id)) {
       const node = nodeOf(was.id);
       if (node) { Object.assign(node, was.at); moveNode(node); }
     }
@@ -1008,7 +1011,8 @@ export function ruleCanvas({ rule, onChange, onSettings, describe = nodeWords, p
   }
 
   function down(e) {
-    if (e.button !== 0 || e.target.closest('button')) return; // the "+" and the buttons under a chip press themselves
+    const set = e.target.closest('.xr-set'); // the icon of a node: pressed it opens, moved it drags the node
+    if (e.button !== 0 || (!set && e.target.closest('button'))) return; // the other buttons press themselves
     // The canvas has the focus whatever was pressed on it, for the keys.
     e.preventDefault();
     scroll.focus({ preventScroll: true });
@@ -1025,9 +1029,10 @@ export function ruleCanvas({ rule, onChange, onSettings, describe = nodeWords, p
       if (!act) return;
     } else if (node) {
       choose({ node: id });
-      if (e.target.classList.contains('xr-in') || folded.has(id)) return;
+      // A condition beside its chip is not dragged.
+      if (e.target.classList.contains('xr-in') || (folded.has(id) && !set)) return;
       const n = nodeOf(id);
-      act = { type: 'node', id, x: e.clientX, y: e.clientY, at: { x: n.x, y: n.y }, moved: false, before: state() };
+      act = { type: 'node', id, set: !!set, x: e.clientX, y: e.clientY, at: { x: n.x, y: n.y }, moved: false, before: state() };
     } else if (e.target.dataset.key) {
       choose({ wire: e.target.dataset.key });
       return;
@@ -1057,6 +1062,7 @@ export function ruleCanvas({ rule, onChange, onSettings, describe = nodeWords, p
       scroll.scrollTop = act.top - dy;
       return;
     }
+    if (folded.has(act.id)) return;
     const n = nodeOf(act.id);
     const x = Math.max(leastX(n), snap(act.at.x + dx));
     const y = Math.max(leastY(n), snap(act.at.y + dy));
@@ -1085,7 +1091,9 @@ export function ruleCanvas({ rule, onChange, onSettings, describe = nodeWords, p
       if (!target && empty) openAfter(from, { x: at.x - AXIS, y: Math.max(origin.y, at.y - LINE + PILL_H / 2) });
       return;
     }
+    const { set, moved, id } = act;
     drop();
+    if (set && !moved) settings(id);
   }
 
   /** Ends a drag of a node or of the canvas where it is. */

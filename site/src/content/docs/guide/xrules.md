@@ -25,9 +25,9 @@ menu of the rule in the tree.
 
 ## Set a node
 
-A press on a node chooses it. Its settings open in a dialog: double-click the node, press Enter on it, press the pencil
-at its corner, or choose **Settings…** in its right-click menu. A node that still lacks something opens it as soon as
-it is added. **Apply** puts the values into the rule, as one step for **Undo**; **Cancel** drops them. The rule is
+A press on a node chooses it. Its settings open in a dialog: press the icon at its left (a pencil under the pointer),
+double-click the node, press Enter on it, or choose **Settings…** in its right-click menu. A drag that starts on the icon
+moves the node. A node that still lacks something opens the dialog as soon as it is added. **Apply** puts the values into the rule, as one step for **Undo**; **Cancel** drops them. The rule is
 stored by **Save** on the page. Ctrl+S in the dialog does both.
 
 At the left of the dialog's foot are the node's own buttons: **Test**, **Read now**, **Run now** or **Press**. They act
@@ -51,7 +51,7 @@ simple rule reads as one column: "Motion started", "once in 30 s", "only if 22:0
 wire and press **+** to put a node into it.
 
 A condition stands inside its **only if**. Press the "only if" to see its conditions to the right of it: set one with its
-pencil or a double-click, remove it with its cross, or add one with **+ condition**. A state that several **only if** use, or none yet, is shown by
+icon or a double-click, remove it with its cross, or add one with **+ condition**. A state that several **only if** use, or none yet, is shown by
 itself with a thin blue wire.
 
 ## The nodes
