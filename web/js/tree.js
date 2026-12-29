@@ -403,7 +403,11 @@ export function select(key, { follow = true } = {}) {
   if (follow && key !== current) unfolded = false; // the Overview opened anew stands beside the rail alone again
   current = key;
   if (key.startsWith('xrules/points/')) open.add('xrules/points'); // the row of the point is under "Data points"
-  if (key.startsWith('xrules/connectors/')) open.add('xrules/connectors');
+  if (key.startsWith('xrules/connectors/')) {
+    open.add('xrules/connectors');
+    const [, , connector, point] = key.split('/');
+    if (point) open.add(`xrules/connectors/${connector}`);
+  }
   if (follow && !key.startsWith('many:')) endSearch(false); // who opened something is done searching: the whole tree is there again
   if (!key.startsWith('many:')) picked.clear(); // the page of several cameras is about the chosen rows: they stay chosen
   const parts = key.split('/');
@@ -545,7 +549,7 @@ function actions(n) {
     case 'xrfolder': return [own && { label: 'New rule', icon: 'plus', run: () => go('xrules/add') }];
     case 'xrule': return own ? ruleActions(n.rule) : [];
     case 'xpoints': return [own && { label: 'New data point', icon: 'plus', run: () => editPoint(null) }];
-    case 'xpoint': return own ? pointActions(n.point) : [];
+    case 'xpoint': return own && n.point ? pointActions(n.point) : []; // one of a connector is only read
     case 'xconnectors': return [own && { label: 'New connector', icon: 'plus', run: () => editConnector(null) }];
     case 'xconnector': return own ? connectorActions(n.connector) : [];
     case 'dashboards': case 'dash': case 'alarmviews': case 'alarmview': case 'mapsroot': case 'maplist': case 'map': case 'tiles': return S.admin ? viewItemActions(n) : [];

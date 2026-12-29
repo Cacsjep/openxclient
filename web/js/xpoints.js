@@ -6,7 +6,11 @@ import { post, put, del } from './api.js';
 import { formDialog, confirmDialog, menuAt, working } from './ui.js';
 import { pickDialog } from './picker.js';
 import { rekey } from './nav.js';
-import { readPoints, loadPoints, xpointsList, xpointsError, whenXPointsChange, freeName } from './xstore.js';
+import { readPoints, loadPoints, xpointsList, xpointsError, whenXPointsChange, freeName, shownName } from './xstore.js';
+
+export { shownName };
+/** The name of the connector a data point belongs to; '' of an internal one. */
+export const connectorName = (p) => (p?.source ? shownName(p).slice(0, -(p.name.length + 3)) : '');
 
 export const POINT_GONE = 'This data point is gone.';
 const SORT = 'oxc.sort.xrules.points'; // as the sort of a plain table is kept (`sortable`)
@@ -14,23 +18,44 @@ const SORT = 'oxc.sort.xrules.points'; // as the sort of a plain table is kept (
 export const numberWords = (v, decimals = null) => Number(v ?? 0).toLocaleString(undefined, decimals === null ? { maximumFractionDigits: 6 } : { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 export const kindOf = (p) => (p?.kind === 'switch' || p?.kind === 'text' ? p.kind : 'number');
 export const KIND_WORDS = { number: 'Number', switch: 'On or off', text: 'Text' };
-/** A value in words: a number with its unit, "On" or "Off", the text (a dash when it is empty). */
+/** A value in words: a number with its unit, "On" or "Off", the text (a dash when it is empty); one of a connector that was never read says so. */
 export function valueWords(p) {
+  if (p.state === 'waiting') return 'Not read yet';
   if (kindOf(p) === 'switch') return p.value ? 'On' : 'Off';
   if (kindOf(p) === 'text') return p.text || '–';
   return `${numberWords(p.value)}${p.unit ? ` ${p.unit}` : ''}`;
 }
+/** "14:03", with the day when it was not today; '' when unknown. */
+const timeOf = (t) => when(t, new Date(t).toDateString() === new Date().toDateString() ? 'minute' : 'short');
+/** What is said of a value that is not current: the last one shows, muted. '' for a current one. */
+export const oldSays = (p) => (p?.state !== 'old' ? '' : p.since ? `No current value since ${timeOf(p.since)}` : 'No current value');
+/** The same, short, for beside a name. */
+export const sinceWords = (p) => (p?.state !== 'old' || !p.since ? '' : `since ${timeOf(p.since)}`);
+/** Marks an element that shows a value: muted and with the reason as its title while it is old. */
+export function markOld(el, p) {
+  const says = oldSays(p);
+  el.classList.toggle('pt-old', !!says);
+  if (says) el.title = says;
+  else el.removeAttribute('title');
+  return el;
+}
+
 /** The points of an answer by their id, of the list (`points`) as of the values of one dashboard or map. */
 export const pointsById = (answer) => new Map((Array.isArray(answer?.points) ? answer.points.map((p) => [p.id, p]) : Object.entries(answer?.points || {})).map(([id, p]) => [String(id).toLowerCase(), p]));
 
-/** One data point chosen from the list, as { id, name, kind, unit, value, text }; null when none was. `now`: the id chosen before. */
-export async function pickPoint(now = '') {
+/**
+ * One data point chosen from the list, as { id, name, shown, kind, unit, value, text, source }; null when none was. `now`: the
+ * id chosen before. `writable`: only those a rule or somebody may change, so none of a connector.
+ */
+export async function pickPoint(now = '', { writable = false } = {}) {
   let list;
   try { list = await readPoints(); } catch (e) { toast(e.message, { kind: 'bad' }); return null; }
+  if (writable) list = list.filter((p) => !p.source);
   if (!list.length) { toast('There are no data points yet. Make one under XRules.', { kind: 'warn' }); return null; }
   const by = new Map(list.map((p) => [String(p.id).toLowerCase(), p]));
+  // Internal ones have no heading and so come first; those of a connector stand under its name.
   const got = await pickDialog({ title: 'Data point', many: false, need: 'Choose one.', placeholder: 'Search data points…', empty: 'No data point matches.', label: 'Data points', picked: new Set(by.has(now) ? [now] : []),
-    items: [...by].map(([id, p]) => ({ id, name: p.name, sub: valueWords(p), icon: 'database' })) });
+    items: [...by].map(([id, p]) => ({ id, name: p.name, group: connectorName(p) || undefined, search: shownName(p), sub: valueWords(p), icon: 'database' })) });
   return got?.length ? { ...by.get(got[0].id), id: got[0].id } : null;
 }
 
@@ -131,6 +156,7 @@ export function pointsView({ told }) {
   const rows = new Map(); // id → its row of the table: what each column is sorted by
   const cells = new Map(); // id → { show(point), changed }
   const points = () => xpointsList() || [];
+  const internal = () => points().filter((p) => !p.source); // those of a connector are on its page
 
   const changedAt = (p) => when(p.changed || p.modified) || '';
   const valueOf = (p) => (kindOf(p) === 'text' ? p.text || '' : Number(p.value ?? 0));
@@ -197,8 +223,8 @@ export function pointsView({ told }) {
     rows.clear();
     if (xpointsError()) return fill(body, h('ak-empty', { heading: xpointsError() }));
     if (!xpointsList()) return fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
-    if (!points().length) return fill(body, h('ak-empty', { heading: 'No data points yet' }));
-    for (const p of [...points()].sort(byNameOf)) {
+    if (!internal().length) return fill(body, h('ak-empty', { heading: 'No data points yet' }));
+    for (const p of internal().sort(byNameOf)) {
       if (matches(p.name, term)) rows.set(String(p.id), { p, id: p.id, name: p.name, kind: KIND_WORDS[kindOf(p)], value: valueOf(p), changed: Date.parse(p.changed || p.modified) });
     }
     if (body.firstChild !== table) fill(body, table);
@@ -245,10 +271,11 @@ export function pointsView({ told }) {
       for (const [id, v] of Object.entries(map || {})) {
         const p = points().find((x) => String(x.id) === id);
         if (!p) { unknown = true; continue; }
-        const now = v !== null && typeof v === 'object' ? { value: v.value ?? p.value, text: v.text ?? p.text } : typeof v === 'string' ? { value: p.value, text: v } : { value: v, text: p.text };
-        if (p.value === now.value && p.text === now.text) continue;
+        const now = v !== null && typeof v === 'object' ? { value: v.value ?? p.value, text: v.text ?? p.text, state: v.state ?? p.state, since: v.since } : typeof v === 'string' ? { value: p.value, text: v } : { value: v, text: p.text };
+        const same = p.value === now.value && p.text === now.text;
+        if (same && p.state === now.state) continue;
         Object.assign(p, now);
-        p.changed = new Date().toISOString();
+        if (!same) p.changed = new Date().toISOString(); // another state alone is no change
         // The rows keep their places until the table is drawn or sorted anew.
         const row = rows.get(id);
         if (row) Object.assign(row, { value: valueOf(p), changed: Date.parse(p.changed) });

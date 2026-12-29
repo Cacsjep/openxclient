@@ -6,7 +6,7 @@
 import { h, icon, toast } from './util.js';
 import { menuAt, closeDialogs, isMenuKey } from './ui.js';
 import { addDialog } from './xadd.js';
-import { copyOf, daysList, hostOf, modbusWrites, nodeKind, quoted, RELATIONS, TABLES } from './xwords.js';
+import { changeWords, copyOf, daysList, hostOf, modbusWrites, nodeKind, quoted, RELATIONS, TABLES } from './xwords.js';
 import { bare, isStep, restored } from './xsecret.js';
 import { problems } from './xcheck.js';
 
@@ -45,6 +45,7 @@ const KINDS = {
   modbus: { name: 'Modbus value', help: 'Reads a Modbus TCP device and starts when the value changes, or at every reading.', family: 'event', in: null, out: 'event', make: () => ({ connector: '', unit: 1, table: 'holding', address: 0, type: 'uint16', order: 'high', factor: 1, every: 5, fires: 'change', name: 'value' }) },
   mqtt: { name: 'MQTT message arrives', help: 'Starts when a message comes on a topic of an MQTT broker.', family: 'event', in: null, out: 'event', make: () => ({ connector: '', topic: '', qos: 0 }) },
   metadata: { name: 'Metadata arrives', help: 'Starts when a metadata device sends what is chosen, live.', family: 'event', in: null, out: 'event', make: () => ({ device: '', what: 'object', where: [], picks: [], fires: 'begins' }) },
+  changed: { name: 'Data point changes', help: 'Starts when the value of a data point changes, or one of a connector is lost.', family: 'event', in: null, out: 'event', make: () => ({ point: '', on: 'value', name: 'value' }) },
   time: { name: 'Time', help: 'Starts every so many minutes, or at a time of day.', family: 'event', in: null, out: 'event', make: () => ({ every: 60 }) },
   button: { name: 'Button', help: 'Starts when somebody presses it on this page.', family: 'event', in: null, out: 'event', make: () => ({}) },
   schedule: { name: 'Schedule', help: 'True between two times of day, on the chosen days.', family: 'state', in: null, out: 'state', make: () => ({ from: '22:00', to: '06:00', days: [] }) },
@@ -66,7 +67,7 @@ const KINDS = {
   mqttSend: { name: 'Send MQTT message', help: 'Sends a message to a topic of an MQTT broker.', family: 'action', in: 'one', out: null, make: () => ({ connector: '', topic: '', qos: 0, retain: false, content: 'text', body: '' }) },
   http: { name: 'Send an HTTP request', help: 'Sends a GET or POST to an address.', family: 'action', in: 'one', out: null, make: () => ({ method: 'GET', url: '', content: 'json', auth: 'none', anyCertificate: false, secret: {} }) },
 };
-export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', record: 'radioon', point: 'database', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip', mqtt: 'server', mqttSend: 'server', button: 'play', metadata: 'shapes' };
+export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', record: 'radioon', point: 'database', changed: 'sync', hook: 'inbound', http: 'send', modbus: 'chip', modbusWrite: 'chip', mqtt: 'server', mqttSend: 'server', button: 'play', metadata: 'shapes' };
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
@@ -116,6 +117,12 @@ export function nodeWords(node, nodes = []) {
       chosen(node.connector, 'Choose the connector');
       chosen(node.name, 'Name the value');
       return say(label || `Modbus ${TABLES[node.table] || node.table} ${node.address}`, node.connectorName, node.fires === 'always' ? `Every ${node.every} s` : 'When it changes');
+    }
+    case 'changed': {
+      chosen(node.point, 'Choose the data point');
+      chosen(node.name, 'Name the value');
+      const words = changeWords(node);
+      return say(label || words || 'Data point changes', label && words, words && node.connectorName);
     }
     case 'mqtt': {
       chosen(node.connector, 'Choose the connector');

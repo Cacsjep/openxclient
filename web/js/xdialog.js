@@ -14,7 +14,7 @@ const HELP_KEY = 'oxc.xrules.help'; // '1': the help was open in the dialog of a
 onReset(() => keep(HELP_KEY, null));
 
 /** The kinds a rule starts at, which is what can be tried. */
-export const STARTS = ['event', 'time', 'hook', 'modbus', 'mqtt', 'metadata', 'button'];
+export const STARTS = ['event', 'time', 'hook', 'modbus', 'mqtt', 'metadata', 'changed', 'button'];
 const TEST_TIP = 'Shows what would happen now and changes nothing.';
 
 /** A rich text of the help: `code` and **strong** marks in a string, { code } for what somebody typed. */
@@ -147,6 +147,8 @@ export function nodeDialog(id, page) {
     redraw: () => {
       // Not made anew where a connector is chosen: one made from its list is chosen by the form that asked.
       if (!done && ['modbus', 'modbusWrite', 'mqtt', 'mqttSend'].includes(kind)) return form.redraw();
+      // Its picker asks the service itself: the form is only drawn again, so that what the picker answers is taken.
+      if (!done && kind === 'changed') return form.redraw();
       if (done || !['compare', 'point'].includes(kind)) return;
       const next = makeForm();
       form.el.replaceWith(next.el);

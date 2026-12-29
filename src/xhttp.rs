@@ -624,6 +624,8 @@ pub struct Values {
     /// Name and value of the data points, for `{point:Name}`. None while an address is checked:
     /// such a place then stays, so it can never stand in the name of the server.
     pub points: Option<Vec<(String, String)>>,
+    /// The data points that were never read: a text that names one is not sent.
+    pub waiting: Vec<String>,
 }
 
 impl Values {
@@ -631,6 +633,11 @@ impl Values {
     /// text holds a place. One that is there and empty is not missing.
     pub fn missing(&self, uses: impl Fn(&str) -> bool) -> Option<&str> {
         self.picks.iter().find(|(name, value)| value.is_none() && uses(&format!("{{{name}}}"))).map(|(name, _)| name.as_str())
+    }
+
+    /// The first data point a text names that has no value yet.
+    pub fn unread(&self, uses: impl Fn(&str) -> bool) -> Option<&str> {
+        self.waiting.iter().find(|name| uses(&format!("{{point:{name}}}"))).map(String::as_str)
     }
 
     fn get(&self, name: &str) -> Option<&str> {

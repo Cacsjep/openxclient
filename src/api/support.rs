@@ -1219,7 +1219,8 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
             cleaner.name("node", &node.label);
         }
     }
-    for p in app.points.list() {
+    // The points of connectors are named by the service ("Connected"): words that stay.
+    for p in app.points.list().into_iter().filter(|p| p.source.is_none()) {
         cleaner.name("data point", &p.name);
     }
     // The columns that hold names and nothing else, and the lists of who is on which day.

@@ -475,7 +475,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "points_list",
         area: "rules",
-        about: "All data points: named values of OpenXClient that rules write and compare. `kind` says what one holds: number (`value`, `unit`), switch (on or off: `value` 1 or 0) or text (`text`). Administrators only.",
+        about: "All data points: named values of OpenXClient that rules write and compare. `kind` says what one holds: number (`value`, `unit`), switch (on or off: `value` 1 or 0) or text (`text`). One with a `source` belongs to a connector (\"Connected\", \"Last error\"), is only read, and its `state` says whether the value is current. Administrators only.",
         says: "Data points read",
         class: Read,
         method: "GET",

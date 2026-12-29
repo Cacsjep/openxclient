@@ -257,6 +257,16 @@ export const HELP = {
     ],
     limits: () => [{ lim: `Up to ${N.headers} headers · a body up to ${N.sentKb} KB.` }],
   },
+  changed: {
+    doc: 'data-points',
+    does: () => [{ p: 'Starts when a **data point** changes: by a rule, by hand or told by its connector.' }],
+    use: (node) => [
+      { ul: ['A number or a text is waited for to change, a switch also to go on or off.', 'A data point of a connector can also be waited for to be no longer current, or current again.'] },
+      { p: ['The new value goes by the name in **Value name**: write ', { code: `{${node.name || 'value'}}` }, ' in a text or ask about it in “Compare”.'] },
+      { quiet: 'The first value after the service starts or a connector is edited is no change.' },
+    ],
+    limits: () => [{ lim: `A rule acts ${N.acts} times a minute, all nodes together.` }],
+  },
   modbus: {
     doc: 'read-a-value',
     does: () => [{ p: 'Reads one value from a **Modbus TCP** device every few seconds. The rule starts when the value changes, or at every reading.' }],

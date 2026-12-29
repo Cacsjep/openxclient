@@ -28,7 +28,7 @@ use super::{bad, conflict, cookie, fail, passed_on, peer_of, SignIns, kept, must
 use crate::live::{Allowed, Browser, Live, Recheck, GOING_AWAY, STOPPING};
 use crate::metadata::{self, Back};
 use crate::models::cut;
-use crate::points::{Now, Points};
+use crate::points::{Now, Point, Points};
 use crate::ptz::UserToken;
 use crate::wall::SIGNED_OUT;
 use crate::xhttp::{self, Scheme, Verdict};
@@ -594,14 +594,20 @@ pub async fn live(State(app): State<App>, Extension(me): Extension<Me>, headers:
 }
 
 /// Every data point's value by its id, as the socket says it: a number (of a switch 1 or 0), or
-/// the text of a point that holds one.
+/// the text of a point that holds one; of a point of a connector `{value}` or `{text}` with its `state`.
 fn said_values(points: &Points) -> serde_json::Map<String, Value> {
-    let said = |now: Now| match now {
-        Now::Number(v) => json!(v),
-        Now::Switch(on) => json!(u8::from(on)),
-        Now::Text(text) => json!(text),
+    let said = |p: &Point| {
+        let (word, value) = match p.now() {
+            Now::Number(v) => ("value", json!(v)),
+            Now::Switch(on) => ("value", json!(u8::from(on))),
+            Now::Text(text) => ("text", json!(text)),
+        };
+        match p.source {
+            Some(_) => json!({ word: value, "state": p.state, "since": p.since }),
+            None => value,
+        }
     };
-    points.values().into_iter().map(|(id, now)| (id.to_string(), said(now))).collect()
+    points.list().iter().map(|p| (p.id.to_string(), said(p))).collect()
 }
 
 /// The live status of the rule as a word to the page; none: there is no such rule.

@@ -4260,7 +4260,7 @@ mod tests {
         let live = crate::live::Live::new(conn.clone(), recorders.clone(), store.clone());
         let wall = crate::wall::Wall::new(store.clone(), conn.clone());
         let points = crate::points::Points::new(store.clone());
-        let connectors = crate::connectors::Connectors::new(store.clone());
+        let connectors = crate::connectors::Connectors::new(store.clone(), points.clone());
         let xrules = crate::xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone(), connectors.clone(), live.clone());
         let app: App = Arc::new(AppState {
             store: store.clone(),
@@ -12024,6 +12024,37 @@ mod tests {
         assert_eq!((entry.detail.as_str(), entry.success), ("Cars (This data point is used by the rule “Gate”. Take it out of the rule first)", false));
         app.xrules.remove(rule.id).unwrap();
         assert_eq!(ask(at, "DELETE", &path, &admin, "").await.0, 200);
+    }
+
+    #[tokio::test]
+    async fn the_data_points_of_a_connector_are_only_read_and_go_with_it() {
+        let (app, at) = served("connector-points", None, true).await;
+        // An administrator of its own: the changes a minute are counted by the user's name, over all tests.
+        sign_in(&app, "owner", "points owner", true, "http://127.0.0.1:9");
+        let admin = [("Cookie", "oxc_session=owner")];
+        let me = [admin[0], ("Content-Type", "application/json")];
+        let (status, made) = ask_json(at, "POST", "/api/connectors", &me, &json!({ "name": "Meter", "kind": "modbus", "host": "192.0.2.1", "port": 502 }).to_string()).await;
+        assert_eq!((status, &made["errors"]), (200, &json!([])), "{made}");
+        let (_, listed) = ask_json(at, "GET", "/api/points", &admin, "").await;
+        let connected = &listed["points"][0];
+        assert_eq!((&connected["shown"], &connected["state"], &connected["source"]), (&json!("Meter / Connected"), &json!("waiting"), &json!({ "connector": made["id"], "what": "connected" })), "{listed}");
+        assert_eq!(listed["points"][1]["shown"], "Meter / Last error");
+        let path = format!("/api/points/{}", connected["id"].as_str().unwrap());
+        let refused = "This data point belongs to the connector “Meter” and is not changed here.";
+        let change = json!({ "name": "Connected", "value": 1, "modified": connected["modified"] }).to_string();
+        assert_eq!(ask(at, "PUT", &path, &me, &change).await, (409, refused.into()));
+        assert_eq!(ask(at, "DELETE", &path, &admin, "").await, (409, refused.into()));
+        // A rule that waits for one of them keeps the connector.
+        let rule = json!({ "name": "Gate", "enabled": false, "nodes": [{ "id": "w", "x": 0, "y": 0, "kind": "changed", "point": connected["id"] }] });
+        let (status, rule) = ask_json(at, "POST", "/api/xrules", &me, &rule.to_string()).await;
+        assert_eq!(status, 200, "{rule}");
+        let connector = format!("/api/connectors/{}", made["id"].as_str().unwrap());
+        assert_eq!(ask(at, "DELETE", &connector, &admin, "").await, (409, "This connector is used by the rule “Gate”. Take it out of the rule first.".into()));
+        app.xrules.remove(uuid::Uuid::parse_str(rule["id"].as_str().unwrap()).unwrap()).unwrap();
+        let mut board = crate::models::Dashboard { name: "Lobby".into(), widgets: vec![json!({ "kind": "point", "point": connected["id"] })], ..Default::default() };
+        app.store.try_save_dashboard(&mut board).unwrap();
+        assert_eq!(ask_json(at, "DELETE", &connector, &admin, "").await, (200, json!({ "ok": true, "shown": ["Dashboard “Lobby”"] })));
+        assert!(app.points.list().is_empty() && app.store.points().is_empty());
     }
 
     /// The next word of the rules' socket that has `key`; others are passed over.

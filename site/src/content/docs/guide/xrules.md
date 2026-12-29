@@ -67,6 +67,8 @@ Events:
   [HTTP requests](#http-requests).
 - **Modbus value**: reads a device and starts when the value changes, or at every reading, see [Modbus](#modbus).
 - **MQTT message arrives**: a message of a topic at a broker, see [MQTT](#mqtt).
+- **Data point changes**: the value of a [data point](#data-points) changes, an on/off one goes on or off, or the value of
+  a point of a connector is lost or there again. It gives the value under a name of your choice.
 - **Metadata arrives**: follows a metadata device and starts when it sends an object or an event you chose, see
   [Metadata arrives](#metadata-arrives).
 - **Button**: starts the rule when you press **Press** on it, for example beside an event, both wired to **Any of**, to
@@ -205,7 +207,23 @@ It has a name, the **Host** (a name or an IP address) and the **Port**: for [Mod
   used it since the service started or the connector was changed.
 - **Test** connects, for MQTT with the sign-in, and closes the connection again. Nothing is read or written.
 - The switch turns a connector off: nothing is read or arrives, its actions fail, and the nodes say so. The rules stay on.
-- **Used by** says how many rules name it. A connector that a rule uses cannot be deleted.
+- **Used by** says how many rules use it or one of its data points. Such a connector cannot be deleted.
+
+Press the name of a connector, in the list or in the tree, for its own page with its data points and its last errors.
+
+### Is it connected?
+
+Every connector has two [data points](#data-points) of its own. Use them as any other: on a dashboard or a map, in
+**Compare**, or to start a rule with **Data point changes**. Nobody sets them by hand.
+
+- **Connected** is on while the device or broker answers. It goes off after three failed tries in a row, or at once when a
+  broker refuses the sign-in, and on again with the next real answer. Starting the service or switching the
+  connector yourself starts no rule.
+- **Last error** is what went wrong last: connecting, reading, writing, listening or sending, and for which node. It stays when things work
+  again. An error that goes on counts as one.
+
+The page of the connector lists the last 20 errors since the service started, each with how often it came. For an alarm
+that does not come with every short break, put **Quiet for** between "Connected goes off" and the action.
 
 A change holds for all rules at once.
 
@@ -345,7 +363,7 @@ An MQTT [connector](#connectors) names the broker:
 - **Status topic**, if you like: `online` is kept there while OpenXClient is connected, and `offline` when it is not, also
   when the connection is lost.
 
-One connection is held open for each connector while a rule that is on uses it, and made again when it breaks. Its client id is `openxclient-`
+One connection is held open for each connector that is on, and made again when it breaks. Its client id is `openxclient-`
 and eight characters that stay the same.
 
 ### A message starts a rule
@@ -382,13 +400,15 @@ switched on when it sends what it waits for itself.
 **New data point** at the bottom; a press on a column head sorts the list, and pressing a point in the tree marks it there. A data point is a **number** (with a unit if
 you like), **on or off**, or a **text** of one line with up to 200 characters. Which of the three is chosen when it is made
 and cannot be changed. Rules change and compare them, and you can set a value by hand: a number with **Set value…**, the
-others in their row. A data point that a rule uses cannot be deleted. You can also show one on a
+others in their row. A data point that a rule uses cannot be deleted. A rule cannot change a data point whose change starts it.
+[Connectors](#is-it-connected) have data points too, named as `Meter room / Connected`. When the value of one is not current, dashboards
+and maps show the last one dimmed with the time, and **Compare** is never true for it. You can also show one on a
 [dashboard](../../viewing/dashboards/) or a [map](../../viewing/maps/), where whoever sees it sees the live value;
 deleting it says where it was shown.
 
 ## Limits
 
-- 200 rules, 40 nodes in a rule, 500 data points.
+- 200 rules, 40 nodes in a rule, 500 data points, those of connectors not counted.
 - 200 "Modbus value" nodes and 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus and 32 MQTT connectors.
 - MQTT: a topic of 300 characters, a sent message of 8 KB, an arriving one of 128 KB.
 - 32 different metadata devices named by rules that are on.

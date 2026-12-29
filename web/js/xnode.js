@@ -9,7 +9,7 @@ import { control, names as linkNames, learn, choiceWords, thingsOf, pickLinks, f
 import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
 import { nodeWords, SIGN_INS, ICONS } from './xcanvas.js';
 import { lower, ruleDay, nodeKind, pickNames, RELATIONS } from './xwords.js';
-import { kindOf } from './xpoints.js';
+import { connectorName, kindOf, pickPoint, shownName } from './xpoints.js';
 import { keeps } from './xsecret.js';
 import { problems, META, MQTT } from './xcheck.js';
 import { pickFromRecordings } from './xmeta.js';
@@ -44,6 +44,12 @@ function whoWords(who) {
     groups.length ? `${groups.length} ${groups.length === 1 ? 'group' : 'groups'}` : ''].filter(Boolean).join(' and ');
 }
 
+/** What the list knows of the data point a node names; nothing while it is not there. Never stored. */
+function pointFacts(node) {
+  const p = node.point && pointOf(node.point);
+  return p ? { pointName: p.name, connectorName: connectorName(p), of: kindOf(p), sourced: !!p.source, built: p.source?.what } : {};
+}
+
 /** The node with the names the lists have, for the canvas and the menus; never stored. */
 export function named(node) {
   const as = (name, label = name) => (name ? { ...node, label: cut(label) } : node);
@@ -55,7 +61,8 @@ export function named(node) {
     case 'record': return as(node.camera && nameById(node.camera));
     case 'modbus': case 'modbusWrite': case 'mqtt': case 'mqttSend': { const c = node.connector && connectorOf(node.connector); return c ? { ...node, connectorName: c.name } : node; }
     case 'metadata': { const name = node.device && nameById(node.device); return name ? { ...node, deviceName: name } : node; }
-    case 'compare': case 'point': { const p = node.point && pointOf(node.point); return p ? { ...as(p.name), of: kindOf(p) } : node; }
+    case 'compare': case 'point': { const p = node.point && pointOf(node.point); return p ? { ...as(shownName(p)), ...pointFacts(node) } : node; }
+    case 'changed': return { ...node, ...pointFacts(node) };
     case 'wall': {
       const s = node.show || {};
       const view = s.kind === 'xview' ? viewNames.get(lower(s.id))?.name || node.label?.replace(/^Show /, '') || '' : '';
@@ -734,17 +741,40 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
     const n = now();
     return put(sect(null, time('From', n.from, (t) => relabel({ from: t })), time('To', n.to, (t) => relabel({ to: t })), days(n.days, (d) => set({ days: d }))));
   }
+  if (kind === 'changed') {
+    const draw = () => {
+      const n = now();
+      const p = points().find((x) => lower(x.id) === lower(n.point));
+      /** Whether what is waited for fits the point; unknown, all of them are offered. */
+      const offered = (on, pt) => (on === 'on' || on === 'off' ? !pt || kindOf(pt) === 'switch' : on === 'value' || !pt || !!pt.source);
+      const choose = async () => {
+        const got = await pickPoint(lower(n.point));
+        if (!got || !alive()) return;
+        set({ point: got.id, on: offered(now().on, got) ? now().on : 'value' });
+        draw();
+      };
+      const ons = [['value', 'The value changes'], ['on', 'It goes on'], ['off', 'It goes off'], ['lost', 'Its value is no longer current'], ['back', 'Its value is current again']];
+      put(sect(null, nameRow(ui, now, set),
+        row('Data point', chooser(p ? shownName(p) : n.point ? 'Gone' : 'None', 'Choose the data point', choose)),
+        choice('Starts when', ons.filter(([on]) => offered(on, p)), n.on || 'value', (on) => set({ on })),
+        ui.noted('on'),
+        row('Value name', ui.mark('valueName', field('Value name', n.name, (v) => set({ name: v }), { maxlength: '24' })))));
+    };
+    draw();
+    return { redraw: draw };
+  }
   if (kind === 'compare' || kind === 'point') {
     const draw = () => {
       const n = now();
-      const list = points();
-      const known = list.map((p) => [String(p.id), p.unit ? `${p.name} (${p.unit})` : p.name]);
+      // One of a connector is only read: it is not offered to be changed.
+      const list = points().filter((p) => kind === 'compare' || !p.source || lower(p.id) === lower(n.point));
+      const known = list.map((p) => [String(p.id), p.unit ? `${shownName(p)} (${p.unit})` : shownName(p)]);
       const chosen = known.find(([id]) => lower(id) === lower(n.point))?.[0];
       const picked = list.find((p) => String(p.id) === chosen);
       const of = picked ? kindOf(picked) : nodeKind(n); // the kind of the point decides what may be done with it
       const pointRow = choice('Data point', [['', 'Choose…'], ...(n.point && !chosen ? [[n.point, 'Gone']] : []), ...known], chosen || n.point, (id) => {
         const p = list.find((x) => String(x.id) === id);
-        set({ point: id, label: cut(p?.name), ...(p && kindOf(p) !== nodeKind(now()) ? FRESH[kind][kindOf(p)] : {}) });
+        set({ point: id, label: cut(shownName(p)), ...(p && kindOf(p) !== nodeKind(now()) ? FRESH[kind][kindOf(p)] : {}) });
         draw();
       });
       const textRow = (label) => row(label, ui.mark('text', field(label, n.text, (v) => set({ text: v.slice(0, 200) }), { maxlength: '200' })));
@@ -779,13 +809,13 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
       }) : null);
       if (of === 'switch') {
         const ops = [['on', 'Switch on'], ['off', 'Switch off'], ['toggle', 'Switch over'], ...(names.length || fromPick ? [['set', 'Set from a picked value']] : [])];
-        return put(sect(null, pointRow, choice('Does', ops, n.op, (v) => { set({ op: v, from: v === 'set' ? now().from ?? '' : undefined }); draw(); }),
+        return put(sect(null, pointRow, ui.noted('point'), choice('Does', ops, n.op, (v) => { set({ op: v, from: v === 'set' ? now().from ?? '' : undefined }); draw(); }),
           n.op === 'set' ? pickRow(n.from, 'from') : null));
       }
       if (of === 'text') {
-        return put(sect(null, pointRow, takes({ text: '' }), fromPick ? pickRow(n.from, 'from') : [textRow('Set to'), places('in the text', names)]));
+        return put(sect(null, pointRow, ui.noted('point'), takes({ text: '' }), fromPick ? pickRow(n.from, 'from') : [textRow('Set to'), places('in the text', names)]));
       }
-      return put(sect(null, pointRow, choice('Does', [['up', 'Count up'], ['down', 'Count down'], ['set', 'Set to']], n.op, (v) => { set({ op: v, value: v === 'set' ? 0 : 1, from: undefined }); draw(); }),
+      return put(sect(null, pointRow, ui.noted('point'), choice('Does', [['up', 'Count up'], ['down', 'Count down'], ['set', 'Set to']], n.op, (v) => { set({ op: v, value: v === 'set' ? 0 : 1, from: undefined }); draw(); }),
         n.op === 'set' ? takes({ value: 0 }) : null,
         fromPick ? pickRow(n.from, 'from') : number(ui, n.op === 'set' ? 'Value' : 'By', 'value', n.value ?? (n.op === 'set' ? 0 : 1), (v) => set({ value: v }))));
     };
@@ -841,7 +871,7 @@ export function nodeForm(ctx) {
   /** With `add` false only what has been put right goes away. */
   const paint = (add = true) => {
     if (ended) return;
-    const found = problems(now(), ctx.nodes(), ctx.stored());
+    const found = problems({ ...now(), ...pointFacts(now()) }, ctx.nodes(), ctx.stored());
     for (const m of marks) {
       const said = m.value() !== '' || touched.has(m.key) ? m.local?.() || found.find((p) => p.field === m.key)?.said || '' : '';
       if (add || !said) m.show(said);

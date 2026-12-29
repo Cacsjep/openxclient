@@ -9,7 +9,7 @@ import { confirmDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
 import { view as openInViewing } from './nav.js';
 import { onReset } from './state.js';
-import { POINT_GONE, kindOf, pickPoint, pointsById } from './xpoints.js';
+import { POINT_GONE, kindOf, pickPoint, pointsById, markOld, shownName } from './xpoints.js';
 import { readPoints } from './xstore.js';
 import { drawPoint, fitLook, lookFields, lookProblem } from './xlooks.js';
 
@@ -182,7 +182,7 @@ function drawWidget(w, { editing = false, points = 'points' } = {}) {
     box.append(body);
     const show = (got) => {
       const p = pointsById(got).get(w.point);
-      body.replaceChildren(...(p ? drawPoint(w, p) : [h('div', { class: 'dw-sub dw-said' }, POINT_GONE)]));
+      markOld(body, p || {}).replaceChildren(...(p ? drawPoint(w, p) : [h('div', { class: 'dw-sub dw-said' }, POINT_GONE)]));
     };
     if (w.point) stops.push(share(points, 5000, fed(body, show), box));
   } else if (w.kind === 'image') {
@@ -437,12 +437,12 @@ function settingsOf(w, changed) {
     const named = (text) => { name.textContent = text; target.dataset.tip = text; };
     const looks = h('div', {});
     const offer = (p) => looks.replaceChildren(...(p ? [lookFields(w, kindOf(p), changed)] : []));
-    if (w.point) readPoints().then((list) => { const p = list.find((x) => String(x.id).toLowerCase() === w.point); named(p?.name || POINT_GONE); offer(p); }, () => {});
+    if (w.point) readPoints().then((list) => { const p = list.find((x) => String(x.id).toLowerCase() === w.point); named(shownName(p) || POINT_GONE); offer(p); }, () => {});
     target.addEventListener('click', async () => {
       const p = await pickPoint(w.point);
       if (!p) return;
       w.point = p.id;
-      named(p.name);
+      named(shownName(p));
       fitLook(w, kindOf(p));
       offer(p);
       changed();

@@ -13,7 +13,7 @@ import { mi, camGlyph, cameraKind, linkIcon, CAMERA_KINDS, LINK_ICONS, STATE_WOR
 import { dragged } from './tree.js';
 import { get } from './api.js';
 import { share } from './dashboard.js';
-import { POINT_GONE, kindOf, pointsById, valueWords } from './xpoints.js';
+import { POINT_GONE, kindOf, pointsById, valueWords, markOld, oldSays, shownName } from './xpoints.js';
 import { colourVar, iconOf, mapLookFields } from './xlooks.js';
 import { geoSurface } from './geomap.js';
 import { drawingGround, keepOwnLayers, layerPanel, metreGuess, ownLayers, readDrawing, usedLayers, DRAWING_ZOOM } from './drawing.js';
@@ -506,7 +506,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   function paintPoint(b, i) {
     const p = pointOf(i);
     const lost = !!pointValues && !p;
-    const said = p ? `${p.name}, ${valueWords(p)}` : lost ? POINT_GONE : 'Data point';
+    const said = p ? [shownName(p), valueWords(p), oldSays(p)].filter(Boolean).join(', ') : lost ? POINT_GONE : 'Data point';
     // A lamp or icon only for on/off; before the first reading it is drawn as neither on nor off.
     const sym = (i.look === 'lamp' || i.look === 'icon') && !lost && (!p || kindOf(p) === 'switch') ? i.look : '';
     const sig = JSON.stringify([said, sym, i.onColour, i.offColour, i.icon, i.hideName]);
@@ -516,10 +516,11 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     b.classList.toggle('gone', lost);
     b.classList.toggle('sym', !!sym);
     b.classList.toggle('off', !!sym && !p?.value);
-    b.style.setProperty('--lc', colourVar(!p ? 'grey' : p.value ? i.onColour || 'green' : i.offColour || 'grey'));
-    if (sym) b.replaceChildren(sym === 'icon' ? mi(iconOf(i.icon), 'mp-pico') : h('i', { class: 'mp-lamp' }), ...(i.hideName ? [] : [nameEl({}, p?.name || 'Data point')]));
+    markOld(b, p || {});
+    b.style.setProperty('--lc', colourVar(!p || p.state === 'waiting' ? 'grey' : p.value ? i.onColour || 'green' : i.offColour || 'grey'));
+    if (sym) b.replaceChildren(sym === 'icon' ? mi(iconOf(i.icon), 'mp-pico') : h('i', { class: 'mp-lamp' }), ...(i.hideName ? [] : [nameEl({}, shownName(p) || 'Data point')]));
     else {
-      const words = p ? [h('b', {}, valueWords(p)), ...(i.hideName ? [] : [h('span', {}, p.name)])] : [h('span', {}, lost ? POINT_GONE : '…')];
+      const words = p ? [h('b', {}, valueWords(p)), ...(i.hideName ? [] : [h('span', {}, shownName(p))])] : [h('span', {}, lost ? POINT_GONE : '…')];
       b.replaceChildren(...(i.icon ? [mi(iconOf(i.icon), 'mp-pbi')] : []), ...words);
     }
   }
@@ -770,7 +771,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const el = h('div', { class: 'mp-panel mp-hcard', role: 'tooltip' }, body);
     const sync = () => {
       const p = pointOf(i);
-      fill(body, ...(p ? [h('b', {}, p.name), h('span', {}, valueWords(p)), h('span', { class: 'mp-note' }, `Read ${when(pointsRead, 'time')}`)] : [h('span', {}, pointValues ? POINT_GONE : 'Reading…')]));
+      fill(body, ...(p ? [h('b', {}, shownName(p)), h('span', { class: oldSays(p) ? 'pt-old' : null }, valueWords(p)), oldSays(p) ? h('span', { class: 'mp-note' }, oldSays(p)) : null, h('span', { class: 'mp-note' }, `Read ${when(pointsRead, 'time')}`)] : [h('span', {}, pointValues ? POINT_GONE : 'Reading…')]));
     };
     sync();
     stage.append(el);
@@ -1143,9 +1144,10 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const holder = h('div', {});
     const sync = () => {
       const p = pointOf(i);
-      title.textContent = p?.name || 'Data point';
+      title.textContent = shownName(p) || 'Data point';
       value.className = !p && pointValues ? 'mp-note bad' : 'mp-ptv';
       value.textContent = p ? valueWords(p) : pointValues ? POINT_GONE : 'Reading…';
+      markOld(value, p || {});
       if (!looks && p) {
         looks = mapLookFields(i, kindOf(p), () => { drawMarkers(); tell(); });
         holder.append(looks);
@@ -1693,7 +1695,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       { title: 'Cameras', icon: 'cam', items: items.cameras.map((c) => ({ label: cameraName(c.camera), icon: camGlyph(c.kind, state(c.camera)), data: { type: 'camera', id: c.id } })) },
       { title: 'Links', icon: 'link', items: items.links.map((l) => ({ label: l.name, icon: (editing ? brokenLink(l, maps()) : l.gone) ? 'link-off' : linkIcon(l.icon), data: { type: 'link', id: l.id } })) },
       { title: 'Other items', icon: 'plugin', items: items.things.map((t) => ({ label: t.name, icon: thingIcon(t), data: { type: 'thing', id: t.id } })) },
-      { title: 'Data points', icon: 'database', items: items.points.map((i) => { const p = pointOf(i); return { label: p?.name || (pointValues ? POINT_GONE : 'Data point'), icon: !p && pointValues ? 'link-off' : 'database', data: { type: 'point', id: i.id } }; }) },
+      { title: 'Data points', icon: 'database', items: items.points.map((i) => { const p = pointOf(i); return { label: shownName(p) || (pointValues ? POINT_GONE : 'Data point'), icon: !p && pointValues ? 'link-off' : 'database', data: { type: 'point', id: i.id } }; }) },
       { title: 'Saved positions', icon: 'pin', items: items.places.map((p) => ({ label: p.name, icon: 'pin', data: { type: 'place', id: p.id } })) },
       { title: 'Areas', icon: 'area', items: items.areas.map((a) => ({ label: a.name, icon: 'area', data: { type: 'area', id: a.id } })) },
       ...(plan ? [{ title: 'Texts of the drawing', icon: 'note', typed: 30, items: drawnTexts() }] : []),

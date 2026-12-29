@@ -15,7 +15,7 @@ use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::points::{Now, PointKind, TEXT_MOST, VALUE_MOST};
+use crate::points::{Happened, Now, PointKind, Shape, TEXT_MOST, VALUE_MOST};
 use crate::xhttp::{self, Picked};
 use crate::xmeta;
 use crate::xmodbus;
@@ -198,6 +198,56 @@ pub enum Kind {
     Metadata(Box<xmeta::Watch>),
     /// Starts when somebody presses it on the page of the rule.
     Button {},
+    /// Starts when a data point changes.
+    Changed {
+        #[serde(default)]
+        point: String,
+        #[serde(default)]
+        on: Edge,
+        /// The name of the picked value it gives.
+        #[serde(default = "value_name")]
+        name: String,
+    },
+}
+
+/// Which change of its data point a "Data point changes" node waits for.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    /// Any change of the value.
+    #[default]
+    Value,
+    /// A switch that goes on.
+    On,
+    Off,
+    /// The value is not current any more.
+    Lost,
+    Back,
+}
+
+impl Edge {
+    /// Whether it waits for what happened to its point, whose value is `now`.
+    pub fn takes(self, what: Happened, now: &Now) -> bool {
+        match self {
+            Edge::Value => what == Happened::Value,
+            Edge::On => what == Happened::Value && *now == Now::Switch(true),
+            Edge::Off => what == Happened::Value && *now == Now::Switch(false),
+            Edge::Lost => what == Happened::Lost,
+            Edge::Back => what == Happened::Back,
+        }
+    }
+}
+
+fn value_name() -> String {
+    "value".to_string()
+}
+
+/// The data point a node writes, compares or waits for.
+pub(crate) fn point_of(node: &Node) -> Option<Uuid> {
+    match &node.kind {
+        Kind::Point { point, .. } | Kind::Compare { point, .. } | Kind::Changed { point, .. } => Uuid::parse_str(point).ok(),
+        _ => None,
+    }
 }
 
 /// What a "Data point" action does: up, down and set a number; on, off and over (toggle) a
@@ -344,6 +394,7 @@ fn kind_name(kind: &Kind) -> &'static str {
         Kind::MqttSend(_) => "Send MQTT message",
         Kind::Metadata(_) => "Metadata arrives",
         Kind::Button {} => "Button",
+        Kind::Changed { .. } => "Data point changes",
     }
 }
 
@@ -408,7 +459,7 @@ fn is_state(kind: &Kind) -> bool {
 /// How many inputs a kind has.
 fn slots(kind: &Kind) -> u32 {
     match kind {
-        Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => 0,
+        Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => 0,
         Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => JOINED_AT_MOST,
         Kind::Only {} => 1 + CONDITIONS_AT_MOST,
         _ => 1,
@@ -573,6 +624,8 @@ fn lacks(kind: &Kind) -> Option<&'static str> {
         Kind::Compare { pick: Some(pick), .. } => (pick.is_empty(), "a picked value"),
         Kind::Point { point, from: Some(from), .. } if !point.is_empty() => (from.is_empty(), "a picked value"),
         Kind::Point { point, .. } | Kind::Compare { point, .. } => (point.is_empty(), "a data point"),
+        Kind::Changed { point, .. } if point.is_empty() => (true, "a data point"),
+        Kind::Changed { name, .. } => (name.is_empty(), "a name for its value"),
         _ => (false, ""),
     };
     empty.then_some(what)
@@ -619,6 +672,10 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
         Kind::Wait { for_s } => seconds(*for_s, 1, 3600, name),
         Kind::Quiet { for_s } => seconds(*for_s, 1, 86_400, name),
         Kind::Any {} | Kind::Only {} | Kind::Button {} => Ok(()),
+        Kind::Changed { point, name: value, .. } => {
+            chosen(point, "data point", name)?;
+            xmodbus::tidy_name(value, "name of the value", name)
+        }
         Kind::Wall { who, show, for_s } => {
             who.tidy_and_check("action", true)?;
             show.tidy_and_check("action", true)?;
@@ -730,6 +787,7 @@ impl Rule {
                 Kind::Modbus(reading) => vec![reading.name.as_str()],
                 Kind::Mqtt(waiting) => waiting.picks.iter().map(|pick| pick.name.as_str()).collect(),
                 Kind::Metadata(watch) => watch.picks.iter().map(|pick| pick.name.as_str()).collect(),
+                Kind::Changed { name, .. } => vec![name.as_str()],
                 _ => continue,
             };
             for name in given {
@@ -923,9 +981,22 @@ impl Rule {
         })
     }
 
+    /// The data points its "Data point" actions write, each with the action.
+    fn writes(&self) -> impl Iterator<Item = (&Node, &str)> {
+        self.nodes.iter().filter_map(|n| match &n.kind {
+            Kind::Point { point, .. } if !point.is_empty() => Some((n, point.as_str())),
+            _ => None,
+        })
+    }
+
+    /// Whether a "Data point changes" node of it waits for a value written into the point.
+    fn watches(&self, point: &str) -> bool {
+        self.nodes.iter().any(|n| matches!(&n.kind, Kind::Changed { point: waited, on: Edge::Value | Edge::On | Edge::Off, .. } if waited == point))
+    }
+
     /// Whether an action of it starts `other`.
     fn leads_to(&self, other: &Rule) -> bool {
-        self.raises().any(|e| other.waits_for(e)) || self.sends().any(|(_, connector, topic)| other.hears(connector, topic))
+        self.raises().any(|e| other.waits_for(e)) || self.sends().any(|(_, connector, topic)| other.hears(connector, topic)) || self.writes().any(|(_, point)| other.watches(point))
     }
 
     /// Whether what this rule raises comes back to it over the rules of `others` that are on: then
@@ -958,13 +1029,28 @@ impl Rule {
         if let Some((node, _, _)) = self.sends().find(|(_, connector, topic)| self.hears(connector, topic)) {
             return Err(format!("\"{}\" sends a message this rule waits for, so it would never end.", title(node)));
         }
+        if let Some((node, _)) = self.writes().find(|(_, point)| self.watches(point)) {
+            return Err(format!("\"{}\" changes a data point this rule waits for, so it would never end.", title(node)));
+        }
         Ok(())
     }
 
     /// Whether what its "Data point" actions and "Compare" nodes ask is for the kind of their
     /// point, of the points that exist (`points`): else the first that does not fit, as a sentence.
-    pub fn fits(&self, points: &HashMap<Uuid, Now>) -> Result<(), String> {
+    pub fn fits(&self, points: &HashMap<Uuid, Shape>) -> Result<(), String> {
         for node in &self.nodes {
+            let shape = point_of(node).and_then(|id| points.get(&id));
+            match (&node.kind, shape) {
+                (Kind::Point { .. }, Some(shape)) if shape.source => return Err(format!("The data point of \"{}\" belongs to a connector and is only read.", title(node))),
+                (Kind::Changed { on: Edge::On | Edge::Off, .. }, Some(shape)) if shape.kind != PointKind::Switch => {
+                    let is = if shape.kind == PointKind::Number { "a number" } else { "a text" };
+                    return Err(format!("The data point of \"{}\" is {is}: it is waited for to go on or off.", title(node)));
+                }
+                (Kind::Changed { on: Edge::Lost | Edge::Back, .. }, Some(shape)) if !shape.source => {
+                    return Err(format!("The data point of \"{}\" belongs to no connector: its value is always current.", title(node)));
+                }
+                _ => {}
+            }
             let (point, asked, compares) = match &node.kind {
                 // A picked value is read by the kind its point has when the rule runs.
                 Kind::Point { from: Some(_), .. } => continue,
@@ -982,7 +1068,7 @@ impl Rule {
                 }, true),
                 _ => continue,
             };
-            let Some(kind) = Uuid::parse_str(point).ok().and_then(|id| points.get(&id)).map(Now::kind) else { continue };
+            let Some(kind) = Uuid::parse_str(point).ok().and_then(|id| points.get(&id)).map(|s| s.kind) else { continue };
             if kind == asked {
                 continue;
             }
@@ -1028,6 +1114,9 @@ impl Rule {
                     if self.nodes.iter().any(|n| matches!(n.kind, Kind::Mqtt(_))) {
                         givers.push("\"MQTT message arrives\"");
                     }
+                    if self.nodes.iter().any(|n| matches!(n.kind, Kind::Changed { .. })) {
+                        givers.push("\"Data point changes\"");
+                    }
                     let last = givers.pop().unwrap_or_default();
                     let givers = if givers.is_empty() { last.to_string() } else { format!("{} or {last}", givers.join(", ")) };
                     return Err(format!("\"{name}\" uses “{pick}”, which no {givers} node of this rule picks."));
@@ -1035,7 +1124,7 @@ impl Rule {
             }
             match &node.kind {
                 Kind::Event(when) if when.event.is_empty() => return Err(format!("Choose the event of \"{name}\".")),
-                Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+                Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } if inputs.len() < 2 => return Err(format!("\"{name}\" needs at least two events.")),
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => {}
                 Kind::Only {} if !inputs.contains(&0) => return Err(format!("\"{name}\" needs an event.")),
@@ -1193,17 +1282,17 @@ fn wait_for(rule: &Rule, node: &Node, missing: &[u32], run: &mut Run) {
 }
 
 impl Memory {
-    /// The event of the "Event", "HTTP request arrives", "Modbus value", "MQTT message arrives", "Metadata arrives" or "Button"
-    /// node `node` came; none when the rule has no such node.
+    /// The event of the "Event", "HTTP request arrives", "Modbus value", "MQTT message arrives", "Metadata arrives", "Data point
+    /// changes" or "Button" node `node` came; none when the rule has no such node.
     pub fn fire(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {}))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. }))?;
         Some(self.follow(rule, node, now))
     }
 
-    /// For a test by hand: as if the "Event", "HTTP request arrives", "Modbus value", "Metadata arrives", "Button" or "Time" node `node` had fired now; none
-    /// when the rule has no such node. What the run leaves behind in the memory stays.
+    /// For a test by hand: as if the "Event", "HTTP request arrives", "Modbus value", "Metadata arrives", "Data point changes", "Button" or
+    /// "Time" node `node` had fired now; none when the rule has no such node. What the run leaves behind in the memory stays.
     pub fn pretend(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Time { .. }))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. }))?;
         Some(self.follow(rule, node, now))
     }
 
@@ -1328,7 +1417,7 @@ impl Memory {
     fn arrive<'a>(&mut self, rule: &'a Rule, node: &Node, slot: u32, now: Moment, run: &mut Run, line: &mut VecDeque<&'a Wire>) {
         let said = words(node);
         match &node.kind {
-            Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+            Kind::Event(_) | Kind::Hook(_) | Kind::Modbus(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
             Kind::Any {} => send(rule, node, run, line),
             Kind::All { within } => {
                 let inputs = rule.inputs(&node.id);
@@ -1412,7 +1501,13 @@ impl Memory {
                     .find(|(_, on)| *on != Some(true));
                 match untrue {
                     Some((condition, on)) => {
-                        let why = if on.is_none() { "is not known" } else { "was false" };
+                        // A data point that is not among the values has no current one.
+                        let without = matches!(&condition.kind, Kind::Compare { pick: None, point, .. } if Uuid::parse_str(point).is_ok_and(|id| !now.points.contains_key(&id)));
+                        let why = match on {
+                            Some(_) => "was false",
+                            None if without => "is not known, its data point has no current value",
+                            None => "is not known",
+                        };
                         stop(run, node, format!("Stopped at \"{said}\": {} {why}", words(condition)));
                     }
                     None => send(rule, node, run, line),
@@ -1513,6 +1608,7 @@ mod tests {
             json!({ "kind": "point", "point": POINT, "op": "set", "text": "open" }),
             json!({ "kind": "button" }),
             json!({ "kind": "button", "label": "Try it" }),
+            json!({ "kind": "changed", "point": POINT, "on": "back", "name": "value" }),
             json!({ "kind": "metadata", "device": CAM, "deviceName": "Door", "what": "event", "topic": "t/a", "where": [{ "path": "@a", "is": "there", "value": "" }], "picks": [{ "name": "plate", "path": "a/b" }], "fires": "always" }),
         ];
         for body in bodies {
@@ -2017,7 +2113,7 @@ mod tests {
             let mut r = rule(vec![event("a"), node("p", 0, body)], &[]);
             r.enabled = false;
             r.tidy_and_check().unwrap();
-            r.fits(&value.map(|v| (id, v)).into_iter().collect())
+            r.fits(&value.map(|v| (id, Shape { kind: v.kind(), source: false })).into_iter().collect())
         };
         let act = |op: &str| json!({ "kind": "point", "point": POINT, "op": op });
         let set_text = json!({ "kind": "point", "point": POINT, "op": "set", "text": "a" });
@@ -2036,6 +2132,36 @@ mod tests {
         assert_eq!(said(&text, compare("off")), "The data point of \"Compare\" is a text: it is compared with a text.");
         // A point that does not exist is not judged.
         assert_eq!(check(None, act("toggle")), Ok(()));
+    }
+
+    #[test]
+    fn a_data_point_changes_node_starts_a_rule_and_asks_what_fits_its_point() {
+        let id = Uuid::parse_str(POINT).unwrap();
+        let waits = |on: &str| json!({ "kind": "changed", "point": POINT, "on": on });
+        let read = node("w", 0, json!({ "kind": "changed", "point": POINT }));
+        assert!(matches!(&read.kind, Kind::Changed { on: Edge::Value, name, .. } if name == "value"));
+        assert_eq!(serde_json::to_value(&read).unwrap()["on"], "value");
+        let built = rule(vec![node("w", 0, waits("on")), mark("m", 90)], &[("w", "m", 0)]);
+        let mut good = built.clone();
+        assert_eq!((good.tidy_and_check(), good.pick_names()), (Ok(()), vec!["value"]));
+        assert_eq!(acts(&mut Memory::default(), &good, "w", 0), ["m"]);
+        let mut empty = rule(vec![node("w", 0, json!({ "kind": "changed" })), mark("m", 90)], &[("w", "m", 0)]);
+        assert_eq!(empty.tidy_and_check(), Err("\"Data point changes\" needs a data point.".to_string()));
+        let fits = |on: &str, kind, source| rule(vec![node("w", 0, waits(on))], &[]).fits(&HashMap::from([(id, Shape { kind, source })]));
+        assert_eq!((fits("value", PointKind::Text, false), fits("on", PointKind::Switch, false), fits("lost", PointKind::Number, true)), (Ok(()), Ok(()), Ok(())));
+        assert_eq!(fits("off", PointKind::Number, false), Err("The data point of \"Data point changes\" is a number: it is waited for to go on or off.".to_string()));
+        assert_eq!(fits("back", PointKind::Switch, false), Err("The data point of \"Data point changes\" belongs to no connector: its value is always current.".to_string()));
+        let write = rule(vec![node("p", 0, json!({ "kind": "point", "point": POINT, "op": "set", "from": "x" }))], &[]);
+        assert_eq!(write.fits(&HashMap::from([(id, Shape { kind: PointKind::Number, source: true })])), Err("The data point of \"Data point\" belongs to a connector and is only read.".to_string()));
+        // What it writes and waits for itself would never end; over two rules it is found too.
+        let counts = |point: &str| node("p", 90, json!({ "kind": "point", "point": point, "op": "up" }));
+        let mut own = rule(vec![node("w", 0, waits("value")), counts(POINT)], &[("w", "p", 0)]);
+        assert_eq!(own.tidy_and_check(), Err("\"Data point\" changes a data point this rule waits for, so it would never end.".to_string()));
+        let mut lost = rule(vec![node("w", 0, waits("lost")), counts(POINT)], &[("w", "p", 0)]);
+        assert_eq!(lost.tidy_and_check(), Ok(()));
+        let first = rule(vec![node("w", 0, waits("value")), counts(UDE)], &[("w", "p", 0)]);
+        let second = rule(vec![node("w", 0, json!({ "kind": "changed", "point": UDE })), counts(POINT)], &[("w", "p", 0)]);
+        assert_eq!(second.loop_through(&[&first]).map(|r| r.id), Some(first.id));
     }
 
     #[test]
@@ -2085,7 +2211,7 @@ mod tests {
         let said = |why: &str| (0, Some(format!("Stopped at \"Only if\": {why}")));
         assert_eq!(run(Some(4.0), 23), (1, None));
         assert_eq!(run(Some(3.0), 23), said("Gate alarms today was false"));
-        assert_eq!(run(None, 23), said("Gate alarms today is not known"));
+        assert_eq!(run(None, 23), said("Gate alarms today is not known, its data point has no current value"));
         assert_eq!(run(Some(4.0), 12), said("Schedule 22:00 to 06:00 was false"));
     }
 

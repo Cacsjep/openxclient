@@ -213,7 +213,7 @@ fn tidy_factor(factor: f64, node: &str) -> Result<(), String> {
     Err(format!("The factor of \"{node}\" is a number other than 0."))
 }
 
-fn tidy_name(name: &mut String, what: &str, node: &str) -> Result<(), String> {
+pub(crate) fn tidy_name(name: &mut String, what: &str, node: &str) -> Result<(), String> {
     *name = name.trim().to_string();
     if name.is_empty() || xhttp::pick_name_ok(name) {
         return Ok(());
@@ -500,12 +500,14 @@ pub enum Fault {
     Device(String),
     /// No answer, or one that is none: the connection is closed.
     Link(String),
+    /// No connection could be made.
+    Unreachable(String),
 }
 
 impl Fault {
     pub fn said(self) -> String {
         match self {
-            Fault::Device(said) | Fault::Link(said) => said,
+            Fault::Device(said) | Fault::Link(said) | Fault::Unreachable(said) => said,
         }
     }
 }
@@ -681,11 +683,11 @@ impl Devices {
         let transaction = state.transaction;
         let mut stream = match state.stream.take().filter(quiet) {
             Some(stream) => stream,
-            None => connect(host, port).await?,
+            None => connect(host, port).await.map_err(|why| Fault::Unreachable(why.said()))?,
         };
         let silent = if matches!(ask, Ask::Read { .. }) { SILENT } else { SILENT_WRITE };
         let got = tokio::time::timeout(ANSWER_WITHIN, exchange(&mut stream, transaction, unit, ask)).await.unwrap_or_else(|_| Err(link(silent)));
-        if !matches!(got, Err(Fault::Link(_))) {
+        if !matches!(got, Err(Fault::Link(_) | Fault::Unreachable(_))) {
             state.stream = Some(stream);
         }
         if let Some(slot) = self.held().get_mut(&device) {

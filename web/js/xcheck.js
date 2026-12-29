@@ -203,7 +203,18 @@ export function problems(node, nodes = [], stored) {
   };
 
   bad('label', line(trim(node.label), 60) ? '' : 'The label is at most 60 characters, on one line.');
+  /** A whole sentence names the node by its label, else by its kind, as the service does. */
+  const titled = (kind) => trim(node.label) || kind;
   switch (node.kind) {
+    case 'changed': {
+      const title = titled('Data point changes');
+      // `of` and `sourced` are what the page knows of the point (xnode.js `pointFacts`); unknown, nothing is judged.
+      if ((node.on === 'on' || node.on === 'off') && node.of && node.of !== 'switch') bad('on', `The data point of "${title}" is a ${node.of}: it is waited for to go on or off.`);
+      else if ((node.on === 'lost' || node.on === 'back') && node.sourced === false) bad('on', `The data point of "${title}" belongs to no connector: its value is always current.`);
+      const name = trim(node.name);
+      bad('valueName', !name || pickNameOk(name) ? '' : `The name of the value cannot be used: ${NAME_RULE}`);
+      break;
+    }
     case 'event': bad('sources', (node.sources || []).length > 64 ? 'An event names at most 64 sources.' : ''); break;
     case 'time': range('every', node.every, 1, 1440, 'It runs every 1 to 1440 minutes.'); break;
     case 'all': case 'order': range('within', node.within, 1, 3600, 'The seconds are from 1 to 3600.'); break;
@@ -233,6 +244,10 @@ export function problems(node, nodes = [], stored) {
       else if (!['on', 'off', 'missing'].includes(node.is)) number('value', node.value);
       break;
     case 'point': {
+      const title = titled('Change a data point');
+      if (node.sourced) bad('point', `The data point of "${title}" belongs to a connector and is only read.`);
+      const waited = node.point && nodes.some((n) => n.kind === 'changed' && n.point && lower(n.point) === lower(node.point) && ['value', 'on', 'off'].includes(n.on || 'value'));
+      bad('point', waited ? `"${title}" changes a data point this rule waits for, so it would never end.` : '');
       if (node.from !== undefined) { picked('from', node.from); break; }
       if (node.op === 'set' && typeof node.text === 'string') {
         text('text', node.text);

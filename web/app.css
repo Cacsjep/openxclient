@@ -2081,6 +2081,8 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 @container (max-height: 33px) { .dw-onoff svg.mi.dw-pico { width: 16px; } }
 .mp-hph { display: grid; place-items: center; color: var(--sec); } .mp-hph svg.mi { width: 34px; height: 34px; stroke-width: 1.3; }
 .mp-hpic .live:not([data-shows='pic']) { background: transparent; } .mp-hpic :is(.live-name, .live-wait) { display: none !important; } .mp-hpic:has(.live[data-shows='card']) .mp-hph { display: none; }
+.pt-old:is(.xr-ptv, .mp-ptv), .mp-hb .pt-old, .pt-old .dw-num, .pt-old .dw-tval, .pt-old .dw-onoff, .dw-waiting { color: var(--sec); } .pt-old .dw-gauge text { fill: var(--sec); }
+.pt-old .dw-gauge, .pt-old .dw-bar, .pt-old .dw-onoff > :first-child, .mp-pt.pt-old :is(b, .mp-lamp, .mic) { opacity: .5; } .mp-pt.pt-old b { color: var(--sec); }
 .mp-hb { display: grid; gap: 2px; min-width: 0; padding: 0 4px 2px; } .mp-hb b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-st { display: flex; align-items: center; gap: 6px; font-size: 12px; } .mp-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); } .mp-st.warn .mp-dot { background: var(--orange); } .mp-st.down .mp-dot { background: var(--red); }
 .mp-trail { top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; max-width: calc(100% - 420px); min-width: 200px; }
@@ -2500,3 +2502,6 @@ p.bad.xr-none, .xr-note.bad { color: var(--red); }
 .xr-acts .pill { margin-left: 6px; }
 .xr-connectors td:is(:nth-child(3), :nth-child(5)) { white-space: nowrap; }
 .xr-connectors .said { white-space: normal; } /* why a device cannot be reached is a sentence */
+  .xr-chead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; } .xr-chead > div { margin-right: auto; min-width: 0; overflow-wrap: anywhere; }
+  .xr-chead .xr-acts { display: flex; gap: 6px; } .xr-chead .xr-acts .pill { margin: 0; } .xr-chead h2 { margin: 0; font-size: 18px; } .xr-connector h3 { margin: 20px 0 6px; font-size: 14px; } .xr-connector .said { white-space: normal; }
+  .xr-connector td:is(:nth-child(1), :nth-child(3)) { white-space: nowrap; } .xr-connector td:nth-child(2) { white-space: normal; } .xr-ptv { overflow-wrap: anywhere; }

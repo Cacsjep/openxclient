@@ -1,8 +1,9 @@
 //! Connectors: a connection to a device that is set up once and that the nodes of XRules choose
 //! from a list: Modbus TCP (xmodbus.rs) and MQTT brokers (xmqtt.rs). How a connector is comes from real use only (`said`,
-//! `state`); nothing of that is kept in the database.
+//! `state`); nothing of that is kept in the database, but for its two data points (points.rs): "Connected" and "Last
+//! error". The troubles of the last hours are in memory.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::points::{Now, Points, What};
 use crate::store::Store;
 use crate::xhttp;
 use crate::xmodbus::{device_of, Target};
@@ -22,6 +24,12 @@ const HOST_AT_MOST: usize = 253;
 pub const MODBUS_PORT: u32 = 502;
 pub const MQTT_PORT: u32 = 1883;
 pub const MQTTS_PORT: u32 = 8883;
+/// "Connected" goes off after this many failures in a row of the whole connector, and a "Modbus value" node or a
+/// unit waits after as many.
+pub const FAILED_TIMES: u32 = 3;
+/// Errors kept of one connector, and troubles that go on which are remembered, of all.
+const ERRORS_AT_MOST: usize = 20;
+const GOING_AT_MOST: usize = 500;
 const PASSWORD_AGAIN: &str = "Type the password again: it is kept for the broker, the user and the certificate check it was typed for.";
 
 /// What a connector is of, with the fields of that kind.
@@ -146,10 +154,70 @@ struct Said {
     since: i64,
 }
 
+/// Why nothing answered.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Miss {
+    /// No connection could be made.
+    Connect,
+    /// A connection was made and nothing came that is an answer.
+    Silent,
+    /// The sign-in was refused.
+    SignIn,
+}
+
+/// What was being done when something went wrong.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Doing {
+    Connect,
+    Read,
+    Write,
+    Listen,
+    Send,
+}
+
+/// One trouble of a connector: since `time`, and how often and until when it went on.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Trouble {
+    pub time: i64,
+    pub last: i64,
+    pub times: u64,
+    pub doing: Doing,
+    /// The title of the node, of a topic the topic; empty for connecting.
+    pub of: String,
+    pub said: String,
+    #[serde(skip)]
+    serial: u64,
+}
+
+/// What a node or topic last failed with, while that goes on: the entry that counts it.
+struct Going {
+    of: String,
+    said: String,
+    serial: u64,
+}
+
+/// What tells whether the connector is connected.
+#[derive(Default)]
+struct Reach {
+    /// Failures in a row.
+    fails: u32,
+    /// By unit, whether its last exchange was answered.
+    answered: HashMap<u32, bool>,
+}
+
+#[derive(Default)]
 struct Held {
     all: HashMap<Uuid, Connector>,
     /// By connector and unit.
     said: HashMap<(Uuid, u32), Said>,
+    reach: HashMap<Uuid, Reach>,
+    /// Newest first, at most `ERRORS_AT_MOST` of a connector.
+    errors: HashMap<Uuid, VecDeque<Trouble>>,
+    /// By connector, what was done and the node or topic that did it.
+    going: HashMap<(Uuid, Doing, String), Going>,
+    /// Tells every entry of `errors` from the others.
+    serial: u64,
 }
 
 impl Held {
@@ -161,6 +229,33 @@ impl Held {
     fn forget(&mut self, id: Uuid) {
         self.said.retain(|(connector, _), _| *connector != id);
     }
+
+    /// Whether an exchange that began when the connector was last changed at `modified` still counts.
+    fn counts(&self, id: Uuid, modified: DateTime<Utc>) -> bool {
+        self.all.get(&id).is_some_and(|c| c.enabled && c.modified == modified)
+    }
+
+    /// The entry goes on: it counts one more. One that fell off the list is not made again.
+    fn count_up(&mut self, id: Uuid, serial: u64, now: i64) {
+        if let Some(entry) = self.errors.get_mut(&id).and_then(|all| all.iter_mut().find(|e| e.serial == serial)) {
+            entry.times = entry.times.saturating_add(1);
+            entry.last = now;
+        }
+    }
+}
+
+/// What "Last error" says of a trouble.
+fn words_of(doing: Doing, of: &str, said: &str) -> String {
+    let what = match doing {
+        Doing::Connect => return said.to_string(),
+        Doing::Read => "Read",
+        Doing::Write => "Write",
+        Doing::Listen => "Listen",
+        Doing::Send => "Send",
+    };
+    let mut letters = said.chars();
+    let said: String = letters.next().into_iter().flat_map(char::to_lowercase).chain(letters).collect();
+    format!("{what} “{of}”: {said}")
 }
 
 /// The fields as they are kept, else why they are not taken.
@@ -294,18 +389,38 @@ fn convert(store: &Store) {
 /// taken after that of the rules (xengine.rs), never before it.
 pub struct Connectors {
     store: Arc<Store>,
+    points: Arc<Points>,
     held: Mutex<Held>,
 }
 
 impl Connectors {
-    pub fn new(store: Arc<Store>) -> Arc<Connectors> {
+    pub fn new(store: Arc<Store>, points: Arc<Points>) -> Arc<Connectors> {
         convert(&store);
         let all = store.connectors().into_iter().map(|c| (c.id, c)).collect();
-        Arc::new(Connectors { store, held: Mutex::new(Held { all, said: HashMap::new() }) })
+        let hub = Connectors { store, points, held: Mutex::new(Held { all, ..Held::default() }) };
+        {
+            // Connectors stored before they had their points get them.
+            let _editing = hub.store.editing();
+            for c in hub.list() {
+                hub.make_points(&c);
+            }
+        }
+        Arc::new(hub)
     }
 
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The two data points of a connector, made where they are missing. One the database does not
+    /// take is in the log and is made at the next start.
+    fn make_points(&self, c: &Connector) {
+        self.points.name_connector(c.id, &c.name);
+        let connected = self.points.make(c.id, What::Connected);
+        let _ = self.points.make(c.id, What::Error);
+        if let (false, Ok(connected)) = (c.enabled, connected) {
+            self.points.switched_off(connected);
+        }
     }
 
     /// Every connector, by name.
@@ -335,6 +450,7 @@ impl Connectors {
         let made = Connector { id: Uuid::new_v4(), name, enabled, modified: Utc::now(), kind };
         self.store.try_save_connector(&made).map_err(Refused::Store)?;
         self.held().all.insert(made.id, made.clone());
+        self.make_points(&made);
         Ok(made)
     }
 
@@ -359,29 +475,142 @@ impl Connectors {
         let mut held = self.held();
         held.all.insert(id, after.clone());
         held.forget(id);
+        if before.name != after.name {
+            self.points.name_connector(id, &after.name);
+        }
+        // More than the name: what is known is of the connector as it was.
+        if before.kind != after.kind || before.enabled != after.enabled {
+            held.reach.remove(&id);
+            held.going.retain(|(connector, ..), _| *connector != id);
+            if let Some(connected) = self.points.of(id, What::Connected) {
+                if after.enabled {
+                    self.points.not_current(connected, true);
+                } else {
+                    self.points.switched_off(connected);
+                }
+            }
+        }
         Ok(after)
     }
 
+    /// The connector and its data points.
     pub fn remove(&self, id: Uuid) -> Result<(), String> {
-        self.store.try_delete_connector(id)?;
+        self.points.unmake(id)?;
+        self.store.try_delete_connector(id).inspect_err(|_| {
+            if let Some(c) = self.get(id) {
+                self.make_points(&c);
+            }
+        })?;
         let mut held = self.held();
         held.all.remove(&id);
         held.forget(id);
+        held.reach.remove(&id);
+        held.errors.remove(&id);
+        held.going.retain(|(connector, ..), _| *connector != id);
         Ok(())
     }
 
-    /// What an exchange with a unit of the device said. Ignored when the connector was changed
-    /// since the exchange began (`modified`).
-    pub fn said(&self, id: Uuid, modified: DateTime<Utc>, unit: u32, ok: bool, said: &str) {
+    /// What an exchange with a unit of the device said: answered (also with a no), or why nothing
+    /// answered and in what words. It decides what "Connected" is. Ignored when the connector was
+    /// changed since the exchange began (`modified`).
+    pub fn said(&self, id: Uuid, modified: DateTime<Utc>, unit: u32, miss: Option<(Miss, &str)>) {
         let mut held = self.held();
-        if !held.all.get(&id).is_some_and(|c| c.enabled && c.modified == modified) {
+        if !held.counts(id, modified) {
             return;
         }
-        let said = if ok { "" } else { said };
-        if held.said.get(&(id, unit)).is_some_and(|last| last.ok == ok && last.said == said) {
+        let (ok, said) = (miss.is_none(), miss.map_or("", |(_, said)| said));
+        if !held.said.get(&(id, unit)).is_some_and(|last| last.ok == ok && last.said == said) {
+            held.said.insert((id, unit), Said { ok, said: said.to_string(), since: Utc::now().timestamp_millis() });
+        }
+        let modbus = held.all.get(&id).is_some_and(|c| c.modbus().is_some());
+        let reach = held.reach.entry(id).or_default();
+        reach.answered.insert(unit, ok);
+        let connected = match miss {
+            None => {
+                reach.fails = 0;
+                Some(true)
+            }
+            Some((Miss::SignIn, _)) => Some(false),
+            // A silent unit behind a gateway that another unit answers through: the gateway is there.
+            Some((Miss::Silent, _)) if modbus && reach.answered.values().any(|ok| *ok) => None,
+            Some(_) => {
+                reach.fails = reach.fails.saturating_add(1);
+                (reach.fails >= FAILED_TIMES).then_some(false)
+            }
+        };
+        if let Some((on, point)) = connected.zip(self.points.of(id, What::Connected)) {
+            self.points.tell_value(point, Now::Switch(on));
+        }
+    }
+
+    /// The units that are still in use: the answer of one that is not says nothing any more.
+    pub fn in_use(&self, id: Uuid, units: &HashSet<u32>) {
+        if let Some(reach) = self.held().reach.get_mut(&id) {
+            reach.answered.retain(|unit, _| units.contains(unit));
+        }
+    }
+
+    /// Nothing reads the Modbus device `device` any more: what its connectors know is not current.
+    pub fn unread(&self, device: &str) {
+        let mut held = self.held();
+        let held = &mut *held;
+        for c in held.all.values().filter(|c| c.enabled && c.modbus().is_some_and(|t| t.device() == device)) {
+            held.reach.remove(&c.id);
+            if let Some(connected) = self.points.of(c.id, What::Connected) {
+                self.points.not_current(connected, true);
+            }
+        }
+    }
+
+    /// Something went wrong for `at` (a node or a topic, in the words `of`). The same that goes on
+    /// is one: "Last error" is told and an entry made at its first time only, then it counts up.
+    pub fn trouble(&self, id: Uuid, modified: DateTime<Utc>, doing: Doing, at: &str, of: &str, said: &str) {
+        let mut held = self.held();
+        if !held.counts(id, modified) {
             return;
         }
-        held.said.insert((id, unit), Said { ok, said: said.to_string(), since: Utc::now().timestamp_millis() });
+        let now = Utc::now().timestamp_millis();
+        let key = (id, doing, at.to_string());
+        if let Some(serial) = held.going.get(&key).filter(|g| g.of == of && g.said == said).map(|g| g.serial) {
+            held.count_up(id, serial, now);
+            return;
+        }
+        // Another node of the same title may be failing the same way already.
+        let shared = held.going.iter().find(|((c, d, _), g)| *c == id && *d == doing && g.of == of && g.said == said).map(|(_, g)| g.serial);
+        let serial = match shared {
+            Some(serial) => {
+                held.count_up(id, serial, now);
+                serial
+            }
+            None => {
+                held.serial = held.serial.wrapping_add(1);
+                let serial = held.serial;
+                let all = held.errors.entry(id).or_default();
+                all.push_front(Trouble { time: now, last: now, times: 1, doing, of: of.to_string(), said: said.to_string(), serial });
+                all.truncate(ERRORS_AT_MOST);
+                if let Some(point) = self.points.of(id, What::Error) {
+                    self.points.tell_value(point, Now::Text(words_of(doing, of, said)));
+                }
+                serial
+            }
+        };
+        if held.going.len() >= GOING_AT_MOST && !held.going.contains_key(&key) {
+            held.going.clear();
+        }
+        held.going.insert(key, Going { of: of.to_string(), said: said.to_string(), serial });
+    }
+
+    /// `at` did what it does: what it failed with before is over.
+    pub fn went_well(&self, id: Uuid, modified: DateTime<Utc>, doing: Doing, at: &str) {
+        let mut held = self.held();
+        if held.counts(id, modified) {
+            held.going.remove(&(id, doing, at.to_string()));
+        }
+    }
+
+    /// The troubles of a connector since the start, the newest first.
+    pub fn errors(&self, id: Uuid) -> Vec<Trouble> {
+        self.held().errors.get(&id).map_or_else(Vec::new, |all| all.iter().cloned().collect())
     }
 
     /// How the connector is by the `units` that are in use: a failing one decides. None: it is off,
@@ -405,7 +634,19 @@ impl Connectors {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::points::{Happened, State};
     use crate::recorders::tests::temp_store;
+
+    fn hub_on(store: Arc<Store>) -> (Arc<Points>, Arc<Connectors>) {
+        let points = Points::new(store.clone());
+        let hub = Connectors::new(store, points.clone());
+        (points, hub)
+    }
+
+    /// "Connected" and "Last error" of a connector.
+    fn pair(points: &Points, id: Uuid) -> (Uuid, Uuid) {
+        (points.of(id, What::Connected).unwrap(), points.of(id, What::Error).unwrap())
+    }
 
     fn modbus(host: &str, port: u32) -> Kind {
         Kind::Modbus { host: host.into(), port }
@@ -426,7 +667,7 @@ mod tests {
     #[test]
     fn the_password_of_a_broker_is_sealed_and_kept_only_for_what_it_was_typed_for() {
         let store = temp_store("connectors-mqtt");
-        let hub = Connectors::new(store.clone());
+        let (_, hub) = hub_on(store.clone());
         let made = hub.add("Broker".into(), true, mqtt("192.0.2.20", "u", "Invented-Pw-1")).unwrap();
         assert_eq!(made.mqtt().unwrap().password.open().as_deref(), Some("Invented-Pw-1"));
         assert!(!serde_json::to_string(&store.connectors()).unwrap().contains("Invented"));
@@ -459,7 +700,7 @@ mod tests {
             node("d", "modbus", json!({ "host": "", "port": 502 })),
         ] });
         store.try_save_xrule_as_written(id, &rule).unwrap();
-        let hub = Connectors::new(store.clone());
+        let (_, hub) = hub_on(store.clone());
         let all = hub.list();
         assert_eq!(all.iter().map(|c| (c.name.as_str(), c.kind.clone(), c.enabled)).collect::<Vec<_>>(), [("vms.example", modbus("vms.example", 502), true), ("vms.example:1502", modbus("vms.example", 1502), true)]);
         let (first, second) = (all[0].id.to_string(), all[1].id.to_string());
@@ -469,7 +710,7 @@ mod tests {
         assert_eq!(written["nodes"][0]["unit"], 3);
         assert_eq!(store.xrules().len(), 1, "the model reads it");
         // A second start changes nothing.
-        let again = Connectors::new(store.clone());
+        let (_, again) = hub_on(store.clone());
         assert_eq!((again.list(), store.xrules_as_written().remove(0)), (all, written));
     }
 
@@ -482,7 +723,7 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_there_are_so_many_of_a_kind_and_no_more() {
-        let hub = Connectors::new(temp_store("connectors-most"));
+        let (_, hub) = hub_on(temp_store("connectors-most"));
         let first = hub.add("Meter room".into(), true, modbus("192.0.2.1", 502)).unwrap();
         assert_eq!(hub.add("METER ROOM".into(), true, modbus("192.0.2.2", 502)), Err(Refused::Name));
         for n in 1..AT_MOST_OF_A_KIND {
@@ -520,25 +761,126 @@ mod tests {
     #[test]
     fn a_failing_unit_decides_the_state_and_a_change_forgets_it() {
         const SILENT: &str = "The device did not answer in time";
-        let hub = Connectors::new(temp_store("connectors-state"));
+        let (_, hub) = hub_on(temp_store("connectors-state"));
         let c = hub.add("Meter".into(), true, modbus("192.0.2.1", 502)).unwrap();
         let units = HashSet::from([1, 5]);
         assert_eq!(hub.state(c.id, &units), None);
-        hub.said(c.id, c.modified, 1, true, "");
+        hub.said(c.id, c.modified, 1, None);
         let first = hub.state(c.id, &units).unwrap();
         assert_eq!((first.ok, first.said.as_str()), (true, "Connected"));
-        hub.said(c.id, c.modified, 5, false, SILENT);
+        hub.said(c.id, c.modified, 5, Some((Miss::Silent, SILENT)));
         let failed = hub.state(c.id, &units).unwrap();
         assert_eq!((failed.ok, failed.said), (false, format!("Unit 5: {SILENT}")));
         assert_eq!(hub.state(c.id, &HashSet::from([5])).unwrap().said, SILENT);
         assert!(hub.state(c.id, &HashSet::from([1])).unwrap().ok, "a unit no node uses says nothing");
         let renamed = hub.edit(c.id, "Meter 2".into(), true, c.kind.clone()).unwrap();
         // An exchange that began before the change is not taken.
-        hub.said(c.id, c.modified, 1, true, "");
+        hub.said(c.id, c.modified, 1, None);
         assert_eq!(hub.state(c.id, &units), None);
-        hub.said(c.id, renamed.modified, 1, true, "");
+        hub.said(c.id, renamed.modified, 1, None);
         assert!(hub.state(c.id, &units).is_some());
         hub.edit(c.id, "Meter 2".into(), false, c.kind.clone()).unwrap();
         assert_eq!(hub.state(c.id, &units), None);
+    }
+
+    #[test]
+    fn a_connector_has_its_two_points_made_for_a_stored_one_renamed_and_deleted_with_it() {
+        let store = temp_store("connectors-points");
+        let id = Uuid::new_v4();
+        store.try_save_connector(&Connector { id, name: "Meter".into(), enabled: true, modified: Utc::now(), kind: modbus("192.0.2.1", 502) }).unwrap();
+        let (points, hub) = hub_on(store.clone());
+        let shown = |points: &Points| points.list().into_iter().map(|p| p.shown).collect::<Vec<_>>();
+        assert_eq!(shown(&points), ["Meter / Connected", "Meter / Last error"]);
+        let both = pair(&points, id);
+        // A second start makes no more of them.
+        let (again, _) = hub_on(store.clone());
+        assert_eq!((pair(&again, id), again.list().len()), (both, 2));
+        let c = hub.get(id).unwrap();
+        hub.edit(id, "Hall".into(), true, c.kind.clone()).unwrap();
+        assert_eq!(shown(&points), ["Hall / Connected", "Hall / Last error"]);
+        let made = hub.add("Off".into(), false, modbus("192.0.2.2", 502)).unwrap();
+        let off = points.get(pair(&points, made.id).0).unwrap();
+        assert_eq!((off.state, off.now()), (State::Good, Now::Switch(false)));
+        hub.remove(id).unwrap();
+        hub.remove(made.id).unwrap();
+        assert!(points.list().is_empty() && store.points().is_empty());
+    }
+
+    #[test]
+    fn the_same_trouble_is_one_entry_and_two_side_by_side_do_not_alternate() {
+        let (points, hub) = hub_on(temp_store("connectors-troubles"));
+        let c = hub.add("Meter".into(), true, modbus("192.0.2.1", 502)).unwrap();
+        let (_, last) = pair(&points, c.id);
+        let mut rx = points.changes();
+        let text = |points: &Points| points.get(last).unwrap().text;
+        let trouble = |doing, at: &str, of: &str, said: &str| hub.trouble(c.id, c.modified, doing, at, of, said);
+        let told = |hub: &Connectors| hub.errors(c.id).iter().map(|e| (e.doing, e.of.clone(), e.times)).collect::<Vec<_>>();
+        for _ in 0..3 {
+            trouble(Doing::Read, "r/a", "Meter value", "The device did not answer in time");
+            trouble(Doing::Write, "r/b", "Write coil 1", "The device says: it is busy");
+        }
+        assert_eq!(told(&hub), [(Doing::Write, "Write coil 1".to_string(), 3), (Doing::Read, "Meter value".to_string(), 3)]);
+        assert_eq!(text(&points), "Write “Write coil 1”: the device says: it is busy");
+        // Another node of the same title joins it; one that goes well ends only its own.
+        trouble(Doing::Read, "r/c", "Meter value", "The device did not answer in time");
+        hub.went_well(c.id, c.modified, Doing::Read, "r/c");
+        trouble(Doing::Read, "r/a", "Meter value", "The device did not answer in time");
+        assert_eq!(told(&hub)[1], (Doing::Read, "Meter value".to_string(), 5));
+        hub.went_well(c.id, c.modified, Doing::Read, "r/a");
+        trouble(Doing::Read, "r/a", "Meter value", "The device did not answer in time");
+        assert_eq!((told(&hub).len(), text(&points).as_str()), (3, "Read “Meter value”: the device did not answer in time"));
+        trouble(Doing::Connect, "", "", "The device could not be reached");
+        assert_eq!(text(&points), "The device could not be reached");
+        // Every new entry told "Last error" once; what counts up does not.
+        assert_eq!(std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| e.what == Happened::Value).count(), 4);
+        for n in 0..30 {
+            trouble(Doing::Listen, &format!("a/{n}"), &format!("a/{n}"), "The broker refused the topic");
+        }
+        assert_eq!(hub.errors(c.id).len(), ERRORS_AT_MOST);
+        assert_eq!(hub.errors(c.id)[0].of, "a/29");
+    }
+
+    #[test]
+    fn connected_goes_off_after_three_failures_and_a_dead_unit_beside_a_good_one_does_not_count() {
+        const SILENT: &str = "The device did not answer in time";
+        let (points, hub) = hub_on(temp_store("connectors-connected"));
+        let c = hub.add("Meter".into(), true, modbus("192.0.2.1", 502)).unwrap();
+        let (connected, _) = pair(&points, c.id);
+        let is = || (points.get(connected).unwrap().state, points.get(connected).unwrap().now());
+        let mut rx = points.changes();
+        let fail = |unit, miss| hub.said(c.id, c.modified, unit, Some((miss, SILENT)));
+        // From unknown: no event.
+        (0..3).for_each(|_| fail(1, Miss::Connect));
+        assert_eq!((is(), rx.try_recv().is_ok()), ((State::Good, Now::Switch(false)), false));
+        hub.said(c.id, c.modified, 1, None);
+        assert_eq!((is(), rx.try_recv().is_ok()), ((State::Good, Now::Switch(true)), true));
+        (0..5).for_each(|_| fail(5, Miss::Silent));
+        assert_eq!(is(), (State::Good, Now::Switch(true)), "unit 1 answers through the gateway");
+        (0..2).for_each(|_| fail(5, Miss::Connect));
+        assert_eq!(is(), (State::Good, Now::Switch(true)));
+        fail(5, Miss::Connect);
+        assert_eq!(is(), (State::Good, Now::Switch(false)), "a gateway that is gone counts");
+        hub.said(c.id, c.modified, 1, None);
+        // A unit nobody reads any more says nothing.
+        hub.in_use(c.id, &HashSet::from([5]));
+        (0..3).for_each(|_| fail(5, Miss::Silent));
+        assert_eq!(is(), (State::Good, Now::Switch(false)));
+        hub.said(c.id, c.modified, 1, None);
+        while rx.try_recv().is_ok() {}
+        hub.unread("192.0.2.1:502");
+        assert_eq!((is(), rx.try_recv().is_ok()), ((State::Old, Now::Switch(true)), false));
+        hub.said(c.id, c.modified, 1, None);
+        let off = hub.edit(c.id, "Meter".into(), false, c.kind.clone()).unwrap();
+        assert_eq!((is(), rx.try_recv().is_ok()), ((State::Good, Now::Switch(false)), false), "switched off by hand");
+        hub.edit(c.id, "Meter".into(), true, off.kind.clone()).unwrap();
+        assert_eq!(is(), (State::Old, Now::Switch(false)));
+    }
+
+    #[test]
+    fn a_refused_sign_in_is_not_connected_at_once() {
+        let (points, hub) = hub_on(temp_store("connectors-refused"));
+        let c = hub.add("Broker".into(), true, mqtt("192.0.2.20", "", "")).unwrap();
+        hub.said(c.id, c.modified, 0, Some((Miss::SignIn, "The broker refused the user name or password")));
+        assert_eq!(points.get(pair(&points, c.id).0).unwrap().state, State::Good);
     }
 }

@@ -382,7 +382,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     let live = live::Live::new(conn.clone(), recorders.clone(), store.clone());
     let wall = wall::Wall::new(store.clone(), conn.clone());
     let points = points::Points::new(store.clone());
-    let connectors = connectors::Connectors::new(store.clone());
+    let connectors = connectors::Connectors::new(store.clone(), points.clone());
     let xrules = xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone(), connectors.clone(), live.clone());
     let state = Arc::new(AppState {
         store: store.clone(),

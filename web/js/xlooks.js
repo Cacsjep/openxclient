@@ -4,7 +4,7 @@
 import { h } from './util.js';
 import { mi } from './mapicons.js';
 import { iconField } from './mapthings.js';
-import { kindOf, numberWords, valueWords } from './xpoints.js';
+import { kindOf, numberWords, valueWords, shownName, sinceWords } from './xpoints.js';
 
 const COLOURS = [['green', 'Green'], ['amber', 'Amber'], ['red', 'Red'], ['blue', 'Blue'], ['grey', 'Grey']];
 /** The theme's variable for a colour as it is stored. */
@@ -105,7 +105,10 @@ export function drawPoint(w, p) {
   const kind = kindOf(p);
   const look = w.look || 'number';
   if (!lookFits(look, kind)) return [h('div', { class: 'dw-sub dw-said' }, `The look “${WORDS[look] || look}” does not fit this data point.`)];
-  const name = h('div', { class: 'dw-sub dw-name' }, w.label || p.name);
+  const since = sinceWords(p);
+  // Beside the name, so that nothing moves when a value gets old.
+  const name = h('div', { class: 'dw-sub dw-name' }, w.label || shownName(p), since ? h('span', {}, ` · ${since}`) : null);
+  if (p.state === 'waiting') return [h('div', { class: 'dw-tval dw-waiting' }, valueWords(p)), name];
   if (look === 'gauge') return [gauge(w, p), name];
   if (look === 'bar') return [...bar(w, p), name];
   if (look === 'lamp' || look === 'icon') return [onOff(w, p), name];

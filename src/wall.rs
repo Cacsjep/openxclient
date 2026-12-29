@@ -945,7 +945,9 @@ pub(crate) mod tests {
         let wall = Wall::new(store.clone(), conn.clone());
         let recorders = Arc::new(crate::recorders::Recorders::new(conn.clone(), store.clone()));
         let live = crate::live::Live::new(conn.clone(), recorders.clone(), store.clone());
-        let rules = XRules::new(store.clone(), conn.clone(), recorders, wall.clone(), crate::points::Points::new(store.clone()), crate::connectors::Connectors::new(store.clone()), live);
+        let points = crate::points::Points::new(store.clone());
+        let connectors = crate::connectors::Connectors::new(store.clone(), points.clone());
+        let rules = XRules::new(store.clone(), conn.clone(), recorders, wall.clone(), points, connectors, live);
         let rule: crate::xrules::Rule = serde_json::from_value(json!({ "name": "Door", "enabled": true,
             "nodes": [
                 { "id": "e", "x": 0, "y": 0, "kind": "event", "event": MOTION, "sources": [{ "type": "cameras", "id": CAM }] },

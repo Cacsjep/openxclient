@@ -2,7 +2,8 @@
 // whose nodes are set in a dialog (xdialog.js, xnode.js), below it the log of the events that come in and the runs of the
 // rules (xbottom.js). The keys: `xrules` the start, `xrules/<id>` a rule, `xrules/new` one not stored yet (`xrules/add` and
 // `xrules/copy/<id>`, a copy of a rule, become it), `xrules/points` the data points (xpoints.js), `xrules/points/<id>` the same
-// with one marked, `xrules/connectors` and `xrules/connectors/<id>` the connectors (xconnectors.js) in the same way; the page stays from one to the other (`move`). A socket (`/api/xrules/live`) says what
+// with one marked, `xrules/connectors` the connectors (xconnectors.js), `xrules/connectors/<id>` the page of one (xconnector.js), with
+// `/<point>` behind it one of its data points marked; the page stays from one to the other (`move`). A socket (`/api/xrules/live`) says what
 // happens while it is open. A rule is edited as a draft and stored by Save; on and off are written at once.
 import { h, fill, icon, toast, when, kept, keep, byNameOf, plural, spread, dated } from './util.js';
 import { post, put, socketUrl } from './api.js';
@@ -17,6 +18,7 @@ import { logPanel } from './xbottom.js';
 import { N } from './xhelp.js';
 import { pointsView, editPoint } from './xpoints.js';
 import { connectorsView, editConnector } from './xconnectors.js';
+import { connectorView } from './xconnector.js';
 
 const SPLIT = 'oxc.xrules.split'; // the share of the height the rules take, in per cent
 
@@ -31,7 +33,7 @@ export function xrulesPage(main, { chrome, param }) {
   let base = null; // the open rule as stored, null while it is new
   let draft = null; // the open rule as it is edited
   let points = [];
-  let section = 'rules'; // or 'points', 'connectors'
+  let section = 'rules'; // or 'points', 'connectors', 'connector' (the page of one)
   let saving = false;
   let switching = false;
   let banner = null; // { text, load }
@@ -92,6 +94,7 @@ export function xrulesPage(main, { chrome, param }) {
 
   const pointList = pointsView({ told: (list) => { points = list; usePoints(list); renamed(); dialog?.redraw(); } });
   const connectorList = connectorsView({ told: () => { renamed(); dialog?.redraw(); } });
+  const connectorPage = connectorView();
   const log = logPanel({
     use: useEvent,
     onRulePage: () => !!draft,
@@ -280,16 +283,17 @@ export function xrulesPage(main, { chrome, param }) {
 
   function show(at) {
     // `add` is "New rule" of the tree: a key of its own, so that a changed new rule is asked about first.
-    if (at === 'new' || at === 'add') { pointList.mark(''); connectorList.mark(''); start(); rekey('xrules/new'); return; }
-    const [head, id = ''] = String(at || '').split('/');
-    section = head === 'points' || head === 'connectors' ? head : 'rules';
+    if (at === 'new' || at === 'add') { pointList.mark(''); connectorPage.show(''); start(); rekey('xrules/new'); return; }
+    const [head, id = '', point = ''] = String(at || '').split('/');
+    section = head === 'connectors' && id ? 'connector' : head === 'points' || head === 'connectors' ? head : 'rules';
     copying = head === 'copy';
     wanted = section !== 'rules' ? null : (copying ? id : head) || null;
     if (draft) none(); else paint();
     pointList.mark(section === 'points' ? id : '');
     if (section === 'points') pointList.load();
-    connectorList.mark(section === 'connectors' ? id : '');
-    if (section === 'connectors') connectorList.load();
+    if (section === 'connectors' || section === 'connector') connectorList.load();
+    if (section === 'connector') pointList.load();
+    connectorPage.show(section === 'connector' ? id : '', point);
     openWanted();
   }
 
@@ -428,7 +432,7 @@ export function xrulesPage(main, { chrome, param }) {
 
   /** The button of the cut-out: a new rule on the start, a new data point or connector beside their lists. */
   function offer() {
-    const what = section === 'points' ? 'point' : section === 'connectors' ? 'connector' : !draft && !wanted && xrulesList() ? 'rule' : '';
+    const what = section === 'points' ? 'point' : section === 'connectors' ? 'connector' : section === 'rules' && !draft && !wanted && xrulesList() ? 'rule' : '';
     if (what === offered) return;
     offered = what;
     const add = (label, run) => h('button', { class: 'pill primary', type: 'button', onclick: run }, label);
@@ -441,9 +445,9 @@ export function xrulesPage(main, { chrome, param }) {
   function paintWork() {
     offer();
     page.classList.toggle('xr-alone', section !== 'rules'); // the table has the whole height
-    connectorList.shown(section === 'connectors');
+    connectorList.shown(section === 'connectors' || section === 'connector'); // it reads them again for both
     // The start shows only where the key names no rule.
-    const what = section === 'points' ? pointList.el : section === 'connectors' ? connectorList.el : draft ? editor : !wanted && xrulesList() ? empty : xrulesError() ? h('p', { class: 'bad xr-none' }, xrulesError()) : h('p', { class: 'sec xr-none' }, 'Reading');
+    const what = section === 'points' ? pointList.el : section === 'connectors' ? connectorList.el : section === 'connector' ? connectorPage.el : draft ? editor : !wanted && xrulesList() ? empty : xrulesError() ? h('p', { class: 'bad xr-none' }, xrulesError()) : h('p', { class: 'sec xr-none' }, 'Reading');
     if (top.firstChild !== what || top.childElementCount !== 1) fill(top, what);
   }
 
@@ -638,7 +642,7 @@ export function xrulesPage(main, { chrome, param }) {
       paintFacts();
     } else if (word.cleared) log.cleared();
     else if (word.event) log.addEvent(word.event);
-    else if (word.points) pointList.values(word.points);
+    else if (word.points) { pointList.values(word.points); connectorPage.paint(); }
     else if (word.rules) loadXRules();
     else if (word.feedFull) log.feedFull();
   }
@@ -658,7 +662,7 @@ export function xrulesPage(main, { chrome, param }) {
   show(param);
   loadXRules();
   if (section !== 'points') pointList.load();
-  if (section !== 'connectors') connectorList.load();
+  if (section !== 'connectors' && section !== 'connector') connectorList.load();
   log.load();
   connect();
 
@@ -683,6 +687,7 @@ export function xrulesPage(main, { chrome, param }) {
       log.stop();
       pointList.stop();
       connectorList.stop();
+      connectorPage.stop();
     },
   };
 }

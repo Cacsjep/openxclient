@@ -8,7 +8,7 @@ import { bare, isStep, restored, keeps, draftOf, retype, connectorFields } from 
 import { differs } from '../web/js/xwords.js';
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
 import { problems, connectorProblems, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches } from '../web/js/xcheck.js';
-import { pickNames, liveStatus, runStatus } from '../web/js/xwords.js';
+import { pickNames, liveStatus, runStatus, changeWords, CHANGES } from '../web/js/xwords.js';
 import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
 const node = (patch) => ({ id: 'n1', x: 0, y: 0, auth: 'bearer', url: 'http://vms.example/a', secret: {}, ...patch });
@@ -134,6 +134,35 @@ assert.deepEqual(bad({ kind: 'trigger', event: 'e1' }, [{ kind: 'event', event: 
 assert.deepEqual(bad({ kind: 'button', label: 'x'.repeat(61) }), ['label']);
 
 console.log('XRules checks: in order.');
+
+// ---------- "Data point changes"
+
+const changed = (patch) => ({ kind: 'changed', point: 'p1', on: 'value', name: 'value', ...patch });
+assert.deepEqual(Object.keys(CHANGES), ['value', 'on', 'off', 'lost', 'back']);
+const waits = (on, more) => changeWords({ on, pointName: 'Power', connectorName: 'Meter', ...more });
+assert.deepEqual([waits('value'), waits('off', { built: 'connected' }), waits('on', { built: 'connected' }), waits('value', { built: 'error' }), waits('lost', { built: 'connected' }), changeWords({ on: 'on' })],
+  ['Power changes', 'Meter disconnected', 'Meter connected', 'Meter error', 'Power has no current value', '']);
+assert.deepEqual(bad(changed({})), []);
+assert.deepEqual(bad(changed({ name: 'rule' })), ['valueName']);
+assert.deepEqual(pickNames([changed({ name: 'door' })]), ['door']);
+// Going on or off is of a switch, lost or back of a connector's point; a point that is not known is not judged.
+for (const on of ['on', 'off']) {
+  assert.deepEqual(bad(changed({ on, of: 'switch' })), [], on);
+  assert.deepEqual(bad(changed({ on })), [], on);
+  assert.deepEqual(problems({ id: 'n1', ...changed({ on, of: 'number' }) }), [{ field: 'on', said: 'The data point of "Data point changes" is a number: it is waited for to go on or off.' }]);
+}
+for (const on of ['lost', 'back']) {
+  assert.deepEqual(bad(changed({ on, sourced: true })), [], on);
+  assert.deepEqual(bad(changed({ on, sourced: false })), ['on'], on);
+}
+// A rule that waits for a data point may not change it, and one of a connector is not changed at all.
+const set = { kind: 'point', point: 'P1', op: 'up', value: 1 };
+for (const on of ['value', 'on', 'off']) assert.deepEqual(problems({ id: 'n2', ...set }, [changed({ on })]), [{ field: 'point', said: '"Change a data point" changes a data point this rule waits for, so it would never end.' }], on);
+for (const on of ['lost', 'back']) assert.deepEqual(bad(set, [changed({ on })]), [], on);
+assert.deepEqual(bad(set, [changed({ point: 'p2' })]), []);
+assert.deepEqual(problems({ id: 'n2', ...set, label: 'Count', sourced: true }), [{ field: 'point', said: 'The data point of "Count" belongs to a connector and is only read.' }]);
+
+console.log('XRules data point changes: in order.');
 
 // ---------- MQTT: topics, the two nodes, the connector
 

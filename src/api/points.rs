@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, OPEN_AGAIN, R};
+use super::{bad, conflict, fail, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, OPEN_AGAIN, R};
 use crate::models::cut;
 use crate::points::{valid, Now, Point, PointKind, Refused, NAME_MOST, POINTS_AT_MOST, TEXT_MOST, UNIT_MOST, VALUE_BOUNDS};
 use crate::store::Store;
@@ -97,23 +97,51 @@ fn refusal(why: Refused, name: &str) -> ApiError {
         Refused::Name => conflict(format!("A data point named “{name}” exists already.")),
         Refused::Value => not_a_value(),
         Refused::Kind => bad(NOT_ITS_KIND),
+        Refused::OfConnector => conflict("This data point belongs to a connector and is not changed here."),
         Refused::Store(said) => fail(StatusCode::INTERNAL_SERVER_ERROR, said),
     }
 }
 
-/// What who looks at a dashboard or a map gets of the data points on it (`ids`): `{points: {<id>: {name, unit, kind, value, text}}}`.
-/// One that is gone is left out.
+/// What who looks at a dashboard or a map gets of the data points on it (`ids`): `{points: {<id>: {name, unit, kind, value, text}}}`,
+/// of a point of a connector also `state` and `since` (when it got old). The name is the one it is shown by. One that is gone is left out.
 pub(super) fn values_of<'a>(app: &App, ids: impl Iterator<Item = &'a str>) -> Json<Value> {
-    let found: serde_json::Map<String, Value> = ids.filter_map(|id| app.points.get(Uuid::parse_str(id).ok()?)).map(|p| (p.id.to_string(), json!({ "name": p.name, "unit": p.unit, "kind": p.kind, "value": p.value, "text": p.text }))).collect();
+    let said = |p: Point| {
+        let mut said = json!({ "name": p.shown, "unit": p.unit, "kind": p.kind, "value": p.value, "text": p.text });
+        if p.source.is_some() {
+            (said["state"], said["since"]) = (json!(p.state), json!(p.since));
+        }
+        (p.id.to_string(), said)
+    };
+    let found: serde_json::Map<String, Value> = ids.filter_map(|id| app.points.get(Uuid::parse_str(id).ok()?)).map(said).collect();
     Json(json!({ "points": found }))
 }
 
-/// The dashboards and maps that show a data point, at most `SHOWING_AT_MOST`, as the page and Activity name them.
-fn showing(store: &Store, id: Uuid) -> Vec<String> {
-    let id = json!(id.to_string());
-    let dashboards = store.dashboards().into_iter().filter(|d| d.widgets.iter().any(|w| w["point"] == id)).map(|d| format!("Dashboard “{}”", d.name));
-    let maps = store.map_heads().into_iter().filter(|(map, ..)| store.map(*map).is_some_and(|m| m.items["points"].as_array().is_some_and(|all| all.iter().any(|p| p["point"] == id)))).map(|(_, name, ..)| format!("Map “{name}”"));
+/// The dashboards and maps that show one of the data points, at most `SHOWING_AT_MOST`, as the page and Activity name them.
+pub(super) fn showing(store: &Store, ids: &[Uuid]) -> Vec<String> {
+    let ids: Vec<Value> = ids.iter().map(|id| json!(id.to_string())).collect();
+    let dashboards = store.dashboards().into_iter().filter(|d| d.widgets.iter().any(|w| ids.contains(&w["point"]))).map(|d| format!("Dashboard “{}”", d.name));
+    let maps = store.map_heads().into_iter().filter(|(map, ..)| store.map(*map).is_some_and(|m| m.items["points"].as_array().is_some_and(|all| all.iter().any(|p| ids.contains(&p["point"]))))).map(|(_, name, ..)| format!("Map “{name}”"));
     dashboards.chain(maps).take(SHOWING_AT_MOST).collect()
+}
+
+/// A point as the page of the rules has it: with the name it is shown by, and of one of a connector
+/// its `source` and `state`.
+fn told(p: &Point) -> Value {
+    let mut told = json!(p);
+    if let Some(map) = told.as_object_mut() {
+        map.remove("read");
+    }
+    told["shown"] = json!(p.shown);
+    if p.source.is_some() {
+        (told["state"], told["since"]) = (json!(p.state), json!(p.since));
+    }
+    told
+}
+
+/// A point of a connector is written by the service alone.
+fn of_connector(app: &App, connector: Uuid) -> ApiError {
+    let name = app.connectors.get(connector).map(|c| c.name).unwrap_or_default();
+    conflict(format!("This data point belongs to the connector “{name}” and is not changed here."))
 }
 
 /// A new point in words, for Activity.
@@ -125,9 +153,9 @@ fn said(p: &Point) -> String {
     }
 }
 
-/// `GET /api/points`: every point, by name.
+/// `GET /api/points`: every point, by the name it is shown by.
 pub async fn list(State(app): State<App>) -> R {
-    Ok(Json(json!({ "points": app.points.list() })))
+    Ok(Json(json!({ "points": app.points.list().iter().map(told).collect::<Vec<_>>() })))
 }
 
 /// `POST /api/points`: a new point.
@@ -146,7 +174,7 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let _editing = app.store.editing();
     let p = app.points.add(name.clone(), unit, value).map_err(|why| refused(refusal(why, &name)))?;
     app.store.audit(&who, "Data point created", &said(&p), true);
-    Ok(Json(json!(p)))
+    Ok(Json(told(&p)))
 }
 
 /// `PUT /api/points/{id}`: name and unit, and the value where one is set by hand.
@@ -155,6 +183,9 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let _editing = app.store.editing();
     let before = app.points.get(id).ok_or_else(|| not_found(WHAT))?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Data point changed", &before.name, &e); e };
+    if let Some(source) = before.source {
+        return Err(refused(of_connector(&app, source.connector)));
+    }
     let seen = super::must_name_modified(asked.modified).map_err(refused)?;
     super::unchanged_since(Some(seen), before.modified, WHAT, OPEN_AGAIN).map_err(refused)?;
     let name = name_of(asked.name.as_deref(), "A data point", NAME_MOST).map_err(refused)?;
@@ -184,11 +215,11 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         });
     }
     if parts.is_empty() {
-        return Ok(Json(json!(before)));
+        return Ok(Json(told(&before)));
     }
     let written = app.points.edit(id, name.clone(), unit, value).map_err(|why| refusal(why, &name));
     note(&app, &who, action, &format!("{}: {}", before.name, cut(&parts.join("; "), 600)), &written);
-    Ok(Json(json!(written?)))
+    Ok(Json(told(&written?)))
 }
 
 /// `DELETE /api/points/{id}`. One that a rule uses stays; one that a dashboard or a map shows goes, and the answer and
@@ -196,15 +227,20 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
 pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "data point changes", CHANGES_A_MINUTE)?;
     let store = app.store.clone();
-    let shown = tokio::task::spawn_blocking(move || showing(&store, id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The dashboards and maps could not be read"))?;
+    let shown = tokio::task::spawn_blocking(move || showing(&store, &[id])).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The dashboards and maps could not be read"))?;
     let _editing = app.store.editing();
     let p = app.points.get(id).ok_or_else(|| not_found(WHAT))?;
+    if let Some(source) = p.source {
+        let refused = of_connector(&app, source.connector);
+        note_refused(&app, &who, "Data point deleted", &p.shown, &refused);
+        return Err(refused);
+    }
     if let Some(rule) = app.xrules.uses_point(id) {
         let refused = conflict(format!("This data point is used by the rule “{rule}”. Take it out of the rule first."));
         note_refused(&app, &who, "Data point deleted", &p.name, &refused);
         return Err(refused);
     }
-    let written = kept(app.points.remove(id));
+    let written = app.points.remove(id).map_err(|why| refusal(why, &p.name));
     let detail = if shown.is_empty() { p.name.clone() } else { format!("{}; shown on {}", p.name, cut(&shown.join(", "), 600)) };
     note(&app, &who, "Data point deleted", &detail, &written);
     written?;

@@ -1288,13 +1288,36 @@ and named by the nodes with its id (`connector`, `""` while none is chosen).
   `tls`), `user` (empty: no sign-in), `secret` (as that of an HTTP node) and `statusTopic`. `name`: 1 to 60 characters, unique without regard to case. The kind is chosen
   when made. At most 32 of a kind.
 - A rule that is on is refused at save when it names one that is gone or of another kind; one that is off is allowed
-  (the node says so). One that any rule names, on or off, is not deleted.
+  (the node says so). One that any rule names, or whose data point any rule uses, on or off, is not deleted; its data points go with it, and the
+  answer and Activity name the dashboards and maps that showed them.
 - The password of a broker is asked for again (400) when host, port or user change, `tls` goes off or `anyCertificate` on.
 - **Off**: its nodes are not read, an action fails before anything is sent, both with "The connector “<name>” is off".
   A change of host or port, or a switch, makes its nodes forget what they read; a new name alone does not. An MQTT connection stays unless its broker or sign-in changed.
 - **State** is what the last real exchange said, by unit, for the units rules that are on use (one that fails goes before
   one that works); an exception answer counts as reached. In memory, forgotten by a change. A test does not count.
+- **Two data points of its own** (`points.rs` `Source`, `What`), made with it or at the start for one that has none:
+  - "Connected" (a switch). On after a real answer (of a device also a no; a CONNACK that takes the sign-in); off after three failures
+    in a row (`FAILED_TIMES`), after a refused sign-in at once. A silent unit does not count while another unit of the gateway
+    answers; not reaching the gateway always does. Switched off by hand it is off, without an event; on again, edited, or no longer read (Modbus) it is
+    not current until the next result.
+  - "Last error" (a text): `Read “<node>”: <why>`, also `Write`, `Listen` (the topic), `Send`; of connecting the sentence alone. It stays when things
+    work again and over a restart. The same trouble that goes on is told once (`trouble`, `went_well`, by node or topic), so
+    a rule it starts, which fails the same way, ends.
+  - The 20 newest of each connector are in `errors` of `GET /api/connectors`, in memory. No value, payload or password is in any of it.
 - Nodes that hold `host` and `port` themselves (before connectors) are moved at the start, one connector for each device.
+
+**Data points with a source** (`points.rs`): a point without `source` is internal: rules and people write it. One with
+`source` `{connector, what}` (`connected`, `error`) is written by the service only (409 for a change or deletion, refused as the point of a "Data
+point" action) and shown everywhere as `<connector> / <name>` (`shown`), also in `{point:…}`.
+
+- `state`: `waiting` (never read), `good`, `old` (its value is not current, `since` then). "Compare" does not know one that is
+  not `good`: "Only if" stops there and says so. A place takes the last value of an old one; one never read refuses the action.
+- Every change is an event of the hub (`Happened`: `Value`, `Lost`, `Back`). Nothing is told of a point with a source until it was good
+  once since the start, the last edit or switching on of its connector. Setting the same value is no change.
+- **`changed`, "Data point changes"** (starts a rule, as an event): `point`, `on` (`value`, `on` and `off` of a switch, `lost` and `back` of a point
+  with a source; else refused at save), `name` (of the value it gives, `value`; of `lost` the last one). `{event}` is "Data point changed",
+  `{source}` the shown name. A test by hand carries the present value. A rule that writes the point it waits for is refused, and over several rules it counts in
+  the check for rules that trigger each other.
 
 Two kinds speak MQTT 3.1.1 (`xmqtt.rs`, 5.14):
 
@@ -1307,12 +1330,12 @@ Two kinds speak MQTT 3.1.1 (`xmqtt.rs`, 5.14):
   `content` (`text` or `json`: how values are escaped). In a topic `+`, `#`, `/` and control characters of a value become
   `_`; a place that is empty there fails. Sent once: "Sent", with `qos` 1 "Sent and confirmed" after the PUBACK. No
   Activity entry, as for an HTTP request.
-- **One connection a connector, held open** while a rule that is on has a complete MQTT node of it (`follow_broker`);
+- **One connection a connector, held open** while the connector is on, also when no rule uses it, so that "Connected" is known (`follow_broker`);
   clean session, keep alive 30 s, client id `openxclient-` and 8 hex of the connector's id. What rules are on is looked at
   every second: topics are subscribed and unsubscribed on the open connection; one that another covers is not
   subscribed beside it (a broker may send a message once a subscription), so topics that overlap only in part may start a
   rule twice. It is made anew after 1, 2, 5, 10, then 30 s, after a refused sign-in 60 s. Without it a message is not
-  sent and not kept; "Run now" of a rule that is off uses a connection of its own, as does "Test".
+  sent and not kept; "Test" uses a connection of its own.
 - `statusTopic`: `online` after connecting, `offline` before an ordered end and as last will, both retained.
 - 10 s for connecting, a write and a sending; a ping after 20 s without sending, broken 10 s later without a byte.
 - A `mqttSend` with a topic without places that an `mqtt` node of the same connector hears counts in the check for rules
@@ -1386,7 +1409,7 @@ The service side (`api\xrules.rs`, administrators only but for the hook; a rule 
 | `POST /api/xrules/{id}/press` `{"node"}` | `{"ok":true}`: the "Button" node of the rule **as saved** is pressed; the run arrives as a row. 404 "This node no longer exists" for a node of another kind, 400 for a rule that is off or paused by the limit. 30 a minute, with tests and runs by hand |
 | `POST /api/xrules/{id}/test` `{"node","act"}`, `…/run` `{"node"}` | `{"ok":true}`; what came of it arrives as a row. 404 "This node no longer exists" for a node of another kind |
 | `POST /api/xrules/{id}/read` `{"node"}` | `{"ok","said"}`: the "Modbus value" node **as saved** read once (the value, or why not); no run, nothing kept, no Activity entry. 404 "This node no longer exists", 400 "This node needs a connector." 30 a minute |
-| `GET /api/connectors` | `{"connectors":[{…, "rules":["name"], "state":{"ok","said","time"} or null}]}` by name; `state` is null while it is off or not used since the start or a change |
+| `GET /api/connectors` | `{"connectors":[{…, "rules":["name"], "state":{"ok","said","time"} or null, "errors":[{"time","last","times","doing","of","said"}]}]}` by name; `state` is null while it is off or not used since the start or a change |
 | `POST /api/connectors`, `PUT …/{id}` (with `modified`), `DELETE …/{id}` | the stored one, `{"ok":true}`; 409 for a name that is taken, one changed meanwhile, the 33rd, and the deletion of one a rule uses. 30 a minute |
 | `POST /api/connectors/{id}/test` | `{"ok","said"}`: connected to the stored address, at a broker with the sign-in, and closed again; no Activity entry. 30 a minute |
 | `POST /api/xrules/metadata/sends` `{device, minutes}` (3 days at most) | `{sends:[{what, name, packets, last}], from, to, packets}`: what a metadata device recorded, by class and topic; `from` is how far back 15 s or 50 000 packets reached. 30 a minute, with `try` |
@@ -1400,7 +1423,7 @@ The service side (`api\xrules.rs`, administrators only but for the hook; a rule 
 The page sends `{"watch":"<rule id>"|null}` and `{"feed":true|false}`; anything else is ignored, a message over 1 KiB
 ends the socket. The service sends `{"row":…}` for every new row (all rules); `{"status":{"rule","nodes","actions","paused"}}`
 (`paused`: until when it carries nothing out after 60 runs in a minute, or null; the page says it with the reason beside the switch, in place of the last run) of the watched rule after `watch`, at each change and every 2 s; `{"event":…}` (an `xengine::Seen`) while the feed is
-wanted, or `{"feedFull":true}` once when 32 pages have it; `{"points":{"<id>":value}}` (a number, of a switch 1 or 0; of a text point its text, a string)
+wanted, or `{"feedFull":true}` once when 32 pages have it; `{"points":{"<id>":value}}` (a number, of a switch 1 or 0; of a text point its text, a string; of a point of a connector `{"value"}` or `{"text"}` with `state` and `since`)
 at the start and at most once a second while values change; `{"rules":true}` when a rule was saved or removed, also by this page; `{"cleared":true}` when the run log was cleared. A page that does not
 take what it is sent, or falls behind the hub, is closed. Deleting a data point a rule uses is refused (409).
 
@@ -1427,7 +1450,7 @@ and watched.
   too, and the toolbar of a rule has "Delete…" (of one never saved: discard it); "New data point" is in the cut-out beside the data points. Keys: `xrules` (the
   start), `xrules/<id>`, `xrules/new`, `xrules/add` (the menu's "New rule") and `xrules/copy/<id>` (a copy of that rule),
   which both become `xrules/new`,
-  `xrules/points`, `xrules/points/<id>` (that row marked and scrolled into view), `xrules/connectors` and `xrules/connectors/<id>` alike; the page stays from one to another, so
+  `xrules/points`, `xrules/points/<id>` (that row marked and scrolled into view), `xrules/connectors` (their table), `xrules/connectors/<id>` (the page of one); the page stays from one to another, so
   its socket and the events that came in stay too.
 - The page: above, the chosen rule's toolbar (name, On and Off, one quiet line "3 nodes · last run 15.03. 07:45:
   Ran: 1 action ok", cut with the whole as tip, then Test, Save, Delete…) and the canvas as wide as the page,
@@ -1582,6 +1605,9 @@ and watched.
   switch and Test, Edit… and Delete…; read again every 5 s while it is in sight and drawn anew only when something
   differs. A new one is tested by itself. The select of a node ends with "New connector…", which makes one over the
   node's dialog and chooses it.
+- **The page of a connector** (`xconnector.js`, `xrules/connectors/<id>`, `…/<point id>` with that point marked): what it is, state, switch and buttons, its data
+  points (read only, live) and "Last errors". Its points are its kids in the tree; "Data points" holds the internal ones only.
+- A value that is not current is dimmed (`markOld`) with "No current value since …", on a widget "since …" beside the name; one never read is "Not read yet".
 - A new connector asks for its kind (Modbus TCP, MQTT); from a node it is that of the node. The port of a broker follows the
   switch "Encryption (TLS)" while it is the usual one.
 - The two Modbus nodes: the form shows type, word order (32-bit types only) and factor for registers only; "Read

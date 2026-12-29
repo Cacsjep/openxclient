@@ -10,8 +10,16 @@ export const lower = (id) => String(id ?? '').toLowerCase();
 export const ruleDay = (d, how) => dayWord(d % 7, how);
 export const daysList = (days) => (days?.length ? [...days].sort((a, b) => a - b).map((d) => ruleDay(d)).join(', ') : '');
 export const RELATIONS = { above: 'Above', below: 'Below', equal: 'Equal to', atleast: 'At least', atmost: 'At most' };
-/** The names of the values the "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and the "Modbus value" nodes give, each once. */
-export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (['hook', 'mqtt', 'metadata'].includes(n.kind) ? (n.picks || []).map((p) => p.name) : n.kind === 'modbus' ? [n.name] : [])).filter(Boolean))];
+/** The names of the values the "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and the "Modbus value" and "Data point changes" nodes give, each once. */
+export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (['hook', 'mqtt', 'metadata'].includes(n.kind) ? (n.picks || []).map((p) => p.name) : n.kind === 'modbus' || n.kind === 'changed' ? [n.name] : [])).filter(Boolean))];
+/** What "Data point changes" waits for, as it stands after the name of the point. */
+export const CHANGES = { value: 'changes', on: 'goes on', off: 'goes off', lost: 'has no current value', back: 'is current again' };
+/** What a "Data point changes" node waits for, once its data point is known: of the two points every connector has, by the connector's name. */
+export function changeWords(n) {
+  if (!n.pointName) return '';
+  const built = n.built === 'error' ? { value: 'error' } : n.built === 'connected' ? { on: 'connected', off: 'disconnected', value: 'connects or disconnects' } : {};
+  return built[n.on] ? `${n.connectorName} ${built[n.on]}` : `${n.pointName} ${CHANGES[n.on] || CHANGES.value}`;
+}
 /** The tables of a Modbus device, as the page calls them. */
 export const TABLES = { coil: 'coil', input: 'input', holding: 'holding', inputRegister: 'input register' };
 /** What "Write to Modbus" writes: `on`, `off`, a number, or the place of a picked value. */

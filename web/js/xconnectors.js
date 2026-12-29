@@ -3,22 +3,22 @@
 import { h, fill, when, toast, matches, findToggle, kept, keep, byNameOf, plural } from './util.js';
 import { post, put, del } from './api.js';
 import { formDialog, confirmDialog, menuAt, said, unfilled } from './ui.js';
-import { rekey } from './nav.js';
-import { loadConnectors, xconnectorsList, xconnectorsError, whenXConnectorsChange, NAME_AT_MOST } from './xstore.js';
+import { loadConnectors, loadPoints, xconnectorsList, xconnectorsError, whenXConnectorsChange, NAME_AT_MOST } from './xstore.js';
+import { go } from './nav.js';
 import { onOff } from './xpoints.js';
 import { connectorProblems } from './xcheck.js';
 import { connectorFields, retype, RETYPE } from './xsecret.js';
 
-const CONNECTOR_GONE = 'This connector is gone.';
+export const CONNECTOR_GONE = 'This connector is gone.';
 const SORT = 'oxc.sort.xrules.connectors';
 const AGAIN_MS = 5000; // the state is what the rules last saw
-const KINDS = { modbus: 'Modbus TCP', mqtt: 'MQTT' };
+export const KINDS = { modbus: 'Modbus TCP', mqtt: 'MQTT' };
 const MQTT_PORTS = { false: 1883, true: 8883 }; // the usual ones, by whether it is encrypted
 /** `host:port`, an IPv6 address in brackets. */
 export const addressOf = (c) => `${String(c.host).includes(':') && !String(c.host).startsWith('[') ? `[${c.host}]` : c.host}:${c.port}`;
 
 /** { icon, word, tone, tip } of the state: off, not used yet, or what the last exchange with the device said. */
-function stateOf(c) {
+export function stateOf(c) {
   if (!c.enabled) return { icon: 'minuscircle', word: 'Off', tone: 'off' };
   if (!c.state) return { icon: 'clock', word: 'Not used yet', tone: 'off' };
   const tip = c.state.time ? `since ${when(c.state.time, 'stamp')}` : null;
@@ -95,7 +95,7 @@ export async function editConnector(c, kind) {
     if (check().length) { Object.keys(marked()).forEach(mark); return false; }
     stored = c ? await put(`connectors/${c.id}`, { name: n, enabled: c.enabled, kind: c.kind, ...typed(), modified: c.modified })
       : await post('connectors', { name: n, kind: of, ...typed() });
-    await loadConnectors();
+    await reload();
   } } });
   password.value = ''; // the field of a kind that is not shown is not in the dialog, which empties its own
   if (!done) return null;
@@ -106,10 +106,13 @@ export async function editConnector(c, kind) {
   return stored;
 }
 
-const testing = new Set(); // ids of those being tried
+/** After a write: a connector's data points are called and valued by it. */
+const reload = () => Promise.all([loadConnectors(), loadPoints()]);
+
+export const testing = new Set(); // ids of those being tried
 
 /** Tries the stored connector: the service connects to the device and closes, and nothing more. */
-async function testConnector(c) {
+export async function testConnector(c) {
   if (testing.has(c.id)) return;
   testing.add(c.id);
   try {
@@ -122,9 +125,16 @@ async function testConnector(c) {
   }
 }
 
-async function removeConnector(c) {
-  const ok = await confirmDialog('Nothing is changed there.', { title: `Delete connector “${c.name}”?`, ok: 'Delete', danger: true, run: async () => { await del(`connectors/${c.id}`); await loadConnectors(); } });
-  if (ok) toast(`Deleted connector “${c.name}”`);
+export async function removeConnector(c) {
+  let shown = []; // the dashboards and maps that showed its points, as the service says after it is deleted
+  const ok = await confirmDialog('Nothing is changed there.', { title: `Delete connector “${c.name}”?`, ok: 'Delete', danger: true, run: async () => { shown = (await del(`connectors/${c.id}`))?.shown || []; await reload(); } });
+  if (ok) toast(`Deleted connector “${c.name}”${shown.length ? `. Its data points were shown on: ${shown.join(', ')}.` : ''}`);
+}
+
+/** Switches a connector on or off; after a refusal the list is as before and the reason is said. */
+export async function switchConnector(c, on) {
+  try { await put(`connectors/${c.id}`, { name: c.name, enabled: on, kind: c.kind, ...connectorFields(c), modified: c.modified }); } catch (e) { toast(e.message, { kind: 'bad' }); }
+  await reload();
 }
 
 /** The menu of a connector, in the table and in the tree. Each entry acts on the connector as it is then: the list may be old. */
@@ -144,23 +154,15 @@ export function connectorActions({ id }) {
 
 /** `told()` hears every change of the list. */
 export function connectorsView({ told }) {
-  let marked = ''; // the id the key of the page names
-  let seek = false; // its row is still to be scrolled into view
   let term = '';
   let field = null; // the search field of the page actions
   let watching = false;
   let timer = 0;
   const all = () => xconnectorsList() || [];
 
-  async function switched(c, on) {
-    try { await put(`connectors/${c.id}`, { name: c.name, enabled: on, kind: c.kind, ...connectorFields(c), modified: c.modified }); } catch (e) { toast(e.message, { kind: 'bad' }); }
-    await loadConnectors();
-    paint(); // after a refusal the list is as before and says nothing: the switch goes back
-  }
-
   const table = h('ak-table', { density: 'compact', empty: 'Nothing matches', label: 'Connectors', sort: kept(SORT) || 'name' });
   table.columns = [
-    { key: 'name', label: 'Name', width: '22%', sort: true, render: ({ c }) => h('span', { class: c.id === marked ? 'xr-marked' : null, title: c.name }, c.name) },
+    { key: 'name', label: 'Name', width: '22%', sort: true, render: ({ c }) => h('button', { class: 'link', type: 'button', title: c.name, onclick: () => go(`xrules/connectors/${c.id}`) }, c.name) },
     { key: 'kind', label: 'Kind', sort: true },
     { key: 'address', label: 'Address', sort: true },
     { key: 'state', label: 'State', sort: true, render: ({ c }) => {
@@ -172,7 +174,8 @@ export function connectorsView({ told }) {
     { key: 'used', label: 'Used by', sort: true, render: ({ c }) => (c.rules?.length ? h('span', { title: c.rules.join('\n') }, plural(c.rules.length, 'rule')) : '–') },
     { key: 'on', label: 'On', sort: true, render: ({ c }) => {
       const s = onOff(c.enabled, { 'aria-label': `${c.name} on` });
-      s.addEventListener('change', () => switched(c, !!s.checked));
+      // After a refusal the list is as before and says nothing: the switch goes back.
+      s.addEventListener('change', async () => { await switchConnector(c, !!s.checked); paint(); });
       return s;
     } },
     { key: 'id', label: '', align: 'end', render: ({ c }) => h('span', { class: 'xr-acts', dataset: { id: c.id } },
@@ -202,10 +205,6 @@ export function connectorsView({ told }) {
       .map((c) => ({ c, id: c.id, name: c.name, kind: KINDS[c.kind] || c.kind, address: addressOf(c), state: stateOf(c).word, used: c.rules?.length || 0, on: c.enabled ? 1 : 0 }));
     if (body.firstChild !== table) fill(body, table);
     table.rows = rows;
-    const row = seek ? body.querySelector('.xr-marked')?.closest('tr') : null;
-    if (!row) return;
-    seek = false;
-    row.scrollIntoView({ block: 'nearest' });
   }
 
   /** While the table is shown it is read again, and not while nobody can see the page. */
@@ -216,8 +215,6 @@ export function connectorsView({ told }) {
   }
 
   const unlisten = whenXConnectorsChange(() => {
-    // The marked one was deleted: the key names no connector any more.
-    if (marked && xconnectorsList() && !all().some((c) => c.id === marked)) { marked = ''; rekey('xrules/connectors'); }
     told();
     paint();
   });
@@ -237,13 +234,6 @@ export function connectorsView({ told }) {
       term = '';
       field = h('ak-field', { type: 'search', placeholder: 'Search connectors…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
       return findToggle(field, 'Search connectors');
-    },
-    /** Marks the row of a connector and scrolls it into view; '' marks none. */
-    mark(id) {
-      marked = id;
-      seek = !!id;
-      if (id && term) { term = ''; field.value = ''; }
-      paint();
     },
     stop() {
       watching = false;

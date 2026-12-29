@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use super::points::showing;
 use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, OPEN_AGAIN, R};
 use crate::connectors::{Connector, Kind, Mqtt, Refused, AT_MOST_OF_A_KIND, MODBUS_PORT, MQTTS_PORT, MQTT_PORT, NAME_MOST};
 use crate::models::cut;
@@ -93,6 +94,7 @@ fn shown(app: &App, c: &Connector) -> Value {
     let mut out = json!(hidden);
     out["rules"] = json!(app.xrules.uses_connector(c.id));
     out["state"] = json!(app.connectors.state(c.id, &app.xrules.units_of(c.id)));
+    out["errors"] = json!(app.connectors.errors(c.id));
     out
 }
 
@@ -116,6 +118,8 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let word = kind.word();
     let _editing = app.store.editing();
     let c = app.connectors.add(name.clone(), asked.enabled.unwrap_or(true), kind).map_err(|why| refused(refusal(why, &name, word)))?;
+    // A broker is connected to at once.
+    app.xrules.connector_changed(c.id, true);
     app.store.audit(&who, "Connector created", &format!("{}: {}", c.name, c.address()), true);
     Ok(Json(shown(&app, &c)))
 }
@@ -192,9 +196,12 @@ fn changed_fields(before: &Kind, after: &Kind, parts: &mut Vec<String>) {
     }
 }
 
-/// `DELETE /api/connectors/{id}`. One that a rule names stays.
+/// `DELETE /api/connectors/{id}`, with its data points. One that a rule names, or whose data points a rule uses, stays; a
+/// dashboard or a map that shows one is named by the answer and Activity (`shown`).
 pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "connector changes", CHANGES_A_MINUTE)?;
+    let (store, points) = (app.store.clone(), app.points.ids_of(id));
+    let on = tokio::task::spawn_blocking(move || showing(&store, &points)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The dashboards and maps could not be read"))?;
     let _editing = app.store.editing();
     let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
     if let Some(rule) = app.xrules.uses_connector(id).first() {
@@ -203,9 +210,15 @@ pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         return Err(refused);
     }
     let written = kept(app.connectors.remove(id));
-    note(&app, &who, "Connector deleted", &c.name, &written);
+    let detail = if on.is_empty() { c.name.clone() } else { format!("{}; shown on {}", c.name, cut(&on.join(", "), 600)) };
+    note(&app, &who, "Connector deleted", &detail, &written);
     written?;
-    super::done()
+    // Its connection to a broker ends.
+    app.xrules.connector_changed(id, true);
+    if on.is_empty() {
+        return super::done();
+    }
+    Ok(Json(json!({ "ok": true, "shown": on })))
 }
 
 /// `POST /api/connectors/{id}/test`: connects to the device or signs in at the broker and closes

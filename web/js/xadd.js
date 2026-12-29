@@ -8,6 +8,7 @@ const WORDS = {
   modbus: 'plc register coil sensor read connector',
   mqtt: 'mqtt broker subscribe topic zigbee sensor iot',
   metadata: 'onvif person vehicle plate analytics object',
+  changed: 'value state connected disconnected error lost offline changes',
   time: 'timer cron interval daily every',
   button: 'manual test press start',
   schedule: 'hours night weekday condition',

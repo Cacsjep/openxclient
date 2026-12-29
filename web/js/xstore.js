@@ -3,13 +3,15 @@
 // opened or the page is, and again after every change; administrators only.
 import { get, put, del } from './api.js';
 import { S, onReset } from './state.js';
-import { byNameOf, toast } from './util.js';
+import { byName, byNameOf, toast } from './util.js';
 import { confirmDialog } from './ui.js';
 import { go } from './nav.js';
 import { copyOf } from './xwords.js';
 
 export const NAME_AT_MOST = 60;
-const POINTS_AT_MOST = 500; // the service keeps no more
+const POINTS_AT_MOST = 500; // of the internal ones: the service keeps no more
+/** How a data point is called everywhere: one of a connector with the connector's name. */
+export const shownName = (p) => p?.shown || p?.name || '';
 
 let list = null;
 let error = '';
@@ -58,14 +60,15 @@ export async function loadXRules() {
 }
 
 /** Every data point, by name (administrators). */
-export const readPoints = async () => ((await get('points')).points || []).sort(byNameOf);
+export const readPoints = async () => ((await get('points')).points || []).sort((a, b) => byName(shownName(a), shownName(b)));
 /** Reads the data points again, as `loadXRules` does the rules. */
 export async function loadPoints() {
   const mine = ++pointsAsked;
   pointsBusy += 1;
   try {
     const all = await readPoints();
-    if (mine === pointsAsked) { points = all.slice(0, POINTS_AT_MOST); pointsError = ''; }
+    let own = 0;
+    if (mine === pointsAsked) { points = all.filter((p) => p.source || own++ < POINTS_AT_MOST); pointsError = ''; }
   } catch (e) {
     if (mine === pointsAsked) pointsError = e.message;
   }
@@ -161,9 +164,12 @@ export function xrulesNode() {
     ? (list.length ? list.map((r) => ({ key: `xrules/${r.id}`, kind: 'xrule', title: r.name, icon: 'flow', tone: r.enabled ? '' : 'off', tip: [r.name, r.enabled ? null : 'Switched off'].filter(Boolean).join('\n'), rule: r }))
       : [note('xrules/none', 'No rules')])
     : [error ? note('xrules/failed', 'Could not read them. Press F5 to try again.', error) : note('xrules/wait', 'Reading…')];
-  const data = points ? points.map((p) => ({ key: `xrules/points/${p.id}`, kind: 'xpoint', title: p.name, icon: p.kind === 'switch' ? 'toggleon' : 'database', tip: p.name, point: p }))
+  const data = points ? points.filter((p) => !p.source).map((p) => ({ key: `xrules/points/${p.id}`, kind: 'xpoint', title: p.name, icon: p.kind === 'switch' ? 'toggleon' : 'database', tip: p.name, point: p }))
     : pointsError ? [note('xrules/nopoints', 'Could not read them. Press F5 to try again.', pointsError)] : [];
-  const links = connectors ? connectors.map((c) => ({ key: `xrules/connectors/${c.id}`, kind: 'xconnector', title: c.name, icon: 'link', tone: c.enabled ? '' : 'off', tip: [c.name, c.enabled ? null : 'Switched off'].filter(Boolean).join('\n'), connector: c }))
+  // A point of a connector opens the page of its connector, where it is marked.
+  const pointsOf = (c) => (points || []).filter((p) => String(p.source?.connector).toLowerCase() === String(c.id).toLowerCase())
+    .map((p) => ({ key: `xrules/connectors/${c.id}/${p.id}`, kind: 'xpoint', title: p.name, icon: p.kind === 'switch' ? 'toggleon' : 'database', tip: shownName(p) }));
+  const links = connectors ? connectors.map((c) => ({ key: `xrules/connectors/${c.id}`, kind: 'xconnector', title: c.name, icon: 'link', tone: c.enabled ? '' : 'off', tip: [c.name, c.enabled ? null : 'Switched off'].filter(Boolean).join('\n'), connector: c, ...(pointsOf(c).length ? { kids: pointsOf(c) } : {}) }))
     : connectorsError ? [note('xrules/noconnectors', 'Could not read them. Press F5 to try again.', connectorsError)] : [];
   return { key: 'xrules', kind: 'xrfolder', title: 'XRules', icon: 'flow', kids: [{ key: 'xrules/points', kind: 'xpoints', title: 'Data points', icon: 'database', kids: data },
     { key: 'xrules/connectors', kind: 'xconnectors', title: 'Connectors', icon: 'link', kids: links }, ...rules] };
