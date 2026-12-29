@@ -555,7 +555,7 @@ fn with_suffix(base: &str, suffix: &str) -> String {
 }
 
 /// The answer to the page: the provider's status, type (when it has a body) and what it allows to be kept.
-fn respond(got: Fetched) -> Response {
+pub(super) fn respond(got: Fetched) -> Response {
     let mut response = Response::new(Body::from(got.body));
     *response.status_mut() = got.status;
     let h = response.headers_mut();
@@ -577,7 +577,7 @@ fn dots_only(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b == b'.')
 }
 
-fn invalid() -> ApiError {
+pub(super) fn invalid() -> ApiError {
     fail(StatusCode::BAD_REQUEST, "This tile is not valid.")
 }
 
@@ -588,7 +588,7 @@ pub async fn tile(State(app): State<App>, Extension(me): Extension<Me>, uri: Uri
     let (z, x, y) = coordinates(&z, &x, &y).ok_or_else(invalid)?;
     let entry = in_use(&app, &server)?;
     if entry.local {
-        return from_file(&app, &me, &headers, move |file, held| file.tile(z, x, y, held)).await;
+        return from_file(&app, &me.user, &headers, move |file, held| file.tile(z, x, y, held)).await;
     }
     let expect = if entry.kind == "vector" { Expect::Vector } else { Expect::Raster };
     let template = entry.url.clone();
@@ -597,8 +597,8 @@ pub async fn tile(State(app): State<App>, Extension(me): Extension<Me>, uri: Uri
 
 /// A tile or the style of the Local entry, out of its file: no call goes out, and a user has as many at once as of a
 /// provider. A vector tile is sent as it is stored.
-async fn from_file(app: &App, me: &Me, headers: &HeaderMap, read: impl FnOnce(&LocalTiles, Option<&str>) -> Result<Fetched, ApiError> + Send + 'static) -> Result<Response, ApiError> {
-    let slot = Slot::wait_for(&me.user, SLOT_WAIT).await.ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, TOO_MANY))?;
+pub(super) async fn from_file(app: &App, user: &str, headers: &HeaderMap, read: impl FnOnce(&LocalTiles, Option<&str>) -> Result<Fetched, ApiError> + Send + 'static) -> Result<Response, ApiError> {
+    let slot = Slot::wait_for(user, SLOT_WAIT).await.ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, TOO_MANY))?;
     let held = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).and_then(validator).map(str::to_string);
     let app = app.clone();
     let got = tokio::task::spawn_blocking(move || {
@@ -631,7 +631,7 @@ pub async fn asset(State(app): State<App>, Extension(me): Extension<Me>, uri: Ur
             return Err(unknown());
         }
         let light = asked.get("theme").is_some_and(|t| t == "light");
-        return from_file(&app, &me, &headers, move |file, held| file.style(light, held)).await;
+        return from_file(&app, &me.user, &headers, move |file, held| file.style(light, held)).await;
     }
     let (template, values, expect) = if ASSETS.contains(&asset.as_str()) {
         let (base, expect) = match asset.as_str() {

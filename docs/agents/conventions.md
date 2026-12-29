@@ -1344,6 +1344,8 @@ The service side (`api\xrules.rs`, administrators only but for the hook; a rule 
 | `POST /api/xrules/metadata/try` `{node, minutes}` (a day at most) | `{starts, times:[{time, values}], matches, packets, from, to}`: what the node would have done with what was recorded. These three write nothing, and read with the user's own token and right to play; one waits up to 5 s for the user's other readings (two at once), as a reading runs to its end also when the browser is gone |
 | `GET /api/xrules/live` | a WebSocket |
 | `GET`, `POST /api/hook/{key}` (no session, 5.4) | 204, the rule runs after; 404 "There is no such address" for an unknown key and a rule that is off; 401 with `WWW-Authenticate`; 405 for other methods; 429 |
+| `GET /api/tiles/{key}/{look}/{z}/{x}/{y}.png` (no session, 5.3; `HEAD` too) | a PNG or the raster tile as stored, 304 for its tag; 404 "There is nothing at this address." for an unknown key, switched off and another look; 400 bad coordinates; 429; 503 while the block is drawn longer than 30 s |
+| `PUT /api/viewitems/tileservers/local/external` `{"on"}` or `{"newKey":true}` (administrators) | as `GET viewitems/tileservers/local`, with `external: {on, key}` (`key` null while off); 400 "Upload a map file first." |
 
 The page sends `{"watch":"<rule id>"|null}` and `{"feed":true|false}`; anything else is ignored, a message over 1 KiB
 ends the socket. The service sends `{"row":…}` for every new row (all rules); `{"status":{"rule","nodes","actions","paused"}}`

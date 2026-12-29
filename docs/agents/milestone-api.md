@@ -1936,6 +1936,9 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
   or on a map of ours in a cell (`chosen` of `mapShown`; no large picture opens then, and the picture over a camera that is rested on is a fifth smaller, `cardSize`);
   a tool of the cell empties it; that is never written into the view, and is kept per view while the Viewing mode is (`hotOf`: over a
   save and a change of tab). Several cameras dropped at once pass over a hotspot. The map of a Smart Map cell is kept when the grid is built again.
+- [D] The pages about the "OpenStreetMap server" of a Smart Client profile name no sign-in, so the address the product gives
+  for it carries a key (5.3). [U] Whether the Smart Client takes a path with a key, a self-signed certificate, and what it
+  shows for a 404.
 
 ### 6.20 MIP messaging: who is connected (`services\mip`, `mip.rs`)
 

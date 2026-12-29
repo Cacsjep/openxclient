@@ -51,11 +51,12 @@ const NO_ADDRESS: &str = "There is no such address";
 /// Addresses whose requests to hooks are counted apart; the ones beyond share one count: whoever
 /// calls has no session and chooses the address it calls from.
 const HOOK_CALLERS: usize = 1000;
-type Callers = std::collections::HashMap<String, (Instant, u32)>;
+pub(super) type Callers = std::collections::HashMap<String, (Instant, u32)>;
 static HOOK_CALLS: std::sync::LazyLock<std::sync::Mutex<Callers>> = std::sync::LazyLock::new(Default::default);
 
-/// One more request to a hook from `peer`: whether it is one of the `CALLS_FROM_ONE` of this minute.
-fn called_from(callers: &mut Callers, peer: &str, now: Instant) -> bool {
+/// One more request without a session from `peer` (a hook, a tile for Smart Client, `smarttiles.rs`): whether it
+/// is one of the `most` of this minute.
+pub(super) fn called_from(callers: &mut Callers, peer: &str, most: u32, now: Instant) -> bool {
     let minute = Duration::from_secs(60);
     if callers.len() >= HOOK_CALLERS {
         callers.retain(|_, (since, _)| now.saturating_duration_since(*since) < minute);
@@ -66,7 +67,7 @@ fn called_from(callers: &mut Callers, peer: &str, now: Instant) -> bool {
         *entry = (now, 0);
     }
     entry.1 = entry.1.saturating_add(1);
-    entry.1 <= CALLS_FROM_ONE
+    entry.1 <= most
 }
 
 /// Wrong sign-ins of hooks, counted as sign-in attempts are, but apart from them: a device with an
@@ -532,7 +533,7 @@ pub async fn hook(State(app): State<App>, Path(key): Path<String>, request: Requ
         return fail(StatusCode::METHOD_NOT_ALLOWED, "This address takes GET and POST.").into_response();
     }
     let peer = request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| peer_of(&c.0)).unwrap_or_default();
-    if !called_from(&mut HOOK_CALLS.lock().unwrap_or_else(|e| e.into_inner()), &peer, Instant::now()) {
+    if !called_from(&mut HOOK_CALLS.lock().unwrap_or_else(|e| e.into_inner()), &peer, CALLS_FROM_ONE, Instant::now()) {
         return fail(StatusCode::TOO_MANY_REQUESTS, "Too many requests of this kind. Wait a moment").into_response();
     }
     let Some(at) = xhttp::is_key(&key).then(|| app.xrules.hook(&key)).flatten() else {
@@ -765,13 +766,13 @@ mod tests {
     fn the_callers_of_hooks_are_counted_and_only_so_many_apart() {
         let mut callers = Callers::default();
         let now = Instant::now();
-        assert_eq!((0..CALLS_FROM_ONE + 1).filter(|_| called_from(&mut callers, "192.0.2.1", now)).count(), CALLS_FROM_ONE as usize);
+        assert_eq!((0..CALLS_FROM_ONE + 1).filter(|_| called_from(&mut callers, "192.0.2.1", CALLS_FROM_ONE, now)).count(), CALLS_FROM_ONE as usize);
         for n in 0..HOOK_CALLERS * 3 {
-            called_from(&mut callers, &format!("2001:db8::{n:x}"), now);
+            called_from(&mut callers, &format!("2001:db8::{n:x}"), CALLS_FROM_ONE, now);
         }
         assert_eq!(callers.len(), HOOK_CALLERS + 1);
-        assert!(!called_from(&mut callers, "2001:db8::ffff:1", now), "the ones beyond share one count");
-        assert!(called_from(&mut callers, "2001:db8::ffff:1", now + Duration::from_secs(61)), "a new minute");
+        assert!(!called_from(&mut callers, "2001:db8::ffff:1", CALLS_FROM_ONE, now), "the ones beyond share one count");
+        assert!(called_from(&mut callers, "2001:db8::ffff:1", CALLS_FROM_ONE, now + Duration::from_secs(61)), "a new minute");
         assert!(callers.len() <= 2);
     }
 }

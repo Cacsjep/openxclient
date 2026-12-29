@@ -57,6 +57,7 @@ mod tileservers;
 pub(crate) use tileservers::encoded;
 mod localtiles;
 pub use localtiles::LocalTiles;
+mod smarttiles;
 mod objecttools;
 pub use objecttools::ObjectModel;
 mod tiles;
@@ -937,7 +938,7 @@ fn polled(method: &Method, path: &str) -> bool {
 /// A tile or a part of a style: a map asks for tens of them at every move, and a place without a tile is a 404, in the
 /// local file a 410 (`localtiles.rs`).
 fn of_a_map(method: &Method, path: &str) -> bool {
-    *method == Method::GET && (path.starts_with("/api/viewing/maptiles/") || path.starts_with("/api/viewing/mapassets/"))
+    *method == Method::GET && (path.starts_with("/api/viewing/maptiles/") || path.starts_with("/api/viewing/mapassets/") || path.starts_with(TILES))
 }
 
 /// Stands before every route. Gives the request its id (the one the page sent, or a new one),
@@ -953,8 +954,8 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     }
     let rid = crate::log::given_id(request.headers().get("x-request-id").and_then(|v| v.to_str().ok())).unwrap_or_else(crate::log::new_id);
     let method = request.method().clone();
-    // The query of a hook may hold its key: nothing of it is written.
-    let query = if path.starts_with(HOOKS) { String::new() } else { shown_query(&path, request.uri().query()) };
+    // The query of a hook may hold its key: nothing of it is written, nor of the map's address for Smart Client.
+    let query = if path.starts_with(HOOKS) || path.starts_with(TILES) { String::new() } else { shown_query(&path, request.uri().query()) };
     let peer = request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip().to_canonical().to_string()).unwrap_or_default();
     let agent: String = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").chars().take(160).collect();
     let socket = request.headers().get(header::UPGRADE).is_some();
@@ -1043,10 +1044,21 @@ async fn without_os_errors(response: Response) -> Response {
 /// Where the hooks of XRules are (`xrules::hook`).
 const HOOKS: &str = "/api/hook/";
 
-/// The last part of the address of a hook is its secret: a line shows its first four characters.
+/// Where the tiles for Smart Client are (`smarttiles::tile`).
+const TILES: &str = "/api/tiles/";
+
+/// The last part of the address of a hook is its secret, and so is the part after `TILES`: a line shows its first
+/// four characters.
 fn hidden_path(path: &str) -> std::borrow::Cow<'_, str> {
+    let first = |key: &str| key.chars().take(4).collect::<String>();
+    if let Some(rest) = path.strip_prefix(TILES) {
+        // A doubled slash in an address typed by hand must not put the key out of this reach.
+        let rest = rest.trim_start_matches('/');
+        let (key, after) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        return format!("{TILES}{}…{after}", first(key)).into();
+    }
     match path.strip_prefix(HOOKS) {
-        Some(key) if !key.is_empty() => format!("{HOOKS}{}…", key.chars().take(4).collect::<String>()).into(),
+        Some(key) if !key.is_empty() => format!("{HOOKS}{}…", first(key)).into(),
         _ => path.into(),
     }
 }
@@ -1090,6 +1102,10 @@ async fn admit(app: &App, mut request: Request, next: Next, path: &str, method: 
         return (as_sentence(next.run(request).await, method).await, None);
     }
     let reading = matches!(*method, Method::GET | Method::HEAD);
+    // Smart Client cannot sign in: it reads a tile of the map with the key in the address, which `smarttiles::tile` asks.
+    if reading && path.starts_with(TILES) {
+        return (as_sentence(next.run(request).await, method).await, None);
+    }
     // Reading is not harmless everywhere (a look into Milestone's logs is written into Activity,
     // a check asks every recording server): a browser that says the request comes from the page
     // of another site is refused. The page itself, a download link in it, an address typed by
@@ -3852,6 +3868,7 @@ pub fn routes() -> Router<App> {
         .route("/api/viewitems/tileservers/local", get(localtiles::show))
         .route("/api/viewitems/tileservers/local/file", put(localtiles::upload).delete(localtiles::remove))
         .route("/api/viewitems/tileservers/local/limit", put(localtiles::limit))
+        .route("/api/viewitems/tileservers/local/external", put(smarttiles::change))
         .route("/api/viewing/snapshot", post(viewing::snapshot))
         .route("/api/settings/objecttools", get(objecttools::get).put(objecttools::put))
         .route("/api/settings/objecttools/model", put(objecttools::upload).delete(objecttools::remove))
@@ -3944,6 +3961,7 @@ pub fn routes() -> Router<App> {
         .route("/api/xrules/metadata/find", post(xrules::metadata_find))
         .route("/api/xrules/metadata/try", post(xrules::metadata_try))
         .route("/api/hook/{key}", get(xrules::hook).post(xrules::hook))
+        .route("/api/tiles/{key}/{look}/{z}/{x}/{file}", get(smarttiles::tile))
         .route("/api/points", get(points::list).post(points::create))
         .route("/api/points/{id}", put(points::change).delete(points::remove))
         .route("/api/warnings/dismiss", post(warnings::dismiss))
@@ -4454,7 +4472,8 @@ mod tests {
             let file = path.ends_with("/csv") || path.ends_with("/pdf") || path.ends_with("/file") || path.ends_with("/video") || path.ends_with("/picture") || path.ends_with("/export")
                 || ["/api/reports/{id}/{kind}", "/api/settings/report/{id}"].contains(&path) || path.starts_with("/api/viewing/maptiles/") || path.starts_with("/api/viewing/mapassets/");
             let socket = ["/api/live/{camera}", "/api/archive", "/api/sound/{camera}", "/api/ptz/{camera}", "/api/archive/search", "/api/archive/objects", "/api/wall", "/api/xrules/live"].contains(&path);
-            assert!(!(signs_in || guarded || licence || file || socket), "{}: {method} {path} is never a tool", tool.name);
+            let keyed = path.starts_with("/api/tiles/") || path.ends_with("/local/external");
+            assert!(!(signs_in || guarded || licence || file || socket || keyed), "{}: {method} {path} is never a tool", tool.name);
         }
     }
 
@@ -4494,7 +4513,9 @@ mod tests {
         for (method, path) in &routes {
             // A hook is the one route a foreign program calls: no session, no origin (`admit`); its
             // own test is `a_hook_takes_who_knows_its_address_and_its_sign_in`.
-            if path.starts_with("/api/hook/") {
+            // The tiles for Smart Client are the other one, with a key in the address as well
+            // (`the_map_for_smart_client_is_read_with_its_key_alone_and_is_off_at_first`).
+            if path.starts_with("/api/hook/") || path.starts_with("/api/tiles/") {
                 continue;
             }
             // From the page of another site, with the session of an administrator: never.
@@ -13488,6 +13509,109 @@ mod tests {
         let (status, head, body) = ask_whole(at, "GET", &tile(0, 0, 0), &anna, "").await;
         assert_eq!((status, header(&head, "content-type"), header(&head, "content-encoding")), (200, Some("application/x-protobuf"), Some("gzip")), "{head}");
         assert!(body.starts_with(&[0x1f, 0x8b]), "sent as stored");
+    }
+
+    #[tokio::test]
+    async fn the_map_for_smart_client_is_read_with_its_key_alone_and_is_off_at_first() {
+        let (app, at) = served_local("local-smart", "local-smart").await;
+        sign_in(&app, "anna", "anna-smart", false, "http://127.0.0.1:9");
+        let (admin, anna) = ([("Cookie", "oxc_session=maps"), ("Content-Type", "application/json")], [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")]);
+        let local = "/api/viewitems/tileservers/local";
+        let switch = "/api/viewitems/tileservers/local/external";
+        let address = |key: &str, look: &str, z: u32, x: u32, y: u32| format!("/api/tiles/{key}/{look}/{z}/{x}/{y}.png");
+        let nothing = (404, "There is nothing at this address.".to_string());
+        let any = "0123456789abcdef0123456789abcdef";
+
+        // Off at first: no key is said, and no key opens anything.
+        assert_eq!(ask_json(at, "GET", local, &admin, "").await.1["external"], json!({ "on": false, "key": null }));
+        assert_eq!(ask(at, "GET", &address(any, "light", 0, 0, 0), &[], "").await, nothing);
+        assert_eq!(ask(at, "PUT", switch, &admin, "{\"on\":true}").await, (400, "Upload a map file first.".into()));
+        assert_eq!(ask(at, "PUT", switch, &admin, "{\"newKey\":true}").await.0, 400);
+        assert_eq!(upload(at, &raster_file(&[])).await.0, 200);
+        assert_eq!(ask(at, "GET", local, &anna, "").await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask(at, "PUT", switch, &anna, "{\"on\":true}").await, (403, ADMIN_ONLY.into()));
+        for bad in ["{}", "{\"on\":true,\"newKey\":true}", "{\"newKey\":false}"] {
+            assert_eq!(ask(at, "PUT", switch, &admin, bad).await.0, 400, "{bad}");
+        }
+
+        let (status, on) = ask_json(at, "PUT", switch, &admin, "{\"on\":true}").await;
+        assert_eq!((status, &on["external"]["on"]), (200, &json!(true)), "{on}");
+        let key = on["external"]["key"].as_str().unwrap().to_string();
+        assert!(crate::xhttp::is_key(&key), "{key}");
+
+        // The key is in no line of the log: a refusal shows the first four characters of it.
+        let bad = format!("/api/tiles/{key}/light/1/9/0.png?again={key}");
+        assert_eq!(ask(at, "GET", &bad, &[("X-Request-Id", "rid0smarttil")], "").await.0, 400);
+        let written = lines_of("rid0smarttil");
+        assert!(written.iter().any(|l| l.2.contains(&format!("/api/tiles/{}…/light/1/9/0.png", &key[..4]))), "{written:?}");
+        assert!(crate::log::seen().iter().all(|l| !l.contains(&key)));
+        assert_eq!(super::hidden_path(&format!("/api/tiles//{key}/light/0/0/0.png")), format!("/api/tiles/{}…/light/0/0/0.png", &key[..4]));
+
+        // Without a session and without an origin, also as from another site. Rows are counted from the north.
+        let (status, head, body) = ask_whole(at, "GET", &address(&key, "light", 1, 0, 1), &[("Sec-Fetch-Site", "cross-site")], "").await;
+        assert_eq!((status, body.as_slice()), (200, PNG_SOUTH), "{head}");
+        assert_eq!((header(&head, "content-type"), header(&head, "cache-control"), header(&head, "access-control-allow-origin"), header(&head, "set-cookie")), (Some("image/png"), Some("private, no-cache"), None, None), "{head}");
+        let tag = header(&head, "etag").expect("a tag").to_string();
+        let (status, _, body) = ask_whole(at, "GET", &address(&key, "dark", 1, 0, 1), &[("If-None-Match", &tag)], "").await;
+        assert_eq!((status, body.len()), (304, 0));
+        // No tile there is a plain 404 here.
+        assert_eq!(ask(at, "GET", &address(&key, "light", 1, 0, 0), &[], "").await, (404, "The map file has no tile here.".into()));
+
+        // One sentence for a wrong key and a wrong look.
+        for wrong in [address(any, "light", 0, 0, 0), address("short", "light", 0, 0, 0), address(&key, "sepia", 0, 0, 0)] {
+            assert_eq!(ask(at, "GET", &wrong, &[], "").await, nothing, "{wrong}");
+        }
+        for wrong in [format!("/api/tiles/{key}/light/0/0/0"), format!("/api/tiles/{key}/light/0/0/0.jpg"), address(&key, "light", 1, 2, 0), address(&key, "light", 23, 0, 0)] {
+            assert_eq!(ask(at, "GET", &wrong, &[], "").await.0, 400, "{wrong}");
+        }
+        assert_eq!(ask(at, "HEAD", &address(&key, "light", 0, 0, 0), &[], "").await.0, 200);
+        for method in ["POST", "PUT", "DELETE"] {
+            assert!(ask(at, method, &address(&key, "light", 0, 0, 0), &[], "").await.0 >= 400, "{method}");
+        }
+        assert!(crate::log::seen().iter().all(|l| !l.contains(&key)));
+
+        // A new key: the old address is gone.
+        let (status, renewed) = ask_json(at, "PUT", switch, &admin, "{\"newKey\":true}").await;
+        let other = renewed["external"]["key"].as_str().unwrap().to_string();
+        assert!(status == 200 && crate::xhttp::is_key(&other) && other != key, "{renewed}");
+        assert_eq!(ask(at, "GET", &address(&key, "light", 0, 0, 0), &[], "").await, nothing);
+        assert_eq!(ask_whole(at, "GET", &address(&other, "light", 0, 0, 0), &[], "").await.0, 200);
+
+        // Off, and on again with the same address.
+        let (status, off) = ask_json(at, "PUT", switch, &admin, "{\"on\":false}").await;
+        assert_eq!((status, &off["external"]), (200, &json!({ "on": false, "key": null })), "{off}");
+        assert_eq!(ask(at, "GET", &address(&other, "light", 0, 0, 0), &[], "").await, nothing);
+        let again = ask_json(at, "PUT", switch, &admin, "{\"on\":true}").await.1;
+        assert_eq!(again["external"]["key"], json!(other), "{again}");
+
+        // A vector file is drawn: a picture also where the file has no tile of its own.
+        assert_eq!(upload(at, &vector_file()).await.0, 200);
+        for (look, z, x, y) in [("light", 0, 0, 0), ("dark", 0, 0, 0), ("light", 5, 17, 11)] {
+            let (status, head, body) = ask_whole(at, "GET", &address(&other, look, z, x, y), &[], "").await;
+            assert_eq!((status, header(&head, "content-type")), (200, Some("image/png")), "{look} {z}/{x}/{y}: {head}");
+            assert!(body.starts_with(b"\x89PNG\r\n\x1a\n"), "{look} {z}/{x}/{y}");
+            let tag = header(&head, "etag").expect("a tag").to_string();
+            assert!(tag.contains(look), "{tag}");
+            let (status, _, body) = ask_whole(at, "GET", &address(&other, look, z, x, y), &[("If-None-Match", &tag)], "").await;
+            assert_eq!((status, body.len()), (304, 0));
+        }
+
+        // Without the file the switch stays and the address has nothing.
+        assert_eq!(ask_json(at, "DELETE", LOCAL_FILE, &admin, "").await.1["external"]["on"], json!(true));
+        assert_eq!(ask(at, "GET", &address(&other, "light", 0, 0, 0), &[], "").await, (404, "There is no map file.".into()));
+
+        // An entry of Activity for each outcome, and none has a key; neither has what a model is told.
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("", 0, 100).0.into_iter().map(|a| (a.action, a.detail, a.success)).collect();
+        for (action, ok) in [("Local map for Smart Client switched on", true), ("Local map for Smart Client switched on", false), ("Local map for Smart Client switched off", true), ("New address of the local map for Smart Client", true), ("New address of the local map for Smart Client", false)] {
+            assert!(audit.iter().any(|(a, _, fine)| a == action && *fine == ok), "{action} {ok}: {audit:?}");
+        }
+        assert!(audit.iter().all(|(_, d, _)| !d.contains(&key) && !d.contains(&other)), "{audit:?}");
+        let inside = crate::assistant::Inside(guarded(routes(), &app).with_state(app.clone()));
+        let asker = crate::assistant::Asker { cookie: "oxc_session=maps".into(), rid: "rid0smartool".into(), admin: true, changes: false };
+        match crate::assistant::run(&inside, &asker, "tile_server_local_get", &Value::Null).await {
+            crate::assistant::Outcome::Answer(answer) => assert!(answer.get("external").is_none() && !answer.to_string().contains(&other), "{answer}"),
+            _ => panic!("the tool did not answer"),
+        }
     }
 
     #[tokio::test]

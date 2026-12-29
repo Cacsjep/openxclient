@@ -21,6 +21,7 @@ mod mobilestatus;
 mod objectsearch;
 mod live;
 mod log;
+mod mapdraw;
 mod migrate;
 mod metadata;
 mod metasearch;

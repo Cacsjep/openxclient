@@ -75,7 +75,7 @@ pub static TOOLS: &[Tool] = &[
     read("smartmap_devices_list", "views", "Administrators only: which microphones, speakers, inputs and outputs have a place on the Smart Map (ids; positions are left out).", "Devices of the Smart Map read", "/api/viewitems/smartmap/devices", &[], &["x", "y"]),
     read("smartmap_tile_servers_list", "views", "Administrators only: which Smart Client profiles use an own tile server, by profile name; addresses are left out.", "Tile servers of the profiles read", "/api/viewitems/smartmap/servers", &[], &["url"]),
     read("tile_servers_list", "views", "Administrators only: the tile servers of the maps: name, kind, whether active or offered; addresses and keys are left out.", "Tile servers read", "/api/viewitems/tileservers", &[], &["url", "styleUrl", "glyphsUrl", "spriteUrl", "geocoder"]),
-    read("tile_server_local_get", "views", "Administrators only: the Local tile server: its entry, what the uploaded map file is (name, size, zoom levels), the size limit and the free disk space.", "Local tile server read", "/api/viewitems/tileservers/local", &[], &["url", "styleUrl", "glyphsUrl", "spriteUrl", "geocoder"]),
+    read("tile_server_local_get", "views", "Administrators only: the Local tile server: its entry, what the uploaded map file is (name, size, zoom levels), the size limit and the free disk space.", "Local tile server read", "/api/viewitems/tileservers/local", &[], &["url", "styleUrl", "glyphsUrl", "spriteUrl", "geocoder", "external"]),
     // ---------- the page
     page("page_rows_show", "Show things as rows the person can open. Use it whenever your answer lists or names cameras or other things, instead of writing the list as text. Give `items`, or `groups` when they fall into kinds; at most 64 rows in all.", "Rows shown", &[
         may_leave("items", Body, Texts, "Rows without a group. Each \"<kind>:<id>\" or \"<kind>:<id>|<note>\"; kind is camera, group, view, dashboard, map, hardware, recorder, user, role or page; the note is at most 60 characters. Ids come from things_find."),
@@ -169,6 +169,8 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("POST", "/api/viewitems/smartmap/locations", "a change: stage 3"),
     ("PUT", "/api/viewitems/smartmap/locations/{id}", "a change: stage 3"),
     ("DELETE", "/api/viewitems/smartmap/locations/{id}", "a change: stage 3"),
+    ("GET", "/api/tiles/{key}/{look}/{z}/{x}/{file}", "an address with a key for another program"),
+    ("PUT", "/api/viewitems/tileservers/local/external", "opens an address without a sign-in: the product's own dialog"),
     ("POST", "/api/viewitems/tileservers", "a secret"),
     ("POST", "/api/viewitems/tileservers/test", "a secret; calls a chosen address"),
     ("PUT", "/api/viewitems/tileservers/{id}", "a secret"),

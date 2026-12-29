@@ -110,7 +110,8 @@
 - Every write (and every WebSocket) needs `same_origin` (`Origin` equal to the service's own address; a request
   without `Origin` only when `Sec-Fetch-Site` is absent or says `same-origin`; `Referer` is never read); otherwise 403 "This request did not come from the page of this service".
 - No CORS headers are ever sent. Pages cannot be framed.
-- **One route is outside all of this: the hook of XRules** (`/api/hook/{key}`, one segment; 4.5.15), because a
+- **Two routes are outside all of this**, because who calls them has no session and no origin: the hook of XRules and,
+  below, the tiles for Smart Client. **The hook** (`/api/hook/{key}`, one segment; 4.5.15) is called by a
   foreign program has no session and no origin. `admit` lets it through before the origin and session checks. It
   reads no cookie, sends no CORS header, takes `GET` and `POST` only (`HEAD` is refused: it must fire nothing), and
   does one thing: fires the rule that has this address. What guards it: the key (128 random bits from the system's
@@ -126,6 +127,15 @@
   4.5.15); and the caller learns nothing of what the rule does. The log shows the first four characters of the
   key and nothing of the query. Without a sign-in of the node, and over `http` with any sign-in but Digest, whoever
   can read the traffic can call it.
+- **The tiles for Smart Client** (`/api/tiles/{key}/{look}/{z}/{x}/{file}`, `api\smarttiles.rs`) are the second:
+  Milestone's Smart Client asks an "OpenStreetMap server" for tiles and cannot sign in. `admit` lets `GET` and `HEAD`
+  under the prefix through before the origin and session checks; the route reads no cookie and sends no CORS header.
+  What guards it: **off at first**; a key of 128 random bits from the system's generator, compared in constant time,
+  with one 404 for an unknown key and a switch that is off; an administrator switches it on and can make another
+  address. It gives **only the one uploaded map file** (Local), never a tile of a provider and nothing else of the
+  service. 6000 requests a minute from one address; 16 raster readings and 2 drawings at once. The log shows the first
+  four characters of the key and nothing of the query; Activity and the assistant's model never get the key. Whoever
+  has the address can load the map, and over `http` whoever can read the traffic has it.
 - An external sign-in (5.8) needs no exception: the browser comes back to the static page, which posts `code` and `state` from
   its own origin; the `SameSite=Strict` cookie goes along with that post.
 

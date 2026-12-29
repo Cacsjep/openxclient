@@ -23,10 +23,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 
+use super::smarttiles::{self, Smart};
 use super::tiles::{Fetched, BYTES_AT_MOST, ZOOM_AT_MOST};
 use super::tileservers::{shown, ATTRIBUTION_AT_MOST, CHANGES_A_MINUTE};
 use super::{bad, conflict, fail, kept, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, R};
 use crate::export::{free_space, size_text};
+use crate::mapdraw::Source;
 use crate::models::LOCAL_TILES;
 use crate::store::KeyChange;
 
@@ -54,6 +56,7 @@ const NO_TILE: &str = "The map file has no tile here.";
 const UNREADABLE: &str = "The map file cannot be read. Upload it again.";
 const NOT_SQLITE: &str = "This is not an MBTiles file: it cannot be read as an SQLite database.";
 const BAD_TILE: &str = "A tile of this file cannot be read, or is larger than 2 MiB.";
+const TILE_UNREADABLE: &str = "This tile cannot be read from the map file.";
 /// Our own styles for a vector file, drawn from the layers of OpenMapTiles. They name no address, no glyphs and no
 /// sprite: the browser writes the names with a font of the computer, as the product bundles none.
 const DARK: &str = include_str!("localstyle/dark.json");
@@ -93,6 +96,8 @@ pub struct LocalTiles {
     checking: Mutex<()>,
     /// Taken after `Store::editing`, never before; never held while a file is checked.
     file: Mutex<Kept>,
+    /// What the address for Smart Client needs in memory.
+    pub(super) smart: Smart,
     #[cfg(test)]
     checks: std::sync::atomic::AtomicUsize,
 }
@@ -130,6 +135,7 @@ impl LocalTiles {
             uploading: AtomicBool::new(false),
             checking: Mutex::new(()),
             file: Mutex::new(Kept::default()),
+            smart: Smart::default(),
             #[cfg(test)]
             checks: Default::default(),
         }
@@ -205,22 +211,50 @@ impl LocalTiles {
         if holds(held, &etag) {
             return Ok(answer(StatusCode::NOT_MODIFIED, "application/octet-stream", vec![]));
         }
-        // `y` is below 2^z (`tiles::coordinates`).
-        let row = if open.info.xyz { y } else { (1u32 << z) - 1 - y };
         let content_type = match open.info.format {
             "png" => "image/png",
             "jpg" => "image/jpeg",
             "webp" => "image/webp",
             _ => "application/x-protobuf",
         };
-        let found = within(&mut open.db, TILE_WITHIN).and_then(|()| {
-            open.db.query_row("SELECT tile_data FROM tiles WHERE zoom_level = ?1 AND tile_column = ?2 AND tile_row = ?3 LIMIT 1", params![z, x, row], |r| r.get::<_, Vec<u8>>(0)).optional()
-        });
+        let found = within(&mut open.db, TILE_WITHIN).and_then(|()| stored(&open.db, open.info.xyz, (z, x, y)));
         match found {
             Ok(None) => Err(fail(StatusCode::GONE, NO_TILE)),
             Ok(Some(tile)) if tile.len() <= BYTES_AT_MOST => Ok(answer(StatusCode::OK, content_type, tile)),
-            _ => Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "This tile cannot be read from the map file.")),
+            _ => Err(fail(StatusCode::INTERNAL_SERVER_ERROR, TILE_UNREADABLE)),
         }
+    }
+
+    /// Whether the file has vector tiles, and the time of its upload, which changes with every file.
+    pub(super) fn shape(&self) -> Result<(bool, i64), ApiError> {
+        let file = self.opened()?;
+        let open = file.open.as_ref().ok_or_else(|| fail(StatusCode::NOT_FOUND, NO_FILE))?;
+        Ok((open.info.format == "pbf", open.info.uploaded.timestamp_micros()))
+    }
+
+    /// The tiles of a vector file that the block `bx`, `by` of zoom `z` is drawn from, as they are stored: where the
+    /// file has none for a place, the nearest coarser one above it, and where there is none at all the place is left out.
+    pub(super) fn sources(&self, z: u32, bx: u32, by: u32) -> Result<Vec<Source>, ApiError> {
+        let mut file = self.opened()?;
+        let open = file.open.as_mut().ok_or_else(|| fail(StatusCode::NOT_FOUND, NO_FILE))?;
+        let unreadable = |_: rusqlite::Error| fail(StatusCode::INTERNAL_SERVER_ERROR, TILE_UNREADABLE);
+        within(&mut open.db, TILE_WITHIN).map_err(unreadable)?;
+        let mut sources = vec![];
+        for cell in crate::mapdraw::wanted(z, bx, by, open.info.min_zoom, open.info.max_zoom) {
+            let mut from = cell;
+            loop {
+                match stored(&open.db, open.info.xyz, from).map_err(unreadable)? {
+                    Some(data) if data.len() <= BYTES_AT_MOST => {
+                        sources.push(Source { cell, from, data });
+                        break;
+                    }
+                    Some(_) => return Err(fail(StatusCode::INTERNAL_SERVER_ERROR, TILE_UNREADABLE)),
+                    None if from.0 > open.info.min_zoom => from = (from.0 - 1, from.1 / 2, from.2 / 2),
+                    None => break,
+                }
+            }
+        }
+        Ok(sources)
     }
 
     /// The style of a vector file, the dark or the light one, or 304. Its source gets what the file says of itself:
@@ -248,16 +282,22 @@ impl LocalTiles {
 
 /// An answer made from the file: the browser may keep it, and asks each time with its tag whether it still holds, so
 /// that nothing of a replaced file is shown.
-fn out_of_file(etag: &str, status: StatusCode, content_type: &'static str, body: Vec<u8>) -> Fetched {
+pub(super) fn out_of_file(etag: &str, status: StatusCode, content_type: &'static str, body: Vec<u8>) -> Fetched {
     Fetched { status, content_type, body, cache_control: Some("private, no-cache".to_string()), etag: Some(etag.to_string()) }
 }
 
 /// Whether the browser holds what has this tag (`If-None-Match`).
-fn holds(held: Option<&str>, etag: &str) -> bool {
+pub(super) fn holds(held: Option<&str>, etag: &str) -> bool {
     held.is_some_and(|h| h.split(',').any(|t| t.trim() == etag))
 }
 
 // ---------- the file
+
+/// The tile `z/x/y` as the file stores it, `y` counted from the north and below 2^z.
+fn stored(db: &Connection, xyz: bool, (z, x, y): (u32, u32, u32)) -> rusqlite::Result<Option<Vec<u8>>> {
+    let row = if xyz { y } else { (1u32 << z) - 1 - y };
+    db.query_row("SELECT tile_data FROM tiles WHERE zoom_level = ?1 AND tile_column = ?2 AND tile_row = ?3 LIMIT 1", params![z, x, row], |r| r.get::<_, Vec<u8>>(0)).optional()
+}
 
 /// Removes what SQLite may have left beside a file.
 fn drop_side_files(path: &Path) {
@@ -420,7 +460,7 @@ fn max_gb(app: &App) -> u64 {
     app.store.setting(LIMIT_KEY).and_then(|v| v.parse().ok()).filter(|gb| (1..=MAX_GB_AT_MOST).contains(gb)).unwrap_or(MAX_GB)
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, ApiError> + Send + 'static) -> Result<T, ApiError> {
+pub(super) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, ApiError> + Send + 'static) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(work).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The map file could not be worked on"))?
 }
 
@@ -450,12 +490,12 @@ pub(super) async fn must_be_readable(app: &App) -> Result<(), ApiError> {
     .await
 }
 
-/// The entry, the file and the limit, as every route here answers.
-async fn answer(app: App) -> R {
+/// The entry, the file, the limit and the address for Smart Client, as every route here answers.
+pub(super) async fn answer(app: App) -> R {
     blocking(move || {
         let entry = app.store.tile_server(LOCAL_TILES).ok_or_else(|| not_found("The Local entry"))?;
         let free = free_space(&app.local_tiles.folder).unwrap_or(0);
-        Ok(Json(json!({ "entry": shown(&app, &entry), "file": app.local_tiles.info(), "maxGb": max_gb(&app), "freeBytes": free })))
+        Ok(Json(json!({ "entry": shown(&app, &entry), "file": app.local_tiles.info(), "maxGb": max_gb(&app), "freeBytes": free, "external": smarttiles::shown(&app) })))
     })
     .await
 }
@@ -573,6 +613,7 @@ fn install(app: &App, who: &str) -> Result<(), ApiError> {
     let _editing = app.store.editing();
     let mut file = tiles.lock();
     *file = Kept::default();
+    tiles.smart.forget();
     let (path, aside) = (tiles.folder.join(FILE), tiles.folder.join(ASIDE));
     let not_placed = |e: std::io::Error| upload_refused(app, who, fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be put in place: {e}")));
     let had = path.is_file();
@@ -629,6 +670,7 @@ fn delete(app: &App, who: &str) -> Result<(), ApiError> {
     let refused = |e: ApiError| { note_refused(app, who, DELETED, "Local", &e); e };
     let bytes = std::fs::metadata(&path).map_err(|_| refused(fail(StatusCode::NOT_FOUND, NO_FILE)))?.len();
     *file = Kept::default();
+    tiles.smart.forget();
     std::fs::remove_file(&path).map_err(|e| refused(fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be deleted: {e}"))))?;
     drop_side_files(&path);
     let _ = std::fs::remove_file(tiles.folder.join(ASIDE)); // so that the start cannot bring one back
