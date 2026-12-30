@@ -331,8 +331,13 @@ function usedOf(s) {
   if (info?.isAvailable === false) return said('error', 'Not available', 'bad');
   if (part === null) return !s.maxSize ? null : h('span', { class: 'sec' }, `Up to ${bytes(s.maxSize * 1048576)}`);
   const tone = part >= 95 ? 'bad' : part >= 90 ? 'warn' : '';
-  return [fullBar(part, tone, bytes(info.usedSpace * 1048576), bytes(Math.max(0, s.maxSize - info.usedSpace) * 1048576)),
-    h('span', { class: 'sto-fig' }, tone ? said('warn', part >= 95 ? 'Full' : 'Nearly full', tone) : null, h('span', { class: 'sec' }, `${bytes(info.usedSpace * 1048576)} of ${bytes(s.maxSize * 1048576)} · ${Math.round(part)} %`))];
+  const free = bytes(Math.max(0, s.maxSize - info.usedSpace) * 1048576);
+  // What evidence locks keep is a part of what is used. With it the rest stays grey, as orange says "locked" then; the sign beside the bar warns.
+  const locked = info.lockedUsedSpace > 0 ? Math.min(info.usedSpace, info.lockedUsedSpace) : 0;
+  const held = info.usedSpace ? (part * locked) / info.usedSpace : 0;
+  return [locked ? shareBar([[held, 'lock', 'Evidence locked', bytes(locked * 1048576)], [part - held, 'fill', 'Used, not locked', bytes((info.usedSpace - locked) * 1048576)], [100 - part, '', 'Free', free]])
+    : fullBar(part, tone, bytes(info.usedSpace * 1048576), free),
+    h('span', { class: 'sto-fig' }, tone ? said('warn', part >= 95 ? 'Full' : 'Nearly full', tone) : null, h('span', { class: 'sec' }, `${bytes(info.usedSpace * 1048576)} of ${bytes(s.maxSize * 1048576)} · ${Math.round(part)} %${locked ? ` · ${bytes(locked * 1048576)} evidence locked` : ''}`))];
 }
 
 /** What every device does while a failover server has taken over: a table to tick in, and one choice for the ticked ones. */

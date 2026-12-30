@@ -38,6 +38,7 @@ shown here; you find them in the tree. Your choice of tiles and view is remember
 - **Recording storages**: each as what happens to a recording, from top to bottom: **Record** (the storage, with
   its path, how full it is and how many devices record to it), **Archive** (each of its archives, in their order)
   and **Deleted**. The arrow between two steps says after how long, and when the archive is filled.
+  Orange in the bar is what evidence locks keep, with its size beside it.
 - A press on the name of a storage or an archive opens its settings.
 - **Add storage…** asks for a name, the **path on the recording server**, the **largest size** and the
   **retention time**.

@@ -106,7 +106,7 @@
     {
       "title": "Servers and storage",
       "items": [
-        { "name": "Recording servers: Info, Storage, Failover, Multicast, Network", "client": "mc", "status": "built", "text": "Name, description, public address, multicast ranges, failover groups, the failover setting per device; a strip per server with its state and storages.", "where": "servers.rs: /api/recorders/{id}, /api/recorders/{id}/{part}", "docs": "guide/servers/" },
+        { "name": "Recording servers: Info, Storage, Failover, Multicast, Network", "client": "mc", "status": "built", "text": "Name, description, public address, multicast ranges, failover groups, the failover setting per device; a strip per server with its state and storages; how much of a storage or an archive is under evidence lock.", "where": "servers.rs: /api/recorders/{id}, /api/recorders/{id}/{part}", "docs": "guide/servers/" },
         { "name": "Storages: add, size and retention, default, remove", "client": "mc", "status": "built", "text": "A question before a smaller size or retention deletes or archives recordings.", "where": "servers.rs: /api/storages/{id}", "docs": "guide/servers/" },
         { "name": "Hot standby server", "client": "mc", "status": "built", "text": "On the Failover tab.", "source": "AGENTS.md 6.10" },
         { "name": "Archive storages", "client": "mc", "status": "built", "text": "Added, changed and deleted: size, retention time, a daily schedule (once, or every so many hours), reduced frame rate. A weekly or monthly schedule set in Management Client is shown and kept. A question before anything that costs recordings.", "where": "archives.rs: /api/storages/{id}/archives, /api/archives/{id}", "docs": "guide/servers/#archives" },

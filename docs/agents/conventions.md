@@ -283,7 +283,9 @@ Rules and alarm definitions in detail:
   streams, the role editor, the Roles matrix) and the five logs, which the service orders and pages.
 - **One look each** (owner's decision) for a state with its icon and word (`said`), a chip that names a thing (`tag`, no button; a
   chip to press is `choiceChips`) and a fill bar (`shareBar`, 6 px). How full a storage is stays grey while nothing is wrong; orange
-  and red always have the warning icon and words or the figure beside them.
+  and red always have the warning icon and words or the figure beside them. On the Storage tab of a recording server the part under
+  evidence lock comes first in orange, as on the timeline, with its size in the words; the rest
+  of what is used is then grey also when nearly full, and the warning icon with its words says that.
 - **Menus** (`menuAt`, owner's choice "Fluent"): **no title line** (the user knows what was pressed; the
   title only names the menu for a screen reader), 13 px entries 30 px high, an icon column of 20 px only
   when an entry has an icon, the marked entry with an accent bar (red for a danger entry), the key that does

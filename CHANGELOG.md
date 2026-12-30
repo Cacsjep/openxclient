@@ -10,6 +10,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Added
 
 - **Forums**: Write to each other in forums for the roles you choose, with threads, to-dos, pictures, links to cameras and other things, and mentions that tell people at once; see the docs for the limits.
+- **Evidence locks in storages**: The Storage tab of a recording server shows how much of each storage and archive is under evidence lock.
 
 ## [1.6.0] - 2026-12-30
 

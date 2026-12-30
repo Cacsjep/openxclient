@@ -34,7 +34,7 @@ export const tag = (iconName, text, { tip = null, acc = false } = {}) => h('span
 export const tags = (...list) => h('span', { class: 'tag-chips' }, list);
 /**
  * A thin bar of parts `[count, tone, label, text]`: `tone` "ok", "warn", "bad", "off", "fill" (how full something is while nothing is
- * wrong with it) or none (what is left). A part of nothing is left out, and with none at all the bar is its track. Its label and tip say
+ * wrong with it), "lock" (under evidence lock) or none (what is left). A part of nothing is left out, and with none at all the bar is its track. Its label and tip say
  * the parts (`text` instead of the count); beside "warn" and "bad" stands `said` or an icon with its words.
  */
 export function shareBar(parts) {

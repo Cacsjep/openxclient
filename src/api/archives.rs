@@ -87,7 +87,7 @@ pub(super) fn view(a: &Value, info: &Value) -> Value {
     };
     json!({ "id": a["id"], "name": a["name"], "description": a["description"], "diskPath": a["diskPath"], "maxSize": a["maxSize"], "retainMinutes": a["retainMinutes"],
         "frames": if a["framerateReductionEnabled"] == true { a["targetFramerate"].clone() } else { Value::Null }, "schedule": schedule,
-        "info": if info.is_null() { Value::Null } else { json!({ "usedSpace": info["usedSpace"], "isAvailable": info["isAvailable"] }) } })
+        "info": if info.is_null() { Value::Null } else { json!({ "usedSpace": info["usedSpace"], "lockedUsedSpace": info["lockedUsedSpace"], "isAvailable": info["isAvailable"] }) } })
 }
 
 /// The archives of the storage `id` in their order, each with how full it is (null: not known).
@@ -371,6 +371,12 @@ mod tests {
             assert_eq!((view(&json!({ "archiveSchedule": other }), &Value::Null)["schedule"].clone(), when(&other).as_str()), (Value::Null, "a schedule of Management Client"), "{key}");
         }
         assert_eq!(when(&Value::Null), "a schedule of Management Client");
+    }
+
+    #[test]
+    fn an_archive_says_how_much_of_it_is_under_evidence_lock() {
+        let info = json!({ "usedSpace": 2048, "lockedUsedSpace": 512, "isAvailable": true });
+        assert_eq!(view(&json!({}), &info)["info"], info);
     }
 
     #[test]

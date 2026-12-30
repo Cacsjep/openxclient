@@ -623,7 +623,9 @@ devices of an own simulated hardware, each read back):
   standby.
 - [M] Part `recordingServerMulticasts`: address and port ranges, `MTU` and `TTL` as text.
 - [M] Storages: `recordingServers/<id>/storages` (`name`, `diskPath`, `retainMinutes`, `maxSize` in MB,
-  `isDefault`, `signing`, `encryptionMethod`); fill level from `storageInformation/<storage-id>`.
+  `isDefault`, `signing`, `encryptionMethod`); fill level from `storageInformation/<storage-id>`
+  (`usedSpace`, `lockedUsedSpace`, in MB; the second is what evidence locks keep and a part of the first: [M] 2026 R1, 2026-12-30,
+  as the Management Client draws both; [U] the REST value beside it, and 2026 R2 with evidence locks).
   [D] **Reducing size or retention archives or deletes recordings at once**; the product asks for a
   confirm (409 `needsConfirm`; also when the size or retention now cannot be read or compared; numeric
   text counts as a number). Removing the default or a used storage is refused by Milestone.
