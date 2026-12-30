@@ -60,6 +60,7 @@ mod xmail;
 mod xmeta;
 mod xmodbus;
 mod xmqtt;
+mod xopcua;
 mod xprotect;
 mod xrecord;
 

@@ -19,8 +19,8 @@ use crate::xrules::Rule;
 /// PINGREQ after this long without sending, and without a byte this long after it the connection is broken.
 const PING_AFTER: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 20_000 });
 const PONG_WITHIN: Duration = Duration::from_millis(if cfg!(test) { 1000 } else { 10_000 });
-/// A broker that refused the sign-in is not asked again sooner.
-const REFUSED_AT_LEAST: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 60_000 });
+/// A broker or a server that refused the sign-in is not asked again sooner.
+pub(super) const REFUSED_AT_LEAST: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 60_000 });
 /// What an "MQTT message arrives" node says while its topic is subscribed.
 pub(super) const LISTENING: &str = "Listening";
 
@@ -212,9 +212,9 @@ impl XRules {
         session::supervise(BrokerSession { hub: self, id, outbox, following: Following::default(), opened: 0, of: None, broker: None, said: String::new() }, healthy).await;
     }
 
-    /// The broker took a connection, the `opened`th in a row that has not held yet (0: it holds). The trouble goes on
+    /// The broker, or a server whose connection is held, took a connection, the `opened`th in a row that has not held yet (0: it holds). The trouble goes on
     /// until one holds, so that one that comes and goes is told once.
-    fn broker_answers(&self, id: Uuid, modified: DateTime<Utc>, opened: u32) {
+    pub(super) fn held_answers(&self, id: Uuid, modified: DateTime<Utc>, opened: u32) {
         if opened < FAILED_TIMES {
             self.connectors.said(id, modified, 0, None);
         }
@@ -241,7 +241,7 @@ impl XRules {
         let took = tokio::time::Instant::now();
         *opened = opened.saturating_add(1);
         if let Some((_, modified)) = self.broker_of(id).filter(|(wanted, _)| wanted == broker) {
-            self.broker_answers(id, modified, *opened);
+            self.held_answers(id, modified, *opened);
         }
         let mut line = Line { restarts: self.connectors.restarts(id), ..Line::default() };
         let mut sent = tokio::time::Instant::now();
@@ -404,7 +404,7 @@ impl XRules {
                     }
                     // Of the connector as it is now: a new name alone keeps the connection. A broker that drops
                     // each connection right after the sign-in is not connected.
-                    self.broker_answers(id, modified, *opened);
+                    self.held_answers(id, modified, *opened);
                     self.say_of_broker(id, |topic| line.of(topic).map(|(ok, said)| (ok, said.to_string())));
                 }
                 _ = tokio::time::sleep_until(due) => {

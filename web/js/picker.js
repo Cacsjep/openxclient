@@ -15,7 +15,8 @@ const text = (it) => `${it.name} ${it.sub || ''} ${it.search || ''}`;
  * { id (a string), name, sub?, icon?, tone? ('ok' | 'bad' | 'off'), locked? (true, or the sentence said instead of `sub`),
  * search? (more text the search finds), tip?, group? (a heading above it), kids? (a folder: a list, or `() => Promise` read
  * when it is opened or when a search needs it, one folder at a time) }. A folder is opened, never chosen; the ids of what is
- * in it are its own.
+ * in it are its own. A folder may hold folders. An item `note: true` is a sentence about its folder, after the rest of it.
+ * `searchUnread: false` (a tree without an end: the nodes of a server): a search looks only through what was read.
  * `top(kind, term)` gives items above the rest (an "All cameras", "Nobody", a name typed into the search): never ticked by "Tick all shown",
  * and one with `keep: true` stays while something else is searched. One of them ticked
  * with `all: true` stands for the whole kind: the other rows are dimmed and cannot be ticked, and what was ticked of them is let go.
@@ -30,7 +31,7 @@ const text = (it) => `${it.name} ${it.sub || ''} ${it.search || ''}`;
  * `noEmpty`: a folder that holds nothing is not shown; the folders are read for it one at a time from the opening on, and each leaves when it is known to be empty.
  */
 export function picker({ items, kinds = null, many = true, picked = new Set(), open = [], top = () => [], again = () => false, pickedFirst = false, onlyPicked = false, tickAll = many,
-  placeholder = 'Search…', empty = 'Nothing matches.', none = empty, most = 300, label = '', foot = null, sort = true, tickFolders = false, divide = false, noEmpty = false, change = () => {}, confirm = () => {} }) {
+  placeholder = 'Search…', empty = 'Nothing matches.', none = empty, most = 300, label = '', foot = null, sort = true, tickFolders = false, divide = false, noEmpty = false, searchUnread = true, change = () => {}, confirm = () => {} }) {
   const first = new Set(picked);
   let kind = kinds?.[0]?.value ?? '';
   let term = '';
@@ -132,7 +133,11 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
     walk(own);
     return out;
   };
-  const fold = (it, on) => { if (on) opened.add(it.id); else opened.delete(it.id); paint(); };
+  const fold = (it, on) => {
+    if (on) opened.add(it.id); else opened.delete(it.id);
+    if (!on && kidsOf.get(it.id) instanceof Error) kidsOf.delete(it.id); // opened again, it is read again
+    paint();
+  };
 
   /** Reads what a folder holds, once. */
   async function readKids(it) {
@@ -161,7 +166,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
   // holds is always in natural order (owner's rule: everything chosen from is sorted naturally).
   const sorted = (l, top = true) => {
     let out = l;
-    if (sort || !top) out = [...out].sort((a, b) => byName(a.group, b.group) || byNameOf(a, b));
+    if (sort || !top) out = [...out].sort((a, b) => Number(!!a.note) - Number(!!b.note) || byName(a.group, b.group) || byNameOf(a, b));
     if (pickedFirst) out = [...out].sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id)));
     return out;
   };
@@ -203,26 +208,30 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
     const notes = [];
     let more = 0;
     const unread = []; // folders a search still has to read: one at a time, so a search asks Milestone gently
-    for (const it of sorted(all)) {
-      if (!isFolder(it)) { if (fits(it)) shown.push([it, 0, null]); continue; }
+    /** The rows of a folder and of what of it is shown; `under`: the search matched a folder above it. */
+    const folderRows = (it, depth, parent, under) => {
       if (opened.has(it.id) || Array.isArray(it.kids)) readKids(it);
-      else if ((term || noEmpty) && !kidsOf.has(it.id)) unread.push(it);
+      else if (((term && searchUnread) || noEmpty) && !kidsOf.has(it.id)) unread.push(it);
       const inside = kidsOf.get(it.id);
-      if (noEmpty && Array.isArray(inside) && !inside.length) continue;
+      if (noEmpty && Array.isArray(inside) && !inside.length) return [];
+      const here = [it, depth, parent];
       if (!term) {
-        shown.push([it, 0, null]);
-        if (!opened.has(it.id)) continue;
-        if (inside instanceof Error) shown.push([{ id: `${it.id}|error`, name: inside.message, locked: true, note: true }, 1, it]);
-        else if (!inside) shown.push([{ id: `${it.id}|reading`, name: 'Reading…', locked: true, note: true }, 1, it]);
-        else for (const k of sorted(inside, false).filter(fits)) shown.push([k, 1, it]);
-        continue;
+        if (!opened.has(it.id)) return [here];
+        if (inside instanceof Error) return [here, [{ id: `${it.id}|error`, name: inside.message, locked: true, note: true }, depth + 1, it]];
+        if (!inside) return [here, [{ id: `${it.id}|reading`, name: 'Reading…', locked: true, note: true }, depth + 1, it]];
+        return [here, ...sorted(inside, false).flatMap((k) => (isFolder(k) ? folderRows(k, depth + 1, it, false) : fits(k) ? [[k, depth + 1, it]] : []))];
       }
       // While searching: a folder whose name matches shows all it holds; else what of it matches.
-      const own = matches(it.name, term);
-      const kids = Array.isArray(inside) ? sorted(inside, false).filter((k) => (own || matches(text(k), term)) && (!only || picked.has(k.id) || first.has(k.id))) : [];
-      if (own || kids.length) { shown.push([it, 0, null]); for (const k of kids) shown.push([k, 1, it]); }
+      const own = under || matches(it.name, term);
+      const kids = Array.isArray(inside) ? sorted(inside, false).flatMap((k) => (isFolder(k) ? folderRows(k, depth + 1, it, own)
+        : (own || matches(text(k), term)) && (!only || picked.has(k.id) || first.has(k.id)) ? [[k, depth + 1, it]] : [])) : [];
+      return own || kids.length ? [here, ...kids] : [];
+    };
+    for (const it of sorted(all)) {
+      if (isFolder(it)) shown.push(...folderRows(it, 0, null, false));
+      else if (fits(it)) shown.push([it, 0, null]);
     }
-    if ((term || noEmpty) && unread.length && !reading.size) readKids(unread[0]);
+    if (unread.length && !reading.size) readKids(unread[0]);
     if (term && reading.size) notes.push(h('p', { class: 'pk-note' }, h('ak-spinner', { size: 'small', label: 'Reading' }), ' Reading…'));
     const rest = shown.length;
     if (rest > most) { more = rest - most; shown.length = most; }

@@ -172,7 +172,7 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | XRules: requests to the address of a "HTTP request arrives" node, from one computer and to one address | 120 each |
 | XRules: what a metadata device sent ("Pick from recordings" of a "Metadata arrives" node) and "Try" of such a node, together | 30 |
 | XRules: searches in what a metadata device sent | 120 |
-| XRules: "Read now" of a data point of a connector and "Find topics", together | 30 |
+| XRules: "Read now" of a data point of a connector, "Find topics" and each folder "Find nodes" opens, together | 30 |
 | Connectors: new, changed, deleted | 30 |
 | Connectors: tests | 30 |
 | Data points: new, changed, deleted | 30 |

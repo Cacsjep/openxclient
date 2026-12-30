@@ -20,7 +20,7 @@ Labels used for facts in the guide:
 | 0 Rules, 1 Product, 3 Build, run, test, 7 Safety rules, 10 Release, 11 Keeping the guide current | this file (the table of 0.6 is in `docs\agents\conventions.md`) |
 | 2 Repository map and architecture (2.1 to 2.10), 3.1 CI, 3.2 Documentation in the product | `docs\agents\architecture.md` |
 | 4 Conventions (4.1 code, 4.2 sentences, 4.3 errors, 4.4 Activity, 4.5 the page, 4.6 tests), 0.6 the table | `docs\agents\conventions.md` |
-| 5 Security model (5.1 to 5.17) | `docs\agents\security.md` |
+| 5 Security model (5.1 to 5.18) | `docs\agents\security.md` |
 | 6 Milestone API knowledge base (6.1 to 6.20) | `docs\agents\milestone-api.md` |
 | 8 Feature status | `docs\agents\features.md` (and `site\src\data\features.json`) |
 | 9 Decisions log | `docs\agents\decisions.md` |
@@ -69,7 +69,7 @@ Installing or building a package runs its code with your rights.
 - **cargo has no such switch**: `build.rs` and procedural macros run at `cargo check` already, and when an editor opens the folder. Read the diff of `Cargo.toml`, `Cargo.lock`, `build.rs` and `.cargo\` of somebody else's branch **before**.
 - **A new dependency is the last resort**: first the standard library, then a crate in `Cargo.lock`, then a few lines of our own (not for cryptography, TLS or parsers of hostile input). `web\` takes none but MapLibre GL JS (`web\vendor\maplibre\`) and ONNX Runtime Web (`web\vendor\onnxruntime\`), the owner's two exceptions (`docs\agents\decisions.md`, notices in `THIRD-PARTY-NOTICES.md`). It comes in a pull request of its own: what for, why not without it, licence, maintainer, what it brings (`cargo tree -p <crate>`), whether it has a `build.rs` or is a procedural macro (then you have read it). The owner decides.
 - **Check the package is real and the right one** (suggested names may not exist, or be a registered mistake): follow the link from the project's repository to the registry, not a search; age, downloads, owner (`cargo info`, `npm view`).
-- Licences of what ships: MIT, BSD, ISC, Apache-2.0, Zlib, Unicode; anything else: ask; no GPL. Copied code needs a compatible licence and its notice.
+- Licences of what ships: MIT, BSD, ISC, Apache-2.0, Zlib, Unicode; MPL-2.0 for the crate `async-opcua` alone (the owner's exception, used unchanged); anything else: ask; no GPL. Copied code needs a compatible licence and its notice.
 - **A version is taken when it has been out for 7 days**: `.cargo\config.toml` (cargo 1.100 or newer), `min-release-age` in `site\.npmrc` (npm 11.10 or newer), `cooldown` of Dependabot. An urgent security fix goes past it on purpose, for one command, and the pull request says so.
 - Lock files are committed with the change and never edited by hand. Only crates.io and registry.npmjs.org: no git, path or URL dependency. npm versions are exact. The packages of `services\` (NuGet) are the owner's exception for Milestone's .NET library: exact versions, `packages.lock.json`, nuget.org only (`nuget.config`), only the files of `files.txt` shipped. GitHub actions are pinned to a commit with the version as a comment. (All checked.)
 - A change of either lock file: `cargo audit` in the root, `npm audit` and `npm audit signatures` in `site\`. An advisory is fixed by an update, or the pull request says why it does not reach us; never switched off.

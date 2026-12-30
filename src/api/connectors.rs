@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::points::{kind_of, showing, told, unit_of};
 use super::{bad, conflict, fail, kept, must_name_modified, name_of, not_found, not_too_often, note, note_refused, unchanged_since, ApiError, App, Me, Who, OPEN_AGAIN, R};
-use crate::connectors::{Connector, Doing, Email, Kind, Mqtt, Refused, AT_MOST_OF_A_KIND, MODBUS_PORT, MQTTS_PORT, MQTT_PORT, NAME_MOST, SMTPS_PORT, SMTP_PORT, SUBMISSION_PORT, TEST_EMAIL};
+use crate::connectors::{Connector, Doing, Email, Kind, Mqtt, OpcUa, Refused, AT_MOST_OF_A_KIND, MODBUS_PORT, MQTTS_PORT, MQTT_PORT, NAME_MOST, SMTPS_PORT, SMTP_PORT, SUBMISSION_PORT, TEST_EMAIL};
 use crate::models::cut;
 use crate::points::{Point, PointKind, Reads, Refused as PointRefused, Source, Takes, What, CONNECTOR_POINTS_AT_MOST, NAME_MOST as POINT_NAME_MOST};
 use crate::xhttp::Secret;
@@ -19,7 +19,7 @@ use crate::xengine::text_of;
 use crate::xmail::{self, Security};
 use crate::xmodbus::Register;
 use crate::xmqtt::{Arrived, Topic};
-use crate::{xmodbus, xmqtt};
+use crate::{xmodbus, xmqtt, xopcua};
 
 /// Changes of connectors, and apart from those tries of them, by a user in a minute.
 const CHANGES_A_MINUTE: u32 = 30;
@@ -51,15 +51,18 @@ pub struct Asked {
     /// A new password; none keeps the one there is.
     secret: Option<Secret>,
     status_topic: Option<String>,
-    security: Option<Security>,
+    /// Of an email connector `starttls`, `tls` or `none`; of an OPC UA one `none`, `sign` or `signEncrypt`.
+    security: Option<String>,
+    /// Of an OPC UA server.
+    address: Option<String>,
     from: Option<String>,
     from_name: Option<String>,
     per_hour: Option<u32>,
 }
 
 /// The fields of `before` with what was asked for in their place.
-fn asked_kind(asked: &Asked, before: &Kind) -> Kind {
-    match before {
+fn asked_kind(asked: &Asked, before: &Kind) -> Result<Kind, ApiError> {
+    Ok(match before {
         Kind::Modbus { host, port } => Kind::Modbus { host: asked.host.clone().unwrap_or_else(|| host.clone()), port: asked.port.unwrap_or(*port) },
         Kind::Mqtt(old) => {
             let mut m = Mqtt::clone(old);
@@ -79,7 +82,7 @@ fn asked_kind(asked: &Asked, before: &Kind) -> Kind {
         }
         Kind::Email(old) => {
             let mut e = Email::clone(old);
-            e.security = asked.security.unwrap_or(e.security);
+            e.security = security_of(asked, e.security)?;
             e.any_certificate = asked.any_certificate.unwrap_or(e.any_certificate);
             e.host = asked.host.clone().unwrap_or(e.host);
             e.user = asked.user.clone().unwrap_or(e.user);
@@ -95,6 +98,23 @@ fn asked_kind(asked: &Asked, before: &Kind) -> Kind {
             e.secret = asked.secret.clone().unwrap_or_default();
             Kind::Email(Box::new(e))
         }
+        Kind::OpcUa(old) => {
+            let mut o = OpcUa::clone(old);
+            o.address = asked.address.clone().unwrap_or(o.address);
+            o.security = security_of(asked, o.security)?;
+            o.any_certificate = asked.any_certificate.unwrap_or(o.any_certificate);
+            o.user = asked.user.clone().unwrap_or(o.user);
+            o.secret = asked.secret.clone().unwrap_or_default();
+            Kind::OpcUa(Box::new(o))
+        }
+    })
+}
+
+/// The security asked for, of the kind of its connector; `old` without one.
+fn security_of<T: serde::de::DeserializeOwned>(asked: &Asked, old: T) -> Result<T, ApiError> {
+    match &asked.security {
+        None => Ok(old),
+        Some(said) => serde_json::from_value(Value::String(said.clone())).map_err(|_| bad("A connector of this kind does not know this security.")),
     }
 }
 
@@ -109,6 +129,11 @@ fn same_fields(old: &Kind, new: &Kind) -> bool {
         (Kind::Email(old), Kind::Email(new)) => {
             let trimmed = |text: &str| text.trim().to_string();
             let tidied = Email { host: trimmed(&new.host), user: trimmed(&new.user), from: trimmed(&new.from), from_name: trimmed(&new.from_name), any_certificate: new.any_certificate && new.security != Security::None, secret: old.secret.clone(), ..(**new).clone() };
+            new.secret.value.is_empty() && tidied == **old
+        }
+        (Kind::OpcUa(old), Kind::OpcUa(new)) => {
+            let protected = new.security != xopcua::Security::None || !new.user.trim().is_empty();
+            let tidied = OpcUa { address: new.address.trim().to_string(), user: new.user.trim().to_string(), any_certificate: new.any_certificate && protected, secret: old.secret.clone(), ..(**new).clone() };
             new.secret.value.is_empty() && tidied == **old
         }
         _ => false,
@@ -131,6 +156,7 @@ fn shown(app: &App, c: &Connector) -> Value {
     match &mut hidden.kind {
         Kind::Mqtt(m) => m.secret.hide(),
         Kind::Email(e) => e.secret.hide(),
+        Kind::OpcUa(o) => o.secret.hide(),
         Kind::Modbus { .. } => {}
     }
     let mut out = json!(hidden);
@@ -155,9 +181,10 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         Some("modbus") => Kind::Modbus { host: String::new(), port: MODBUS_PORT },
         Some("mqtt") => Kind::Mqtt(Default::default()),
         Some("email") => Kind::Email(Default::default()),
-        _ => return Err(refused(bad("A connector is of the kind Modbus, MQTT or email."))),
+        Some("opcUa") => Kind::OpcUa(Default::default()),
+        _ => return Err(refused(bad("A connector is of the kind Modbus, MQTT, email or OPC UA."))),
     };
-    let kind = asked_kind(&asked, &blank);
+    let kind = asked_kind(&asked, &blank).map_err(refused)?;
     let word = kind.word();
     let _editing = app.store.editing();
     let c = app.connectors.add(name.clone(), asked.enabled.unwrap_or(true), kind).map_err(|why| refused(refusal(why, &name, word)))?;
@@ -174,7 +201,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let before = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
     let enabled = asked.enabled.unwrap_or(before.enabled);
     let name = asked.name.as_deref().map_or(before.name.as_str(), str::trim).to_string();
-    let kind = asked_kind(&asked, &before.kind);
+    let kind = asked_kind(&asked, &before.kind).inspect_err(|e| note_refused(&app, &who, "Connector changed", &before.name, e))?;
     let same = name == before.name && same_fields(&before.kind, &kind);
     let action = match (same && enabled != before.enabled, enabled) {
         (true, true) => "Connector switched on",
@@ -248,6 +275,15 @@ fn changed_fields(before: &Kind, after: &Kind, parts: &mut Vec<String>) {
             said(parts, "sender name", json!(old.from_name), json!(new.from_name));
             said(parts, "emails per hour", json!(old.per_hour), json!(new.per_hour));
         }
+        (Kind::OpcUa(old), Kind::OpcUa(new)) => {
+            said(parts, "address", json!(old.address), json!(new.address));
+            said(parts, "security", json!(old.security), json!(new.security));
+            switched(parts, "untrusted certificate", old.any_certificate, new.any_certificate);
+            said(parts, "user", json!(old.user), json!(new.user));
+            if old.secret != new.secret {
+                parts.push("password changed".to_string());
+            }
+        }
         _ => {}
     }
 }
@@ -277,8 +313,8 @@ pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     Ok(Json(json!({ "ok": true, "shown": on })))
 }
 
-/// `POST /api/connectors/{id}/test`: connects to the device or signs in at the broker or the mail
-/// server and closes again; nothing is read, written, published or sent there. `{ok, said}`.
+/// `POST /api/connectors/{id}/test`: connects to the device or signs in at the broker, the mail
+/// or the OPC UA server and closes again; nothing is read, written, published or sent there. `{ok, said}`.
 pub async fn test(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "connector tests", TESTS_A_MINUTE)?;
     let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
@@ -292,6 +328,7 @@ pub async fn test(State(app): State<App>, Extension(me): Extension<Me>, Path(id)
             app.connectors.said(c.id, c.modified, 0, tried.as_ref().err().and_then(|f| f.miss.map(|miss| (miss, f.said.as_str()))));
             tried.map(|()| if e.user.is_empty() { "The mail server can be reached" } else { "The mail server can be reached and took the sign-in" }).map_err(|f| f.said)
         }
+        Kind::OpcUa(o) => xopcua::test(app.store.folder(), o).await.map(|()| if o.user.is_empty() { "The server can be reached" } else { "The server can be reached and took the sign-in" }),
     };
     let (ok, said) = match tried {
         Ok(said) => (true, said.to_string()),
@@ -358,6 +395,7 @@ pub struct PointAsked {
     /// Read as they came, so that what does not fit is refused with a sentence of our own.
     modbus: Option<Value>,
     mqtt: Option<Value>,
+    opcua: Option<Value>,
     modified: Option<DateTime<Utc>>,
 }
 
@@ -369,22 +407,31 @@ fn has_points(c: &Connector) -> Result<(), ApiError> {
 }
 
 /// What the point is to be, checked: the block of the kind of its connector and no other. `name` is in the sentences.
-fn takes_of(c: &Connector, modbus: Option<Value>, mqtt: Option<Value>, kind: PointKind, name: &str) -> Result<Takes, ApiError> {
+fn takes_of(c: &Connector, modbus: Option<Value>, mqtt: Option<Value>, opcua: Option<Value>, kind: PointKind, name: &str) -> Result<Takes, ApiError> {
     let unfilled = || bad("What this data point reads is not filled in as it must be.");
     match &c.kind {
         Kind::Email(_) => Err(bad(NO_POINTS)),
         Kind::Modbus { .. } if mqtt.is_some() => Err(bad("A data point of a Modbus connector reads a register, it hears no topic.")),
+        Kind::Modbus { .. } if opcua.is_some() => Err(bad("A data point of a Modbus connector reads a register, it reads no node.")),
         Kind::Modbus { .. } => {
             let mut register: Register = modbus.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
             register.tidy_and_check(name).map_err(bad)?;
             Ok(Takes::modbus(register))
         }
         Kind::Mqtt(_) if modbus.is_some() => Err(bad("A data point of an MQTT connector hears a topic, it reads no register.")),
+        Kind::Mqtt(_) if opcua.is_some() => Err(bad("A data point of an MQTT connector hears a topic, it reads no node.")),
         Kind::Mqtt(_) => {
             let mut topic: Topic = mqtt.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
             topic.fit(kind);
             topic.tidy_and_check(name).map_err(bad)?;
             Ok(Takes::mqtt(kind, topic))
+        }
+        Kind::OpcUa(_) if modbus.is_some() || mqtt.is_some() => Err(bad("A data point of an OPC UA connector reads a node, no register and no topic.")),
+        Kind::OpcUa(_) => {
+            let mut node: xopcua::Node = opcua.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
+            node.fit(kind);
+            node.tidy_and_check(name).map_err(bad)?;
+            Ok(Takes::opcua(kind, node))
         }
     }
 }
@@ -409,6 +456,7 @@ fn read_words(p: &Point) -> String {
     match &p.reads {
         Some(Reads::Mqtt(t)) if t.path.is_empty() => format!("topic {}", t.topic),
         Some(Reads::Mqtt(t)) => format!("topic {}, path {}", t.topic, t.path),
+        Some(Reads::OpcUa(n)) => format!("node {}", n.node),
         Some(Reads::Modbus(register)) => {
             let read = json!(register);
             format!("unit {}, {} {}", read["unit"], read["table"].as_str().unwrap_or(""), read["address"])
@@ -432,6 +480,7 @@ fn changes_of(before: &Point, after: &Point) -> String {
     let read = |p: &Point| match &p.reads {
         Some(Reads::Modbus(register)) => json!(register),
         Some(Reads::Mqtt(topic)) => json!(topic),
+        Some(Reads::OpcUa(node)) => json!(node),
         None => Value::Null,
     };
     let (old, new) = (read(before), read(after));
@@ -456,7 +505,7 @@ fn new_point(c: &Connector, asked: PointAsked) -> Result<(String, String, Takes)
     let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST)?;
     let kind = kind_of(asked.kind.as_deref())?;
     let unit = unit_of(asked.unit.as_deref().unwrap_or(""))?;
-    let takes = takes_of(c, asked.modbus, asked.mqtt, kind, &name)?;
+    let takes = takes_of(c, asked.modbus, asked.mqtt, asked.opcua, kind, &name)?;
     Ok((name, unit, takes))
 }
 
@@ -467,7 +516,7 @@ fn changed_point(app: &App, c: &Connector, before: &Point, asked: PointAsked) ->
     let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST)?;
     let unit = asked.unit.as_deref().map_or_else(|| Ok(before.unit.clone()), unit_of)?;
     let kind = asked.kind.as_deref().map_or(Ok(before.kind), |kind| kind_of(Some(kind)))?;
-    let takes = takes_of(c, asked.modbus, asked.mqtt, kind, &name)?;
+    let takes = takes_of(c, asked.modbus, asked.mqtt, asked.opcua, kind, &name)?;
     // A node of a rule fits what the point holds, and nothing else.
     if takes.kind != before.kind {
         if let Some(rule) = app.xrules.uses_point(before.id) {
@@ -683,7 +732,7 @@ pub async fn read_point(State(app): State<App>, Extension(me): Extension<Me>, Pa
         Ok(value) => json!({ "ok": true, "said": value }),
         Err(said) => json!({ "ok": false, "said": said }),
     };
-    let takes = takes_of(&c, asked.modbus, asked.mqtt, kind, name)?;
+    let takes = takes_of(&c, asked.modbus, asked.mqtt, asked.opcua, kind, name)?;
     Ok(Json(match takes.reads {
         Reads::Modbus(register) => answer(app.xrules.read_now(id, &register).await),
         Reads::Mqtt(topic) => match app.xrules.hear_now(id, &topic).await {
@@ -694,6 +743,33 @@ pub async fn read_point(State(app): State<App>, Extension(me): Extension<Me>, Pa
             }
             Err(said) => answer(Err(said)),
         },
+        Reads::OpcUa(node) => {
+            let server = c.opcua().ok_or_else(|| not_found(WHAT))?;
+            answer(xopcua::read_once(app.store.folder(), server, &node, kind).await.map(|value| text_of(&value)))
+        }
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct Under {
+    /// The node whose children are asked for; none: the Objects folder.
+    node: Option<String>,
+}
+
+/// `POST /api/connectors/{id}/nodes` `{node?}`: asks the OPC UA server for the nodes under one and keeps nothing.
+/// `{ok, nodes: [{node, name, folder, type, value}], cut}`, or `{ok: false, said}` why there are none.
+pub async fn find_nodes(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Under>) -> R {
+    not_too_often(&me.user, "XRules value readings", READINGS_A_MINUTE)?;
+    let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
+    has_points(&c)?;
+    let Some(server) = c.opcua() else { return Err(bad("Only an OPC UA connector has nodes.")) };
+    let parent = match asked.node.as_deref().map(str::trim).filter(|node| !node.is_empty()) {
+        Some(node) => Some(xopcua::node_id(node).ok_or_else(|| bad("A node is a node id such as ns=2;s=Counter or i=2258."))?),
+        None => None,
+    };
+    Ok(Json(match xopcua::find(app.store.folder(), server, parent).await {
+        Ok(found) => json!({ "ok": true, "nodes": found.nodes, "cut": found.cut }),
+        Err(said) => json!({ "ok": false, "said": said }),
     }))
 }
 

@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::store::Store;
 use crate::xmodbus::Register;
 use crate::xmqtt::Topic;
+use crate::xopcua::Node;
 
 pub const POINTS_AT_MOST: usize = 500;
 /// The points that read a value of a connector; "Connected" and "Last error" are not counted.
@@ -80,6 +81,7 @@ pub struct Source {
 pub enum Reads {
     Modbus(Register),
     Mqtt(Topic),
+    OpcUa(Node),
 }
 
 /// What such a point is to be: where its value comes from and what it holds.
@@ -98,6 +100,10 @@ impl Takes {
     pub fn mqtt(kind: PointKind, topic: Topic) -> Takes {
         Takes { kind, reads: Reads::Mqtt(topic) }
     }
+
+    pub fn opcua(kind: PointKind, node: Node) -> Takes {
+        Takes { kind, reads: Reads::OpcUa(node) }
+    }
 }
 
 impl Reads {
@@ -107,6 +113,7 @@ impl Reads {
         match self {
             Reads::Modbus(register) => register.writable,
             Reads::Mqtt(topic) => !topic.to.is_empty(),
+            Reads::OpcUa(node) => node.writable,
         }
     }
 
@@ -115,7 +122,8 @@ impl Reads {
         match (self, other) {
             (Reads::Modbus(a), Reads::Modbus(b)) => a.same_thing(b),
             (Reads::Mqtt(a), Reads::Mqtt(b)) => a.heard_as() == b.heard_as(),
-            (Reads::Modbus(_) | Reads::Mqtt(_), _) => false,
+            (Reads::OpcUa(a), Reads::OpcUa(b)) => a.read_as() == b.read_as(),
+            (Reads::Modbus(_) | Reads::Mqtt(_) | Reads::OpcUa(_), _) => false,
         }
     }
 }
@@ -313,6 +321,11 @@ impl Point {
     /// The topic it hears, at an MQTT broker.
     pub fn topic(&self) -> Option<&Topic> {
         if let Some(Reads::Mqtt(topic)) = &self.reads { Some(topic) } else { None }
+    }
+
+    /// The node it reads, of an OPC UA server.
+    pub fn node(&self) -> Option<&Node> {
+        if let Some(Reads::OpcUa(node)) = &self.reads { Some(node) } else { None }
     }
 
     /// Takes a value of its own kind, kept within the bounds; false: it is of another kind.
@@ -1185,8 +1198,10 @@ mod tests {
         assert_eq!((power.register().map(|r| (r.unit, r.address)), power.topic(), power.value), (Some((3, 7)), None, 2.5));
         let heard = read(r#","mqtt":{"topic":"site/a","to":"site/a/set"}"#);
         assert_eq!((heard.register(), heard.topic().map(|t| t.to.as_str())), (None, Some("site/a/set")));
+        let held = read(r#","opcua":{"node":"ns=2;s=Counter","writable":true}"#);
+        assert_eq!(held.node().map(|n| (n.node.as_str(), n.factor, n.writable)), Some(("ns=2;s=Counter", 1.0, true)));
         assert_eq!(read("").reads, None);
-        for (p, field, other) in [(&power, "modbus", "mqtt"), (&heard, "mqtt", "modbus")] {
+        for (p, field, other) in [(&power, "modbus", "mqtt"), (&heard, "mqtt", "modbus"), (&held, "opcua", "mqtt")] {
             let out = serde_json::to_value(p).unwrap();
             assert!(out[field].is_object() && out.get(other).is_none() && out.get("reads").is_none(), "{out}");
             assert_eq!(serde_json::from_value::<Point>(out).unwrap(), *p);

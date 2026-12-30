@@ -192,6 +192,26 @@ export function topicProblems(m, name = '') {
   return out;
 }
 
+/** The data point of a new node of an OPC UA connector, and how long its node id may be. */
+export const NODE = { node: '', factor: 1, writable: false };
+export const NODE_MOST = 256;
+
+/** What is wrong with the node of the data point `name`: [{ field: 'node' or 'factor', said }]. */
+export function nodeProblems(m, name = '') {
+  const out = [];
+  const node = trim(m.node);
+  if (!line(node, NODE_MOST) || !/^(ns=\d+;)?[isgb]=./.test(node)) out.push({ field: 'node', said: `The node of "${name}" is written like ns=2;s=Counter or i=2258, at most ${NODE_MOST} characters.` });
+  if (!(Number.isFinite(m.factor) && m.factor !== 0)) out.push({ field: 'factor', said: `The factor of "${name}" is a number other than 0.` });
+  return out;
+}
+
+/** What is wrong with the address of an OPC UA connector: [{ field: 'address', said }]. */
+export function opcProblems(address) {
+  const url = trim(address);
+  if (!url) return [{ field: 'address', said: 'A connector needs an address.' }];
+  return /^opc\.tcp:\/\/[^/\s]+(\/\S*)?$/.test(url) ? [] : [{ field: 'address', said: 'The address of a connector is written like opc.tcp://host:4840.' }];
+}
+
 /**
  * What is wrong with a connector, in the service's words: [{ field: 'host', 'port', 'statusTopic', 'from', 'fromName' or
  * 'perHour', said }]. `mail` ({ from, fromName, perHour }) is given of an email connector.

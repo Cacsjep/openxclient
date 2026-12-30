@@ -1,12 +1,12 @@
 // XRules: what is reckoned for the table of a connector's data points (xpointtable.js) and its dialog (xconnpoint.js): the
 // choices of a register, what a cell can be changed to and what is then sent, and the rows that "Add row" makes. No page and no
 // service, so that node can test it.
-import { REGISTER, registerProblems, TOPIC, topicProblems } from './xcheck.js';
+import { REGISTER, registerProblems, TOPIC, topicProblems, NODE, NODE_MOST, nodeProblems } from './xcheck.js';
 import { onBits, QOS, KIND_WORDS } from './xwords.js';
 
 export const TABLES = [['coil', 'Coil'], ['input', 'Discrete input'], ['holding', 'Holding register'], ['inputRegister', 'Input register']];
 export const TYPES = ['uint16', 'int16', 'uint32', 'int32', 'float32'].map((t) => [t, t]);
-/** What a topic may hold. */
+/** What a topic or a node may hold. */
 export const HOLDS = Object.entries(KIND_WORDS);
 export const ORDERS = [['high', 'High word first'], ['low', 'Low word first']];
 /** The tables a rule can write. */
@@ -25,6 +25,9 @@ export const sourceOf = (m) => ({ ...m, ...(onBits(m.table) ? { type: REGISTER.t
 /** What is sent of a topic whose value is of `kind`: what that has no use for is as in a new one. */
 export const topicOf = (m, kind) => ({ ...m, ...(kind === 'number' ? {} : { factor: TOPIC.factor }), ...(kind === 'switch' ? {} : { on: TOPIC.on, off: TOPIC.off }) });
 
+/** The same of a node of an OPC UA server. */
+export const nodeOf = (m, kind) => (kind === 'number' ? m : { ...m, factor: NODE.factor });
+
 const text = (value, most) => ({ type: 'text', value: String(value ?? ''), most });
 const number = (value) => ({ type: 'number', value: String(value) });
 const pick = (value, options) => ({ type: 'select', value: String(value), options });
@@ -33,7 +36,8 @@ const numberOf = (raw) => (String(raw).trim() === '' ? NaN : Number(String(raw).
 const wrong = (found, key) => (found.find((x) => x.field === key) || found[0])?.said || '';
 
 /**
- * What the kinds of connectors differ in, by the field of a point that says where its value comes from. A new kind is one more
+ * What the kinds of connectors differ in, by the kind; `block` is the field of a point that says where its value comes from,
+ * where that is not called as the kind. A new kind is one more
  * entry here, in TABLES_OF (xpointtable.js), PARTS (xconnpoint.js), KIND_PARTS (xconnectors.js) and FIELDS (xsecret.js).
  * unit(p): whether its value has one; editor(p, key): the control of a cell of its own; change(p, key, raw, body): puts what the cell
  * was set to into `body` and answers what is wrong; body(p): what is sent of it; next(prev, name, all): the point after `prev` (null: the
@@ -103,10 +107,44 @@ const SOURCES = {
     },
     writable: (p) => !!p.mqtt.to,
   },
+  opcUa: {
+    block: 'opcua',
+    unit: isNumber,
+    editor(p, key) {
+      const m = p.opcua;
+      switch (key) {
+        case 'node': return text(m.node, NODE_MOST);
+        case 'holds': return pick(holdsOf(p), HOLDS);
+        case 'factor': return isNumber(p) ? number(m.factor) : null;
+        case 'writable': return { type: 'switch', value: !!m.writable };
+        default: return null;
+      }
+    },
+    change(p, key, raw, body) {
+      if (key === 'holds') {
+        body.kind = raw;
+        if (raw !== 'number') body.unit = '';
+        body.opcua = nodeOf(p.opcua, raw);
+        return '';
+      }
+      body.opcua = { ...p.opcua, [key]: key === 'writable' ? !!raw : key === 'factor' ? numberOf(raw) : String(raw).trim() };
+      return wrong(nodeProblems(body.opcua, body.name), key);
+    },
+    body: (p) => ({ kind: holdsOf(p), opcua: p.opcua }),
+    next(prev) {
+      const { node, writable } = prev.opcua;
+      // A number or a name counts up; an id the server made up stays. A copied row never writes the node it is copied from.
+      const next = /(^|;)[is]=/.test(node) ? nextTopic(node) : node;
+      return { kind: holdsOf(prev), opcua: { ...prev.opcua, node: next, writable: writable && next !== node } };
+    },
+    writable: (p) => !!p.opcua.writable,
+  },
 };
+/** The field of a point where the source of a value of a connector of `kind` stands. */
+export const blockOf = (kind) => SOURCES[kind]?.block || kind;
 /** The kind of connector the value of a point comes from; '' for an internal one and for "Connected" and "Last error", which the service makes. */
-export const comesBy = (p) => Object.keys(SOURCES).find((kind) => p?.[kind]) || '';
-/** A value of the device or broker. */
+export const comesBy = (p) => Object.keys(SOURCES).find((kind) => p?.[blockOf(kind)]) || '';
+/** A value of the device, broker or server. */
 export const isValue = (p) => !!comesBy(p);
 /** Whether a rule may change it: an internal one, or a value of a connector that may be written. */
 export const writable = (p) => !p?.source || !!SOURCES[comesBy(p)]?.writable(p);
@@ -165,7 +203,7 @@ export function nextName(name, names) {
   }
 }
 
-/** A topic with its trailing number counted up, else as it is. */
+/** A topic or node id with its trailing number counted up, else as it is. */
 export function nextTopic(topic) {
   const m = tail(topic);
   return m ? m[1] + counted(m[2], 1) : topic;
@@ -193,7 +231,7 @@ export function freeAddress(m, from, points) {
 
 /**
  * `count` new data points after `last` (null: there is no value yet, Modbus only), among the points `own` of the connector:
- * { add: [{ name, kind (MQTT), unit, modbus | mqtt }] } as the service takes them, or { said } why they cannot be.
+ * { add: [{ name, kind (MQTT, OPC UA), unit, modbus | mqtt | opcua }] } as the service takes them, or { said } why they cannot be.
  */
 export function newRows(last, own, count) {
   const add = [];
@@ -251,5 +289,40 @@ export function foundRows(values, own) {
     if (taken(name)) name = nextName(name, names);
     names.push(name);
     return { name, kind: v.kind, unit: '', mqtt: { ...TOPIC, topic: v.topic, path: v.path } };
+  });
+}
+
+// ---------- what "Find nodes" found: the answer { nodes: [{ node, name, folder, type, value }], cut }, level by level
+
+/**
+ * The nodes under one node as items of the picker: a variable that a data point can hold is ticked, one that has nodes under it
+ * is a folder too, read by `open(node, id of the folder)`. What a point of `own` has already is locked. `at` is the id of the
+ * folder they are in: a folder is its way from the top, so a server whose nodes lead round in a circle makes no circle here.
+ */
+export function nodeItems({ nodes, cut }, own, open, at = 'folder') {
+  const have = new Set(own.map((p) => p.opcua?.node));
+  const items = [];
+  for (const n of nodes) {
+    const as = { name: n.name, search: n.node, tip: n.node };
+    if (n.type || !n.folder) {
+      items.push({ ...as, id: n.node, sub: n.value ?? '', icon: 'database', ...(have.has(n.node) ? { locked: 'Already there' } : n.type ? {} : { locked: 'Not a number, switch or text' }) });
+    }
+    if (n.folder) {
+      const id = `${at}\n${n.node}`;
+      items.push({ ...as, id, icon: 'folder', kids: () => open(n.node, id) });
+    }
+  }
+  if (cut) items.push({ id: `${at}|cut`, name: 'Not everything is shown: the server has more than 500 here.', locked: true, note: true });
+  return items;
+}
+
+/** The new points for the chosen nodes, named as the server names them; a name that is taken gets a number. */
+export function nodeRows(nodes, own) {
+  const names = own.map((p) => p.name);
+  return nodes.map((n) => {
+    let name = String(n.name).trim().slice(0, NAME_MOST).trim() || 'Value';
+    if (names.some((x) => x.toLowerCase() === name.toLowerCase())) name = nextName(name, names);
+    names.push(name);
+    return { name, kind: n.type, unit: '', opcua: { ...NODE, node: n.node } };
   });
 }

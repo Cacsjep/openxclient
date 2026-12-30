@@ -245,13 +245,13 @@ export const HELP = {
   },
   changed: {
     doc: 'data-points',
-    does: () => [{ p: 'Starts when a **data point** changes: by a rule, by hand or told by its connector. A value of a Modbus device or of an MQTT topic is a data point of its connector.' }],
+    does: () => [{ p: 'Starts when a **data point** changes: by a rule, by hand or told by its connector. A value of a Modbus device, of an MQTT topic or of a node of an OPC UA server is a data point of its connector.' }],
     use: (node) => [
       { ul: ['A number or a text is waited for to change, a switch also to go on or off.', 'A data point of a connector can also be waited for to be no longer current, or current again.'] },
       { p: ['The new value goes by the name in **Value name**: write ', { code: `{${node.name || 'value'}}` }, ' in a text or ask about it in “Compare”.'] },
       { quiet: 'The first value after the service starts or a connector is edited is no change.' },
     ],
-    limits: () => [{ lim: `A rule acts ${N.acts} times a minute, all nodes together · up to ${N.devicePoints} data points of Modbus and MQTT connectors together · a Modbus one is read every 1 to ${N.modbusEvery} s · an MQTT one can be old after up to ${N.mqttStale} minutes without a message · ${N.connectors} connectors of each kind.` }],
+    limits: () => [{ lim: `A rule acts ${N.acts} times a minute, all nodes together · up to ${N.devicePoints} data points of Modbus, MQTT and OPC UA connectors together · a Modbus one is read every 1 to ${N.modbusEvery} s · an MQTT one can be old after up to ${N.mqttStale} minutes without a message · ${N.connectors} connectors of each kind.` }],
   },
   mqtt: {
     doc: 'mqtt',
@@ -351,7 +351,7 @@ export const HELP = {
   },
   point: {
     doc: 'data-points',
-    does: () => [{ p: 'Changes a data point: counts a number up or down or sets it, switches an on/off point, or sets a text. A value of a Modbus device is a data point of its connector, and one that may be written is written to the device. A value of an MQTT topic with a **Send to** topic is sent there.' }],
+    does: () => [{ p: 'Changes a data point: counts a number up or down or sets it, switches an on/off point, or sets a text. A value of a Modbus device is a data point of its connector, and one that may be written is written to the device. A value of an MQTT topic with a **Send to** topic is sent there. A node of an OPC UA server that rules may write is written to the server.' }],
     use: () => [
       { ul: ['**Set** takes what is written here, or a value the event picked.', 'A picked value must suit the data point: a number for a number, `on`, `true`, `1`, `off`, `false` or `0` for a switch. Else the action is not carried out, and the run log says so.'] },
       { quiet: 'Data points are kept by the service. A rule’s “Compare” asks about them, and you can show one on a dashboard or a map.' },

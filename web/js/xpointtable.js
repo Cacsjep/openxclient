@@ -8,8 +8,8 @@ import { loadPoints, xpointsList, xpointsError, xconnectorsList, connectorTone, 
 import { pointsOf, stateOf } from './xconnectors.js';
 import { valueWords, markOld, oldSays, kindOf, removePoint } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
-import { findTopics, seenTopics } from './xfind.js';
-import { comesBy, isValue, editorOf, cellWords, cellChange, newRows, sendTopics, HOLDS, TABLES, TYPES } from './xrows.js';
+import { findTopics, findNodes, seenTopics } from './xfind.js';
+import { comesBy, blockOf, isValue, editorOf, cellWords, cellChange, newRows, sendTopics, HOLDS, TABLES, TYPES } from './xrows.js';
 import { QOS } from './xwords.js';
 
 // The width is fixed, so that nothing moves when a value changes or a cell is opened; wider than their sum they share the rest.
@@ -19,7 +19,7 @@ const CHANGED = col('changed', 'Last changed', 135);
 const setNumber = (label, more) => () => h('ak-field', { label, inputmode: 'decimal', ...more });
 const setWords = (label) => () => h('ak-field', { label, maxlength: '40' });
 const setChoice = (label, options) => () => h('ak-select', { label, value: String(options[0][0]) }, options.map(([v, says]) => h('option', { value: v }, says)));
-/** By kind of connector: the columns, what can be set for several rows ([column, label, the field that asks]), whether "Find topics" makes the first rows, whether the rows are given. */
+/** By kind of connector: the columns, what can be set for several rows ([column, label, the field that asks]), what finds the first rows at the server (its button and dialog), whether the rows are given. */
 const TABLES_OF = {
   modbus: {
     columns: [...NAME, col('device', 'Device', 70), col('table', 'Table', 130), col('address', 'Address', 85), col('type', 'Type', 85), col('order', 'Word order', 130),
@@ -30,7 +30,12 @@ const TABLES_OF = {
     columns: [...NAME, col('holds', 'Holds', 95), col('factor', 'Factor', 70), col('on', 'Word for on', 90), col('off', 'Word for off', 90),
       col('topic', 'Topic', 150), col('path', 'JSON path', 100), col('to', 'Send to', 130), col('qos', 'QoS', 60), col('stale', 'Old after (min)', 105), CHANGED],
     many: [['holds', 'Set holds…', setChoice('Holds', HOLDS)], ['factor', 'Set factor…', setNumber('Factor')], ['on', 'Set word for on…', setWords('Word for on')], ['off', 'Set word for off…', setWords('Word for off')], ['qos', 'Set QoS…', setChoice('QoS', QOS)], ['stale', 'Set old after…', setNumber('Old after', { unit: 'min', hint: '0: never' })]],
-    finds: true,
+    finds: { label: 'Find topics', open: findTopics },
+  },
+  opcUa: {
+    columns: [...NAME, col('node', 'Node', 260), col('holds', 'Holds', 95), col('factor', 'Factor', 70), col('writable', 'Write', 65), CHANGED],
+    many: [['holds', 'Set holds…', setChoice('Holds', HOLDS)], ['factor', 'Set factor…', setNumber('Factor')]],
+    finds: { label: 'Find nodes', open: findNodes },
   },
   email: { columns: [...NAME, CHANGED], many: [], fixed: true }, // "Connected" and "Last error" alone: no row is added
 };
@@ -63,7 +68,7 @@ export function pointTable() {
   const host = h('div', { class: 'xr-grid', density: 'compact' }); // scrolls; the buttons below it do not
   const addOne = h('button', { class: 'pill small', type: 'button', onclick: () => add(1) }, 'Add row');
   const addTen = h('button', { class: 'pill small', type: 'button', onclick: () => add(10) }, 'Add 10 rows');
-  const find = h('button', { class: 'pill small', type: 'button', onclick: () => findTopics(id, () => pointsOf(id)) }, icon('search'), 'Find topics');
+  const find = h('button', { class: 'pill small', type: 'button', onclick: () => TABLES_OF[kind].finds.open(id, () => pointsOf(id)) });
   const chosen = h('div', { class: 'xr-chosen', role: 'toolbar', 'aria-label': 'Selected rows', hidden: true });
   const addBar = h('div', { class: 'xr-addrows' }, addOne, addTen, find, chosen);
   const box = h('div', { class: 'xr-gridbox' }, host, addBar);
@@ -129,7 +134,7 @@ export function pointTable() {
         td.dataset.value = on ? '1' : '0';
       } else if (ed) {
         const words = cellWords(p, c.key, typed);
-        content = c.key === 'topic' || c.key === 'path' || c.key === 'to' ? h('span', { class: 'xr-topic', 'data-tip': words }, words) : h('span', {}, words);
+        content = c.key === 'topic' || c.key === 'path' || c.key === 'to' || c.key === 'node' ? h('span', { class: 'xr-topic', 'data-tip': words }, words) : h('span', {}, words);
       }
       const inside = td !== document.activeElement && td.contains(document.activeElement);
       fill(td, content, bad ? h('span', { class: 'xr-said', role: 'alert' }, bad.said) : null);
@@ -190,7 +195,7 @@ export function pointTable() {
         if (isValue(p)) body.append(row.tr);
         else body.insertBefore(row.tr, [...body.rows].find((tr) => tr.dataset.pinned === undefined) || null);
       }
-      const sign = JSON.stringify([p.name, p.unit, p.kind, p[comesBy(p)], pid === marked]);
+      const sign = JSON.stringify([p.name, p.unit, p.kind, p[blockOf(comesBy(p))], pid === marked]);
       if (row.sign !== sign) { row.sign = sign; unsorted = true; drawRow(row, p); } else paintLive(row, listed);
       row.tr.hidden = !matches(p.name, term);
       if (row.tr.hidden) selected.delete(pid);
@@ -212,6 +217,8 @@ export function pointTable() {
     const lastValue = list.some(isValue);
     const { finds } = TABLES_OF[kind];
     find.hidden = !finds;
+    // Written only when it changes: a press whose target is replaced gets no click.
+    if (finds && find.textContent !== finds.label) fill(find, icon('search'), finds.label);
     addTen.hidden = !!finds && !lastValue;
     addOne.disabled = addTen.disabled = busy;
     if (!current?.isConnected || current.closest('tr').hidden) roving(valueRows()[0]?.cells[1] || visible()[0]?.cells[1]);
@@ -600,8 +607,8 @@ export function pointTable() {
       const shown = valueRows();
       const listed = shown.length ? shown : [...body.rows].filter((tr) => tr.dataset.pinned === undefined);
       const last = (from && now(from)) || (listed.length ? now(listed[listed.length - 1].dataset.id) : null);
-      // A broker's first one has nothing to copy.
-      if (!last && TABLES_OF[kind].finds) { await findTopics(of, () => pointsOf(of)); return; }
+      // The first one of a broker or an OPC UA server has nothing to copy.
+      if (!last && TABLES_OF[kind].finds) { await TABLES_OF[kind].finds.open(of, () => pointsOf(of)); return; }
       const made = newRows(last, own, count);
       if (made.said) { toast(made.said, { kind: 'bad' }); return; }
       const answer = await post(`connectors/${of}/points/many`, { add: made.add });

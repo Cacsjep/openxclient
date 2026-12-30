@@ -40,9 +40,12 @@ use crate::xrules::{applied, as_number, is_action, new_event, point_of, set_from
 mod metadata;
 mod modbus;
 mod mqtt;
+mod opcua;
 mod session;
 
 use mqtt::{Following, Outgoing};
+// The crate has the same name.
+use self::opcua::Writer;
 
 pub const RULES_AT_MOST: usize = 200;
 /// The newest rows of each rule that the run log keeps, and of all of them together, for those of deleted rules.
@@ -288,6 +291,7 @@ struct Entered {
 #[derive(PartialEq)]
 enum Followed {
     Broker(Uuid),
+    Server(Uuid),
     Modbus(String),
     Metadata(String),
 }
@@ -679,6 +683,8 @@ pub struct XRules {
     again: Mutex<HashSet<Uuid>>,
     /// Who sends: by connector the way to the connection that is held to its broker.
     links: Mutex<HashMap<Uuid, mpsc::Sender<Outgoing>>>,
+    /// Who writes to an OPC UA server: by connector the session that is held with it.
+    writers: Mutex<HashMap<Uuid, Writer>>,
     /// The cameras that record for a while.
     recordings: crate::xrecord::Recordings,
     /// A rule, a connector or a point of one changed: the reading of Modbus devices and the following of metadata
@@ -725,6 +731,7 @@ impl XRules {
             modbus: xmodbus::Devices::default(),
             again: Mutex::new(HashSet::new()),
             links: Mutex::new(HashMap::new()),
+            writers: Mutex::new(HashMap::new()),
             recordings,
             poll: Notify::new(),
         })
@@ -1383,6 +1390,7 @@ impl XRules {
     async fn follow_connectors(self: Arc<Self>) {
         // Started again after a panic: the connections of before are gone, so every broker is connected anew.
         self.links().clear();
+        self.writers().clear();
         let mut tasks = JoinSet::new();
         let mut followed: HashMap<tokio::task::Id, Followed> = HashMap::new();
         loop {
@@ -1391,6 +1399,12 @@ impl XRules {
                     let (send, outbox) = mpsc::channel(OUTBOX);
                     free.insert(send);
                     followed.insert(tasks.spawn(self.clone().follow_broker(id, outbox)).id(), Followed::Broker(id));
+                }
+            }
+            for id in self.wanted_servers() {
+                let of = Followed::Server(id);
+                if !followed.values().any(|f| *f == of) {
+                    followed.insert(tasks.spawn(self.clone().follow_server(id)).id(), of);
                 }
             }
             for device in self.polled_devices() {
@@ -1703,6 +1717,7 @@ impl XRules {
                     return match &point.reads {
                         Some(Reads::Modbus(_)) => self.write_point(rule, node, how, picks, point, (*op, number, from.as_deref())).await,
                         Some(Reads::Mqtt(_)) => self.send_point(rule, node, how, picks, point, (*op, number, text.as_deref(), from.as_deref())).await,
+                        Some(Reads::OpcUa(_)) => self.set_node(rule, node, how, picks, point, (*op, number, text.as_deref(), from.as_deref())).await,
                         // "Connected" and "Last error".
                         None => Err(READ_ONLY.to_string()),
                     };
@@ -2034,15 +2049,7 @@ impl XRules {
         let topic = point.topic().filter(|t| !t.to.is_empty()).cloned().ok_or(READ_ONLY)?;
         let connector = self.usable(&source.connector.to_string())?;
         let broker = connector.mqtt().ok_or(NO_CONNECTOR)?;
-        let wanted = match from {
-            Some(from) => picked_value(point.kind, from, picks)?,
-            // A broker cannot be asked what the device holds: it is reckoned from what was heard last.
-            None if matches!(op, Op::Up | Op::Down | Op::Toggle) && point.state != State::Good => return Err("The data point has no current value to go on from".to_string()),
-            None => {
-                let filled = self.filled_text(rule, how, picks, text).await?;
-                applied(op, number, filled.as_deref(), &point.now()).ok_or(UNFIT)?
-            }
-        };
+        let wanted = self.wanted_of(rule, how, picks, &point, (op, number, text, from)).await?;
         let message = topic.message(&wanted).ok_or("The number is too large once it is divided by the factor")?;
         let result = self.publish(connector.id, &broker, message).await;
         let at = format!("{}/{}", rule.id, node.id);
@@ -2060,6 +2067,19 @@ impl XRules {
             format!("{} ({}) {}: {what}", connector.name, broker.address(), topic.to)
         });
         result.map(|sent| format!("{sent}: {}", match &wanted { Now::Text(text) => format!("“{}”", short(text)), other => other.to_string() }))
+    }
+
+    /// What a "Data point" action asks of a point whose device is not asked what it holds: up, down and toggle go on
+    /// from what came last.
+    async fn wanted_of(&self, rule: &Rule, how: &How, picks: &[Picked], point: &Point, (op, number, text, from): (Op, f64, Option<&str>, Option<&str>)) -> Result<Now, String> {
+        Ok(match from {
+            Some(from) => picked_value(point.kind, from, picks)?,
+            None if matches!(op, Op::Up | Op::Down | Op::Toggle) && point.state != State::Good => return Err("The data point has no current value to go on from".to_string()),
+            None => {
+                let filled = self.filled_text(rule, how, picks, text).await?;
+                applied(op, number, filled.as_deref(), &point.now()).ok_or(UNFIT)?
+            }
+        })
     }
 
     /// The text of a node with its places filled.

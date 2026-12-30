@@ -1,5 +1,5 @@
 // XRules: the dialog of a data point of a connector: its name, the unit of its value and where the value comes from, a
-// register of a Modbus device or a topic of an MQTT broker, which "Read now" tries before anything is kept. Its checks are
+// register of a Modbus device, a topic of an MQTT broker or a node of an OPC UA server, which "Read now" tries before anything is kept. Its checks are
 // in xcheck.js, the service judges.
 import { h, toast } from './util.js';
 import { post, put } from './api.js';
@@ -7,10 +7,10 @@ import { formDialog, suggest } from './ui.js';
 import { seenTopics } from './xfind.js';
 import { loadPoints, xconnectorsList } from './xstore.js';
 import { row, sect, field, choice, toggle } from './xnode.js';
-import { REGISTER, registerProblems, TOPIC, topicProblems } from './xcheck.js';
+import { REGISTER, registerProblems, TOPIC, topicProblems, NODE, NODE_MOST, nodeProblems } from './xcheck.js';
 import { kindOf, KIND_WORDS } from './xpoints.js';
 import { onBits, QOS } from './xwords.js';
-import { TABLES, TYPES, ORDERS, WRITTEN, sourceOf, topicOf, isWide, comesBy, sendTopics } from './xrows.js';
+import { TABLES, TYPES, ORDERS, WRITTEN, sourceOf, topicOf, nodeOf, isWide, comesBy, blockOf, sendTopics } from './xrows.js';
 
 /** The part of the form for a register: see PARTS. */
 function registerPart({ m, number, show, unitRow }) {
@@ -37,6 +37,13 @@ function registerPart({ m, number, show, unitRow }) {
   };
 }
 
+/** What a value holds, chosen where the server does not say it. */
+function holdsSeg(kind, set) {
+  const seg = h('ak-seg', { label: 'Holds', value: kind }, Object.entries(KIND_WORDS).map(([v, words]) => h('option', { value: v }, words)));
+  seg.addEventListener('change', (e) => set(String(e.detail ?? seg.value)));
+  return seg;
+}
+
 /** The part of the form for a topic: see PARTS. */
 function topicPart({ p, m, named, connector, input, number, fields, show, unitRow }) {
   let kind = kindOf(p);
@@ -46,8 +53,7 @@ function topicPart({ p, m, named, connector, input, number, fields, show, unitRo
     came.textContent = text;
     came.hidden = !text;
   };
-  const seg = h('ak-seg', { label: 'Holds', value: kind }, Object.entries(KIND_WORDS).map(([v, words]) => h('option', { value: v }, words)));
-  seg.addEventListener('change', (e) => { kind = String(e.detail ?? seg.value); show(); });
+  const seg = holdsSeg(kind, (v) => { kind = v; show(); });
   const topicRow = input('Topic', 'topic', { maxlength: '300', placeholder: 'site/sensor/temperature' });
   fields.topic.addEventListener('input', () => message()); // that was of another topic
   const factorRow = number('Factor', 'factor');
@@ -75,19 +81,37 @@ function topicPart({ p, m, named, connector, input, number, fields, show, unitRo
   };
 }
 
+/** The part of the form for a node of an OPC UA server: see PARTS. */
+function nodePart({ p, m, named, input, number, show, unitRow }) {
+  let kind = kindOf(p);
+  const seg = holdsSeg(kind, (v) => { kind = v; show(); });
+  const factorRow = number('Factor', 'factor');
+  return {
+    holds: row('Holds', seg),
+    part: sect('Node',
+      input('Node id', 'node', { maxlength: String(NODE_MOST), placeholder: 'ns=2;s=Counter' }),
+      factorRow, toggle('Rules may write it', m.writable, (v) => { m.writable = v; })),
+    problems: () => nodeProblems(nodeOf(m, kind), named()),
+    numbers: () => kind === 'number',
+    show() { unitRow.hidden = factorRow.hidden = kind !== 'number'; },
+    source: () => ({ kind, opcua: { ...nodeOf(m, kind), node: m.node.trim() } }),
+    reading: 'Reading…',
+  };
+}
+
 /**
  * By kind of connector: what a new point is read from, and the part of the form for it: { part, holds?, below? } its rows, problems()
  * what is wrong, numbers() whether the value is a number, show() shows and hides (not drawn anew: what is pressed keeps the focus),
  * source() what is sent of it, reading what "Read now" says meanwhile, message?(text) shows what came, ready?() once it is on the
  * page, answers how to end it.
  */
-const PARTS = { modbus: { fresh: REGISTER, form: registerPart }, mqtt: { fresh: TOPIC, form: topicPart } };
+const PARTS = { modbus: { fresh: REGISTER, form: registerPart }, mqtt: { fresh: TOPIC, form: topicPart }, opcUa: { fresh: NODE, form: nodePart } };
 
 /** The dialog of a new point of `connector` (its id), or of `p` to change. */
 export async function editConnectorPoint(connector, p = null) {
   const by = comesBy(p) || xconnectorsList()?.find((c) => String(c.id) === String(connector))?.kind;
   if (!PARTS[by]) return;
-  const m = { ...PARTS[by].fresh, ...p?.[by] };
+  const m = { ...PARTS[by].fresh, ...p?.[blockOf(by)] };
   let name = p?.name || '';
   let unit = p?.unit || '';
   const fields = {}; // by what the checks name

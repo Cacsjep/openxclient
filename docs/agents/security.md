@@ -637,4 +637,32 @@ What people write to each other (`api\forums.rs`, 4.5.18). Every route asks on e
 - **Limits** per user and minute and of what is kept: 2.5. No route is a tool of the assistant (`NOT_TOOLS`): a post is text
   of other people and could steer the model.
 
+### 5.18 OPC UA servers
+
+The data points of an OPC UA connector (`xopcua.rs`, 4.5.15) and the connector.
+
+- The server is a connector an administrator made; the address is always the saved connector's, never a request's ("Test",
+  "Read now" and "Find nodes" take the id of a connector). Its host is checked as that of a Modbus device (5.13), written
+  and resolved, and the address that was checked is the one dialled; what a server says its own address is is not used.
+  A rule writes only a data point an administrator made writable.
+- **Security** is the administrator's choice: none, sign, or sign and encrypt. With none everything, a password too,
+  may be read and changed on the way, as far as the server does not protect the password itself. The policy is the
+  strongest of Aes256_Sha256_RsaPss, Aes128_Sha256_RsaOaep and Basic256Sha256 that the server offers.
+- **The certificate of the server** is checked by OpenXClient, not by the library: what Windows trusts for the service's
+  account, in time and for that host name (no revocation check), unless the connector says "Allow untrusted certificate"
+  (off by default).
+- **Our own certificate and private key** are made at the first use in the folder `opcua` of the data folder, readable
+  as that folder is (2.4); all OPC UA connectors use it. A server that asks for a trusted client has to be told to
+  trust it. It is not in a backup: after a restore elsewhere a new one is made.
+- The password is sealed for the account of the service (`xhttp::Secret`), never in an answer, the log, Activity or an
+  error, and not taken along to another server, user or a weaker check (4.5.15). The library holds it in memory while a
+  session is open.
+- **What a server sends is hostile input** and is read by the library; over that: a node id is checked before the library
+  parses it, at most 500 children of a node are taken, names and texts are cut and cleaned (200 characters), requests
+  hold at most 500 nodes.
+- **The library has no limit of its own on every wait**: a connection is given 10 s in all, every call after it 10 s,
+  and it never connects again by itself; its task is ended with the session.
+- Nothing a model of the assistant can call makes, tries or uses a connector (`NOT_TOOLS`), and it is given no address
+  and no node of one.
+
 End of the guide.

@@ -1,4 +1,4 @@
-// XRules, the connectors: connections to devices and brokers, set up once, which the nodes of rules choose. A table with what the
+// XRules, the connectors: connections to devices, brokers and servers, set up once, which the nodes of rules choose. A table with what the
 // service last saw of each, and what is done to one from the table and the tree (xstore.js has the list).
 import { h, fill, icon, when, toast, matches, findToggle, kept, keep, byNameOf, plural } from './util.js';
 import { post, put, del } from './api.js';
@@ -7,18 +7,18 @@ import { loadConnectors, loadPoints, xpointsList, xconnectorsList, xconnectorsEr
 import { go } from './nav.js';
 import { onOff } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
-import { connectorProblems, addressOk } from './xcheck.js';
+import { connectorProblems, opcProblems, addressOk } from './xcheck.js';
 import { connectorFields, retype, RETYPE } from './xsecret.js';
 import { isValue } from './xrows.js';
 import { row, sect } from './xnode.js';
 
 export const CONNECTOR_GONE = 'This connector is gone.';
 const SORT = 'oxc.sort.xrules.connectors';
-export const KINDS = { modbus: 'Modbus TCP', mqtt: 'MQTT', email: 'Email' };
+export const KINDS = { modbus: 'Modbus TCP', mqtt: 'MQTT', opcUa: 'OPC UA', email: 'Email' };
 const MQTT_PORTS = { false: 1883, true: 8883 }; // the usual ones, by whether it is encrypted
 const MAIL_PORTS = { starttls: 587, tls: 465, none: 25 }; // and those of a mail server, by its encryption
-/** `host:port`, an IPv6 address in brackets. */
-export const addressOf = (c) => `${String(c.host).includes(':') && !String(c.host).startsWith('[') ? `[${c.host}]` : c.host}:${c.port}`;
+/** The address of an OPC UA server; else `host:port`, an IPv6 address in brackets. */
+export const addressOf = (c) => c.address || `${String(c.host).includes(':') && !String(c.host).startsWith('[') ? `[${c.host}]` : c.host}:${c.port}`;
 
 /** The data points of a connector among `points`: its values, then "Connected" and "Last error". */
 export function pointsOf(id, points = xpointsList() || []) {
@@ -52,8 +52,11 @@ export async function editConnector(c, kind) {
   const modbusPort = text('Port', String((c?.kind === 'modbus' && c.port) || 502), { type: 'number' });
   const tls = toggle('Encryption (TLS)', c?.tls);
   const mqttPort = text('Port', String((c?.kind === 'mqtt' && c.port) || MQTT_PORTS[!!c?.tls]), { type: 'number' });
-  const security = h('ak-select', { label: 'Encryption', value: c?.security || 'starttls' }, h('option', { value: 'starttls' }, 'STARTTLS'), h('option', { value: 'tls' }, 'TLS'), h('option', { value: 'none' }, 'None'));
-  const mailPort = text('Port', String((c?.kind === 'email' && c.port) || MAIL_PORTS[c?.security || 'starttls']), { type: 'number' });
+  const mailed = c?.kind === 'email' ? c.security : 'starttls';
+  const security = h('ak-select', { label: 'Encryption', value: mailed }, h('option', { value: 'starttls' }, 'STARTTLS'), h('option', { value: 'tls' }, 'TLS'), h('option', { value: 'none' }, 'None'));
+  const mailPort = text('Port', String((c?.kind === 'email' && c.port) || MAIL_PORTS[mailed]), { type: 'number' });
+  const address = text('Address', c?.address, { maxlength: '500', placeholder: 'opc.tcp://host:4840' });
+  const policy = h('ak-select', { label: 'Security', value: (c?.kind === 'opcUa' && c.security) || 'signEncrypt' }, h('option', { value: 'none' }, 'None'), h('option', { value: 'sign' }, 'Sign'), h('option', { value: 'signEncrypt' }, 'Sign and encrypt'));
   const from = text('Sender', c?.from, { maxlength: '254', placeholder: 'openxclient@vms.example' });
   const fromName = text('Sender name', c?.fromName, { maxlength: '100' });
   const perHour = text('Emails per hour at most', String(c?.perHour ?? 60), { type: 'number' });
@@ -67,34 +70,37 @@ export async function editConnector(c, kind) {
   const signRows = [row('User', user), row('Password', password)];
   const hostRow = row('Host', host);
   const secured = () => String(security.value || 'starttls');
-  /** What the kinds differ in: the field of the port, the sections below the name, the fields of them with a check, an example of a host (and what the field is called, where not "Host"), whether there is a password; of one that can be encrypted whether it is, and what is on the way. */
+  /** What the kinds differ in: the field of the port, the sections below the name, the fields of them with a check (and the check, where the server is not a host and a port), an example of a host (and what the field is called, where not "Host"), whether there is a password; of one that can be encrypted whether it is, what says how where that is a choice, and what is on the way. */
   const KIND_PARTS = {
     modbus: { port: modbusPort, rest: [['Device', hostRow, row('Port', modbusPort)]], example: '192.0.2.10' },
     mqtt: { port: mqttPort, rest: [['Broker', hostRow, row('Encryption (TLS)', tls), row('Port', mqttPort), trustRow, trusting], ['Sign-in', signRows], ['Messages', row('Status topic', statusTopic)]], checked: { statusTopic }, secret: true, example: '192.0.2.20', encrypted: () => !!tls.checked, sent: 'messages' },
+    opcUa: { rest: [['Server', row('Address', address), row('Security', policy), trustRow, trusting], ['Sign-in', signRows]], checked: { address }, check: (now) => opcProblems(now.address), secret: true, select: policy, encrypted: () => String(policy.value) !== 'none' || !!String(user.value || '').trim(), sent: 'values' },
     email: { port: mailPort, rest: [['Server', hostRow, row('Encryption', security), row('Port', mailPort), trustRow, trusting], ['Sign-in', signRows], ['Email', row('Sender', from), row('Sender name', fromName), row('Emails per hour at most', perHour)]], checked: { from, fromName, perHour }, secret: true, hostLabel: 'SMTP server', example: 'smtp.vms.example', encrypted: () => secured() !== 'none', sent: 'emails' },
   };
   const port = () => KIND_PARTS[of].port;
   /** The fields of the kind as they are typed. */
   const typed = () => {
     const signedIn = !!String(user.value || '').trim();
+    const at = port()?.value;
     return connectorFields({
-      kind: of, host: String(host.value || '').trim(), port: port().value === '' ? NaN : Number(port().value),
-      tls: !!tls.checked, security: secured(), anyCertificate: !!anyCertificate.checked, user: String(user.value || '').trim(),
+      kind: of, host: String(host.value || '').trim(), port: at === '' ? NaN : Number(at), address: String(address.value || '').trim(),
+      tls: !!tls.checked, security: String((KIND_PARTS[of].select || security).value || 'starttls'), anyCertificate: !!anyCertificate.checked, user: String(user.value || '').trim(),
       secret: !signedIn ? {} : password.value ? { value: String(password.value) } : c?.secret,
       statusTopic: String(statusTopic.value || '').trim(),
       from: String(from.value || '').trim(), fromName: String(fromName.value || '').trim(), perHour: perHour.value === '' ? NaN : Number(perHour.value),
     });
   };
-  const check = () => { const now = typed(); return connectorProblems(now.host, now.port, now.statusTopic, 'from' in now ? now : null); };
-  const marked = () => ({ host, port: port(), ...KIND_PARTS[of].checked });
+  const serverCheck = (now) => connectorProblems(now.host, now.port, now.statusTopic, 'from' in now ? now : null);
+  const check = () => (KIND_PARTS[of].check || serverCheck)(typed());
+  const marked = () => ({ ...(port() ? { host, port: port() } : {}), ...KIND_PARTS[of].checked });
   const mark = (key) => { marked()[key].error = check().find((p) => p.field === key)?.said || ''; };
-  for (const [key, el] of [['host', host], ['port', modbusPort], ['port', mqttPort], ['port', mailPort], ['statusTopic', statusTopic], ['from', from], ['fromName', fromName], ['perHour', perHour]]) {
+  for (const [key, el] of [['host', host], ['port', modbusPort], ['port', mqttPort], ['port', mailPort], ['statusTopic', statusTopic], ['from', from], ['fromName', fromName], ['perHour', perHour], ['address', address]]) {
     el.addEventListener('input', () => { el.error = ''; });
     el.addEventListener('change', () => mark(key));
   }
   /** A stored password is for the server it was typed for. */
   const markPassword = () => { password.error = KIND_PARTS[of].secret && retype(c, typed()) ? RETYPE : ''; };
-  for (const el of [host, mqttPort, mailPort, user, anyCertificate]) el.addEventListener('change', markPassword);
+  for (const el of [host, mqttPort, mailPort, address, user, anyCertificate]) el.addEventListener('change', markPassword);
   password.addEventListener('input', () => { password.error = ''; });
 
   const rest = h('div', { class: 'xr-rest' });
@@ -104,7 +110,7 @@ export async function editConnector(c, kind) {
     const words = KIND_PARTS[of].hostLabel || 'Host';
     hostRow.firstChild.textContent = words;
     host.setAttribute('label', words);
-    host.setAttribute('placeholder', KIND_PARTS[of].example);
+    host.setAttribute('placeholder', KIND_PARTS[of].example || '');
     trusting.textContent = `Self-signed, expired and wrong certificates are accepted: whoever is on the way can read and change the ${KIND_PARTS[of].sent} and the password.`;
     fill(rest, KIND_PARTS[of].rest.map(([caption, ...rows]) => sect(caption, ...rows)));
     showTrust();
@@ -125,7 +131,15 @@ export async function editConnector(c, kind) {
     showTrust();
     markPassword();
   });
+  policy.addEventListener('change', (e) => {
+    if (e.target !== policy) return;
+    policy.value = String(e.detail ?? policy.value);
+    showTrust();
+    markPassword();
+  });
   anyCertificate.addEventListener('change', showTrust);
+  // A password is encrypted for the server's certificate also where the messages are not.
+  user.addEventListener('input', showTrust);
   const chooser = c || kind ? null : h('ak-select', { label: 'Kind', value: of }, Object.entries(KINDS).map(([v, words]) => h('option', { value: v }, words)));
   chooser?.addEventListener('change', (e) => { if (e.target !== chooser) return; of = String(e.detail ?? chooser.value); draw(); });
   draw();
@@ -254,7 +268,7 @@ export function connectorsView({ told }) {
   function paint() {
     if (!xconnectorsList()) return fill(body, xconnectorsError() ? h('ak-empty', { heading: xconnectorsError() }) : h('ak-empty', { kind: 'loading', heading: 'Reading' }));
     if (!all().length) {
-      return fill(body, h('ak-empty', { heading: 'No connectors yet', text: 'A connector is a connection to a device, a broker or a mail server that rules use.' },
+      return fill(body, h('ak-empty', { heading: 'No connectors yet', text: 'A connector is a connection to a device, a broker, an OPC UA server or a mail server that rules use.' },
         h('button', { class: 'pill small', type: 'button', onclick: () => editConnector(null) }, 'New connector')));
     }
     const rows = [...all()].sort(byNameOf).filter((c) => matches(c.name, term))

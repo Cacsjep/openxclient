@@ -38,6 +38,7 @@ aes = "=0.9.4" # its AES-256 encryption of the login; in Cargo.lock already
 cbc = { version = "=0.2.1", default-features = false } # its CBC mode; the padding is our own (ISO 10126); in Cargo.lock already
 zeroize = "1" # passwords and tokens held in memory are overwritten when their session ends; rustls brings it anyway
 lettre = { version = "=0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-native-tls"] } # writes and sends the e-mails of XRules (xmail.rs); 0.11.26 or newer: older ones let text send SMTP commands of its own
+async-opcua = { version = "=0.20.1", default-features = false, features = ["client"] } # OPC UA for XRules (MPL-2.0, the owner's exception); exact, its next release changes the crypto API
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] } # a clock that tests can stop

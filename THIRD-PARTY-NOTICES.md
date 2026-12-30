@@ -59,6 +59,14 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## async-opcua 0.20.1
+
+- Where: compiled into `openxclient.exe`, the crates `async-opcua`, `async-opcua-client`, `async-opcua-core`,
+  `async-opcua-crypto`, `async-opcua-macros`, `async-opcua-nodes` and `async-opcua-types` of crates.io, unchanged. Used
+  by the OPC UA connectors of XRules.
+- Source: https://github.com/freeopcua/async-opcua (the version is the tag `0.20.1`; crates.io holds the same files)
+- Licence: MPL-2.0, https://www.mozilla.org/MPL/2.0/ . It covers these files only; OpenXClient's own code stays MIT.
+
 ## ONNX Runtime Web 1.31.1
 
 - Where: `web/vendor/onnxruntime/` (`ort.webgpu.min.mjs`, `ort-wasm-simd-threaded.asyncify.mjs`,

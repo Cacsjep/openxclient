@@ -1,5 +1,5 @@
 //! Connectors: a connection to a device that is set up once and that the nodes of XRules choose
-//! from a list: Modbus TCP (xmodbus.rs), MQTT brokers (xmqtt.rs) and mail servers (xmail.rs). How a connector is comes from real use only (`said`,
+//! from a list: Modbus TCP (xmodbus.rs), MQTT brokers (xmqtt.rs), OPC UA servers (xopcua.rs) and mail servers (xmail.rs). How a connector is comes from real use only (`said`,
 //! `state`); nothing of that is kept in the database, but for its two data points (points.rs): "Connected" and "Last
 //! error". The values of a Modbus device and of a broker's topics are data points of its connector too. The troubles of the last hours are in memory.
 
@@ -19,6 +19,7 @@ use crate::xhttp::{self, KeptFor};
 use crate::xmail;
 use crate::xmodbus::{device_of, Target};
 use crate::xmqtt;
+use crate::xopcua;
 
 pub const AT_MOST_OF_A_KIND: usize = 32;
 pub const NAME_MOST: usize = 60;
@@ -52,6 +53,44 @@ pub enum Kind {
     Modbus { host: String, port: u32 },
     Mqtt(Box<Mqtt>),
     Email(Box<Email>),
+    OpcUa(Box<OpcUa>),
+}
+
+/// An OPC UA server.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OpcUa {
+    /// `opc.tcp://host:port/path`.
+    pub address: String,
+    pub security: xopcua::Security,
+    pub any_certificate: bool,
+    /// Empty: anonymous.
+    pub user: String,
+    pub secret: xhttp::Secret,
+}
+
+impl OpcUa {
+    /// One server, however its address is written.
+    fn server(&self) -> String {
+        xopcua::address(&self.address).map_or_else(|_| self.address.clone(), |a| format!("{}{}", device_of(&a.host, u32::from(a.port)), a.path))
+    }
+
+    fn kept_for(&self) -> KeptFor<'_, String> {
+        KeptFor { server: self.server(), user: &self.user, encrypted: self.security == xopcua::Security::SignEncrypt, any_certificate: self.any_certificate }
+    }
+
+    /// As `Mqtt::keep`.
+    fn keep(&mut self, old: Option<&OpcUa>) -> Result<(), &'static str> {
+        if self.user.is_empty() {
+            return Ok(());
+        }
+        let old = old.filter(|o| !o.secret.sealed.is_empty());
+        if self.secret.value.is_empty() && old.is_some_and(|o| !o.kept_for().allows(&self.kept_for())) {
+            return Err(PASSWORD_AGAIN);
+        }
+        self.secret.keep(old.map(|o| &o.secret));
+        Ok(())
+    }
 }
 
 /// An MQTT broker.
@@ -139,6 +178,7 @@ impl Kind {
             Kind::Modbus { .. } => "modbus",
             Kind::Mqtt(_) => "mqtt",
             Kind::Email(_) => "email",
+            Kind::OpcUa(_) => "opcUa",
         }
     }
 
@@ -148,6 +188,7 @@ impl Kind {
             Kind::Modbus { .. } => "Modbus",
             Kind::Mqtt(_) => "MQTT",
             Kind::Email(_) => "email",
+            Kind::OpcUa(_) => "OPC UA",
         }
     }
 
@@ -157,7 +198,7 @@ impl Kind {
         match self {
             Kind::Modbus { .. } => false,
             // A mail server gives no values; its one connection answers or it does not.
-            Kind::Mqtt(_) | Kind::Email(_) => true,
+            Kind::Mqtt(_) | Kind::Email(_) | Kind::OpcUa(_) => true,
         }
     }
 }
@@ -179,8 +220,14 @@ impl Connector {
     pub fn modbus(&self) -> Option<Target> {
         match &self.kind {
             Kind::Modbus { host, port } => Some(Target { host: host.clone(), port: *port }),
-            Kind::Mqtt(_) | Kind::Email(_) => None,
+            Kind::Mqtt(_) | Kind::Email(_) | Kind::OpcUa(_) => None,
         }
+    }
+
+    /// The server of an OPC UA connector.
+    pub fn opcua(&self) -> Option<&OpcUa> {
+        let Kind::OpcUa(o) = &self.kind else { return None };
+        Some(o)
     }
 
     /// The broker of an MQTT connector.
@@ -195,12 +242,13 @@ impl Connector {
         Some(xmail::Server { host: e.host.clone(), port: e.port, security: e.security, any_certificate: e.any_certificate, user: e.user.clone(), password: e.secret.clone(), from: e.from.clone(), from_name: e.from_name.clone(), per_hour: e.per_hour })
     }
 
-    /// `host:port`, for Activity and the log.
+    /// `host:port`, of an OPC UA server its address, for Activity and the log.
     pub fn address(&self) -> String {
         match &self.kind {
             Kind::Modbus { host, port } => device_of(host, *port),
             Kind::Mqtt(m) => device_of(&m.host, m.port),
             Kind::Email(e) => device_of(&e.host, e.port),
+            Kind::OpcUa(o) => o.address.clone(),
         }
     }
 }
@@ -372,6 +420,17 @@ fn tidy(kind: &mut Kind) -> Result<(), &'static str> {
             }
             Ok(())
         }
+        Kind::OpcUa(o) => {
+            o.address = o.address.trim().to_string();
+            if o.address.is_empty() {
+                return Err("A connector needs an address.");
+            }
+            let mut at = xopcua::address(&o.address)?;
+            tidy_host(&mut at.host, u32::from(at.port))?;
+            // The certificate of a server is looked at only where the messages are protected, or a password is sent.
+            o.any_certificate &= o.security != xopcua::Security::None || !o.user.trim().is_empty();
+            tidy_login(&mut o.user, &mut o.secret)
+        }
     }
 }
 
@@ -412,7 +471,7 @@ fn tidy_host(host: &mut String, port: u32) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The password of a broker or a mail server: kept where none was typed, and sealed.
+/// The password of a broker, a mail server or an OPC UA server: kept where none was typed, and sealed.
 fn settle(kind: &mut Kind, old: Option<&Kind>) -> Result<(), Refused> {
     let secret = match kind {
         Kind::Modbus { .. } => return Ok(()),
@@ -431,6 +490,14 @@ fn settle(kind: &mut Kind, old: Option<&Kind>) -> Result<(), Refused> {
             };
             email.keep(old).map_err(Refused::Invalid)?;
             &mut email.secret
+        }
+        Kind::OpcUa(server) => {
+            let old = match old {
+                Some(Kind::OpcUa(old)) => Some(old.as_ref()),
+                _ => None,
+            };
+            server.keep(old).map_err(Refused::Invalid)?;
+            &mut server.secret
         }
     };
     secret.seal().map_err(Refused::Store)
@@ -836,6 +903,34 @@ mod tests {
         // No user: no password is kept.
         let open = hub.edit(made.id, "Broker".into(), true, mqtt("192.0.2.22", "", "")).unwrap();
         assert!(!open.mqtt().unwrap().password.there());
+    }
+
+    fn opcua(address: &str, security: crate::xopcua::Security, user: &str, password: &str) -> Kind {
+        let secret = xhttp::Secret { value: password.into(), ..Default::default() };
+        Kind::OpcUa(Box::new(OpcUa { address: address.into(), security, any_certificate: false, user: user.into(), secret }))
+    }
+
+    #[test]
+    fn the_password_of_an_opcua_server_is_sealed_and_kept_only_for_what_it_was_typed_for() {
+        use crate::xopcua::Security;
+        let store = temp_store("connectors-opcua");
+        let (_, hub) = hub_on(store.clone());
+        let at = |address: &str, security, user: &str, password: &str| opcua(address, security, user, password);
+        let made = hub.add("Plant".into(), true, at("opc.tcp://192.0.2.30", Security::SignEncrypt, "u", "Invented-Pw-1")).unwrap();
+        assert_eq!(made.opcua().unwrap().secret.open().as_deref(), Some("Invented-Pw-1"));
+        assert!(!serde_json::to_string(&store.connectors()).unwrap().contains("Invented"));
+        let json = serde_json::to_value(&made).unwrap();
+        assert_eq!((&json["kind"], &json["address"], &json["security"], &json["anyCertificate"]), (&serde_json::json!("opcUa"), &serde_json::json!("opc.tcp://192.0.2.30"), &serde_json::json!("signEncrypt"), &serde_json::json!(false)));
+        assert_eq!(serde_json::from_value::<Connector>(json).unwrap(), made);
+        // The same server written with its port.
+        assert!(hub.edit(made.id, "Plant".into(), true, at("opc.tcp://192.0.2.30:4840/", Security::SignEncrypt, "u", "")).is_ok());
+        for (address, security) in [("opc.tcp://192.0.2.31", Security::SignEncrypt), ("opc.tcp://192.0.2.30", Security::Sign)] {
+            assert_eq!(hub.edit(made.id, "Plant".into(), true, at(address, security, "u", "")), Err(Refused::Invalid(PASSWORD_AGAIN)));
+        }
+        let open = hub.edit(made.id, "Plant".into(), true, at("opc.tcp://192.0.2.32", Security::None, "", "")).unwrap();
+        assert!(!open.opcua().unwrap().secret.there());
+        assert_eq!(tidy(&mut at("opc.tcp://169.254.1.1", Security::None, "", "")), Err("The host of a connector cannot be called."));
+        assert_eq!(tidy(&mut at(" ", Security::None, "", "")), Err("A connector needs an address."));
     }
 
     #[test]

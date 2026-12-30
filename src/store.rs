@@ -15,6 +15,8 @@ use crate::models::*;
 use crate::win;
 
 pub struct Store {
+    /// The data folder: where the database lies.
+    folder: std::path::PathBuf,
     db: Mutex<Connection>,
     /// A second connection to the same file that cannot write, behind a lock of its own: the long
     /// readings (the activity, `describe`, the measuring of `trim_audit`) go through it, so that no
@@ -145,7 +147,11 @@ impl Store {
         db.execute("INSERT OR IGNORE INTO tile_servers(id, json) VALUES(?1, ?2)", params![local.id.to_string(), json]).map_err(|e| format!("Cannot set up the database: {e}"))?;
         let long = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
         let audit_rows = db.query_row("SELECT count(*) FROM audit", [], |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as u64);
-        Ok(Store { db: Mutex::new(db), long: Mutex::new(long), audit_rows: audit_rows.into(), edit: Mutex::new(()), changes: Default::default(), has_connection: Default::default(), unreadable_said: std::sync::atomic::AtomicBool::new(false) })
+        Ok(Store { folder: path.parent().map(Path::to_path_buf).unwrap_or_default(), db: Mutex::new(db), long: Mutex::new(long), audit_rows: audit_rows.into(), edit: Mutex::new(()), changes: Default::default(), has_connection: Default::default(), unreadable_said: std::sync::atomic::AtomicBool::new(false) })
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     pub(crate) fn db(&self) -> std::sync::MutexGuard<'_, Connection> {

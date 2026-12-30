@@ -1,6 +1,6 @@
 ---
 title: XRules
-description: Build your own rules from events, Modbus, MQTT, time, logic and actions on a canvas and watch them work.
+description: Build your own rules from events, Modbus, MQTT, OPC UA, time, logic and actions on a canvas and watch them work.
 ---
 
 **XRules** is a folder under **Rules and events** in the tree. It is OpenXClient's own rule engine: rules of boxes joined by
@@ -68,7 +68,7 @@ Events:
 - **HTTP request arrives**: another program or a device calls the address of the node, see
   [HTTP requests](#http-requests).
 - **MQTT message arrives**: a message of a topic at a broker, see [MQTT](#mqtt).
-- **Data point changes**: the value of a [data point](#data-points), also one of a [Modbus](#modbus) device or an [MQTT](#mqtt) topic, changes, an on/off one goes on or off, or the value of
+- **Data point changes**: the value of a [data point](#data-points), also one of a [Modbus](#modbus) device, an [MQTT](#mqtt) topic or an [OPC UA](#opc-ua) server, changes, an on/off one goes on or off, or the value of
   a point of a connector is lost or there again. It gives the value under a name of your choice.
 - **Metadata arrives**: follows a metadata device and starts when it sends an object or an event you chose, see
   [Metadata arrives](#metadata-arrives).
@@ -108,7 +108,7 @@ Actions:
   [Recording a camera](#recording-a-camera).
 - **Change a data point**: counts a number up or down or sets it, switches an on/off data point on, off or over, or sets a text.
   It can set any of them from a value picked [from an HTTP request](#values-from-a-request) or
-  [from metadata](#metadata-arrives). One of a [Modbus](#modbus) device is written to the device.
+  [from metadata](#metadata-arrives). One of a [Modbus](#modbus) device or an [OPC UA](#opc-ua) server is written to it.
 - **Send an HTTP request**: a GET or POST to an address, see [HTTP requests](#http-requests).
 - **Send MQTT message**: sends a message to a broker, see [MQTT](#mqtt).
 - **Send an email**: an email, with pictures of cameras if you like, see [Email](#email).
@@ -203,15 +203,16 @@ for secrets: every administrator can read them.
 
 ## Connectors
 
-A **connector** is a connection to a device, an MQTT broker or a mail server that rules use: it is set up once, and the nodes choose it from a list.
+A **connector** is a connection to a device, an MQTT broker, an OPC UA server or a mail server that rules use: it is set up once, and the nodes choose it from a list.
 **Connectors** in the folder lists them; **New connector** makes one, and so does **New connector…** in the list of a node.
 It has a name, the **Host** (a name or an IP address) and the **Port**: for [Modbus](#modbus) usually 502, for
-[MQTT](#connect-to-a-broker) 1883, or 8883 with encryption, for [Email](#connect-to-a-mail-server) 587, 465 or 25. A change of a connector holds for all rules at once.
+[MQTT](#connect-to-a-broker) 1883, or 8883 with encryption, for [Email](#connect-to-a-mail-server) 587, 465 or 25. An [OPC UA](#connect-to-a-server)
+connector has an **Address** instead. A change of a connector holds for all rules at once.
 A number above 1,000,000,000,000 that comes from a connector is refused with an error.
 
 - **State** says whether the last exchange worked (**Connected**, else **Not connected**, for email **Failed**); point at it for why, and since when. In the tree its icon is
   green while it is connected and red while it is not. A Modbus device nothing is read from is tried every 30 seconds.
-- **Test** connects, for MQTT and email with the sign-in, and closes the connection again. Nothing is read, written or sent.
+- **Test** connects, for MQTT, OPC UA and email with the sign-in, and closes the connection again. Nothing is read, written or sent.
 - The switch in the list, or **Enabled** under **Edit**, turns a connector off: nothing is read or arrives, its actions fail, and the nodes say so. The rules stay on.
 - **Used by** says how many rules use it or one of its data points. Such a connector cannot be deleted.
 
@@ -230,6 +231,8 @@ top and can be neither changed nor deleted.
 
 - **Add row** copies the last row with the next free address and the next name, such as "Temp 2" after "Temp 1"; **Add 10 rows** does it ten times.
   At a broker the topic and **Send to** are counted up instead; where that is not clear, **Send to** stays empty.
+  At an OPC UA server the number at the end of the node id is counted up; where there is none, the node stays the same and
+  the copy is not one that rules may write.
 - Tick rows, or press them with Ctrl or Shift, and change one setting of all of them, such as the type or the factor, or delete them, with the buttons below the table or a right-click.
 - Right-click one row for **Edit…**, the form with **Read now**, for **Duplicate** and for **Delete…**.
 
@@ -458,6 +461,42 @@ sure that it arrived, so a rule may then run twice.
 A message is sent once and not kept for later: without a connection the action fails, and the run log says why. A rule
 that sends what it waits for itself cannot be saved at all.
 
+## OPC UA
+
+XRules reads and writes values of an **OPC UA** server, such as a machine controller or a building system.
+
+### Connect to a server
+
+An OPC UA [connector](#connectors) names the server:
+
+- **Address**: such as `opc.tcp://host:4840`, with a path where the server has one. It begins with `opc.tcp://`.
+- **Security**: **None** sends everything as it is, the password too. **Sign** lets each side see that no message was
+  changed on the way. **Sign and encrypt** also keeps others from reading the messages.
+- With **Sign** or **Sign and encrypt** the server must accept the certificate of OpenXClient. Most servers put a client
+  certificate they do not know into a list of **rejected** ones: their administrator moves it to the **trusted** ones, and
+  then the connection works.
+- **Allow untrusted certificate** is about the certificate of the server. While it is off, only a certificate is accepted
+  that Windows trusts on the computer of OpenXClient and that names the host. While it is on, any certificate is accepted,
+  and whoever is on the way can read and change the values and the password.
+- **User** and **Password**, if the server asks for them. The password is stored encrypted and never shown again; type it
+  again when you change the address or the user, set **Security** to **None** or allow an untrusted certificate.
+
+### Values of nodes
+
+A value of the server is a [data point](#data-points) of the connector. Open the page of the connector and press **Find
+nodes**: it shows what the server has, level by level. Press a folder to open it, tick the values you want and press
+**Add**. Each becomes a data point with the name the server gives it, which rules may not write yet. The search looks
+through what you have opened. Of one folder the first 500 entries are shown.
+
+For a node you know, right-click the connector and choose **New data point…**, which asks for:
+
+- **Holds**: a number, on or off, or a text. It can be changed as long as no rule uses the data point.
+- **Node id**: as the server writes it, such as `ns=2;s=Counter` or `i=2258`.
+- **Factor**: a number is what the server says times this.
+- **Rules may write it**: the action **Change a data point** then switches or sets it on the server.
+
+**Read now** reads the node once and shows what it got, before you save.
+
 ## Email
 
 XRules sends emails through a mail server you have, such as the one of your company or of your provider.
@@ -502,7 +541,7 @@ The pictures leave your system by email: whoever gets or forwards it sees them, 
 **Data points** are values the service keeps. Its page lists them, with a search by name and
 **New data point** at the bottom; a press on a column head sorts the list, and pressing a point in the tree marks it there. A data point is a **number** (with a unit if
 you like), **on or off**, or a **text** of one line with up to 200 characters. Which of the three is chosen when it is made
-and cannot be changed, but for a value of an [MQTT connector](#values-of-topics). Rules change and compare them (**Choose…** in a node opens a list with a search, grouped by connector), and you can set a value by hand: a number with **Set value…**, the
+and cannot be changed, but for a value of an [MQTT](#values-of-topics) or [OPC UA](#values-of-nodes) connector. Rules change and compare them (**Choose…** in a node opens a list with a search, grouped by connector), and you can set a value by hand: a number with **Set value…**, the
 others in their row. A data point that a rule uses cannot be deleted. A rule cannot change a data point whose change starts it.
 [Connectors](#is-it-connected) have data points too, named as `Meter room / Connected`. When the value of one is not current, dashboards
 and maps show the last one dimmed with the time, and **Compare a data point** is never true for it. You can also show one on a
@@ -512,8 +551,11 @@ deleting it says where it was shown.
 ## Limits
 
 - 200 rules, 40 nodes in a rule, 500 data points of your own and 500 values of connectors.
-- 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus and 32 MQTT connectors.
+- 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus, 32 MQTT and 32 OPC UA connectors.
 - MQTT: a topic of 300 characters, a sent message of 8 KB, an arriving one of 128 KB.
+- OPC UA: only single values that are a number, on or off, or a text (no arrays, no structures). No events or alarms of
+  the server, no method calls, no sign-in with a user certificate and no security policies with elliptic curves. The
+  security policy is the strongest the server offers and cannot be chosen.
 - Email: 20 recipients, 4 pictures, a subject of 200 characters and a text of 8 KB; each connector sends at most the emails an hour set on it; 32 email connectors.
 - 32 different metadata devices named by rules that are on.
 - A rule that reaches its actions, or puts an event into a **Wait**, more than 60 times in a minute pauses for a minute. It stays switched on; beside the switch stands until when it is paused, and

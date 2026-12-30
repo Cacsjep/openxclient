@@ -4089,6 +4089,7 @@ pub fn routes() -> Router<App> {
         .route("/api/connectors/{id}/points/many", post(connectors::many_points))
         .route("/api/connectors/{id}/points/read", post(connectors::read_point))
         .route("/api/connectors/{id}/topics", post(connectors::find_topics))
+        .route("/api/connectors/{id}/nodes", post(connectors::find_nodes))
         .route("/api/warnings/dismiss", post(warnings::dismiss))
         .route("/api/workschedules", post(save_work_schedule))
         .route("/api/workschedules/{id}", delete(delete_work_schedule))
@@ -6920,7 +6921,7 @@ mod tests {
         const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
         const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
         const DRIVER: &str = "9b7c3a52-4b1e-4c57-9a35-2f6f3c1f7a11";
-        let secrets = ["Disk-Secret-8824", "Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823", "Assistant-Secret-8825", "Check-Secret-8826", "Export-Secret-8827", "Hook-Secret-8828", "Call-Secret-8829", "Mqtt-Secret-8830", "Mail-Secret-8831"];
+        let secrets = ["Disk-Secret-8824", "Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823", "Assistant-Secret-8825", "Check-Secret-8826", "Export-Secret-8827", "Hook-Secret-8828", "Call-Secret-8829", "OpcUa-Secret-8832", "Mqtt-Secret-8830", "Mail-Secret-8831"];
         // A device that asks for a login and says back whatever it is sent, the login included.
         let echoing = crate::rtspcheck::fake::device(|request| {
             let said = if request.starts_with("POST ") {
@@ -6977,6 +6978,8 @@ mod tests {
             ("POST", "/api/xrules".into(), json!({ "name": "Gate 2", "enabled": false, "nodes": [{ "id": "c", "x": 0, "y": 0, "kind": "http", "url": "ftp://vms.example", "auth": "bearer", "secret": { "value": "Call-Secret-8829" } }] }).to_string()),
             ("POST", "/api/connectors".into(), json!({ "name": "Broker", "kind": "mqtt", "host": "127.0.0.1", "port": 9, "user": "u", "secret": { "value": "Mqtt-Secret-8830" } }).to_string()),
             ("POST", "/api/connectors".into(), json!({ "name": "Broker", "kind": "mqtt", "host": "127.0.0.1", "port": 9, "user": "u", "secret": { "value": "Mqtt-Secret-8830" } }).to_string()),
+            ("POST", "/api/connectors".into(), json!({ "name": "Plant", "kind": "opcUa", "address": "opc.tcp://127.0.0.1:9", "user": "u", "secret": { "value": "OpcUa-Secret-8832" } }).to_string()),
+            ("POST", "/api/connectors".into(), json!({ "name": "Plant", "kind": "opcUa", "address": "opc.tcp://127.0.0.1:9", "user": "u", "secret": { "value": "OpcUa-Secret-8832" } }).to_string()),
             ("POST", "/api/connectors".into(), json!({ "name": "Mail", "kind": "email", "host": "127.0.0.1", "port": 9, "security": "none", "user": "u", "secret": { "value": "Mail-Secret-8831" }, "from": "vms@vms.example" }).to_string()),
             ("POST", "/api/connectors".into(), json!({ "name": "Mail", "kind": "email", "host": "127.0.0.1", "port": 9, "security": "none", "user": "u", "secret": { "value": "Mail-Secret-8831" }, "from": "vms@vms.example" }).to_string()),
             ("POST", "/api/privacy/approve".into(), json!({ "camera": "cccccccc-0000-4000-8000-000000000001", "username": "approver", "password": "Approve-Secret-8823" }).to_string()),
@@ -12456,6 +12459,32 @@ mod tests {
         let (_, listed) = ask_json(at, "GET", "/api/connectors", &me[..1], "").await;
         assert!(activity.contains("host: \"127.0.0.1\" -> \"192.0.2.20\"; password changed"), "{activity}");
         assert!(!activity.contains("Invented") && !listed.to_string().contains("Invented") && !listed.to_string().contains("sealed"), "{activity} {listed}");
+    }
+
+    #[tokio::test]
+    async fn an_opcua_connector_never_tells_its_password_and_its_data_points_read_nodes() {
+        let (app, at) = served("connectors-opcua-routes", None, true).await;
+        // An administrator of its own: the changes a minute are counted by the user's name, over all tests.
+        sign_in(&app, "nodes", "node owner", true, "http://127.0.0.1:9");
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
+        let (json_type, admin, plain) = (("Content-Type", "application/json"), ("Cookie", "oxc_session=nodes"), ("Cookie", "oxc_session=plain"));
+        let me = [admin, json_type];
+        let asked = json!({ "name": "Plant", "kind": "opcUa", "enabled": false, "address": "opc.tcp://192.0.2.9", "security": "sign", "user": "u", "secret": { "value": "Invented-Pw-1" } });
+        let (status, made) = ask_json(at, "POST", "/api/connectors", &me, &asked.to_string()).await;
+        assert_eq!((status, &made["kind"], &made["address"], &made["security"], &made["secret"]), (200, &json!("opcUa"), &json!("opc.tcp://192.0.2.9"), &json!("sign"), &json!({ "set": true })), "{made}");
+        let id = made["id"].as_str().unwrap();
+        let (points, nodes) = (format!("/api/connectors/{id}/points"), format!("/api/connectors/{id}/nodes"));
+        assert_eq!(ask(at, "POST", &nodes, &[plain, json_type], "{}").await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask(at, "POST", &nodes, &me, r#"{"node":"Counter"}"#).await, (400, "A node is a node id such as ns=2;s=Counter or i=2258.".into()));
+        let point = |name: &str, block: Value| json!({ "name": name, "kind": "number", "opcua": block }).to_string();
+        let (status, held) = ask_json(at, "POST", &points, &me, &point("Counter", json!({ "node": "ns=2;s=Counter", "writable": true }))).await;
+        assert_eq!((status, &held["shown"], &held["opcua"]), (200, &json!("Plant / Counter"), &json!({ "node": "ns=2;s=Counter", "factor": 1.0, "writable": true })), "{held}");
+        assert_eq!(ask(at, "POST", &points, &me, &json!({ "name": "Odd", "modbus": {} }).to_string()).await, (400, "A data point of an OPC UA connector reads a node, no register and no topic.".into()));
+        assert_eq!(ask(at, "POST", &points, &me, &point("Odd", json!({ "node": "Counter" }))).await.0, 400);
+        let (_, meter) = ask_json(at, "POST", "/api/connectors", &me, &json!({ "name": "Meter", "kind": "modbus", "host": "192.0.2.1", "port": 502 }).to_string()).await;
+        assert_eq!(ask(at, "POST", &format!("/api/connectors/{}/nodes", meter["id"].as_str().unwrap()), &me, "{}").await, (400, "Only an OPC UA connector has nodes.".into()));
+        let (_, listed) = ask_json(at, "GET", "/api/connectors", &[admin], "").await;
+        assert!(!listed.to_string().contains("Invented"), "{listed}");
     }
 
     #[tokio::test]

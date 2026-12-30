@@ -41,6 +41,96 @@ pub fn exclusive_address(socket: &impl std::os::windows::io::AsRawSocket) -> std
 extern "system" {
     fn CryptProtectData(data: *const Blob, description: *const u16, entropy: *const Blob, reserved: *mut c_void, prompt: *mut c_void, flags: u32, out: *mut Blob) -> i32;
     fn CryptUnprotectData(data: *const Blob, description: *mut *mut u16, entropy: *const Blob, reserved: *mut c_void, prompt: *mut c_void, flags: u32, out: *mut Blob) -> i32;
+    fn CertCreateCertificateContext(encoding: u32, der: *const u8, len: u32) -> *const c_void;
+    fn CertFreeCertificateContext(certificate: *const c_void) -> i32;
+    fn CertGetCertificateChain(engine: *mut c_void, certificate: *const c_void, time: *const c_void, more: *mut c_void, para: *const ChainPara, flags: u32, reserved: *mut c_void, chain: *mut *const c_void) -> i32;
+    fn CertFreeCertificateChain(chain: *const c_void);
+    fn CertVerifyCertificateChainPolicy(policy: usize, chain: *const c_void, para: *const ChainPolicyPara, status: *mut ChainPolicyStatus) -> i32;
+}
+
+/// CERT_CHAIN_PARA in its first form: no usage asked of the chain itself.
+#[repr(C)]
+struct ChainPara {
+    size: u32,
+    usage_type: u32,
+    usages: u32,
+    usage_list: *mut c_void,
+}
+
+/// CERT_CHAIN_POLICY_PARA.
+#[repr(C)]
+struct ChainPolicyPara {
+    size: u32,
+    flags: u32,
+    extra: *mut c_void,
+}
+
+/// CERT_CHAIN_POLICY_STATUS.
+#[repr(C)]
+struct ChainPolicyStatus {
+    size: u32,
+    error: u32,
+    chain: i32,
+    element: i32,
+    extra: *mut c_void,
+}
+
+/// SSL_EXTRA_CERT_CHAIN_POLICY_PARA: the chain is that of a server of this name.
+#[repr(C)]
+struct SslPolicyPara {
+    size: u32,
+    auth_type: u32,
+    checks: u32,
+    server_name: *const u16,
+}
+
+/// Whether Windows trusts this certificate (DER) as that of the server `host`, for the account the service runs as:
+/// a chain to a root it trusts, in time, for a server, with that name in it. The same question a TLS connection asks,
+/// for a certificate that comes another way (OPC UA). Err is the sentence why not. Nothing is asked of the network
+/// (no revocation check).
+pub fn certificate_trusted(der: &[u8], host: &str) -> Result<(), String> {
+    const X509_AND_PKCS7: u32 = 0x0001_0001;
+    const CERT_CHAIN_POLICY_SSL: usize = 4;
+    const AUTHTYPE_SERVER: u32 = 2;
+    let no_certificate = || "What the server sent is not a certificate.".to_string();
+    let len = u32::try_from(der.len()).map_err(|_| no_certificate())?;
+    let name = wide(host);
+    // SAFETY: `der` lives through the first call, which copies it; the context and the chain are freed on every way
+    // out; the structures and `name` live through the calls that read them and carry their own sizes.
+    let error = unsafe {
+        let certificate = CertCreateCertificateContext(X509_AND_PKCS7, der.as_ptr(), len);
+        if certificate.is_null() {
+            return Err(no_certificate());
+        }
+        let para = ChainPara { size: std::mem::size_of::<ChainPara>() as u32, usage_type: 0, usages: 0, usage_list: null_mut() };
+        let mut chain: *const c_void = null();
+        if CertGetCertificateChain(null_mut(), certificate, null(), null_mut(), &para, 0, null_mut(), &mut chain) == 0 || chain.is_null() {
+            CertFreeCertificateContext(certificate);
+            return Err("Windows could not check the certificate of the server.".to_string());
+        }
+        let mut ssl = SslPolicyPara { size: std::mem::size_of::<SslPolicyPara>() as u32, auth_type: AUTHTYPE_SERVER, checks: 0, server_name: name.as_ptr() };
+        let policy = ChainPolicyPara { size: std::mem::size_of::<ChainPolicyPara>() as u32, flags: 0, extra: &mut ssl as *mut SslPolicyPara as *mut c_void };
+        let mut status = ChainPolicyStatus { size: std::mem::size_of::<ChainPolicyStatus>() as u32, error: 0, chain: 0, element: 0, extra: null_mut() };
+        let asked = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &policy, &mut status);
+        CertFreeCertificateChain(chain);
+        CertFreeCertificateContext(certificate);
+        if asked == 0 {
+            return Err("Windows could not check the certificate of the server.".to_string());
+        }
+        status.error
+    };
+    match error {
+        0 => Ok(()),
+        // CERT_E_UNTRUSTEDROOT, CERT_E_CHAINING, TRUST_E_CERT_SIGNATURE
+        0x800B_0109 | 0x800B_010A | 0x8009_6004 => Err("Windows does not trust the certificate of the server: it is signed by itself or by an authority this computer does not know.".to_string()),
+        // CERT_E_CN_NO_MATCH
+        0x800B_010F => Err("The certificate of the server is not for the host of the address.".to_string()),
+        // CERT_E_EXPIRED, CERT_E_VALIDITYPERIODNESTING
+        0x800B_0101 | 0x800B_0102 => Err("The certificate of the server is not valid now: it is over or not yet begun.".to_string()),
+        // CERT_E_WRONG_USAGE
+        0x800B_0110 => Err("The certificate of the server is not one for a server.".to_string()),
+        other => Err(format!("Windows does not accept the certificate of the server (0x{other:08X}).")),
+    }
 }
 
 #[link(name = "kernel32")]
@@ -1495,6 +1585,16 @@ impl Drop for Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_certificate_windows_does_not_know_is_not_trusted_and_what_is_no_certificate_is_said_so() {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let own = rcgen::CertificateParams::new(vec!["plc.example".to_string()]).unwrap().self_signed(&key).unwrap();
+        let why = certificate_trusted(own.der(), "plc.example").unwrap_err();
+        assert!(why.starts_with("Windows does not trust the certificate of the server"), "{why}");
+        assert_eq!(certificate_trusted(b"not a certificate", "plc.example").unwrap_err(), "What the server sent is not a certificate.");
+        assert_eq!(certificate_trusted(&[], "plc.example").unwrap_err(), "What the server sent is not a certificate.");
+    }
 
     #[test]
     fn the_accounts_of_this_computer_are_listed_by_name_and_a_search_gives_those_that_begin_with_it() {

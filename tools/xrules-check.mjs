@@ -9,8 +9,8 @@ import { differs, switched, connectorShape, clockOffset, missed, asOld, OLD_AFTE
 import { wiringLacks, unfinished, rangeSays, nextRange } from '../web/js/xcheck.js';
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
 import { nodeWords } from '../web/js/xcanvas.js';
-import { problems, connectorProblems, addressOk, MAIL, registerProblems, REGISTER, topicProblems, TOPIC, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches } from '../web/js/xcheck.js';
-import { newRows, nextName, cellChange, editorOf, foundItems, foundRows, sendTopics } from '../web/js/xrows.js';
+import { problems, connectorProblems, addressOk, MAIL, registerProblems, REGISTER, topicProblems, TOPIC, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches, nodeProblems, NODE, opcProblems } from '../web/js/xcheck.js';
+import { newRows, nextName, cellChange, editorOf, foundItems, foundRows, sendTopics, comesBy, blockOf, writable, nodeItems, nodeRows } from '../web/js/xrows.js';
 import { pickNames, liveStatus, runStatus, changeWords, CHANGES } from '../web/js/xwords.js';
 import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
@@ -347,6 +347,15 @@ assert.equal(retype(undefined, broker), false);
 assert.deepEqual(connectorFields({ ...broker, id: 'c', name: 'n', state: {} }), { host: '192.0.2.20', port: 8883, tls: true, anyCertificate: false, user: 'rules', secret: { set: true }, statusTopic: '' });
 assert.equal(connectorFields({ ...broker, tls: false, anyCertificate: true }).anyCertificate, false);
 assert.deepEqual(connectorFields({ kind: 'modbus', host: 'h', port: 502, unit: 1 }), { host: 'h', port: 502 });
+// An OPC UA connector: its address and security, and its password as that of a broker.
+const ua = { kind: 'opcUa', address: 'opc.tcp://vms.example:4840', security: 'signEncrypt', anyCertificate: false, user: 'rules', secret: { set: true } };
+assert.deepEqual(connectorFields({ ...ua, id: 'c', name: 'n', state: {} }), { address: ua.address, security: 'signEncrypt', anyCertificate: false, user: 'rules', secret: { set: true } });
+assert.equal(connectorFields({ ...ua, security: 'none', anyCertificate: true }).anyCertificate, false);
+assert.equal(retype(ua, ua), false);
+assert.equal(retype(ua, { ...ua, security: 'sign' }), false);
+for (const patch of [{ address: 'opc.tcp://vms.example:4841' }, { user: 'other' }, { security: 'none' }, { anyCertificate: true }]) assert.equal(retype(ua, { ...ua, ...patch }), true, JSON.stringify(patch));
+for (const good of ['opc.tcp://vms.example', 'opc.tcp://192.0.2.40:4840/path', ' opc.tcp://[2001:db8::1]:4840 ']) assert.deepEqual(opcProblems(good), [], good);
+for (const wrong of ['', 'vms.example:4840', 'http://vms.example', 'opc.tcp://', 'opc.tcp:///x', 'opc.tcp://a b']) assert.equal(opcProblems(wrong)[0]?.field, 'address', wrong);
 
 // The example of a message has what the node picks.
 assert.deepEqual(message({}).gets, [['state', '21.5'], ['room', 'a1']]);
@@ -364,6 +373,41 @@ for (const stale of [-1, 1.5, 10081, NaN]) assert.deepEqual(heard({ stale }), ['
 assert.equal(topicProblems(TOPIC, 'Door')[0].said, 'The topic of "Door" is one topic of 1 to 300 characters, without + and #.');
 
 console.log('XRules MQTT: in order.');
+
+// ---------- OPC UA: the node of a data point, its cells and new rows, and what "Find nodes" makes of an answer
+
+{
+  const said = (patch) => nodeProblems({ ...NODE, node: 'i=2258', ...patch }).map((p) => p.field);
+  for (const node of ['i=2258', 's=Counter', 'ns=2;s=Counter', 'ns=0;i=1', 'ns=3;g=09087e75-8e5e-499b-954f-f2a9603db28a', 'b=aGVsbG8=']) assert.deepEqual(said({ node }), [], node);
+  for (const node of ['', 'Counter', 'ns=2', 'ns=2;', 'ns=x;i=1', 'x=1', 'i=', 'nsu=u;i=1', `s=${'x'.repeat(255)}`]) assert.deepEqual(said({ node }), ['node'], node);
+  assert.deepEqual(said({ factor: 0 }), ['factor']);
+
+  const p = { name: 'A', kind: 'number', unit: 'kW', source: {}, opcua: { ...NODE, node: 'ns=2;s=Tag1', factor: 2 } };
+  assert.deepEqual([comesBy(p), blockOf('opcUa'), blockOf('mqtt')], ['opcUa', 'opcua', 'mqtt']);
+  assert.equal(writable(p), false);
+  assert.equal(writable({ ...p, opcua: { ...p.opcua, writable: true } }), true);
+  assert.deepEqual(cellChange(p, 'writable', true).body, { name: 'A', kind: 'number', unit: 'kW', opcua: { ...p.opcua, writable: true } });
+  assert.deepEqual(cellChange(p, 'holds', 'text').body, { name: 'A', kind: 'text', unit: '', opcua: { ...p.opcua, factor: 1 } });
+  assert.ok(cellChange(p, 'node', 'Tag').said && editorOf(p, 'topic') === null && editorOf({ ...p, kind: 'switch' }, 'factor') === null);
+  const copy = (node) => newRows({ ...p, opcua: { ...p.opcua, node, writable: true } }, [], 1).add[0].opcua;
+  assert.deepEqual([copy('ns=2;s=Tag1').node, copy('ns=2;s=Tag1').writable, copy('i=9').node], ['ns=2;s=Tag2', true, 'i=10']);
+  // The node that is not counted up is not written by both.
+  for (const node of ['ns=2;s=Tank', 'g=09087e75-8e5e-499b-954f-f2a960300001']) assert.deepEqual([copy(node).node, copy(node).writable], [node, false]);
+
+  const n = (node, name, folder, type, value = null) => ({ node, name, folder, type, value });
+  const asked = [];
+  const items = nodeItems({ nodes: [n('i=1', 'Line', true, null), n('i=2', 'Speed', true, 'number', '12'), n('i=3', 'List', false, null), n('ns=2;s=Tag1', 'A', false, 'number', '1')], cut: true }, [p], (node, at) => asked.push([node, at]));
+  assert.deepEqual(items.map((i) => [i.name, !!i.kids, i.locked]), [['Line', true, undefined], ['Speed', false, undefined], ['Speed', true, undefined], ['List', false, 'Not a number, switch or text'],
+    ['A', false, 'Already there'], ['Not everything is shown: the server has more than 500 here.', false, true]]);
+  items[0].kids();
+  nodeItems({ nodes: [n('i=1', 'Line', true, null)], cut: false }, [], (node, at) => asked.push([node, at]), items[0].id)[0].kids();
+  assert.deepEqual(asked.map(([node]) => node), ['i=1', 'i=1']);
+  assert.notEqual(asked[0][1], asked[1][1]); // a node under itself is another folder
+  assert.deepEqual(nodeRows([n('i=2', 'a', false, 'switch'), n('i=4', ' ', false, 'text'), n('i=5', 'x'.repeat(80), false, 'number')], [p]).map((r) => [r.name, r.kind, r.opcua.node]),
+    [['a 2', 'switch', 'i=2'], ['Value', 'text', 'i=4'], ['x'.repeat(60), 'number', 'i=5']]);
+}
+
+console.log('XRules OPC UA: in order.');
 
 // ---------- email: the node, its connector
 

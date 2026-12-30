@@ -475,27 +475,27 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "points_list",
         area: "rules",
-        about: "All data points: named values of OpenXClient that rules write and compare. `kind` says what one holds: number (`value`, `unit`), switch (on or off: `value` 1 or 0) or text (`text`). One with a `source` belongs to a connector (\"Connected\", \"Last error\", or a value read from a Modbus device or heard at an MQTT broker, whose `modbus` or `mqtt` says which; the topic is left out, and what \"Last error\" says is in connectors_list), and its `state` says whether the value is current; rules write one only when its `modbus` is `writable`. Administrators only.",
+        about: "All data points: named values of OpenXClient that rules write and compare. `kind` says what one holds: number (`value`, `unit`), switch (on or off: `value` 1 or 0) or text (`text`). One with a `source` belongs to a connector (\"Connected\", \"Last error\", or a value read from a Modbus device, an OPC UA server or heard at an MQTT broker, whose `modbus`, `opcua` or `mqtt` says which; topic and node are left out, and what \"Last error\" says is in connectors_list), and its `state` says whether the value is current; rules write one only when its `modbus` or `opcua` is `writable`. Administrators only.",
         says: "Data points read",
         class: Read,
         method: "GET",
         path: "/api/points",
         takes: &[],
-        // A topic is an address at a broker.
-        hide: &["topic"],
+        // A topic is an address at a broker, a node one in a server.
+        hide: &["topic", "node"],
         core: false,
     },
     Tool {
         name: "connectors_list",
         area: "rules",
-        about: "The connectors of XRules (Modbus TCP devices, MQTT brokers, mail servers): name, kind, whether on, the rules that use it, `state` (`ok`, what it `said`, since when; null: off or nothing exchanged yet) and `errors`, the newest first since the start (`doing`: connect, read, write, listen or send; `said`; `time`, `last` in ms, `times`). Addresses (a mail server's sender included) and sign-ins are not given. Administrators only.",
+        about: "The connectors of XRules (Modbus TCP devices, MQTT brokers, OPC UA servers, mail servers): name, kind, whether on, the rules that use it, `state` (`ok`, what it `said`, since when; null: off or nothing exchanged yet) and `errors`, the newest first since the start (`doing`: connect, read, write, listen or send; `said`; `time`, `last` in ms, `times`). Addresses (a mail server's sender included) and sign-ins are not given. Administrators only.",
         says: "Connectors read",
         class: Read,
         method: "GET",
         path: "/api/connectors",
         takes: &[],
         // `of` may be a topic.
-        hide: &["host", "port", "user", "secret", "statusTopic", "of", "from", "fromName"],
+        hide: &["host", "port", "address", "user", "secret", "statusTopic", "of", "from", "fromName"],
         core: false,
     },
 ];
@@ -587,4 +587,5 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("DELETE", "/api/connectors/{id}/points/{point}", "a change: stage 3"),
     ("POST", "/api/connectors/{id}/points/read", "asks a device on the network"),
     ("POST", "/api/connectors/{id}/topics", "listens at a broker on the network"),
+    ("POST", "/api/connectors/{id}/nodes", "asks a server on the network"),
 ];

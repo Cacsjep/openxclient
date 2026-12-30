@@ -1,5 +1,6 @@
 // XRules: "Find topics" of an MQTT connector: listens at the broker for some seconds, shows every value that came, of a JSON
 // message each one in it, and makes data points of the ticked ones. What was found stays while it is listened again.
+// "Find nodes" of an OPC UA connector: the nodes of the server, those under one read when it is opened.
 import { h, toast } from './util.js';
 import { post } from './api.js';
 import { onReset } from './state.js';
@@ -7,9 +8,11 @@ import { formDialog } from './ui.js';
 import { picker } from './picker.js';
 import { loadPoints } from './xstore.js';
 import { field } from './xnode.js';
-import { foundItems, foundRows } from './xrows.js';
+import { foundItems, foundRows, nodeItems, nodeRows } from './xrows.js';
 
 const FEW = 20; // so many values at most are all shown at once
+/** Where the nodes under one node of the server are asked: POST { node }, without it the top. */
+const NODES = (id) => `connectors/${id}/nodes`;
 
 const seen = new Map(); // connector → the topics that came at the last search
 onReset(() => seen.clear());
@@ -59,20 +62,40 @@ export async function findTopics(id, own) {
 
   draw();
   listen();
-  let made = 0;
-  const how = await formDialog({
-    title: 'Find topics', wide: true,
-    body: [h('div', { class: 'xr-listen' }, topics, again, said), place],
-    primary: { label: 'Add', run: async () => {
-      const chosen = [...picked].map((x) => found.get(x)).filter(Boolean);
-      if (!chosen.length) throw new Error('Tick at least one value.');
-      made = chosen.length;
-      await post(`connectors/${id}/points/many`, { add: foundRows(chosen, own()) });
-      await loadPoints();
-    } },
-  });
+  const made = await addFound(id, 'Find topics', [h('div', { class: 'xr-listen' }, topics, again, said), place],
+    () => foundRows([...picked].map((x) => found.get(x)).filter(Boolean), own()));
   ended = true;
   list?.stop();
+  return made;
+}
+
+/** The dialog for the OPC UA connector `id`, as that of the topics. True when some were made. */
+export async function findNodes(id, own) {
+  const found = new Map(); // node id → { node, name, type } of every node that can be ticked
+  const picked = new Set();
+  const read = async (node, at) => {
+    const r = await post(NODES(id), node === undefined ? {} : { node });
+    if (r.ok === false) throw new Error(r.said);
+    for (const n of r.nodes) if (n.type) found.set(n.node, n);
+    return nodeItems(r, own(), read, at);
+  };
+  const list = picker({ items: () => read(), picked, searchUnread: false, placeholder: 'Search what was opened…', label: 'Nodes', none: 'The server shows no node here.', empty: 'No node matches.' });
+  list.el.classList.add('alone');
+  const made = await addFound(id, 'Find nodes', [h('div', { class: 'xr-found' }, list.el)], () => nodeRows([...picked].map((x) => found.get(x)).filter(Boolean), own()));
+  list.stop();
+  return made;
+}
+
+/** The dialog of both with its "Add": `rows()` are the new data points for what is ticked. True when some were made. */
+async function addFound(id, title, body, rows) {
+  let made = 0;
+  const how = await formDialog({ title, wide: true, body, primary: { label: 'Add', run: async () => {
+    const add = rows();
+    if (!add.length) throw new Error('Tick at least one value.');
+    made = add.length;
+    await post(`connectors/${id}/points/many`, { add });
+    await loadPoints();
+  } } });
   if (how === 'saved') toast(`Added ${made} ${made === 1 ? 'data point' : 'data points'}`);
   return how === 'saved';
 }
