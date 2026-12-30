@@ -8,6 +8,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+use super::session::{self, Ended, Session, FAULT};
 use super::{text_of, XRules, LOOK, NO_CONNECTOR, SECOND};
 use crate::connectors::{Connector, Doing, Miss, FAILED_TIMES};
 use crate::points::Now;
@@ -107,6 +108,44 @@ struct Knocked {
     due: Option<tokio::time::Instant>,
 }
 
+/// The following of one device: one session reads it for as long as a connector leads there.
+struct DeviceSession {
+    hub: Arc<XRules>,
+    device: String,
+}
+
+impl Session for DeviceSession {
+    fn name(&self) -> String {
+        format!("XRules Modbus {}", self.device)
+    }
+
+    fn begin(&mut self) -> Option<bool> {
+        self.waits().then_some(false)
+    }
+
+    async fn run(&mut self) -> Ended {
+        self.hub.read_device(&self.device).await;
+        Ended::Unwanted
+    }
+
+    fn panicked(&mut self) {
+        for (connector, _) in self.hub.leading_to(&self.device) {
+            for unit in self.hub.units_of(connector.id) {
+                self.hub.connectors.said(connector.id, connector.modified, unit, Some((Miss::Connect, FAULT)));
+            }
+            self.hub.connectors.trouble(connector.id, connector.modified, Doing::Connect, "", "", FAULT);
+        }
+    }
+
+    fn waits(&mut self) -> bool {
+        !self.hub.leading_to(&self.device).is_empty()
+    }
+
+    fn forget(&mut self) {
+        crate::log::forget("xrules", &format!("modbus {}", self.device));
+    }
+}
+
 impl XRules {
     /// One reading of a register of a connector by hand: nothing is kept.
     pub async fn read_now(&self, connector: Uuid, register: &Register) -> Result<String, String> {
@@ -161,21 +200,27 @@ impl XRules {
         Some(Ok(jobs))
     }
 
+    /// Follows one device as long as a connector that is on leads there.
+    pub(super) async fn follow_device(self: Arc<Self>, device: String) {
+        let healthy = self.live.pace.healthy;
+        session::supervise(DeviceSession { hub: self, device }, healthy).await;
+    }
+
     /// Reads the points of one device, neighbours in one request and the requests one after another, as long as a
     /// connector that is on leads there. One nothing is read from is only tried.
-    pub(super) async fn follow_device(self: Arc<Self>, device: String) -> String {
+    async fn read_device(&self, device: &str) {
         let trouble = |unit: u32| format!("modbus {device} unit {unit}");
         let mut units: HashMap<u32, Unit> = HashMap::new();
         let mut polled: HashMap<Uuid, Polled> = HashMap::new();
         let mut knocked = Knocked::default();
         loop {
-            let jobs = match self.next_reading(&device, &units, &polled) {
+            let jobs = match self.next_reading(device, &units, &polled) {
                 Some(Ok(jobs)) => jobs,
                 Some(Err(wait)) => {
                     tokio::time::sleep(wait.min(LOOK)).await;
                     continue;
                 }
-                None if self.knock(&device, &mut knocked).await => continue,
+                None if self.knock(device, &mut knocked).await => continue,
                 None => break,
             };
             let started = tokio::time::Instant::now();
@@ -191,7 +236,7 @@ impl XRules {
                         Err(Fault::Unreachable(_)) => Some(started + SECOND * RETRY_EVERY),
                         _ => None,
                     };
-                    crate::log::trouble("xrules", &trouble(number), &format!("a Modbus device cannot be read {} unit={number} {}", crate::log::kv("device", &device), crate::log::kv("said", said)));
+                    crate::log::trouble("xrules", &trouble(number), &format!("a Modbus device cannot be read {} unit={number} {}", crate::log::kv("device", device), crate::log::kv("said", said)));
                 }
                 // A device that says no still answers: that is the point's matter, and the
                 // log says nothing of it.
@@ -205,14 +250,13 @@ impl XRules {
             let from = span_of(&jobs).0;
             for job in jobs {
                 let value = got.as_ref().map_err(Fault::clone).and_then(|words| job.register.among(from, words));
-                self.was_read(&device, job, started, value, dead, &mut polled);
+                self.was_read(device, job, started, value, dead, &mut polled);
             }
         }
         for unit in units.into_keys() {
             crate::log::forget("xrules", &trouble(unit));
         }
         crate::log::forget("xrules", &format!("modbus {device}"));
-        device
     }
 
     /// Reads what `jobs` ask in one request. Where that fails the first is asked for by itself: some devices do not take
@@ -307,6 +351,8 @@ impl XRules {
     /// What came of a reading: the point is told, or after `FAILED_TIMES` in a row it is not current; `dead`: its
     /// unit failed so often.
     fn was_read(&self, device: &str, job: Job, started: tokio::time::Instant, got: Result<Now, Fault>, dead: bool, polled: &mut HashMap<Uuid, Polled>) {
+        #[cfg(test)]
+        assert!(job.of != "panic", "a fault of a session, made by a test");
         // Not of a connector or a point that was changed or switched meanwhile.
         if self.connectors.get(job.connector).is_none_or(|c| c.modified != job.connector_modified) || self.points.get(job.point).is_none_or(|p| p.modified != job.modified) {
             return;

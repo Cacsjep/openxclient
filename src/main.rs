@@ -480,8 +480,8 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     let (wall, rules) = (state.wall.clone(), state.xrules.clone());
     log::background("events of Milestone", move || wall.clone().run(rules.clone()));
     let xrules = state.xrules.clone();
-    let ruling = xrules.clone();
-    log::background("XRules", move || ruling.clone().run());
+    // Each of its parts is background work of its own.
+    xrules.clone().run().await;
     let points = state.points.clone();
     let saving = points.clone();
     log::background("data points", move || saving.clone().run());

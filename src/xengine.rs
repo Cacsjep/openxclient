@@ -13,11 +13,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
-use futures::stream::{FuturesUnordered, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc, Notify, Semaphore};
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use crate::api::Why;
@@ -40,6 +40,7 @@ use crate::xrules::{applied, as_number, is_action, new_event, point_of, set_from
 mod metadata;
 mod modbus;
 mod mqtt;
+mod session;
 
 use mqtt::{Following, Outgoing};
 
@@ -75,8 +76,6 @@ pub const LISTENED_AT_MOST: usize = 200;
 const OUTBOX: usize = 64;
 /// Different metadata devices the rules that are on follow, each over one connection.
 pub const FOLLOWED_AT_MOST: usize = 32;
-/// What is waited before a metadata device is asked again after this many failures in a row.
-const RETRY: [Duration; 5] = if cfg!(test) { [Duration::from_millis(50); 5] } else { [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10), Duration::from_secs(30)] };
 /// A second as `every` of a data point that reads a value of a device counts it.
 const SECOND: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1000 });
 /// What an action did at Milestone or wrote to a device, ending as the one before of its node, is entered in
@@ -283,6 +282,14 @@ struct Entered {
     /// The same moment on the clock.
     time: i64,
     more: u64,
+}
+
+/// What one task of the following of connectors is of.
+#[derive(PartialEq)]
+enum Followed {
+    Broker(Uuid),
+    Modbus(String),
+    Metadata(String),
 }
 
 /// The connector an MQTT or email node names.
@@ -647,7 +654,7 @@ pub struct XRules {
     wall: Arc<Wall>,
     points: Arc<Points>,
     connectors: Arc<Connectors>,
-    /// The changes of data points from the start on, until `run` takes it.
+    /// The changes of data points from the start on, until `follow_points` takes it.
     changes: Mutex<Option<broadcast::Receiver<Change>>>,
     held: Mutex<HashMap<Uuid, Live>>,
     /// Rows of the run log that are not written yet.
@@ -1168,6 +1175,8 @@ impl XRules {
     /// A message of a broker came: the data points of its topic take it, and every node whose topic matches starts
     /// its rule, but for a `kept` one. It is read once for all of them, outside the lock.
     fn message_came(self: &Arc<Self>, connector: Uuid, broker: &xmqtt::Broker, topic: &str, payload: &[u8], kept: bool, following: &mut Following) {
+        #[cfg(test)]
+        assert!(topic != "test/panic", "a fault of a session, made by a test");
         // Not of a connector that was changed or switched meanwhile, up to the look that ends the connection:
         // no rule starts, and its points start over.
         let Some((_, modified)) = self.broker_of(connector).filter(|(wanted, _)| wanted == broker) else { return };
@@ -1327,11 +1336,24 @@ impl XRules {
         until.map_or(TICK, |u| u.clamp(Duration::from_millis(10), TICK))
     }
 
-    /// The clock, the writer of the run log, the reading of Modbus devices, the following of metadata devices,
-    /// the connections to MQTT brokers, the changes of data points and the end of recordings: run as long as the service.
+    /// Starts the parts of XRules that run as long as the service, each as background work of its own
+    /// (`log::background`), so that one that dies does not stop the others.
     pub async fn run(self: Arc<Self>) {
-        // Started again after a panic: the connections of before are gone, so every broker is connected anew.
-        self.links().clear();
+        let hub = self.clone();
+        crate::log::background("XRules clock", move || hub.clone().keep_time());
+        let hub = self.clone();
+        crate::log::background("XRules connectors", move || hub.clone().follow_connectors());
+        let hub = self.clone();
+        crate::log::background("XRules data point changes", move || hub.clone().follow_points());
+        let hub = self;
+        crate::log::background("XRules recording stops", move || {
+            let hub = hub.clone();
+            async move { hub.recordings.run().await }
+        });
+    }
+
+    /// The clock, and the writer of the run log whose rows wait for it.
+    async fn keep_time(self: Arc<Self>) {
         let clock = async {
             loop {
                 let wait = self.next_wait();
@@ -1344,39 +1366,6 @@ impl XRules {
                 self.modbus.tidy();
             }
         };
-        // One future for each device, so a silent one holds up no other. They end with this one.
-        let poller = async {
-            let mut devices = FuturesUnordered::new();
-            let mut followed = HashSet::new();
-            let mut sensors = FuturesUnordered::new();
-            let mut watched = HashSet::new();
-            let mut brokers = FuturesUnordered::new();
-            loop {
-                for id in self.wanted_brokers() {
-                    if let Entry::Vacant(free) = self.links().entry(id) {
-                        let (send, outbox) = mpsc::channel(OUTBOX);
-                        free.insert(send);
-                        brokers.push(self.clone().follow_broker(id, outbox));
-                    }
-                }
-                for device in self.polled_devices() {
-                    if followed.insert(device.clone()) {
-                        devices.push(self.clone().follow_device(device));
-                    }
-                }
-                for device in self.followed_devices() {
-                    if watched.len() < FOLLOWED_AT_MOST && watched.insert(device.clone()) {
-                        sensors.push(self.clone().follow_metadata(device));
-                    }
-                }
-                tokio::select! {
-                    _ = self.poll.notified() => {}
-                    Some(device) = devices.next(), if !devices.is_empty() => { followed.remove(&device); }
-                    Some(device) = sensors.next(), if !sensors.is_empty() => { watched.remove(&device); }
-                    Some(id) = brokers.next(), if !brokers.is_empty() => { self.links().remove(&id); }
-                }
-            }
-        };
         let writer = async {
             loop {
                 self.queued.notified().await;
@@ -1386,21 +1375,63 @@ impl XRules {
                 }
             }
         };
-        let changed = async {
-            let waiting = self.changes.lock().unwrap_or_else(|e| e.into_inner()).take();
-            let mut heard = waiting.unwrap_or_else(|| self.points.changes());
-            loop {
-                match heard.recv().await {
-                    Ok(change) => {
-                        crate::log::recovered("xrules", "data points", "telling the rules the changes of data points");
-                        self.point_changed(&change);
-                    }
-                    Err(RecvError::Lagged(missed)) => crate::log::trouble("xrules", "data points", &format!("changes of data points were missed by the rules count={missed}")),
-                    Err(RecvError::Closed) => break,
+        tokio::join!(clock, writer);
+    }
+
+    /// Follows what the connectors and the rules name: one task for each broker, Modbus device and metadata device, so
+    /// that a silent one holds up no other. The tasks are this one's: they end with it.
+    async fn follow_connectors(self: Arc<Self>) {
+        // Started again after a panic: the connections of before are gone, so every broker is connected anew.
+        self.links().clear();
+        let mut tasks = JoinSet::new();
+        let mut followed: HashMap<tokio::task::Id, Followed> = HashMap::new();
+        loop {
+            for id in self.wanted_brokers() {
+                if let Entry::Vacant(free) = self.links().entry(id) {
+                    let (send, outbox) = mpsc::channel(OUTBOX);
+                    free.insert(send);
+                    followed.insert(tasks.spawn(self.clone().follow_broker(id, outbox)).id(), Followed::Broker(id));
                 }
             }
-        };
-        tokio::join!(clock, writer, poller, changed, self.recordings.run());
+            for device in self.polled_devices() {
+                let of = Followed::Modbus(device.clone());
+                if !followed.values().any(|f| *f == of) {
+                    followed.insert(tasks.spawn(self.clone().follow_device(device)).id(), of);
+                }
+            }
+            for device in self.followed_devices() {
+                let of = Followed::Metadata(device.clone());
+                let room = followed.values().filter(|f| matches!(f, Followed::Metadata(_))).count() < FOLLOWED_AT_MOST;
+                if room && !followed.values().any(|f| *f == of) {
+                    followed.insert(tasks.spawn(self.clone().follow_metadata(device)).id(), of);
+                }
+            }
+            tokio::select! {
+                _ = self.poll.notified() => {}
+                Some(ended) = tasks.join_next_with_id(), if !tasks.is_empty() => {
+                    let id = ended.map_or_else(|e| e.id(), |(id, ())| id);
+                    if let Some(Followed::Broker(broker)) = followed.remove(&id) {
+                        self.links().remove(&broker);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Tells the rules the changes of the data points.
+    async fn follow_points(self: Arc<Self>) {
+        let waiting = self.changes.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let mut heard = waiting.unwrap_or_else(|| self.points.changes());
+        loop {
+            match heard.recv().await {
+                Ok(change) => {
+                    crate::log::recovered("xrules", "data points", "telling the rules the changes of data points");
+                    self.point_changed(&change);
+                }
+                Err(RecvError::Lagged(missed)) => crate::log::trouble("xrules", "data points", &format!("changes of data points were missed by the rules count={missed}")),
+                Err(RecvError::Closed) => break,
+            }
+        }
     }
 
     // ---------- tests of a rule by hand
@@ -4235,6 +4266,36 @@ mod tests {
         hub.flush();
         assert!(hub.store.rule_log(None, None, 10).is_empty());
         assert!(stand.published().iter().all(|p| p.0 != "x"));
+    }
+
+    #[tokio::test]
+    async fn a_session_that_panics_stops_no_clock_and_is_begun_again() {
+        let (stand, points, hub, broker) = brokered("xrules-panic-broker").await;
+        let count = points.add("Count".into(), String::new(), 0.0).unwrap().id;
+        hub.save(counting(count, motion(), Some(json!({ "kind": "wait", "for": 1 })))).unwrap();
+        until("connected", || state_of(&hub, &broker) == Some(true)).await;
+        hub.take(&ev("1"), &HashMap::new());
+        stand.send("test/panic", "x", false);
+        until("connected again", || stand.connections.load(Ordering::SeqCst) == 2 && state_of(&hub, &broker) == Some(true)).await;
+        // The clock goes on: the wait ends.
+        rows(&hub, 1).await;
+        assert_eq!(points.values().get(&count), Some(&Now::Number(1.0)));
+        assert!(crate::log::seen().iter().any(|l| l.contains("background work stopped unexpectedly and starts again work=\"XRules MQTT ")));
+    }
+
+    #[tokio::test]
+    async fn a_device_whose_reading_panics_says_so_and_the_others_are_read_on() {
+        let (broken, sound) = (crate::xmodbus::tests::stand_in().await, crate::xmodbus::tests::stand_in().await);
+        let (_, _, points, hub) = hub_on(temp_store("xrules-panic-device"));
+        tokio::spawn(hub.clone().run());
+        reads(&hub, broken.port, "panic", often(0));
+        let level = reads(&hub, sound.port, "Level", often(0));
+        let meter = to_device(&hub, broken.port);
+        until("failed", || state_of(&hub, &meter) == Some(false)).await;
+        asked_again(&broken, 2).await;
+        sound.registers.lock().unwrap().insert(0, 7);
+        until("read on", || points.values().get(&level) == Some(&Now::Number(7.0))).await;
+        assert_eq!(state_of(&hub, &meter), Some(false));
     }
 
     #[test]

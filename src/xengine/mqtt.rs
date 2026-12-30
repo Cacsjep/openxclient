@@ -9,7 +9,8 @@ use chrono::{DateTime, Utc};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
-use super::{uses, waiting_of, XRules, LOOK, NO_CONNECTOR, RETRY, RUNS_AT_ONCE, SECOND};
+use super::session::{self, Ended, Session, FAULT};
+use super::{uses, waiting_of, XRules, LOOK, NO_CONNECTOR, RUNS_AT_ONCE, SECOND};
 use crate::connectors::{Doing, Miss, FAILED_TIMES};
 use crate::points::{Point, PointKind, State};
 use crate::xmqtt::{self, REFUSED_TOPIC};
@@ -87,6 +88,84 @@ impl Line {
     }
 }
 
+/// The following of one broker: a session is one held connection.
+struct BrokerSession {
+    hub: Arc<XRules>,
+    id: Uuid,
+    /// The messages to be published, over all sessions.
+    outbox: mpsc::Receiver<Outgoing>,
+    following: Following,
+    /// Connections in a row that the broker had taken before they were lost, without one that held.
+    opened: u32,
+    /// The broker and how often its connector was switched, as the session before was of them.
+    of: Option<(xmqtt::Broker, u64)>,
+    /// What this session is of.
+    broker: Option<(xmqtt::Broker, DateTime<Utc>)>,
+    /// Why the last one failed, for what is to be published while it is waited.
+    said: String,
+}
+
+impl Session for BrokerSession {
+    fn name(&self) -> String {
+        format!("XRules MQTT {}", self.id)
+    }
+
+    fn begin(&mut self) -> Option<bool> {
+        let (broker, modified) = self.hub.broker_of(self.id)?;
+        // Another broker, or a connector switched meanwhile, has not failed yet.
+        let now = (broker.clone(), self.hub.connectors.restarts(self.id));
+        let anew = self.of.as_ref() != Some(&now);
+        if anew {
+            (self.of, self.opened) = (Some(now), 0);
+        }
+        self.broker = Some((broker, modified));
+        Some(anew)
+    }
+
+    async fn run(&mut self) -> Ended {
+        let Some((broker, modified)) = self.broker.clone() else { return Ended::Unwanted };
+        let id = self.id;
+        // Ended in order: the connector or what is needed changed.
+        let Err(failed) = self.hub.broker_connection(id, &broker, &mut self.outbox, &mut self.following, &mut self.opened).await else { return Ended::Again };
+        crate::log::trouble("xrules", &format!("mqtt {id}"), &format!("an MQTT broker cannot be used {} {}", crate::log::kv("broker", &broker.address()), crate::log::kv("said", &failed.said)));
+        let miss = if failed.refused_sign_in { Miss::SignIn } else { Miss::Connect };
+        self.hub.connectors.said(id, modified, 0, Some((miss, &failed.said)));
+        self.hub.connectors.trouble(id, modified, Doing::Connect, "", "", &failed.said);
+        self.hub.say_of_broker(id, |_| Some((false, failed.said.clone())));
+        self.said = failed.said;
+        Ended::Failed(if failed.refused_sign_in { REFUSED_AT_LEAST } else { Duration::ZERO })
+    }
+
+    fn panicked(&mut self) {
+        // It may be half changed.
+        self.following = Following::default();
+        self.said = FAULT.to_string();
+        let Some((_, modified)) = self.broker else { return };
+        self.hub.connectors.said(self.id, modified, 0, Some((Miss::Connect, FAULT)));
+        self.hub.connectors.trouble(self.id, modified, Doing::Connect, "", "", FAULT);
+        self.hub.say_of_broker(self.id, |_| Some((false, FAULT.to_string())));
+    }
+
+    fn waits(&mut self) -> bool {
+        self.broker.as_ref().is_some_and(|(broker, _)| self.hub.still_wanted(self.id, broker))
+    }
+
+    async fn pause(&mut self, until: tokio::time::Instant) {
+        tokio::select! {
+            Some(out) = self.outbox.recv() => out.not_sent(&self.said),
+            _ = tokio::time::sleep_until(until) => {}
+        }
+    }
+
+    fn forget(&mut self) {
+        while let Ok(out) = self.outbox.try_recv() {
+            out.not_sent("The connection was ended");
+        }
+        crate::log::forget("xrules", &format!("mqtt {}", self.id));
+        crate::log::forget("xrules", &format!("mqtt large {}", self.id));
+    }
+}
+
 impl XRules {
     /// One message of a topic at the broker of a connector, for who sets up a data point: nothing is kept.
     pub async fn hear_now(&self, connector: Uuid, topic: &xmqtt::Topic) -> Result<Vec<u8>, String> {
@@ -128,47 +207,9 @@ impl XRules {
     }
 
     /// Holds the connection to a broker as long as a rule needs it, connecting again after one that ended.
-    pub(super) async fn follow_broker(self: Arc<Self>, id: Uuid, mut outbox: mpsc::Receiver<Outgoing>) -> Uuid {
-        let key = format!("mqtt {id}");
-        // Connections in a row that did not hold.
-        let mut failures = 0u32;
-        // And how many of them the broker had taken before they were lost.
-        let mut opened = 0u32;
-        let mut of = None;
-        let mut following = Following::default();
-        while let Some((broker, modified)) = self.broker_of(id) {
-            // Another broker, or a connector switched meanwhile, has not failed yet.
-            let now = (broker.clone(), self.connectors.restarts(id));
-            if of.as_ref() != Some(&now) {
-                (of, failures, opened) = (Some(now), 0, 0);
-            }
-            let began = tokio::time::Instant::now();
-            // Ended in order: the connector or what is needed changed.
-            let Err(failed) = self.broker_connection(id, &broker, &mut outbox, &mut following, &mut opened).await else { continue };
-            if began.elapsed() >= self.live.pace.healthy {
-                failures = 0;
-            }
-            failures = failures.saturating_add(1);
-            crate::log::trouble("xrules", &key, &format!("an MQTT broker cannot be used {} {}", crate::log::kv("broker", &broker.address()), crate::log::kv("said", &failed.said)));
-            let miss = if failed.refused_sign_in { Miss::SignIn } else { Miss::Connect };
-            self.connectors.said(id, modified, 0, Some((miss, &failed.said)));
-            self.connectors.trouble(id, modified, Doing::Connect, "", "", &failed.said);
-            self.say_of_broker(id, |_| Some((false, failed.said.clone())));
-            let wait = crate::live::back_off(&RETRY, failures);
-            let until = tokio::time::Instant::now() + if failed.refused_sign_in { wait.max(REFUSED_AT_LEAST) } else { wait };
-            while tokio::time::Instant::now() < until && self.still_wanted(id, &broker) {
-                tokio::select! {
-                    Some(out) = outbox.recv() => out.not_sent(&failed.said),
-                    _ = tokio::time::sleep_until(until.min(tokio::time::Instant::now() + LOOK)) => {}
-                }
-            }
-        }
-        while let Ok(out) = outbox.try_recv() {
-            out.not_sent("The connection was ended");
-        }
-        crate::log::forget("xrules", &key);
-        crate::log::forget("xrules", &format!("mqtt large {id}"));
-        id
+    pub(super) async fn follow_broker(self: Arc<Self>, id: Uuid, outbox: mpsc::Receiver<Outgoing>) {
+        let healthy = self.live.pace.healthy;
+        session::supervise(BrokerSession { hub: self, id, outbox, following: Following::default(), opened: 0, of: None, broker: None, said: String::new() }, healthy).await;
     }
 
     /// The broker took a connection, the `opened`th in a row that has not held yet (0: it holds). The trouble goes on

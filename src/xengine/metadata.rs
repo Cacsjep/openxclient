@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{service_token, watch_of, XRules, LOOK, RETRY};
+use super::session::{self, Ended, Session, FAULT};
+use super::{service_token, watch_of, XRules, LOOK};
 use crate::imageserver::{self, Client};
 use crate::ptz::UserToken;
 use crate::recorders::OwnToken;
@@ -20,6 +21,51 @@ const FOLLOWING: &str = "Following";
 /// Whether `node` is a complete "Metadata arrives" node of `device`.
 fn watches(node: &Node, device: &str) -> bool {
     watch_of(node).is_some_and(|w| w.lacks().is_none() && w.device.eq_ignore_ascii_case(device))
+}
+
+/// The following of one metadata device: a session is one connection to its recording server.
+struct DeviceSession {
+    hub: Arc<XRules>,
+    device: String,
+    token: UserToken,
+}
+
+impl DeviceSession {
+    fn key(&self) -> String {
+        format!("metadata {}", self.device)
+    }
+}
+
+impl Session for DeviceSession {
+    fn name(&self) -> String {
+        format!("XRules metadata {}", self.device)
+    }
+
+    fn begin(&mut self) -> Option<bool> {
+        self.waits().then_some(false)
+    }
+
+    async fn run(&mut self) -> Ended {
+        let Some(why) = self.hub.follow_connection(&self.device, &self.token).await else { return Ended::Unwanted };
+        // Where the device is recorded is asked anew: it may have moved.
+        self.hub.live.forget(&self.device);
+        crate::log::trouble("xrules", &self.key(), &format!("a metadata device cannot be followed {} {}", crate::log::kv("device", &self.device), crate::log::kv("said", &why)));
+        self.hub.say_of_device(&self.device, false, &why);
+        Ended::Failed(Duration::ZERO)
+    }
+
+    fn panicked(&mut self) {
+        self.hub.live.forget(&self.device);
+        self.hub.say_of_device(&self.device, false, FAULT);
+    }
+
+    fn waits(&mut self) -> bool {
+        self.hub.watched(&self.device)
+    }
+
+    fn forget(&mut self) {
+        crate::log::forget("xrules", &self.key());
+    }
 }
 
 impl XRules {
@@ -46,28 +92,10 @@ impl XRules {
     }
 
     /// Follows one device as long as a rule watches it, connecting again after a connection that ended.
-    pub(super) async fn follow_metadata(self: Arc<Self>, device: String) -> String {
+    pub(super) async fn follow_metadata(self: Arc<Self>, device: String) {
+        let healthy = self.live.pace.healthy;
         let token = service_token(self.recorders.clone());
-        let key = format!("metadata {device}");
-        let mut failures = 0u32;
-        while self.watched(&device) {
-            let began = tokio::time::Instant::now();
-            let Some(why) = self.follow_connection(&device, &token).await else { break };
-            if began.elapsed() >= self.live.pace.healthy {
-                failures = 0;
-            }
-            failures = failures.saturating_add(1);
-            // Where the device is recorded is asked anew: it may have moved.
-            self.live.forget(&device);
-            crate::log::trouble("xrules", &key, &format!("a metadata device cannot be followed {} {}", crate::log::kv("device", &device), crate::log::kv("said", &why)));
-            self.say_of_device(&device, false, &why);
-            let until = tokio::time::Instant::now() + crate::live::back_off(&RETRY, failures);
-            while tokio::time::Instant::now() < until && self.watched(&device) {
-                tokio::time::sleep_until(until.min(tokio::time::Instant::now() + LOOK)).await;
-            }
-        }
-        crate::log::forget("xrules", &key);
-        device
+        session::supervise(DeviceSession { hub: self, device, token }, healthy).await;
     }
 
     /// The connection of a metadata device, asked to send what it has as it comes.
