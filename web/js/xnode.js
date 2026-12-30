@@ -713,17 +713,16 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
   if (kind === 'compare' || kind === 'point') {
     const draw = () => {
       const n = now();
-      // One of a connector that is only read is not offered to be changed.
-      const list = points().filter((p) => kind === 'compare' || writable(p) || lower(p.id) === lower(n.point));
-      const known = list.map((p) => [String(p.id), p.unit ? `${pointWords(p)}, ${p.unit}` : pointWords(p)]);
-      const chosen = known.find(([id]) => lower(id) === lower(n.point))?.[0];
-      const picked = list.find((p) => String(p.id) === chosen);
+      const picked = points().find((p) => lower(p.id) === lower(n.point));
       const of = picked ? kindOf(picked) : nodeKind(n); // the kind of the point decides what may be done with it
-      const pointRow = (...more) => choice('Data point', [['', 'Choose…'], ...(n.point && !chosen ? [[n.point, 'Gone']] : []), ...known], chosen || n.point, (id) => {
-        const p = list.find((x) => String(x.id) === id);
-        set({ point: id, label: cut(shownName(p)), ...(p && kindOf(p) !== nodeKind(now()) ? FRESH[kind][kindOf(p)] : {}) });
+      const choose = async () => {
+        // One of a connector that is only read is not offered to be changed.
+        const p = await pickPoint(lower(now().point), kind === 'point' ? { fits: writable, none: 'There is no data point that a rule may change yet.' } : {});
+        if (!p || !alive()) return;
+        set({ point: p.id, label: cut(shownName(p)), ...(kindOf(p) !== nodeKind(now()) ? FRESH[kind][kindOf(p)] : {}) });
         draw();
-      }, ...more);
+      };
+      const pointRow = (...more) => row('Data point', chooser(picked ? `${pointWords(picked)}${picked.unit ? `, ${picked.unit}` : ''}` : n.point ? 'Gone' : 'None', 'Choose the data point', choose), ...more);
       const textRow = (label, ...more) => row(label, ui.mark('text', field(label, n.text, (v) => set({ text: v.slice(0, 200) }), { maxlength: '200' })), ...more);
       // What a picked value may stand in for, once the rule picks one.
       const names = pickNames(nodes());

@@ -46,15 +46,25 @@ export const pointsById = (answer) => new Map((Array.isArray(answer?.points) ? a
 /** Whether a rule may change it: an internal one, or a value of a connector that may be written. */
 export const writable = (p) => !p?.source || !!p.modbus?.writable;
 
-/** One data point chosen from the list, as { id, name, shown, kind, unit, value, text, source }; null when none was. `now`: the id chosen before. */
-export async function pickPoint(now = '') {
+/**
+ * One data point chosen in the one picker, a folder per connector and one for the internal ones, as { id, name, shown, kind, unit, value, text, source };
+ * null when none was. `now`: the id chosen before; `fits(p)`: which are offered, `none` what is said where none does.
+ */
+export async function pickPoint(now = '', { fits = () => true, none = 'There are no data points yet. Make one under XRules.' } = {}) {
   let list;
   try { list = await readPoints(); } catch (e) { toast(e.message, { kind: 'bad' }); return null; }
-  if (!list.length) { toast('There are no data points yet. Make one under XRules.', { kind: 'warn' }); return null; }
+  list = list.filter((p) => fits(p) || String(p.id).toLowerCase() === now);
+  if (!list.length) { toast(none, { kind: 'warn' }); return null; }
   const by = new Map(list.map((p) => [String(p.id).toLowerCase(), p]));
-  // Internal ones have no heading and so come first; those of a connector stand under its name.
-  const got = await pickDialog({ title: 'Data point', many: false, need: 'Choose one.', placeholder: 'Search data points…', empty: 'No data point matches.', label: 'Data points', picked: new Set(by.has(now) ? [now] : []),
-    items: [...by].map(([id, p]) => ({ id, name: p.name, group: connectorWords(p) || undefined, search: `${shownName(p)} ${connectorWords(p)}`, sub: valueWords(p), icon: 'database' })) });
+  const folders = new Map(); // by connector, '' the internal ones
+  for (const [id, p] of by) {
+    const of = p.source?.connector || '';
+    if (!folders.has(of)) folders.set(of, { id: `folder\n${of}`, name: of ? connectorWords(p) : 'Internal', icon: of ? 'link' : 'folder', kids: [] });
+    folders.get(of).kids.push({ id, name: p.name, search: `${shownName(p)} ${connectorWords(p)}`, sub: valueWords(p), icon: 'database' });
+  }
+  const items = [...folders].sort(([a, x], [b, y]) => !!a - !!b || byNameOf(x, y)).map(([, folder]) => folder);
+  const open = items.filter((f) => list.length <= 20 || items.length === 1 || f.kids.some((k) => k.id === now)).map((f) => f.id);
+  const got = await pickDialog({ title: 'Data point', many: false, need: 'Choose one.', placeholder: 'Search data points…', empty: 'No data point matches.', label: 'Data points', picked: new Set(by.has(now) ? [now] : []), items, open, sort: false });
   return got?.length ? { ...by.get(got[0].id), id: got[0].id } : null;
 }
 

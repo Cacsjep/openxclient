@@ -352,7 +352,8 @@ Rules and alarm definitions in detail:
   parts the rows on top from the list (`divide`). Choosing all of a kind ("All cameras") is the first row of its kind
   wherever Milestone allows it; ticked, it stands for the kind: the other rows are dimmed and cannot be ticked, and what
   was ticked of them is let go. What is switched off in Milestone is hidden until "Show disabled" (offered only while
-  the kind has such items; `off` of `rules/things`). Not on it: the report folder chooser, the Columns dialog, the export's
+  the kind has such items; `off` of `rules/things`). Data points (`pickPoint`, every place that names one): a folder per connector and `Internal` first, open where there are 20 or fewer or it holds the chosen one.
+  Not on it: the report folder chooser, the Columns dialog, the export's
   camera ticks, the role editor's matrix, the scan results.
 - What ends while nobody looks (an export) is said once with a toast. Toasts stand at the top right, under
   the round button and the row of tabs (owner's decision), the newest last, each with the icon of its kind (tick, bell,

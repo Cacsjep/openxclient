@@ -431,7 +431,7 @@ that sends what it waits for itself cannot be saved at all.
 **Data points** are values the service keeps. Its page lists them, with a search by name and
 **New data point** at the bottom; a press on a column head sorts the list, and pressing a point in the tree marks it there. A data point is a **number** (with a unit if
 you like), **on or off**, or a **text** of one line with up to 200 characters. Which of the three is chosen when it is made
-and cannot be changed. Rules change and compare them, and you can set a value by hand: a number with **Set value…**, the
+and cannot be changed. Rules change and compare them (**Choose…** in a node opens a list with a search, grouped by connector), and you can set a value by hand: a number with **Set value…**, the
 others in their row. A data point that a rule uses cannot be deleted. A rule cannot change a data point whose change starts it.
 [Connectors](#is-it-connected) have data points too, named as `Meter room / Connected`. When the value of one is not current, dashboards
 and maps show the last one dimmed with the time, and **Compare a data point** is never true for it. You can also show one on a
