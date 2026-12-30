@@ -268,6 +268,8 @@ struct Came {
 /// An "HTTP request arrives" node of a rule that is on.
 pub struct HookAt {
     pub rule: Uuid,
+    /// The rule as it was when its address was looked up.
+    pub modified: DateTime<Utc>,
     pub node: String,
     pub hook: xhttp::Hook,
 }
@@ -501,6 +503,11 @@ fn watch_of(node: &Node) -> Option<&xmeta::Watch> {
     }
 }
 
+/// Whether `node` is a complete "Metadata arrives" node of `device`.
+fn watches(node: &Node, device: &str) -> bool {
+    watch_of(node).is_some_and(|w| w.lacks().is_none() && w.device.eq_ignore_ascii_case(device))
+}
+
 /// The metadata devices the nodes of a rule name, in small letters.
 fn sensors_of(rule: &Rule) -> impl Iterator<Item = String> + '_ {
     rule.nodes.iter().filter_map(watch_of).filter(|w| !w.device.is_empty()).map(|w| w.device.to_ascii_lowercase())
@@ -538,6 +545,14 @@ impl Drop for Worker {
             self.0.runs().remove(&self.1);
         }
     }
+}
+
+/// A node that fired: of which rule, what it picked of what arrived, and what came.
+struct Fired {
+    rule: Uuid,
+    node: String,
+    picks: Vec<Picked>,
+    came: Arc<Came>,
 }
 
 /// A run that came out of the memory, with what was decided about it under the lock.
@@ -1212,30 +1227,15 @@ impl XRules {
         // One event, however many nodes it fires.
         let now = Moment { event: new_event(), ..now_at(Utc::now().timestamp_millis(), &values) };
         let came = DateTime::parse_from_rfc3339(&event.time).ok().map(|t| t.timestamp_millis());
-        let by = Came { kind: "event", id: event.id.clone(), event: event.kind.clone(), source: event.source.clone(), said: None };
-        let how = How { at: came.unwrap_or(now.at), test: false, act: true, came: Some(Arc::new(by)) };
-        let mut due = vec![];
-        for live in self.held().values_mut().filter(|l| l.rule.enabled) {
-            let rule = live.rule.clone();
-            let fired = rule.nodes.iter().filter(|n| matches!(&n.kind, Kind::Event(when) if when.matches(event, members)));
-            let mut runs: Vec<Run> = fired.filter_map(|node| live.memory.fire(&rule, &node.id, now)).collect();
-            // A later node's run may take back what an earlier one said.
-            runs.iter_mut().for_each(|run| live.memory.take_back(run));
-            due.extend(runs.into_iter().map(|run| live.settle(run, how.clone(), now.at)));
-        }
-        let runs = due.len();
-        for d in due {
-            let lag = came.map(|t| now.at.saturating_sub(t).to_string());
-            let line = format!("rule fired {} {} {} {} lag_ms={}", crate::log::kv("rule", &d.rule.name), crate::log::kv("event", &event.kind), crate::log::kv("source", &event.source), crate::log::kv("id", &event.id), lag.unwrap_or_else(|| "-".to_string()));
-            // One that does not act may come many times a second.
-            if !d.run.actions.is_empty() && d.how.act && d.storm == Storm::Act {
-                crate::info!("{line}");
-            } else {
-                crate::debug!("{line}");
+        let by = Arc::new(Came { kind: "event", id: event.id.clone(), event: event.kind.clone(), source: event.source.clone(), said: None });
+        let held = self.held();
+        let mut found = vec![];
+        for live in held.values().filter(|l| l.rule.enabled) {
+            for node in live.rule.nodes.iter().filter(|n| matches!(&n.kind, Kind::Event(when) if when.matches(event, members))) {
+                found.push(Fired { rule: live.rule.id, node: node.id.clone(), picks: vec![], came: by.clone() });
             }
-            self.carry(d);
         }
-        runs
+        self.fire_nodes(held, found, now, came).len()
     }
 
     // ---------- requests that arrive
@@ -1245,7 +1245,7 @@ impl XRules {
     pub fn hook(&self, key: &str) -> Option<HookAt> {
         self.held().values().filter(|l| l.rule.enabled).find_map(|l| {
             l.rule.nodes.iter().find_map(|n| match &n.kind {
-                Kind::Hook(hook) if xhttp::same(hook.key.as_bytes(), key.as_bytes()) => Some(HookAt { rule: l.rule.id, node: n.id.clone(), hook: hook.clone() }),
+                Kind::Hook(hook) if xhttp::same(hook.key.as_bytes(), key.as_bytes()) => Some(HookAt { rule: l.rule.id, modified: l.rule.modified, node: n.id.clone(), hook: hook.clone() }),
                 _ => None,
             })
         })
@@ -1261,19 +1261,14 @@ impl XRules {
         let request = Uuid::new_v4().simple().to_string();
         let values = self.points.values();
         let now = now_at(Utc::now().timestamp_millis(), &values);
-        let (due, rule, label) = {
-            let mut held = self.held();
-            let Some(live) = held.get_mut(&at.rule).filter(|l| l.rule.enabled) else { return };
-            let rule = live.rule.clone();
-            let Some(node) = rule.node(&at.node).filter(|n| matches!(&n.kind, Kind::Hook(h) if h.key == at.hook.key && h.picks == at.hook.picks)) else { return };
-            let label = if node.label.is_empty() { rule.name.clone() } else { node.label.clone() };
-            let by = Came { kind: "hook", id: request.clone(), event: String::new(), source: String::new(), said: Some(("HTTP request".to_string(), label.clone())) };
-            let Some(run) = live.memory.fire(&rule, &at.node, Moment { picks: &picks, ..now }) else { return };
-            (live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at), rule, label)
-        };
-        self.pass(Seen { id: request, time: Utc::now().to_rfc3339(), event: "http".to_string(), source_kind: "hook".to_string(), source_id: label, left_out: 0 });
-        crate::debug!("rule fired {} event=http node={}", crate::log::kv("rule", &rule.name), at.node);
-        self.carry(due);
+        let held = self.held();
+        // Not for a rule that was switched off or saved since its address was looked up: the sign-in was that one's.
+        let Some(live) = held.get(&at.rule).filter(|l| l.rule.enabled && l.rule.modified == at.modified) else { return };
+        let Some(node) = live.rule.node(&at.node) else { return };
+        let label = if node.label.is_empty() { live.rule.name.clone() } else { node.label.clone() };
+        let by = Came { kind: "hook", id: request, event: String::new(), source: String::new(), said: Some(("HTTP request".to_string(), label)) };
+        let found = vec![Fired { rule: at.rule, node: at.node.clone(), picks, came: Arc::new(by) }];
+        self.fire_nodes(held, found, now, None);
     }
 
     // ---------- buttons
@@ -1283,24 +1278,17 @@ impl XRules {
     pub fn press(self: &Arc<Self>, id: Uuid, node: &str) -> Result<(), Refused> {
         let values = self.points.values();
         let now = now_at(Utc::now().timestamp_millis(), &values);
-        let due = {
-            let mut held = self.held();
-            let live = held.get_mut(&id).ok_or(Refused::Gone)?;
-            let rule = live.rule.clone();
-            let pressed = rule.node(node).filter(|n| matches!(n.kind, Kind::Button {})).ok_or(Refused::Gone)?;
-            if !rule.enabled {
-                return Err(Refused::Invalid(OFF_TO_PRESS.to_string()));
-            }
-            let label = if pressed.label.is_empty() { "Button".to_string() } else { pressed.label.clone() };
-            let by = Came { kind: "button", id: String::new(), event: String::new(), source: String::new(), said: Some(("Button".to_string(), label)) };
-            let run = live.memory.fire(&rule, node, now).ok_or(Refused::Gone)?;
-            live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at)
-        };
+        let held = self.held();
+        let rule = held.get(&id).map(|l| l.rule.clone()).ok_or(Refused::Gone)?;
+        let pressed = rule.node(node).filter(|n| matches!(n.kind, Kind::Button {})).ok_or(Refused::Gone)?;
+        if !rule.enabled {
+            return Err(Refused::Invalid(OFF_TO_PRESS.to_string()));
+        }
+        let label = if pressed.label.is_empty() { "Button".to_string() } else { pressed.label.clone() };
+        let by = Came { kind: "button", id: String::new(), event: String::new(), source: String::new(), said: Some(("Button".to_string(), label)) };
+        let found = vec![Fired { rule: id, node: node.to_string(), picks: vec![], came: Arc::new(by) }];
         // What the limit drops without a row is said to who pressed.
-        let dropped = due.storm == Storm::Dropped;
-        crate::debug!("rule fired {} event=button node={node}", crate::log::kv("rule", &due.rule.name));
-        self.carry(due);
-        if dropped {
+        if self.fire_nodes(held, found, now, None).contains(&Storm::Dropped) {
             return Err(Refused::Invalid(format!("Not carried out: the rule is paused for a minute after more than {ACTS_AT_MOST} runs in a minute.")));
         }
         Ok(())
@@ -1594,14 +1582,13 @@ impl XRules {
         self.broker_of(id).is_some_and(|(wanted, _)| wanted == *broker)
     }
 
-    /// The complete "MQTT message arrives" nodes of rules that are on of a connector: each rule as it
-    /// is now with the place of the node.
-    fn listening(&self, connector: Uuid) -> Vec<(Arc<Rule>, usize)> {
+    /// The nodes of rules that are on that are `wanted`: each rule as it is now with the place of the node.
+    fn nodes_on(&self, wanted: impl Fn(&Node) -> bool) -> Vec<(Arc<Rule>, usize)> {
         let held = self.held();
         let mut all = vec![];
         for live in held.values().filter(|l| l.rule.enabled) {
             for (at, node) in live.rule.nodes.iter().enumerate() {
-                if waiting_of(node).is_some() && uses(node, connector) {
+                if wanted(node) {
                     all.push((live.rule.clone(), at));
                 }
             }
@@ -1609,15 +1596,16 @@ impl XRules {
         all
     }
 
-    /// What the nodes that wait at a broker say, by their topic: told only where that changes.
-    fn say_of_broker(&self, connector: Uuid, said: impl Fn(&str) -> Option<(bool, String)>) {
+    /// What nodes of rules that are on say of what they wait for; `said` none: not a node this is about. Told only
+    /// where that changes.
+    fn say_of_nodes(&self, said: impl Fn(&Node) -> Option<(bool, String)>) {
         let now = Utc::now().timestamp_millis();
         let mut told = vec![];
         for live in self.held().values_mut().filter(|l| l.rule.enabled) {
             let rule = live.rule.clone();
             let mut changed = false;
-            for node in rule.nodes.iter().filter(|n| uses(n, connector)) {
-                let Some((ok, said)) = waiting_of(node).and_then(|w| said(&w.topic)) else { continue };
+            for node in &rule.nodes {
+                let Some((ok, said)) = said(node) else { continue };
                 if live.last.get(&node.id).is_none_or(|last| last.ok != ok || last.said != said) {
                     live.last.insert(node.id.clone(), Last { time: now, ok, said });
                     changed = true;
@@ -1630,6 +1618,16 @@ impl XRules {
         for id in told {
             self.tell(Told::Status(id));
         }
+    }
+
+    /// The complete "MQTT message arrives" nodes of rules that are on of a connector.
+    fn listening(&self, connector: Uuid) -> Vec<(Arc<Rule>, usize)> {
+        self.nodes_on(|node| waiting_of(node).is_some() && uses(node, connector))
+    }
+
+    /// What the nodes that wait at a broker say, by their topic.
+    fn say_of_broker(&self, connector: Uuid, said: impl Fn(&str) -> Option<(bool, String)>) {
+        self.say_of_nodes(|node| waiting_of(node).filter(|_| uses(node, connector)).and_then(|w| said(&w.topic)));
     }
 
     /// Holds the connection to a broker as long as a rule needs it, connecting again after one that ended.
@@ -1914,32 +1912,21 @@ impl XRules {
         let values = self.points.values();
         // One message, however many nodes hear it.
         let now = Moment { event: new_event(), ..now_at(Utc::now().timestamp_millis(), &values) };
-        let mut due = vec![];
-        {
-            let mut held = self.held();
-            for (seen, at, picks) in found {
+        let held = self.held();
+        let found: Vec<Fired> = found
+            .into_iter()
+            .filter_map(|(seen, at, picks)| {
                 // Not for a rule that was switched off or saved meanwhile.
-                let Some(live) = held.get_mut(&seen.id).filter(|l| l.rule.enabled && l.rule.modified == seen.modified) else { continue };
-                let rule = live.rule.clone();
-                let Some(node) = rule.nodes.get(at) else { continue };
-                let label = if node.label.is_empty() { rule.name.clone() } else { node.label.clone() };
+                held.get(&seen.id).filter(|l| l.rule.enabled && l.rule.modified == seen.modified)?;
+                let node = seen.nodes.get(at)?;
+                let label = if node.label.is_empty() { seen.name.clone() } else { node.label.clone() };
                 // Its row of the feed and the row of its run carry the same.
                 let request = Uuid::new_v4().simple().to_string();
-                let by = Came { kind: "mqtt", id: request.clone(), event: String::new(), source: String::new(), said: Some(("MQTT message".to_string(), label.clone())) };
-                let Some(run) = live.memory.fire(&rule, &node.id, Moment { picks: &picks, ..now }) else { continue };
-                due.push((node.id.clone(), request, label, live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at)));
-            }
-            for (.., due) in &mut due {
-                if let Some(live) = held.get(&due.rule.id) {
-                    live.memory.take_back(&mut due.run);
-                }
-            }
-        }
-        for (node, request, label, due) in due {
-            self.pass(Seen { id: request, time: Utc::now().to_rfc3339(), event: "mqtt".to_string(), source_kind: "mqtt".to_string(), source_id: label, left_out: 0 });
-            crate::debug!("rule fired {} event=mqtt node={node}", crate::log::kv("rule", &due.rule.name));
-            self.carry(due);
-        }
+                let by = Came { kind: "mqtt", id: request, event: String::new(), source: String::new(), said: Some(("MQTT message".to_string(), label)) };
+                Some(Fired { rule: seen.id, node: node.id.clone(), picks, came: Arc::new(by) })
+            })
+            .collect();
+        self.fire_nodes(held, found, now, None);
     }
 
     /// What the data points of a topic take of its message; one that finds no value of its kind keeps its own.
@@ -1993,18 +1980,9 @@ impl XRules {
         watches.filter(|w| w.lacks().is_none()).map(|w| w.device.to_ascii_lowercase()).collect()
     }
 
-    /// The complete nodes of rules that are on that watch `device`: each rule as it is now with the place of the node.
+    /// The complete nodes of rules that are on that watch `device`.
     fn watching(&self, device: &str) -> Vec<(Arc<Rule>, usize)> {
-        let held = self.held();
-        let mut all = vec![];
-        for live in held.values().filter(|l| l.rule.enabled) {
-            for (at, node) in live.rule.nodes.iter().enumerate() {
-                if watch_of(node).is_some_and(|w| w.lacks().is_none() && w.device.eq_ignore_ascii_case(device)) {
-                    all.push((live.rule.clone(), at));
-                }
-            }
-        }
-        all
+        self.nodes_on(|node| watches(node, device))
     }
 
     /// Whether a rule that is on still has a node that watches `device`.
@@ -2012,26 +1990,9 @@ impl XRules {
         !self.watching(device).is_empty()
     }
 
-    /// What the nodes of `device` say of it: told only where that changes.
+    /// What the nodes of `device` say of it.
     fn say_of_device(&self, device: &str, ok: bool, said: &str) {
-        let now = Utc::now().timestamp_millis();
-        let mut told = vec![];
-        for live in self.held().values_mut().filter(|l| l.rule.enabled) {
-            let rule = live.rule.clone();
-            let mut changed = false;
-            for node in rule.nodes.iter().filter(|n| watch_of(n).is_some_and(|w| w.lacks().is_none() && w.device.eq_ignore_ascii_case(device))) {
-                if live.last.get(&node.id).is_none_or(|last| last.ok != ok || last.said != said) {
-                    live.last.insert(node.id.clone(), Last { time: now, ok, said: said.to_string() });
-                    changed = true;
-                }
-            }
-            if changed {
-                told.push(rule.id);
-            }
-        }
-        for id in told {
-            self.tell(Told::Status(id));
-        }
+        self.say_of_nodes(|node| watches(node, device).then(|| (ok, said.to_string())));
     }
 
     /// Follows one device as long as a rule watches it, connecting again after a connection that ended.
@@ -2162,33 +2123,23 @@ impl XRules {
         let values = self.points.values();
         // One packet, however many nodes match it.
         let now = Moment { event: new_event(), ..now_at(Utc::now().timestamp_millis(), &values) };
-        let mut due = vec![];
-        {
-            let mut held = self.held();
-            for (seen, at, found) in found {
+        let mut held = self.held();
+        let found: Vec<Fired> = found
+            .into_iter()
+            .filter_map(|(seen, at, found)| {
                 // Not for a rule that was switched off or saved meanwhile.
-                let Some(live) = held.get_mut(&seen.id).filter(|l| l.rule.enabled && l.rule.modified == seen.modified) else { continue };
-                let rule = live.rule.clone();
-                let Some(node) = rule.nodes.get(at) else { continue };
-                let Some(watch) = watch_of(node) else { continue };
+                let live = held.get_mut(&seen.id).filter(|l| l.rule.enabled && l.rule.modified == seen.modified)?;
+                let node = seen.nodes.get(at)?;
+                let watch = watch_of(node)?;
                 if !live.metas.entry(node.id.clone()).or_default().starts(watch.fires, time, &found) {
-                    continue;
+                    return None;
                 }
-                let label = [&node.label, &watch.device_name].into_iter().find(|l| !l.is_empty()).unwrap_or(&rule.name).clone();
+                let label = [&node.label, &watch.device_name].into_iter().find(|l| !l.is_empty()).unwrap_or(&seen.name).clone();
                 let by = Came { kind: "metadata", id: String::new(), event: String::new(), source: format!("metadata/{device}"), said: Some(("Metadata".to_string(), label)) };
-                let Some(run) = live.memory.fire(&rule, &node.id, Moment { picks: &found.values, ..now }) else { continue };
-                due.push((node.id.clone(), live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at)));
-            }
-            for (_, due) in &mut due {
-                if let Some(live) = held.get(&due.rule.id) {
-                    live.memory.take_back(&mut due.run);
-                }
-            }
-        }
-        for (node, due) in due {
-            crate::debug!("rule fired {} event=metadata node={node}", crate::log::kv("rule", &due.rule.name));
-            self.carry(due);
-        }
+                Some(Fired { rule: seen.id, node: node.id.clone(), picks: found.values, came: Arc::new(by) })
+            })
+            .collect();
+        self.fire_nodes(held, found, now, None);
     }
 
     // ---------- data points
@@ -2201,30 +2152,20 @@ impl XRules {
         // One change, however many nodes wait for it.
         let now = Moment { event: new_event(), ..now_at(Utc::now().timestamp_millis(), &values) };
         let value = text_of(&change.now);
-        let mut due = vec![];
-        for live in self.held().values_mut().filter(|l| l.rule.enabled) {
-            let rule = live.rule.clone();
-            let mut fired = vec![];
-            for node in &rule.nodes {
+        let held = self.held();
+        let mut found = vec![];
+        for live in held.values().filter(|l| l.rule.enabled) {
+            for node in &live.rule.nodes {
                 let Kind::Changed { on, name, .. } = &node.kind else { continue };
                 if point_of(node) != Some(change.point) || !on.takes(change.what, &change.now) {
                     continue;
                 }
                 let by = Came { kind: "point", id: String::new(), event: String::new(), source: String::new(), said: Some(("Data point changed".to_string(), point.shown.clone())) };
-                let picks = [(name.clone(), Some(value.clone()))];
-                if let Some(run) = live.memory.fire(&rule, &node.id, Moment { picks: &picks, ..now }) {
-                    fired.push((node.id.clone(), run, by));
-                }
-            }
-            for (node, mut run, by) in fired {
-                live.memory.take_back(&mut run);
-                due.push((node, live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at)));
+                let picks = vec![(name.clone(), Some(value.clone()))];
+                found.push(Fired { rule: live.rule.id, node: node.id.clone(), picks, came: Arc::new(by) });
             }
         }
-        for (node, due) in due {
-            crate::debug!("rule fired {} event=point node={node}", crate::log::kv("rule", &due.rule.name));
-            self.carry(due);
-        }
+        self.fire_nodes(held, found, now, None);
     }
 
     // ---------- time
@@ -2395,6 +2336,58 @@ impl XRules {
     }
 
     // ---------- carrying out
+
+    /// Nodes fired at `now`, under the lock their rules were looked at with: all of them fire, then each run is
+    /// settled, the lock is let go, and each is logged, told to the feed where it came as a request, and carried
+    /// out. `sent`: the time an event of Milestone has of its own, which its run goes by. Answers what was decided
+    /// about each run.
+    fn fire_nodes(self: &Arc<Self>, mut held: MutexGuard<'_, HashMap<Uuid, Live>>, found: Vec<Fired>, now: Moment, sent: Option<i64>) -> Vec<Storm> {
+        let mut runs = vec![];
+        for fired in found {
+            let Some(live) = held.get_mut(&fired.rule) else { continue };
+            let rule = live.rule.clone();
+            let Some(run) = live.memory.fire(&rule, &fired.node, Moment { picks: &fired.picks, ..now }) else { continue };
+            runs.push((fired, run));
+        }
+        // A later node's run may take back what an earlier one said: only once all fired, and before a stop is
+        // noted as said.
+        for (fired, run) in &mut runs {
+            if let Some(live) = held.get(&fired.rule) {
+                live.memory.take_back(run);
+            }
+        }
+        let due: Vec<(String, Arc<Came>, Due)> = runs
+            .into_iter()
+            .filter_map(|(fired, run)| {
+                let how = How { at: sent.unwrap_or(now.at), test: false, act: true, came: Some(fired.came.clone()) };
+                Some((fired.node, fired.came, held.get_mut(&fired.rule)?.settle(run, how, now.at)))
+            })
+            .collect();
+        drop(held);
+        let storms = due.iter().map(|(.., due)| due.storm).collect();
+        for (node, by, due) in due {
+            let rule = crate::log::kv("rule", &due.rule.name);
+            if by.kind == "event" {
+                let lag = sent.map(|t| now.at.saturating_sub(t).to_string());
+                let line = format!("rule fired {rule} {} {} {} lag_ms={}", crate::log::kv("event", &by.event), crate::log::kv("source", &by.source), crate::log::kv("id", &by.id), lag.unwrap_or_else(|| "-".to_string()));
+                // One that does not act may come many times a second.
+                if !due.run.actions.is_empty() && due.storm == Storm::Act {
+                    crate::info!("{line}");
+                } else {
+                    crate::debug!("{line}");
+                }
+            } else {
+                let event = if by.kind == "hook" { "http" } else { by.kind };
+                // A request of a hook or a message of a broker is a row of the feed too.
+                if let (true, Some((_, label))) = (matches!(by.kind, "hook" | "mqtt"), &by.said) {
+                    self.pass(Seen { id: by.id.clone(), time: Utc::now().to_rfc3339(), event: event.to_string(), source_kind: by.kind.to_string(), source_id: label.clone(), left_out: 0 });
+                }
+                crate::debug!("rule fired {rule} event={event} node={node}");
+            }
+            self.carry(due);
+        }
+        storms
+    }
 
     /// What becomes of a run: its row in the log, or its actions in a task of their own.
     fn carry(self: &Arc<Self>, due: Due) {
@@ -4500,6 +4493,42 @@ mod tests {
         let Kind::Hook(new) = &renewed.nodes[0].kind else { panic!() };
         assert!(hub.hook(&new.key).is_none());
         hub.arrived(&at, &xhttp::Arrived::default());
+    }
+
+    #[tokio::test]
+    async fn a_request_for_a_rule_saved_since_its_address_was_looked_up_runs_nothing() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-hook-saved"));
+        let point = points.add("Calls".into(), String::new(), 0.0).unwrap().id;
+        let saved = hub.save(counting(point, json!({ "kind": "hook" }), None)).unwrap();
+        let Kind::Hook(hook) = &saved.nodes[0].kind else { panic!() };
+        let mut feed = hub.feed().unwrap();
+        let at = hub.hook(&hook.key).unwrap();
+        hub.save(saved.clone()).unwrap();
+        hub.arrived(&at, &xhttp::Arrived::default());
+        assert!(feed.events.try_recv().is_err(), "the rule fired");
+    }
+
+    /// One message that two nodes of an "In order" hear, the second input first: the stop that is taken back is not
+    /// noted as said, so the next real one gets its row.
+    #[tokio::test]
+    async fn a_stop_that_is_taken_back_does_not_keep_the_next_one_quiet() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-mqtt-took-back"));
+        let broker = to_broker(&hub, 1883);
+        let point = points.add("Seen".into(), String::new(), 0.0).unwrap().id;
+        let mut rule = counting(point, json!({ "kind": "mqtt", "connector": broker, "topic": "t/+" }), Some(json!({ "kind": "order", "within": 60 })));
+        let first: Node = serde_json::from_value(json!({ "id": "b", "x": 0, "y": 0, "kind": "mqtt", "connector": broker, "topic": "t/both" })).unwrap();
+        rule.nodes.push(first);
+        // "a" hears every message and is the second input, "b" the first.
+        rule.wires[0].slot = 1;
+        rule.wires.push(Wire { from: "b".into(), to: "n".into(), slot: 0 });
+        hub.save(rule).unwrap();
+        let id = Uuid::parse_str(&broker).unwrap();
+        let settings = hub.connectors.get(id).unwrap().mqtt().unwrap();
+        for topic in ["t/both", "t/one", "t/one"] {
+            hub.message_came(id, &settings, topic, b"1", false, &mut Following::default());
+        }
+        let outcomes: Vec<String> = rows(&hub, 2).await.into_iter().map(|r| r.outcome).collect();
+        assert!(outcomes.iter().any(|o| o.starts_with("Stopped at")), "{outcomes:?}");
     }
 
     /// A connector to a stand-in mail server: its id as a node names it.
