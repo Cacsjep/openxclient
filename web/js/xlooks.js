@@ -161,7 +161,7 @@ export function lookFields(w, kind, changed) {
         froms.push(input(`Range ${i + 1} begins at`, Number.isFinite(r.from) ? r.from : '', (v) => { r.from = numberIn(v); mark(); changed(); }));
         rows.push(line(h('span', {}, 'From'), froms[i],
           colourSelect(`Colour of range ${i + 1}`, r.colour, (c) => { r.colour = c; changed(); }),
-          h('button', { type: 'button', class: 'pill icon small', 'aria-label': `Remove range ${i + 1}`, title: 'Remove', onclick: () => { w.ranges.splice(i, 1); changed(); draw(); } }, '×')));
+          h('button', { type: 'button', class: 'pill icon small', 'aria-label': `Remove range ${i + 1}`, 'data-tip': 'Remove', onclick: () => { w.ranges.splice(i, 1); changed(); draw(); } }, '×')));
       });
       mark();
       if (w.ranges.length < RANGES_AT_MOST) {

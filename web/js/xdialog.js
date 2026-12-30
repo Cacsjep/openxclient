@@ -31,7 +31,7 @@ function block(b) {
   if (b.kv) return h('div', { class: 'xr-kv' }, b.kv.map(([term, text]) => [h('span', { class: 'sec' }, term), h('span', {}, rich(text))]));
   if (b.code) return h('div', { class: 'xr-snip' }, b.code);
   if (b.snip) return h('div', { class: 'xr-snip xr-copy' }, b.snip,
-    navigator.clipboard ? h('button', { class: 'pill tiny icon', type: 'button', title: 'Copy', 'aria-label': 'Copy', onclick: () => copyText(b.snip) }, icon('copy')) : null);
+    navigator.clipboard ? h('button', { class: 'pill tiny icon', type: 'button', 'data-tip': 'Copy', 'aria-label': 'Copy', onclick: () => copyText(b.snip) }, icon('copy')) : null);
   if (b.marked) return h('div', { class: 'xr-snip' }, b.marked.map((x) => (typeof x === 'string' ? x : h('mark', {}, x.text, h('sup', {}, `{${x.name}}`)))));
   if (b.gets) return h('div', { class: 'xr-gets' }, b.gets.map(([name, value]) => [h('code', {}, `{${name}}`), value === null ? h('span', { class: 'sec' }, 'missing') : h('code', {}, value)]));
   return h('div', { class: 'xr-pair' }, b.pair.map((side) => h('div', {}, side.map(block))));
@@ -111,7 +111,7 @@ export function nodeDialog(id, page) {
       if (off || tip) b.dataset.tip = off || tip; else delete b.dataset.tip;
     }
     got.textContent = why || said?.text || '';
-    got.title = got.textContent;
+    got.dataset.tip = got.textContent;
     got.classList.toggle('bad', !why && said?.ok === false);
   }
 
@@ -172,7 +172,7 @@ export function nodeDialog(id, page) {
       header.querySelector('h2').before(h('span', { class: 'xr-tint' }, icon(ICONS[kind])));
       header.querySelector('h2').after(name);
       if (entry) {
-        const q = h('button', { class: 'pill small icon xr-q', type: 'button', title: 'Help', 'aria-label': 'Help', 'aria-pressed': String(open) }, icon('help'));
+        const q = h('button', { class: 'pill small icon xr-q', type: 'button', 'data-tip': 'Help', 'aria-label': 'Help', 'aria-pressed': String(open) }, icon('help'));
         q.addEventListener('click', () => {
           open = !open;
           q.setAttribute('aria-pressed', String(open));

@@ -315,7 +315,7 @@ let canvases = 0; // how many canvases this page has made: each gets element ids
  * The icon of a node, which is the way into its dialog: a press on it that does not move opens it (`down`, `up`), so it
  * has no click of its own, and a chip that is drawn anew by being chosen still gets it. A `dot` is that of the 22 px pills.
  */
-const settingsButton = (kind, title, dot) => h('button', { class: `xr-set${dot ? ' xr-dot' : ''}`, type: 'button', tabindex: '-1', title: `Settings of “${title}”`, 'aria-label': `Settings of “${title}”` },
+const settingsButton = (kind, title, dot) => h('button', { class: `xr-set${dot ? ' xr-dot' : ''}`, type: 'button', tabindex: '-1', 'data-tip': `Settings of “${title}”`, 'aria-label': `Settings of “${title}”` },
   icon(ICONS[kind], 'i xr-kind'), icon('edit', 'i xr-pen'));
 
 /**
@@ -353,7 +353,7 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
   const draft = svgEl('path', 'xr-wire xr-draft');
   const boxes = h('div', {});
   const subs = h('div', { class: 'xr-subs', hidden: true });
-  const plus = h('button', { class: 'xr-plus', type: 'button', tabindex: '-1', hidden: true, 'aria-label': 'Add a node into this wire', title: 'Add a node into this wire' }, icon('plus'));
+  const plus = h('button', { class: 'xr-plus', type: 'button', tabindex: '-1', hidden: true, 'aria-label': 'Add a node into this wire', 'data-tip': 'Add a node into this wire' }, icon('plus'));
   const world = h('div', { class: 'xr-world' });
   world.append(svg, boxes, subs, plus);
   const viewport = h('div', { class: 'xr-view', tabindex: '0', role: 'application', 'aria-label': 'The nodes of the rule. Arrow keys choose a node, A adds one, C starts a wire.' }, world);
@@ -567,7 +567,7 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
     const inputs = data.wires.filter((w) => w.to === node.id).length;
     const count = kind.in === 'joined' || kind.in === 'only' ? `, ${inputs} ${inputs === 1 ? 'input' : 'inputs'}` : '';
     v.el.setAttribute('aria-label', `${FAMILIES[kind.family]}: ${[words.title, ...words.lines, ...conditions.map((c) => conditionWords(c).text)].join(', ')}${count}${missing ? `, ${wanting.lines[0]}` : ''}`);
-    const warn = missing ? h('span', { class: 'xr-warn', title: wanting.lines[0] }, icon('warn')) : null;
+    const warn = missing ? h('span', { class: 'xr-warn', 'data-tip': wanting.lines[0] }, icon('warn')) : null;
     v.title = h('span', { class: 'xr-title' });
     v.status = h('span', { class: 'xr-status' });
     v.line = h('span', { class: 'xr-line' });
@@ -593,7 +593,7 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
       const side = kind.out === 'state' ? 'left' : 'bottom';
       out = put(h('i', { class: `xr-port xr-out xr-s-${kind.out}${taken ? ' xr-taken' : ''}` }), side, 0.5);
       // Below the port, aside where a wire already runs down from it. Before the port, which lies on top of its stub.
-      after = put(h('span', { class: `xr-after${taken ? ' xr-aside' : ''}` }, h('button', { type: 'button', tabindex: '-1', title: 'Add a node after this one', 'aria-label': 'Add a node after this one', onclick: () => { viewport.focus({ preventScroll: true }); openAfter(node.id); } }, icon('plus'))), side, 0.5);
+      after = put(h('span', { class: `xr-after${taken ? ' xr-aside' : ''}` }, h('button', { type: 'button', tabindex: '-1', 'data-tip': 'Add a node after this one', 'aria-label': 'Add a node after this one', onclick: () => { viewport.focus({ preventScroll: true }); openAfter(node.id); } }, icon('plus'))), side, 0.5);
     }
     const pressed = node.kind === 'button' ? h('button', { class: 'xr-press', type: 'button', tabindex: '-1', onclick: () => press?.(node.id) }, 'Press') : null;
     const inside = [settingsButton(node.kind, words.title, shape !== 'pill'), v.title, warn, v.line, v.status, pressed];
@@ -621,7 +621,7 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
     const lines = status[id]?.lines || [];
     const tone = lines.some((l) => l.tone === 'bad') ? 'bad' : ['ok', 'off'].find((t) => lines.every((l) => l.tone === t)) || '';
     const tip = lines.map((l) => l.text).join('\n');
-    const said = (text, how = tone) => h('div', { class: `xr-said${how ? ` xr-${how}` : ''}`, title: tip }, h('i', {}), h('span', {}, text));
+    const said = (text, how = tone) => h('div', { class: `xr-said${how ? ` xr-${how}` : ''}`, 'data-tip': tip }, h('i', {}), h('span', {}, text));
     // What is still to be chosen or wrong shows at rest; a state chip says it in its own words.
     if (shape === 'chip') {
       v.line.textContent = words.missing && KINDS[node.kind].out !== 'state' ? words.lines[0] : '';
@@ -631,9 +631,9 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
       // The first of a node's lines says what is still to choose; the rest are its parameters.
       const quiet = words.missing ? words.lines[0] : words.lines.join(' · ');
       v.title.textContent = shape === 'join' ? lower(words.title) : words.title;
-      v.title.title = words.title;
+      v.title.dataset.tip = words.title;
       v.line.textContent = quiet;
-      v.line.title = words.lines.join('\n');
+      v.line.dataset.tip = words.lines.join('\n');
       v.line.hidden = !quiet;
       const seen = shape === 'join' && lines.every((l) => typeof l.seen === 'boolean') ? lines.filter((l) => l.seen).length : null;
       v.status.replaceChildren(...(!lines.length ? [] : seen === null ? [said(lines.map((l) => l.text).join(' · '))] : [said(`${seen} of ${lines.length} seen`, seen === lines.length ? 'ok' : 'off')]));
@@ -657,8 +657,8 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
       all = c.text;
     } else parts = [lower(words.title)];
     v.title.replaceChildren(...parts.filter(Boolean));
-    v.title.title = [all, ...words.lines, tip].filter(Boolean).join('\n');
-    v.status.replaceChildren(...(lines.length && KINDS[node.kind].out !== 'state' ? [h('span', { class: `xr-said${tone ? ` xr-${tone}` : ''}`, title: tip }, ` · ${lines.map((l) => l.short || l.text).join(' · ')}`)] : []));
+    v.title.dataset.tip = [all, ...words.lines, tip].filter(Boolean).join('\n');
+    v.status.replaceChildren(...(lines.length && KINDS[node.kind].out !== 'state' ? [h('span', { class: `xr-said${tone ? ` xr-${tone}` : ''}`, 'data-tip': tip }, ` · ${lines.map((l) => l.short || l.text).join(' · ')}`)] : []));
   }
 
   /** The folded conditions beside the chosen "Only if", each with its cross, and "+ condition". */
@@ -673,9 +673,9 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
     // Only what changed is drawn anew: a press on a button that is replaced gets no click.
     if (from !== subsDrawn) {
       subsDrawn = from;
-      subs.replaceChildren(...list.map((c) => h('div', { class: `xr-sub${c.missing ? ' xr-missing' : ''}${selected.node === c.id ? ' xr-sel' : ''}`, id: `${uid}-${c.id}`, dataset: { id: c.id }, title: c.text },
+      subs.replaceChildren(...list.map((c) => h('div', { class: `xr-sub${c.missing ? ' xr-missing' : ''}${selected.node === c.id ? ' xr-sel' : ''}`, id: `${uid}-${c.id}`, dataset: { id: c.id }, 'data-tip': c.text },
         settingsButton(c.kind, c.name, true), h('span', { class: 'xr-subtext' }, c.text), truth(c.on),
-        h('button', { class: 'xr-x', type: 'button', 'aria-label': `Remove the condition ${c.text}`, title: 'Remove this condition', onclick: () => removeCondition(c.id) }, icon('close')),
+        h('button', { class: 'xr-x', type: 'button', 'aria-label': `Remove the condition ${c.text}`, 'data-tip': 'Remove this condition', onclick: () => removeCondition(c.id) }, icon('close')),
         h('i', { class: 'xr-port xr-out xr-s-state xr-taken' }))),
       ...(more ? [h('button', { class: 'xr-addcond', type: 'button', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); conditionMenu(r.left, r.bottom + 4, id); } }, '+ condition')] : []));
     }

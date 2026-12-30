@@ -40,7 +40,7 @@ export async function editConnector(c, kind) {
   let of = c?.kind || kind || 'modbus';
   const text = (label, value, more = {}) => h('ak-field', { label, value: value || '', ...more });
   const toggle = (label, on) => h('ak-switch', { checked: on ? true : null }, label);
-  const enabled = c ? toggle('On', c.enabled) : null; // a new one is on
+  const enabled = c ? toggle('Enabled', c.enabled) : null; // a new one is on
   const name = text('Name', c?.name, { maxlength: String(NAME_AT_MOST) });
   const host = text('Host', c?.host, { maxlength: '253' });
   const modbusPort = text('Port', String((c?.kind === 'modbus' && c.port) || 502), { type: 'number' });
@@ -97,7 +97,7 @@ export async function editConnector(c, kind) {
   draw();
 
   let stored = null;
-  const done = await formDialog({ title: c ? `Connector “${c.name}”` : 'New connector', body: [chooser, enabled, name, host, rest], primary: { label: c ? 'Save' : 'Create', run: async () => {
+  const done = await formDialog({ title: c ? `Connector “${c.name}”` : 'New connector', body: [chooser, name, host, rest, enabled], primary: { label: c ? 'Save' : 'Create', run: async () => {
     const n = String(name.value || '').trim();
     if (!n) throw new Error('A name is needed.');
     if (check().length) { Object.keys(marked()).forEach(mark); return false; }
@@ -169,16 +169,16 @@ export function connectorsView({ told }) {
 
   const table = h('ak-table', { density: 'compact', empty: 'Nothing matches', label: 'Connectors', sort: kept(SORT) || 'name' });
   table.columns = [
-    { key: 'name', label: 'Name', width: '22%', sort: true, render: ({ c }) => h('button', { class: 'link', type: 'button', title: c.name, onclick: () => go(`xrules/connectors/${c.id}`) }, c.name) },
+    { key: 'name', label: 'Name', width: '22%', sort: true, render: ({ c }) => h('button', { class: 'link', type: 'button', 'data-tip': c.name, onclick: () => go(`xrules/connectors/${c.id}`) }, c.name) },
     { key: 'kind', label: 'Kind', sort: true },
     { key: 'address', label: 'Address', sort: true },
     { key: 'state', label: 'State', sort: true, render: ({ c }) => {
       const s = stateOf(c);
       const el = said(s.icon, s.word, s.tone);
-      if (s.tip) el.title = s.tip;
+      if (s.tip) el.dataset.tip = s.tip;
       return el;
     } },
-    { key: 'used', label: 'Used by', sort: true, render: ({ c }) => (c.rules?.length ? h('span', { title: c.rules.join('\n') }, plural(c.rules.length, 'rule')) : '–') },
+    { key: 'used', label: 'Used by', sort: true, render: ({ c }) => (c.rules?.length ? h('span', { 'data-tip': c.rules.join('\n') }, plural(c.rules.length, 'rule')) : '–') },
     { key: 'on', label: 'On', sort: true, render: ({ c }) => {
       const s = onOff(c.enabled, { 'aria-label': `${c.name} on` });
       // After a refusal the list is as before and says nothing: the switch goes back.

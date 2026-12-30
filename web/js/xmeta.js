@@ -178,7 +178,7 @@ export function pickFromRecordings({ node, apply, row = null }) {
   function paintKinds() {
     const rows = [{ label: 'Everything', of: null, count: null }, ...(kinds?.sends || []).map((s) => ({
       label: s.what === 'event' ? lastPart(s.name) : s.name || 'Object without a class', tip: s.what === 'event' ? s.name : null, of: { what: s.what, name: s.name }, count: s.packets }))];
-    fill(left, rows.map((r) => h('button', { class: 'xr-meta-row', type: 'button', title: r.tip, 'aria-current': String(JSON.stringify(r.of) === JSON.stringify(kind)),
+    fill(left, rows.map((r) => h('button', { class: 'xr-meta-row', type: 'button', 'data-tip': r.tip, 'aria-current': String(JSON.stringify(r.of) === JSON.stringify(kind)),
       onclick: () => { kind = r.of; paintKinds(); clear(); soon(); } }, h('span', {}, r.label), h('span', { class: 'sec' }, r.count === null ? '' : r.count.toLocaleString()))));
   }
 
@@ -270,7 +270,7 @@ export function pickFromRecordings({ node, apply, row = null }) {
 
   /** A value of the tree: a button where it can be taken, else plain text. */
   const value = (text, sel, label) => (sel
-    ? h('button', { class: 'xr-meta-val', type: 'button', title: text.length > 60 ? text.slice(0, 1000) : null, 'aria-label': `${label} ${short(text)}`, onclick: (e) => (row ? takeRow(sel, text) : offer(e.currentTarget, sel, text)) }, short(text, 60))
+    ? h('button', { class: 'xr-meta-val', type: 'button', 'data-tip': text.length > 60 ? text.slice(0, 1000) : null, 'aria-label': `${label} ${short(text)}`, onclick: (e) => (row ? takeRow(sel, text) : offer(e.currentTarget, sel, text)) }, short(text, 60))
     : h('span', { class: 'sec' }, short(text, 60)));
 
   function paintPacket() {
@@ -335,14 +335,14 @@ export function pickFromRecordings({ node, apply, row = null }) {
   }
 
   function paintStrip() {
-    const cross = (label, run) => h('button', { class: 'xr-x', type: 'button', title: label, 'aria-label': label, onclick: run }, icon('close'));
+    const cross = (label, run) => h('button', { class: 'xr-x', type: 'button', 'data-tip': label, 'aria-label': label, onclick: run }, icon('close'));
     fill(strip,
-      draft.where.map((w, i) => h('span', { class: 'xr-meta-chip', title: w.path }, h('span', {}, [w.path, IS_WORDS[w.is] || w.is, w.is === 'there' ? '' : `“${short(w.value || '', 30)}”`].filter(Boolean).join(' ')),
+      draft.where.map((w, i) => h('span', { class: 'xr-meta-chip', 'data-tip': w.path }, h('span', {}, [w.path, IS_WORDS[w.is] || w.is, w.is === 'there' ? '' : `“${short(w.value || '', 30)}”`].filter(Boolean).join(' ')),
         cross(`Remove condition ${i + 1}`, () => { draft.where = draft.where.filter((_, at) => at !== i); paintStrip(); }))),
       draft.picks.map((p, i) => {
         const field = h('ak-field', { 'aria-label': `Name of value ${i + 1}`, value: p.name, maxlength: '24' });
         field.addEventListener('input', () => { p.name = String(field.value || ''); field.error = pickNameOk(p.name) ? '' : 'This name cannot be used.'; });
-        return h('span', { class: 'xr-meta-chip', title: p.path }, field, h('span', { class: 'sec' }, p.path),
+        return h('span', { class: 'xr-meta-chip', 'data-tip': p.path }, field, h('span', { class: 'sec' }, p.path),
           cross(`Remove value ${i + 1}`, () => { draft.picks = draft.picks.filter((_, at) => at !== i); paintStrip(); }));
       }));
   }

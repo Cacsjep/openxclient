@@ -92,7 +92,7 @@ export async function editConnectorPoint(connector, p = null) {
   const got = h('span', { class: 'xr-got', role: 'status' });
   let asked = 0; // an answer about a source that was changed since, or after the dialog closed, writes nothing
   const say = (text, bad = false) => {
-    got.textContent = got.title = text;
+    got.textContent = got.dataset.tip = text;
     got.classList.toggle('bad', bad);
   };
   const forget = () => { asked += 1; say(''); };

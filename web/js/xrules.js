@@ -501,12 +501,12 @@ export function xrulesPage(main, { chrome, param }) {
     if (paused) {
       const text = `Paused until ${when(paused, 'time')}: more than ${N.acts} runs in a minute`;
       fill(facts, icon('warn'), ' ', text);
-      facts.title = text;
+      facts.dataset.tip = text;
       return;
     }
     const run = base && lastRun.get(base.id);
     facts.textContent = `${plural(draft.nodes.length, 'node')} · ${run ? `last run ${when(run.time, 'stamp')}: ${dated(run.outcome)}` : 'no runs in the log'}`;
-    facts.title = facts.textContent;
+    facts.dataset.tip = facts.textContent;
   }
 
   function paint() {

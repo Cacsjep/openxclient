@@ -9,6 +9,7 @@ Look here first, and extend what is there before writing a second one:
 | elements, icons, small drawings | `h`, `fill`, `icon`, `ic`, `svg` (`util.js`) |
 | dates, numbers, sorting | `when`, `dated`, `bytes`, `bitrate`, `byName`, `byNameOf`, `clock`, `minutes` (`util.js`), `momentField`, `momentPopup` (`ui.js`), `numberError` (`sheet.js`) |
 | a field for a key that goes to another server (no saved password filled in) | `unfilled` (`ui.js`) |
+| a tooltip | `data-tip` (the kit's, `web\kit\elements\overlay.js`), never `title`; an icon button has the same words as `aria-label` |
 | messages, questions, forms, waiting | `toast` (`util.js`); `confirmDialog`, `formDialog`, `askName` (asks one name), `progressDialog`, `working`, `unsavedDialog`, `loading` (`ui.js`) |
 | menus, tables, filters, pages of a list | `menuAt`, `tableComfort`, `sortable`, `sortChoice`, `filterMenu`, `pager`, `downloadButton` (`ui.js`), `findToggle`, `choiceChips` (`util.js`) |
 | a figure, a row or a card of the Overview and the area pages | `figure`, `line`, `card`, `mark` (`status.js`) |
@@ -1665,7 +1666,7 @@ and watched.
 - **The tree shows how a connector is** (owner, 2026-12-30): its icon is green while connected and red while not, with the reason as its tip; plain before the first
   result, dimmed when off. A folded branch above it is marked as over a camera that is offline.
 - **The page of a connector** (`xconnector.js`, `xrules/connectors/<id>`, `…/<point id>` with that row marked): one row with what it is, the
-  tabs "Data points" and "Errors" (with their count), the search, Test and the icon buttons Edit and Delete; it is switched on and off in the dialog "Edit" and in the table of connectors. No state there (owner): "Connected" and the tree say it. Its points are its kids in the tree; "Data points" of the folder holds the internal ones only.
+  tabs "Data points" and "Errors" (with their count), the search, Test and the icon buttons Edit and Delete; it is switched on and off in the dialog "Edit" ("Enabled", last) and in the table of connectors. No state there (owner): "Connected" and the tree say it. Its points are its kids in the tree; "Data points" of the folder holds the internal ones only.
 - **Its data points are a table edited in place** (`xpointtable.js`, reckoned in `xrows.js`; owner, 2026-12-30: a form for each of a hundred points is no way to
   work), in the look of the log tables, sorted by kind (`oxc.sort.xrules.cpoints.<kind>`), searched from the row above. "Connected" and "Last error" stay on top
   (`data-pinned` of `sortable`), dimmed, with an icon where others have their tick: green or red as in the tree (`connectorTone`), and a triangle, red when there is an error, never edited, chosen or deleted. A press, Enter or F2 opens a cell; Enter saves, Escape gives the old value back, Tab goes

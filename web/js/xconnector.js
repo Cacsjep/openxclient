@@ -26,7 +26,7 @@ export function connectorView() {
   const points = pointTable();
   const errors = h('ak-table', { density: 'compact', empty: 'No errors since the service started', label: 'Last errors', class: 'xr-errors' });
   errors.columns = [
-    { key: 'time', label: 'Time', width: '170px', render: ({ e }) => h('span', { title: e.times > 1 ? `Last at ${when(e.last, 'stamp')}` : null }, when(e.time, 'stamp')) },
+    { key: 'time', label: 'Time', width: '170px', render: ({ e }) => h('span', { 'data-tip': e.times > 1 ? `Last at ${when(e.last, 'stamp')}` : null }, when(e.time, 'stamp')) },
     { key: 'what', label: 'What', width: '30%' },
     { key: 'said', label: 'Said' },
     { key: 'times', label: 'Times', width: '80px', align: 'end' },
@@ -48,7 +48,7 @@ export function connectorView() {
     if (!moved('head', [c && [c.id, c.name, c.kind, c.host, c.port, c.modified], testing.has(id), xconnectorsError()])) return undefined;
     seg.hidden = !c;
     if (!c) { fill(acts); return fill(who, h('span', { class: 'sec' }, xconnectorsError() || 'Reading')); }
-    const glyph = (name, label, run) => h('button', { class: 'pill small icon', type: 'button', title: label, 'aria-label': `${label} ${c.name}`, onclick: run }, icon(name));
+    const glyph = (name, label, run) => h('button', { class: 'pill small icon', type: 'button', 'data-tip': label, 'aria-label': `${label} ${c.name}`, onclick: run }, icon(name));
     fill(who, h('h2', {}, c.name), h('span', { class: 'sec' }, `${KINDS[c.kind] || c.kind} · ${addressOf(c)}`));
     return fill(acts,
       h('button', { class: 'pill small', type: 'button', disabled: testing.has(c.id), onclick: async (e) => { e.currentTarget.disabled = true; await testConnector(c); delete shown.head; paint(); } }, 'Test'),

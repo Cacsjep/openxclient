@@ -35,8 +35,8 @@ export const sinceWords = (p) => (p?.state !== 'old' || !p.since ? '' : `since $
 export function markOld(el, p) {
   const says = oldSays(p);
   el.classList.toggle('pt-old', !!says);
-  if (says) el.title = says;
-  else el.removeAttribute('title');
+  if (says) el.dataset.tip = says;
+  else delete el.dataset.tip;
   return el;
 }
 
@@ -188,7 +188,7 @@ export function pointsView({ told }) {
   const table = h('ak-table', { density: 'compact', empty: 'Nothing matches', label: 'Data points', sort: kept(SORT) || 'name' });
   table.columns = [
     // The mark is in the cell, so that it stays when the table draws itself anew in another order.
-    { key: 'name', label: 'Name', width: '30%', sort: true, render: ({ p }) => h('span', { class: p.id === marked ? 'xr-marked' : null, title: p.name }, p.name) },
+    { key: 'name', label: 'Name', width: '30%', sort: true, render: ({ p }) => h('span', { class: p.id === marked ? 'xr-marked' : null, 'data-tip': p.name }, p.name) },
     { key: 'kind', label: 'Kind', sort: true },
     { key: 'value', label: 'Value', sort: true, render: ({ p }) => {
       const value = valueCell(p);

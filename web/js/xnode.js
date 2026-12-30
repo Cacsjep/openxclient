@@ -203,7 +203,7 @@ function time(label, value, set) {
 const nameRow = (ui, now, set) => row('Name', ui.mark('label', field('Name', now().label, (v) => set({ label: v.slice(0, LABEL_AT_MOST) || undefined }), { maxlength: String(LABEL_AT_MOST) })));
 
 /** The button that takes one of several out. */
-const removeButton = (what, remove) => h('button', { class: 'pill tiny icon', type: 'button', title: `Remove ${what}`, 'aria-label': `Remove ${what}`, onclick: remove }, icon('close'));
+const removeButton = (what, remove) => h('button', { class: 'pill tiny icon', type: 'button', 'data-tip': `Remove ${what}`, 'aria-label': `Remove ${what}`, onclick: remove }, icon('close'));
 
 /** The button below the last of them. */
 const addOne = (text, add) => h('button', { class: 'pill tiny xr-add-one', type: 'button', onclick: add }, text);
@@ -500,11 +500,11 @@ function metadataRows(now, set, put, alive, ui) {
     };
     const fromRecordings = h('button', { class: 'pill small', type: 'button', disabled: !node.device, 'data-tip': node.device ? null : 'Choose the device first', onclick: () => pick(null) }, 'Pick from recordings…');
     const rowButtons = (what, list, at, remove) => h('span', { class: 'xr-two' },
-      h('button', { class: 'pill tiny icon', type: 'button', disabled: !node.device, title: node.device ? 'Pick from recordings' : 'Choose the device first', 'aria-label': `Pick ${what} from recordings`, onclick: () => pick({ list, at }) }, icon('dropper')),
+      h('button', { class: 'pill tiny icon', type: 'button', disabled: !node.device, 'data-tip': node.device ? 'Pick from recordings' : 'Choose the device first', 'aria-label': `Pick ${what} from recordings`, onclick: () => pick({ list, at }) }, icon('dropper')),
       removeButton(what, remove));
     const whereTable = table(['Path', 'Is', 'Value'], where.map((x, i) => ({
       key: `where-${i}`,
-      cells: [ui.mark(`wherePath:${i}`, field(`Path of condition ${i + 1}`, x.path, (v) => alterWhere(i, { path: v }), { maxlength: String(META.path), placeholder: 'Appearance/Class/Type', title: x.path || null })),
+      cells: [ui.mark(`wherePath:${i}`, field(`Path of condition ${i + 1}`, x.path, (v) => alterWhere(i, { path: v }), { maxlength: String(META.path), placeholder: 'Appearance/Class/Type', 'data-tip': x.path || null })),
         tableSelect(`Relation of condition ${i + 1}`, WHERE_IS, x.is || 'is', (is) => { alterWhere(i, { is }); draw(); }),
         x.is === 'there' ? null : ui.mark(`whereValue:${i}`, field(`Value of condition ${i + 1}`, x.value, (v) => alterWhere(i, { value: v }), { maxlength: String(META.value) })),
         rowButtons(`condition ${i + 1}`, 'where', i, () => { changeWhere(now().where.filter((_, at) => at !== i)); draw(); })],
@@ -512,7 +512,7 @@ function metadataRows(now, set, put, alive, ui) {
     const pickTable = table(['Name', 'Path'], picks.map((x, i) => ({
       key: `value-${i}`,
       cells: [ui.mark(`pickName:${i}`, field(`Name of value ${i + 1}`, x.name, (v) => alterPick(i, { name: v }), { maxlength: '24', placeholder: 'Name' })),
-        ui.mark(`pickPath:${i}`, field(`Path of value ${i + 1}`, x.path, (v) => alterPick(i, { path: v }), { maxlength: String(META.path), title: x.path || null })),
+        ui.mark(`pickPath:${i}`, field(`Path of value ${i + 1}`, x.path, (v) => alterPick(i, { path: v }), { maxlength: String(META.path), 'data-tip': x.path || null })),
         rowButtons(`value ${i + 1}`, 'picks', i, () => { changePicks(now().picks.filter((_, at) => at !== i)); draw(); })],
     })));
     if (whereTable) whereTable.classList.add('xr-where');
@@ -527,7 +527,7 @@ function metadataRows(now, set, put, alive, ui) {
           change({ what: v, topic: v === 'event' ? '' : undefined, fires: firesOf(v) });
           draw();
         }, fromRecordings),
-        what === 'event' ? row('Topic', ui.mark('topic', field('Topic', node.topic, (v) => change({ topic: v }), { maxlength: String(META.topic), title: node.topic || null }))) : null),
+        what === 'event' ? row('Topic', ui.mark('topic', field('Topic', node.topic, (v) => change({ topic: v }), { maxlength: String(META.topic), 'data-tip': node.topic || null }))) : null),
       sect('Only when', whereTable, ui.noted('where'),
         where.length < META.where ? addOne('Add a condition', () => { changeWhere([...(now().where || []), { path: '', is: 'is', value: '' }]); draw(); }) : null),
       sect('Values', pickTable, ui.noted('picks'),
@@ -595,7 +595,7 @@ function hookRows(now, set, put, stored, ui) {
     put(
       sect('Node', nameRow(ui, now, set)),
       sect('Address', row('Address', address ? h('div', { class: 'xr-address' }, h('code', { class: 'xr-url' }, address),
-        navigator.clipboard ? h('button', { class: 'pill small icon', type: 'button', title: 'Copy the address', 'aria-label': 'Copy the address', onclick: () => copyText(address) }, icon('copy')) : null)
+        navigator.clipboard ? h('button', { class: 'pill small icon', type: 'button', 'data-tip': 'Copy the address', 'aria-label': 'Copy the address', onclick: () => copyText(address) }, icon('copy')) : null)
         : h('span', { class: 'sec' }, 'The address is made when the rule is saved.'))),
       sect('Sign-in', signRows('hook', now, set, INCOMING, draw, stored, ui)),
       sect('Values', table(['Name', 'Taken from', 'Path'], picks.map((x, i) => ({

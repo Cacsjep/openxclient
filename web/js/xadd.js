@@ -74,7 +74,7 @@ export function addDialog({ kinds, families, icons, full, only, title = 'Add a n
       return [h('div', { class: `xr-add-group xr-f-${f}` }, h('i', {}), name, h('span', {}, `· ${FAMILY_WORDS[f]} · ${ids.length}`)),
         ids.map((id) => {
           const row = h('button', { class: `xr-add-row xr-f-${f}`, type: 'button', tabindex: '-1', disabled: full, onclick: () => { mark(id); choose(id); }, onpointermove: () => mark(id) },
-            badge(id), h('span', {}, h('b', {}, kinds[id].name), h('small', { title: kinds[id].help }, kinds[id].help)));
+            badge(id), h('span', {}, h('b', {}, kinds[id].name), h('small', { 'data-tip': kinds[id].help }, kinds[id].help)));
           rows.set(id, row);
           return row;
         })];

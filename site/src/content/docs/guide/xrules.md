@@ -209,7 +209,7 @@ A number above 1,000,000,000,000 that comes from a connector is refused with an 
 - **State** says whether the last exchange worked, or why not, and since when. In the tree its icon is
   green while it is connected and red while it is not. A Modbus device nothing is read from is tried every 30 seconds.
 - **Test** connects, for MQTT with the sign-in, and closes the connection again. Nothing is read or written.
-- The switch, in the list and under **Edit**, turns a connector off: nothing is read or arrives, its actions fail, and the nodes say so. The rules stay on.
+- The switch in the list, or **Enabled** under **Edit**, turns a connector off: nothing is read or arrives, its actions fail, and the nodes say so. The rules stay on.
 - **Used by** says how many rules use it or one of its data points. Such a connector cannot be deleted.
 
 Press the name of a connector, in the list or in the tree, for its own page with its data points and, under **Errors**, what went wrong last.

@@ -100,7 +100,7 @@ export function pointTable() {
       td.classList.toggle('xr-can', !!ed);
       delete td.dataset.value;
       let content;
-      if (c.key === 'name') content = h('span', { class: pid === marked ? 'xr-marked' : null, title: p.name }, typed ?? p.name);
+      if (c.key === 'name') content = h('span', { class: pid === marked ? 'xr-marked' : null }, typed ?? p.name);
       else if (c.key === 'holds') content = isValue(p) ? h('span', {}, KIND_WORDS[kindOf(p)]) : null;
       else if (ed?.type === 'switch') {
         const on = typed === undefined ? ed.value : typed;
@@ -108,7 +108,7 @@ export function pointTable() {
         td.dataset.value = on ? '1' : '0';
       } else if (ed) {
         const words = cellWords(p, c.key, typed);
-        content = c.key === 'topic' || c.key === 'path' ? h('span', { class: 'xr-topic', title: words }, words) : h('span', {}, words);
+        content = c.key === 'topic' || c.key === 'path' ? h('span', { class: 'xr-topic', 'data-tip': words }, words) : h('span', {}, words);
       }
       const inside = td !== document.activeElement && td.contains(document.activeElement);
       fill(td, content, bad ? h('span', { class: 'xr-said', role: 'alert' }, bad.said) : null);
