@@ -4,7 +4,7 @@
 import { h, fill, icon, when, toast, matches } from './util.js';
 import { post, put } from './api.js';
 import { confirmDialog, formDialog, menuAt, isMenuKey, sortable } from './ui.js';
-import { loadPoints, xpointsList, xpointsError } from './xstore.js';
+import { loadPoints, xpointsList, xpointsError, xconnectorsList, connectorTone } from './xstore.js';
 import { pointsOf } from './xconnectors.js';
 import { valueWords, markOld, oldSays, kindOf, KIND_WORDS, removePoint } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
@@ -82,7 +82,7 @@ export function pointTable() {
     const tds = {};
     const check = h('ak-check', { class: 'small', label: `Select ${p.name}` });
     const tr = h('tr', { dataset: { id: String(p.id), ...(isValue(p) ? {} : { pinned: '' }) } },
-      h('td', { class: 'xr-tick', tabindex: '-1' }, isValue(p) ? check : null),
+      h('td', { class: 'xr-tick', tabindex: '-1' }, isValue(p) ? check : h('span', { class: 'xr-how' }, icon(p.source?.what === 'error' ? 'warn' : 'link'))),
       columns().map((c) => { tds[c.key] = h('td', { class: c.cls || null, tabindex: '-1', dataset: { key: c.key } }); return tds[c.key]; }));
     return { tr, tds, check: isValue(p) ? check : null, sign: '' };
   }
@@ -120,6 +120,10 @@ export function pointTable() {
 
   /** Value and time, written only where they moved. */
   function paintLive(row, p) {
+    if (!row.check) { // "Connected" as in the tree, "Last error" red when there is one
+      const c = (xconnectorsList() || []).find((x) => String(x.id) === id);
+      row.tr.dataset.tone = p.source?.what === 'error' ? (p.text ? 'bad' : '') : connectorTone(c);
+    }
     const value = row.tds.value;
     const words = [valueWords({ ...p, unit: '' }), oldSays(p)].filter(Boolean).join(' · ');
     let span = value.firstChild;
