@@ -44,6 +44,15 @@ export function shareBar(parts) {
     shown.length ? shown.map((x) => h('i', { class: x[1] ? `is-${x[1]}` : null, style: `flex-grow:${x[0]}` })) : h('i', { style: 'flex-grow:1' }));
 }
 
+/**
+ * How full a storage is, `used` and `free` in bytes, `tone` what the used part has while nothing is locked. What evidence locks keep
+ * (`locked`, a part of `used`) comes first, in orange; the rest is then never in a warning's colour: the sign beside the bar warns.
+ */
+export function storageBar(used, free, tone, locked = 0) {
+  const parts = locked > 0 ? [[locked, 'lock', 'Evidence locked', bytes(locked)], [used - locked, tone === 'ok' ? 'ok' : 'fill', 'Used, not locked', bytes(used - locked)]] : [[used, tone, 'Used', bytes(used)]];
+  return shareBar([...parts, [free, '', 'Free', bytes(free)]]);
+}
+
 /** Runs a job and says what went wrong, if anything did. Answers whether it went well. */
 export async function run(job, said) {
   try {

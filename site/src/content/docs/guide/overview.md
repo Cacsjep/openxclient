@@ -38,7 +38,8 @@ A table with one row per recording server: **Connected**, **Not connected**, **D
 cameras are online and offline, **Incoming** (the bit rate it receives from its cameras), **Recorded** (how much of
 that it records) and its storages. What it sends to clients Milestone does not tell. Every storage of the server is
 shown, its recording storages first and then its archives, one under the other with the server named once, each with
-its name, how long it keeps recordings, how full it is and a bar. Under a server that is not connected stands the reason. Press a row to
+its name, how long it keeps recordings, how full it is and a bar. Orange at the start of the bar is what evidence locks keep
+(read every five minutes), with its size in the tip. Under a server that is not connected stands the reason. Press a row to
 open the server. In a narrow window the bit rates are left out.
 
 ## Failover and mobile servers

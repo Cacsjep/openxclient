@@ -15,7 +15,7 @@ Look here first, and extend what is there before writing a second one:
 | texts offered below a field while one types | `suggest(field, options, took)` (`ui.js`) |
 | menus, tables, filters, pages of a list | `menuAt`, `tableComfort`, `sortable`, `sortChoice`, `filterMenu`, `pager`, `downloadButton` (`ui.js`), `findToggle`, `choiceChips` (`util.js`) |
 | a figure, a row or a card of the Overview and the area pages | `figure`, `line`, `card`, `mark` (`status.js`) |
-| a state with icon and word, chips, a fill bar | `said`, `enabledWord`, `tag` / `tags`, `shareBar` (`ui.js`), `stateWord` (a camera's, `live.js`), `CAM_TONE` (`state.js`) |
+| a state with icon and word, chips, a fill bar, how full a storage is | `said`, `enabledWord`, `tag` / `tags`, `shareBar`, `storageBar` (`ui.js`), `stateWord` (a camera's, `live.js`), `CAM_TONE` (`state.js`) |
 | the focus after a button was switched off, or a step drawn anew | `keepFocus` (`ui.js`), `filler` (`fields.js`) |
 | keys of a row, its menu, an edge to drag | `rowKeys`, `isMenuKey`, `divider` (`ui.js`), `rowMenu` (`rules.js`) |
 | the line at the end of a list that is cut | `moreLine`, `moreWords` (`util.js`) |
@@ -283,9 +283,9 @@ Rules and alarm definitions in detail:
   streams, the role editor, the Roles matrix) and the five logs, which the service orders and pages.
 - **One look each** (owner's decision) for a state with its icon and word (`said`), a chip that names a thing (`tag`, no button; a
   chip to press is `choiceChips`) and a fill bar (`shareBar`, 6 px). How full a storage is stays grey while nothing is wrong; orange
-  and red always have the warning icon and words or the figure beside them. On the Storage tab of a recording server the part under
-  evidence lock comes first in orange, as on the timeline, with its size in the words; the rest
-  of what is used is then grey also when nearly full, and the warning icon with its words says that.
+  and red always have the warning icon and words or the figure beside them. What evidence locks keep comes first
+  in orange, as on the timeline, with its size in the words or the tip (`storageBar` of `ui.js`, for every bar of a storage); the
+  rest of what is used is then in no warning's colour, and the warning icon with its words or the figure says that it is full.
 - **Menus** (`menuAt`, owner's choice "Fluent"): **no title line** (the user knows what was pressed; the
   title only names the menu for a screen reader), 13 px entries 30 px high, an icon column of 20 px only
   when an entry has an icon, the marked entry with an accent bar (red for a danger entry), the key that does
