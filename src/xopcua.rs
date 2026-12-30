@@ -2,7 +2,8 @@
 //! check, what a data point reads (`Node`), the values either way, the certificate check, and the
 //! connections made by hand. The connection that is held open is in xengine/opcua.rs.
 //! The library is not left to itself: without a limit of ours it waits for ever for a server's first
-//! answer, so every wait here is under `tokio::time::timeout`, and it never connects again on its own.
+//! answer, so every wait here is under `tokio::time::timeout`, and it is told not to connect again on its own
+//! (`disable_reconnects`: its retry limit alone leaves it one attempt).
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -53,7 +54,7 @@ const ALLOW_UNTRUSTED: &str = "“Allow untrusted certificate” of the connecto
 const BAD_ADDRESS: &str = "The address of a connector is opc.tcp://, a host and where wanted a port and a path, such as opc.tcp://plc.example:4840.";
 
 /// How the messages are protected.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, PartialOrd)]
 #[serde(rename_all = "camelCase")]
 pub enum Security {
     #[default]
@@ -352,7 +353,7 @@ impl Drop for Link {
 }
 
 impl Link {
-    /// Whether the connection is over: the library never connects again.
+    /// Whether the connection is over: the library was told not to connect again.
     pub fn ended(&self) -> bool {
         self.events.is_finished()
     }
@@ -482,11 +483,16 @@ pub async fn connect(data: &Path, server: &OpcUa) -> Result<Link, Failed> {
     let mut endpoint = choose(&endpoints, server.security, !server.user.is_empty()).map_err(Failed::connect)?;
     endpoint.endpoint_url = UAString::from(url_of(to));
     let (session, events) = client.connect_to_endpoint_directly(endpoint, identity).map_err(|e| refusal(e.status()))?;
+    // A lost connection ends the task: the next one is ours to make, under our limits.
+    session.disable_reconnects();
     let mut link = Link { session, events: crate::log::spawn(events.run()) };
+    // Why the task ended: its status says what the server refused.
+    let why_ended = |ended: Result<StatusCode, tokio::task::JoinError>| ended.ok().filter(StatusCode::is_bad).unwrap_or(StatusCode::BadConnectionClosed);
     let waited = tokio::time::timeout_at(until, async {
         tokio::select! {
-            up = link.session.wait_for_connection() => if up { Ok(()) } else { Err(StatusCode::BadConnectionClosed) },
-            ended = &mut link.events => Err(ended.unwrap_or(StatusCode::BadConnectionClosed)),
+            // "Not connected" comes together with the end of the task, which alone knows the reason.
+            up = link.session.wait_for_connection() => if up { Ok(()) } else { Err(why_ended((&mut link.events).await)) },
+            ended = &mut link.events => Err(why_ended(ended)),
         }
     })
     .await;
@@ -616,6 +622,26 @@ mod tests {
     use opcua::types::UserTokenPolicy;
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_server_that_takes_the_connection_and_never_answers_is_given_up() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mute = tokio::spawn(async move {
+            let mut kept = Vec::new();
+            while let Ok((taken, _)) = listener.accept().await {
+                kept.push(taken);
+            }
+        });
+        let data = std::env::temp_dir().join(format!("oxc-opcua-mute-{}", std::process::id()));
+        let server = OpcUa { address: format!("opc.tcp://127.0.0.1:{port}"), ..Default::default() };
+        // The key pair of the first connection takes its time; the wait for the server is `CONNECT_WITHIN`.
+        let tried = tokio::time::timeout(Duration::from_secs(120), connect(&data, &server)).await.expect("the library waited without an end");
+        let failed = tried.err().expect("no server answered");
+        assert_eq!((failed.miss, failed.said.as_str()), (Miss::Silent, SILENT));
+        mute.abort();
+        let _ = std::fs::remove_dir_all(&data);
+    }
 
     #[test]
     fn an_opcua_address_is_opc_tcp_with_a_host_and_where_wanted_a_port_and_a_path() {

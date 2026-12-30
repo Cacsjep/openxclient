@@ -350,9 +350,13 @@ assert.deepEqual(connectorFields({ kind: 'modbus', host: 'h', port: 502, unit: 1
 // An OPC UA connector: its address and security, and its password as that of a broker.
 const ua = { kind: 'opcUa', address: 'opc.tcp://vms.example:4840', security: 'signEncrypt', anyCertificate: false, user: 'rules', secret: { set: true } };
 assert.deepEqual(connectorFields({ ...ua, id: 'c', name: 'n', state: {} }), { address: ua.address, security: 'signEncrypt', anyCertificate: false, user: 'rules', secret: { set: true } });
-assert.equal(connectorFields({ ...ua, security: 'none', anyCertificate: true }).anyCertificate, false);
+// The certificate is looked at where a password is sent, also without protection; a lower security asks for the password.
+assert.equal(connectorFields({ ...ua, security: 'none', anyCertificate: true }).anyCertificate, true);
+assert.equal(connectorFields({ ...ua, security: 'none', user: '', anyCertificate: true }).anyCertificate, false);
 assert.equal(retype(ua, ua), false);
-assert.equal(retype(ua, { ...ua, security: 'sign' }), false);
+assert.equal(retype(ua, { ...ua, security: 'sign' }), true);
+assert.equal(retype({ ...ua, security: 'sign' }, { ...ua, security: 'none' }), true);
+assert.equal(retype({ ...ua, security: 'sign' }, ua), false);
 for (const patch of [{ address: 'opc.tcp://vms.example:4841' }, { user: 'other' }, { security: 'none' }, { anyCertificate: true }]) assert.equal(retype(ua, { ...ua, ...patch }), true, JSON.stringify(patch));
 for (const good of ['opc.tcp://vms.example', 'opc.tcp://192.0.2.40:4840/path', ' opc.tcp://[2001:db8::1]:4840 ']) assert.deepEqual(opcProblems(good), [], good);
 for (const wrong of ['', 'vms.example:4840', 'http://vms.example', 'opc.tcp://', 'opc.tcp:///x', 'opc.tcp://a b']) assert.equal(opcProblems(wrong)[0]?.field, 'address', wrong);

@@ -1,6 +1,6 @@
 //! XRules (xengine.rs): the held sessions with the OPC UA servers of the connectors, with the subscription
 //! that brings the values of their data points, and what rules write over them.
-//! The library's waits are all under limits of ours, and it never connects again on its own (xopcua.rs): a
+//! The library's waits are all under limits of ours, and it is told not to connect again on its own (xopcua.rs): a
 //! session that fails ends here, and the next one is a new connection.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -29,6 +29,8 @@ const PUBLISH_EVERY: Duration = Duration::from_millis(500);
 /// What a rule writes over: the held session of one server, with the data types of the nodes written so far.
 #[derive(Clone)]
 pub(super) struct Writer {
+    /// The server the session is with: a connector that was changed is not written to over it.
+    server: OpcUa,
     session: Arc<ServerSide>,
     types: Arc<Mutex<HashMap<NodeId, NodeId>>>,
 }
@@ -114,6 +116,18 @@ impl Session for ServerFollowing {
 }
 
 impl XRules {
+    /// The value of a node at the server of a connector, for who sets up a data point: nothing is kept.
+    pub async fn node_now(&self, data: &std::path::Path, connector: Uuid, node: &xopcua::Node, kind: crate::points::PointKind) -> Result<Now, String> {
+        let server = self.usable(&connector.to_string())?.opcua().cloned().ok_or(NO_CONNECTOR)?;
+        xopcua::read_once(data, &server, node, kind).await
+    }
+
+    /// The nodes under one at the server of a connector, for who looks for nodes: nothing is kept.
+    pub async fn find_nodes(&self, data: &std::path::Path, connector: Uuid, parent: Option<NodeId>) -> Result<xopcua::Found, String> {
+        let server = self.usable(&connector.to_string())?.opcua().cloned().ok_or(NO_CONNECTOR)?;
+        xopcua::find(data, &server, parent).await
+    }
+
     pub(super) fn writers(&self) -> MutexGuard<'_, HashMap<Uuid, Writer>> {
         self.writers.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -168,7 +182,7 @@ impl XRules {
         if let Some((_, modified)) = self.server_of(id).filter(|(wanted, _)| wanted == server) {
             self.held_answers(id, modified, *opened);
         }
-        self.writers().insert(id, Writer { session: link.session.clone(), types: Default::default() });
+        self.writers().insert(id, Writer { server: server.clone(), session: link.session.clone(), types: Default::default() });
         let (came, news) = (Came::default(), Arc::new(Notify::new()));
         let mut watched = Watched::default();
         let mut look = tokio::time::interval(LOOK);
@@ -269,11 +283,15 @@ impl XRules {
     }
 
     /// One write over the held session; without one it is not written.
-    async fn write_node(&self, connector: Uuid, held: &Held, wanted: &Now) -> Result<(), String> {
+    async fn write_node(&self, connector: Uuid, server: &OpcUa, held: &Held, wanted: &Now) -> Result<(), String> {
         let writer = self.writers().get(&connector).cloned();
         let Some(writer) = writer else {
             return Err(self.not_connected(connector, "server").unwrap_or_else(|| "Not connected to the server".to_string()));
         };
+        // The next look ends this session.
+        if writer.server != *server {
+            return Err("The connector was changed".to_string());
+        }
         let node = xopcua::node_id(&held.node).ok_or("The node is no node id")?;
         let known = writer.types.lock().unwrap_or_else(|e| e.into_inner()).get(&node).cloned();
         let data_type = match known {
@@ -296,7 +314,7 @@ impl XRules {
         let server = connector.opcua().ok_or(NO_CONNECTOR)?;
         let (_, _, text, from) = asked;
         let wanted = self.wanted_of(rule, how, picks, &point, asked).await?;
-        let result = self.write_node(connector.id, &held, &wanted).await;
+        let result = self.write_node(connector.id, server, &held, &wanted).await;
         let at = format!("{}/{}", rule.id, node.id);
         match &result {
             Ok(()) => self.connectors.went_well(connector.id, connector.modified, Doing::Write, &at),

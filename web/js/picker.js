@@ -89,7 +89,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
   const mark = () => {
     rows.forEach(({ item, el }, i) => {
       if (isFolder(item)) {
-        el.setAttribute('aria-expanded', String(opened.has(item.id) || !!term));
+        el.setAttribute('aria-expanded', String(opened.has(item.id) || (!!term && (searchUnread || kidsOf.has(item.id)))));
         const kids = ticksOf(item);
         const n = kids.filter((k) => picked.has(k.id)).length;
         el.classList.toggle('all', n > 0 && n === kids.length);

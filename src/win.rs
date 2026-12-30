@@ -52,9 +52,21 @@ extern "system" {
 #[repr(C)]
 struct ChainPara {
     size: u32,
-    usage_type: u32,
-    usages: u32,
-    usage_list: *mut c_void,
+    usage: UsageMatch,
+}
+
+/// CERT_USAGE_MATCH.
+#[repr(C)]
+struct UsageMatch {
+    kind: u32,
+    usage: Usages,
+}
+
+/// CTL_USAGE.
+#[repr(C)]
+struct Usages {
+    count: u32,
+    list: *mut c_void,
 }
 
 /// CERT_CHAIN_POLICY_PARA.
@@ -86,12 +98,14 @@ struct SslPolicyPara {
 
 /// Whether Windows trusts this certificate (DER) as that of the server `host`, for the account the service runs as:
 /// a chain to a root it trusts, in time, for a server, with that name in it. The same question a TLS connection asks,
-/// for a certificate that comes another way (OPC UA). Err is the sentence why not. Nothing is asked of the network
-/// (no revocation check).
+/// for a certificate that comes another way (OPC UA). Err is the sentence why not. Nothing is asked of the network:
+/// no revocation check, no issuer fetched from an address in the certificate, no root fetched from Windows Update.
 pub fn certificate_trusted(der: &[u8], host: &str) -> Result<(), String> {
     const X509_AND_PKCS7: u32 = 0x0001_0001;
     const CERT_CHAIN_POLICY_SSL: usize = 4;
     const AUTHTYPE_SERVER: u32 = 2;
+    // CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL, CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE, CERT_CHAIN_DISABLE_AIA.
+    const OFFLINE: u32 = 0x4 | 0x100 | 0x2000;
     let no_certificate = || "What the server sent is not a certificate.".to_string();
     let len = u32::try_from(der.len()).map_err(|_| no_certificate())?;
     let name = wide(host);
@@ -102,9 +116,9 @@ pub fn certificate_trusted(der: &[u8], host: &str) -> Result<(), String> {
         if certificate.is_null() {
             return Err(no_certificate());
         }
-        let para = ChainPara { size: std::mem::size_of::<ChainPara>() as u32, usage_type: 0, usages: 0, usage_list: null_mut() };
+        let para = ChainPara { size: std::mem::size_of::<ChainPara>() as u32, usage: UsageMatch { kind: 0, usage: Usages { count: 0, list: null_mut() } } };
         let mut chain: *const c_void = null();
-        if CertGetCertificateChain(null_mut(), certificate, null(), null_mut(), &para, 0, null_mut(), &mut chain) == 0 || chain.is_null() {
+        if CertGetCertificateChain(null_mut(), certificate, null(), null_mut(), &para, OFFLINE, null_mut(), &mut chain) == 0 || chain.is_null() {
             CertFreeCertificateContext(certificate);
             return Err("Windows could not check the certificate of the server.".to_string());
         }

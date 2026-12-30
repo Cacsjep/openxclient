@@ -55,7 +55,7 @@ export async function editConnector(c, kind) {
   const mailed = c?.kind === 'email' ? c.security : 'starttls';
   const security = h('ak-select', { label: 'Encryption', value: mailed }, h('option', { value: 'starttls' }, 'STARTTLS'), h('option', { value: 'tls' }, 'TLS'), h('option', { value: 'none' }, 'None'));
   const mailPort = text('Port', String((c?.kind === 'email' && c.port) || MAIL_PORTS[mailed]), { type: 'number' });
-  const address = text('Address', c?.address, { maxlength: '500', placeholder: 'opc.tcp://host:4840' });
+  const address = text('Address', c?.address, { maxlength: '300', placeholder: 'opc.tcp://host:4840' });
   const policy = h('ak-select', { label: 'Security', value: (c?.kind === 'opcUa' && c.security) || 'signEncrypt' }, h('option', { value: 'none' }, 'None'), h('option', { value: 'sign' }, 'Sign'), h('option', { value: 'signEncrypt' }, 'Sign and encrypt'));
   const from = text('Sender', c?.from, { maxlength: '254', placeholder: 'openxclient@vms.example' });
   const fromName = text('Sender name', c?.fromName, { maxlength: '100' });

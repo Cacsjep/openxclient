@@ -79,7 +79,9 @@ export async function findNodes(id, own) {
     for (const n of r.nodes) if (n.type) found.set(n.node, n);
     return nodeItems(r, own(), read, at);
   };
-  const list = picker({ items: () => read(), picked, searchUnread: false, placeholder: 'Search what was opened…', label: 'Nodes', none: 'The server shows no node here.', empty: 'No node matches.' });
+  // Asked once: the picker asks for its items at every search.
+  let top = null;
+  const list = picker({ items: () => (top ||= read()), picked, most: 5000, searchUnread: false, placeholder: 'Search what was opened…', label: 'Nodes', none: 'The server shows no node here.', empty: 'No node matches.' });
   list.el.classList.add('alone');
   const made = await addFound(id, 'Find nodes', [h('div', { class: 'xr-found' }, list.el)], () => nodeRows([...picked].map((x) => found.get(x)).filter(Boolean), own()));
   list.stop();

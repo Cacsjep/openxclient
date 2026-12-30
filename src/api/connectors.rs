@@ -743,10 +743,7 @@ pub async fn read_point(State(app): State<App>, Extension(me): Extension<Me>, Pa
             }
             Err(said) => answer(Err(said)),
         },
-        Reads::OpcUa(node) => {
-            let server = c.opcua().ok_or_else(|| not_found(WHAT))?;
-            answer(xopcua::read_once(app.store.folder(), server, &node, kind).await.map(|value| text_of(&value)))
-        }
+        Reads::OpcUa(node) => answer(app.xrules.node_now(app.store.folder(), id, &node, kind).await.map(|value| text_of(&value))),
     }))
 }
 
@@ -762,12 +759,14 @@ pub async fn find_nodes(State(app): State<App>, Extension(me): Extension<Me>, Pa
     not_too_often(&me.user, "XRules value readings", READINGS_A_MINUTE)?;
     let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
     has_points(&c)?;
-    let Some(server) = c.opcua() else { return Err(bad("Only an OPC UA connector has nodes.")) };
+    if c.opcua().is_none() {
+        return Err(bad("Only an OPC UA connector has nodes."));
+    }
     let parent = match asked.node.as_deref().map(str::trim).filter(|node| !node.is_empty()) {
         Some(node) => Some(xopcua::node_id(node).ok_or_else(|| bad("A node is a node id such as ns=2;s=Counter or i=2258."))?),
         None => None,
     };
-    Ok(Json(match xopcua::find(app.store.folder(), server, parent).await {
+    Ok(Json(match app.xrules.find_nodes(app.store.folder(), id, parent).await {
         Ok(found) => json!({ "ok": true, "nodes": found.nodes, "cut": found.cut }),
         Err(said) => json!({ "ok": false, "said": said }),
     }))

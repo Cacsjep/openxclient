@@ -53,19 +53,22 @@ const signIn = (c) => ({ user: c.user || '', secret: c.secret?.value ? { value: 
 const FIELDS = {
   modbus: (c) => ({ host: c.host, port: c.port }),
   mqtt: (c) => ({ host: c.host, port: c.port, tls: !!c.tls, anyCertificate: !!(c.tls && c.anyCertificate), ...signIn(c), statusTopic: c.statusTopic || '' }),
-  opcUa: (c) => ({ address: c.address, security: c.security, anyCertificate: !!(encrypted(c) && c.anyCertificate), ...signIn(c) }),
+  opcUa: (c) => ({ address: c.address, security: c.security, anyCertificate: !!((encrypted(c) || c.user) && c.anyCertificate), ...signIn(c) }),
   email: (c) => ({ host: c.host, port: c.port, security: c.security, anyCertificate: !!(encrypted(c) && c.anyCertificate), ...signIn(c), from: c.from || '', fromName: c.fromName || '', perHour: c.perHour }),
 };
 export const connectorFields = (c) => FIELDS[c.kind](c);
 
 /** Whether a connector is encrypted: an email or OPC UA one says how, a broker whether. */
 const encrypted = (c) => (c.security ? c.security !== 'none' : !!c.tls);
+/** Whether `now` is less protected than `stored`: no longer encrypted, of an OPC UA server any lower security. */
+const LEVEL = { none: 0, sign: 1, signEncrypt: 2 };
+const lowered = (stored, now) => (stored.kind === 'opcUa' ? LEVEL[now.security] < LEVEL[stored.security] : encrypted(stored) && !encrypted(now));
 
 export const RETYPE = 'Type the password again: it is kept for the server, the user and the certificate check it was typed for.';
 
 /** Whether the password `stored` has must be typed again for the connector as it is now (the service's `keep`). */
 export const retype = (stored, now) => !!stored?.secret?.set && !!now.user && !now.secret?.value
-  && (stored.address !== now.address || stored.host !== now.host || stored.port !== now.port || stored.user !== now.user || (encrypted(stored) && !encrypted(now)) || !!(now.anyCertificate && !stored.anyCertificate));
+  && (stored.address !== now.address || stored.host !== now.host || stored.port !== now.port || stored.user !== now.user || lowered(stored, now) || !!(now.anyCertificate && !stored.anyCertificate));
 
 /**
  * Whether the stored secret of `stored` still serves the node as it is now: not for another sign-in,

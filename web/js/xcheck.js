@@ -209,7 +209,7 @@ export function nodeProblems(m, name = '') {
 export function opcProblems(address) {
   const url = trim(address);
   if (!url) return [{ field: 'address', said: 'A connector needs an address.' }];
-  return /^opc\.tcp:\/\/[^/\s]+(\/\S*)?$/.test(url) ? [] : [{ field: 'address', said: 'The address of a connector is written like opc.tcp://host:4840.' }];
+  return /^opc\.tcp:\/\/[^/\s]+(\/\S*)?$/i.test(url) ? [] : [{ field: 'address', said: 'The address of a connector is written like opc.tcp://host:4840.' }];
 }
 
 /**

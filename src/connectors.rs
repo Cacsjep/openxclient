@@ -79,13 +79,13 @@ impl OpcUa {
         KeptFor { server: self.server(), user: &self.user, encrypted: self.security == xopcua::Security::SignEncrypt, any_certificate: self.any_certificate }
     }
 
-    /// As `Mqtt::keep`.
+    /// As `Mqtt::keep`; a kept password does not follow to a lower security either (under "None" it may go in plain).
     fn keep(&mut self, old: Option<&OpcUa>) -> Result<(), &'static str> {
         if self.user.is_empty() {
             return Ok(());
         }
         let old = old.filter(|o| !o.secret.sealed.is_empty());
-        if self.secret.value.is_empty() && old.is_some_and(|o| !o.kept_for().allows(&self.kept_for())) {
+        if self.secret.value.is_empty() && old.is_some_and(|o| o.security > self.security || !o.kept_for().allows(&self.kept_for())) {
             return Err(PASSWORD_AGAIN);
         }
         self.secret.keep(old.map(|o| &o.secret));
@@ -927,6 +927,9 @@ mod tests {
         for (address, security) in [("opc.tcp://192.0.2.31", Security::SignEncrypt), ("opc.tcp://192.0.2.30", Security::Sign)] {
             assert_eq!(hub.edit(made.id, "Plant".into(), true, at(address, security, "u", "")), Err(Refused::Invalid(PASSWORD_AGAIN)));
         }
+        // Typed again it is kept for "Sign", and from there not for "None".
+        assert!(hub.edit(made.id, "Plant".into(), true, at("opc.tcp://192.0.2.30", Security::Sign, "u", "Invented-Pw-1")).is_ok());
+        assert_eq!(hub.edit(made.id, "Plant".into(), true, at("opc.tcp://192.0.2.30", Security::None, "u", "")), Err(Refused::Invalid(PASSWORD_AGAIN)));
         let open = hub.edit(made.id, "Plant".into(), true, at("opc.tcp://192.0.2.32", Security::None, "", "")).unwrap();
         assert!(!open.opcua().unwrap().secret.there());
         assert_eq!(tidy(&mut at("opc.tcp://169.254.1.1", Security::None, "", "")), Err("The host of a connector cannot be called."));

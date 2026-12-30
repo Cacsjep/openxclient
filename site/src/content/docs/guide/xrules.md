@@ -476,10 +476,11 @@ An OPC UA [connector](#connectors) names the server:
   certificate they do not know into a list of **rejected** ones: their administrator moves it to the **trusted** ones, and
   then the connection works.
 - **Allow untrusted certificate** is about the certificate of the server. While it is off, only a certificate is accepted
-  that Windows trusts on the computer of OpenXClient and that names the host. While it is on, any certificate is accepted,
+  that Windows trusts on the computer of OpenXClient and that names the host; Windows fetches nothing from the internet
+  for that, so the root certificate has to be in its store. While it is on, any certificate is accepted,
   and whoever is on the way can read and change the values and the password.
 - **User** and **Password**, if the server asks for them. The password is stored encrypted and never shown again; type it
-  again when you change the address or the user, set **Security** to **None** or allow an untrusted certificate.
+  again when you change the address or the user, lower **Security** or allow an untrusted certificate.
 
 ### Values of nodes
 

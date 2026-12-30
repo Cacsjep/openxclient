@@ -649,7 +649,8 @@ The data points of an OPC UA connector (`xopcua.rs`, 4.5.15) and the connector.
   may be read and changed on the way, as far as the server does not protect the password itself. The policy is the
   strongest of Aes256_Sha256_RsaPss, Aes128_Sha256_RsaOaep and Basic256Sha256 that the server offers.
 - **The certificate of the server** is checked by OpenXClient, not by the library: what Windows trusts for the service's
-  account, in time and for that host name (no revocation check), unless the connector says "Allow untrusted certificate"
+  account, in time and for that host name (`win::certificate_trusted`; nothing is asked of the network for it: no revocation
+  check, no issuer fetched from an address in the certificate, no root from Windows Update), unless the connector says "Allow untrusted certificate"
   (off by default).
 - **Our own certificate and private key** are made at the first use in the folder `opcua` of the data folder, readable
   as that folder is (2.4); all OPC UA connectors use it. A server that asks for a trusted client has to be told to
@@ -661,7 +662,7 @@ The data points of an OPC UA connector (`xopcua.rs`, 4.5.15) and the connector.
   parses it, at most 500 children of a node are taken, names and texts are cut and cleaned (200 characters), requests
   hold at most 500 nodes.
 - **The library has no limit of its own on every wait**: a connection is given 10 s in all, every call after it 10 s,
-  and it never connects again by itself; its task is ended with the session.
+  and it is told not to connect again by itself (`disable_reconnects`); its task is ended with the session.
 - Nothing a model of the assistant can call makes, tries or uses a connector (`NOT_TOOLS`), and it is given no address
   and no node of one.
 
