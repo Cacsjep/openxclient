@@ -23,11 +23,6 @@ export const offlineExcluded = ['index.mdx', 'download.mdx', '404.mdx'];
 /** The first page of the offline copy. */
 export const offlineStart = 'start/introduction/';
 
-/** Offline the sidebar has no Home (the landing page) and no Download: neither page is built. */
-export function offlineSidebar(sidebar) {
-	return offline ? sidebar.filter((e) => e.link !== '/' && e.slug !== 'download') : sidebar;
-}
-
 const external = /^([a-z][a-z0-9+.-]*:|#|\/\/)/i;
 
 /** `ref` as written in the page `file` (both with "/"), as a relative address that names a file. */

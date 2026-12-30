@@ -182,10 +182,10 @@ body { letter-spacing: -0.01em; -webkit-font-smoothing: antialiased; -moz-osx-fo
 /* Black above the notches, so nothing shows between the page's top edge and the frame. */
 .page > .header { padding: 0; border: 0; background: none; pointer-events: none; }
 
-/* Header pills: plain text, the current link in a grey pill, Download in the primary colour. */
+/* Header pills: plain text, the current link in a grey pill. */
 .cl-head .pill { height: 32px; min-width: 32px; padding: 0 14px; border-radius: 16px; background: none; color: var(--sec); font-size: 14px; font-weight: 500; text-decoration: none; }
 .cl-head .pill:hover, .cl-head .pill[aria-current='page'] { background: var(--surface); color: var(--text); }
-.cl-head .pill.cl-dl { color: var(--accent); }
+.cl-head .pill.cl-dl { display: none; } /* only where the links in the middle, which have Download, are folded away */
 .cl-head .pill.icon { width: 32px; padding: 0; border: 0; cursor: pointer; }
 .cl-head .pill svg { width: 18px; height: 18px; }
 .cl-brand .site-title {
@@ -211,7 +211,7 @@ site-search kbd { border-radius: 8px; background: var(--bg); border: 0; }
   site-search button[data-open-modal] { width: 32px !important; justify-content: center; padding: 0; }
   site-search button[data-open-modal] > :not(svg) { display: none !important; }
 }
-@media (max-width: 1279px) { :root[data-has-sidebar] .cl-notch.tc { display: none; } }
+@media (max-width: 1279px) { :root[data-has-sidebar] .cl-notch.tc { display: none; } :root[data-has-sidebar] .cl-head .pill.cl-dl { display: inline-flex; } }
 @media (max-width: 49.99rem) {
   site-search button[data-open-modal] { width: 32px; justify-content: center; padding: 0; font-size: 16px; }
   /* The sidebar's menu button sits at the end of the right notch. */
@@ -227,6 +227,7 @@ site-search kbd { border-radius: 8px; background: var(--bg); border: 0; }
    as the community sites do on a phone, so no empty middle notch is left. */
 @media (max-width: 1080px) {
   .cl-notch.tc, .cl-head .cl-wide { display: none; }
+  .cl-head .pill.cl-dl { display: inline-flex; }
   :root:not([data-has-sidebar]) .cl-notch.tr { left: var(--gap); justify-content: flex-end; border-bottom-left-radius: 0; }
   :root:not([data-has-sidebar]) .cl-notch.tl { z-index: 2; }
   :root:not([data-has-sidebar]) .cl-notch.tl::before, :root:not([data-has-sidebar]) .cl-notch.tr::before { display: none; }

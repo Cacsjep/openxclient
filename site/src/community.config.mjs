@@ -4,12 +4,12 @@
 // that leads to the internet is shown: src/community/*.astro look at `offline`.
 import { offline, repoUrl } from './site.mjs';
 
-const docs = ['/start/', '/viewing/', '/guide/', '/help/', '/docs/'];
+const docs = ['/start/', '/viewing/', '/guide/', '/help/'];
 
 export default {
 	name: 'OpenXClient',
 	links: [
-		{ label: 'Docs', href: offline ? '/start/introduction/' : '/docs/', match: docs },
+		{ label: 'Docs', href: '/start/introduction/', match: docs },
 		{ label: 'Features', href: '/project/feature-status/', match: ['/project/feature-status/'] },
 		...(offline ? [] : [{ label: 'Download', href: '/download/', match: ['/download/'] }]),
 		{ label: 'Changelog', href: '/project/changelog/', match: ['/project/changelog/'] },
@@ -34,7 +34,6 @@ export default {
 		{
 			title: 'Documentation',
 			links: [
-				{ label: 'All docs', href: '/docs/' },
 				{ label: 'Viewing mode', href: '/viewing/views/' },
 				{ label: 'Roles and permissions', href: '/guide/roles/' },
 				{ label: 'Hardware', href: '/guide/hardware/' },

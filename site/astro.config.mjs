@@ -1,7 +1,7 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
-import { offlineIntegrations, offlineSidebar } from './src/offline.mjs';
+import { offlineIntegrations } from './src/offline.mjs';
 import { basePath, offline, repoUrl, siteUrl } from './src/site.mjs';
 
 // GitHub Pages of the repository "openxclient": https://<owner>.github.io/openxclient/ (src/site.mjs holds the
@@ -12,6 +12,8 @@ export default defineConfig({
 	site: offline ? undefined : siteUrl,
 	base: basePath,
 	trailingSlash: 'always',
+	// The docs begin with their first page; an old link to the overview of before leads there.
+	redirects: offline ? {} : { '/docs/': `${basePath.replace(/\/$/, '')}/start/introduction/` },
 	integrations: [
 		...offlineIntegrations,
 		starlight({
@@ -49,10 +51,7 @@ export default defineConfig({
 						{ tag: 'meta', attrs: { property: 'og:image:alt', content: 'OpenXClient: one front end for Milestone XProtect in the browser' } },
 						{ tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
 					],
-			sidebar: offlineSidebar([
-				{ label: 'Home', link: '/' },
-				{ label: 'Docs overview', slug: 'docs' },
-				{ label: 'Download', slug: 'download' },
+			sidebar: [
 				{
 					label: 'Get started',
 					items: [
@@ -153,7 +152,7 @@ export default defineConfig({
 						{ label: 'Licence and trademarks', slug: 'project/license' },
 					],
 				},
-			]),
+			],
 		}),
 	],
 });
