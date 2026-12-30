@@ -6,7 +6,7 @@
 // into a bubble with their number). Both as api\maps.rs keeps them. Areas (mapareas.js, the arithmetic in mapmath.js) are drawn translucent under the
 // cameras; in the editor they are drawn by clicking corners or dragging and changed with handles, a click in the Viewing mode on one lists the cameras inside. Names reach the page as text through `h()` only. `stop()` ends the
 // observers, the timers and the pointer listeners.
-import { h, fill, icon, toast, byNameOf, keep, kept, when } from './util.js';
+import { h, fill, icon, toast, byNameOf, keep, kept, when, clamp } from './util.js';
 import { confirmDialog, formDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
 import { mi, camGlyph, cameraKind, linkIcon, CAMERA_KINDS, LINK_ICONS, STATE_WORDS } from './mapicons.js';
@@ -24,7 +24,6 @@ import { clusterPoints, boundsOf, CLUSTER_ENDS_AT, AREA_COLOURS, AREA_VERTICES_A
 import { sv, areaNode, draftNode, colourOf, shapeWord, rectCorners, rectBetween, moved, placeRange, radiusMost, radiusUnits } from './mapareas.js';
 
 const SIDE = 1000; // the plan's own width in the units of the overlay
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const round = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
 const newId = () => { const b = new Uint8Array(4); crypto.getRandomValues(b); return [...b].map((x) => x.toString(16).padStart(2, '0')).join(''); };
 const polar = (cx, cy, r, deg) => [cx + r * Math.sin((deg * Math.PI) / 180), cy - r * Math.cos((deg * Math.PI) / 180)];

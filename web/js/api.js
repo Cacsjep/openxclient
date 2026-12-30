@@ -5,6 +5,8 @@
 // of its log that belongs to the request, and into Activity. When the service fails, the id is
 // shown as the "reference", so that one word from a user finds the lines.
 
+import { spread } from './util.js';
+
 let onSignedOut = () => {};
 let onHeld = () => {};
 
@@ -44,6 +46,62 @@ export function socketUrl(path) {
   const url = new URL(`api/${path}`, document.baseURI);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   return url;
+}
+
+/**
+ * A socket that is kept open to hear the service (the XRules page, XVideo-Wall, the forums), words as JSON. After a break
+ * it is opened again, waiting from 2 s doubling to a minute, but not after the session is over (4401: the next request says
+ * so). `open(again)` at each opening (`again`: after a break, so what was said meanwhile is lost), `word(data)` for what
+ * comes, `closed()` at a break. Answers { connect, send, isOpen, close }: `connect()` opens it where it is neither open
+ * nor waited for, `close()` ends it for good.
+ */
+export function listenSocket(path, { open, word, closed = () => {} }) {
+  let socket = null;
+  let timer = 0;
+  let wait = 2000;
+  let over = false;
+  function later() {
+    if (over || timer) return;
+    timer = setTimeout(() => { timer = 0; connect(); }, spread(wait));
+    wait = Math.min(wait * 2, 60000);
+  }
+  function connect() {
+    if (over || socket || timer) return;
+    let s;
+    try { s = new WebSocket(socketUrl(path)); } catch { later(); return; }
+    socket = s;
+    s.onopen = () => {
+      if (socket !== s) return;
+      const again = wait !== 2000;
+      wait = 2000;
+      open(again);
+    };
+    s.onmessage = (m) => {
+      if (socket !== s) return;
+      let data;
+      try { data = JSON.parse(m.data); } catch { return; }
+      word(data);
+    };
+    s.onclose = (e) => {
+      if (socket !== s) return;
+      socket = null;
+      closed();
+      if (e.code !== 4401) later();
+    };
+  }
+  connect();
+  return {
+    connect,
+    send(data) { if (socket?.readyState === 1) socket.send(JSON.stringify(data)); },
+    isOpen: () => socket?.readyState === 1,
+    close() {
+      over = true;
+      clearTimeout(timer);
+      const s = socket;
+      socket = null;
+      try { s?.close(1000); } catch { /* gone already */ }
+    },
+  };
 }
 
 /** The headers every request carries. */

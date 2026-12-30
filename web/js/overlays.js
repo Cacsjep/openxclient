@@ -1,11 +1,11 @@
 // Data point overlays under Visuals in the Configuration, for administrators (api\overlays.rs): the value of a data point
 // over the live picture of cameras, which the Viewing mode draws (overlaylive.js). Here: the node of the tree, the list as
 // cards, the page of one, and new, rename and delete. Who sees one is chosen by Milestone's roles, as for a dashboard.
-import { h, fill, icon, toast, byNameOf, matches, findToggle, plural } from './util.js';
+import { h, fill, icon, toast, byNameOf, plural, treeNote } from './util.js';
 import { get, post, put, del } from './api.js';
-import { S, onReset } from './state.js';
+import { S, readStore } from './state.js';
 import { go } from './nav.js';
-import { askName, confirmDialog, menuAt, rowKeys, tag, tags, said } from './ui.js';
+import { askName, confirmDialog, tag, tags, said, cardsPage, roleTags } from './ui.js';
 import { pickDialog } from './picker.js';
 import { pageEdits } from './rules.js';
 import { share } from './dashboard.js';
@@ -23,42 +23,22 @@ export const overlayWords = (o) => [o.point ? plural(o.cameras.length, 'camera')
 
 // ---------- the list as last read: read when the tree first shows it and after every change
 
-let list = null;
-let error = '';
-let asked = 0;
-let busy = false;
-const listeners = new Set();
-onReset(() => { asked++; list = null; error = ''; busy = false; });
-export const whenOverlaysChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
-const tell = () => { for (const fn of [...listeners]) fn(); };
-
-/** Reads the overlays again. The last reading that was started counts; what was read before stays after a failure. */
-export async function loadOverlays() {
-  const mine = ++asked;
-  busy = true;
-  try {
-    const r = await get('viewitems/overlays');
-    if (mine !== asked) return;
-    list = (r.items || []).sort(byNameOf);
-    learnRoles(r.names);
-    error = '';
-  } catch (e) {
-    if (mine === asked) error = e.message;
-  } finally {
-    if (mine === asked) { busy = false; tell(); }
-  }
-}
-export const needOverlays = () => { if (S.admin && !list && !busy && !error) loadOverlays(); };
+const store = readStore(() => get('viewitems/overlays'), { take: (r) => { learnRoles(r.names); return (r.items || []).sort(byNameOf); } });
+export const whenOverlaysChange = store.when;
+/** Reads the overlays again. */
+export const loadOverlays = store.load;
+export const needOverlays = () => { if (S.admin && store.missing) loadOverlays(); };
 /** The overlays as last read, or null before. */
-export const overlayList = () => list;
+export const overlayList = () => store.value;
 
 // ---------- the tree
 
-const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
 
 export function overlaysNode() {
-  const kids = list ? (list.length ? list.map((o) => ({ key: `overlay:${o.id}`, kind: 'overlay', overlay: o, title: o.name, icon: 'database', tip: `${o.name}\nSeen by ${seenBy(o)}` })) : [note('overlays/none', 'No overlays')])
-    : [error ? note('overlays/failed', 'Could not read them. Press F5 to try again.', error) : note('overlays/wait', 'Reading…')];
+  const list = store.value;
+  const error = store.error;
+  const kids = list ? (list.length ? list.map((o) => ({ key: `overlay:${o.id}`, kind: 'overlay', overlay: o, title: o.name, icon: 'database', tip: `${o.name}\nSeen by ${seenBy(o)}` })) : [treeNote('overlays/none', 'No overlays')])
+    : [error ? treeNote('overlays/failed', 'Could not read them. Press F5 to try again.', error) : treeNote('overlays/wait', 'Reading…')];
   return { key: 'overlays', kind: 'overlays', title: 'Overlays', icon: 'database', kids };
 }
 
@@ -101,32 +81,13 @@ let renamed = () => {}; // that page reads its overlay again after a rename from
 
 // ---------- the list
 
-export function overlaysPage(main, { chrome }) {
-  let term = '';
-  const search = h('ak-field', { type: 'search', placeholder: 'Search overlays…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
-  const find = findToggle(search, 'Search overlays');
-  chrome({ title: 'Overlays', icon: 'database', actions: [find, h('button', { class: 'pill primary', type: 'button', onclick: newOverlay }, 'New overlay')] });
-  const box = h('div', { class: 'lc-cards' });
-  let chosenId = null;
-  const card = (o) => h('button', { class: `lc-card${o.id === chosenId ? ' sel' : ''}`, type: 'button', dataset: { id: o.id } },
-    h('span', { class: 'lc-head' }, icon('database', 'go lc-go'), h('span', { class: 'grow' }, h('span', { class: 'title' }, o.name), h('span', { class: 'sub' }, overlayWords(o)))),
-    o.roles.length ? tags(...o.roles.map((r) => tag('shield', roleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off')));
-  const paint = () => {
-    if (!list) { fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' })); find.hidden = true; return; }
-    const rows = list.filter((o) => matches([o.name, seenBy(o)].join(' '), term));
-    fill(box, rows.length ? rows.map(card) : h('ak-empty', { heading: list.length ? 'No overlay matches' : 'No overlays yet. One shows the value of a data point on live pictures.' }));
-    find.hidden = !list.length;
-  };
-  const of = (el) => list?.find((o) => o.id === el?.dataset.id);
-  const choose = (c) => { chosenId = c.dataset.id; box.querySelectorAll('.lc-card').forEach((x) => x.classList.toggle('sel', x === c)); };
-  const menu = (c, x, y) => { const o = of(c); if (!o) return; choose(c); menuAt(x, y, actions(o).map((it) => (it.label === 'Delete…' ? { ...it, key: 'Del' } : it)), o.name); };
-  box.addEventListener('click', (e) => { const c = e.target.closest('.lc-card'); if (c) go(`overlay:${c.dataset.id}`); });
-  rowKeys(box, '.lc-card', { across: true, menu, moved: choose, del: (c) => { const o = of(c); if (o) deleteOverlay(o); } });
-  const off = whenOverlaysChange(paint);
-  fill(main, box);
-  paint();
-  loadOverlays(); // whoever opens the list sees it as it is now
-  return { update: () => true, stop: off };
+export function overlaysPage(main, context) {
+  return cardsPage(main, context, {
+    title: 'Overlays', icon: 'database', buttons: [h('button', { class: 'pill primary', type: 'button', onclick: newOverlay }, 'New overlay')], store,
+    words: (o) => [o.name, seenBy(o)], sign: () => 'database', sub: overlayWords, foot: (o) => roleTags(o.roles, roleName),
+    show: (o) => go(`overlay:${o.id}`), actions, remove: deleteOverlay,
+    none: 'No overlay matches', empty: { heading: 'No overlays yet. One shows the value of a data point on live pictures.' },
+  });
 }
 
 // ---------- one overlay
@@ -136,7 +97,7 @@ const WORDS = { name: 'The name', roles: 'Who sees it', point: 'The data point',
 const ordered = (style) => Object.fromEntries(Object.entries(style).sort(([a], [b]) => (a < b ? -1 : 1)));
 
 export function overlayPage(main, { chrome, param: id }) {
-  const listed = list?.find((o) => o.id === id);
+  const listed = store.value?.find((o) => o.id === id);
   chrome({ title: listed?.name || 'Overlay', icon: 'database' });
   let item = null;
   let gone = false;

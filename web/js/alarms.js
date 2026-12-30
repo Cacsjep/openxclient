@@ -22,7 +22,7 @@
 //   onArchive(ids, at): "Open in the Archive" of the dialog, with the cameras of the alarm the user may play back
 //   quiet(alarm): true when this new alarm needs no toast (an alarm view has a tile for it); the sound is played all the same
 //     .destroy()
-import { h, fill, toast, when, matches, plural, ic, icon, keep, kept, moreLine } from './util.js';
+import { h, fill, toast, when, matches, plural, ic, icon, keep, kept, moreLine, alarmToast } from './util.js';
 import { get, post } from './api.js';
 import { liveView } from './live.js';
 import { archiveSession, momentTimeline } from './archive.js';
@@ -647,12 +647,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     if (!fresh.length) return;
     const one = fresh.length === 1 ? fresh[0] : null;
     const go = () => (one ? openAlarm(one.id) : onPanel());
-    const leave = toast(one ? `New alarm: ${one.name} – ${one.source || 'unknown source'}` : `${fresh.length} new alarms`, { kind: 'alarm', stay: 10000, action: { label: one ? 'Open' : 'Show', run: go } });
-    told.add(leave);
-    setTimeout(() => told.delete(leave), 11000);
-    // The whole toast opens it, not only its button.
-    const t = document.querySelector('.ak-toasts > .ak-toast:last-child');
-    if (t) { t.classList.add('al-toast'); t.addEventListener('click', (e) => { if (e.target.closest('button')) return; leave(); go(); }); }
+    alarmToast(one ? `New alarm: ${one.name} – ${one.source || 'unknown source'}` : `${fresh.length} new alarms`, one ? 'Open' : 'Show', go, told);
   }
 
   async function readAll() {

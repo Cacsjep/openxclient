@@ -21,6 +21,20 @@ export function toast(text, options = {}) {
 }
 
 /**
+ * The toast of what came by itself (an alarm, an alert of Object watch, a mention): it stands 10 s, and a press anywhere on
+ * it does what its button does. `told` holds what takes it away while it stands. Answers its box, for a sign of its own.
+ */
+export function alarmToast(text, label, go, told) {
+  const leave = toast(text, { kind: 'alarm', stay: 10000, action: { label, run: go } });
+  told.add(leave);
+  setTimeout(() => told.delete(leave), 11000);
+  const box = document.querySelector('.ak-toasts > .ak-toast:last-child');
+  box?.classList.add('al-toast');
+  box?.addEventListener('click', (e) => { if (e.target.closest('button')) return; leave?.(); go(); });
+  return box;
+}
+
+/**
  * Names the control inside a kit element that has no caption (a field in a row whose label stands
  * beside it) for screen readers. The kit would call it "Text" or "Value", and says so again
  * whenever it paints: the name is put back then.
@@ -275,6 +289,11 @@ export const moreLine = (more, then) => (more > 0 ? h('p', { class: 'pk-note' },
  * same moment do not all come back in the same one.
  */
 export const spread = (ms) => ms * (0.75 + Math.random() / 2);
+
+export const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
+
+/** A line of the tree that is only said: "No forums", "Reading…". */
+export const treeNote = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
 
 /** A picture chosen to upload, drawn anew on a canvas of at most `side` pixels on its longer side: nothing of the file
  * but the picture goes on. */

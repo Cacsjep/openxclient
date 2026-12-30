@@ -5,8 +5,8 @@
 // with one marked, `xrules/connectors` the connectors (xconnectors.js), `xrules/connectors/<id>` the page of one (xconnector.js), with
 // `/<point>` behind it one of its data points marked; the page stays from one to the other (`move`). A socket (`/api/xrules/live`) says what
 // happens while it is open. A rule is edited as a draft and stored by Save; on and off are written at once.
-import { h, fill, icon, toast, when, kept, keep, byNameOf, plural, spread, dated } from './util.js';
-import { post, put, socketUrl } from './api.js';
+import { h, fill, icon, toast, when, kept, keep, byNameOf, plural, dated } from './util.js';
+import { post, put, listenSocket } from './api.js';
 import { go, rekey } from './nav.js';
 import { menuAt, confirmDialog, unsavedDialog, divider, closeDialogs } from './ui.js';
 import { xrulesList, xrulesError, loadXRules, xconnectorsList, xconnectorsError, whenXRulesChange, whenRuleWritten, beingDeleted, switchRule, deleteRule, ruleCopy, freeName, NAME_AT_MOST } from './xstore.js';
@@ -610,48 +610,24 @@ export function xrulesPage(main, { chrome, param }) {
 
   // ---------- the socket
 
-  let socket = null;
-  let wait = 2000;
-  let timer = 0;
-
-  const send = (word) => { if (socket?.readyState === 1) socket.send(JSON.stringify(word)); };
-  const watch = () => send({ watch: base ? base.id : null });
+  let link = null;
+  const watch = () => link?.send({ watch: base ? base.id : null });
 
   function connect() {
-    timer = 0;
-    let s;
-    try { s = new WebSocket(socketUrl('xrules/live')); } catch { later(); return; }
-    socket = s;
-    s.onopen = () => {
-      if (socket !== s) return;
-      const again = wait !== 2000;
-      wait = 2000;
-      watch();
-      send({ feed: true });
-      // What was said meanwhile is lost: read what there is.
-      if (again) { loadXRules(); log.load(); }
-    };
-    s.onmessage = (m) => {
-      if (socket !== s || gone) return;
-      let word;
-      try { word = JSON.parse(m.data); } catch { return; }
-      heard(word);
-    };
-    s.onclose = (e) => {
-      if (socket !== s) return;
-      socket = null;
-      status = null;
-      paintLive();
-      paintFacts();
-      // 4401: the session is over, the next request says so.
-      if (!gone && e.code !== 4401) later();
-    };
-  }
-
-  function later() {
-    if (gone || timer) return;
-    timer = setTimeout(connect, spread(wait));
-    wait = Math.min(wait * 2, 60000);
+    link = listenSocket('xrules/live', {
+      open: (again) => {
+        watch();
+        link.send({ feed: true });
+        // What was said meanwhile is lost: read what there is.
+        if (again) { loadXRules(); log.load(); }
+      },
+      word: (word) => { if (!gone) heard(word); },
+      closed: () => {
+        status = null;
+        paintLive();
+        paintFacts();
+      },
+    });
   }
 
   function heard(word) {
@@ -713,11 +689,8 @@ export function xrulesPage(main, { chrome, param }) {
       unlisten();
       unheard();
       clearInterval(ticker);
-      clearTimeout(timer);
       document.removeEventListener('keydown', keys);
-      const s = socket;
-      socket = null;
-      try { s?.close(1000); } catch { /* gone already */ }
+      link?.close();
       canvas.stop();
       log.stop();
       pointList.stop();

@@ -2,7 +2,7 @@
 // beside it the tree of the chosen area, whose top row is the area itself and opens its page (areas.js). Beside the Overview the
 // side is the rail alone, until its search button or Ctrl+F unfolds the tree. Selecting opens a page, the right mouse button opens
 // what can be done, users, groups and devices are dragged onto their targets. A search looks through every area.
-import { h, ic, icon, disc, plural, toast, byName, byNameOf, debounce, moreLine } from './util.js';
+import { h, ic, icon, disc, plural, toast, byName, byNameOf, debounce, moreLine, treeNote } from './util.js';
 import { post, del } from './api.js';
 import { S, CAM_TONE, can, user, groupsOf, membersOf, warningsOf, rolesOf, groupUseText, isAdminRole, withoutAdmins, isOffShift, onShift, isDisabled, sortedUsers, reloadAll, reloadLocal } from './state.js';
 import { menuAt, isMenuKey, confirmDialog, working, progressDialog } from './ui.js';
@@ -73,7 +73,7 @@ function hardwareKids(key, x, own) {
     tone: d.enabled ? '' : 'off', tip: [d.name, d.enabled ? null : 'Disabled'].filter(Boolean).join('\n'), device: { id: d.id, name: d.name, enabled: d.enabled }, devKind: d.kind } }));
   const all = [...cams, ...others];
   const off = all.filter((k) => k.off).map((k) => k.node);
-  const failed = devadmin.devicesOfHardwareError(x.id) ? [note(`${key}/failed`, 'Could not read the other devices. Press F5 to try again.', devadmin.devicesOfHardwareError(x.id))] : [];
+  const failed = devadmin.devicesOfHardwareError(x.id) ? [treeNote(`${key}/failed`, 'Could not read the other devices. Press F5 to try again.', devadmin.devicesOfHardwareError(x.id))] : [];
   if (off.length < 2 || off.length === all.length) return [...all.map((k) => k.node), ...failed];
   return [...all.filter((k) => !k.off).map((k) => k.node), ...failed,
     { key: `${key}/off`, kind: 'category', title: `${off.length} disabled`, icon: 'folder', tone: 'off', forced: off.some((k) => k.key === current), kids: off }];
@@ -111,7 +111,6 @@ function recorderNode(r) {
 
 // ---------- device groups: per kind of device the groups of Milestone, nested, with their devices
 
-const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
 
 function deviceGroupNode(k, g) {
   const key = `dg:${k.kind}:${g.id}`;
@@ -132,7 +131,7 @@ function devicesNode() {
     const groups = devadmin.deviceGroups(k.kind);
     const key = `dev:${k.kind}`;
     return { key, kind: 'devkind', devKind: k.kind, title: k.title, icon: k.icon,
-      kids: groups ? (groups.length ? groups.map((g) => deviceGroupNode(k, g)) : [note(`${key}/none`, 'No groups yet')]) : [devadmin.groupsError(k.kind) ? note(`${key}/failed`, 'Could not read the groups. Press F5 to try again.', devadmin.groupsError(k.kind)) : note(`${key}/wait`, 'Reading…')] };
+      kids: groups ? (groups.length ? groups.map((g) => deviceGroupNode(k, g)) : [treeNote(`${key}/none`, 'No groups yet')]) : [devadmin.groupsError(k.kind) ? treeNote(`${key}/failed`, 'Could not read the groups. Press F5 to try again.', devadmin.groupsError(k.kind)) : treeNote(`${key}/wait`, 'Reading…')] };
   }) };
 }
 
@@ -143,10 +142,10 @@ function serversNode() {
   const one = (x, key, icon = 'server') => { const [tone, why] = reachOf(x); return { key, kind: 'server', title: x.name, icon, tone, tip: [x.name, why, x.hostName || x.address].filter(Boolean).join('\n'), search: x.hostName || x.address || '' }; };
   const groups = [...(s?.failover?.groups || [])].sort(byNameOf);
   const loose = [...(s?.failover?.ungrouped || [])].sort(byNameOf);
-  const wait = (key) => (s ? [] : [note(`${key}/wait`, 'Reading…')]);
+  const wait = (key) => (s ? [] : [treeNote(`${key}/wait`, 'Reading…')]);
   return { key: 'servers', kind: 'category', title: 'Servers', icon: 'server', kids: [
     // Right under each recording server its hardware, each with its own cameras. The colour of an icon says how it is, the tip says why.
-    { key: 'recorders', kind: 'serverfolder', title: 'Recording servers', icon: 'folder', kids: [...recorders.map(recorderNode), ...(camerasLeftOut() ? [note('recorders/more', camerasLeftOut())] : [])] },
+    { key: 'recorders', kind: 'serverfolder', title: 'Recording servers', icon: 'folder', kids: [...recorders.map(recorderNode), ...(camerasLeftOut() ? [treeNote('recorders/more', camerasLeftOut())] : [])] },
     { key: 'failover', kind: 'serverfolder', title: 'Failover servers', icon: 'folder', kids: [
       ...groups.map((g) => ({ key: `fo:group:${g.id}`, kind: 'fogroup', foGroup: g, title: g.name, icon: 'folder', tip: [g.name, g.description].filter(Boolean).join('\n'), kids: g.servers.map((x) => one(x, `fo:server:${x.id}`)) })),
       ...(loose.length ? [{ key: 'fo:none', kind: 'category', title: 'Not in a group', icon: 'folder', kids: loose.map((x) => one(x, `fo:server:${x.id}`)) }] : []), ...wait('failover')] },

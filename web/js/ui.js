@@ -1,6 +1,6 @@
 // Pieces several views share: a dialog with a form, a menu at the pointer, tables that are comfortable to read.
 import { openPopup } from '../kit/kit.js';
-import { h, fill, ic, icon, toast, byName, bytes, kept, keep } from './util.js';
+import { h, fill, ic, icon, toast, byName, bytes, kept, keep, matches, findToggle } from './util.js';
 import { download, putFileWatched } from './api.js';
 import { isAdminUser, ADMIN_WHY } from './state.js';
 
@@ -581,6 +581,68 @@ export function delta(now, before) {
   const added = [...now].filter((x) => !before.has(x)).length;
   const removed = [...before].filter((x) => !now.has(x)).length;
   return added || removed ? `+${added} / −${removed}` : '';
+}
+
+/** The foot of the card of something shared with roles: the roles as chips (`nameOf(id)`), or that only administrators see it. */
+export const roleTags = (roles, nameOf) => (roles.length ? tags(...roles.map((r) => tag('shield', nameOf(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off')));
+
+/**
+ * The page of a list that is cards (the lists under Visuals): the search, a magnifier in the page actions before the
+ * `buttons` that make a new one, then a card each. A press opens one (`show(item)`); the menu (`actions(item)`) and the
+ * Delete key (`remove(item)`) do what they do in the tree. `store` is the `readStore` of the list, read again when the page
+ * opens. `sign` (an icon), `sub` and `foot` make a card, `words` is what the search looks through, `none` is said where it
+ * finds nothing and `empty` (of `ak-empty`) where there is nothing to find.
+ */
+export function cardsPage(main, { chrome }, { title, icon: glyph, buttons, store, words, sign, sub, foot, show, actions, remove, none, empty }) {
+  let term = '';
+  const what = `Search ${title.toLowerCase()}`;
+  const search = h('ak-field', { type: 'search', placeholder: `${what}…`, oninput: (e) => { term = e.currentTarget.value; paint(); } });
+  const find = findToggle(search, what);
+  chrome({ title, icon: glyph, actions: [find, ...buttons] });
+  const box = h('div', { class: 'lc-cards' });
+  let chosenId = null;
+  const card = (x) => h('button', { class: `lc-card${x.id === chosenId ? ' sel' : ''}`, type: 'button', dataset: { id: x.id } },
+    h('span', { class: 'lc-head' }, icon(sign(x), 'go lc-go'), h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name), h('span', { class: 'sub' }, sub(x)))),
+    foot(x));
+  const paint = () => {
+    const list = store.value;
+    if (!list) { fill(box, store.error ? h('ak-empty', { heading: store.error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' })); find.hidden = true; return; }
+    const rows = list.filter((x) => matches(words(x).join(' '), term));
+    fill(box, rows.length ? rows.map(card) : h('ak-empty', list.length ? { heading: none } : empty));
+    find.hidden = !list.length;
+  };
+  const of = (el) => store.value?.find((x) => x.id === el?.dataset.id);
+  const choose = (c) => { chosenId = c.dataset.id; box.querySelectorAll('.lc-card').forEach((x) => x.classList.toggle('sel', x === c)); };
+  const menu = (c, x, y) => { const item = of(c); if (!item) return; choose(c); menuAt(x, y, actions(item).map((it) => (it.label === 'Delete…' ? { ...it, key: 'Del' } : it)), item.name); };
+  box.addEventListener('click', (e) => { const item = of(e.target.closest('.lc-card')); if (item) show(item); });
+  rowKeys(box, '.lc-card', { across: true, menu, moved: choose, del: (c) => { const item = of(c); if (item) remove(item); } });
+  const off = store.when(paint);
+  fill(main, box);
+  paint();
+  store.load(); // whoever opens the list sees it as it is now
+  return { update: () => true, stop: off };
+}
+
+/**
+ * One file at a time from this computer to the service, of one page. `choose(accept, take)` asks for a file and hands it to
+ * `take` unless the page is gone (`alive()`) or an upload runs; `send(run)` is that upload, `run(end)` with the
+ * AbortController that ends it. `busy()` is the page's `dirty`, `stop()` ends what runs, in the page's `stop`.
+ */
+export function oneUpload(alive) {
+  let sending = null;
+  return {
+    choose(accept, take) {
+      const input = h('input', { type: 'file', accept });
+      input.addEventListener('change', () => { const file = input.files[0]; if (file && alive() && !sending) take(file); });
+      input.click();
+    },
+    async send(run) {
+      sending = new AbortController();
+      try { return await run(sending); } finally { sending = null; }
+    },
+    busy: () => !!sending,
+    stop: () => sending?.abort(),
+  };
 }
 
 /**

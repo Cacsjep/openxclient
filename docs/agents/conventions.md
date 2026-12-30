@@ -18,6 +18,12 @@ Look here first, and extend what is there before writing a second one:
 | a state with icon and word, chips, a fill bar | `said`, `enabledWord`, `tag` / `tags`, `shareBar` (`ui.js`), `stateWord` (a camera's, `live.js`), `CAM_TONE` (`state.js`) |
 | the focus after a button was switched off, or a step drawn anew | `keepFocus` (`ui.js`), `filler` (`fields.js`) |
 | keys of a row, its menu, an edge to drag | `rowKeys`, `isMenuKey`, `divider` (`ui.js`), `rowMenu` (`rules.js`) |
+| a number held between two others; a line of the tree that is only said ("Reading…") | `clamp`, `treeNote` (`util.js`) |
+| the toast of what came by itself (alarm, alert, mention): a press anywhere opens it | `alarmToast` (`util.js`) |
+| a list or value read from the service and kept while signed in (last reading counts, forgotten at sign-out) | `readStore` (`state.js`) |
+| a socket that only hears and opens again after a break | `listenSocket` (`api.js`) |
+| a page that is cards with search and states; the roles at the foot of a card | `cardsPage`, `roleTags` (`ui.js`) |
+| a file chosen and uploaded, one at a time, ended with the page | `oneUpload` with `uploadDialog` (`ui.js`) |
 | the line at the end of a list that is cut | `moreLine`, `moreWords` (`util.js`) |
 | a search that waits until the typing rests | `debounce` (`util.js`; `cancel` in `stop()`) |
 | the wait before a socket is tried again | `spread` (`util.js`: a quarter shorter or longer by chance; live, archive, sound) |
@@ -33,6 +39,9 @@ Look here first, and extend what is there before writing a second one:
 | work that runs as long as the service does | `log::background` (2.6): started again when it dies |
 | text inside XML or a CSV cell, a moment in a sentence, a text cut to a length | `recorders::xml_escape`, `report::csv_cell`, `models::moment`, `models::cut` |
 | the check of a name, the Activity entry of a write | `name_of` (`NAME_AT_MOST`), `note`, `note_refused` (`api.rs`) |
+| our own things shared with Milestone roles (dashboards, maps, alarm views, overlays, forums) | `roles_of`, `shares` (may this user see it), `role_names`, `shared_with` (the roles asked), `seen_by` (`api\dashboards.rs`) |
+| a changed text in an Activity entry, a write from an out-of-date `modified` | `from_to`, `unchanged_since` (what the page read), `changed_meanwhile` (the second look under `store.editing()`) (`api.rs`) |
+| a file uploaded to the disk | `receive_upload` (`api\localtiles.rs`): the limit, the free room of the disk, the time, the sentences; a small picture in the body: `sent_as_bytes`, `sniff` (`api\maps.rs`) |
 | a page socket with a time limit, its end at the stop | `live::Browser`, `live::Sockets` |
 | a language model's words in the page | `parse`, `build`, `splitter`, `chips` (`saytext.js`): never a second reader, never markup |
 | what a language model may see or ask for | `assistant::run` and its `hide` (5.10): never a handler called for it. A new route gets a row in a table of `src\assistant\tools\`, or in its `NOT_TOOLS` with why |
@@ -40,6 +49,10 @@ Look here first, and extend what is there before writing a second one:
 | what a kind of connector is and takes | `KINDS` (`xconnectors.js`), `TABLES` (`xrows.js`), `connectorProblems` (`xcheck.js`) |
 | the text of a forum post | `editor`, `drawBlocks` (`editor.js`): blocks, never HTML |
 | a secret of XRules, sealed | `xhttp::Secret` |
+| a secret sealed for the account of the service, and opened | `store::seal`, `store::unseal` (`FOR_ACCOUNT` before one that a backup finds by its mark) |
+| whether a stored secret may stay when where it goes is changed | `xhttp::KeptFor` |
+| connecting to a host an administrator wrote | `xhttp::resolve` (only what may be called), then `dial` (TCP) or `in_turn` (a protocol that connects itself): each address its share of the time |
+| a connection to a recording server for what was recorded | `recorders::open_recordings` |
 
 ## 4. Conventions
 

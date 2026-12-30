@@ -8,7 +8,7 @@
 // chip and one row either way: several things are several lines, or strips, in that row. The rows are drawn here as SVG
 // elements (never as markup text) on one time axis with one crosshair; the colours are those of `app.css`. Beside a row
 // stands what fits there (its name, of what, one short value); the values of its lines are in the tip at the pointer.
-import { h, fill, icon, when, keep, kept, debounce, bitrate, bytes, plural, toast, byNameOf } from './util.js';
+import { h, fill, icon, when, keep, kept, debounce, bitrate, bytes, plural, toast, byNameOf, clamp } from './util.js';
 import { get, put, del } from './api.js';
 import { confirmDialog, shareBar, run, keepFocus, menuAt, emptyMark } from './ui.js';
 import { pickDialog } from './picker.js';
@@ -273,7 +273,6 @@ function s(tag, attrs = {}, ...kids) {
   return el;
 }
 const written = (v) => v !== null && v !== undefined;
-const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
 
 /** The line of a row above its highest point, and the room under its base line. */
 const [TOP, UNDER] = [14, 12];

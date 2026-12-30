@@ -549,3 +549,83 @@ assert.equal({}.x, undefined);
 
 console.log('XRules help: in order.');
 
+
+// ---------- what the page shares: a list read from the service (state.js) and the socket that opens again (api.js)
+
+{
+  const { readStore, resetAll } = await import('../web/js/state.js');
+  const { listenSocket } = await import('../web/js/api.js');
+
+  const answers = [];
+  const store = readStore(() => new Promise((ok, no) => answers.push({ ok, no })), { take: (r) => r.items, onlyChanged: true });
+  let heardStore = 0;
+  store.when(() => { heardStore += 1; });
+  assert.ok(store.missing);
+  const firstRead = store.load();
+  const secondRead = store.load();
+  assert.ok(!store.missing);
+  answers[1].ok({ items: ['new'] });
+  answers[0].ok({ items: ['old'] });
+  await Promise.all([firstRead, secondRead]);
+  assert.deepEqual([store.value, heardStore], [['new'], 1], 'the last reading started counts');
+  const sameRead = store.load();
+  answers[2].ok({ items: ['new'] });
+  await sameRead;
+  assert.equal(heardStore, 1, 'nothing changed, nothing said');
+  const badRead = store.load();
+  answers[3].no(new Error('not now'));
+  await badRead;
+  assert.deepEqual([store.value, store.error, heardStore], [['new'], 'not now', 2], 'what was read stays after a failure');
+  const lateRead = store.load();
+  store.put(['put']);
+  answers[4].ok({ items: ['older'] });
+  await lateRead;
+  assert.deepEqual(store.value, ['put']);
+  assert.ok(!store.missing);
+  const afterRead = store.load();
+  resetAll();
+  answers[5].ok({ items: ['theirs'] });
+  await afterRead;
+  assert.ok(store.value === null && store.error === '' && store.missing, 'forgotten, and nothing lands afterwards');
+
+  const sockets = [];
+  const delays = [];
+  const real = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, WebSocket: globalThis.WebSocket };
+  globalThis.document = { baseURI: 'https://vms.example/' };
+  globalThis.WebSocket = class { constructor(url) { this.url = String(url); this.readyState = 0; this.sent = []; sockets.push(this); } send(x) { this.sent.push(x); } close() {} };
+  globalThis.setTimeout = (fn, ms) => { delays.push({ fn, ms }); return delays.length; };
+  globalThis.clearTimeout = () => {};
+  const opened = [];
+  const words = [];
+  const link = listenSocket('wall', { open: (again) => opened.push(again), word: (w) => words.push(w) });
+  link.connect();
+  assert.deepEqual([sockets.length, sockets[0].url], [1, 'wss://vms.example/api/wall']);
+  sockets[0].readyState = 1;
+  sockets[0].onopen();
+  sockets[0].onmessage({ data: '{"a":1}' });
+  sockets[0].onmessage({ data: 'no json' });
+  link.send({ b: 2 });
+  assert.deepEqual([opened, words, sockets[0].sent], [[false], [{ a: 1 }], ['{"b":2}']]);
+  sockets[0].onclose({ code: 1006 });
+  link.connect(); // waited for: not opened beside the wait
+  assert.equal(sockets.length, 1);
+  assert.ok(delays[0].ms >= 1500 && delays[0].ms <= 2500);
+  delays[0].fn();
+  sockets[1].onclose({ code: 1006 });
+  assert.ok(delays[1].ms >= 3000 && delays[1].ms <= 5000, 'the wait doubles');
+  delays[1].fn();
+  sockets[2].onopen();
+  assert.deepEqual(opened, [false, true], 'after a break');
+  sockets[2].onclose({ code: 4401 });
+  assert.equal(delays.length, 2, 'not tried again when the session is over');
+  link.connect();
+  link.close();
+  delays.length = 0;
+  sockets[3].onclose({ code: 1006 });
+  link.connect();
+  assert.deepEqual([delays.length, sockets.length], [0, 4], 'closed for good');
+  Object.assign(globalThis, real);
+  delete globalThis.document;
+}
+
+console.log('Shared list store and socket: in order.');

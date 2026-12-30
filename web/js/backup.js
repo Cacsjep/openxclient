@@ -3,7 +3,7 @@
 import { h, fill, icon, toast, when, bytes, plural } from './util.js';
 import { get, put, post, del } from './api.js';
 import { onReset } from './state.js';
-import { confirmDialog, formDialog, field, run, said, uploadDialog } from './ui.js';
+import { confirmDialog, formDialog, field, run, said, oneUpload, uploadDialog } from './ui.js';
 import { card, columns, facts, pair } from './sheet.js';
 import { pickFolder } from './pages.js';
 
@@ -68,7 +68,7 @@ export function backupPage(main, { chrome }) {
   chrome({ title: 'Backup', icon: 'database' });
   const box = h('div', { class: 'mp-tile' });
   let timer = null;
-  let sending = null; // ends the upload that runs
+  const uploads = oneUpload(() => alive());
   let failedSaid = false;
   let summaryOf = ''; // the staged backup the summary was built of
   let filesOf = '';
@@ -170,25 +170,20 @@ export function backupPage(main, { chrome }) {
   };
   again.addEventListener('click', () => { if (checked) check(checked.file); });
   const upload = async (file) => {
-    sending = new AbortController();
-    const end = sending;
-    let sent = false;
-    try {
-      await uploadDialog({ title: 'Uploading the backup', path: `${ROUTE}/upload?name=${encodeURIComponent(file.name)}`, file, end, checking: 'Checking the file…' });
-      sent = true;
-    } catch (e) {
-      if (!end.signal.aborted) toast(e.message, { kind: 'bad' });
-    }
-    sending = null;
+    const sent = await uploads.send(async (end) => {
+      try {
+        await uploadDialog({ title: 'Uploading the backup', path: `${ROUTE}/upload?name=${encodeURIComponent(file.name)}`, file, end, checking: 'Checking the file…' });
+        return true;
+      } catch (e) {
+        if (!end.signal.aborted) toast(e.message, { kind: 'bad' });
+        return false;
+      }
+    });
     if (!alive()) return;
     await load();
     if (sent && alive()) check(null);
   };
-  chooseFile.addEventListener('click', () => {
-    const input = h('input', { type: 'file', accept: '.oxcbackup' });
-    input.addEventListener('change', () => { const file = input.files[0]; if (file && alive() && !sending) upload(file); });
-    input.click();
-  });
+  chooseFile.addEventListener('click', () => uploads.choose('.oxcbackup', upload));
 
   /** What the checked backup holds, against what is here, and the two ways on. */
   const showSummary = (s) => {
@@ -335,10 +330,10 @@ export function backupPage(main, { chrome }) {
   if (restarting) wait();
   else { paint(); load(); }
   // An upload counts as unsaved: Back, and closing the tab, ask before they end it.
-  return { update: () => true, dirty: () => !!sending, stop: () => {
+  return { update: () => true, dirty: uploads.busy, stop: () => {
     if (painter === paint) painter = null;
     clearTimeout(timer);
-    sending?.abort();
+    uploads.stop();
     own.clear();
   } };
 }

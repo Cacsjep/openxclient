@@ -2,7 +2,7 @@
 // the plain kinds (user-defined events, time profiles, notification profiles, analytics events, generic events). Rules and
 // alarm definitions have pages of their own (rulewiz.js, alarmdefs.js). Everything is read and written with the user's own
 // login: Milestone decides who may see and change what.
-import { h, fill, toast, findToggle, byNameOf, when, plural } from './util.js';
+import { h, fill, toast, findToggle, byNameOf, when, plural, treeNote } from './util.js';
 import { get, post, put, del, download } from './api.js';
 import { S, can, onReset } from './state.js';
 import { xrulesNode } from './xstore.js';
@@ -84,7 +84,6 @@ export function namingTrouble(rule, why, events) {
 
 // ---------- the tree
 
-const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
 
 /** The kinds of events, under one folder "Events" of the tree; their keys stay `rx:<kind>`. */
 export const EVENT_KINDS = new Set(['userevents', 'analyticsevents', 'genericevents']);
@@ -108,8 +107,8 @@ function kindNode(k) {
   return { key, kind: 'rxkind', rxKind: k.key, title: k.title, icon: k.icon,
     kids: items ? (items.length ? items.map((x) => ({ key: `${key}/${x.id}`, kind: 'rxitem', rxKind: k.key, item: x, title: nameWords(x), icon: k.icon, tone: off(x) ? 'off' : '',
       tip: [nameWords(x), off(x) ? 'Switched off' : null, x.description].filter(Boolean).join('\n') }))
-      : [note(`${key}/none`, `No ${many(k)}`)])
-      : [errorOf(k.key) ? note(`${key}/failed`, 'Could not read them. Press F5 to try again.', errorOf(k.key)) : note(`${key}/wait`, 'Reading…')] };
+      : [treeNote(`${key}/none`, `No ${many(k)}`)])
+      : [errorOf(k.key) ? treeNote(`${key}/failed`, 'Could not read them. Press F5 to try again.', errorOf(k.key)) : treeNote(`${key}/wait`, 'Reading…')] };
 }
 
 /** What the context menu of a row offers. */

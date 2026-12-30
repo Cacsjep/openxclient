@@ -12,7 +12,7 @@
 //   startWatch(id) / stopWatch(id) / removeWatch(id) / resetWatch(id) / watchesOf(camera) / onWatch(fn)
 //   shown(camera, on) / onSeen(camera, fn)     a cell's picture is in sight; what the model saw at its last look
 //   alerts() / onAlert(fn)             the last hits, newest first
-import { h, fill, svg, ic, toast, plural, keep, kept, spread } from './util.js';
+import { h, fill, svg, ic, toast, plural, keep, kept, spread, alarmToast } from './util.js';
 import { report } from './api.js';
 import { confirmDialog } from './ui.js';
 import { view } from './nav.js';
@@ -605,16 +605,9 @@ function say() {
     : one.use === 'count' ? `${one.count} in ${one.name}: ${one.cameraName}` : `${one.kindName} in ${one.name}: ${one.cameraName}`;
   // One alert opens as an alarm does (objectalerts.js); several open their cameras.
   const go = () => (batch.length === 1 && showAlert ? showAlert(one) : open([...new Set(batch.map((a) => a.camera))]));
-  const leave = toast(text, { kind: 'alarm', stay: 10000, action: { label: 'Show', run: go } });
-  toasts.add(leave);
-  setTimeout(() => toasts.delete(leave), 11000);
-  const t = document.querySelector('.ak-toasts > .ak-toast:last-child');
-  if (!t) return;
-  t.classList.add('al-toast');
-  const sign = t.querySelector(':scope > i');
+  const sign = alarmToast(text, 'Show', go, toasts)?.querySelector(':scope > i');
   if (sign) sign.innerHTML = EYE;
   if (batch.length === 1 && one.picture && sign) sign.replaceWith(h('img', { class: 'ow-toast-pic', src: one.picture, alt: '' }));
-  t.addEventListener('click', (e) => { if (e.target.closest('button')) return; leave(); go(); });
 }
 
 // ---------- how a watch is, in words

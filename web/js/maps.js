@@ -2,11 +2,11 @@
 // last read, the nodes of the tree under Visuals > Maps, new, rename, copy and delete, the list as cards and the page of one map
 // with its editor (floorplan.js): the picture of a plan (or a part of a DXF drawing, drawing.js), cameras dragged in from the tree, links to other maps, Save and Discard. Who sees a
 // map is chosen by Milestone's roles, as for dashboards; administrators see all. Viewing: mapview.js.
-import { h, fill, icon, toast, byNameOf, matches, findToggle, pool } from './util.js';
+import { h, fill, icon, toast, byNameOf, pool, treeNote } from './util.js';
 import { get, post, put, del, putFile, postFile } from './api.js';
-import { S, onReset, isAdminRole } from './state.js';
+import { S, onReset, isAdminRole, readStore } from './state.js';
 import { go } from './nav.js';
-import { askName, confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said } from './ui.js';
+import { askName, confirmDialog, formDialog, tag, tags, said, cardsPage, roleTags } from './ui.js';
 import { pickDialog } from './picker.js';
 import { pageEdits } from './rules.js';
 import { pickThings, THINGS } from './mapthings.js';
@@ -23,38 +23,22 @@ const DRAWING_AT_MOST = 32 * 1024 * 1024;
 
 // ---------- the list as last read: read when the tree first shows it and after every change
 
-let list = null; // [{ id, name, kind, roles }]
 let names = {}; // role id (small letters) -> name, as the service read them with the list
 let limits = {}; // the most items of each kind a map holds, as the service says with the list and with a map
-let error = '';
-let asked = 0;
-let busy = false;
-const listeners = new Set();
-onReset(() => { asked++; list = null; names = {}; error = ''; busy = false; });
-export const whenMapsChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
-const tell = () => { for (const fn of [...listeners]) fn(); };
-
-/** Reads the maps again. The last reading that was started counts; what was read before stays after a failure. */
-export async function loadMaps() {
-  const mine = ++asked;
-  busy = true;
-  try {
-    const r = await get('viewitems/maps');
-    if (mine !== asked) return;
-    list = (r.items || []).map((m) => ({ ...m, id: String(m.id).toLowerCase() })).sort(byNameOf);
+onReset(() => { names = {}; });
+const store = readStore(() => get('viewitems/maps'), { // [{ id, name, kind, roles }]
+  take: (r) => {
     names = r.names || {};
     limits = r.limits || limits;
-    error = '';
-  } catch (e) {
-    if (mine === asked) error = e.message;
-  } finally {
-    if (mine === asked) { busy = false; tell(); }
-  }
-}
+    return (r.items || []).map((m) => ({ ...m, id: String(m.id).toLowerCase() })).sort(byNameOf);
+  } });
+export const whenMapsChange = store.when;
+/** Reads the maps again. */
+export const loadMaps = store.load;
 /** Reads the list when the tree first shows the node open. */
-export const needMaps = () => { if (S.admin && !list && !busy && !error) loadMaps(); };
-export const mapList = () => list;
-export const mapsError = () => error;
+export const needMaps = () => { if (S.admin && store.missing) loadMaps(); };
+export const mapList = () => store.value;
+export const mapsError = () => store.error;
 export const roleName = (id) => names[id] || S.data?.roles?.find((r) => r.id.toLowerCase() === id)?.name || 'Unknown role';
 export const seenBy = (m) => (m.roles.length ? m.roles.map(roleName).join(', ') : 'Administrators only');
 export const kindWord = (m) => (m.kind === 'geo' ? 'Geographic map' : 'Floor plan');
@@ -62,12 +46,13 @@ export const kindIcon = (m) => (m.kind === 'geo' ? 'map' : 'floorplan');
 
 // ---------- the tree
 
-const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
 
 /** Visuals > Maps: Tile Servers first, then the folder of the maps themselves. */
 export function mapsNode() {
-  const kids = list ? (list.length ? list.map((m) => ({ key: `map:${m.id}`, kind: 'map', map: m, title: m.name, icon: kindIcon(m), tip: `${m.name}\n${kindWord(m)}\nSeen by ${seenBy(m)}` })) : [note('maps/none', 'No maps')])
-    : [error ? note('maps/failed', 'Could not read them. Press F5 to try again.', error) : note('maps/wait', 'Reading…')];
+  const list = store.value;
+  const error = store.error;
+  const kids = list ? (list.length ? list.map((m) => ({ key: `map:${m.id}`, kind: 'map', map: m, title: m.name, icon: kindIcon(m), tip: `${m.name}\n${kindWord(m)}\nSeen by ${seenBy(m)}` })) : [treeNote('maps/none', 'No maps')])
+    : [error ? treeNote('maps/failed', 'Could not read them. Press F5 to try again.', error) : treeNote('maps/wait', 'Reading…')];
   return { key: 'maps', kind: 'mapsroot', title: 'Maps', icon: 'map', kids: [
     { key: 'tiles', kind: 'tiles', title: 'Tile Servers', icon: 'tiles' },
     { key: 'maplist', kind: 'maplist', title: 'Maps', icon: 'floorplan', kids },
@@ -151,39 +136,21 @@ let forgetEdits = () => {}; // that page drops its unsaved changes: its map is g
 // ---------- the list
 
 /** The page of the node Maps: a card per map with who sees it. */
-export function mapListPage(main, { chrome }) {
-  let term = '';
-  const search = h('ak-field', { type: 'search', placeholder: 'Search maps…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
-  const find = findToggle(search, 'Search maps');
-  chrome({ title: 'Maps', icon: 'floorplan', actions: [find, h('button', { class: 'pill', type: 'button', onclick: newGeoMap }, 'New geographic map'), h('button', { class: 'pill primary', type: 'button', onclick: newFloorPlan }, 'New floor plan')] });
-  const box = h('div', { class: 'lc-cards' });
-  let chosenId = null;
-  const card = (m) => h('button', { class: `lc-card${m.id === chosenId ? ' sel' : ''}`, type: 'button', dataset: { id: m.id } },
-    h('span', { class: 'lc-head' }, icon(kindIcon(m), 'go lc-go'), h('span', { class: 'grow' }, h('span', { class: 'title' }, m.name), h('span', { class: 'sub' }, kindWord(m)))),
-    m.roles.length ? tags(...m.roles.map((r) => tag('shield', roleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off')));
-  const paint = () => {
-    if (!list) { fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' })); find.hidden = true; return; }
-    const rows = list.filter((m) => matches([m.name, seenBy(m), kindWord(m)].join(' '), term));
-    fill(box, rows.length ? rows.map(card) : h('ak-empty', { heading: list.length ? 'No map matches' : 'No maps yet', text: list.length ? '' : 'Make a floor plan or a geographic map, and drag the cameras onto it.' }));
-    find.hidden = !list.length;
-  };
-  const mapOf = (el) => list?.find((m) => m.id === el?.dataset.id);
-  const choose = (c) => { chosenId = c.dataset.id; box.querySelectorAll('.lc-card').forEach((x) => x.classList.toggle('sel', x === c)); };
-  const menu = (c, x, y) => { const m = mapOf(c); if (!m) return; choose(c); menuAt(x, y, mapActions(m).map((it) => (it.label === 'Open' ? { ...it, key: 'Enter' } : it.label === 'Delete…' ? { ...it, key: 'Del' } : it)), m.name); };
-  box.addEventListener('click', (e) => { const c = e.target.closest('.lc-card'); if (c) go(`map:${c.dataset.id}`); });
-  rowKeys(box, '.lc-card', { across: true, menu, moved: choose, open: (c) => go(`map:${c.dataset.id}`), del: (c) => { const m = mapOf(c); if (m) deleteMap(m); } });
-  const off = whenMapsChange(paint);
-  fill(main, box);
-  paint();
-  loadMaps();
-  return { update: () => true, stop: off };
+export function mapListPage(main, context) {
+  return cardsPage(main, context, {
+    title: 'Maps', icon: 'floorplan', store,
+    buttons: [h('button', { class: 'pill', type: 'button', onclick: newGeoMap }, 'New geographic map'), h('button', { class: 'pill primary', type: 'button', onclick: newFloorPlan }, 'New floor plan')],
+    words: (m) => [m.name, seenBy(m), kindWord(m)], sign: kindIcon, sub: kindWord, foot: (m) => roleTags(m.roles, roleName),
+    show: (m) => go(`map:${m.id}`), actions: mapActions, remove: deleteMap,
+    none: 'No map matches', empty: { heading: 'No maps yet', text: 'Make a floor plan or a geographic map, and drag the cameras onto it.' },
+  });
 }
 
 // ---------- one map
 
 /** The page of one map: name, who sees it and the buttons in one row, the map and its editor below, Save and Discard. */
 export function mapPage(main, { chrome, param: id }) {
-  const listed = list?.find((m) => m.id === id);
+  const listed = store.value?.find((m) => m.id === id);
   chrome({ title: listed?.name || 'Map', icon: listed ? kindIcon(listed) : 'floorplan' });
   let item = null;
   let more = {}; // of the locations of Smart Map: { left } how many are not shown, { unread } why none is
@@ -419,7 +386,7 @@ export function mapPage(main, { chrome, param: id }) {
     ];
     plan = floorPlan({
       map: { ...item, ...more, items: now.items || item.items }, editing: true, limits, adds, placesOf, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
-      known: placesInMilestone, knownDevices: devicesInMilestone, changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) : null),
+      known: placesInMilestone, knownDevices: devicesInMilestone, changed: (items) => edits.set('items', items), maps: () => mapList()?.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) || null,
     });
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });
     fill(body, h('div', { class: 'mp-bar' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who), h('span', { class: 'grow' }), tools),

@@ -1,11 +1,11 @@
 // Visuals in the Configuration, for administrators: what a cell of the Viewing mode shows besides a camera. For now the
 // dashboards, OpenXClient's own (api\dashboards.rs): the node of the tree, the list as cards, the page of one with its editor
 // (dashboard.js), and new, rename, copy and delete. Who sees a dashboard is chosen by Milestone's roles; administrators see all.
-import { h, fill, icon, toast, byNameOf, matches, findToggle, plural } from './util.js';
+import { h, fill, toast, byNameOf, plural, treeNote } from './util.js';
 import { get, post, put, del } from './api.js';
-import { S, onReset, isAdminRole } from './state.js';
+import { S, onReset, isAdminRole, readStore } from './state.js';
 import { go } from './nav.js';
-import { askName, confirmDialog, menuAt, rowKeys, tag, tags, said } from './ui.js';
+import { askName, confirmDialog, tag, tags, said, cardsPage, roleTags } from './ui.js';
 import { pickDialog } from './picker.js';
 import { dashboardEditor } from './dashboard.js';
 import { pageEdits } from './rules.js';
@@ -17,38 +17,18 @@ import { overlaysNode, overlayItemActions } from './overlays.js';
 
 // ---------- the list as last read: read when the tree first shows it and after every change
 
-let list = null;
 let names = {}; // role id (small letters) -> name, as the service read them with the list
-let error = '';
-let asked = 0;
-let busy = false;
-const listeners = new Set();
-onReset(() => { asked++; list = null; names = {}; error = ''; busy = false; });
-export const whenDashboardsChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
-const tell = () => { for (const fn of [...listeners]) fn(); };
-
-/** Reads the dashboards again. The last reading that was started counts; what was read before stays after a failure. */
-export async function loadDashboards() {
-  const mine = ++asked;
-  busy = true;
-  try {
-    const r = await get('viewitems/dashboards');
-    if (mine !== asked) return;
-    list = (r.items || []).sort(byNameOf);
-    names = r.names || {};
-    error = '';
-  } catch (e) {
-    if (mine === asked) error = e.message;
-  } finally {
-    if (mine === asked) { busy = false; tell(); }
-  }
-}
+onReset(() => { names = {}; });
+const store = readStore(() => get('viewitems/dashboards'), { take: (r) => { names = r.names || {}; return (r.items || []).sort(byNameOf); } });
+export const whenDashboardsChange = store.when;
+/** Reads the dashboards again. */
+export const loadDashboards = store.load;
 /** Reads the list when the tree first shows the node open (as the kinds of "Rules and events"). */
-export const needDashboards = () => { if (S.admin && !list && !busy && !error) loadDashboards(); };
+export const needDashboards = () => { if (S.admin && store.missing) loadDashboards(); };
 
 /** The dashboards as last read, or null before. */
-export const dashboardList = () => list;
-export const dashboardsError = () => error;
+export const dashboardList = () => store.value;
+export const dashboardsError = () => store.error;
 export const roleName = (id) => names[id] || S.data?.roles?.find((r) => r.id.toLowerCase() === id)?.name || 'Unknown role';
 /** Who sees a dashboard (or an alarm view), in words: its roles, or administrators only. */
 export const seenBy = (d) => (d.roles.length ? d.roles.map(roleName).join(', ') : 'Administrators only');
@@ -77,12 +57,13 @@ export function whoSees(name, roles, set, { title = 'Who sees', none = 'Administ
 
 // ---------- the tree
 
-const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
 
 /** "Visuals", an area of its own for administrators; Dashboards in it, and Maps (maps.js) beside them. */
 export function viewItemsNode() {
-  const kids = list ? (list.length ? list.map((d) => ({ key: `dash:${d.id}`, kind: 'dash', dash: d, title: d.name, icon: 'widgets', tip: `${d.name}\nSeen by ${seenBy(d)}` })) : [note('dashboards/none', 'No dashboards')])
-    : [error ? note('dashboards/failed', 'Could not read them. Press F5 to try again.', error) : note('dashboards/wait', 'Reading…')];
+  const list = store.value;
+  const error = store.error;
+  const kids = list ? (list.length ? list.map((d) => ({ key: `dash:${d.id}`, kind: 'dash', dash: d, title: d.name, icon: 'widgets', tip: `${d.name}\nSeen by ${seenBy(d)}` })) : [treeNote('dashboards/none', 'No dashboards')])
+    : [error ? treeNote('dashboards/failed', 'Could not read them. Press F5 to try again.', error) : treeNote('dashboards/wait', 'Reading…')];
   return { key: 'viewitems', kind: 'category', title: 'Visuals', icon: 'eye', kids: [{ key: 'dashboards', kind: 'dashboards', title: 'Dashboards', icon: 'widgets', kids }, alarmViewsNode(), overlaysNode(), forumsNode(), mapsNode()] };
 }
 
@@ -145,39 +126,20 @@ let renamed = () => {}; // that page reads its dashboard again after a rename fr
 // ---------- the list
 
 /** The page of the node Dashboards: a card per dashboard with who sees it. */
-export function dashboardsPage(main, { chrome }) {
-  let term = '';
-  const search = h('ak-field', { type: 'search', placeholder: 'Search dashboards…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
-  const find = findToggle(search, 'Search dashboards');
-  chrome({ title: 'Dashboards', icon: 'widgets', actions: [find, h('button', { class: 'pill primary', type: 'button', onclick: newDashboard }, 'New dashboard')] });
-  const box = h('div', { class: 'lc-cards' });
-  let chosenId = null;
-  const card = (d) => h('button', { class: `lc-card${d.id === chosenId ? ' sel' : ''}`, type: 'button', dataset: { id: d.id } },
-    h('span', { class: 'lc-head' }, icon('widgets', 'go lc-go'), h('span', { class: 'grow' }, h('span', { class: 'title' }, d.name), h('span', { class: 'sub' }, plural(d.widgets.length, 'widget')))),
-    d.roles.length ? tags(...d.roles.map((r) => tag('shield', roleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off')));
-  const paint = () => {
-    if (!list) { fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' })); find.hidden = true; return; }
-    const rows = list.filter((d) => matches([d.name, seenBy(d)].join(' '), term));
-    fill(box, rows.length ? rows.map(card) : h('ak-empty', { heading: list.length ? 'No dashboard matches' : 'No dashboards yet' }));
-    find.hidden = !list.length;
-  };
-  const dashOf = (el) => list?.find((d) => d.id === el?.dataset.id);
-  const choose = (c) => { chosenId = c.dataset.id; box.querySelectorAll('.lc-card').forEach((x) => x.classList.toggle('sel', x === c)); };
-  const menu = (c, x, y) => { const d = dashOf(c); if (!d) return; choose(c); menuAt(x, y, dashActions(d).map((it) => (it.label === 'Open' ? { ...it, key: 'Enter' } : it.label === 'Delete…' ? { ...it, key: 'Del' } : it)), d.name); };
-  box.addEventListener('click', (e) => { const c = e.target.closest('.lc-card'); if (c) go(`dash:${c.dataset.id}`); });
-  rowKeys(box, '.lc-card', { across: true, menu, moved: choose, del: (c) => { const d = dashOf(c); if (d) deleteDashboard(d); } });
-  const off = whenDashboardsChange(paint);
-  fill(main, box);
-  paint();
-  loadDashboards(); // whoever opens the list sees it as it is now
-  return { update: () => true, stop: off };
+export function dashboardsPage(main, context) {
+  return cardsPage(main, context, {
+    title: 'Dashboards', icon: 'widgets', buttons: [h('button', { class: 'pill primary', type: 'button', onclick: newDashboard }, 'New dashboard')], store,
+    words: (d) => [d.name, seenBy(d)], sign: () => 'widgets', sub: (d) => plural(d.widgets.length, 'widget'), foot: (d) => roleTags(d.roles, roleName),
+    show: (d) => go(`dash:${d.id}`), actions: dashActions, remove: deleteDashboard,
+    none: 'No dashboard matches', empty: { heading: 'No dashboards yet' },
+  });
 }
 
 // ---------- one dashboard
 
 /** The page of one dashboard: name, who sees it and the editor's buttons in one row, the editor below, Save and Discard. */
 export function dashboardPage(main, { chrome, param: id }) {
-  const listed = list?.find((d) => d.id === id);
+  const listed = store.value?.find((d) => d.id === id);
   chrome({ title: listed?.name || 'Dashboard', icon: 'widgets' });
   let item = null;
   let editor = null;

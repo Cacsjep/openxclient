@@ -8,45 +8,28 @@
 // test it.
 import { h, fill, icon, toast, byNameOf, bytes, copyText } from './util.js';
 import { get, post, put, del } from './api.js';
-import { onReset } from './state.js';
-import { confirmDialog, formDialog, keepFocus, loading, said, tag, tags, unfilled, uploadDialog } from './ui.js';
+import { onReset, readStore } from './state.js';
+import { confirmDialog, formDialog, keepFocus, loading, oneUpload, said, tag, tags, unfilled, uploadDialog } from './ui.js';
 import { wizard } from './fields.js';
 
-let list = null;
 let local = null; // what the service says of the Local file: { entry, file, maxGb, freeBytes, external }
-let error = '';
-let asked = 0;
-const listeners = new Set();
-onReset(() => { asked++; list = null; local = null; error = ''; });
-export const whenTileServersChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
-const tell = () => { for (const fn of [...listeners]) fn(); };
-export const tileServers = () => list;
-export const tileServersError = () => error;
-
-/** Reads the entries again; the last reading started counts, and what was read stays after a failure. */
-export async function loadTileServers() {
-  const mine = ++asked;
-  try {
-    const [r, own] = await Promise.all([get('viewitems/tileservers'), get('viewitems/tileservers/local')]);
-    if (mine !== asked) return;
+onReset(() => { local = null; });
+const store = readStore(() => Promise.all([get('viewitems/tileservers'), get('viewitems/tileservers/local')]), {
+  take: ([r, own]) => {
     local = own;
-    list = (r.items || []).sort((a, b) => !!b.local - !!a.local || byNameOf(a, b));
-    error = '';
-  } catch (e) {
-    if (mine === asked) error = e.message;
-  } finally {
-    if (mine === asked) tell();
-  }
-}
+    return (r.items || []).sort((a, b) => !!b.local - !!a.local || byNameOf(a, b));
+  } });
+export const whenTileServersChange = store.when;
+export const tileServers = () => store.value;
+export const tileServersError = () => store.error;
+/** Reads the entries again. */
+export const loadTileServers = store.load;
 
 /** Shows what a change of the Local file answered, without reading again. */
 function take(answer) {
-  if (!list) return; // signed out meanwhile
-  asked++; // a reading started before the change is older than this
+  if (!store.value) return; // signed out meanwhile
   local = answer;
-  list = list.map((t) => (t.local ? answer.entry : t));
-  error = '';
-  tell();
+  store.put(store.value.map((t) => (t.local ? answer.entry : t)));
 }
 
 const KIND = { raster: 'Raster address', vector: 'Vector style' };
@@ -72,7 +55,7 @@ function fieldsOf(t = null) {
     key: unfilled(h('ak-field', { label: 'Key', type: 'password', value: '', placeholder: t?.keySet ? 'Key set. Type a new one to replace it.' : '', hint: 'Sent where an address has {key}.' })),
     untrusted: h('ak-switch', { checked: t?.allowUntrusted || null }, 'Allow untrusted certificate'),
     offered: h('ak-switch', { checked: t ? (t.offered || null) : true }, 'Users can choose it as base map'),
-    active: h('ak-switch', { checked: t ? (t.active || null) : (!(list || []).some((o) => o.active) || null) }, 'Active: the base map everybody starts with'),
+    active: h('ak-switch', { checked: t ? (t.active || null) : (!(tileServers() || []).some((o) => o.active) || null) }, 'Active: the base map everybody starts with'),
   };
   return f;
 }
@@ -311,7 +294,7 @@ async function deleteFile(t) {
 export function tileServersPage(main, { chrome }) {
   chrome({ title: 'Tile Servers', icon: 'tiles', actions: [h('button', { class: 'pill primary', type: 'button', onclick: newTileServer }, 'New tile server')] });
   const box = h('div', { class: 'mp-tile' });
-  let sending = null; // ends the upload that runs
+  const uploads = oneUpload(() => box.isConnected);
   // Every painting makes the rows anew: the focus goes back to the control with the same `data-at`.
   const control = (at) => (at ? box.querySelector(`[data-at="${CSS.escape(at)}"]`) : null);
   const back = (at) => { const el = control(at); if (el) keepFocus(el); };
@@ -321,16 +304,10 @@ export function tileServersPage(main, { chrome }) {
   };
   const upload = async (t, file) => {
     if (file.size > local.maxGb * 1024 ** 3) return toast(`This file has ${bytes(file.size)}; the limit is ${local.maxGb} GB. Change the size limit first.`, { kind: 'bad' });
-    sending = new AbortController();
-    await uploadFile(file, sending, () => box.isConnected);
-    sending = null;
+    await uploads.send((end) => uploadFile(file, end, () => box.isConnected));
     return back(`${t.id}:upload`);
   };
-  const choose = (t) => {
-    const input = h('input', { type: 'file', accept: '.mbtiles' });
-    input.addEventListener('change', () => { const file = input.files[0]; if (file && box.isConnected && !sending) upload(t, file); });
-    input.click();
-  };
+  const choose = (t) => uploads.choose('.mbtiles', (file) => upload(t, file));
   const button = (t, at, label, run, cls = '') => h('button', { class: `pill small ${cls}`, type: 'button', dataset: { at: `${t.id}:${at}` }, onclick: run }, label);
   const entry = (t) => {
     const file = t.local ? local?.file : null;
@@ -360,6 +337,8 @@ export function tileServersPage(main, { chrome }) {
       ]);
   };
   const paint = () => {
+    const list = tileServers();
+    const error = tileServersError();
     if (!list) return fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' }));
     const had = box.contains(document.activeElement) ? document.activeElement.closest('[data-at]')?.dataset.at : null;
     fill(box,
@@ -372,5 +351,5 @@ export function tileServersPage(main, { chrome }) {
   paint();
   loadTileServers();
   // An upload counts as unsaved: Back, and closing the tab, ask before they end it.
-  return { update: () => true, dirty: () => !!sending, stop: () => { off(); sending?.abort(); } };
+  return { update: () => true, dirty: uploads.busy, stop: () => { off(); uploads.stop(); } };
 }

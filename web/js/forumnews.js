@@ -11,14 +11,13 @@
 //                                  without the socket; returns what ends it
 //   watching(thread)               the thread that is looked at now (null: none): no note for what happens in it
 //   forumsButton()                 the button of the corner, there while something is unread or to do
-import { h, fill, ic, when, toast } from './util.js';
-import { get, post, socketUrl } from './api.js';
+import { h, fill, ic, when, toast, alarmToast } from './util.js';
+import { get, post, listenSocket } from './api.js';
 import { onReset } from './state.js';
 import { initials } from './ui.js';
 import { view } from './nav.js';
 import { openPopup } from '../kit/kit.js';
 
-const SIGNED_OUT = 4401;
 const POLL = 30000;
 const NONE_AGAIN = 10; // polls: who reads no forum is asked again this seldom
 
@@ -29,9 +28,7 @@ let notes = null; // { news, todos, unread }
 let known = null; // ids of the notes seen here: only what arrives while the page is open is said
 let watched = null;
 let ready = [];
-let socket = null;
-let wait = 2000;
-let retry = 0;
+let link = null; // the socket, while the user reads a forum
 let ticker = 0;
 let ticks = 0;
 let soon = 0;
@@ -110,56 +107,33 @@ const laterForums = () => { clearTimeout(soon); soon = setTimeout(readForums, 10
 // ---------- the socket
 
 function close() {
-  clearTimeout(retry);
-  retry = 0;
-  const s = socket;
-  socket = null;
-  try { s?.close(1000); } catch { /* gone already */ }
+  link?.close();
+  link = null;
 }
 
 function connect() {
-  if (socket || retry || !running) return;
-  let s;
-  try { s = new WebSocket(socketUrl('viewing/forums/live')); } catch { again(); return; }
-  socket = s;
-  s.onopen = () => {
-    if (socket !== s) return;
-    const lost = wait !== 2000;
-    wait = 2000;
-    // What was said meanwhile is lost: read what there is.
-    if (lost) { readForums(); readNotes(); emit({ poll: true }); }
-  };
-  s.onmessage = (m) => {
-    if (socket !== s) return;
-    let word;
-    try { word = JSON.parse(m.data); } catch { return; }
-    if (word.forums) { readForums(); laterNotes(); }
-    else if (word.note !== undefined) laterNotes();
-    else if (word.thread !== undefined) { laterForums(); laterNotes(); } // a to-do of mine came, was ticked or went: no note says so
-    emit({ word });
-  };
-  s.onclose = (e) => {
-    if (socket !== s) return;
-    socket = null;
-    // The session is over: the next request says so.
-    if (e.code !== SIGNED_OUT) again();
-  };
-}
-
-function again() {
-  if (!running || retry) return;
-  retry = setTimeout(() => { retry = 0; if (forums?.length) connect(); }, wait * (1 + Math.random() / 2));
-  wait = Math.min(wait * 2, 60000);
+  if (!running) return;
+  if (link) { link.connect(); return; }
+  link = listenSocket('viewing/forums/live', {
+    // What was said while it was away is lost: read what there is.
+    open: (again) => { if (again) { readForums(); readNotes(); emit({ poll: true }); } },
+    word: (word) => {
+      if (word.forums) { readForums(); laterNotes(); }
+      else if (word.note !== undefined) laterNotes();
+      else if (word.thread !== undefined) { laterForums(); laterNotes(); } // a to-do of mine came, was ticked or went: no note says so
+      emit({ word });
+    },
+  });
 }
 
 function tick() {
-  if (!running || document.hidden || socket?.readyState === 1) return;
+  if (!running || document.hidden || link?.isOpen()) return;
   if (forums && !forums.length && (ticks += 1) % NONE_AGAIN) return;
   readForums();
   readNotes();
   if (forums?.length) emit({ poll: true });
 }
-const seen = () => { if (!document.hidden && socket?.readyState !== 1) tick(); };
+const seen = () => { if (!document.hidden && !link?.isOpen()) tick(); };
 
 export function startForums() {
   stopForums();
@@ -184,7 +158,6 @@ export function stopForums() {
   notes = null;
   known = null;
   watched = null;
-  wait = 2000;
   ready = [];
 }
 onReset(stopForums);
@@ -206,14 +179,8 @@ function jump(n) {
 
 /** A mention is said at once, wherever I am, as an alert of Object watch is. */
 function say(n) {
-  const leave = toast(`${n.by} mentioned you: ${n.text}`, { kind: 'alarm', stay: 10000, action: { label: 'Show', run: () => jump(n) } });
-  toasts.add(leave);
-  setTimeout(() => toasts.delete(leave), 11000);
-  const box = document.querySelector('.ak-toasts > .ak-toast:last-child');
-  if (!box) return;
-  box.classList.add('al-toast');
-  box.querySelector(':scope > i')?.replaceWith(h('span', { class: 'face' }, initials(n.by)));
-  box.addEventListener('click', (e) => { if (e.target.closest('button')) return; leave?.(); jump(n); });
+  const box = alarmToast(`${n.by} mentioned you: ${n.text}`, 'Show', () => jump(n), toasts);
+  box?.querySelector(':scope > i')?.replaceWith(h('span', { class: 'face' }, initials(n.by)));
 }
 
 function card() {

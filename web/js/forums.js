@@ -1,12 +1,12 @@
 // Forums under Visuals in the Configuration, for administrators (api\forums.rs): the node of the tree with the forums in
 // folders by group, the list as cards, the page of one with its settings, and new, rename and delete. What is written in
 // them is read in the Viewing mode (forumview.js). Who reads and writes is chosen by Milestone's roles; write includes read.
-import { h, fill, icon, toast, byName, byNameOf, matches, findToggle, plural } from './util.js';
+import { h, fill, icon, toast, byName, byNameOf, plural, treeNote } from './util.js';
 import { get, post, put, del } from './api.js';
-import { S, onReset } from './state.js';
+import { S, readStore } from './state.js';
 import { go } from './nav.js';
 import { readForums } from './forumnews.js';
-import { askName, confirmDialog, menuAt, rowKeys, suggest, tag, tags, said } from './ui.js';
+import { askName, confirmDialog, menuAt, suggest, tag, tags, said, cardsPage } from './ui.js';
 import { pageEdits } from './rules.js';
 import { roleName, learnRoles, whoSees } from './viewitems.js';
 
@@ -15,38 +15,16 @@ const rolesWords = (ids) => ids.map(roleName).join(', ');
 
 // ---------- the list as last read: read when the tree first shows it and after every change
 
-let list = null;
-let error = '';
-let asked = 0;
-let busy = false;
-const listeners = new Set();
-onReset(() => { asked++; list = null; error = ''; busy = false; });
-export const whenForumsChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
-const tell = () => { for (const fn of [...listeners]) fn(); };
-
+const store = readStore(() => get('viewitems/forums'), { take: (r) => { learnRoles(r.names); return (r.items || []).sort(byNameOf); } });
+export const whenForumsChange = store.when;
+/** Reads the forums again. */
+export const loadForums = store.load;
 /** After a change made here: also the Viewing mode reads them again, which has no socket while its user reads none. */
 const reload = () => { readForums(); return loadForums(); };
-
-/** Reads the forums again. The last reading that was started counts; what was read before stays after a failure. */
-export async function loadForums() {
-  const mine = ++asked;
-  busy = true;
-  try {
-    const r = await get('viewitems/forums');
-    if (mine !== asked) return;
-    list = (r.items || []).sort(byNameOf);
-    learnRoles(r.names);
-    error = '';
-  } catch (e) {
-    if (mine === asked) error = e.message;
-  } finally {
-    if (mine === asked) { busy = false; tell(); }
-  }
-}
-export const needForums = () => { if (S.admin && !list && !busy && !error) loadForums(); };
+export const needForums = () => { if (S.admin && store.missing) loadForums(); };
 /** The forums as last read, or null before. */
-export const forumList = () => list;
-const groupsOf = () => [...new Set((list || []).map((f) => f.group).filter(Boolean))].sort(byName);
+export const forumList = () => store.value;
+const groupsOf = () => [...new Set((store.value || []).map((f) => f.group).filter(Boolean))].sort(byName);
 
 /** Who reads and writes a forum, as the chips of its card. */
 export const forumRoles = (f) => (f.read.length || f.write.length ? tags(...f.write.map((r) => tag('edit', roleName(r))), ...f.read.map((r) => tag('eye', roleName(r))))
@@ -54,19 +32,20 @@ export const forumRoles = (f) => (f.read.length || f.write.length ? tags(...f.wr
 
 // ---------- the tree
 
-const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
 const tipOf = (f) => [f.name, f.write.length ? `Written by ${rolesWords(f.write)}` : null, f.read.length ? `Read by ${rolesWords(f.read)}` : null,
   f.write.length || f.read.length ? null : 'Administrators only'].filter(Boolean).join('\n');
 const leaf = (f) => ({ key: `forum:${f.id}`, kind: 'forum', forum: f, title: f.name, icon: 'forum', tip: tipOf(f) });
 
 export function forumsNode() {
+  const list = store.value;
+  const error = store.error;
   const kids = list ? (list.length ? [...groupsOf().map((g) => ({ key: `forumgroup:${g}`, kind: 'forumgroup', title: g, icon: 'folder', kids: list.filter((f) => f.group === g).map(leaf) })),
-    ...list.filter((f) => !f.group).map(leaf)] : [note('forums/none', 'No forums')])
-    : [error ? note('forums/failed', 'Could not read them. Press F5 to try again.', error) : note('forums/wait', 'Reading…')];
+    ...list.filter((f) => !f.group).map(leaf)] : [treeNote('forums/none', 'No forums')])
+    : [error ? treeNote('forums/failed', 'Could not read them. Press F5 to try again.', error) : treeNote('forums/wait', 'Reading…')];
   return { key: 'forums', kind: 'forums', title: 'Forums', icon: 'forums', kids };
 }
 /** The folder of the tree above the page of a forum, if it stands in one. */
-export const forumWay = (id) => { const group = list?.find((f) => f.id === id)?.group; return group ? [`forumgroup:${group}`] : []; };
+export const forumWay = (id) => { const group = store.value?.find((f) => f.id === id)?.group; return group ? [`forumgroup:${group}`] : []; };
 
 const forumActions = (f) => [
   { label: 'Rename…', icon: 'edit', run: () => renameForum(f) },
@@ -111,32 +90,13 @@ let renamed = () => {}; // that page reads its forum again after a rename from t
 
 // ---------- the list
 
-export function forumsPage(main, { chrome }) {
-  let term = '';
-  const search = h('ak-field', { type: 'search', placeholder: 'Search forums…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
-  const find = findToggle(search, 'Search forums');
-  chrome({ title: 'Forums', icon: 'forums', actions: [find, h('button', { class: 'pill primary', type: 'button', onclick: newForum }, 'New forum')] });
-  const box = h('div', { class: 'lc-cards' });
-  let chosenId = null;
-  const card = (f) => h('button', { class: `lc-card${f.id === chosenId ? ' sel' : ''}`, type: 'button', dataset: { id: f.id } },
-    h('span', { class: 'lc-head' }, icon('forum', 'go lc-go'), h('span', { class: 'grow' }, h('span', { class: 'title' }, f.name), h('span', { class: 'sub' }, f.group || 'No group'))),
-    forumRoles(f));
-  const paint = () => {
-    if (!list) { fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' })); find.hidden = true; return; }
-    const rows = list.filter((f) => matches([f.name, f.group, rolesWords(f.write), rolesWords(f.read)].join(' '), term));
-    fill(box, rows.length ? rows.map(card) : h('ak-empty', { heading: list.length ? 'No forum matches' : 'No forums yet' }));
-    find.hidden = !list.length;
-  };
-  const of = (el) => list?.find((f) => f.id === el?.dataset.id);
-  const choose = (c) => { chosenId = c.dataset.id; box.querySelectorAll('.lc-card').forEach((x) => x.classList.toggle('sel', x === c)); };
-  const menu = (c, x, y) => { const f = of(c); if (!f) return; choose(c); menuAt(x, y, forumActions(f).map((it) => (it.label === 'Delete…' ? { ...it, key: 'Del' } : it)), f.name); };
-  box.addEventListener('click', (e) => { const c = e.target.closest('.lc-card'); if (c) go(`forum:${c.dataset.id}`); });
-  rowKeys(box, '.lc-card', { across: true, menu, moved: choose, del: (c) => { const f = of(c); if (f) deleteForum(f); } });
-  const off = whenForumsChange(paint);
-  fill(main, box);
-  paint();
-  loadForums(); // whoever opens the list sees it as it is now
-  return { update: () => true, stop: off };
+export function forumsPage(main, context) {
+  return cardsPage(main, context, {
+    title: 'Forums', icon: 'forums', buttons: [h('button', { class: 'pill primary', type: 'button', onclick: newForum }, 'New forum')], store,
+    words: (f) => [f.name, f.group, rolesWords(f.write), rolesWords(f.read)], sign: () => 'forum', sub: (f) => f.group || 'No group', foot: forumRoles,
+    show: (f) => go(`forum:${f.id}`), actions: forumActions, remove: deleteForum,
+    none: 'No forum matches', empty: { heading: 'No forums yet' },
+  });
 }
 
 // ---------- one forum
@@ -144,7 +104,7 @@ export function forumsPage(main, { chrome }) {
 const WORDS = { name: 'The name', group: 'Group', keep: 'Threads are kept', tags: 'Tags', write: 'Who can write', read: 'Who can read' };
 
 export function forumPage(main, { chrome, param: id }) {
-  const listed = list?.find((f) => f.id === id);
+  const listed = store.value?.find((f) => f.id === id);
   chrome({ title: listed?.name || 'Forum', icon: 'forum' });
   let item = null;
   let gone = false;

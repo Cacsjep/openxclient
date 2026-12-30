@@ -2,7 +2,7 @@
 // recorded, the packets newest first and the XML of the chosen one. The packets come 50 at a time from the service
 // (metadata.rs); the filter and the search look through those that are loaded only. At the newest the list follows by itself.
 //   recordedMetadata(id, main) → { el, stop() }; `main` is the page it is on, in the document already
-import { h, fill, when, icon, bytes, labelled, copyText, debounce, isoDay } from './util.js';
+import { h, fill, when, icon, bytes, labelled, copyText, debounce, isoDay, toast } from './util.js';
 import { get } from './api.js';
 import { rowKeys } from './ui.js';
 import { EVERY, poll } from './status.js';

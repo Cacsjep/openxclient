@@ -7,7 +7,7 @@ import { h, fill, plural, morph, when, wall, short, clock, byNameOf } from './ut
 import { get } from './api.js';
 import { S, isDisabled, isAdminRole, membersOf, warningsOf, rolesOf } from './state.js';
 import { go } from './nav.js';
-import { shareBar, said, tag, tags } from './ui.js';
+import { shareBar, tag, tags, roleTags } from './ui.js';
 import { poll, remember, lastStatus, hardwareIn, figure, line, card, mark, n, EVERY, cameraFigure, recorderFigure, storageFigure, camerasCard, otherServersCard } from './status.js';
 import { serversData, recorderStrip } from './servers.js';
 import { stateWord } from './live.js';
@@ -237,14 +237,14 @@ export function visualsArea(main, { chrome }) {
           const inViews = byId.get(String(d.id).toLowerCase());
           return h('button', { class: 'lc-card', type: 'button', dataset: { act: `go:dash:${d.id}` } },
             h('span', { class: 'lc-head' }, mark('widgets', 'idle'), h('span', { class: 'grow' }, h('span', { class: 'title' }, d.name), h('span', { class: 'sub' }, [plural(d.widgets.length, 'widget'), cells ? (inViews ? plural(inViews.views.size, 'view') : 'In no view') : null].filter(Boolean).join(' · ')))),
-            d.roles.length ? tags(...d.roles.map((r) => tag('shield', roleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off')));
+            roleTags(d.roles, roleName));
         })) : calm('No dashboards yet.')),
         walls ? card('Alarm views', ['go:alarmviews', 'All alarm views'], walls.length ? h('div', { class: 'lc-cards ov-cards' }, walls.map((v) => h('button', { class: 'lc-card', type: 'button', dataset: { act: `go:alarmview:${v.id}` } },
           h('span', { class: 'lc-head' }, mark('siren', 'idle'), h('span', { class: 'grow' }, h('span', { class: 'title' }, v.name), h('span', { class: 'sub' }, alarmViewWords(v)))),
-          v.roles.length ? tags(...v.roles.map((r) => tag('shield', roleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off'))))) : calm('No alarm views yet.')) : null,
+          roleTags(v.roles, roleName)))) : calm('No alarm views yet.')) : null,
         overlays ? card('Overlays', ['go:overlays', 'All overlays'], overlays.length ? h('div', { class: 'lc-cards ov-cards' }, overlays.map((o) => h('button', { class: 'lc-card', type: 'button', dataset: { act: `go:overlay:${o.id}` } },
           h('span', { class: 'lc-head' }, mark('database', 'idle'), h('span', { class: 'grow' }, h('span', { class: 'title' }, o.name), h('span', { class: 'sub' }, overlayWords(o)))),
-          o.roles.length ? tags(...o.roles.map((r) => tag('shield', roleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off'))))) : calm('No overlays yet.')) : null,
+          roleTags(o.roles, roleName)))) : calm('No overlays yet.')) : null,
         forums ? card('Forums', ['go:forums', 'All forums'], forums.length ? h('div', { class: 'lc-cards ov-cards' }, forums.map((f) => h('button', { class: 'lc-card', type: 'button', dataset: { act: `go:forum:${f.id}` } },
           h('span', { class: 'lc-head' }, mark('forum', 'idle'), h('span', { class: 'grow' }, h('span', { class: 'title' }, f.name), h('span', { class: 'sub' }, f.group || 'No group'))),
           forumRoles(f)))) : calm('No forums yet.')) : null,
@@ -285,7 +285,7 @@ export function mapsFolderPage(main, { chrome }) {
           figure('go:tiles', 'tiles', 'Tile servers', servers ? n(added) : '–', 'of 20', shareBar(servers ? [[added, 'fill', 'Entries'], [20 - added, '', 'Free']] : []), active ? 'ok' : !servers && tileServersError() ? 'bad' : 'idle', servers ? (active ? `Active: ${active.name}` : set.length ? 'None is active' : NONE) : tileServersError() || 'Reading')),
         card('Maps', ['go:maplist', 'All maps'], maps.length ? h('div', { class: 'lc-cards ov-cards' }, maps.map((m) => h('button', { class: 'lc-card', type: 'button', dataset: { act: `go:map:${m.id}` } },
           h('span', { class: 'lc-head' }, mark(m.kind === 'geo' ? 'map' : 'floorplan', 'idle'), h('span', { class: 'grow' }, h('span', { class: 'title' }, m.name), h('span', { class: 'sub' }, kindWord(m)))),
-          m.roles.length ? tags(...m.roles.map((r) => tag('shield', mapRoleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off'))))) : calm('No maps yet.')),
+          roleTags(m.roles, mapRoleName)))) : calm('No maps yet.')),
         card('Tile servers', ['go:tiles', 'Tile Servers'], set?.length ? rows(set.map((t) => line('go:tiles', mark('tiles', t.active ? 'ok' : 'idle'), two(t.name, [t.local ? 'Map file' : t.kind === 'vector' ? 'Vector style' : 'Raster address', t.keySet ? 'key set' : ''].filter(Boolean).join(' · ')), t.active ? 'Active' : '', 'ov-plain'))) : calm(servers ? NONE : tileServersError() || 'Reading')));
     },
     start: (paint) => {

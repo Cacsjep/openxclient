@@ -1,11 +1,11 @@
 // Alarm views under Visuals in the Configuration, for administrators (api\alarmviews.rs): a wall of tiles of the open
 // alarms, which the Viewing mode draws (alarmwall.js). Here: the node of the tree, the list as cards, the page of one
 // with its settings, and new, rename and delete. Who sees one is chosen by Milestone's roles, as for a dashboard.
-import { h, fill, icon, toast, byNameOf, matches, findToggle } from './util.js';
+import { h, fill, toast, byNameOf, treeNote } from './util.js';
 import { get, post, put, del } from './api.js';
-import { S, onReset } from './state.js';
+import { S, readStore } from './state.js';
 import { go } from './nav.js';
-import { askName, confirmDialog, menuAt, rowKeys, tag, tags, said } from './ui.js';
+import { askName, confirmDialog, tag, tags, said, cardsPage, roleTags } from './ui.js';
 import { pickDialog } from './picker.js';
 import { pageEdits } from './rules.js';
 import { roleName, seenBy, learnRoles, whoSees } from './viewitems.js';
@@ -19,42 +19,22 @@ export const alarmViewWords = (v) => `${wordOf(ORDERS, v.order)} · up to ${v.gr
 
 // ---------- the list as last read: read when the tree first shows it and after every change
 
-let list = null;
-let error = '';
-let asked = 0;
-let busy = false;
-const listeners = new Set();
-onReset(() => { asked++; list = null; error = ''; busy = false; });
-export const whenAlarmViewsChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
-const tell = () => { for (const fn of [...listeners]) fn(); };
-
-/** Reads the alarm views again. The last reading that was started counts; what was read before stays after a failure. */
-export async function loadAlarmViews() {
-  const mine = ++asked;
-  busy = true;
-  try {
-    const r = await get('viewitems/alarmviews');
-    if (mine !== asked) return;
-    list = (r.items || []).sort(byNameOf);
-    learnRoles(r.names);
-    error = '';
-  } catch (e) {
-    if (mine === asked) error = e.message;
-  } finally {
-    if (mine === asked) { busy = false; tell(); }
-  }
-}
-export const needAlarmViews = () => { if (S.admin && !list && !busy && !error) loadAlarmViews(); };
+const store = readStore(() => get('viewitems/alarmviews'), { take: (r) => { learnRoles(r.names); return (r.items || []).sort(byNameOf); } });
+export const whenAlarmViewsChange = store.when;
+/** Reads the alarm views again. */
+export const loadAlarmViews = store.load;
+export const needAlarmViews = () => { if (S.admin && store.missing) loadAlarmViews(); };
 /** The alarm views as last read, or null before. */
-export const alarmViewList = () => list;
+export const alarmViewList = () => store.value;
 
 // ---------- the tree
 
-const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
 
 export function alarmViewsNode() {
-  const kids = list ? (list.length ? list.map((v) => ({ key: `alarmview:${v.id}`, kind: 'alarmview', alarmview: v, title: v.name, icon: 'siren', tip: `${v.name}\nSeen by ${seenBy(v)}` })) : [note('alarmviews/none', 'No alarm views')])
-    : [error ? note('alarmviews/failed', 'Could not read them. Press F5 to try again.', error) : note('alarmviews/wait', 'Reading…')];
+  const list = store.value;
+  const error = store.error;
+  const kids = list ? (list.length ? list.map((v) => ({ key: `alarmview:${v.id}`, kind: 'alarmview', alarmview: v, title: v.name, icon: 'siren', tip: `${v.name}\nSeen by ${seenBy(v)}` })) : [treeNote('alarmviews/none', 'No alarm views')])
+    : [error ? treeNote('alarmviews/failed', 'Could not read them. Press F5 to try again.', error) : treeNote('alarmviews/wait', 'Reading…')];
   return { key: 'alarmviews', kind: 'alarmviews', title: 'Alarm views', icon: 'siren', kids };
 }
 
@@ -97,32 +77,13 @@ let renamed = () => {}; // that page reads its alarm view again after a rename f
 
 // ---------- the list
 
-export function alarmViewsPage(main, { chrome }) {
-  let term = '';
-  const search = h('ak-field', { type: 'search', placeholder: 'Search alarm views…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
-  const find = findToggle(search, 'Search alarm views');
-  chrome({ title: 'Alarm views', icon: 'siren', actions: [find, h('button', { class: 'pill primary', type: 'button', onclick: newAlarmView }, 'New alarm view')] });
-  const box = h('div', { class: 'lc-cards' });
-  let chosenId = null;
-  const card = (v) => h('button', { class: `lc-card${v.id === chosenId ? ' sel' : ''}`, type: 'button', dataset: { id: v.id } },
-    h('span', { class: 'lc-head' }, icon('siren', 'go lc-go'), h('span', { class: 'grow' }, h('span', { class: 'title' }, v.name), h('span', { class: 'sub' }, alarmViewWords(v)))),
-    v.roles.length ? tags(...v.roles.map((r) => tag('shield', roleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off')));
-  const paint = () => {
-    if (!list) { fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' })); find.hidden = true; return; }
-    const rows = list.filter((v) => matches([v.name, seenBy(v)].join(' '), term));
-    fill(box, rows.length ? rows.map(card) : h('ak-empty', { heading: list.length ? 'No alarm view matches' : 'No alarm views yet' }));
-    find.hidden = !list.length;
-  };
-  const of = (el) => list?.find((v) => v.id === el?.dataset.id);
-  const choose = (c) => { chosenId = c.dataset.id; box.querySelectorAll('.lc-card').forEach((x) => x.classList.toggle('sel', x === c)); };
-  const menu = (c, x, y) => { const v = of(c); if (!v) return; choose(c); menuAt(x, y, viewActions(v).map((it) => (it.label === 'Delete…' ? { ...it, key: 'Del' } : it)), v.name); };
-  box.addEventListener('click', (e) => { const c = e.target.closest('.lc-card'); if (c) go(`alarmview:${c.dataset.id}`); });
-  rowKeys(box, '.lc-card', { across: true, menu, moved: choose, del: (c) => { const v = of(c); if (v) deleteAlarmView(v); } });
-  const off = whenAlarmViewsChange(paint);
-  fill(main, box);
-  paint();
-  loadAlarmViews(); // whoever opens the list sees it as it is now
-  return { update: () => true, stop: off };
+export function alarmViewsPage(main, context) {
+  return cardsPage(main, context, {
+    title: 'Alarm views', icon: 'siren', buttons: [h('button', { class: 'pill primary', type: 'button', onclick: newAlarmView }, 'New alarm view')], store,
+    words: (v) => [v.name, seenBy(v)], sign: () => 'siren', sub: alarmViewWords, foot: (v) => roleTags(v.roles, roleName),
+    show: (v) => go(`alarmview:${v.id}`), actions: viewActions, remove: deleteAlarmView,
+    none: 'No alarm view matches', empty: { heading: 'No alarm views yet' },
+  });
 }
 
 // ---------- one alarm view
@@ -130,7 +91,7 @@ export function alarmViewsPage(main, { chrome }) {
 const WORDS = { name: 'The name', roles: 'Who sees it', order: 'Order', placing: 'New alarms', allDefinitions: 'Alarm definitions', definitions: 'Alarm definitions', grid: 'Largest grid' };
 
 export function alarmViewPage(main, { chrome, param: id }) {
-  const listed = list?.find((v) => v.id === id);
+  const listed = store.value?.find((v) => v.id === id);
   chrome({ title: listed?.name || 'Alarm view', icon: 'siren' });
   let item = null;
   let gone = false;

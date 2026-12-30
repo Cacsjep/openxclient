@@ -1,7 +1,7 @@
 // A CAD drawing as the ground of a floor plan, as the service keeps it (src\dxf.rs, `Plan`): `readDrawing` fetches one, `drawingGround`
 // draws the part that is in sight on a canvas, sharp at every zoom, in the quiet colours of the theme, `layerPanel` lists its layers,
 // `choosePart` is the dialog that shows a DXF file and gives the part of it that was chosen, `metreGuess` what the file says of its scale. Names of layers reach the page as text through `h()`, texts through the canvas.
-import { h, byNameOf, keep, kept } from './util.js';
+import { h, byNameOf, keep, kept, clamp } from './util.js';
 import { getKept } from './api.js';
 import { formDialog } from './ui.js';
 import { mi } from './mapicons.js';
@@ -14,7 +14,6 @@ const ROUND = 200;
 const SMALLEST_TEXT = 4;
 /** Points of one stroke: a browser takes long over one path of all of them. */
 const POINTS_AT_ONCE = 4000;
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 /** A drawing the service sent, with the box of every line beside it. */
 export function prepared(plan) {

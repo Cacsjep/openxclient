@@ -4,39 +4,19 @@
 // addresses, never the browser. A key is written here and never read back: the page only learns that there is one.
 import { h, fill, icon, toast, byNameOf } from './util.js';
 import { get, post, put, del } from './api.js';
-import { S, onReset } from './state.js';
+import { S, readStore } from './state.js';
 import { confirmDialog, formDialog, loading, said, tag, tags, run, unfilled } from './ui.js';
 import { card } from './sheet.js';
 import { formRow, chooser } from './fields.js';
 import { pickDialog, userItems } from './picker.js';
 
-let data = null;
-let error = '';
-let asked = 0;
-let painter = null; // the page while it is shown
-onReset(() => { asked++; data = null; error = ''; });
-const tell = () => painter?.();
-
-/** Reads the settings again; the last reading started counts, and what was read stays after a failure. */
-async function load() {
-  const mine = ++asked;
-  try {
-    const r = await get('settings/assistant');
-    if (mine !== asked) return;
-    data = { ...r, entries: (r.entries || []).sort(byNameOf) };
-    error = '';
-  } catch (e) {
-    if (mine === asked) error = e.message;
-  } finally {
-    if (mine === asked) tell();
-  }
-}
+const store = readStore(() => get('settings/assistant'), { take: (r) => ({ ...r, entries: (r.entries || []).sort(byNameOf) }) });
 
 /** Saves what changed of the use; the switches stand as the service has them afterwards. */
 async function save(part) {
-  Object.assign(data, part); // the next press builds on this one while it is on its way
+  Object.assign(store.value, part); // the next press builds on this one while it is on its way
   await run(() => put('settings/assistant', part));
-  await load();
+  await store.load();
 }
 
 /** The host of an address, and whether it is another computer than the service's own. */
@@ -234,13 +214,13 @@ function entryDialog(entry = null) {
       if (!modelNow()) { askModel(); throw new Error(NO_MODEL); }
       if (entry) await put(`settings/assistant/entries/${entry.id}`, bodyOf());
       else await post('settings/assistant/entries', bodyOf());
-      await load();
+      await store.load();
     } },
   });
 }
 
 async function removeEntry(e) {
-  const done = await confirmDialog('Its key is deleted with it.', { title: `Delete “${e.name}”?`, ok: 'Delete', danger: true, run: async () => { await del(`settings/assistant/entries/${e.id}`); await load(); } });
+  const done = await confirmDialog('Its key is deleted with it.', { title: `Delete “${e.name}”?`, ok: 'Delete', danger: true, run: async () => { await del(`settings/assistant/entries/${e.id}`); await store.load(); } });
   if (done) toast(`Deleted “${e.name}”`, { kind: 'ok' });
 }
 
@@ -261,7 +241,7 @@ export function assistantsPage(main, { chrome }) {
   const entry = (e) => {
     const on = h('ak-switch', { checked: e.on || null, 'aria-label': `${e.name}: switched on` });
     // The list is read again either way: the switch stands as the service has it.
-    on.addEventListener('change', async () => { await run(() => put(`settings/assistant/entries/${e.id}`, { on: !!on.checked, modified: e.modified })); await load(); });
+    on.addEventListener('change', async () => { await run(() => put(`settings/assistant/entries/${e.id}`, { on: !!on.checked, modified: e.modified })); await store.load(); });
     return h('div', { class: 'row' },
       icon('comment', 'go'),
       h('span', { class: 'grow' }, h('span', { class: 'title' }, e.name), h('span', { class: 'sub' }, `${e.address} · ${e.model} · Used by: ${whoUses(e.usedBy)}`)),
@@ -272,6 +252,8 @@ export function assistantsPage(main, { chrome }) {
   };
 
   const paint = () => {
+    const data = store.value;
+    const error = store.error;
     if (!data) return fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' }));
     namesShown = signature();
     return fill(box,
@@ -282,12 +264,12 @@ export function assistantsPage(main, { chrome }) {
         switchRow('Include disabled devices', data.includeDisabled, (includeDisabled) => save({ includeDisabled })),
       ], { icon: 'tune', cls: 'as-may' }));
   };
-  painter = paint;
+  const off = store.when(paint);
   fill(main, box);
   paint();
-  load();
+  store.load();
   return {
-    update: () => { if (data && signature() !== namesShown) paint(); return true; },
-    stop: () => { if (painter === paint) painter = null; },
+    update: () => { if (store.value && signature() !== namesShown) paint(); return true; },
+    stop: off,
   };
 }

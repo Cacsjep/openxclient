@@ -39,6 +39,50 @@ export function signedIn(answer) {
 const resets = new Set();
 /** A module says how it forgets what it read for the user who was signed in. */
 export function onReset(fn) { resets.add(fn); }
+
+/**
+ * What a module reads from the service and keeps for whoever shows it. Of several readings the last one started counts,
+ * what was read stays after a failure, and it is forgotten when nobody is signed in. `take(answer)` makes of the answer what
+ * is kept, for the reading that counts only. With `onlyChanged` who listens hears of another value or error only.
+ */
+export function readStore(read, { take = (answer) => answer, onlyChanged = false } = {}) {
+  let value = null;
+  let error = '';
+  let asked = 0; // grows with every reading, change and forgetting
+  let running = 0; // the reading under way; it counts while nothing came after it
+  const listeners = new Set();
+  const tell = () => { for (const fn of [...listeners]) fn(); };
+  const busy = () => running > 0 && running === asked;
+  onReset(() => { asked++; value = null; error = ''; });
+  return {
+    get value() { return value; },
+    get error() { return error; },
+    /** Nothing was read, nor is it being read, nor did a reading fail. */
+    get missing() { return !value && !error && !busy(); },
+    async load() {
+      const mine = ++asked;
+      running = mine;
+      const was = onlyChanged && JSON.stringify([value, error]);
+      try {
+        const answer = await read();
+        if (mine === asked) { value = take(answer); error = ''; }
+      } catch (e) {
+        if (mine === asked) error = e.message;
+      }
+      if (mine !== asked) return;
+      running = 0;
+      if (!onlyChanged || JSON.stringify([value, error]) !== was) tell();
+    },
+    /** What a change answered, in place of what was read: a reading started before it is older. */
+    put(next) {
+      asked++;
+      value = next;
+      error = '';
+      tell();
+    },
+    when(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  };
+}
 /** Nobody is signed in any more: nothing of what was read for them stays in the page. */
 export function resetAll() {
   asked++;
