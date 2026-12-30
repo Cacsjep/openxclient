@@ -1,11 +1,10 @@
 // XRules, the page of one connector: what it is and how it is, and under two tabs its data points (xpointtable.js, their values
 // as the socket of the page tells them) and the last errors of the service. What is done to the connector is that of the
 // table (xconnectors.js).
-import { h, fill, when } from './util.js';
-import { said } from './ui.js';
+import { h, fill, icon, when } from './util.js';
 import { go } from './nav.js';
 import { xconnectorsList, xconnectorsError, whenXConnectorsChange, whenXPointsChange } from './xstore.js';
-import { KINDS, addressOf, stateOf, testing, testConnector, editConnector, removeConnector, switchConnector } from './xconnectors.js';
+import { KINDS, addressOf, testing, testConnector, editConnector, removeConnector, switchConnector } from './xconnectors.js';
 import { onOff } from './xpoints.js';
 import { pointTable } from './xpointtable.js';
 
@@ -35,7 +34,10 @@ export function connectorView() {
   ];
   const seg = h('ak-seg', { value: tab, label: 'Connector', class: 'xr-ctabs' }, h('option', { value: 'points' }, 'Data points'), h('option', { value: 'errors' }, 'Errors'));
   seg.addEventListener('change', (e) => { if (e.target === seg) { tab = e.detail; paintTab(); } });
-  const el = h('div', { class: 'xr-points xr-connector' }, head, h('div', { class: 'xr-cbar' }, seg, points.search), points.el, errors);
+  const who = h('div', { class: 'xr-cwho' });
+  const acts = h('span', { class: 'xr-acts' });
+  head.append(who, seg, points.search, acts);
+  const el = h('div', { class: 'xr-points xr-connector' }, head, points.el, errors);
 
   function paintTab() {
     seg.value = tab;
@@ -44,21 +46,17 @@ export function connectorView() {
   }
 
   function paintHead(c) {
-    if (!moved('head', [c && [c.id, c.name, c.kind, c.host, c.port, c.enabled, c.state, c.modified, stateOf(c).word], testing.has(id), xconnectorsError()])) return undefined;
-    if (!c) return fill(head, xconnectorsError() ? h('ak-empty', { heading: xconnectorsError() }) : h('ak-empty', { kind: 'loading', heading: 'Reading' }));
-    const s = stateOf(c);
-    const state = said(s.icon, s.word, s.tone);
-    if (s.tip) state.title = s.tip;
+    if (!moved('head', [c && [c.id, c.name, c.kind, c.host, c.port, c.enabled, c.modified], testing.has(id), xconnectorsError()])) return undefined;
+    seg.hidden = !c;
+    if (!c) { fill(acts); return fill(who, h('span', { class: 'sec' }, xconnectorsError() || 'Reading')); }
     const on = onOff(c.enabled, { 'aria-label': `${c.name} on` });
     on.addEventListener('change', async () => { await switchConnector(c, !!on.checked); delete shown.head; paint(); });
-    const button = (label, run, more = {}) => h('button', { class: 'pill small', type: 'button', onclick: run, ...more }, label);
-    return fill(head,
-      h('div', {}, h('h2', {}, c.name), h('span', { class: 'sec' }, `${KINDS[c.kind] || c.kind} · ${addressOf(c)}`)),
-      state, on,
-      h('span', { class: 'xr-acts' },
-        button('Test', async (e) => { e.currentTarget.disabled = true; await testConnector(c); delete shown.head; paint(); }, { disabled: testing.has(c.id) }),
-        button('Edit…', () => editConnector(c)),
-        button('Delete…', () => removeConnector(c))));
+    const glyph = (name, label, run) => h('button', { class: 'pill small icon', type: 'button', title: label, 'aria-label': `${label} ${c.name}`, onclick: run }, icon(name));
+    fill(who, h('h2', {}, c.name), h('span', { class: 'sec' }, `${KINDS[c.kind] || c.kind} · ${addressOf(c)}`));
+    return fill(acts, on,
+      h('button', { class: 'pill small', type: 'button', disabled: testing.has(c.id), onclick: async (e) => { e.currentTarget.disabled = true; await testConnector(c); delete shown.head; paint(); } }, 'Test'),
+      glyph('edit', 'Edit', () => editConnector(c)),
+      glyph('trash', 'Delete', () => removeConnector(c)));
   }
 
   function paint() {

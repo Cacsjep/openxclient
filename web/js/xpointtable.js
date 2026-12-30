@@ -1,7 +1,7 @@
 // XRules, the data points of one connector as a table that is edited in place (xconnector.js): a cell turns into its field, is
 // stored row by row and in order, and the live values go on around it. Rows are added by copying the last one, several are
 // changed or deleted from their menu. What a cell takes and what a new row holds is reckoned in xrows.js.
-import { h, fill, when, toast, matches } from './util.js';
+import { h, fill, icon, when, toast, matches } from './util.js';
 import { post, put } from './api.js';
 import { confirmDialog, formDialog, menuAt, isMenuKey, sortable } from './ui.js';
 import { loadPoints, xpointsList, xpointsError } from './xstore.js';
@@ -46,7 +46,9 @@ export function pointTable() {
   const host = h('div', { class: 'xr-grid', density: 'compact' });
   const addOne = h('button', { class: 'pill small', type: 'button', onclick: () => add(1) }, 'Add row');
   const addTen = h('button', { class: 'pill small', type: 'button', onclick: () => add(10) }, 'Add 10 rows');
-  const addBar = h('div', { class: 'xr-addrows' }, addOne, addTen);
+  const chosen = h('div', { class: 'xr-chosen', role: 'toolbar', 'aria-label': 'Selected rows', hidden: true });
+  const addBar = h('div', { class: 'xr-addrows' }, addOne, addTen, chosen); // stays in sight below the rows
+  let chosenSign = '';
 
   const columns = () => COLUMNS[kind];
   const now = (pid) => latest.get(pid) || pointsOf(id).find((p) => String(p.id) === pid);
@@ -190,8 +192,22 @@ export function pointTable() {
     }
     const values = valueRows();
     all.checked = values.length > 0 && values.every((tr) => selected.has(tr.dataset.id));
+    paintChosen();
     // The grid has one tab stop: the arrows go on from there.
     for (const b of body.querySelectorAll('ak-check, ak-switch')) b.tabIndex = -1;
+  }
+
+  /** What can be done to the ticked rows, in place of the buttons for new ones. */
+  function paintChosen() {
+    const list = [...selected].filter((pid) => rows.has(pid));
+    const does = list.length ? actions(list) : [];
+    const sign = `${list}|${does.map((a) => a.label)}`;
+    addBar.classList.toggle('choosing', list.length > 0);
+    chosen.hidden = !list.length;
+    if (sign === chosenSign) return; // the buttons are kept: one of them may have the focus
+    chosenSign = sign;
+    fill(chosen, list.length ? h('span', { class: 'sec' }, `${list.length} selected`) : null,
+      does.map((a) => h('button', { class: a.danger ? 'pill small danger' : 'pill small', type: 'button', onclick: a.run }, icon(a.icon), a.label)));
   }
 
   function roving(td) {
@@ -430,25 +446,32 @@ export function pointTable() {
     if (!rows.get(pid)?.check) return;
     if (!selected.has(pid) && selected.size) { selected.clear(); markRows(); } // the menu is about what was pressed
     const list = selected.has(pid) && selected.size > 1 ? [...selected] : [pid];
-    const p = now(list[0]);
+    menuAt(x, y, actions(list), list.length === 1 ? now(pid).name : `${list.length} selected`);
+  }
+
+  /** What is done to these rows, for their menu and the buttons below the table. */
+  function actions(list) {
+    const [pid] = list;
     if (list.length === 1) {
-      menuAt(x, y, [
+      return [
         { label: 'Edit…', icon: 'edit', run: () => editConnectorPoint(id, now(pid)) },
         { label: 'Duplicate', icon: 'copy', run: () => add(1, now(pid)) },
         { label: 'Delete…', icon: 'trash', danger: true, run: () => remove(list) },
-      ], p.name);
-      return;
+      ];
     }
+    // On/off values and numbers keep to their own tables: offered where all rows are of one of the two.
+    const tables = list.map((i) => editorOf(now(i), 'table')?.options);
+    const oneTable = tables.every((t) => JSON.stringify(t) === JSON.stringify(tables[0]));
     const fits = (key) => list.some((i) => editorOf(now(i), key));
     const set = (key, label, ask) => fits(key) && { label, icon: 'tune', run: () => setMany(list, key, ask) };
     const number = (label, more) => () => h('ak-field', { label, inputmode: 'decimal', ...more });
     const pick = (label, options) => () => h('ak-select', { label, value: String(options[0][0]) }, options.map(([v, words]) => h('option', { value: v }, words)));
-    menuAt(x, y, [
-      ...(kind === 'modbus'
-        ? [set('type', 'Set type…', pick('Type', TYPES)), set('factor', 'Set factor…', number('Factor')), set('every', 'Set interval…', number('Every', { unit: 's' }))]
-        : [set('qos', 'Set QoS…', pick('QoS', QOS)), set('stale', 'Set old after…', number('Old after', { unit: 'min', hint: '0: never' }))]),
+    return [
+      ...((kind === 'modbus'
+        ? [oneTable && set('table', 'Set table…', pick('Table', tables[0])), set('type', 'Set type…', pick('Type', TYPES)), set('factor', 'Set factor…', number('Factor')), set('every', 'Set interval…', number('Every', { unit: 's' }))]
+        : [set('qos', 'Set QoS…', pick('QoS', QOS)), set('stale', 'Set old after…', number('Old after', { unit: 'min', hint: '0: never' }))]).filter(Boolean)),
       { label: 'Delete…', icon: 'trash', danger: true, run: () => remove(list) },
-    ], `${list.length} selected`);
+    ];
   }
 
   // ---------- several at once, and new ones

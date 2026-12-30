@@ -2504,11 +2504,11 @@ p.bad.xr-none, .xr-note.bad { color: var(--red); }
 .xr-acts .pill { margin-left: 6px; }
 .xr-connectors td:is(:nth-child(3), :nth-child(5)) { white-space: nowrap; }
 .xr-connectors .said { white-space: normal; } /* why a device cannot be reached is a sentence */
-  .xr-chead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; } .xr-chead > div { margin-right: auto; min-width: 0; overflow-wrap: anywhere; }
-  .xr-chead .xr-acts { display: flex; gap: 6px; } .xr-chead .xr-acts .pill { margin: 0; } .xr-chead h2 { margin: 0; font-size: 18px; } .xr-connector .said { white-space: normal; }
+  .xr-chead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; } .xr-cwho { min-width: 0; overflow-wrap: anywhere; }
+  .xr-chead .xr-acts { display: flex; gap: 6px; } .xr-chead .xr-acts .pill { margin: 0; } .xr-chead h2 { margin: 0; font-size: 18px; }
 /* The page of a connector: head, tabs, then the table of its data points or its errors over the rest of the height. */
 .xr-connector { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
-.xr-connector > :is(.xr-chead, .xr-cbar) { flex: none; } .xr-cbar { display: flex; align-items: center; gap: 12px; min-height: var(--ctl); } .xr-cbar > .xr-csearch { width: 260px; margin-left: auto; } .xr-cbar > [hidden] { display: none; }
+.xr-chead { flex: none; min-height: var(--ctl); } .xr-chead > .xr-csearch { width: 220px; } .xr-chead > [hidden] { display: none; } .xr-chead > .xr-cwho { margin-right: 8px; } .xr-chead > .xr-ctabs { margin-right: auto; } .xr-chead > .xr-acts { align-items: center; }
 .xr-connector > :is(.xr-grid, .xr-errors) { flex: 1 1 0; min-height: 0; overflow: auto; } .xr-connector > [hidden] { display: none; }
 .xr-errors td:first-child { white-space: nowrap; }
 /* Its data points (xpointtable.js), a plain table in the look of the kit's strips. */
@@ -2528,7 +2528,8 @@ p.bad.xr-none, .xr-note.bad { color: var(--red); }
 .xr-grid ak-field input { width: 0; min-width: 0; flex: 1; }
 .xr-grid :is(.ak-fh.bad, .xr-said) { display: block; max-width: 260px; font-size: 12px; font-weight: 400; line-height: 1.35; white-space: normal; }
 .xr-grid .xr-said, .xr-grid td.xr-bad > span:first-child { color: var(--red); }
-.xr-addrows { display: flex; gap: 8px; padding: 4px 0; }
+.xr-addrows { position: sticky; bottom: 0; z-index: 2; display: flex; gap: 8px; padding: 4px 0; background: var(--panel); } .xr-addrows.choosing > button { display: none; }
+.xr-chosen { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; } .xr-chosen[hidden] { display: none; } .xr-chosen > .sec { margin: 0 4px 0 10px; }
 .xr-topic { display: inline-block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
   .xr-register > .xr-came { flex: none; max-height: calc(9em + 16px); overflow: auto; margin: 0; color: var(--sec); }
   .xr-register { display: flex; flex-direction: column; gap: 14px; --xr-label: 104px; } /* the dialog of a data point of a connector */

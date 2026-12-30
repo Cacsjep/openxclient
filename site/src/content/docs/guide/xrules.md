@@ -221,7 +221,7 @@ back, Tab goes to the next cell. A value that does not fit is marked and not sav
 top and can be neither changed nor deleted.
 
 - **Add row** copies the last row with the next free address and the next name, such as "Temp 2" after "Temp 1"; **Add 10 rows** does it ten times.
-- Tick rows, or press them with Ctrl or Shift, and right-click to set the type, factor or interval of all of them or to delete them.
+- Tick rows, or press them with Ctrl or Shift, and set the table, type, factor or interval of all of them, or delete them, with the buttons below the table or a right-click.
 - Right-click one row for **Edit…**, the form with **Read now**, for **Duplicate** and for **Delete…**.
 
 ### Is it connected?

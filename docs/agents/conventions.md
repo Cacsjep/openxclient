@@ -1664,14 +1664,14 @@ and watched.
   node's dialog and chooses it.
 - **The tree shows how a connector is** (owner, 2026-12-30): its icon is green while connected and red while not, with the reason as its tip; plain before the first
   result, dimmed when off. A folded branch above it is marked as over a camera that is offline.
-- **The page of a connector** (`xconnector.js`, `xrules/connectors/<id>`, `…/<point id>` with that row marked): what it is, state, switch and buttons, and the
-  tabs "Data points" and "Errors" (with their count). Its points are its kids in the tree; "Data points" of the folder holds the internal ones only.
+- **The page of a connector** (`xconnector.js`, `xrules/connectors/<id>`, `…/<point id>` with that row marked): one row with what it is, the
+  tabs "Data points" and "Errors" (with their count), the search, the switch, Test and the icon buttons Edit and Delete. No state there (owner): "Connected" and the tree say it. Its points are its kids in the tree; "Data points" of the folder holds the internal ones only.
 - **Its data points are a table edited in place** (`xpointtable.js`, reckoned in `xrows.js`; owner, 2026-12-30: a form for each of a hundred points is no way to
-  work), in the look of the log tables, sorted by kind (`oxc.sort.xrules.cpoints.<kind>`), searched beside the tabs. "Connected" and "Last error" stay on top
+  work), in the look of the log tables, sorted by kind (`oxc.sort.xrules.cpoints.<kind>`), searched from the row above. "Connected" and "Last error" stay on top
   (`data-pinned` of `sortable`), dimmed, never edited, chosen or deleted. A press, Enter or F2 opens a cell; Enter saves, Escape gives the old value back, Tab goes
   on; a switch saves at once; a wrong or refused value stays in its cell with the sentence. The saves of a row go one after another with the `modified` of the last answer; live values never touch an
   open cell. "Add row" and "Add 10 rows" copy the last row shown (name and topic counted up, the next free address) and are stored at once; the first point of a broker opens the
-  form. Menu of a row: Edit… (the form), Duplicate, Delete…; of several: Set type, factor and interval, or QoS and old after, and Delete…. No paste from a spreadsheet (owner).
+  form. Menu of a row: Edit… (the form), Duplicate, Delete…; of several: Set table (where all are registers or all are bits), type, factor and interval, or QoS and old after, and Delete…; while rows are ticked the same stand as buttons in place of "Add row", at the lower edge whatever is scrolled. No paste from a spreadsheet (owner).
 - A value that is not current is dimmed (`markOld`) with "No current value since …", on a widget "since …" beside the name; one never read is "Not read yet".
 - A new connector asks for its kind (Modbus TCP, MQTT); from a node it is that of the node. The port of a broker follows the
   switch "Encryption (TLS)" while it is the usual one.
