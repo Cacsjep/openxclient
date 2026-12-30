@@ -2527,12 +2527,16 @@ p.bad.xr-none, .xr-note.bad { color: var(--red); }
 .xr-grid tbody tr > :first-child { border-radius: var(--r) 0 0 var(--r); } .xr-grid tbody tr > :last-child { border-radius: 0 var(--r) var(--r) 0; }
 .xr-grid tbody tr:hover td { background: var(--strip-hover); }
 .xr-grid tbody tr.picked td { background: color-mix(in srgb, var(--accent) 18%, var(--strip)); }
-.xr-grid tbody tr[data-pinned] td > :not(.xr-how) { opacity: .6; }
+.xr-grid tbody tr[data-pinned] td > :not(.xr-how) { opacity: .85; }
 .xr-how { display: grid; place-items: center; width: 16px; } .xr-how svg { width: 16px; height: 16px; } .xr-grid tr[data-tone='ok'] .xr-how { color: var(--green); } .xr-grid tr[data-tone='bad'] .xr-how { color: var(--red); }
 .xr-grid .xr-tick { width: var(--row); padding: 0 0 0 10px; } .xr-grid td.xr-tick { cursor: pointer; }
-.xr-grid td.xr-name { color: var(--text); font-weight: 600; } .xr-grid td.xr-value { color: var(--text); }
-.xr-grid td.xr-can { cursor: text; } .xr-grid td:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.xr-grid td > :is(ak-field, ak-select) { position: relative; z-index: 1; display: block; width: 100%; min-width: 80px; font-weight: 400; color: var(--text); }
+.xr-grid td.xr-value { color: var(--text); font-weight: 600; }
+/* What can be edited is bright, what only is told is quiet; the row under the pointer or with the focus shows its fields. */
+.xr-grid td.xr-can { position: relative; color: var(--text); cursor: text; } .xr-grid td.xr-can:has(> ak-switch) { cursor: default; }
+.xr-grid tbody tr:is(:hover, :focus-within) td.xr-can:not(:has(> :is(ak-switch, ak-field, ak-select)))::after { content: ''; position: absolute; inset: 4px 3px 4px 1px; border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); border-radius: 9px; pointer-events: none; }
+.xr-grid tbody tr td.xr-can:hover:not(:has(> :is(ak-switch, ak-field, ak-select)))::after { border-color: color-mix(in srgb, var(--text) 55%, transparent); background: color-mix(in srgb, var(--text) 5%, transparent); }
+ .xr-grid td:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.xr-grid td > :is(ak-field, ak-select) { position: relative; z-index: 1; display: block; width: calc(100% + 16px); margin: 0 -7px 0 -9px; min-width: 80px; font-weight: 400; color: var(--text); }
 .xr-grid td.xr-name > ak-field, .xr-grid td[data-key='topic'] > ak-field { min-width: 200px; }
 .xr-grid td[data-key='table'] > ak-select, .xr-grid td[data-key='order'] > ak-select, .xr-grid td[data-key='qos'] > ak-select { min-width: 170px; }
 .xr-grid ak-field input { width: 0; min-width: 0; flex: 1; }

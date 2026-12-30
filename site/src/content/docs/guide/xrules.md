@@ -216,7 +216,7 @@ Press the name of a connector, in the list or in the tree, for its own page with
 
 ### The table of data points
 
-The data points of a connector are a table you edit in place. Press a cell to change it: Enter saves, Escape gives the old value
+The data points of a connector are a table you edit in place. Point at a row to see which cells can be changed. Press a cell to change it: Enter saves, Escape gives the old value
 back, Tab goes to the next cell. A value that does not fit is marked and not saved. "Connected" and "Last error" always stand on
 top and can be neither changed nor deleted.
 
