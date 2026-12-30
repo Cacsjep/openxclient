@@ -359,8 +359,8 @@ the chosen rule. Events are not stored: the page lists those that came since it 
 
 Each run that reached an action, or that a node stopped, is a row with its outcome. Press it to read why it stopped
 and what each action said. **Show** in the column **Canvas** shows the way it took on the canvas, and **Back to live**
-returns. A run from before the rule was last saved may not match what is on the canvas, and the page says so. The newest
-2000 runs are kept; **Show older** reads more of them. **Clear** empties the events with **Events** chosen. With
+returns. A run from before the rule was last saved may not match what is on the canvas, and the page says so. The table
+shows the newest 100 runs and those that come in. **Clear** empties the events with **Events** chosen. With
 **Runs** or **All** it deletes the runs of all rules for everybody, after asking.
 
 ## MQTT
