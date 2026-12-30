@@ -1,6 +1,6 @@
 // Start: once the setup of the service account, then sign in with one's own Milestone account, then the shell with the tree and the pages.
 import '../kit/kit.js';
-import { h, fill, ic, icon, byName, matches, plural, kept, keep, toast, findToggle, moreLine } from './util.js';
+import { h, fill, ic, icon, byName, matches, plural, kept, keep, toast, findToggle } from './util.js';
 import { get, post, isOutdated, whenSignedOut, whenHeld, whenRefusedAsNoAdmin } from './api.js';
 import { S, watch, reloadAll, refreshStatus, resetAll, signedIn, warningsOf, sortedUsers, groupsOf, membershipsOf, role, user, isAdminRole, isOffShift, isDisabled } from './state.js';
 import { onGo, onRekey, go, onView } from './nav.js';
@@ -336,14 +336,33 @@ function userList(main, { chrome, param }) {
       warn ? said('warn', warn.text, 'warn', 'wraps') : null, // the warning itself, not only that there is one
       roles.length || groupsOf(u.sid).length ? tags(roles.map((r) => tag('shield', r.name, { acc: isAdminRole(r) })), groupsOf(u.sid).map((g) => tag('group', g.name))) : null);
   };
-  const paint = () => {
+  // Every user is there: a part of the cards is drawn, the next one before its end comes into sight, and a letter draws up to its own.
+  const PART = 300;
+  let drawn = 0;
+  const end = h('i', { class: 'ud-end', 'aria-hidden': 'true' });
+  const draw = (upTo) => {
+    while (drawn < Math.min(upTo, shown.length)) {
+      const l = letterOf(shown[drawn]);
+      const last = shown.findIndex((u, n) => n > drawn && letterOf(u) !== l);
+      const next = Math.min(upTo, last < 0 ? shown.length : last);
+      let cards = box.querySelector(`[data-l="${l}"] > .ud-cards`);
+      if (!cards) { cards = h('div', { class: 'ud-cards' }); end.before(h('section', { class: 'ud-sec', dataset: { l } }, h('div', { class: 'cap ud-letter' }, l), cards)); }
+      cards.append(...shown.slice(drawn, next).map(card));
+      drawn = next;
+    }
+    seen.disconnect();
+    if (drawn < shown.length) seen.observe(end); // says at once whether the end is still in sight
+  };
+  const seen = new IntersectionObserver((all) => { if (all.at(-1).isIntersecting) draw(drawn + PART); });
+  const toLetter = (l) => { draw(Math.max(drawn, shown.findLastIndex((u) => letterOf(u) === l) + 1)); box.querySelector(`[data-l="${l}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const paint = (upTo = PART) => {
     const hits = all.filter((u) => matches(`${u.displayName} ${u.account}`, term));
-    shown = hits.slice(0, 300);
-    const more = hits.length - shown.length;
-    const letters = [...new Set(shown.map(letterOf))];
-    fill(index, ...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', ...(letters.includes('#') ? ['#'] : [])].map((l) => h('button', { type: 'button', disabled: !letters.includes(l), 'aria-label': `Users under ${l}`, onclick: () => box.querySelector(`[data-l="${l}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, l)));
-    fill(box, ...(shown.length ? letters.map((l) => h('section', { class: 'ud-sec', dataset: { l } }, h('div', { class: 'cap ud-letter' }, l), h('div', { class: 'ud-cards' }, shown.filter((u) => letterOf(u) === l).map(card)))) : [h('ak-empty', { heading: 'Nobody here' })]),
-      moreLine(more));
+    const under = Map.groupBy(hits, letterOf);
+    shown = [...under.values()].flat();
+    fill(index, ...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', ...(under.has('#') ? ['#'] : [])].map((l) => h('button', { type: 'button', disabled: !under.has(l), 'aria-label': `Users under ${l}`, onclick: () => toLetter(l) }, l)));
+    drawn = 0;
+    fill(box, shown.length ? null : h('ak-empty', { heading: 'Nobody here' }), end);
+    draw(upTo);
   };
   const mark = () => box.querySelectorAll('.ud-card').forEach((c) => { const on = picked.has(c.dataset.sid); c.classList.toggle('sel', on); c.setAttribute('aria-selected', on ? 'true' : 'false'); });
   const chosen = (sid) => (picked.has(sid) && picked.size > 1 ? shown.filter((u) => picked.has(u.sid)) : [user(sid)].filter(Boolean));
@@ -378,7 +397,7 @@ function userList(main, { chrome, param }) {
   fill(main, h('div', { class: 'ud-wrap' }, box, index));
   paint();
   // New data: the list follows, and what is typed into the search stays.
-  return { update: () => { all = sortedUsers(S.data.users.filter(test)); const now = new Set(all.map((u) => u.sid)); [...picked].forEach((sid) => now.has(sid) || picked.delete(sid)); paint(); return true; } };
+  return { update: () => { all = sortedUsers(S.data.users.filter(test)); const now = new Set(all.map((u) => u.sid)); [...picked].forEach((sid) => now.has(sid) || picked.delete(sid)); paint(Math.max(PART, drawn)); return true; }, stop: () => seen.disconnect() };
 }
 
 function route(key) {

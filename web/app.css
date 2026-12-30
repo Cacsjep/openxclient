@@ -1545,6 +1545,7 @@
   /* Users as a directory (userList): cards under their first letter, the letters at the side. */
   .ud-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 22px; gap: 10px; align-items: start; }
   .ud-sec { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: start; } .ud-sec + .ud-sec { margin-top: 8px; }
+  .ud-dir { position: relative; } .ud-end { position: absolute; bottom: 0; width: 1px; height: 1500px; max-height: 100%; visibility: hidden; pointer-events: none; } /* in sight 1500px before the end of what is drawn */
   .ud-letter { margin: 10px 0 0 4px; font-size: 13px; font-weight: 650; }
   .ud-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
   .ud-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 14px; border: 0; border-radius: var(--r); background: var(--strip); color: var(--text); font: inherit; text-align: left; cursor: pointer; outline: 0; }

@@ -26,6 +26,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Fixed
 
+- **Lists of users**: They show every user, also with more than 300, and every letter at the side works.
 - **Escape in a dialog**: With a list or calendar open it closes only that, no longer the whole dialog.
 
 ## [1.5.0] - 2026-12-27
