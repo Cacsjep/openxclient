@@ -414,7 +414,7 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
   runs is in memory until its five minutes are over (2.9): a service that is ended hard loses at most those.
 - `tiles\local.mbtiles`: the map file of the Local tile server (`api\localtiles.rs`), as it was uploaded; `local.mbtiles.part` beside it while an upload runs, `local.mbtiles.old` for the moment a new file takes its place.
 - `objecttools\model.onnx`: the model of Object Tools as it was uploaded (`api\objecttools.rs`); `model.onnx.part` while an upload runs, removed at the next start when it was cut off.
-- `openxclient.db.before-restore`: the database as it was before a restore, deleted 30 days after it. `restore\`: an uploaded backup, what a check made of it (`staged\`) and `ready.json`, the mark that the next start puts it in place; emptied at the start and an hour after the last step. `backup-work\`: a backup while it is made and until its download (10 minutes); emptied at the start. `backups\`: the daily backups, unless another folder was chosen.
+- `openxclient.db.before-restore`: the database as it was before a restore, deleted 30 days after it (`model.onnx.before-restore` and `local.mbtiles.before-restore` only while a restore is put in place). `restore\`: an uploaded backup, what a check made of it (`staged\`) and `ready.json`, the mark that the next start puts it in place; emptied at the start and an hour after the last step. `backup-work\`: a backup while it is made and until its download (10 minutes); emptied at the start. `backups\`: the daily backups, unless another folder was chosen.
 - `openxclient.log` and rotated `openxclient-<day>-<time>.log` (section 2.7).
 - `support\`: a server report waiting for its one download (deleted when read, after 10 minutes, and
   anything left from an earlier run at the first tidy after the start).
@@ -650,9 +650,9 @@ After any 409 or 502 read the alarms again.
 - **Check for a new release** (`api\updates.rs`): looked at every hour, made when the last one is 24 hours old, 20 s for the
   answer, 1 MiB and 20,000 characters of notes at most; `settings/updates/check` six times a minute for a user. A failed check keeps
   the release that was known and its reason shows on the card only.
-- **Automatic backup** (`backup::run`): looked at every minute, made once a day after its time (02:00 at first) into a folder on a
+- **Automatic backup** (`backup::run`): looked at every minute, made once a day after its time (02:00 at first), or as soon as the service runs again when that was missed, into a folder on a
   drive of this computer (the rule of the reports), without the map file; the newest 7 of this installation stay (the name
-  carries the first 8 characters of `vmsInstanceId`), other files are never touched. A failure is tried again an hour later, one
+  carries the first 8 characters of `vmsInstanceId`), other files are never touched. A failure is tried again an hour later, also past midnight, one
   Activity entry a day.
 - **A restore ends the service** (`AppState.restart`): the ordinary stop, then `run` ends with an error, which is `End::Died` under the
   service manager, so Windows starts it again after 30 s (twice a day, below). By hand the program ends and says so.
@@ -962,7 +962,7 @@ copy holds does not call it: a user's own new password at the sign-in (`set_own_
 | The assistant: the turns that run (`RUNNING`, `api\assistant.rs`) | user | while the turn runs | its end, however it ends. **Nothing of a talk is kept**: the page sends it with every turn |
 | Proposals of the assistant (`assistant\proposals.rs` `OPEN`) | id; owner by SID | 10 minutes; 200 items each, 20 a user, 200 in all | pressed, dismissed, sign-out, time (at the next look), the oldest for room |
 | Alarms being accepted or given back (`IN_WORK`, `api\alarms.rs`) | management server and alarm id, 1000 at most | while the request runs | its end, however it ends |
-| Backup (`backup.rs` `Backups`): the job that runs, why the last one by hand failed; a backup made by hand; the upload and what its check made | one of each | until the next; 10 min; an hour after the last step | time (looked at every minute), "Cancel", restart |
+| Backup (`backup.rs` `Backups`): the job that runs, which one by hand failed last and why; how the restore of this start ended; a backup made by hand; the upload and what its check made | one of each | until the next; until the restart; 10 min; an hour after the last step | time (looked at every minute), "Cancel", restart |
 | Breaker, slots, HTTP clients, site id, log field names | server or host | run of the service | (few) |
 
 `forget_kept(base)` is called by `changes.rs` and by every route that writes events, time or notification

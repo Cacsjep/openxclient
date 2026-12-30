@@ -477,7 +477,7 @@ Microsoft 365 switches the password sign-in for SMTP off by default at the end o
 not supported yet: there a relay, or an exception set by your administrator, is needed. Gmail and similar services need an
 app password, not the password of the account.
 
-**Send test email…**, in the menu of the connector and on its page, sends one to the address you type; it counts towards the emails per hour. An email connector
+**Send test email…**, in the menu of the connector and on its page, sends one to the address you type; it counts towards the emails per hour, as does an email the server refuses. An email connector
 says "Not used yet" until it is tested or has sent.
 
 ### A rule sends an email
@@ -491,6 +491,8 @@ for a metadata device by the camera it is related to. The pictures are taken whe
 delays them. A camera with a privacy mask gives no picture. The email is sent without a picture that could not be had, and says why.
 
 Put **Once in** before the action, so that a busy event does not fill a mailbox. An email is never sent twice by itself.
+All recipients see each other's address. An address the mail server refuses does not keep the email from the others.
+Emails are sent after the other actions of the rule, because a mail server can be slow; the next run of the same rule waits for them.
 
 The pictures leave your system by email: whoever gets or forwards it sees them, whatever their permissions in XProtect.
 

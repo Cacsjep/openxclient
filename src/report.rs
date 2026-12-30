@@ -142,7 +142,7 @@ pub fn local_folder(path: &str) -> Result<PathBuf, String> {
 }
 
 /// Whether the daily report is to be written now: its time has come and this day has none yet.
-pub(crate) fn due(now: NaiveDateTime, time: NaiveTime, written: Option<&str>) -> bool {
+fn due(now: NaiveDateTime, time: NaiveTime, written: Option<&str>) -> bool {
     now.time() >= time && written != Some(now.date().to_string().as_str())
 }
 

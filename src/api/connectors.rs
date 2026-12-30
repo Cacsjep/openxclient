@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::points::{kind_of, showing, told, unit_of};
 use super::{bad, conflict, fail, kept, must_name_modified, name_of, not_found, not_too_often, note, note_refused, unchanged_since, ApiError, App, Me, Who, OPEN_AGAIN, R};
-use crate::connectors::{Connector, Doing, Email, Kind, Mqtt, Refused, AT_MOST_OF_A_KIND, MODBUS_PORT, MQTTS_PORT, MQTT_PORT, NAME_MOST, SMTPS_PORT, SMTP_PORT, SUBMISSION_PORT};
+use crate::connectors::{Connector, Doing, Email, Kind, Mqtt, Refused, AT_MOST_OF_A_KIND, MODBUS_PORT, MQTTS_PORT, MQTT_PORT, NAME_MOST, SMTPS_PORT, SMTP_PORT, SUBMISSION_PORT, TEST_EMAIL};
 use crate::models::cut;
 use crate::points::{Point, PointKind, Reads, Refused as PointRefused, Source, Takes, What, CONNECTOR_POINTS_AT_MOST, NAME_MOST as POINT_NAME_MOST};
 use crate::xhttp::Secret;
@@ -319,7 +319,7 @@ pub async fn send_mail(State(app): State<App>, Extension(Who(who)): Extension<Wh
     let detail = format!("{}: to {to}", c.name);
     if let Err(why) = app.connectors.take_a_send(c.id) {
         note_refused(&app, &who, "Test email sent", &detail, &why);
-        app.connectors.trouble(c.id, c.modified, Doing::Send, "test", "Test email", &why);
+        app.connectors.trouble(c.id, c.modified, Doing::Send, TEST_EMAIL, "Test email", &why);
         return Ok(Json(json!({ "ok": false, "said": why })));
     }
     let letter = xmail::Letter { to: vec![to], subject: "Test email of OpenXClient".to_string(), text: format!("This is a test email of OpenXClient, sent by the connector “{}”.", c.name), pictures: vec![] };
@@ -327,10 +327,13 @@ pub async fn send_mail(State(app): State<App>, Extension(Who(who)): Extension<Wh
     let sending = crate::log::spawn(async move {
         let sent = xmail::send(&server, &letter).await;
         app.connectors.said(c.id, c.modified, 0, sent.as_ref().err().and_then(|f| f.miss.map(|miss| (miss, f.said.as_str()))));
-        let sent = sent.map_err(|failed| failed.said);
+        if sent.as_ref().is_err_and(xmail::Failed::unsent) {
+            app.connectors.give_back_a_send(c.id);
+        }
+        let sent = sent.map(|_| ()).map_err(|failed| failed.said);
         match &sent {
-            Ok(()) => app.connectors.went_well(c.id, c.modified, Doing::Send, "test"),
-            Err(why) => app.connectors.trouble(c.id, c.modified, Doing::Send, "test", "Test email", why),
+            Ok(()) => app.connectors.went_well(c.id, c.modified, Doing::Send, TEST_EMAIL),
+            Err(why) => app.connectors.trouble(c.id, c.modified, Doing::Send, TEST_EMAIL, "Test email", why),
         }
         note(&app, &who, "Test email sent", &detail, &sent);
         match sent {

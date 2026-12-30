@@ -78,7 +78,7 @@ async fn answer(app: App) -> R {
         let auto = json!({ "on": auto.on, "time": time, "folder": auto.folder, "passwordSet": !auto.password.is_empty() });
         let state = app.backups.state();
         let job = state.job.as_ref().map(|(what, p)| json!({ "what": what, "done": p.done.load(Ordering::Relaxed), "total": p.total.load(Ordering::Relaxed) }));
-        let ready = state.made.as_ref().filter(|m| m.at.elapsed() < MADE_FOR).map(|m| json!({ "id": m.id, "name": m.name, "size": m.size }));
+        let ready = state.made.as_ref().filter(|m| m.at.elapsed() < MADE_FOR).map(|m| json!({ "id": m.id, "name": m.name, "size": m.size, "missing": m.missing }));
         let told = json!({
             "service": std::env::args().any(|a| a == "--service"),
             "sizes": sizes,
@@ -89,7 +89,8 @@ async fn answer(app: App) -> R {
             "files": files,
             "job": job,
             "ready": ready,
-            "failed": state.failed,
+            "failed": state.failed.as_ref().map(|(what, said)| json!({ "what": what, "said": said })),
+            "restored": state.restored.as_ref().map(|(ok, said)| json!({ "ok": ok, "said": said })),
             "staged": state.staged.as_ref().map(|s| &s.0),
         });
         Ok(Json(told))
@@ -129,7 +130,7 @@ pub async fn put(State(app): State<App>, Extension(Who(who)): Extension<Who>, Ex
             return Err(refused(bad("The path of the folder has at most 260 characters.")));
         }
         if let Some(password) = &password {
-            password_fits(password).map_err(&refused)?;
+            password_fits(password).map_err(refused)?;
         }
         if on || !folder.is_empty() {
             let path = backup::folder_of(&app.backups.data, &folder).map_err(|said| refused(bad(said)))?;
@@ -181,7 +182,7 @@ pub async fn make(State(app): State<App>, Extension(Who(who)): Extension<Who>, E
         note_refused(&app, &who, MADE, "by hand", &e);
         e
     };
-    password_fits(&password).map_err(&refused)?;
+    password_fits(&password).map_err(refused)?;
     let busy = app.backups.begin(Some("backup")).ok_or_else(|| refused(conflict(BUSY)))?;
     {
         let mut state = app.backups.state();
@@ -212,11 +213,11 @@ pub async fn make(State(app): State<App>, Extension(Who(who)): Extension<Who>, E
                     job.store.audit(&who, MADE, &backup::missing_said(made.missing), false);
                 }
                 crate::info!("backup made size={} secrets_missing={}", made.size, made.missing);
-                job.backups.state().made = Some(Waiting { id: uuid::Uuid::new_v4().to_string(), name, path, size: made.size, at: Instant::now() });
+                job.backups.state().made = Some(Waiting { id: uuid::Uuid::new_v4().to_string(), name, path, size: made.size, missing: made.missing, at: Instant::now() });
             }
             Err(said) => {
                 note_refused(&job, &who, MADE, "by hand", &said);
-                job.backups.state().failed = Some(said);
+                job.backups.state().failed = Some(("backup", said));
             }
         }
         drop(busy); // only now: a page never sees neither the job nor its end
@@ -377,7 +378,7 @@ pub async fn check(State(app): State<App>, Extension(Who(who)): Extension<Who>, 
         password
     };
     let (source, name) = match asked.file {
-        Some(name) => listed(&app, name).await.map_err(&refused)?,
+        Some(name) => listed(&app, name).await.map_err(refused)?,
         None => {
             let name = app.backups.state().upload.as_ref().map(|u| u.0.clone()).ok_or_else(|| refused(not_found("The uploaded file")))?;
             (app.backups.upload_path(), name)
@@ -399,7 +400,7 @@ pub async fn check(State(app): State<App>, Extension(Who(who)): Extension<Who>, 
             Ok(staged) => job.backups.state().staged = Some((staged, Instant::now())),
             Err(said) => {
                 note_refused(&job, &who, BEGUN, &name, &said);
-                job.backups.state().failed = Some(said);
+                job.backups.state().failed = Some(("check", said));
             }
         }
         drop(busy);
@@ -410,6 +411,8 @@ pub async fn check(State(app): State<App>, Extension(Who(who)): Extension<Who>, 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Restore {
+    /// Of the summary the administrator saw.
+    id: String,
     #[serde(default)]
     switch_on: bool,
 }
@@ -426,6 +429,9 @@ pub async fn restore(State(app): State<App>, Extension(Who(who)): Extension<Who>
     }
     let _busy = app.backups.begin(None).ok_or_else(|| refused(conflict(BUSY)))?;
     let staged = app.backups.state().staged.as_ref().map(|s| s.0.clone()).ok_or_else(|| refused(conflict("Choose a backup and check it first.")))?;
+    if staged.id != asked.id {
+        return Err(refused(conflict("Another backup was checked meanwhile. Look at what is in it first.")));
+    }
     let detail = format!("{}, made {}", staged.name, staged.created);
     let (data, by, switch_on) = (app.backups.data.clone(), who.clone(), asked.switch_on);
     let done = blocking(move || backup::confirm(&data, &staged, switch_on, &by).map_err(|said| fail(StatusCode::INTERNAL_SERVER_ERROR, said))).await;

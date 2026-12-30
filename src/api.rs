@@ -14838,11 +14838,13 @@ mod tests {
         assert_eq!(ask_bytes(at, "PUT", "/api/settings/backup/upload?name=mine.oxcbackup", &[admin], &file).await.0, 200);
         assert_eq!(ask(at, "POST", "/api/settings/backup/check", &[json, admin], "{\"file\":null,\"password\":\"Route-Wrong-Pw-6615\"}").await.0, 200);
         let told = backup_done(at).await;
-        assert_eq!((&told["failed"], &told["staged"]), (&json!(crate::backup::file::WRONG), &Value::Null), "{told}");
+        assert_eq!((&told["failed"], &told["staged"]), (&json!({ "what": "check", "said": crate::backup::file::WRONG }), &Value::Null), "{told}");
         assert_eq!(ask(at, "POST", "/api/settings/backup/check", &[json, admin], "{\"file\":null,\"password\":\"Route-Backup-Pw-6614\"}").await.0, 200);
         let told = backup_done(at).await;
         assert_eq!((&told["failed"], &told["staged"]["same"], &told["staged"]["name"]), (&Value::Null, &json!(true), &json!("mine.oxcbackup")), "{told}");
         assert!(!told.to_string().contains("Route-Backup-Pw"), "{told}");
+        let seen = json!({ "id": told["staged"]["id"], "switchOn": false }).to_string();
+        assert_eq!(ask(at, "POST", "/api/settings/backup/restore", &[json, admin], "{\"id\":\"of another\"}").await.0, 409, "not the one that was looked at");
 
         // The files of the automatic backup: only a name out of the list.
         let folder = app.backups.data.join("backups");
@@ -14860,7 +14862,7 @@ mod tests {
         assert_eq!(ask(at, "DELETE", &of(name), &[admin], "").await.0, 200);
         assert!(!folder.join(name).exists());
 
-        assert_eq!(ask_json(at, "POST", "/api/settings/backup/restore", &[json, admin], "{\"switchOn\":false}").await, (200, json!({ "restart": true })));
+        assert_eq!(ask_json(at, "POST", "/api/settings/backup/restore", &[json, admin], &seen).await, (200, json!({ "restart": true })));
         assert!(app.restart.asked.load(std::sync::atomic::Ordering::SeqCst) && crate::backup::waiting(&app.backups.data));
         assert_eq!(ask(at, "DELETE", "/api/settings/backup/restore", &[admin], "").await.0, 409);
         let activity = app.store.audit_since("2000");

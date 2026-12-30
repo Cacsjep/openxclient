@@ -225,6 +225,8 @@ const STILL_WITHIN: Duration = Duration::from_secs(8);
 /// Still pictures that are fetched at once, over the whole service.
 const STILLS_AT_ONCE: usize = 8;
 const NO_STILL_IN_TIME: &str = "The camera sent no picture in time";
+const STILL_MASKED: &str = "This camera has a privacy mask, so no picture is sent";
+const STILL_MASK_UNKNOWN: &str = "Milestone did not say whether this camera has a privacy mask, so no picture is sent";
 
 /// A still picture: the JPEG and its time in milliseconds.
 #[derive(Debug)]
@@ -1129,12 +1131,18 @@ impl Live {
                 },
             };
             match item {
-                Item::Mask(mask) if mask.is_some() => return Err("This camera has a privacy mask, so no picture is sent".to_string()),
+                Item::Mask(mask) if mask.is_some() => return Err(STILL_MASKED.to_string()),
                 Item::Mask(_) => unmasked = true,
-                Item::Frame(_) if !unmasked => return Err("Milestone did not say whether this camera has a privacy mask, so no picture is sent".to_string()),
+                Item::Frame(_) if !unmasked => return Err(STILL_MASK_UNKNOWN.to_string()),
                 Item::Frame(frame) => {
                     let (Some(at), true) = (frame.wire.get(8..WIRE_HEADER).and_then(|b| <[u8; 8]>::try_from(b).ok()), frame.wire.len() > WIRE_HEADER) else { continue };
-                    return Ok(Still { data: frame.wire.slice(WIRE_HEADER..), at: i64::try_from(u64::from_be_bytes(at)).unwrap_or_default() });
+                    // Who watches is told of a new mask while the pictures go on; this one is out of the house for
+                    // good, so what was read minutes ago does not count.
+                    return match self.masks.of_within(&self.conn, camera, Duration::ZERO).await {
+                        Ok(None) => Ok(Still { data: frame.wire.slice(WIRE_HEADER..), at: i64::try_from(u64::from_be_bytes(at)).unwrap_or_default() }),
+                        Ok(Some(_)) => Err(STILL_MASKED.to_string()),
+                        Err(_) => Err(STILL_MASK_UNKNOWN.to_string()),
+                    };
                 }
                 Item::State(state) if !matches!(state.kind, Kind::Connecting | Kind::Live) => return Err(state.text),
                 Item::Fallback(why) => return Err(why),
@@ -3195,6 +3203,8 @@ pub(crate) mod tests {
         assert!(still.at > 0);
 
         let masked = bench(Limits::default()).await;
+        assert!(masked.live.still(CAMERA).await.is_ok());
+        // Set in the Management Client, which tells nobody: known at the next picture, not minutes later.
         masked.fake.set(|s| s.stored = Some(STORED.into()));
         assert_eq!(masked.live.still(CAMERA).await.unwrap_err(), "This camera has a privacy mask, so no picture is sent");
 

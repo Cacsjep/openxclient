@@ -1424,7 +1424,12 @@ One kind sends email (`xmail.rs`, 5.16):
 - **Pictures** are one live JPEG each, fetched at the same time within 8 s (`live.rs` `still`). A camera with a privacy mask, a disabled one and one
   without a picture have the sentence in place of the picture; the email goes out all the same.
 - **The limit** is the connector's `perHour` over a sliding hour and all rules, in memory, counted when a sending begins and before the pictures
-  are fetched; over it the action fails and the connector's errors say so.
+  are fetched; over it the action fails and the connector's errors say so. One that did not reach the server, or was stopped because the
+  connector was switched off or changed while the pictures were fetched, gives its place back.
+- **Emails come after the other actions of a run** (`emails_last`), so that an output does not wait for a mail server that hangs. A later run of
+  the same rule does wait.
+- **A recipient the server refuses** does not keep the email from the others: the row says "Sent to 1 recipient. Refused by the mail server:
+  recipient 2 of 2 (550 …)", by place and without the address, and the connector's errors have it. Only when all are refused the action fails.
 - Sent once, never a second time by itself. The row says "Sent to 2 recipients, 3 pictures" or "Sent to 1 recipient, 1 of 2 pictures: <first why>",
   else why not; "The mail server did not confirm in time. It may have been sent all the same" once the message was on its way. No Activity
   entry. "Connected" and "Last error" follow each sending.

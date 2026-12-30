@@ -571,7 +571,10 @@ The two MQTT nodes of XRules (`xmqtt.rs`, 4.5.15) and their connector.
   **never in it**: the service account's password, the password of the daily backup, the certificate and its key. In the file they stand
   unsealed inside the encryption only; on disk they are never written unencrypted.
 - **A database out of a file is outside data**: opened read-only with SQLite's defences, checked, and only the known tables and columns are copied
-  into a database the service makes itself, each JSON parsed.
+  into a database the service makes itself, each JSON parsed: a row that is no JSON is left out with a WARN line (the service skips it too),
+  a JSON or setting over 32 MB refuses the file.
+- **What is restored is what was looked at**: the summary has an `id`, `restore` names it, and another one (somebody else checked a
+  file meanwhile) is refused with 409.
 - **What an old backup must not bring back.** On the same installation (`vmsInstanceId`, or `restoredFrom`) the locks of work schedules
   (`shiftLocked`) and the open tasks stay the current ones: an old list would unlock somebody an administrator has locked since.
   On another installation they come along, and XRules and connectors come switched off unless the administrator says otherwise: the old computer may still run them.
@@ -579,7 +582,10 @@ The two MQTT nodes of XRules (`xmqtt.rs`, 4.5.15) and their connector.
   a restore leaves the current ones as they are, so it cannot wipe the trail.
 - **The change of the databases** happens at the start, before anything reads one (`finish_restore`, before `migrate::take_over`): what stays is
   taken over in one transaction, the current file becomes `openxclient.db.before-restore`, the new one takes its place. Each point where it can be
-  cut off is taken up by the next start; an error leaves the earlier database in use, with an ERROR line and an Activity entry.
+  cut off is taken up by the next start; an error leaves the earlier database, model and map in use (each is kept beside the new one until all are
+  in place), with an ERROR line, an Activity entry and a banner on the page until the next start. A file another program holds is tried again for 6 s.
+  **When the earlier database cannot be put back, or `ready.json` cannot be read, the start ends with an error** and everything stays for the next
+  one: going on would begin with an empty database.
 - Nothing of it is a tool of the assistant (`NOT_TOOLS`).
 
 ### 5.16 Mail servers
@@ -597,6 +603,7 @@ The "Send email" action of XRules (`xmail.rs`, 4.5.15) and its connector.
 - Text and names are escaped for HTML after they are filled; the subject and the names have no line breaks. The log has no recipient, subject
   or text; what a server says about a refusal is cut to 150 characters, scrubbed, and without the addresses of the envelope.
 - **Pictures leave the system**: a camera with a privacy mask, and one of which it is not known whether it has one, gives none.
-- Upper ends: 20 recipients, 4 pictures, the hourly limit of the connector; a sending is never retried.
+  The mask is asked of Milestone again once the picture is there, never taken from what is kept (`still`, 6.12).
+- Upper ends: 20 recipients, 4 pictures, the hourly limit of the connector (a refused sign-in or email counts too: tried without end it locks the mailbox); a sending is never retried.
 
 End of the guide.

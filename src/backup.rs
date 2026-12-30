@@ -99,7 +99,9 @@ const OLD_DATABASE_FOR: Duration = Duration::from_secs(30 * 86_400);
 const RETRY_AFTER_S: i64 = 3600;
 /// The largest value of the database out of a file: above what a map picture or a dashboard takes.
 const VALUE_AT_MOST: i32 = 128 * 1024 * 1024;
-/// How long reading the database out of a file may take: a view in it could run for ever.
+/// The longest JSON of a row and the longest setting out of a file: read into memory it takes many times that.
+const JSON_AT_MOST: usize = 32 * 1024 * 1024;
+/// How long reading the database out of a file may take: a view in it could run for ever. The secrets have as long.
 const READ_WITHIN: Duration = Duration::from_secs(600);
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
@@ -135,6 +137,18 @@ fn drop_file(path: &Path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => crate::warn!("a file of the backup could not be removed {} {}", crate::log::kv("file", &path.to_string_lossy()), crate::log::kv("said", &e.to_string())),
         _ => {}
     }
+}
+
+/// Renames, and tries again for a while: a virus scanner may have a file open that was just written or closed.
+fn moved(from: &Path, to: &Path) -> std::io::Result<()> {
+    let (tries, wait) = if cfg!(test) { (3, 20) } else { (12, 500) };
+    for _ in 1..tries {
+        match std::fs::rename(from, to) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(Duration::from_millis(wait)),
+            done => return done,
+        }
+    }
+    std::fs::rename(from, to)
 }
 
 /// Removes a database and what SQLite keeps beside it.
@@ -388,6 +402,10 @@ impl Drop for Scratch {
 pub fn make(store: &Store, data: &Path, wanted: &Wanted, iterations: u32, to: &Path, progress: &Progress) -> Result<Made, String> {
     let work = data.join(WORK);
     std::fs::create_dir_all(&work).map_err(disk)?;
+    // The copy, and once more what it takes to make it smaller.
+    let size = |path: &Path| std::fs::metadata(path).map_or(0, |m| m.len());
+    let database = data.join(DB);
+    room(data, (size(&database) + size(&beside(&database, "-wal"))).saturating_mul(2))?;
     let database = work.join(file::DATABASE);
     let _scratch = Scratch(database.clone());
     let snapshot = snapshot(store, &database)?;
@@ -457,6 +475,8 @@ pub fn make(store: &Store, data: &Path, wanted: &Wanted, iterations: u32, to: &P
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Staged {
+    /// Tells what one administrator looked at from what another checked meanwhile.
+    pub id: String,
     pub name: String,
     pub created: String,
     pub version: String,
@@ -564,6 +584,7 @@ fn read_and_stage(store: &Store, data: &Path, source: &Path, name: &str, passwor
     }
     let same_server = same_system(&manifest, here, &server(store));
     Ok(Staged {
+        id: Uuid::new_v4().to_string(),
         name: name.into(),
         created: manifest.created,
         version: manifest.version,
@@ -620,7 +641,11 @@ fn build(staged: &Path, from: &Path, secrets: &[SecretAt]) -> Result<(), String>
         }
     }
     copy_settings(&from, &tx)?;
+    let until = Instant::now() + READ_WITHIN;
     for secret in secrets {
+        if Instant::now() > until {
+            return Err("The backup takes too long to read.".into());
+        }
         put_back(&tx, secret)?;
     }
     tx.commit().map_err(sql)
@@ -645,10 +670,14 @@ fn copy_table(from: &Connection, to: &Connection, table: &str) -> Result<(), Str
     let mut rows = query.query([]).map_err(damaged)?;
     while let Some(row) = rows.next().map_err(damaged)? {
         let values = (0..shared.len()).map(|i| row.get::<_, Sql>(i)).collect::<rusqlite::Result<Vec<_>>>().map_err(damaged)?;
-        for (name, value) in shared.iter().zip(&values) {
-            if name == "json" && !matches!(value, Sql::Text(text) if serde_json::from_str::<Value>(text).is_ok()) {
-                return Err(file::DAMAGED.into());
-            }
+        let json = shared.iter().zip(&values).find(|(name, _)| *name == "json").map(|(_, value)| value);
+        if json.is_some_and(|v| matches!(v, Sql::Text(text) if text.len() > JSON_AT_MOST)) {
+            return Err(file::DAMAGED.into());
+        }
+        // The service that made the backup could not read this row either and went on without it (store.rs).
+        if json.is_some_and(|v| !matches!(v, Sql::Text(text) if serde_json::from_str::<Value>(text).is_ok())) {
+            crate::warn!("a row of the backup cannot be read and is left out table={table}");
+            continue;
         }
         to.execute(&insert, params_from_iter(values)).map_err(damaged)?;
     }
@@ -664,6 +693,9 @@ fn copy_settings(from: &Connection, to: &Connection) -> Result<(), String> {
     let mut rows = query.query([]).map_err(damaged)?;
     while let Some(row) = rows.next().map_err(damaged)? {
         let (key, value): (String, String) = (row.get(0).map_err(damaged)?, row.get(1).map_err(damaged)?);
+        if value.len() > JSON_AT_MOST {
+            return Err(file::DAMAGED.into());
+        }
         if key_policy(&key) != Policy::Stays {
             set(to, &key, &value).map_err(sql)?;
         }
@@ -751,10 +783,14 @@ pub struct Finished {
 }
 
 /// Puts a confirmed restore in place, before anything reads the database. Each point where this can be cut off is
-/// taken up by the next start: the database is the old one or the new one, never none.
-pub fn finish_restore(data: &Path) -> Option<Finished> {
+/// taken up by the next start: the database is the old one or the new one, never none. An error means that this start
+/// must not go on, since the service would begin with an empty database, or restore weeks later; the next one tries again.
+pub fn finish_restore(data: &Path) -> Result<Option<Finished>, String> {
     let restore = data.join(RESTORE);
-    let text = std::fs::read(restore.join(READY)).ok()?;
+    let text = match std::fs::read(restore.join(READY)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        read => read.map_err(|e| format!("A restore waits and its note cannot be read: {e}"))?,
+    };
     let ready: Option<Ready> = serde_json::from_slice(&text).ok();
     let done = match &ready {
         Some(ready) => swap(data, ready),
@@ -765,20 +801,18 @@ pub fn finish_restore(data: &Path) -> Option<Finished> {
         let (current, before) = (data.join(DB), data.join(BEFORE));
         if !current.is_file() && before.is_file() {
             drop_side_files(&current);
-            if let Err(e) = std::fs::rename(&before, &current) {
-                crate::error!("the database from before the restore could not be put back {}", crate::log::kv("said", &e.to_string()));
-            }
+            moved(&before, &current).map_err(|e| format!("The database from before the restore could not be put back, it is {BEFORE}: {e}"))?;
         }
     }
     // The mark first: a start that is cut off while the folder goes has nothing left to do.
     drop_file(&restore.join(READY));
     drop_folder(&restore);
     let who = ready.as_ref().map(|r| r.by.clone()).unwrap_or_default();
-    Some(match (done, ready) {
+    Ok(Some(match (done, ready) {
         (Ok(()), Some(ready)) => Finished { ok: true, who, said: format!("backup of {} (version {}), {}", ready.created, ready.version, if ready.same { "of this installation" } else { "of another installation" }) },
         (Err(said), _) => Finished { ok: false, who, said },
         (Ok(()), None) => Finished { ok: false, who, said: "The note of the restore cannot be read.".into() },
-    })
+    }))
 }
 
 fn swap(data: &Path, ready: &Ready) -> Result<(), String> {
@@ -790,14 +824,14 @@ fn swap(data: &Path, ready: &Ready) -> Result<(), String> {
         if current.is_file() {
             fold(&current)?;
             drop_database(&before);
-            std::fs::rename(&current, &before).map_err(disk)?;
+            moved(&current, &before).map_err(disk)?;
             // Its age is counted from now: the time of its last write may be long ago.
             if let Err(e) = File::options().write(true).open(&before).and_then(|f| f.set_modified(SystemTime::now())) {
                 crate::warn!("the database from before the restore keeps its time {}", crate::log::kv("said", &e.to_string()));
             }
         }
         drop_side_files(&current);
-        std::fs::rename(&staged, &current).map_err(disk)?;
+        moved(&staged, &current).map_err(disk)?;
     } else {
         // Already in place when the start was cut off after the change, else there is nothing to restore.
         let done = current.is_file() && Connection::open(&current).and_then(|db| setting(&db, MERGED)).map_err(sql)?.is_some_and(|id| id == ready.id);
@@ -806,24 +840,42 @@ fn swap(data: &Path, ready: &Ready) -> Result<(), String> {
         }
     }
     let others = [(file::MODEL, data.join("objecttools").join(file::MODEL)), (file::MAP, data.join("tiles").join(file::MAP))];
-    for (name, to) in others {
+    // The earlier file is kept beside the new one until all are in place: a model goes with its database.
+    let aside = |to: &Path| beside(to, ".before-restore");
+    let mut placed: Vec<&PathBuf> = vec![];
+    for (name, to) in &others {
         let from = restore.join("staged").join(name);
         if !from.is_file() {
             continue;
         }
-        let placed = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
-            drop_side_files(&to);
-            std::fs::rename(&from, &to)
-        });
-        if let Err(e) = placed {
-            // The earlier database goes on.
-            if before.is_file() {
-                drop_database(&current);
-                std::fs::rename(&before, &current).map_err(disk)?;
+        let done = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
+            if to.is_file() {
+                drop_side_files(to);
+                moved(to, &aside(to))?;
             }
-            return Err(format!("{name} could not be put in place: {e}"));
+            moved(&from, to)
+        });
+        let Err(e) = done else {
+            placed.push(to);
+            continue;
+        };
+        for (_, to) in &others {
+            if aside(to).is_file() {
+                if let Err(e) = moved(&aside(to), to) {
+                    crate::error!("a file from before the restore could not be put back {} {}", crate::log::kv("file", &aside(to).to_string_lossy()), crate::log::kv("said", &e.to_string()));
+                }
+            } else if placed.contains(&to) {
+                drop_file(to);
+            }
         }
+        // The earlier database goes on.
+        if before.is_file() {
+            drop_database(&current);
+            moved(&before, &current).map_err(disk)?;
+        }
+        return Err(format!("{name} could not be put in place: {e}"));
     }
+    others.iter().for_each(|(_, to)| drop_file(&aside(to)));
     Ok(())
 }
 
@@ -962,13 +1014,23 @@ pub fn folder_of(data: &Path, folder: &str) -> Result<PathBuf, String> {
     crate::report::local_folder(folder).map_err(|_| r"Backups are written to a folder on a drive of this computer, like D:\Backups. A network share is not used.".into())
 }
 
-/// Once a day after its time; after a failure again an hour later.
+/// The day a backup made now is of: today once the time has come, until then yesterday.
+fn due_day(now: DateTime<Local>, time: &str) -> String {
+    let come = chrono::NaiveTime::parse_from_str(time, "%H:%M").is_ok_and(|time| now.time() >= time);
+    (now.date_naive() - chrono::Duration::days(i64::from(!come))).to_string()
+}
+
+/// Once a day after its time, or as soon as the service runs again; after a failure again an hour later, also past
+/// midnight. The first of all waits for its time.
 pub fn auto_due(now: DateTime<Local>, auto: &Auto, last: Option<&Last>) -> bool {
-    let Ok(time) = chrono::NaiveTime::parse_from_str(&auto.time, "%H:%M") else { return false };
-    if !auto.on || !crate::report::due(now.naive_local(), time, last.map(|l| l.day.as_str())) {
+    let today = now.date_naive().to_string();
+    let due = due_day(now, &auto.time);
+    // A day still to come is of a clock that was put back.
+    let open = last.map_or(due == today, |l| l.day < due || l.day > today);
+    if !auto.on || chrono::NaiveTime::parse_from_str(&auto.time, "%H:%M").is_err() || !open {
         return false;
     }
-    let lately = last.filter(|l| !l.ok).and_then(|l| DateTime::parse_from_rfc3339(&l.at).ok()).is_some_and(|at| now.timestamp() - at.timestamp() < RETRY_AFTER_S);
+    let lately = last.filter(|l| !l.ok).and_then(|l| DateTime::parse_from_rfc3339(&l.at).ok()).is_some_and(|at| (0..RETRY_AFTER_S).contains(&(now.timestamp() - at.timestamp())));
     !lately
 }
 
@@ -1043,7 +1105,7 @@ pub fn run_auto(store: &Store, data: &Path, iterations: u32, progress: &Progress
     let today = now.date_naive().to_string();
     match done {
         Ok(made) => {
-            (last.ok, last.day) = (true, today);
+            (last.ok, last.day) = (true, due_day(now, &auto.time));
             last.said = if made.missing == 0 { String::new() } else { missing_said(made.missing) };
             if made.missing > 0 {
                 store.audit("", "Automatic backup", &last.said, false);
@@ -1066,7 +1128,7 @@ pub fn run_auto(store: &Store, data: &Path, iterations: u32, progress: &Progress
 }
 
 pub fn missing_said(missing: u32) -> String {
-    format!("{} could not be read and are not in the backup", crate::models::counted(missing as usize, "secret"))
+    format!("{} could not be read and {} not in the backup", crate::models::counted(missing as usize, "secret"), if missing == 1 { "is" } else { "are" })
 }
 
 // ---------- what the running service holds
@@ -1084,6 +1146,8 @@ pub struct Waiting {
     pub name: String,
     pub path: PathBuf,
     pub size: u64,
+    /// Secrets that are not in it.
+    pub missing: u32,
     pub at: Instant,
 }
 
@@ -1091,8 +1155,10 @@ pub struct Waiting {
 pub struct State {
     pub job: Option<(&'static str, Arc<Progress>)>,
     pub uploading: bool,
-    /// Why the last job by hand failed.
-    pub failed: Option<String>,
+    /// The last job by hand that failed, and why.
+    pub failed: Option<(&'static str, String)>,
+    /// How the restore of this start ended.
+    pub restored: Option<(bool, String)>,
     pub made: Option<Waiting>,
     /// The name of the uploaded file, and when it came.
     pub upload: Option<(String, Instant)>,

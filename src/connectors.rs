@@ -41,6 +41,8 @@ pub const FAILED_TIMES: u32 = 3;
 /// Errors kept of one connector, and troubles that go on which are remembered, of all.
 const ERRORS_AT_MOST: usize = 20;
 const GOING_AT_MOST: usize = 2_000;
+/// What a test email that fails is kept under, as a node is under its rule and id.
+pub const TEST_EMAIL: &str = "test";
 const PASSWORD_AGAIN: &str = "Type the password again: it is kept for the server, the user and the certificate check it was typed for.";
 
 /// What a connector is of, with the fields of that kind.
@@ -567,10 +569,17 @@ impl Connectors {
             sends.pop_front();
         }
         if sends.len() >= most as usize {
-            return Err(format!("At most {most} emails an hour are sent by this connector (its setting), and that many were. This one was not sent"));
+            return Err(format!("At most {most} emails an hour are sent by this connector (its setting), and that many were tried. This one was not sent"));
         }
         sends.push_back(now);
         Ok(())
+    }
+
+    /// The email whose place was taken last did not reach the server: it does not count.
+    pub fn give_back_a_send(&self, id: Uuid) {
+        if let Some(sends) = self.held().sends.get_mut(&id) {
+            sends.pop_back();
+        }
     }
 
     /// How often the connector was switched or changed in more than its name: a connection that was
@@ -670,6 +679,10 @@ impl Connectors {
             return;
         }
         held.going.remove(&(id, doing, at.to_string()));
+        // Emails go out: that a test email did not says nothing any more.
+        if doing == Doing::Send {
+            held.going.remove(&(id, doing, TEST_EMAIL.to_string()));
+        }
         // A data point that is gone is not read well any more either.
         held.going.retain(|(c, d, at), _| *c != id || *d != Doing::Read || Uuid::parse_str(at).map_or(true, |point| self.points.get(point).is_some()));
         self.nothing_fails(&held, id);
@@ -780,10 +793,17 @@ mod tests {
         assert_eq!(hub.take_a_send(c.id), Ok(()));
         tokio::time::advance(Duration::from_secs(1800)).await;
         assert_eq!(hub.take_a_send(c.id), Ok(()));
-        assert_eq!(hub.take_a_send(c.id), Err("At most 2 emails an hour are sent by this connector (its setting), and that many were. This one was not sent".to_string()));
+        assert_eq!(hub.take_a_send(c.id), Err("At most 2 emails an hour are sent by this connector (its setting), and that many were tried. This one was not sent".to_string()));
+        hub.give_back_a_send(c.id);
+        assert_eq!(hub.take_a_send(c.id), Ok(()), "one that did not reach the server does not count");
         tokio::time::advance(Duration::from_secs(1800)).await;
         assert_eq!(hub.take_a_send(c.id), Ok(()), "the first is an hour old");
         assert!(hub.take_a_send(c.id).is_err());
+        // A test email that failed is over once an email goes out.
+        hub.trouble(c.id, c.modified, Doing::Send, TEST_EMAIL, "Test email", "x");
+        assert_eq!(hub.held().going.len(), 1);
+        hub.went_well(c.id, c.modified, Doing::Send, "rule/node");
+        assert!(hub.held().going.is_empty());
     }
 
     #[test]

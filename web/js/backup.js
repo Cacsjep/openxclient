@@ -22,10 +22,9 @@ let error = '';
 let asked = 0;
 let painter = null; // the page while it is shown
 let awaiting = false; // a backup was begun here: it is downloaded by itself once
-let began = 'backup'; // whose failure `failed` is: 'backup' or 'check'
 let checked = null; // what was checked last, { file }, so that a wrong password can be typed again
 let restarting = null; // { since, service, down } while the service restarts
-onReset(() => { asked++; data = null; error = ''; awaiting = false; began = 'backup'; checked = null; restarting = null; });
+onReset(() => { asked++; data = null; error = ''; awaiting = false; checked = null; restarting = null; });
 
 /** Reads the state again; nothing is taken when the page is gone. Answers whether it was. */
 async function load() {
@@ -42,6 +41,9 @@ async function load() {
   painter();
   return true;
 }
+
+/** Secrets the service account could not read when the backup was made. */
+const notIn = (n) => `${plural(n, 'password or key', 'passwords or keys')} could not be read and ${n === 1 ? 'is' : 'are'} not in the backup.`;
 
 /** Hands a file of the service to the browser, which streams it to disk: it can have many GB. */
 const save = (path) => h('a', { href: `api/${path}`, download: true }).click();
@@ -95,7 +97,6 @@ export function backupPage(main, { chrome }) {
     const done = await run(async () => {
       const body = { password: own.value(), tiles: !tilesRow.hidden && !!tiles.checked };
       await post(`${ROUTE}/make`, body);
-      began = 'backup';
       awaiting = true;
     });
     if (!alive()) return;
@@ -164,7 +165,6 @@ export function backupPage(main, { chrome }) {
       primary: { label: 'Check', async run() {
         if (!pass.value && !stored) throw new Error('Enter the password.');
         await post(`${ROUTE}/check`, { file, password: pass.value });
-        began = 'check';
         checked = { file };
         if (alive()) await load();
       } } });
@@ -205,8 +205,9 @@ export function backupPage(main, { chrome }) {
     restore.addEventListener('click', async () => {
       const service = data.service;
       const yes = await confirmDialog('Everything is replaced by what is in the backup, and the service restarts.', { title: 'Restore this backup?', ok: 'Restore', danger: true,
-        run: () => post(`${ROUTE}/restore`, { switchOn: !s.same && !!switchOn.checked }) });
-      if (!yes || !alive()) return;
+        run: () => post(`${ROUTE}/restore`, { id: s.id, switchOn: !s.same && !!switchOn.checked }) });
+      if (!alive()) return;
+      if (!yes) { load(); return; } // it may have been refused: another backup was checked meanwhile
       restarting = { since: Date.now(), service, down: false };
       wait();
     });
@@ -216,7 +217,7 @@ export function backupPage(main, { chrome }) {
         h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, 'In the backup'), h('th', {}, 'Here now'))),
         h('tbody', {}, counted.map(([text, a, b]) => h('tr', {}, h('th', {}, text), h('td', {}, String(a)), h('td', {}, String(b)))))) : null,
       s.sameServer ? null : h('ak-banner', { kind: 'warn' }, 'This backup is of another Milestone system. Its cameras and roles do not fit this one.'),
-      s.secretsMissing ? h('ak-banner', { kind: 'warn' }, `${plural(s.secretsMissing, 'password or key', 'passwords or keys')} could not be read and ${s.secretsMissing === 1 ? 'is' : 'are'} not in the backup.`) : null,
+      s.secretsMissing ? h('ak-banner', { kind: 'warn' }, notIn(s.secretsMissing)) : null,
       s.same ? null : [
         h('ak-banner', { kind: 'warn' }, 'This backup is of another installation. Stop the service on the old computer first.'),
         s.locked ? h('p', { class: 'hint' }, `${plural(s.locked, 'user')} locked by work schedules ${s.locked === 1 ? 'comes' : 'come'} along, so that the next shift unlocks them.`) : null,
@@ -285,7 +286,7 @@ export function backupPage(main, { chrome }) {
     if (error && !failedSaid) toast(error, { kind: 'bad' });
     failedSaid = !!error;
 
-    const { job, ready, failed, auto, sizes, staged } = data;
+    const { job, ready, failed, restored, auto, sizes, staged } = data;
     tilesRow.hidden = !(sizes.tiles > 0);
     tilesSize.textContent = bytes(sizes.tiles);
     make.disabled = !!job;
@@ -294,7 +295,8 @@ export function backupPage(main, { chrome }) {
 
     fill(makeState,
       job?.what === 'backup' ? progress(job, 'Backing up…') : null,
-      !job && failed && began === 'backup' ? h('ak-banner', { kind: 'bad' }, failed) : null,
+      !job && failed?.what === 'backup' ? h('ak-banner', { kind: 'bad' }, failed.said) : null,
+      !job && ready?.missing ? h('ak-banner', { kind: 'warn' }, notIn(ready.missing)) : null,
       !job && ready ? h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, ready.name), h('span', { class: 'sub' }, bytes(ready.size))),
         h('button', { class: 'pill small', type: 'button', onclick: () => save(`${ROUTE}/made/${encodeURIComponent(ready.id)}`) }, icon('download'), 'Download')) : null);
     if (awaiting && !job) {
@@ -310,13 +312,16 @@ export function backupPage(main, { chrome }) {
     passButton.textContent = auto.passwordSet ? 'Change…' : 'Set';
     fill(autoState,
       data.folderError ? h('ak-banner', { kind: 'bad' }, data.folderError) : null,
-      data.last ? h('div', { class: 'row' }, data.last.ok ? said('done', `Last backup ${when(data.last.at)}`, 'on') : said('error', `${when(data.last.at)}: ${data.last.said}`, 'bad', 'bk-said')) : null);
+      data.last ? h('div', { class: 'row' }, data.last.ok ? said('done', `Last backup ${when(data.last.at)}`, 'on') : said('error', `${when(data.last.at)}: ${data.last.said}`, 'bad', 'bk-said')) : null,
+      data.last?.ok && data.last.said ? h('ak-banner', { kind: 'warn' }, `${data.last.said}.`) : null);
     showFiles();
 
     fill(restoreState,
       job?.what === 'check' ? progress(job, 'Checking the backup…') : null,
-      !job && failed && began === 'check' ? h('ak-banner', { kind: 'bad' }, failed) : null);
-    again.hidden = !(!job && failed && began === 'check' && checked && !staged);
+      !job && failed?.what === 'check' ? h('ak-banner', { kind: 'bad' }, failed.said) : null,
+      !restored || job || staged ? null : restored.ok ? said('done', 'The backup was restored', 'on')
+        : h('ak-banner', { kind: 'bad' }, `The restore failed, and the earlier data is in use. ${restored.said}`));
+    again.hidden = !(!job && failed?.what === 'check' && checked && !staged);
     // Built once per backup, so that its switch stays as it was set.
     const key = staged && !job ? JSON.stringify(staged) : '';
     if (key !== summaryOf) {

@@ -291,7 +291,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         }
     }
     // A restore that was confirmed: put in place before anything reads the database.
-    let restored = backup::finish_restore(&data);
+    let restored = backup::finish_restore(&data).map_err(fail)?;
     // An installation under the earlier name: a database of that name in this data folder gets
     // its new name where it is; and the folder the earlier service had by itself is copied into
     // the one this service has by itself (never into a folder that was chosen).
@@ -318,6 +318,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     // The level and the bounds of the log as the settings have them, from the first line on.
     let limits = api::apply_log_settings(&store);
     log::set_limits(limits);
+    let backups = backup::Backups::new(&data);
     if let Some(done) = restored {
         if done.ok {
             crate::info!("backup restored {}", log::kv("said", &done.said));
@@ -325,6 +326,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
             crate::error!("a backup could not be restored, the earlier database goes on {}", log::kv("said", &done.said));
         }
         store.audit(&done.who, "Backup restored", &done.said, done.ok);
+        backups.state().restored = Some((done.ok, done.said));
     }
     if matches!(taken, Some(migrate::Taken::Done(_))) {
         if let Some(said) = migrate::first_setup_is_open(&store) {
@@ -426,7 +428,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         statistics: Arc::new(statistics::Statistics::new(data.join("statistics.db"))),
         local_tiles: api::LocalTiles::new(&data),
         object_model: api::ObjectModel::new(&data),
-        backups: Arc::new(backup::Backups::new(&data)),
+        backups: Arc::new(backups),
         restart: Default::default(),
     });
     {

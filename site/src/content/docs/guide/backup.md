@@ -20,7 +20,7 @@ keep it as you keep passwords.
 ## Automatic backups
 
 Under **Automatic** switch it on, set the time and a password. A backup is then written every day into the folder,
-and the newest 7 are kept. A failed backup is tried again an hour later and noted in
+and the newest 7 are kept. One that was missed, because the service did not run, is made up for. A failed backup is tried again an hour later and noted in
 [Activity](../activity-log/) once a day.
 
 - The folder is `backups` in the [data folder](../../start/installation/#the-data-folder-backup-and-move) at first.
@@ -79,5 +79,6 @@ The password cannot be read or reset, and without it no backup can be opened. Fo
 - There is one full restore. Single parts cannot be restored.
 - A downloaded backup waits on the service for 10 minutes. A chosen file that is not restored is forgotten after an hour.
 - One backup or check runs at a time.
+- A restore that fails leaves everything as it was, and the page says why.
 - When the service does not come back after a restore, start the service **OpenXClient** on its computer. A service
   started by hand is always started by hand again.

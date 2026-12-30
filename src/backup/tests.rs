@@ -143,7 +143,7 @@ fn a_backup_restored_on_another_computer_brings_everything_and_seals_the_secrets
     confirm(&second, &found, false, "anna").unwrap();
     assert!(waiting(&second));
     drop(other);
-    let done = finish_restore(&second).unwrap();
+    let done = finish_restore(&second).unwrap().unwrap();
     assert!(done.ok && done.who == "anna", "{}", done.said);
     assert!(!second.join(RESTORE).exists() && second.join(BEFORE).is_file());
 
@@ -177,7 +177,7 @@ fn a_restore_on_the_same_installation_keeps_the_current_locks_and_activity() {
     assert_eq!((found.same, found.locked), (true, 0));
     confirm(&data, &found, false, "anna").unwrap();
     drop(store);
-    assert!(finish_restore(&data).unwrap().ok);
+    assert!(finish_restore(&data).unwrap().unwrap().ok);
     let store = Store::open(&data.join(DB)).unwrap();
     assert_eq!(store.groups().len(), 1, "the deleted group is back");
     assert_eq!(store.setting("shiftLocked").as_deref(), Some("[\"now\"]"));
@@ -222,13 +222,90 @@ fn a_restore_that_was_cut_off_at_any_step_ends_with_a_whole_database() {
             }
             _ => std::fs::write(&new, "no database").unwrap(),
         }
-        let done = finish_restore(&data).unwrap();
+        let done = finish_restore(&data).unwrap().unwrap();
         let restored = !matches!(step, "nothing left" | "unreadable");
         assert_eq!(done.ok, restored, "{step}: {}", done.said);
         assert!(!waiting(&data) && current.is_file(), "{step}");
         assert_eq!(Store::open(&current).unwrap().groups().len(), usize::from(restored), "{step}");
-        assert!(finish_restore(&data).is_none(), "{step}");
+        assert!(finish_restore(&data).unwrap().is_none(), "{step}");
     }
+}
+
+/// A file another program has open and lets nobody touch, as a virus scanner does.
+fn held(path: &Path) -> File {
+    use std::os::windows::fs::OpenOptionsExt;
+    File::options().read(true).share_mode(0).open(path).unwrap()
+}
+
+#[test]
+fn a_start_that_cannot_put_the_earlier_database_back_ends_and_the_next_one_does_it() {
+    let data = folder("held");
+    let store = service(&data, "Service-Pw-9911", "6001");
+    fill(&store);
+    let file = backup(&store, &data);
+    confirm(&data, &staged(&store, &data, &file), false, "anna").unwrap();
+    drop(store);
+    let (current, before) = (data.join(DB), data.join(BEFORE));
+    fold(&current).unwrap();
+    std::fs::rename(&current, &before).unwrap();
+    drop_side_files(&current);
+    std::fs::remove_file(data.join(RESTORE).join("staged").join(DB)).unwrap();
+    let scanner = held(&before);
+    assert!(finish_restore(&data).is_err() && waiting(&data) && before.is_file(), "no start with an empty database, and nothing forgotten");
+    drop(scanner);
+    assert!(!finish_restore(&data).unwrap().unwrap().ok);
+    assert_eq!(Store::open(&current).unwrap().groups().len(), 1);
+    // A note that cannot be read now is no "nothing to do".
+    let note = data.join(RESTORE).join(READY);
+    std::fs::create_dir_all(data.join(RESTORE)).unwrap();
+    std::fs::write(&note, "{}").unwrap();
+    let scanner = held(&note);
+    assert!(finish_restore(&data).is_err());
+    drop(scanner);
+}
+
+#[test]
+fn a_restore_that_fails_at_the_map_leaves_the_earlier_model_and_database() {
+    let data = folder("model");
+    let (model, map) = (data.join("objecttools").join(file::MODEL), data.join("tiles").join(file::MAP));
+    for (path, text) in [(&model, "model then"), (&map, "map then")] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let store = service(&data, "Service-Pw-9911", "6001");
+    fill(&store);
+    let file = data.join("made.oxcbackup");
+    make(&store, &data, &Wanted { tiles: true, ..wanted() }, ITERATIONS, &file, &Progress::default()).unwrap();
+    std::fs::write(&model, "model now").unwrap();
+    store.try_delete_group(store.groups()[0].id).unwrap();
+    confirm(&data, &staged(&store, &data, &file), false, "anna").unwrap();
+    drop(store);
+    let scanner = held(&map);
+    let done = finish_restore(&data).unwrap().unwrap();
+    drop(scanner);
+    assert!(!done.ok && done.said.contains(file::MAP), "{}", done.said);
+    assert_eq!(std::fs::read_to_string(&model).unwrap(), "model now");
+    assert_eq!(std::fs::read_to_string(&map).unwrap(), "map then");
+    let store = Store::open(&data.join(DB)).unwrap();
+    assert!(store.groups().is_empty());
+    // And once nothing is in the way, both come.
+    confirm(&data, &staged(&store, &data, &file), false, "anna").unwrap();
+    drop(store);
+    assert!(finish_restore(&data).unwrap().unwrap().ok);
+    assert_eq!((std::fs::read_to_string(&model).unwrap().as_str(), beside(&model, ".before-restore").exists()), ("model then", false));
+}
+
+#[test]
+fn a_row_the_service_could_not_read_does_not_keep_the_backup_from_being_restored() {
+    let data = folder("row");
+    let store = service(&data, "Service-Pw-9911", "6001");
+    store.try_save_group(&mut UserGroup { name: "Night".into(), ..Default::default() }).unwrap();
+    store.run_sql("INSERT INTO groups(id, json) VALUES('odd', '{no json')");
+    let file = backup(&store, &data);
+    confirm(&data, &staged(&store, &data, &file), false, "anna").unwrap();
+    drop(store);
+    assert!(finish_restore(&data).unwrap().unwrap().ok);
+    assert_eq!(Store::open(&data.join(DB)).unwrap().rows("groups"), 1);
 }
 
 #[test]
@@ -264,6 +341,16 @@ fn the_automatic_backup_is_due_once_a_day_after_its_time_and_again_an_hour_after
     assert!(!auto_due(now, &auto, Some(&Last { ok: true, day: today, at: now.to_rfc3339(), ..Default::default() })));
     let failed = |ago: i64| Last { ok: false, at: (now - chrono::Duration::minutes(ago)).to_rfc3339(), ..Default::default() };
     assert!(!auto_due(now, &auto, Some(&failed(30))) && auto_due(now, &auto, Some(&failed(61))));
+    assert!(auto_due(now, &auto, Some(&failed(-30))), "a clock that was put back does not hold it up");
+    // Late in the evening, by the clock of this computer.
+    let on = |day: u32, hour: u32| chrono::TimeZone::with_ymd_and_hms(&Local, 2026, 12, day, hour, 30, 0).unwrap();
+    let late = Auto { time: "23:00".into(), ..auto };
+    let made = |day: &str| Last { ok: true, day: day.into(), at: on(1, 0).to_rfc3339(), ..Default::default() };
+    assert!(!auto_due(on(30, 0), &late, None), "the first of all waits for its time");
+    assert!(auto_due(on(30, 0), &late, Some(&made("2026-12-28"))), "what was missed before midnight is made up for");
+    assert_eq!(due_day(on(30, 0), &late.time), "2026-12-29");
+    assert!(!auto_due(on(30, 12), &late, Some(&made("2026-12-29"))) && auto_due(on(30, 23), &late, Some(&made("2026-12-29"))));
+    assert!(!auto_due(on(30, 12), &late, Some(&made("2026-12-30"))), "its time was changed after today's was made");
 }
 
 #[test]

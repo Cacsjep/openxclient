@@ -663,6 +663,12 @@ fn outcome(done: &[Done]) -> String {
     }
 }
 
+/// The actions of a run in their order, the emails after the others: an output does not wait for a mail server that hangs.
+fn emails_last(mut actions: Vec<&Node>) -> Vec<&Node> {
+    actions.sort_by_key(|node| matches!(node.kind, Kind::Email(_)));
+    actions
+}
+
 /// The same end for every action of a run that is not carried out.
 fn each(run: &Run, ok: bool, said: &str) -> Vec<Done> {
     run.actions.iter().map(|node| Done { node: node.clone(), ok, said: said.to_string() }).collect()
@@ -2461,8 +2467,7 @@ impl XRules {
     async fn carry_out(&self, queued: Queued) {
         let Queued { rule, run, how, .. } = queued;
         let mut done = vec![];
-        for id in &run.actions {
-            let Some(node) = rule.node(id) else { continue };
+        for node in emails_last(run.actions.iter().filter_map(|id| rule.node(id)).collect()) {
             let result = match self.overtaken(&rule, &how) {
                 Some(why) => Err(why.to_string()),
                 None => self.action(&rule, node, &how, &run.picks).await,
@@ -2696,12 +2701,22 @@ impl XRules {
                 let there = pictures.iter().filter(|p| p.data.is_ok()).count();
                 let first_why = pictures.iter().find_map(|p| p.data.as_ref().err().cloned());
                 let letter = xmail::Letter { to: sending.to.clone(), subject, text, pictures };
+                // The pictures took their time: a connector switched off or changed meanwhile sends nothing any more.
+                if let Err(why) = self.usable(&sending.connector).and_then(|now| if now.modified == connector.modified { Ok(()) } else { Err("The connector was changed meanwhile. Nothing was sent".to_string()) }) {
+                    self.connectors.give_back_a_send(connector.id);
+                    return Err(why);
+                }
                 match xmail::send(&server, &letter).await {
-                    Ok(()) => {
+                    Ok(took) => {
                         self.connectors.said(connector.id, connector.modified, 0, None);
-                        self.connectors.went_well(connector.id, connector.modified, Doing::Send, &at);
-                        let to = sending.to.len();
+                        if took.refused == 0 {
+                            self.connectors.went_well(connector.id, connector.modified, Doing::Send, &at);
+                        } else {
+                            self.connectors.trouble(connector.id, connector.modified, Doing::Send, &at, title(node), &took.said);
+                        }
+                        let to = sending.to.len() - took.refused;
                         let sent = format!("Sent to {to} {}", if to == 1 { "recipient" } else { "recipients" });
+                        let sent = if took.refused == 0 { sent } else { format!("{sent}. {}", took.said) };
                         Ok(match first_why {
                             Some(why) => format!("{sent}, {there} of {of} pictures: {why}"),
                             None if of == 0 => sent,
@@ -2709,6 +2724,9 @@ impl XRules {
                         })
                     }
                     Err(failed) => {
+                        if failed.unsent() {
+                            self.connectors.give_back_a_send(connector.id);
+                        }
                         self.connectors.said(connector.id, connector.modified, 0, failed.miss.map(|miss| (miss, failed.said.as_str())));
                         self.connectors.trouble(connector.id, connector.modified, Doing::Send, &at, title(node), &failed.said);
                         Err(failed.said)
@@ -4372,6 +4390,19 @@ mod tests {
         let done = hub.action(&rule, &node(json!([])), &test, &[]).await;
         assert!(done.as_ref().is_err_and(|why| why.starts_with("At most 3 emails an hour")), "{done:?}");
         assert_eq!(mail.messages().len(), 3);
+    }
+
+    #[test]
+    fn the_emails_of_a_run_come_after_its_other_actions() {
+        let node = |id: &str, kind: Value| -> Node {
+            let mut node = json!({ "id": id, "x": 0, "y": 0 });
+            node.as_object_mut().unwrap().extend(kind.as_object().unwrap().clone());
+            serde_json::from_value(node).unwrap()
+        };
+        let mail = json!({ "kind": "email", "to": [], "subject": "" });
+        let send = json!({ "kind": "mqttSend", "topic": "a" });
+        let all = [node("m", mail.clone()), node("a", send.clone()), node("n", mail), node("b", send)];
+        assert_eq!(emails_last(all.iter().collect()).iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["a", "b", "m", "n"]);
     }
 
     #[tokio::test]

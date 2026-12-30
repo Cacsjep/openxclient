@@ -100,6 +100,21 @@ pub struct Failed {
     pub miss: Option<Miss>,
 }
 
+impl Failed {
+    /// Whether the server was not reached, so that nothing was sent. A refusal is not that: tried without end, a wrong
+    /// password locks the mailbox.
+    pub fn unsent(&self) -> bool {
+        matches!(self.miss, Some(Miss::Connect | Miss::Silent)) && self.said != NOT_CONFIRMED
+    }
+}
+
+/// An email the server took: which recipients it refused, by their place in the list, and why.
+#[derive(Debug, Default, PartialEq)]
+pub struct Sent {
+    pub refused: usize,
+    pub said: String,
+}
+
 fn failed(said: &str, miss: Miss) -> Failed {
     Failed { said: said.to_string(), miss: Some(miss) }
 }
@@ -308,13 +323,17 @@ async fn dial(server: &Server, hello: &ClientId) -> Result<AsyncSmtpConnection, 
     if server.host.is_empty() {
         return Err(unreachable());
     }
+    let until = tokio::time::Instant::now() + CONNECT_WITHIN;
     let found: Vec<SocketAddr> = tokio::net::lookup_host((server.host.as_str(), port)).await.map_err(|_| unreachable())?.filter(|a| xhttp::reachable(a.ip())).collect();
     let mut last = unreachable();
-    for address in found {
+    for (at, address) in found.iter().enumerate() {
+        // One that is silent leaves the others their share of the time.
+        let share = until.saturating_duration_since(tokio::time::Instant::now()) / u32::try_from(found.len() - at).unwrap_or(1);
         let implicit = if server.security == Security::Tls { Some(tls(server)?) } else { None };
-        match AsyncSmtpConnection::connect_tokio1(address, None, hello, implicit, None).await {
-            Ok(conn) => return Ok(conn),
-            Err(e) => last = connect_failed(&e, server.security == Security::Tls),
+        match tokio::time::timeout(share, AsyncSmtpConnection::connect_tokio1(*address, None, hello, implicit, None)).await {
+            Ok(Ok(conn)) => return Ok(conn),
+            Err(_) => last = failed(SILENT, Miss::Silent),
+            Ok(Err(e)) => last = connect_failed(&e, server.security == Security::Tls),
         }
     }
     Err(last)
@@ -362,9 +381,9 @@ pub async fn check(server: &Server) -> Result<(), Failed> {
     Ok(())
 }
 
-/// What a command that was answered with a no, or not at all, says.
-fn broke(e: &SmtpError, going: bool, server: &Server, envelope: &Envelope) -> Failed {
-    let Some(code) = e.status() else { return failed(if going { NOT_CONFIRMED } else { UNREACHABLE }, Miss::Silent) };
+/// The no of a server, in its words; none when there was no answer.
+fn refusal(e: &SmtpError, server: &Server, envelope: &Envelope) -> Option<String> {
+    let code = e.status()?;
     let mut said = std::error::Error::source(e).map(ToString::to_string).unwrap_or_default();
     // What a server repeats of the envelope or the login goes into no log.
     for known in envelope.to().iter().map(AsRef::<str>::as_ref).chain([server.from.as_str(), server.user.as_str()]) {
@@ -372,17 +391,31 @@ fn broke(e: &SmtpError, going: bool, server: &Server, envelope: &Envelope) -> Fa
             said = said.replace(known, "<address>");
         }
     }
-    let said = crate::models::cut(&crate::log::scrub(&one_line(&said)), REFUSAL_AT_MOST);
-    Failed { said: format!("The mail server refused the email: {code} {said}"), miss: None }
+    Some(format!("{code} {}", crate::models::cut(&crate::log::scrub(&one_line(&said)), REFUSAL_AT_MOST)))
+}
+
+/// What a command that was answered with a no, or not at all, says.
+fn broke(e: &SmtpError, going: bool, server: &Server, envelope: &Envelope) -> Failed {
+    match refusal(e, server, envelope) {
+        Some(said) => Failed { said: format!("The mail server refused the email: {said}"), miss: None },
+        None => failed(if going { NOT_CONFIRMED } else { UNREACHABLE }, Miss::Silent),
+    }
 }
 
 /// MAIL, RCPT and DATA by hand: `going` is set once the message itself is on its way, when no
-/// answer no longer means that nothing was sent.
-async fn deliver(conn: &mut AsyncSmtpConnection, server: &Server, envelope: &Envelope, message: &[u8], going: &mut bool) -> Result<(), Failed> {
+/// answer no longer means that nothing was sent. A recipient the server refuses does not keep the email from the others.
+async fn deliver(conn: &mut AsyncSmtpConnection, server: &Server, envelope: &Envelope, message: &[u8], going: &mut bool) -> Result<Sent, Failed> {
     let no = |e: SmtpError, going: bool| broke(&e, going, server, envelope);
     conn.command(Mail::new(envelope.from().cloned(), vec![])).await.map_err(|e| no(e, false))?;
-    for to in envelope.to() {
-        conn.command(Rcpt::new(to.clone(), vec![])).await.map_err(|e| no(e, false))?;
+    let all = envelope.to().len();
+    let (mut refused, mut why) = (vec![], String::new());
+    for (at, to) in envelope.to().iter().enumerate() {
+        let Err(e) = conn.command(Rcpt::new(to.clone(), vec![])).await else { continue };
+        let Some(said) = refusal(&e, server, envelope).filter(|_| refused.len() + 1 < all) else { return Err(no(e, false)) };
+        if refused.is_empty() {
+            why = said;
+        }
+        refused.push((at + 1).to_string());
     }
     // A positive answer of another kind means the two are out of step: nothing more is written.
     let go_on = conn.command(Data).await.map_err(|e| no(e, false))?;
@@ -394,20 +427,24 @@ async fn deliver(conn: &mut AsyncSmtpConnection, server: &Server, envelope: &Env
     if done.code().severity != Severity::PositiveCompletion {
         return Err(failed(NOT_CONFIRMED, Miss::Silent));
     }
-    Ok(())
+    Ok(match refused.len() {
+        0 => Sent::default(),
+        // By its place: no address goes into the log.
+        n => Sent { refused: n, said: format!("Refused by the mail server: recipient {} of {all} ({why})", refused.join(", ")) },
+    })
 }
 
 /// Sends the email once; it is never sent a second time by itself.
-pub async fn send(server: &Server, letter: &Letter) -> Result<(), Failed> {
+pub async fn send(server: &Server, letter: &Letter) -> Result<Sent, Failed> {
     let message = message(server, letter)?;
     let bytes = message.formatted();
     let mut conn = opened(server).await?;
     let mut going = false;
     let done = tokio::time::timeout(SEND_WITHIN, deliver(&mut conn, server, message.envelope(), &bytes, &mut going)).await;
     match done {
-        Ok(Ok(())) => {
+        Ok(Ok(sent)) => {
             quit(conn).await;
-            Ok(())
+            Ok(sent)
         }
         Ok(Err(why)) => Err(why),
         Err(_) => Err(failed(if going { NOT_CONFIRMED } else { SILENT }, Miss::Silent)),
@@ -430,6 +467,8 @@ pub(crate) mod tests {
             Accept,
             RefuseSignIn,
             RefuseRecipient,
+            /// Refuses the address "ops@…" alone.
+            RefuseOne,
             /// Takes the message and never answers.
             SilentAfterData,
         }
@@ -466,7 +505,7 @@ pub(crate) mod tests {
                     "EHLO" => "250-vms.example\r\n250-8BITMIME\r\n250 AUTH PLAIN LOGIN\r\n",
                     "AUTH" if mood == Mood::RefuseSignIn => "535 5.7.8 Credentials invalid\r\n",
                     "AUTH" => "235 2.7.0 ok\r\n",
-                    "RCPT" if mood == Mood::RefuseRecipient => "550 5.1.1 No such user\r\n",
+                    "RCPT" if mood == Mood::RefuseRecipient || (mood == Mood::RefuseOne && line.contains("<ops@")) => "550 5.1.1 No such user\r\n",
                     "DATA" => {
                         if write.write_all(b"354 go on\r\n").await.is_err() {
                             return;
@@ -533,7 +572,7 @@ pub(crate) mod tests {
         use base64::Engine;
         let stand = smtp::stand_in().await;
         let pictures = vec![picture("Front door", Ok(picture_bytes())), picture("Yard", Err("This camera is disabled"))];
-        assert_eq!(send(&server(stand.port, Security::None), &letter(pictures)).await, Ok(()));
+        assert_eq!(send(&server(stand.port, Security::None), &letter(pictures)).await, Ok(Sent::default()));
         let commands = stand.commands().join("\n");
         assert!(commands.contains("MAIL FROM:<vms@vms.example>") && commands.contains("RCPT TO:<ops@vms.example>") && commands.contains("RCPT TO:<night@vms.example>"), "{commands}");
         assert!(commands.contains("AUTH PLAIN "), "{commands}");
@@ -598,6 +637,11 @@ pub(crate) mod tests {
         *stand.mood.lock().unwrap() = Mood::RefuseRecipient;
         let refused = send(&server, &letter(vec![])).await.unwrap_err();
         assert_eq!((refused.said.as_str(), refused.miss), ("The mail server refused the email: 550 5.1.1 No such user", None));
+        assert!(!refused.unsent() && !failed(REFUSED_SIGN_IN, Miss::SignIn).unsent() && !failed(NOT_CONFIRMED, Miss::Silent).unsent() && failed(UNREACHABLE, Miss::Connect).unsent());
+        // One of two: the other has the email.
+        *stand.mood.lock().unwrap() = Mood::RefuseOne;
+        assert_eq!(send(&server, &letter(vec![])).await, Ok(Sent { refused: 1, said: "Refused by the mail server: recipient 1 of 2 (550 5.1.1 No such user)".into() }));
+        assert_eq!(stand.messages.lock().unwrap().drain(..).count(), 1);
         *stand.mood.lock().unwrap() = Mood::SilentAfterData;
         assert_eq!(send(&server, &letter(vec![])).await, Err(failed(NOT_CONFIRMED, Miss::Silent)));
         assert_eq!(stand.messages().len(), 1);
