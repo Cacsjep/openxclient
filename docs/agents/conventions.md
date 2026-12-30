@@ -1341,7 +1341,7 @@ and named by the nodes with its id (`connector`, `""` while none is chosen).
 
 **Data points with a source** (`points.rs`): a point without `source` is internal: rules and people write it. One with
 `source` `{connector, what}` (`connected`, `error`, `value`) is written by the service only (409 for a change or deletion by `/api/points`; refused as the point of a "Data
-point" action, but for a `value` that is `writable`) and shown everywhere as `<connector> / <name>` (`shown`), also in `{point:…}`.
+point" action, but for a `value` that is `writable`) and shown everywhere as `<connector> / <name>` (`shown`; in the dialogs of nodes and where one is chosen with the kind of the connector, `Meter (Modbus) / Power`, `pointWords`), also in `{point:…}`.
 
 - `state`: `waiting` (never read), `good`, `old` (its value is not current, `since` then). "Compare" does not know one that is
   not `good`: "Only if" stops there and says so. A place takes the last value of an old one; one never read refuses the action.
@@ -1575,8 +1575,9 @@ and watched.
 - **The form** is one grid: every row has its label in a column of one width and its controls from one edge to the
   other (`.xr-rows`). Where a kind has groups they are parts with a caption ("HTTP request arrives": Node, Address,
   Sign-in, Values; "Send an HTTP request": Node, Request, Body, Sign-in). What there are several of (headers, picked values) is a table with a head row, one line each, an icon alone
-  to take it out and "Add …" below. A number with a unit holds it in the field. Hints are quiet, places are chips at the
-  foot of their part; orange and red are for what is wrong or missing. "Only if" and "Any of" have nothing to set: they
+  to take it out and "Add …" below. A number with a unit holds it in the field. Hints are quiet. What belongs to one field
+  (a hint, an error, its places) is given to its `row`, so it stands 4 px below the field; places for several fields are
+  chips at the foot of their part; orange and red are for what is wrong or missing. "Only if" and "Any of" have nothing to set: they
   list what is wired into them, each with its words ("Only if" its conditions only).
 - **The node's own buttons** stand at the left of the dialog's foot (Run now of an action,
   Press of a button, Test of what starts a rule), off with the reason as tip and beside them: "Apply and save first"

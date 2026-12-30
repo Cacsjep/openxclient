@@ -47,7 +47,7 @@ export async function editConnector(c, kind) {
   const tls = toggle('Encryption (TLS)', c?.tls);
   const mqttPort = text('Port', String((c?.kind === 'mqtt' && c.port) || MQTT_PORTS[!!c?.tls]), { type: 'number' });
   const anyCertificate = toggle('Allow untrusted certificate', c?.anyCertificate);
-  const trusting = h('p', { class: 'sec' }, 'Self-signed, expired and wrong certificates are accepted: whoever is on the way can read and change the messages and the password.');
+  const trusting = h('p', { class: 'ak-fh' }, 'Self-signed, expired and wrong certificates are accepted: whoever is on the way can read and change the messages and the password.');
   const user = text('User', c?.user, { maxlength: '100' });
   const password = unfilled(text('Password', '', { type: 'password', maxlength: '500', placeholder: c?.secret?.set ? 'Set. Type a new one to replace it.' : '' }));
   const statusTopic = text('Status topic', c?.statusTopic, { maxlength: '300', hint: 'Optional. “online” is kept there while connected, “offline” when not.' });
@@ -77,7 +77,7 @@ export async function editConnector(c, kind) {
 
   const rest = h('div', { class: 'xr-rest' });
   // Shown and hidden, not drawn anew: the switch that is pressed keeps the focus.
-  const unchecked = h('div', {}, anyCertificate, trusting);
+  const unchecked = h('div', { class: 'xr-trust' }, anyCertificate, trusting);
   const showTrust = () => { unchecked.hidden = !tls.checked; trusting.hidden = !anyCertificate.checked; };
   const draw = () => {
     host.setAttribute('placeholder', of === 'mqtt' ? '192.0.2.20' : '192.0.2.10');

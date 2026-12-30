@@ -2409,13 +2409,15 @@ ak-dialog.xr-dlg.xr-helped dialog.ak-dialog { width: min(940px, calc(100vw - 32p
 .xr-dlg .ak-dialog > header small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .xr-dlg .xr-q[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 28%, transparent); }
 .xr-rest { display: flex; flex-direction: column; gap: 14px; } .xr-rest > ak-field { width: auto; } /* the fields of a kind of connector, as those above them in the dialog */
+.xr-trust { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; } .xr-trust > p { margin: 0; }
 .xr-dlg .ak-dialog > .ak-body { overflow: hidden; padding: 4px 20px 14px; }
 .xr-cols { flex: 1 1 auto; min-height: 0; display: flex; gap: 14px; --xr-label: 104px; }
 .xr-form { flex: 55 1 0; min-width: 0; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 2px; }
 .xr-sect > .cap { margin: 0 0 6px; color: var(--accent); }
 .xr-rows { display: flex; flex-direction: column; gap: 4px; }
 /* One grid for every row: the label in its column, the controls from one edge of theirs to the other. */
-.set-rows.xr-rows > .row { display: grid; grid-template-columns: var(--xr-label) minmax(0, 1fr); gap: 8px; align-items: start; }
+/* The room below a row is its padding, not a least height: a row made taller by what is under its field keeps it too. */
+.set-rows.xr-rows > .row { display: grid; grid-template-columns: var(--xr-label) minmax(0, 1fr); gap: 8px; align-items: start; min-height: 0; padding-bottom: 10px; }
 .set-rows.xr-rows > .row > .cam-key { display: flex; align-items: center; min-height: var(--ctl-s); max-width: none; overflow-wrap: anywhere; }
 .set-rows.xr-rows > .row > .cam-ctl { display: block; max-width: none; margin: 0; padding: 0; }
 .xr-control { display: flex; flex-direction: column; justify-content: center; gap: 6px; min-width: 0; min-height: var(--ctl-s); }
@@ -2440,9 +2442,13 @@ ak-dialog.xr-dlg.xr-helped dialog.ak-dialog { width: min(940px, calc(100vw - 32p
 .xr-url { flex: 1; min-width: 0; font-size: 12px; overflow-wrap: anywhere; user-select: all; }
 .xr-wired { margin: 0; padding: 0; list-style: none; }
 .xr-wired > li { display: flex; align-items: center; gap: 8px; min-height: var(--ctl-s); font-size: 13px; overflow-wrap: anywhere; } .xr-wired svg { width: 14px; height: 14px; }
-.xr-rows > .xr-note { margin-left: calc(var(--xr-label) + 8px); }
-.xr-rows > .xr-note:not(.bad) { color: var(--sec); }
-.xr-rows > .xr-places { margin-left: 0; }
+/* What belongs to one field stands in its row, 4 px below it; what belongs to several is a line below their rows. */
+.xr-rows :is(ak-field, ak-select) { gap: 4px; }
+.xr-control > :is(.xr-note, .ak-fh) { margin: -2px 0 0; padding-left: 4px; }
+.xr-rows > .xr-note { margin: 0 0 0 calc(var(--xr-label) + 8px); }
+.xr-rows .xr-note:not(.bad) { color: var(--sec); }
+.xr-rows > .xr-places { margin: -6px 0 0; }
+.xr-rows > .xr-places:not(:last-child) { margin-bottom: 10px; }
 .xr-places { display: flex; flex-wrap: wrap; gap: 4px; }
 .xr-places > span { flex-basis: 100%; }
 .xr-places > code { font-family: var(--mono); font-size: 11px; user-select: all; }

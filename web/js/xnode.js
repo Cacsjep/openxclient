@@ -13,7 +13,7 @@ import { connectorName, kindOf, pickPoint, shownName, writable } from './xpoints
 import { keeps } from './xsecret.js';
 import { problems, META, MQTT } from './xcheck.js';
 import { pickFromRecordings } from './xmeta.js';
-import { xconnectorsList, xconnectorsError } from './xstore.js';
+import { xconnectorsList, xconnectorsError, pointWords } from './xstore.js';
 import { addressOf, editConnector } from './xconnectors.js';
 
 export const LABEL_AT_MOST = 60;
@@ -42,6 +42,12 @@ function whoWords(who) {
   const one = users.length === 1 && (S.data.users || []).find((u) => lower(u.sid) === lower(users[0]));
   return [users.length ? (one ? one.displayName : `${users.length} ${users.length === 1 ? 'user' : 'users'}`) : '',
     groups.length ? `${groups.length} ${groups.length === 1 ? 'group' : 'groups'}` : ''].filter(Boolean).join(' and ');
+}
+
+/** What stands beside the title of a node's dialog: its data point with its connector, else what it is called. */
+export function headWords(node) {
+  const p = (node.kind === 'compare' || node.kind === 'point') && node.point ? pointOf(node.point) : null;
+  return p ? pointWords(p) : node.label || '';
 }
 
 /** What the list knows of the data point a node names; nothing while it is not there. Never stored. */
@@ -282,9 +288,8 @@ function eventRows(now, set, put, alive, ui) {
           failed = '';
         } catch (e) { failed = e.message; }
         draw();
-      })),
-      node.event && def ? row('Sources', control('startEventSources', def, node.sources, (x) => { set({ sources: (Array.isArray(x) ? x : x ? [x] : []).map(({ type, id }) => (id === undefined ? { type } : { type, id: lower(id) })) }); }, { none: 'Any', label: 'Sources' }), ui.noted('sources')) : null,
-      failed ? h('p', { class: 'xr-note bad' }, failed) : null));
+      }), failed ? h('p', { class: 'xr-note bad' }, failed) : null),
+      node.event && def ? row('Sources', control('startEventSources', def, node.sources, (x) => { set({ sources: (Array.isArray(x) ? x : x ? [x] : []).map(({ type, id }) => (id === undefined ? { type } : { type, id: lower(id) })) }); }, { none: 'Any', label: 'Sources' }), ui.noted('sources')) : null));
   };
   draw();
   if (now().event) sourcesOf().then(draw, (e) => { failed = e.message; draw(); });
@@ -361,13 +366,13 @@ function connectorRows(kind, now, set, connectors, alive, draw) {
   const list = (all || []).filter((c) => c.kind === kind);
   const chosen = list.find((c) => lower(c.id) === lower(id));
   const options = [['', 'Choose…'], ...(id && !chosen ? [[id, all ? 'Gone' : '…']] : []), ...list.map((c) => [c.id, c.enabled ? c.name : `${c.name} (off)`]), [NEW_CONNECTOR, 'New connector…']];
-  return [choice('Connector', options, chosen?.id || id, async (v) => {
+  const said = chosen ? (addressOf(chosen) === chosen.name ? null : h('p', { class: 'xr-note sec' }, addressOf(chosen))) : !all && xconnectorsError() ? h('p', { class: 'xr-note bad' }, xconnectorsError()) : null;
+  return choice('Connector', options, chosen?.id || id, async (v) => {
     if (v !== NEW_CONNECTOR) { set({ connector: v }); draw(); return; }
     draw(); // the choice stays as it was until one is made
     const made = await editConnector(null, kind);
     if (made && alive()) { set({ connector: made.id }); draw(); }
-  }),
-  chosen ? (addressOf(chosen) === chosen.name ? null : h('p', { class: 'xr-note sec' }, addressOf(chosen))) : !all && xconnectorsError() ? h('p', { class: 'xr-note bad' }, xconnectorsError()) : null];
+  }, said);
 }
 
 // ---------- the two MQTT nodes
@@ -384,7 +389,7 @@ export function toggle(label, on, set) {
 
 /** "MQTT message arrives" and "Send MQTT message". */
 function mqttRows(kind, now, set, put, names, ui, connectors, alive) {
-  const topicRow = (placeholder) => row('Topic', ui.mark('topic', field('Topic', now().topic, (v) => set({ topic: v }), { maxlength: String(MQTT.topic), placeholder })));
+  const topicRow = (placeholder, ...more) => row('Topic', ui.mark('topic', field('Topic', now().topic, (v) => set({ topic: v }), { maxlength: String(MQTT.topic), placeholder })), ...more);
   const qosRow = () => choice('QoS', QOS, String(now().qos || 0), (v) => set({ qos: Number(v) }));
   const draw = () => {
     const node = now();
@@ -415,8 +420,7 @@ function mqttRows(kind, now, set, put, names, ui, connectors, alive) {
     put(
       sect('Node', nameRow(ui, now, set)),
       broker,
-      sect('Message', topicRow('site/+/door'),
-        h('p', { class: 'xr-note sec' }, '+ stands for one level, # at the end for all below.'),
+      sect('Message', topicRow('site/+/door', h('p', { class: 'xr-note sec' }, '+ stands for one level, # at the end for all below.')),
         qosRow()),
       sect('Values', table(['Name', 'Taken from', 'Path'], picks.map((x, i) => ({
         key: `value-${i}`,
@@ -635,8 +639,8 @@ function httpRows(now, set, put, stored, names, ui) {
       sect('Node', nameRow(ui, now, set)),
       sect('Request', choice('Method', [['GET', 'GET'], ['POST', 'POST']], node.method, (method) => { set({ method }); draw(); }),
         row('Address', ui.mark('url', field('Address', node.url, (v) => set({ url: v }), { maxlength: '2000', placeholder: 'https://vms.example/path?rule={rule}' }))),
-        row('Allow untrusted certificate', secure),
-        node.anyCertificate ? h('p', { class: 'xr-note sec' }, 'Self-signed, expired and wrong certificates are accepted: whoever is on the way can read and change what is sent.') : null,
+        row('Allow untrusted certificate', secure,
+          node.anyCertificate ? h('p', { class: 'xr-note sec' }, 'Self-signed, expired and wrong certificates are accepted: whoever is on the way can read and change what is sent.') : null),
         row('Headers', headerTable, headers.length < HEADERS_AT_MOST ? addOne('Add a header', () => { change([...(now().headers || []), { name: '', value: '' }]); draw(); }) : null),
         node.method === 'POST' ? null : filled),
       node.method === 'POST' ? sect('Body', choice('Body is', BODIES, node.content || 'json', (content) => set({ content })),
@@ -699,9 +703,8 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
       };
       const ons = [['value', 'The value changes'], ['on', 'It goes on'], ['off', 'It goes off'], ['lost', 'Its value is no longer current'], ['back', 'Its value is current again']];
       put(sect(null, nameRow(ui, now, set),
-        row('Data point', chooser(p ? shownName(p) : n.point ? 'Gone' : 'None', 'Choose the data point', choose)),
-        choice('Starts when', ons.filter(([on]) => offered(on, p)), n.on || 'value', (on) => set({ on })),
-        ui.noted('on'),
+        row('Data point', chooser(p ? pointWords(p) : n.point ? 'Gone' : 'None', 'Choose the data point', choose)),
+        choice('Starts when', ons.filter(([on]) => offered(on, p)), n.on || 'value', (on) => set({ on }), ui.noted('on')),
         row('Value name', ui.mark('valueName', field('Value name', n.name, (v) => set({ name: v }), { maxlength: '24' })))));
     };
     draw();
@@ -712,16 +715,16 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
       const n = now();
       // One of a connector that is only read is not offered to be changed.
       const list = points().filter((p) => kind === 'compare' || writable(p) || lower(p.id) === lower(n.point));
-      const known = list.map((p) => [String(p.id), p.unit ? `${shownName(p)} (${p.unit})` : shownName(p)]);
+      const known = list.map((p) => [String(p.id), p.unit ? `${pointWords(p)}, ${p.unit}` : pointWords(p)]);
       const chosen = known.find(([id]) => lower(id) === lower(n.point))?.[0];
       const picked = list.find((p) => String(p.id) === chosen);
       const of = picked ? kindOf(picked) : nodeKind(n); // the kind of the point decides what may be done with it
-      const pointRow = choice('Data point', [['', 'Choose…'], ...(n.point && !chosen ? [[n.point, 'Gone']] : []), ...known], chosen || n.point, (id) => {
+      const pointRow = (...more) => choice('Data point', [['', 'Choose…'], ...(n.point && !chosen ? [[n.point, 'Gone']] : []), ...known], chosen || n.point, (id) => {
         const p = list.find((x) => String(x.id) === id);
         set({ point: id, label: cut(shownName(p)), ...(p && kindOf(p) !== nodeKind(now()) ? FRESH[kind][kindOf(p)] : {}) });
         draw();
-      });
-      const textRow = (label) => row(label, ui.mark('text', field(label, n.text, (v) => set({ text: v.slice(0, 200) }), { maxlength: '200' })));
+      }, ...more);
+      const textRow = (label, ...more) => row(label, ui.mark('text', field(label, n.text, (v) => set({ text: v.slice(0, 200) }), { maxlength: '200' })), ...more);
       // What a picked value may stand in for, once the rule picks one.
       const names = pickNames(nodes());
       const pickRow = (name, key) => pickChoice(ui, key, names, name, (v) => { set({ [key]: v }); draw(); });
@@ -739,9 +742,9 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
           });
           return put(sect(null, subject, pickRow(n.pick, 'pick'), is, n.is === 'missing' ? null : n.is === 'exactly' ? textRow('Text') : number(ui, 'Value', 'value', n.value, (v) => set({ value: v }))));
         }
-        if (of === 'switch') return put(sect(null, subject, pointRow, choice('Is', [['on', 'On'], ['off', 'Off']], n.is, (v) => set({ is: v }))));
-        if (of === 'text') return put(sect(null, subject, pointRow, textRow('Is exactly')));
-        return put(sect(null, subject, pointRow, choice('Is', Object.entries(RELATIONS), n.is, (v) => set({ is: v })),
+        if (of === 'switch') return put(sect(null, subject, pointRow(), choice('Is', [['on', 'On'], ['off', 'Off']], n.is, (v) => set({ is: v }))));
+        if (of === 'text') return put(sect(null, subject, pointRow(), textRow('Is exactly')));
+        return put(sect(null, subject, pointRow(), choice('Is', Object.entries(RELATIONS), n.is, (v) => set({ is: v })),
           number(ui, 'Value', 'value', n.value, (v) => set({ value: v }))));
       }
       const fromPick = n.from !== undefined;
@@ -754,13 +757,13 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
       }) : null);
       if (of === 'switch') {
         const ops = [['on', 'Switch on'], ['off', 'Switch off'], ['toggle', 'Switch over'], ...(names.length || fromPick ? [['set', 'Set from a picked value']] : [])];
-        return put(sect(null, pointRow, device, ui.noted('point'), choice('Does', ops, n.op, (v) => { set({ op: v, from: v === 'set' ? now().from ?? '' : undefined }); draw(); }),
+        return put(sect(null, pointRow(ui.noted('point'), device), choice('Does', ops, n.op, (v) => { set({ op: v, from: v === 'set' ? now().from ?? '' : undefined }); draw(); }),
           n.op === 'set' ? pickRow(n.from, 'from') : null));
       }
       if (of === 'text') {
-        return put(sect(null, pointRow, ui.noted('point'), takes({ text: '' }), fromPick ? pickRow(n.from, 'from') : [textRow('Set to'), places('in the text', names)]));
+        return put(sect(null, pointRow(ui.noted('point')), takes({ text: '' }), fromPick ? pickRow(n.from, 'from') : textRow('Set to', places('in the text', names))));
       }
-      return put(sect(null, pointRow, device, ui.noted('point'), choice('Does', [['up', 'Count up'], ['down', 'Count down'], ['set', 'Set to']], n.op, (v) => { set({ op: v, value: v === 'set' ? 0 : 1, from: undefined }); draw(); }),
+      return put(sect(null, pointRow(ui.noted('point'), device), choice('Does', [['up', 'Count up'], ['down', 'Count down'], ['set', 'Set to']], n.op, (v) => { set({ op: v, value: v === 'set' ? 0 : 1, from: undefined }); draw(); }),
         n.op === 'set' ? takes({ value: 0 }) : null,
         fromPick ? pickRow(n.from, 'from') : number(ui, n.op === 'set' ? 'Value' : 'By', 'value', n.value ?? (n.op === 'set' ? 0 : 1), (v) => set({ value: v }))));
     };
@@ -773,8 +776,7 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
   if (kind === 'wait') return put(sect(null, number(ui, 'Wait', 'for', n.for, (v) => set({ for: v }), { min: 1, max: 3600, unit: 's' })));
   if (kind === 'bookmark') {
     return put(sect('Bookmark', oneThing({ label: 'Camera', type: 'cameras', id: n.camera, pick: (id, name) => set({ camera: id, label: cut(`Bookmark on ${name}`) }), alive }),
-      row('Headline', ui.mark('header', field('Headline', n.header, (v) => set({ header: v.slice(0, 100) }), { maxlength: '100' }))),
-      places('in the headline', pickNames(nodes()))),
+      row('Headline', ui.mark('header', field('Headline', n.header, (v) => set({ header: v.slice(0, 100) }), { maxlength: '100' })), places('in the headline', pickNames(nodes())))),
       sect('Time', number(ui, 'Before', 'before', n.before, (v) => set({ before: v }), { min: 0, max: 3600, unit: 's' }),
         number(ui, 'After', 'after', n.after, (v) => set({ after: v }), { min: 0, max: 3600, unit: 's' })));
   }

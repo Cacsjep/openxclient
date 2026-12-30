@@ -6,7 +6,7 @@ import { post, put, del } from './api.js';
 import { formDialog, confirmDialog, menuAt, working } from './ui.js';
 import { pickDialog } from './picker.js';
 import { rekey } from './nav.js';
-import { readPoints, loadPoints, xpointsList, xpointsError, whenXPointsChange, freeName, shownName } from './xstore.js';
+import { readPoints, loadPoints, xpointsList, xpointsError, whenXPointsChange, freeName, shownName, connectorWords } from './xstore.js';
 
 export { shownName };
 /** The name of the connector a data point belongs to; '' of an internal one. */
@@ -54,7 +54,7 @@ export async function pickPoint(now = '') {
   const by = new Map(list.map((p) => [String(p.id).toLowerCase(), p]));
   // Internal ones have no heading and so come first; those of a connector stand under its name.
   const got = await pickDialog({ title: 'Data point', many: false, need: 'Choose one.', placeholder: 'Search data points…', empty: 'No data point matches.', label: 'Data points', picked: new Set(by.has(now) ? [now] : []),
-    items: [...by].map(([id, p]) => ({ id, name: p.name, group: connectorName(p) || undefined, search: shownName(p), sub: valueWords(p), icon: 'database' })) });
+    items: [...by].map(([id, p]) => ({ id, name: p.name, group: connectorWords(p) || undefined, search: `${shownName(p)} ${connectorWords(p)}`, sub: valueWords(p), icon: 'database' })) });
   return got?.length ? { ...by.get(got[0].id), id: got[0].id } : null;
 }
 

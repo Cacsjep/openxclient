@@ -4,7 +4,7 @@
 import { h, fill, icon, kept, keep, dated, copyText } from './util.js';
 import { formDialog } from './ui.js';
 import { S, onReset } from './state.js';
-import { nodeForm, hookAddress } from './xnode.js';
+import { nodeForm, hookAddress, headWords } from './xnode.js';
 import { kindName, familyName, ICONS } from './xcanvas.js';
 import { differs } from './xwords.js';
 import { draftOf } from './xsecret.js';
@@ -119,7 +119,7 @@ export function nodeDialog(id, page) {
   function typed() {
     said = null;
     awaits = null;
-    if (name) name.textContent = copy.label && copy.label !== kindName(kind) ? copy.label : '';
+    if (name) name.textContent = headWords(copy) === kindName(kind) ? '' : headWords(copy);
     refresh();
     drawHelp();
   }
@@ -189,7 +189,7 @@ export function nodeDialog(id, page) {
         save.focus(); // what is half typed in a field is taken first
         page.save();
       });
-      name.textContent = copy.label && copy.label !== kindName(kind) ? copy.label : '';
+      name.textContent = headWords(copy) === kindName(kind) ? '' : headWords(copy);
       refresh();
       drawHelp();
     },
