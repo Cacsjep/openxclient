@@ -3,13 +3,13 @@
 // changed or deleted from their menu. What a cell takes and what a new row holds is reckoned in xrows.js.
 import { h, fill, icon, when, toast, matches } from './util.js';
 import { post, put } from './api.js';
-import { confirmDialog, formDialog, menuAt, isMenuKey, sortable } from './ui.js';
+import { confirmDialog, formDialog, menuAt, suggest, isMenuKey, sortable } from './ui.js';
 import { loadPoints, xpointsList, xpointsError, xconnectorsList, connectorTone } from './xstore.js';
 import { pointsOf } from './xconnectors.js';
 import { valueWords, markOld, oldSays, kindOf, removePoint } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
-import { findTopics } from './xfind.js';
-import { isValue, editorOf, cellWords, cellChange, newRows, HOLDS, TABLES, TYPES } from './xrows.js';
+import { findTopics, seenTopics } from './xfind.js';
+import { isValue, editorOf, cellWords, cellChange, newRows, sendTopics, HOLDS, TABLES, TYPES } from './xrows.js';
 import { QOS } from './xwords.js';
 
 // The width is fixed, so that nothing moves when a value changes or a cell is opened; wider than their sum they share the rest.
@@ -255,6 +255,15 @@ export function pointTable() {
     td.classList.remove('xr-bad');
     fill(td, control);
     if (ed.type === 'select') { control.button.focus(); control.open(); } else { control.focus(); control.select(); }
+    if (key === 'to') editing.unsuggest = suggest(control, () => sendTopics(now(pid)?.mqtt?.topic, seenTopics(id)), taken);
+  }
+
+  /** What was chosen from a list is stored at once. */
+  function taken() {
+    const { td } = editing;
+    if (!commit()) return;
+    td.focus();
+    paint();
   }
 
   /** Takes the control away and draws the cell again. */
@@ -262,6 +271,7 @@ export function pointTable() {
     const ed = editing;
     if (!ed) return;
     editing = null;
+    ed.unsuggest?.();
     const row = rows.get(ed.pid);
     const p = now(ed.pid);
     if (row && p) drawRow(row, p);
@@ -345,12 +355,7 @@ export function pointTable() {
   function changed(e) {
     const tr = e.target.closest('tr');
     if (e.target.matches('ak-switch')) save(tr.dataset.id, 'writable', !!e.target.checked);
-    else if (editing && e.target === editing.control && e.target.matches('ak-select')) {
-      const { td } = editing;
-      commit();
-      td.focus();
-      paint();
-    }
+    else if (editing && e.target === editing.control && e.target.matches('ak-select')) taken();
   }
 
   /** The next cell that can be edited, `by` 1 or -1, over the rows as they are shown. */

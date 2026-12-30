@@ -407,7 +407,8 @@ no longer current until their next message.
 
 ### Change a value
 
-Give the data point the topic its device takes commands on under **Send to**, such as `site/lamp/set`. The action **Change a data point** then
+Give the data point the topic its device takes commands on under **Send to**, such as `site/lamp/set`. Most devices
+report on one topic and take commands on another; the field offers likely ones, the manual of the device names the right one. For a device with one topic for both, choose the same. The action **Change a data point** then
 switches or sets it, as it does with a value of a Modbus device. What is sent is the value alone: the number divided by the factor, the word for on or off (`on`
 and `off` when there is none), or the text. A device that wants something else, such as JSON, gets it with [Send MQTT message](#a-rule-sends-a-message).
 

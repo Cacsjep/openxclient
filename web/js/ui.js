@@ -402,6 +402,66 @@ export function menuAt(x, y, items, title = '', { end = false } = {}) {
   setTimeout(() => { if (panel.isConnected) panel.mark(0); }, 0);
 }
 
+let suggests = 0;
+/**
+ * Offers texts below an `ak-field` while the focus is in it: those of `options()` ([{ text, hint? }]) that contain what is typed.
+ * ↑ and ↓ mark one, Enter or a press takes it: the field says "input", then `took` is called. Escape closes the list. Answers
+ * what ends it.
+ */
+export function suggest(el, options, took) {
+  const input = el.querySelector('input');
+  const id = `suggest-${suggests += 1}`;
+  let panel = null;
+  let close = null;
+  let marked = -1;
+  const end = () => {
+    close?.();
+    panel?.remove();
+    panel = close = null;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  };
+  const mark = (at) => {
+    marked = at;
+    [...panel.children].forEach((o, i) => { o.classList.toggle('on', i === at); o.setAttribute('aria-selected', String(i === at)); });
+    input.setAttribute('aria-activedescendant', `${id}-${at}`);
+    panel.children[at].scrollIntoView({ block: 'nearest' });
+  };
+  const take = (text) => { end(); el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); took?.(); };
+  const show = () => {
+    end();
+    const typed = input.value.trim().toLowerCase();
+    const list = options().filter((o) => o.text.toLowerCase().includes(typed) && o.text.toLowerCase() !== typed).slice(0, 8);
+    if (!list.length) return;
+    marked = -1;
+    // Inside the field, so that a press in it does not leave the field.
+    panel = h('div', { class: 'ak-list menu', role: 'listbox', id, 'aria-label': 'Suggestions' }, list.map((o, i) => h('div', { class: `ak-opt${o.hint ? ' has-hint' : ''}`, role: 'option', id: `${id}-${i}`, 'aria-selected': 'false',
+      onpointerdown: (e) => e.preventDefault(), onpointermove: () => { if (marked !== i) mark(i); }, onclick: (e) => { e.stopPropagation(); take(o.text); } }, h('span', {}, o.text, o.hint ? h('small', {}, o.hint) : null))));
+    el.append(panel);
+    close = openPopup(panel, el.querySelector('.ak-fb'), { match: true, gap: 4, onClose: end });
+    input.setAttribute('aria-expanded', 'true');
+  };
+  const keys = (e) => {
+    const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (by) {
+      e.preventDefault();
+      if (!panel) show();
+      if (panel) mark((marked < 0 ? (by > 0 ? 0 : panel.children.length - 1) : marked + by + panel.children.length) % panel.children.length);
+    } else if (e.key === 'Enter' && panel && marked >= 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      take(panel.children[marked].querySelector('span').firstChild.data);
+    }
+  };
+  for (const [name, value] of Object.entries({ role: 'combobox', 'aria-expanded': 'false', 'aria-controls': id, 'aria-autocomplete': 'list' })) input.setAttribute(name, value);
+  input.addEventListener('focus', show);
+  input.addEventListener('input', show);
+  input.addEventListener('blur', end);
+  input.addEventListener('keydown', keys);
+  if (document.activeElement === input) show();
+  return end;
+}
+
 /** The panel of a menu with its keys; a further panel of an entry lies inside it, so a press there is no press outside. */
 function menuPanel(items, title, end, back = null) {
   // What deletes or removes stands apart below a line. Lines only between entries: none at either end and never two together.

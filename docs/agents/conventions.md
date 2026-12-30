@@ -11,6 +11,7 @@ Look here first, and extend what is there before writing a second one:
 | a field for a key that goes to another server (no saved password filled in) | `unfilled` (`ui.js`) |
 | a tooltip | `data-tip` (the kit's, `web\kit\elements\overlay.js`), never `title`; an icon button has the same words as `aria-label` |
 | messages, questions, forms, waiting | `toast` (`util.js`); `confirmDialog`, `formDialog`, `askName` (asks one name), `progressDialog`, `working`, `unsavedDialog`, `loading` (`ui.js`) |
+| texts offered below a field while one types | `suggest(field, options, took)` (`ui.js`) |
 | menus, tables, filters, pages of a list | `menuAt`, `tableComfort`, `sortable`, `sortChoice`, `filterMenu`, `pager`, `downloadButton` (`ui.js`), `findToggle`, `choiceChips` (`util.js`) |
 | a figure, a row or a card of the Overview and the area pages | `figure`, `line`, `card`, `mark` (`status.js`) |
 | a state with icon and word, chips, a fill bar | `said`, `enabledWord`, `tag` / `tags`, `shareBar` (`ui.js`), `stateWord` (a camera's, `live.js`), `CAM_TONE` (`state.js`) |
@@ -1365,7 +1366,8 @@ characters, case ignored; one that is set stands in place of the usual ones, so 
 - **Writing**: the "Data point" action on one with `to` (else refused at save), over the held connection as "Send MQTT message", with the point's QoS and not retained: a number divided by
   `factor`, the word for on or off (`on`, `off` when empty), the text; the value alone, also where `path` is set. The point is not set by us: the device says on `topic` what became of it. `up`, `down` and
   `toggle` go on from the value heard last, so two quick ones may send the same, and are refused while it is not `good`. The row says "Sent: 21.5" or "Sent and confirmed: on".
-  Activity: "MQTT written", entered as "Modbus written" is. For the check of rules that never end it sends to `to`; a `to` or a topic changed later is not checked against the rules there are.
+  Activity: "MQTT written", entered as "Modbus written" is. "Send to" offers (`sendTopics`) the command topics the last "Find topics" heard that share a level, the usual one (`…/state` → `…/set`, `stat/…` → `cmnd/…`, Shelly `…/command`, else `…/set`) and the same topic.
+  For the check of rules that never end it sends to `to`; a `to` or a topic changed later is not checked against the rules there are.
 - A number beyond ±1e12 is refused ("The number is too large"), as a message of another kind; so is one a Modbus register gives
   with its factor.
 - **A kept (retained) message fills it, but its value is no event**; that an `old` one is current again is.

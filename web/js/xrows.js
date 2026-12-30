@@ -162,6 +162,20 @@ export function newRows(last, own, count) {
   return { add };
 }
 
+const COMMAND = /(^|\/)(set|cmnd|cmd|command)(\/|$)/i;
+
+/** What may be the topic a device takes commands on, for one that reports on `topic`: [{ text, hint? }]. `seen`: topics that came at the broker. */
+export function sendTopics(topic, seen = []) {
+  const own = String(topic || '').trim();
+  if (!own) return [];
+  const levels = new Set(own.toLowerCase().split('/').filter(Boolean));
+  const near = seen.filter((t) => t !== own && COMMAND.test(t) && t.toLowerCase().split('/').some((level) => levels.has(level)));
+  const usual = /^stat\//i.test(own) ? own.replace(/^stat\//i, 'cmnd/')
+    : /^shellies\/.+\/relay\/\d+$/i.test(own) ? `${own}/command`
+      : /.\/(state|status)$/i.test(own) ? own.replace(/[^/]+$/, 'set') : `${own}/set`;
+  return [...[...new Set([...near.sort(), usual])].map((text) => ({ text })), { text: own, hint: 'The same topic' }];
+}
+
 // ---------- what "Find topics" found: values { topic, path, kind, said }
 
 const foundId = (v) => `${v.topic}\n${v.path}`;

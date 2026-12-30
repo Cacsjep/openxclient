@@ -2,6 +2,7 @@
 // message each one in it, and makes data points of the ticked ones. What was found stays while it is listened again.
 import { h, toast } from './util.js';
 import { post } from './api.js';
+import { onReset } from './state.js';
 import { formDialog } from './ui.js';
 import { picker } from './picker.js';
 import { loadPoints } from './xstore.js';
@@ -9,6 +10,11 @@ import { field } from './xnode.js';
 import { foundItems, foundRows } from './xrows.js';
 
 const FEW = 20; // so many values at most are all shown at once
+
+const seen = new Map(); // connector → the topics that came at the last search
+onReset(() => seen.clear());
+/** The topics the last "Find topics" of the connector heard, to suggest one. */
+export const seenTopics = (id) => seen.get(String(id)) || [];
 
 /** The dialog for the connector `id`; `own()` gives its data points of now. True when some were made. */
 export async function findTopics(id, own) {
@@ -40,6 +46,7 @@ export async function findTopics(id, own) {
       if (ended) return;
       if (!r.ok) throw new Error(r.said);
       for (const v of r.values) found.set(`${v.topic}\n${v.path}`, v);
+      seen.set(String(id), [...new Set([...found.values()].map((v) => v.topic))]);
       said.textContent = r.more ? 'Only the first 2000 values are shown' : `${found.size} ${found.size === 1 ? 'value' : 'values'}`;
       draw();
     } catch (e) {

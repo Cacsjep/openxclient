@@ -3,13 +3,14 @@
 // in xcheck.js, the service judges.
 import { h, toast } from './util.js';
 import { post, put } from './api.js';
-import { formDialog } from './ui.js';
+import { formDialog, suggest } from './ui.js';
+import { seenTopics } from './xfind.js';
 import { loadPoints, xconnectorsList } from './xstore.js';
 import { row, sect, field, choice, toggle } from './xnode.js';
 import { REGISTER, registerProblems, TOPIC, topicProblems } from './xcheck.js';
 import { kindOf, KIND_WORDS } from './xpoints.js';
 import { onBits, QOS } from './xwords.js';
-import { TABLES, TYPES, ORDERS, WRITTEN, sourceOf, topicOf, isWide } from './xrows.js';
+import { TABLES, TYPES, ORDERS, WRITTEN, sourceOf, topicOf, isWide, sendTopics } from './xrows.js';
 
 /** The dialog of a new point of `connector` (its id), or of `p` to change. */
 export async function editConnectorPoint(connector, p = null) {
@@ -125,10 +126,14 @@ export async function editConnectorPoint(connector, p = null) {
     }
   });
 
+  let unsuggest;
   const done = await formDialog({
     title: p ? `Data point “${p.name}”` : 'New data point',
     body: [body],
-    ready: ({ save }) => save.parentElement.prepend(h('span', { class: 'xr-runbar at-start' }, read, got)),
+    ready: ({ save }) => {
+      save.parentElement.prepend(h('span', { class: 'xr-runbar at-start' }, read, got));
+      if (heard) unsuggest = suggest(fields.to, () => sendTopics(m.topic, seenTopics(connector)));
+    },
     primary: { label: p ? 'Save' : 'Create', run: async () => {
       const n = name.trim();
       if (!n) throw new Error('A name is needed.');
@@ -140,5 +145,6 @@ export async function editConnectorPoint(connector, p = null) {
     } },
   });
   asked += 1;
+  unsuggest?.();
   if (done && !p) toast(`Created data point “${name.trim()}”`);
 }

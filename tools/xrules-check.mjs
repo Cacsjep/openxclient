@@ -9,7 +9,7 @@ import { differs, switched } from '../web/js/xwords.js';
 import { wiringLacks, unfinished, rangeSays, nextRange } from '../web/js/xcheck.js';
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
 import { problems, connectorProblems, registerProblems, REGISTER, topicProblems, TOPIC, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches } from '../web/js/xcheck.js';
-import { newRows, nextName, cellChange, editorOf, foundItems, foundRows } from '../web/js/xrows.js';
+import { newRows, nextName, cellChange, editorOf, foundItems, foundRows, sendTopics } from '../web/js/xrows.js';
 import { pickNames, liveStatus, runStatus, changeWords, CHANGES } from '../web/js/xwords.js';
 import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
@@ -179,6 +179,15 @@ assert.deepEqual(register({ table: 'coil', type: 'float32', address: 65535, fact
   assert.ok(editorOf(door, 'factor') === null && cellChange(door, 'off', 'open').said);
   assert.equal(cellChange(door, 'holds', 'number').body.mqtt.on, '');
   assert.equal(cellChange(door, 'to', ' a/set ').body.mqtt.to, 'a/set');
+}
+// What "Send to" offers: what came at the broker and shares a level, the usual one of the maker, the same topic.
+{
+  const offered = (...x) => sendTopics(...x).map((o) => o.text);
+  assert.deepEqual(offered('site/lamp/state'), ['site/lamp/set', 'site/lamp/state']);
+  assert.deepEqual(offered('zigbee2mqtt/lamp', ['zigbee2mqtt/lamp/set', 'zigbee2mqtt/door', 'other/set']), ['zigbee2mqtt/lamp/set', 'zigbee2mqtt/lamp']);
+  assert.deepEqual(offered('stat/lamp/POWER')[0], 'cmnd/lamp/POWER');
+  assert.deepEqual(offered('shellies/x/relay/0')[0], 'shellies/x/relay/0/command');
+  assert.deepEqual([offered(''), offered('state')], [[], ['state/set', 'state']]);
 }
 // What "Find topics" found: folders for JSON, what is there locked, and names of their own.
 {
