@@ -445,11 +445,12 @@ impl XRules {
     /// One message of a "Send MQTT message" node: over the held connection, else over one of its
     /// own. It is sent once.
     pub(super) async fn publish(&self, connector: Uuid, broker: &xmqtt::Broker, message: xmqtt::Message) -> Result<String, String> {
-        if let Some(why) = self.not_connected(connector, "broker") {
-            return Err(why);
-        }
         let link = self.links().get(&connector).filter(|link| !link.is_closed()).cloned();
         let Some(link) = link else {
+            // Over a connection that is open it is sent, whatever is said of the broker.
+            if let Some(why) = self.not_connected(connector, "broker") {
+                return Err(why);
+            }
             let done = if message.qos == 0 { "Sent" } else { "Sent and confirmed" };
             return xmqtt::once(broker, Some(&message)).await.map(|()| done.to_string());
         };

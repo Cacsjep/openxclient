@@ -1545,6 +1545,14 @@ impl XRules {
         if !run.waiting.is_empty() {
             self.clock.notify_one();
         }
+        // One run too many, also one that only left its event at a "Wait": nothing of it is carried out.
+        if how.act && storm == Storm::TooMany {
+            let said = format!("Paused for a minute: more than {ACTS_AT_MOST} runs in a minute");
+            crate::warn!("rule paused for a minute {} {}", crate::log::kv("rule", &rule.name), crate::log::kv("said", &said));
+            run.actions.clear();
+            self.row(&rule, &how, said, &run, &[]);
+            return;
+        }
         if run.actions.is_empty() {
             // A run that only waits for more, or was put into a "Wait", is told by the later run.
             let said = match stopped(&run) {
@@ -1568,16 +1576,8 @@ impl XRules {
             self.row(&rule, &how, TEST_ONLY.to_string(), &run, &done);
             return;
         }
-        match storm {
-            Storm::Dropped => return,
-            Storm::TooMany => {
-                let said = format!("Paused for a minute: more than {ACTS_AT_MOST} runs in a minute");
-                crate::warn!("rule paused for a minute {} {}", crate::log::kv("rule", &rule.name), crate::log::kv("said", &said));
-                run.actions.clear();
-                self.row(&rule, &how, said, &run, &[]);
-                return;
-            }
-            Storm::Act => {}
+        if storm != Storm::Act {
+            return;
         }
         self.queue_run(Queued { rule, run, how, latest: Instant::now() + RUN_WAITS_AT_MOST, rid: crate::log::rid(), assistant: crate::log::through_assistant() });
     }
@@ -1967,6 +1967,8 @@ impl XRules {
         let target = connector.modbus().ok_or(NO_CONNECTOR)?;
         let at = format!("{}/{}", rule.id, node.id);
         if let Some(why) = self.not_connected(connector.id, "device") {
+            // Read soon, however seldom it is read: a device that answers again is connected again by that.
+            self.again().insert(point.id);
             self.connectors.trouble(connector.id, connector.modified, Doing::Write, &at, &point.name, &why);
             let what = match (from, op) {
                 (Some(from), _) => format!("{{{from}}}"),
@@ -2491,6 +2493,7 @@ mod tests {
             hub.take(&ev(&n.to_string()), &HashMap::new());
         }
         assert!(hub.status(rule.id).unwrap().paused.is_some(), "one too many pauses the rule, though nothing acted yet");
+        assert!(rows(&hub, 1).await[0].outcome.starts_with("Paused for a minute"), "and the log says so, once");
         let values = points.values();
         hub.tick(now_at(Utc::now().timestamp_millis() + 6000, &values));
         for _ in 0..200 {
@@ -2538,6 +2541,7 @@ mod tests {
         hub.run_now(id, "p").unwrap();
         assert_eq!(rows(&hub, 1).await[0].outcome, "Ran, 1 of 1 failed: Not connected to the device: The device could not be reached");
         assert_eq!(requests(&device), 0);
+        assert!(hub.again().contains(&level), "it is read soon, so that a device that is back is found");
         hub.connectors.said(meter, modified, 1, None);
         hub.run_now(id, "p").unwrap();
         assert_eq!(rows(&hub, 2).await[1].outcome, "Ran: 1 action ok");
