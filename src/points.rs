@@ -664,8 +664,12 @@ impl Points {
             let held = self.held();
             for (at, (id, name, unit, reads)) in changes.into_iter().enumerate() {
                 let Some(mut p) = held.points.get(&id).filter(|p| p.reads().is_some()).cloned() else { return Err((at, Refused::Gone)) };
+                // A register may become a coil and the other way round; what a topic holds stays.
                 if p.kind != reads.kind() {
-                    return Err((at, Refused::Kind));
+                    if p.modbus.is_none() {
+                        return Err((at, Refused::Kind));
+                    }
+                    p.kind = reads.kind();
                 }
                 let renamed = p.name != name;
                 let unit = if p.kind == PointKind::Number { unit } else { String::new() };
@@ -776,6 +780,16 @@ impl Points {
         if differs || first || was != State::Good {
             self.tell();
         }
+    }
+
+    /// Nothing goes wrong any more: the last error is empty, which is no event.
+    pub fn no_error(&self, id: Uuid) {
+        let mut held = self.held();
+        let Held { points, dirty, .. } = &mut *held;
+        let Some(p) = points.get_mut(&id).filter(|p| p.source.is_some_and(|s| s.what == What::Error) && !p.text.is_empty()) else { return };
+        (p.text, p.changed) = (String::new(), Utc::now());
+        dirty.insert(id);
+        self.tell();
     }
 
     /// The connector was switched off: the switch is off, which is known, and no event.
@@ -1077,7 +1091,9 @@ mod tests {
         assert_eq!(add_one(&points, connector, "Connected".into(), String::new(), Reads::Modbus(register.clone())), Err(Refused::Name));
         assert_eq!(points.add("meter / power".into(), String::new(), 0.0), Err(Refused::Name));
         let coil = Register { table: crate::xmodbus::Table::Coil, ..register.clone() };
-        assert_eq!(edit_one(&points, p.id, "Power".into(), String::new(), Reads::Modbus(coil.clone())), Err(Refused::Kind));
+        assert_eq!(edit_one(&points, p.id, "Power".into(), String::new(), Reads::Modbus(coil.clone())).map(|p| (p.kind, p.unit, p.state)), Ok((PointKind::Switch, String::new(), State::Waiting)));
+        let p = edit_one(&points, p.id, "Power".into(), "kW".into(), Reads::Modbus(register.clone())).unwrap();
+        assert_eq!(p.kind, PointKind::Number);
         let relay = add_one(&points, connector, "Relay".into(), "kW".into(), Reads::Modbus(coil)).unwrap();
         assert_eq!((relay.kind, relay.unit.as_str()), (PointKind::Switch, ""));
         points.tell_value(p.id, Now::Number(5.0));

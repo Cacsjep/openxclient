@@ -65,8 +65,7 @@ export async function editConnectorPoint(connector, p = null) {
     show = () => { unitRow.hidden = !numbers(); };
     source = () => ({ mqtt: { topic: m.topic.trim(), qos: m.qos, path: m.path.trim(), stale: m.stale } });
   } else {
-    // A point that is there keeps to bits or to registers, as its kind does.
-    const tableRow = choice('Table', TABLES.filter(([t]) => !p || onBits(t) === onBits(p.modbus.table)), m.table, (v) => { m.table = v; show(); });
+    const tableRow = choice('Table', TABLES, m.table, (v) => { m.table = v; show(); });
     const typeRow = choice('Type', TYPES, m.type, (v) => { m.type = v; show(); });
     const orderRow = choice('Word order', ORDERS, m.order, (v) => { m.order = v; });
     const unitNumber = number('Unit', 'unit');

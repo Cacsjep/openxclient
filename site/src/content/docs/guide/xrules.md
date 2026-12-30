@@ -233,8 +233,8 @@ Every connector has two [data points](#data-points) of its own. Use them as any 
   broker refuses the sign-in, and on again with the next real answer. With a broker that takes the sign-in and drops the connection
   again and again it is off until a connection held for 30 seconds. Starting the service or switching the
   connector yourself starts no rule.
-- **Last error** is what went wrong last: connecting, reading, writing, listening or sending, and for which node. It stays when things work
-  again. An error that goes on counts as one.
+- **Last error** is what went wrong last: connecting, reading, writing, listening or sending, and for which node. It is empty when everything
+  works again, which starts no rule; **Errors** keeps it. An error that goes on counts as one.
 
 **Errors** on the page of the connector lists the last 20 errors since the service started, each with how often it came. For an alarm
 that does not come with every short break, put **Quiet for** between "Connected goes off" and the action.
@@ -258,7 +258,8 @@ register 0, so try one less if a value looks wrong. **Read now** reads it once a
 
 For registers choose the **Type** (16 or 32 bits, with or without sign, or a floating-point number) and for 32 bits
 the **Word order**, which differs from maker to maker. The number read is multiplied with the **Factor**: with 0.1,
-a device that says 215 gives 21.5. A coil or input is on or off.
+a device that says 215 gives 21.5. A coil or discrete input is on or off: it needs only the unit and the address. A data point can change between
+register and coil or input as long as no rule uses it.
 
 **Every** says how often it is read. The first reading after the service starts, or after the connector or the data point is
 changed, starts no rule. Values whose addresses lie side by side in the same table of a unit are read in one request, so many of them keep up

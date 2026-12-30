@@ -12184,7 +12184,6 @@ mod tests {
         let (status, changed) = ask_json(at, "PUT", &path, &me, &change("Load", "holding", 1, &made["modified"])).await;
         assert_eq!((status, &changed["shown"], &changed["modbus"]["address"]), (200, &json!("Meter / Load"), &json!(1)), "{changed}");
         assert_eq!(ask(at, "PUT", &path, &me, &change("Load", "holding", 2, &made["modified"])).await, (409, "This data point was changed by somebody else meanwhile. Open it again to see it as it is now, and make the change there.".into()));
-        assert_eq!(ask(at, "PUT", &path, &me, &change("Load", "coil", 1, &changed["modified"])).await, (400, "The kind of a data point cannot be changed. Make a new one.".into()));
         // Saved as it is: nothing is written and nothing entered.
         let (status, same) = ask_json(at, "PUT", &path, &me, &change("Load", "holding", 1, &changed["modified"])).await;
         assert_eq!((status, &same["modified"]), (200, &changed["modified"]), "{same}");
@@ -12195,12 +12194,17 @@ mod tests {
         let waits = json!({ "name": "Gate", "enabled": false, "nodes": [{ "id": "w", "x": 0, "y": 0, "kind": "changed", "point": made["id"] }] });
         let rule = app.xrules.save(serde_json::from_value(waits).unwrap()).unwrap();
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await, (409, "This data point is used by the rule “Gate”. Take it out of the rule first.".into()));
+        // A register becomes a coil only while no rule counts on a number.
+        let coil = change("Load", "coil", 1, &changed["modified"]);
+        assert_eq!(ask(at, "PUT", &path, &me, &coil).await, (409, "This data point is used by the rule “Gate”, so it stays a number or on/off as it is. Take it out of the rule first.".into()));
         app.xrules.remove(rule.id).unwrap();
+        let (status, turned) = ask_json(at, "PUT", &path, &me, &coil).await;
+        assert_eq!((status, &turned["kind"], &turned["unit"], &turned["state"]), (200, &json!("switch"), &json!(""), &json!("waiting")), "{turned}");
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await, (404, "This data point no longer exists".into()));
         let audit: Vec<(String, String, bool)> = app.store.audit_page("Data point ", 0, 20).0.into_iter().rev().filter(|a| a.detail.starts_with("Meter / ")).map(|a| (a.action, a.detail, a.success)).collect();
         let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
-        assert_eq!(told, [("Data point created", true), ("Data point created", false), ("Data point created", false), ("Data point created", false), ("Data point changed", true), ("Data point changed", false), ("Data point changed", false), ("Data point deleted", false), ("Data point deleted", false), ("Data point deleted", true)], "{audit:?}");
+        assert_eq!(told, [("Data point created", true), ("Data point created", false), ("Data point created", false), ("Data point created", false), ("Data point changed", true), ("Data point changed", false), ("Data point deleted", false), ("Data point deleted", false), ("Data point changed", false), ("Data point changed", true), ("Data point deleted", true)], "{audit:?}");
         assert_eq!((audit[0].1.as_str(), audit[4].1.as_str()), ("Meter / Power: unit 1, holding 0", "Meter / Power: name: \"Power\" -> \"Load\"; address: 0 -> 1"));
     }
 

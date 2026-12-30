@@ -927,6 +927,7 @@ impl XRules {
             live.memory.take_over(held.get(&rule.id).map(|old| (old.rule.as_ref(), &old.memory)), &rule, rule.modified.timestamp_millis());
             held.insert(rule.id, live);
         }
+        self.connectors.rule_changed(rule.id);
         self.changed(rule.id);
         self.tell(Told::Rules);
         Ok(rule)
@@ -935,6 +936,7 @@ impl XRules {
     pub fn remove(&self, id: Uuid) -> Result<(), String> {
         self.store.try_delete_xrule(id)?;
         self.held().remove(&id);
+        self.connectors.rule_changed(id);
         self.changed(id);
         self.tell(Told::Rules);
         Ok(())
@@ -4301,6 +4303,11 @@ mod tests {
         assert_eq!(point(What::Connected).now(), Now::Switch(true));
         assert!(point(What::Error).text.starts_with("Write “Level”: "), "{}", point(What::Error).text);
         assert_eq!(hub.connectors.errors(meter).len(), 1);
+        // It works again: nothing is wrong any more, the list still has it.
+        *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Good;
+        hub.run_now(rule, "p").unwrap();
+        rows(&hub, 2).await;
+        assert_eq!((point(What::Error).text.as_str(), hub.connectors.errors(meter).len()), ("", 1));
     }
 
     #[tokio::test]

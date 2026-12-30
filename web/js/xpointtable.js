@@ -8,7 +8,7 @@ import { loadPoints, xpointsList, xpointsError, xconnectorsList, connectorTone }
 import { pointsOf } from './xconnectors.js';
 import { valueWords, markOld, oldSays, kindOf, KIND_WORDS, removePoint } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
-import { isValue, editorOf, cellWords, cellChange, newRows, TYPES } from './xrows.js';
+import { isValue, editorOf, cellWords, cellChange, newRows, TABLES, TYPES } from './xrows.js';
 import { QOS } from './xwords.js';
 
 const col = (key, label, cls = '') => ({ key, label, cls });
@@ -463,16 +463,13 @@ export function pointTable() {
         { label: 'Delete…', icon: 'trash', danger: true, run: () => remove(list) },
       ];
     }
-    // On/off values and numbers keep to their own tables: offered where all rows are of one of the two.
-    const tables = list.map((i) => editorOf(now(i), 'table')?.options);
-    const oneTable = tables.every((t) => JSON.stringify(t) === JSON.stringify(tables[0]));
     const fits = (key) => list.some((i) => editorOf(now(i), key));
     const set = (key, label, ask) => fits(key) && { label, icon: 'tune', run: () => setMany(list, key, ask) };
     const number = (label, more) => () => h('ak-field', { label, inputmode: 'decimal', ...more });
     const pick = (label, options) => () => h('ak-select', { label, value: String(options[0][0]) }, options.map(([v, words]) => h('option', { value: v }, words)));
     return [
       ...((kind === 'modbus'
-        ? [oneTable && set('table', 'Set table…', pick('Table', tables[0])), set('type', 'Set type…', pick('Type', TYPES)), set('factor', 'Set factor…', number('Factor')), set('every', 'Set interval…', number('Every', { unit: 's' }))]
+        ? [set('table', 'Set table…', pick('Table', TABLES)), set('type', 'Set type…', pick('Type', TYPES)), set('factor', 'Set factor…', number('Factor')), set('every', 'Set interval…', number('Every', { unit: 's' }))]
         : [set('qos', 'Set QoS…', pick('QoS', QOS)), set('stale', 'Set old after…', number('Old after', { unit: 'min', hint: '0: never' }))]).filter(Boolean)),
       { label: 'Delete…', icon: 'trash', danger: true, run: () => remove(list) },
     ];

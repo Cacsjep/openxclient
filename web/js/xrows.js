@@ -38,8 +38,7 @@ export function editorOf(p, key) {
   if (key === 'unit') return (m ? !onBits(m.table) : isNumber(p)) ? text(p.unit, 16) : null;
   if (m) {
     const register = !onBits(m.table);
-    // A point keeps to bits or to registers, as its kind does.
-    if (key === 'table') return pick(m.table, TABLES.filter(([t]) => onBits(t) === onBits(m.table)));
+    if (key === 'table') return pick(m.table, TABLES);
     if (key === 'device') return number(m.unit);
     if (key === 'address') return number(m.address);
     if (key === 'type') return register ? pick(m.type, TYPES) : null;

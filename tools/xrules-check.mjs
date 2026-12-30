@@ -162,6 +162,8 @@ assert.deepEqual(register({ table: 'coil', type: 'float32', address: 65535, fact
   assert.equal(cellChange(p, 'factor', '0,1').body.modbus.factor, 0.1);
   const coil = { ...p, kind: 'switch', modbus: { ...REGISTER, table: 'coil' } };
   assert.ok(['type', 'factor', 'unit', 'order'].every((key) => editorOf(coil, key) === null));
+  // A register becomes a coil in its cell, and loses what a coil has not.
+  assert.deepEqual(cellChange({ ...p, unit: 'kW', modbus: { ...REGISTER, type: 'float32', factor: 2 } }, 'table', 'coil').body, { name: 'A', unit: '', modbus: { ...REGISTER, table: 'coil' } });
   assert.equal(editorOf({ name: 'Connected' }, 'name'), null);
 }
 

@@ -538,12 +538,27 @@ impl Connectors {
         held.going.insert(key, Going { of: of.to_string(), said: said.to_string(), serial });
     }
 
-    /// `at` did what it does: what it failed with before is over.
+    /// `at` did what it does: what it failed with before is over. When nothing of the connector fails
+    /// any more, "Last error" is empty again; `errors` keeps what was.
     pub fn went_well(&self, id: Uuid, modified: DateTime<Utc>, doing: Doing, at: &str) {
         let mut held = self.held();
-        if held.counts(id, modified) {
-            held.going.remove(&(id, doing, at.to_string()));
+        if !held.counts(id, modified) {
+            return;
         }
+        held.going.remove(&(id, doing, at.to_string()));
+        // A data point that is gone is not read well any more either.
+        held.going.retain(|(c, d, at), _| *c != id || *d != Doing::Read || Uuid::parse_str(at).map_or(true, |point| self.points.get(point).is_some()));
+        if !held.going.keys().any(|(c, ..)| *c == id) {
+            if let Some(point) = self.points.of(id, What::Error) {
+                self.points.no_error(point);
+            }
+        }
+    }
+
+    /// A rule was changed or deleted: what its nodes failed to write or send says nothing any more.
+    pub fn rule_changed(&self, rule: Uuid) {
+        let of = format!("{rule}/");
+        self.held().going.retain(|(_, doing, at), _| !matches!(doing, Doing::Write | Doing::Send) || !at.starts_with(&of));
     }
 
     /// The troubles of a connector since the start, the newest first.
@@ -740,6 +755,31 @@ mod tests {
         }
         assert_eq!(hub.errors(c.id).len(), ERRORS_AT_MOST);
         assert_eq!(hub.errors(c.id)[0].of, "a/29");
+    }
+
+    #[test]
+    fn the_last_error_is_empty_again_when_nothing_fails_any_more_and_that_is_no_event() {
+        let (points, hub) = hub_on(temp_store("connectors-error-over"));
+        let c = hub.add("Meter".into(), true, modbus("192.0.2.1", 502)).unwrap();
+        let (_, last) = pair(&points, c.id);
+        let text = || points.get(last).unwrap().text;
+        let trouble = |doing, at: &str| hub.trouble(c.id, c.modified, doing, at, "Level", "The device says: it is busy");
+        let well = |doing, at: &str| hub.went_well(c.id, c.modified, doing, at);
+        let rule = Uuid::new_v4();
+        trouble(Doing::Read, "a");
+        trouble(Doing::Write, &format!("{rule}/n"));
+        let mut rx = points.changes();
+        well(Doing::Read, "a");
+        assert_eq!(text(), "Write “Level”: the device says: it is busy", "the write did not work yet");
+        well(Doing::Write, &format!("{rule}/n"));
+        assert_eq!((text().as_str(), rx.try_recv().is_ok(), hub.errors(c.id).len()), ("", false, 2));
+        // Nor does a rule or a data point that is gone keep it.
+        trouble(Doing::Write, &format!("{rule}/n"));
+        trouble(Doing::Read, &Uuid::new_v4().to_string());
+        assert!(!text().is_empty());
+        hub.rule_changed(rule);
+        well(Doing::Connect, "");
+        assert_eq!(text(), "");
     }
 
     #[test]

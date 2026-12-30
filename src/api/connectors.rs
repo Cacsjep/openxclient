@@ -340,7 +340,7 @@ fn new_point(c: &Connector, asked: PointAsked) -> Result<(String, String, Reads)
 }
 
 /// The point `before` as it was asked to be, checked as a new one, and that nobody changed it meanwhile.
-fn changed_point(c: &Connector, before: &Point, asked: PointAsked) -> Result<(Uuid, String, String, Reads), ApiError> {
+fn changed_point(app: &App, c: &Connector, before: &Point, asked: PointAsked) -> Result<(Uuid, String, String, Reads), ApiError> {
     let seen = must_name_modified(asked.modified)?;
     unchanged_since(Some(seen), before.modified, "This data point", OPEN_AGAIN)?;
     let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST)?;
@@ -350,6 +350,12 @@ fn changed_point(c: &Connector, before: &Point, asked: PointAsked) -> Result<(Uu
         return Err(point_refusal(PointRefused::Kind, &before.shown));
     }
     let reads = reads_of(c, asked.modbus, asked.mqtt, kind, &name)?;
+    // On or off instead of a number, or the other way round: a node of a rule fits one of them only.
+    if reads.kind() != before.kind {
+        if let Some(rule) = app.xrules.uses_point(before.id) {
+            return Err(conflict(format!("This data point is used by the rule “{rule}”, so it stays a number or on/off as it is. Take it out of the rule first.")));
+        }
+    }
     Ok((before.id, name, unit, reads))
 }
 
@@ -374,7 +380,7 @@ pub async fn change_point(State(app): State<App>, Extension(Who(who)): Extension
     let before = value_point(&app, id, point)?;
     let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
     let shown = format!("{} / {}", c.name, asked.name.as_deref().unwrap_or("").trim());
-    let changed = changed_point(&c, &before, asked).and_then(|new| app.points.edit_read_points(vec![new]).map_err(|(_, why)| point_refusal(why, &shown)));
+    let changed = changed_point(&app, &c, &before, asked).and_then(|new| app.points.edit_read_points(vec![new]).map_err(|(_, why)| point_refusal(why, &shown)));
     let changed = changed.inspect_err(|e| note_refused(&app, &who, "Data point changed", &before.shown, e))?;
     let after = changed.first().ok_or_else(|| not_found("This data point"))?;
     if after.modified != before.modified {
@@ -468,7 +474,7 @@ fn change_many(app: &App, c: &Connector, all: Vec<OneOfMany>) -> Done {
         if before.iter().any(|other: &Point| other.id == p.id) {
             return Err(bad(format!("{} is there twice.", p.name)));
         }
-        new.push(changed_point(c, &p, one.asked).map_err(|e| about(e, &p.name))?);
+        new.push(changed_point(app, c, &p, one.asked).map_err(|e| about(e, &p.name))?);
         before.push(p);
     }
     let names: Vec<String> = new.iter().map(|(_, name, ..)| format!("{} / {name}", c.name)).collect();

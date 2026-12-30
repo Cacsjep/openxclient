@@ -1334,8 +1334,8 @@ and named by the nodes with its id (`connector`, `""` while none is chosen).
     answers; not reaching the gateway always does. What a unit of a device said counts for every connector that is on with
     values of that host, port and unit. Switched off by hand it is off, without an event; on again or edited it is
     not current until the next result.
-  - "Last error" (a text): `Read “<data point>”: <why>`, also `Write`, `Listen` (the topic), `Send` (the node); of connecting the sentence alone. It stays when things
-    work again and over a restart. The same trouble that goes on is told once (`trouble`, `went_well`, by node or topic), so
+  - "Last error" (a text): `Read “<data point>”: <why>`, also `Write`, `Listen` (the topic), `Send` (the node); of connecting the sentence alone. It is empty again, without an event, when nothing
+    of the connector fails any more (owner, 2026-12-30): a failed write or send counts until that node works, or its rule is changed or deleted; `errors` keeps what was. The same trouble that goes on is told once (`trouble`, `went_well`, by node or topic), so
     a rule it starts, which fails the same way, ends.
   - The 20 newest of each connector are in `errors` of `GET /api/connectors`, in memory. No value, payload or password is in any of it.
 
@@ -1398,7 +1398,7 @@ Two kinds speak MQTT 3.1.1 (`xmqtt.rs`, 5.14):
 `modbus` (`Register`): `unit` (0 to 255, 1), `table` (`coil`, `input` (discrete input), `holding`, `inputRegister`), `address`
 (0 to 65535 as sent on the wire, zero-based), of registers `type` (`uint16`, `int16`, `uint32`, `int32`, `float32`), `order` of
 the two words of a 32-bit value (`high` first, or `low`) and `factor` (finite, not 0; the number read is multiplied with
-it), `every` (1 to 3600 s, 5) and `writable` (of a coil or a holding register). Bits are a switch, registers a number; one never becomes the other. At most 500
+it), `every` (1 to 3600 s, 5) and `writable` (of a coil or a holding register). Bits are a switch, registers a number; one becomes the other when its table is changed, unless a rule uses it (409). At most 500
 (`CONNECTOR_POINTS_AT_MOST`), "Connected" and "Last error" not counted. When what is read is changed it is `waiting` again.
 
 - **A device nothing is read from** is tried (`knock`): a connection is made and closed, nothing is sent, every 30 s (`KNOCK_EVERY`), after a failure as a reading. So
@@ -1672,7 +1672,7 @@ and watched.
   (`data-pinned` of `sortable`), dimmed, with an icon where others have their tick: green or red as in the tree (`connectorTone`), and a triangle, red when there is an error, never edited, chosen or deleted. A press, Enter or F2 opens a cell; Enter saves, Escape gives the old value back, Tab goes
   on; a switch saves at once; a wrong or refused value stays in its cell with the sentence. The saves of a row go one after another with the `modified` of the last answer; live values never touch an
   open cell. "Add row" and "Add 10 rows" copy the last row shown (name and topic counted up, the next free address) and are stored at once; the first point of a broker opens the
-  form. Menu of a row: Edit… (the form), Duplicate, Delete…; of several: Set table (where all are registers or all are bits), type, factor and interval, or QoS and old after, and Delete…; while rows are ticked the same stand as buttons in place of "Add row", at the lower edge whatever is scrolled. No paste from a spreadsheet (owner).
+  form. Menu of a row: Edit… (the form), Duplicate, Delete…; of several: Set table, type, factor and interval, or QoS and old after, and Delete…; while rows are ticked the same stand as buttons in place of "Add row", at the lower edge whatever is scrolled. No paste from a spreadsheet (owner).
 - A value that is not current is dimmed (`markOld`) with "No current value since …", on a widget "since …" beside the name; one never read is "Not read yet".
 - A new connector asks for its kind (Modbus TCP, MQTT); from a node it is that of the node. The port of a broker follows the
   switch "Encryption (TLS)" while it is the usual one.
