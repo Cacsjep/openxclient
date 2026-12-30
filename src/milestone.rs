@@ -2181,6 +2181,13 @@ impl Milestone {
         Ok(list(&self.get(&format!("storages/{storage_id}/archiveStorages")).await?).to_vec())
     }
 
+    /// How much of a storage, or of an archive, is under evidence lock, in MB; None where Milestone does not say.
+    pub async fn locked_space(&self, storage_id: &str, archive: bool) -> Res<Option<u64>> {
+        let kind = if archive { "archiveStorageInformation" } else { "storageInformation" };
+        let locked = self.get(&format!("{kind}/{storage_id}")).await?["data"]["lockedUsedSpace"].take();
+        Ok(locked.as_u64().or_else(|| locked.as_str()?.parse().ok()))
+    }
+
     pub async fn roles(&self) -> Res<Vec<MilestoneRole>> {
         Ok(list(&self.get("roles").await?).iter().map(|r| MilestoneRole { id: s(r, "id"), name: s(r, "name"), description: s(r, "description"), role_type: s(r, "roleType") }).collect())
     }

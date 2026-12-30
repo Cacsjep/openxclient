@@ -34,7 +34,7 @@ export const tag = (iconName, text, { tip = null, acc = false } = {}) => h('span
 export const tags = (...list) => h('span', { class: 'tag-chips' }, list);
 /**
  * A thin bar of parts `[count, tone, label, text]`: `tone` "ok", "warn", "bad", "off", "fill" (how full something is while nothing is
- * wrong with it) or none (what is left). A part of nothing is left out, and with none at all the bar is its track. Its label and tip say
+ * wrong with it), "lock" (under evidence lock) or none (what is left). A part of nothing is left out, and with none at all the bar is its track. Its label and tip say
  * the parts (`text` instead of the count); beside "warn" and "bad" stands `said` or an icon with its words.
  */
 export function shareBar(parts) {
@@ -42,6 +42,15 @@ export function shareBar(parts) {
   const words = shown.map((x) => `${x[2]}: ${x[3] || x[0].toLocaleString()}`).join(', ');
   return h('span', { class: 'share-bar', role: 'img', 'aria-label': words || 'No figures', 'data-tip': words || null },
     shown.length ? shown.map((x) => h('i', { class: x[1] ? `is-${x[1]}` : null, style: `flex-grow:${x[0]}` })) : h('i', { style: 'flex-grow:1' }));
+}
+
+/**
+ * How full a storage is, `used` and `free` in bytes, `tone` the colour of what is used. What evidence locks keep
+ * (`locked`, a part of `used`) comes first, in blue; the rest keeps `tone`.
+ */
+export function storageBar(used, free, tone, locked = 0) {
+  const parts = locked > 0 ? [[locked, 'lock', 'Evidence locked', bytes(locked)], [used - locked, tone, 'Used, not locked', bytes(used - locked)]] : [[used, tone, 'Used', bytes(used)]];
+  return shareBar([...parts, [free, '', 'Free', bytes(free)]]);
 }
 
 /** Runs a job and says what went wrong, if anything did. Answers whether it went well. */

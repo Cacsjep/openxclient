@@ -340,7 +340,7 @@
   .tag-chip > span:last-child { overflow: hidden; text-overflow: ellipsis; } .tag-chip > .i { flex: none; display: grid; color: var(--sec); } .tag-chip.acc > .i { color: var(--accent); } .tag-chip svg { width: 13px; height: 13px; }
   .share-bar { display: flex; gap: 2px; height: 6px; min-width: 0; }
   .share-bar > i { min-width: 4px; border-radius: 3px; background: color-mix(in srgb, var(--text) 14%, transparent); }
-  .share-bar > .is-ok { background: var(--green); } .share-bar > .is-warn { background: var(--orange); } .share-bar > .is-bad { background: var(--red); }
+  .share-bar > .is-ok { background: var(--green); } .share-bar > .is-warn { background: var(--orange); } .share-bar > .is-bad { background: var(--red); } .share-bar > .is-lock { background: var(--blue); }
   .share-bar > .is-off { background: color-mix(in srgb, var(--text) 42%, transparent); } .share-bar > .is-fill { background: color-mix(in srgb, var(--text) 60%, transparent); }
   .ov { display: grid; gap: 14px; font-size: 13px; line-height: 1.4; }
   .ov-card { min-width: 0; padding-bottom: 8px; border-radius: var(--pr); background: var(--group); }

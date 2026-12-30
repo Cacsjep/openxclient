@@ -5,7 +5,7 @@
 import { h, fill, icon, bytes, bitrate, byName, byNameOf, debounce, kept, keep, morph, plural, pool, toast, when, findToggle, moreWords, moreLine } from './util.js';
 import { get, post } from './api.js';
 import { S, onReset, can } from './state.js';
-import { pager, menuAt, shareBar, sortable, formDialog } from './ui.js';
+import { pager, menuAt, shareBar, storageBar, sortable, formDialog } from './ui.js';
 import { go } from './nav.js';
 import { deviceLicences } from './licenses.js';
 import { liveTiles, stateWord, asShown, setStarting } from './live.js';
@@ -419,7 +419,7 @@ export function storageFigure(recorders) {
   const full = all.filter((x) => x.available !== false && x.level !== 'ok').length;
   const note = gone ? `${plural(gone, 'storage')} of ${n(all.length)} not available` : full > 1 ? `${n(full)} of ${plural(all.length, 'storage')} nearly full` : `${bytes(top.free)} free · ${plural(all.length, 'storage')}`;
   return figure(`go:status/recorder:${top.recorder}`, 'database', label, ONE.format(top.percent), '% full',
-    shareBar([[top.percent, top.level, 'Used', bytes(top.used)], [Math.max(0, 100 - top.percent), '', 'Free', bytes(top.free)]]), gone ? 'bad' : top.level, note, `${top.name}: ${note}`);
+    storageBar(top.used, top.free, top.level, top.locked), gone ? 'bad' : top.level, note, `${top.name}: ${note}`);
 }
 
 export function licenceFigure(f) {
@@ -441,10 +441,10 @@ function storageLine(st) {
   const name = `${st.name}${st.archive ? ' (archive)' : ''}`;
   const span = !gone && st.retainMinutes ? keeps(st.retainMinutes) : '';
   const about = [name, gone ? 'not available' : span ? `keeps ${span}` : null].filter(Boolean).join(' · ');
-  const tip = gone ? st.path || about : `${about} · ${bytes(st.free)} free of ${bytes(st.total)}`;
+  const tip = gone ? st.path || about : `${about} · ${bytes(st.free)} free of ${bytes(st.total)}${st.locked ? ` · ${bytes(st.locked)} evidence locked` : ''}`;
   return [h('span', { 'data-tip': tip }, name),
     ...(gone ? [h('span', { class: 'ov-gone', 'data-tip': tip }, 'not available')] : [h('small', { 'data-tip': tip }, span),
-      shareBar(none ? [] : [[st.percent, st.level === 'ok' ? 'fill' : st.level, 'Used', bytes(st.used)], [Math.max(0, 100 - st.percent), '', 'Free', bytes(st.free)]])]),
+      none ? shareBar([]) : storageBar(st.used, st.free, st.level === 'ok' ? 'fill' : st.level, st.locked)]),
     h('b', { 'data-tip': tip }, st.level === 'ok' ? null : mark('warn', st.level), none ? '–' : `${ONE.format(st.percent)} %`)];
 }
 

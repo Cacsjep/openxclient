@@ -5,7 +5,8 @@
 //!
 //! What there is comes from the configuration API (three lists, every five minutes; never a
 //! task); how it is comes from each recording server itself, over SOAP (recorders.rs): its state
-//! every 30 s, its storages every 60 s, its cameras every 15 s, their streams every 30 s. A
+//! every 30 s, its storages every 60 s (what evidence locks keep of them, from the configuration
+//! API, every five minutes), its cameras every 15 s, their streams every 30 s. A
 //! recording server that does not answer is left alone as recorders.rs says, and the rest of
 //! its round is skipped. Every figure carries the time it is from, and what could not be read
 //! says so in a sentence.
@@ -47,6 +48,8 @@ const STATE_EVERY: Duration = Duration::from_secs(30);
 /// Failures in a row before a recording server is shown down: one refused call of a busy one is no outage.
 const SHOWN_DOWN_AFTER: u32 = 3;
 const STORAGE_EVERY: Duration = Duration::from_secs(60);
+/// What evidence locks keep of the storages: a request to Milestone for each of them.
+const LOCKED_EVERY: Duration = Duration::from_secs(300);
 const DEVICE_STATUS_EVERY: Duration = Duration::from_secs(15);
 const STATISTICS_EVERY: Duration = Duration::from_secs(30);
 /// "Refresh" asks everything at once, but not more often than this.
@@ -210,7 +213,9 @@ fn storage_config(list: &[(Value, Vec<Value>)]) -> StorageConfig {
 fn storages_out(l: &RecLive) -> Vec<StorageOut> {
     let mut out: Vec<(Option<(usize, usize)>, StorageOut)> = l.storages.iter().map(|(s, archive)| {
         let id = s.id.to_lowercase();
-        (l.config.order.get(&id).copied(), storage_out(s, *archive, l.config.sizes.get(&id)))
+        // Read less often than what is used, so it may be the larger one for a while.
+        let locked = l.locked.get(&id).map(|mb| mb.saturating_mul(1 << 20).min(s.used));
+        (l.config.order.get(&id).copied(), StorageOut { locked, ..storage_out(s, *archive, l.config.sizes.get(&id)) })
     }).collect();
     out.sort_by_cached_key(|(at, s)| (at.unwrap_or((usize::MAX, usize::from(s.archive))), natural_key(&s.name)));
     out.into_iter().map(|(_, s)| s).collect()
@@ -375,6 +380,8 @@ pub struct StorageOut {
     pub level: &'static str,
     pub max_size_mb: Option<u64>,
     pub retain_minutes: Option<u64>,
+    /// How much of `used` is under evidence lock, in bytes; None while not known.
+    pub locked: Option<u64>,
 }
 
 fn storage_out(s: &StorageStatus, archive: bool, config: Option<&(Option<u64>, Option<u64>)>) -> StorageOut {
@@ -392,6 +399,7 @@ fn storage_out(s: &StorageStatus, archive: bool, config: Option<&(Option<u64>, O
         level: level(s.available, full),
         max_size_mb: config.and_then(|c| c.0),
         retain_minutes: config.and_then(|c| c.1),
+        locked: None,
     }
 }
 
@@ -612,6 +620,9 @@ struct RecLive {
     answered: bool,
     storages: Vec<(StorageStatus, bool)>,
     storages_at: Option<DateTime<Utc>>,
+    /// MB under evidence lock, by the id of the storage or archive in small letters, and when that was last asked.
+    locked: HashMap<String, u64>,
+    locked_tried: Option<Instant>,
     /// When it last said how its cameras are.
     status_at: Option<DateTime<Utc>>,
     config: StorageConfig,
@@ -1027,7 +1038,13 @@ impl SysStatus {
                 let ids = |r: &Recorder| -> Vec<String> { inner.cameras.iter().filter(|c| c.enabled && c.hardware_enabled && c.recorder_id.eq_ignore_ascii_case(&r.id) && uuid::Uuid::parse_str(&c.id).is_ok()).map(|c| c.id.to_lowercase()).collect() };
                 inner.recorders.iter().filter(|r| r.enabled).map(|r| (r.clone(), ids(r))).collect()
             };
-            futures::stream::iter(todo).for_each_concurrent(MAX_PARALLEL, |(r, ids)| async move { self.poll(recorders, &r, &ids, forced).await }).await;
+            futures::stream::iter(todo).for_each_concurrent(MAX_PARALLEL, |(r, ids)| {
+                let ms = &ms;
+                async move {
+                    self.poll(recorders, &r, &ids, forced).await;
+                    self.locked_space(ms, &r, forced).await;
+                }
+            }).await;
         }
         let mut inner = self.inner.lock().unwrap();
         inner.ready = true;
@@ -1123,6 +1140,30 @@ impl SysStatus {
 
     fn live<T>(&self, r: &Recorder, change: impl FnOnce(&mut RecLive) -> T) -> T {
         change(self.inner.lock().unwrap().rec.entry(r.id.to_lowercase()).or_default())
+    }
+
+    /// How much of each storage of a recording server that answers is under evidence lock: Milestone asks it for that.
+    /// What could not be read (it is in the log) keeps the figure of before.
+    async fn locked_space(&self, ms: &Milestone, r: &Recorder, forced: bool) {
+        let now = Instant::now();
+        let todo: Vec<(String, bool)> = self.live(r, |l| {
+            if l.down.is_some() || l.storages.is_empty() || !(forced || due(l.locked_tried, LOCKED_EVERY, now)) {
+                return vec![];
+            }
+            l.locked_tried = Some(now);
+            // An id goes into the address only as a GUID.
+            l.storages.iter().filter(|(s, _)| s.available && uuid::Uuid::parse_str(&s.id).is_ok()).map(|(s, archive)| (s.id.to_lowercase(), *archive)).collect()
+        });
+        let said = join_all(todo.iter().map(|(id, archive)| ms.locked_space(id, *archive))).await;
+        self.live(r, |l| {
+            for ((id, _), said) in todo.into_iter().zip(said) {
+                match said {
+                    Ok(Some(mb)) => drop(l.locked.insert(id, mb)),
+                    Ok(None) => drop(l.locked.remove(&id)),
+                    Err(_) => {}
+                }
+            }
+        });
     }
 
     /// One recording server: its state first, and when it does not answer, nothing else this round.
@@ -1443,6 +1484,13 @@ mod tests {
     }
 
     #[test]
+    fn what_is_locked_is_a_part_of_what_is_used_and_unknown_where_milestone_does_not_say() {
+        let status = |id: &str| StorageStatus { id: id.into(), name: id.into(), available: true, used: 3 << 20, free: 1, ..StorageStatus::default() };
+        let live = RecLive { storages: vec![(status("A"), false), (status("b"), true), (status("c"), true)], locked: HashMap::from([("a".into(), 2), ("b".into(), u64::MAX)]), ..RecLive::default() };
+        assert_eq!(storages_out(&live).into_iter().map(|s| s.locked).collect::<Vec<_>>(), [Some(2 << 20), Some(3 << 20), None]);
+    }
+
+    #[test]
     fn the_retention_of_a_camera_is_that_of_its_storage_and_unknown_beside_an_archive() {
         let camera = Camera { id: C1.into(), recorder_id: R1.into(), storage_id: S1.into(), ..Camera::default() };
         let mut inner = Inner { cameras: vec![camera], by_id: HashMap::from([(C1.to_lowercase(), 0)]), ..Inner::default() };
@@ -1507,7 +1555,7 @@ mod tests {
         assert_eq!(level(false, None), "bad");
         // The figures of the contract: 31.4 GB used, 0.79 GB free.
         let out = storage_out(&StorageStatus { id: S1.into(), name: "Local default".into(), path: "C:\\MediaDatabase".into(), available: true, used: 31_418_307_979, free: 793_946_741 }, false, Some(&(Some(30720), Some(4320))));
-        assert_eq!(json!(out), json!({ "id": S1, "name": "Local default", "path": "C:\\MediaDatabase", "archive": false, "available": true, "used": 31_418_307_979u64, "free": 793_946_741, "total": 32_212_254_720u64, "percent": 97.5, "level": "bad", "maxSizeMb": 30720, "retainMinutes": 4320 }));
+        assert_eq!(json!(out), json!({ "id": S1, "name": "Local default", "path": "C:\\MediaDatabase", "archive": false, "available": true, "used": 31_418_307_979u64, "free": 793_946_741, "total": 32_212_254_720u64, "percent": 97.5, "level": "bad", "maxSizeMb": 30720, "retainMinutes": 4320, "locked": null }));
         let empty = storage_out(&StorageStatus::default(), true, None);
         assert_eq!((empty.percent, empty.level, empty.max_size_mb, empty.archive), (None, "bad", None, true));
     }
@@ -1797,7 +1845,7 @@ mod tests {
         let one = &all["recorders"][1];
         assert_eq!((&one["name"], &one["ok"], &one["attach"], &one["connection"], &one["error"]), (&json!("Rec one"), &json!(true), &json!("Attached"), &json!("Connected"), &Value::Null));
         assert_eq!((&one["cameras"], &one["camerasOnline"], &one["camerasOffline"], &one["bytesPerSecond"]), (&json!(4), &json!(1), &json!(1), &json!(1350)));
-        assert_eq!(one["storages"], json!([{ "id": S1, "name": "Local default", "path": "C:\\MediaDatabase", "archive": false, "available": true, "used": 920, "free": 80, "total": 1000, "percent": 92.0, "level": "warn", "maxSizeMb": 30720, "retainMinutes": 4320 }]));
+        assert_eq!(one["storages"], json!([{ "id": S1, "name": "Local default", "path": "C:\\MediaDatabase", "archive": false, "available": true, "used": 920, "free": 80, "total": 1000, "percent": 92.0, "level": "warn", "maxSizeMb": 30720, "retainMinutes": 4320, "locked": null }]));
         assert!(one.get("unreachable").is_none());
         let off = &all["recorders"][0];
         assert_eq!((&off["enabled"], &off["ok"], &off["error"], &off["bytesPerSecond"]), (&json!(false), &json!(false), &json!("Disabled in Milestone."), &Value::Null));
@@ -1928,6 +1976,7 @@ mod tests {
                     _ if rest == format!("licenseInformations/{LICENCE}/licenseOverviewAll") => (200, json!({ "array": [] }).to_string()),
                     _ if rest == format!("licenseInformations/{LICENCE}/licenseDetails") => (200, json!({ "array": [{ "licenseType": "Device License", "inGrace": 2, "graceExpired": "0", "notLicensed": "0", "firstGraceExpirationDate": "2027-01-15T00:00:00.0000000Z" }] }).to_string()),
                     _ if rest == format!("recordingServers/{R1}/storages") => (200, json!({ "array": [{ "id": S1, "name": "Local default", "diskPath": "C:\\MediaDatabase", "retainMinutes": 4320, "maxSize": 30720, "isDefault": true }] }).to_string()),
+                    _ if rest == format!("storageInformation/{S1}") => (200, json!({ "data": { "usedSpace": 29963, "lockedUsedSpace": 2048 } }).to_string()),
                     _ => (404, String::new()),
                 }
             } else if path.contains("/RecorderStatusService/RecorderStatusService2.asmx") {
@@ -1987,7 +2036,7 @@ mod tests {
         assert_eq!((&one["id"], &one["ok"], &one["attach"], &one["connection"], &one["error"], &one["uri"]), (&json!(R1), &json!(true), &json!("Attached"), &json!("Connected"), &Value::Null, &json!(format!("{base}/"))));
         assert_eq!((&one["cameras"], &one["camerasOnline"], &one["camerasOffline"], &one["bytesPerSecond"]), (&json!(4), &json!(1), &json!(1), &json!(113_550)));
         assert_eq!(one["recordedBytesPerSecond"], json!(12_300), "of the cameras recording now only");
-        assert_eq!(one["storages"], json!([{ "id": S1, "name": "Local default", "path": "C:\\MediaDatabase", "archive": false, "available": true, "used": 31_418_307_979u64, "free": 793_946_741, "total": 32_212_254_720u64, "percent": 97.5, "level": "bad", "maxSizeMb": 30720, "retainMinutes": 4320 }]));
+        assert_eq!(one["storages"], json!([{ "id": S1, "name": "Local default", "path": "C:\\MediaDatabase", "archive": false, "available": true, "used": 31_418_307_979u64, "free": 793_946_741, "total": 32_212_254_720u64, "percent": 97.5, "level": "bad", "maxSizeMb": 30720, "retainMinutes": 4320, "locked": 2_147_483_648u64 }]));
         assert!(one["at"].is_string() && one["storagesAt"].is_string());
         assert_eq!((&gone["name"], &gone["ok"], &gone["attach"], &gone["cameras"]), (&json!("Rec gone"), &json!(false), &Value::Null, &json!(0)));
         assert!(gone["error"].as_str().unwrap().starts_with("Rec gone "), "{gone}");
@@ -2007,6 +2056,7 @@ mod tests {
         assert_eq!(["recordingServers", "cameras?disabled", "hardware?disabled"].map(count), [1, 1, 1], "{asked:?}");
         assert_eq!(count(&format!("recordingServers/{R1}/storages")), 1);
         assert_eq!(asked.iter().filter(|a| a.ends_with("/storages")).count(), 2);
+        assert_eq!(asked.iter().filter(|a| a.contains("torageInformation/")).count(), 1, "what is locked, of the one that answers: {asked:?}");
         assert_eq!(["soap GetRecorderStatus", "soap GetRecordingStorageStatus", "soap GetArchiveStorageStatus", "soap GetCurrentDeviceStatus", "soap GetVideoDeviceStatistics"].map(count), [1, 1, 1, 1, 2], "{asked:?}");
 
         // "Refresh" asks everything again, the recording server that is being left alone too;

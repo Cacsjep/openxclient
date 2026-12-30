@@ -4,7 +4,7 @@
 // recordings (a smaller storage) is asked about first; what Milestone refuses is said as it says it.
 import { h, fill, ic, bytes, bitrate, plural, toast, matches, icon, arrow, byNameOf, findToggle, clock, minutes, when } from './util.js';
 import { get, post, put, del } from './api.js';
-import { formDialog, confirmDialog, working, progressDialog, menuAt, isMenuKey, said, shareBar, sortable } from './ui.js';
+import { formDialog, confirmDialog, working, progressDialog, menuAt, isMenuKey, said, storageBar, sortable } from './ui.js';
 import { go } from './nav.js';
 import { S, can, onReset, sameId } from './state.js';
 import { poll, settle, keeps, lastStatus, camerasIn } from './status.js';
@@ -60,8 +60,6 @@ export const reachOf = (s) => (s.enabled === false ? ['off', 'Disabled'] : s.sta
 const NO_GROUP = 'failoverGroups/00000000-0000-0000-0000-000000000000';
 const F = 'recordingServerFailovers';
 const M = 'recordingServerMulticasts';
-/** How full a storage is, as a bar: in colour only when something is wrong, and then its words stand beside it. */
-const fullBar = (percent, tone, inUse, free) => shareBar([[percent, tone || 'fill', 'Used', inUse], [Math.max(0, 100 - percent), '', 'Free', free]]);
 const used = (v) => !!v && v !== NO_GROUP;
 const hint = (text) => h('p', { class: 'hint' }, text);
 const gb = (mb) => Math.round((mb / 1024) * 100) / 100;
@@ -331,8 +329,9 @@ function usedOf(s) {
   if (info?.isAvailable === false) return said('error', 'Not available', 'bad');
   if (part === null) return !s.maxSize ? null : h('span', { class: 'sec' }, `Up to ${bytes(s.maxSize * 1048576)}`);
   const tone = part >= 95 ? 'bad' : part >= 90 ? 'warn' : '';
-  return [fullBar(part, tone, bytes(info.usedSpace * 1048576), bytes(Math.max(0, s.maxSize - info.usedSpace) * 1048576)),
-    h('span', { class: 'sto-fig' }, tone ? said('warn', part >= 95 ? 'Full' : 'Nearly full', tone) : null, h('span', { class: 'sec' }, `${bytes(info.usedSpace * 1048576)} of ${bytes(s.maxSize * 1048576)} · ${Math.round(part)} %`))];
+  const locked = info.lockedUsedSpace > 0 ? Math.min(info.usedSpace, info.lockedUsedSpace) : 0;
+  return [storageBar(info.usedSpace * 1048576, Math.max(0, s.maxSize - info.usedSpace) * 1048576, tone || 'fill', locked * 1048576),
+    h('span', { class: 'sto-fig' }, tone ? said('warn', part >= 95 ? 'Full' : 'Nearly full', tone) : null, h('span', { class: 'sec' }, `${bytes(info.usedSpace * 1048576)} of ${bytes(s.maxSize * 1048576)} · ${Math.round(part)} %${locked ? ` · ${bytes(locked * 1048576)} evidence locked` : ''}`))];
 }
 
 /** What every device does while a failover server has taken over: a table to tick in, and one choice for the ticked ones. */
@@ -484,11 +483,11 @@ function storageStrip(st) {
   const gone = st.available === false;
   const known = !gone && st.percent !== null && st.percent !== undefined;
   const tone = gone ? 'bad' : st.level === 'ok' ? '' : st.level;
-  const tip = gone ? [st.name, 'not available', st.path].filter(Boolean).join(' · ') : [st.name, st.archive ? 'archive' : null, known && tone ? (tone === 'bad' ? 'full' : 'nearly full') : null, known ? `${bytes(st.free)} free of ${bytes(st.total)}` : null].filter(Boolean).join(' · ');
+  const tip = gone ? [st.name, 'not available', st.path].filter(Boolean).join(' · ') : [st.name, st.archive ? 'archive' : null, known && tone ? (tone === 'bad' ? 'full' : 'nearly full') : null, known ? `${bytes(st.free)} free of ${bytes(st.total)}` : null, known && st.locked ? `${bytes(st.locked)} evidence locked` : null].filter(Boolean).join(' · ');
   return h('span', { class: `rs-sto${tone ? ` t-${tone}` : ''}`, 'data-tip': tip },
     icon('database'), h('span', { class: 'rs-sname' }, st.archive ? `${st.name} (archive)` : st.name),
     gone ? h('span', { class: 'rs-gone' }, said('error', 'Not available', 'bad'))
-      : known ? [fullBar(st.percent, tone, bytes(st.total - st.free), bytes(st.free)),
+      : known ? [storageBar(st.used, st.free, tone || 'fill', st.locked),
         h('span', { class: 'rs-pct' }, tone ? said('warn', `${PCT.format(st.percent)} %`, tone) : `${PCT.format(st.percent)} %`)]
         : h('span', { class: 'rs-gone sec' }, 'Not known'),
     h('span', { class: 'rs-keep sec' }, st.retainMinutes ? keeps(st.retainMinutes) : ''));
