@@ -279,7 +279,7 @@ export function mapPage(main, { chrome, param: id }) {
   forgetEdits = () => { for (const key of Object.keys(edits.changes)) delete edits.changes[key]; edits.mark(); };
   const actions = () => [
     h('button', { class: 'pill', type: 'button', onclick: () => copyMap(item) }, 'Copy'),
-    h('button', { class: 'pill', type: 'button', onclick: () => deleteMap(item) }, 'Delete'),
+    h('button', { class: 'pill danger', type: 'button', onclick: () => deleteMap(item) }, icon('trash'), 'Delete…'),
   ];
 
   // The picture is its own request: it takes effect at once, names the map it was made from as a save does, and the `modified` it

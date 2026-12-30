@@ -568,14 +568,14 @@ export function reportsPage(main, { chrome }) {
       h('div', { class: 'rp-bar' },
         kinds.length > 1 ? h('div', { class: 'chips' }, pick('', 'All', all.length), kinds.map((k) => pick(k, KINDS[k][0], count(k)))) : null,
         h('span', { class: 'bar-gap' }),
-        own ? h('button', { class: 'pill small', type: 'button', onclick: removeAll }, icon('trash'), 'Delete all…') : null),
+        own ? h('button', { class: 'pill small danger', type: 'button', onclick: removeAll }, icon('trash'), 'Delete all…') : null),
       h('div', { class: 'rp-rows' }, shown().map((x) => {
         const at = x.created ? wall(x.created) : null;
         return h('div', { class: 'rp-row', tabindex: '0', dataset: { id: x.id, name: nameOf(x) } },
           icon(kindOf(x)[1]),
           h('span', { class: 'rp-what' }, h('span', { class: 'title' }, nameOf(x)), h('span', { class: 'sec rp-time' }, at ? `${dayHeading(at, today)}, ${whenText(at, 'minute')}` : x.id)),
           h('span', { class: 'rp-files' }, file(x, 'pdf', 'PDF'), file(x, 'xlsx', 'Excel'), file(x, 'csv', 'CSV')),
-          own ? h('button', { class: 'rp-del', type: 'button', 'aria-label': `Delete report ${nameOf(x)}`, 'data-tip': 'Delete this report', onclick: (e) => remove(e.currentTarget.closest('.rp-row')) }, icon('trash')) : null);
+          own ? h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete report ${nameOf(x)}`, 'data-tip': 'Delete', onclick: (e) => remove(e.currentTarget.closest('.rp-row')) }, icon('trash')) : null);
       })));
   };
   const load = async () => paint(await get('reports'));

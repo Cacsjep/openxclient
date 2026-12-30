@@ -1204,7 +1204,7 @@ export function statisticsCard() {
   const keepOn = h('ak-switch', { 'aria-label': 'Keep statistics' });
   const size = h('ak-number', { min: 0.1, max: 100, step: 0.5, unit: 'GB', 'aria-label': 'At most' });
   const used = h('span', { class: 'st-used' });
-  const remove = h('button', { class: 'pill', type: 'button' }, icon('trash'), 'Delete all statistics…');
+  const remove = h('button', { class: 'pill danger', type: 'button' }, icon('trash'), 'Delete all statistics…');
   const box = h('div', { class: 'set-part' });
   let now = null; // what the service said last: the stored size and the bytes in use
 

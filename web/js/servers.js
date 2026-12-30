@@ -600,7 +600,7 @@ export function failoverGroupPage(main, { chrome, param }) {
   const place = (s, at) => working(`Moving ${s.name}…`, async () => { await post(`failover/servers/${s.id}/move`, { group: id, position: at }); await rereadServers(); await side.reload(); }, `${s.name} is at place ${at + 1}`);
   const show = (cfg) => {
     const list = cfg.servers || [];
-    chrome({ title: cfg.group?.name || 'Failover group', icon: 'folder', actions: !can('management') ? [] : [h('button', { class: 'pill danger', type: 'button', disabled: list.length > 0, 'data-tip': list.length ? 'Move its failover servers to another group first' : null, onclick: () => deleteFailoverGroup(cfg.group, () => side.discard()) }, 'Delete group…')] });
+    chrome({ title: cfg.group?.name || 'Failover group', icon: 'folder', actions: !can('management') ? [] : [h('button', { class: 'pill danger', type: 'button', disabled: list.length > 0, 'data-tip': list.length ? 'Move its failover servers to another group first' : null, onclick: () => deleteFailoverGroup(cfg.group, () => side.discard()) }, icon('trash'), 'Delete group…')] });
     fill(servers, h('div', { class: 'cap' }, 'Failover servers'),
       list.length ? [h('div', { class: 'group' }, list.map((s, i) => h('div', { class: 'row' },
         h('button', { class: 'grow srv-link', type: 'button', onclick: () => go(`fo:server:${s.id}`) }, h('span', { class: 'title' }, `${i + 1}. ${s.name}`), hostOf(s) ? h('span', { class: 'sub' }, hostOf(s)) : null), tone(reachOf(s)),

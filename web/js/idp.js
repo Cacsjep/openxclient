@@ -1,6 +1,6 @@
 // The external identity provider Milestone signs users in with (src/api/loginproviders.rs): its settings, the claims it is
 // asked for, and the two addresses that have to be entered elsewhere. A page of its own; `mount` fits into a tab as well.
-import { h, fill, names, toast, copyText } from './util.js';
+import { h, fill, names, toast, copyText, icon } from './util.js';
 import { get, post, put, del } from './api.js';
 import { confirmDialog, field, formDialog, menuAt, rowKeys, said, tag, tags } from './ui.js';
 import { rows } from './fields.js';
@@ -119,7 +119,7 @@ export function mount(box, { chrome }) {
   };
 
   function paint() {
-    chrome({ ...title, actions: item ? [h('button', { class: 'pill', type: 'button', onclick: remove }, 'Delete')] : [h('button', { class: 'pill primary', type: 'button', onclick: add }, 'Add identity provider')] });
+    chrome({ ...title, actions: item ? [h('button', { class: 'pill danger', type: 'button', onclick: remove }, icon('trash'), 'Delete…')] : [h('button', { class: 'pill primary', type: 'button', onclick: add }, 'Add identity provider')] });
     if (!item) { fill(body, h('ak-empty', { heading: 'No identity provider' }), columns(addresses)); edits.mark(); return paintAddresses(); }
     const values = { ...item, ...edits.changes };
     const secret = h('ak-field', { type: 'password', autocomplete: 'new-password', class: 'cam-in text', 'aria-label': label('clientSecret'), maxlength: 1024, placeholder: item.hasSecret ? 'Leave empty to keep' : null, value: values.clientSecret || '' });

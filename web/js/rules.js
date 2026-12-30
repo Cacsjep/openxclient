@@ -2,7 +2,7 @@
 // the plain kinds (user-defined events, time profiles, notification profiles, analytics events, generic events). Rules and
 // alarm definitions have pages of their own (rulewiz.js, alarmdefs.js). Everything is read and written with the user's own
 // login: Milestone decides who may see and change what.
-import { h, fill, toast, findToggle, byNameOf, when, plural, treeNote } from './util.js';
+import { h, fill, toast, findToggle, byNameOf, when, plural, treeNote, icon } from './util.js';
 import { get, post, put, del, download } from './api.js';
 import { S, can, onReset } from './state.js';
 import { xrulesNode } from './xstore.js';
@@ -331,7 +331,7 @@ function thingPage(main, { chrome }, k, id) {
     chrome({ title: nameWords(item), icon: k.icon, actions: [
       ...(calendar?.actions || []),
       k.key === 'userevents' && can('trigger') ? h('button', { class: 'pill', type: 'button', onclick: () => trigger(item) }, 'Trigger') : null,
-      editable ? h('button', { class: 'pill', type: 'button', onclick: () => remove(k.key, item, used || []) }, 'Delete') : null,
+      editable ? h('button', { class: 'pill danger', type: 'button', onclick: () => remove(k.key, item, used || []) }, icon('trash'), 'Delete…') : null,
     ] });
     const keys = Object.keys(item).filter((key) => !SKIP.has(key) && defs[key] && !defs[key].hidden);
     const values = { ...item, ...edits.changes };

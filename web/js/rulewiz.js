@@ -786,7 +786,7 @@ function rulePage(main, { chrome }, id) {
     const ed = editable();
     chrome({ title: item.name, icon: 'bolt', actions: ed ? [
       h('button', { class: 'pill', type: 'button', onclick: () => copyRule(item) }, 'Copy'),
-      h('button', { class: 'pill', type: 'button', onclick: () => removeRule(item) }, 'Delete'),
+      h('button', { class: 'pill danger', type: 'button', onclick: () => removeRule(item) }, icon('trash'), 'Delete…'),
     ] : [] });
     const v = { ...item, ...edits.changes };
     const row = (k, words, def) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, words), h('span', { class: 'grow cam-ctl' }, control(k, { ...def, canSet: ed }, v[k], (x, ok) => edits.set(k, x, ok), { label: words })));

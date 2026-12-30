@@ -3,7 +3,7 @@
 // images, or in the XProtect format (written by Milestone's library, where the service has it), and the list of the user's exports with how far each is. An export runs in the
 // service: the list can be closed and the page left while it is written. A finished export waits
 // for its download (one ZIP with export.txt): the service deletes it ten minutes after all of it went out.
-import { h, fill, svg, keep, kept, toast, bytes, dated } from './util.js';
+import { h, fill, svg, keep, kept, toast, bytes, dated, icon } from './util.js';
 import { get, post, del } from './api.js';
 import { formDialog, confirmDialog, momentField, cameraTicks } from './ui.js';
 import { clockText, dayText } from './archive.js';
@@ -120,7 +120,7 @@ export function exportsCenter() {
 
   function row(j) {
     // Each of the three is asked about first, done by the button of the question, and said afterwards.
-    const act = (label, question, title, ok, said, only = null) => h('button', { class: 'pill tiny', type: 'button', onclick: async () => {
+    const act = (label, question, title, ok, said, only = null, more = {}) => h('button', { class: 'pill tiny', type: 'button', ...more, onclick: async () => {
       if (await confirmDialog(question, { title, ok, danger: true, run: async () => {
         // "Stop" was asked of an export that was being written: one that got ready meanwhile is a file now, and stays.
         if (only) { await read(); const now = list.find((x) => x.id === j.id); if (now && now.state !== only) throw new Error(now.state === 'done' ? 'The export got ready meanwhile: it was not stopped, and its file is kept.' : 'The export ended meanwhile.'); }
@@ -131,7 +131,7 @@ export function exportsCenter() {
     } }, label);
     const what = `the export of ${j.name}`;
     const stop = () => act('Stop…', 'What was written so far is deleted.', `Stop ${what}?`, 'Stop export', `Stopped ${what}`, 'running');
-    const remove = (label) => act(label, j.state === 'done' ? (j.downloaded ? 'The file is deleted from the service.' : 'The file is deleted from the service without having been downloaded.') : 'It is taken off the list.', `Delete ${what}?`, 'Delete export', `Deleted ${what}`);
+    const remove = () => act(icon('trash'), j.state === 'done' ? (j.downloaded ? 'The file is deleted from the service.' : 'The file is deleted from the service without having been downloaded.') : 'It is taken off the list.', `Delete ${what}?`, 'Delete export', `Deleted ${what}`, null, { class: 'pill tiny icon danger', 'data-tip': 'Delete', 'aria-label': `Delete ${what}` });
     const about = aboutText(j);
     if (j.state === 'running') {
       return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about), j.text ? h('span', { class: 'sub' }, j.text) : null,
@@ -140,9 +140,9 @@ export function exportsCenter() {
     if (j.state === 'done') {
       return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about), j.text ? h('span', { class: 'sub warn' }, dated(j.text)) : null,
         j.downloaded ? h('span', { class: 'sub' }, `Downloaded. Deleted from the service at ${clockText(j.downloaded + limits.keptMinutesAfterDownload * 60000)}.`) : null),
-        remove('Delete…'), downloadLink(j, 'pill tiny primary'));
+        remove(), downloadLink(j, 'pill tiny primary'));
     }
-    return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about), h('span', { class: 'sub bad' }, dated(j.text))), remove('Delete…'));
+    return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about), h('span', { class: 'sub bad' }, dated(j.text))), remove());
   }
 
   function open() {

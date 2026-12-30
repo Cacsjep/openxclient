@@ -1,7 +1,7 @@
 // Visuals in the Configuration, for administrators: what a cell of the Viewing mode shows besides a camera. For now the
 // dashboards, OpenXClient's own (api\dashboards.rs): the node of the tree, the list as cards, the page of one with its editor
 // (dashboard.js), and new, rename, copy and delete. Who sees a dashboard is chosen by Milestone's roles; administrators see all.
-import { h, fill, toast, byNameOf, plural, treeNote } from './util.js';
+import { h, fill, toast, byNameOf, plural, treeNote, icon } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, onReset, isAdminRole, readStore } from './state.js';
 import { go } from './nav.js';
@@ -190,7 +190,7 @@ export function dashboardPage(main, { chrome, param: id }) {
   };
   const head = () => chrome({ title: item.name, icon: 'widgets', actions: [
     h('button', { class: 'pill', type: 'button', onclick: () => copyDashboard(item) }, 'Copy'),
-    h('button', { class: 'pill', type: 'button', onclick: () => deleteDashboard(item) }, 'Delete'),
+    h('button', { class: 'pill danger', type: 'button', onclick: () => deleteDashboard(item) }, icon('trash'), 'Delete…'),
   ] });
 
   function paint() {

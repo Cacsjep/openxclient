@@ -1,7 +1,7 @@
 // Alarm views under Visuals in the Configuration, for administrators (api\alarmviews.rs): a wall of tiles of the open
 // alarms, which the Viewing mode draws (alarmwall.js). Here: the node of the tree, the list as cards, the page of one
 // with its settings, and new, rename and delete. Who sees one is chosen by Milestone's roles, as for a dashboard.
-import { h, fill, toast, byNameOf, treeNote } from './util.js';
+import { h, fill, toast, byNameOf, treeNote, icon } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, readStore } from './state.js';
 import { go } from './nav.js';
@@ -150,7 +150,7 @@ export function alarmViewPage(main, { chrome, param: id }) {
       if (nameField && !('name' in edits.changes)) nameField.value = item.name;
     } catch { /* read again at the next save or open */ }
   };
-  const head = () => chrome({ title: item.name, icon: 'siren', actions: [h('button', { class: 'pill', type: 'button', onclick: () => deleteAlarmView(item) }, 'Delete')] });
+  const head = () => chrome({ title: item.name, icon: 'siren', actions: [h('button', { class: 'pill danger', type: 'button', onclick: () => deleteAlarmView(item) }, icon('trash'), 'Delete…')] });
 
   const select = (label, key, options, value) => {
     const el = h('ak-select', { 'aria-label': label, value }, options.map(([v, text]) => h('option', { value: v }, text)));

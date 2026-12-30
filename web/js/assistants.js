@@ -248,7 +248,7 @@ export function assistantsPage(main, { chrome }) {
       tags(...[e.untrusted ? tag('warn', 'Untrusted certificate allowed') : null, e.keySet ? tag('lock', 'Key stored') : null].filter(Boolean)),
       on,
       h('button', { class: 'pill small', type: 'button', onclick: () => entryDialog(e) }, 'Edit'),
-      h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete ${e.name}`, onclick: () => removeEntry(e) }, icon('trash')));
+      h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete ${e.name}`, 'data-tip': 'Delete', onclick: () => removeEntry(e) }, icon('trash')));
   };
 
   const paint = () => {

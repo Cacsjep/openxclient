@@ -40,7 +40,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       actions: saver ? [discard, save] : [
         h('button', { class: 'pill', type: 'button', onclick: () => dialogs.roleMembers(listed) }, 'Members'),
         admin ? null : h('button', { class: 'pill', type: 'button', onclick: copy }, 'Copy'),
-        admin ? null : h('button', { class: 'pill', type: 'button', onclick: remove }, 'Delete'),
+        admin ? null : h('button', { class: 'pill danger', type: 'button', onclick: remove }, icon('trash'), 'Delete…'),
       ],
     });
   };

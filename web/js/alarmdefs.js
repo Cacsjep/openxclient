@@ -244,7 +244,7 @@ function defPage(main, { chrome }, id) {
     const ed = editable();
     chrome({ title: item.name, icon: 'siren', actions: ed ? [
       h('button', { class: 'pill', type: 'button', onclick: () => copyDef(item) }, 'Copy'),
-      h('button', { class: 'pill', type: 'button', onclick: () => removeDef(item) }, 'Delete'),
+      h('button', { class: 'pill danger', type: 'button', onclick: () => removeDef(item) }, icon('trash'), 'Delete…'),
     ] : [] });
     const v = values();
     const p = parts(v, defs, ch, set, ed, limits);
