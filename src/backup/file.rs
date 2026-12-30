@@ -1,4 +1,4 @@
-//! The encrypted file of a backup (docs\plans\backup-plan.md, "The file"). It knows nothing of the product.
+//! The encrypted file of a backup (AGENTS.md 5.15). It knows nothing of the product.
 //!
 //! The magic, the length of the head, the head as JSON, then pieces of 1 MiB plain text (the last one 0 to 1 MiB),
 //! each sealed with AES-256-GCM. The nonce names the piece and says whether it is the last, and the magic and head are
@@ -31,9 +31,8 @@ pub const MANIFEST: &str = "manifest.json";
 pub const SECRETS: &str = "secrets.json";
 pub const DATABASE: &str = "openxclient.db";
 pub const MODEL: &str = "model.onnx";
-pub const STATISTICS: &str = "statistics.db";
 pub const MAP: &str = "local.mbtiles";
-const NAMES: [&str; 6] = [MANIFEST, SECRETS, DATABASE, MODEL, STATISTICS, MAP];
+const NAMES: [&str; 5] = [MANIFEST, SECRETS, DATABASE, MODEL, MAP];
 
 pub const WRONG: &str = "The password is wrong, or the file is damaged.";
 pub const DAMAGED: &str = "The backup file is damaged.";

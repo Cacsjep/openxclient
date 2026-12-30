@@ -57,7 +57,7 @@ fn fill(store: &Store) -> Ids {
 }
 
 fn wanted() -> Wanted {
-    Wanted { password: Zeroizing::new(PASSWORD.into()), statistics: false, tiles: false, by: "anna".into(), site: None }
+    Wanted { password: Zeroizing::new(PASSWORD.into()), tiles: false, by: "anna".into(), site: None }
 }
 
 fn backup(store: &Store, data: &Path) -> PathBuf {
@@ -151,7 +151,7 @@ fn a_backup_restored_on_another_computer_brings_everything_and_seals_the_secrets
     assert_eq!(restored.setting("shiftLocked").as_deref(), Some("[\"a\",\"b\"]"));
     assert!(restored.xrules().iter().all(|r| !r.enabled) && restored.connectors().iter().all(|c| !c.enabled), "the old computer may still run them");
     let activity: Vec<String> = restored.audit_since("2000").into_iter().map(|a| a.action).collect();
-    assert_eq!(activity, ["Group created", "Signed in"], "the current Activity is behind the restored one");
+    assert_eq!(activity, ["Signed in"], "Activity is a log: the current one stays, and that of the backup is not in it");
     assert_eq!(restored.setting("restoredFrom"), store.setting("vmsInstanceId"));
     // The same file again is one of this installation now.
     assert!(staged(&restored, &second, &file).same);

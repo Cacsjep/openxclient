@@ -133,6 +133,9 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   **not** tried: a newer release on GitHub as it will be, as there is none yet.
 - First-start tour of five pages, once per installation (4.5).
 - UI consistency pass (2026-12): section headers, wording, sentence case.
+- Backup and restore (5.15): by hand and daily, encrypted, full restore at the next start. Tried on 2026-12-30 with two data folders by hand
+  against a real Milestone, through the page too. Not tried: the restart of the installed service, a restore under another Windows account,
+  a backup with a large map file, a backup of another Milestone system.
 - Object Tools (`docs/plans/object-tools-plan.md`, `object-watch-plan.md`): a model an administrator uploads (YOLOX or
   DETR, ONNX) runs in the browser. Object search in the Archive over the key frames of one camera (4.5.5); Object watch on
   live cells (area alert, line counter, count in an area) with our own alerts in the alarm panel (4.5.5, 4.5.11). Seen in

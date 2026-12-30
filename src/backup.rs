@@ -1,4 +1,4 @@
-//! Backup and restore of what only OpenXClient has (docs\plans\backup-plan.md, "Contract for building"): what goes
+//! Backup and restore of what only OpenXClient has (AGENTS.md 5.15): what goes
 //! into a backup, how it is made, checked and staged, how the next start puts it in place, and the daily one.
 //!
 //! The database that comes out of a file is outside data: it is opened with SQLite's defences and only known rows are
@@ -59,8 +59,8 @@ pub const TABLES: &[(&str, Policy)] = &[
     ("map_pictures", Policy::Back),
     ("tile_servers", Policy::Back),
     ("assistants", Policy::Back),
-    ("audit", Policy::New),
     ("open_tasks", Policy::New),
+    ("audit", Policy::Stays),
     ("xrule_log", Policy::Stays),
     ("views", Policy::Stays),
     ("managed_members", Policy::Stays),
@@ -352,7 +352,6 @@ pub struct Progress {
 
 pub struct Wanted {
     pub password: Zeroizing<String>,
-    pub statistics: bool,
     pub tiles: bool,
     pub by: String,
     pub site: Option<Site>,
@@ -376,12 +375,12 @@ pub async fn site(app: &AppState) -> Option<Site> {
     Some(Site { id: first["id"].as_str().unwrap_or_default().into(), name: first["name"].as_str().unwrap_or_default().into() })
 }
 
-/// Removes files of the work folder when a backup is done, however it ends.
-struct Scratch(Vec<PathBuf>);
+/// Removes the snapshot from the work folder when a backup is done, however it ends.
+struct Scratch(PathBuf);
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        self.0.iter().for_each(|path| drop_database(path));
+        drop_database(&self.0);
     }
 }
 
@@ -390,19 +389,12 @@ pub fn make(store: &Store, data: &Path, wanted: &Wanted, iterations: u32, to: &P
     let work = data.join(WORK);
     std::fs::create_dir_all(&work).map_err(disk)?;
     let database = work.join(file::DATABASE);
-    let statistics = work.join(file::STATISTICS);
-    let _scratch = Scratch(vec![database.clone(), statistics.clone()]);
+    let _scratch = Scratch(database.clone());
     let snapshot = snapshot(store, &database)?;
     let mut sources = vec![(file::DATABASE, database)];
     let model = data.join("objecttools").join(file::MODEL);
     if model.is_file() {
         sources.push((file::MODEL, model));
-    }
-    let of_statistics = data.join(file::STATISTICS);
-    if wanted.statistics && of_statistics.is_file() {
-        let db = Connection::open(&of_statistics).map_err(sql)?;
-        db.execute("VACUUM INTO ?1", params![statistics.to_string_lossy()]).map_err(sql)?;
-        sources.push((file::STATISTICS, statistics));
     }
     let map = data.join("tiles").join(file::MAP);
     if wanted.tiles && map.is_file() {
@@ -552,10 +544,6 @@ fn read_and_stage(store: &Store, data: &Path, source: &Path, name: &str, passwor
         return Err(file::DAMAGED.into());
     }
     newer(&manifest.version)?;
-    let statistics = folder.join(file::STATISTICS);
-    if statistics.is_file() {
-        plain_database(&statistics)?;
-    }
     let staged = folder.join(DB);
     build(&staged, &from, &secrets.unwrap_or_default())?;
 
@@ -613,17 +601,6 @@ fn open_defended(path: &Path) -> Result<Connection, String> {
         return Err(file::DAMAGED.into());
     }
     Ok(db)
-}
-
-/// The statistics are used as they are: a database of ours has no trigger and no view.
-fn plain_database(path: &Path) -> Result<(), String> {
-    let db = open_defended(path)?;
-    let odd: i64 = db.query_row("SELECT count(*) FROM sqlite_schema WHERE type IN ('trigger', 'view')", [], |r| r.get(0)).map_err(|_| file::DAMAGED)?;
-    if odd == 0 {
-        Ok(())
-    } else {
-        Err(file::DAMAGED.into())
-    }
 }
 
 /// A database of the service's own at `staged`, with the known rows of `from` and the secrets sealed anew.
@@ -828,7 +805,7 @@ fn swap(data: &Path, ready: &Ready) -> Result<(), String> {
             return Err("The restored database is no longer there.".into());
         }
     }
-    let others = [(file::MODEL, data.join("objecttools").join(file::MODEL)), (file::STATISTICS, data.join(file::STATISTICS)), (file::MAP, data.join("tiles").join(file::MAP))];
+    let others = [(file::MODEL, data.join("objecttools").join(file::MODEL)), (file::MAP, data.join("tiles").join(file::MAP))];
     for (name, to) in others {
         let from = restore.join("staged").join(name);
         if !from.is_file() {
@@ -887,9 +864,7 @@ fn merge(staged: &Path, current: Option<&Path>, ready: &Ready) -> Result<(), Str
 fn take_current(db: &Connection, same: bool) -> rusqlite::Result<()> {
     let has = |table: &str| db.query_row("SELECT count(*) FROM cur.sqlite_schema WHERE type = 'table' AND name = ?1", params![table], |r| r.get::<_, i64>(0)).map(|n| n > 0);
     for (table, policy) in TABLES {
-        // The Activity of a new installation goes behind the restored one; other New tables are the backup's there.
-        let appended = *table == "audit" && !same;
-        if !(*policy == Policy::Stays || (*policy == Policy::New && same) || appended) || !has(table)? {
+        if !(*policy == Policy::Stays || (*policy == Policy::New && same)) || !has(table)? {
             continue;
         }
         if !is_table(db, table)? {
@@ -897,11 +872,9 @@ fn take_current(db: &Connection, same: bool) -> rusqlite::Result<()> {
             continue;
         }
         let theirs = columns(db, "cur", table)?;
-        let list = columns(db, "main", table)?.into_iter().filter(|c| theirs.contains(c) && !(appended && c == "id")).collect::<Vec<_>>().join(", ");
-        if !appended {
-            db.execute(&format!("DELETE FROM main.{table}"), [])?;
-        }
-        db.execute(&format!("INSERT INTO main.{table}({list}) SELECT {list} FROM cur.{table}{}", if appended { " ORDER BY id" } else { "" }), [])?;
+        let list = columns(db, "main", table)?.into_iter().filter(|c| theirs.contains(c)).collect::<Vec<_>>().join(", ");
+        db.execute(&format!("DELETE FROM main.{table}"), [])?;
+        db.execute(&format!("INSERT INTO main.{table}({list}) SELECT {list} FROM cur.{table}"), [])?;
     }
     let keys = |schema: &str| -> rusqlite::Result<Vec<String>> {
         let mut q = db.prepare(&format!("SELECT key FROM {schema}.settings"))?;
@@ -1061,7 +1034,7 @@ pub fn run_auto(store: &Store, data: &Path, iterations: u32, progress: &Progress
         let prefix = own_prefix(&crate::recorders::instance_id(store));
         keep_newest(&folder, &prefix); // what a cut off backup left takes room
         let to = folder.join(format!("{prefix}{}{EXTENSION}", now.format("%Y%m%d-%H%M%S")));
-        let wanted = Wanted { password, statistics: false, tiles: false, by: String::new(), site };
+        let wanted = Wanted { password, tiles: false, by: String::new(), site };
         let made = make(store, data, &wanted, iterations, &to, progress)?;
         keep_newest(&folder, &prefix);
         Ok(made)

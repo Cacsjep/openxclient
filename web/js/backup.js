@@ -15,7 +15,7 @@ const PATIENCE = 120000; // ms until the user is asked to start the service
 // What the summary of a backup compares: the table of the service, and what the page calls it.
 const PARTS = [['groups', 'User groups'], ['work_schedules', 'Work schedules'], ['xrules', 'XRules'], ['points', 'Data points'], ['connectors', 'Connectors'],
   ['dashboards', 'Dashboards'], ['alarm_views', 'Alarm views'], ['maps', 'Maps'], ['tile_servers', 'Tile servers'], ['assistants', 'AI assistants']];
-const MORE = { 'statistics.db': 'statistics', 'local.mbtiles': 'the local map file' };
+const MAP = 'local.mbtiles'; // the entry of the map file
 
 let data = null;
 let error = '';
@@ -75,20 +75,16 @@ export function backupPage(main, { chrome }) {
 
   // ---- back up now
   const own = passwords();
-  const statistics = h('ak-switch', { 'aria-label': 'Statistics' });
   const tiles = h('ak-switch', { 'aria-label': 'Local map file' });
-  const size = () => h('span', { class: 'sec' });
-  const [statisticsSize, tilesSize] = [size(), size()];
-  const tick = (text, sizeText, sw) => h('div', { class: 'row' }, h('span', { class: 'grow' }, text), sizeText, sw);
-  const statisticsRow = tick('Statistics', statisticsSize, statistics);
-  const tilesRow = tick('Local map file', tilesSize, tiles);
+  const tilesSize = h('span', { class: 'sec' });
+  const tilesRow = h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Local map file'), tilesSize, tiles);
   // A part that is filled anew: a list of rows of its own, so that its rows look as those of the card do.
   const rows = () => h('div', { class: 'set-rows' });
   const makeState = rows();
   const make = h('button', { class: 'pill primary', type: 'button' }, 'Back up');
   const makeCard = card('Back up now', [
     own.fields.map((f) => h('div', { class: 'row' }, f)),
-    statisticsRow, tilesRow,
+    tilesRow,
     h('p', { class: 'hint' }, 'The file holds passwords and keys. Whoever has the file and its password can read them.'),
     makeState,
     h('div', { class: 'bar end' }, make),
@@ -97,7 +93,7 @@ export function backupPage(main, { chrome }) {
     if (make.disabled) return;
     make.disabled = true;
     const done = await run(async () => {
-      const body = { password: own.value(), statistics: !statisticsRow.hidden && !!statistics.checked, tiles: !tilesRow.hidden && !!tiles.checked };
+      const body = { password: own.value(), tiles: !tilesRow.hidden && !!tiles.checked };
       await post(`${ROUTE}/make`, body);
       began = 'backup';
       awaiting = true;
@@ -199,7 +195,6 @@ export function backupPage(main, { chrome }) {
   const showSummary = (s) => {
     const switchOn = h('ak-switch', { 'aria-label': 'Switch XRules and connectors on' });
     const counted = PARTS.map(([key, text]) => [text, s.counts?.[key] || 0, s.now?.[key] || 0]).filter(([, a, b]) => a || b);
-    const more = (s.parts || []).map((p) => MORE[p]).filter(Boolean);
     const restore = h('button', { class: 'pill danger', type: 'button' }, 'Restore…');
     const cancel = h('button', { class: 'pill', type: 'button' }, 'Cancel');
     cancel.addEventListener('click', async () => {
@@ -216,7 +211,7 @@ export function backupPage(main, { chrome }) {
       wait();
     });
     fill(summary,
-      facts(pair('Made', when(s.created)), pair('Version', s.version), pair('Server', [s.server, s.site?.name].filter(Boolean).join(', ')), pair('Also in it', more.join(' and '))),
+      facts(pair('Made', when(s.created)), pair('Version', s.version), pair('Server', [s.server, s.site?.name].filter(Boolean).join(', ')), pair('Also in it', s.parts?.includes(MAP) ? 'The local map file' : '')),
       counted.length ? h('table', { class: 'bk-counts' },
         h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, 'In the backup'), h('th', {}, 'Here now'))),
         h('tbody', {}, counted.map(([text, a, b]) => h('tr', {}, h('th', {}, text), h('td', {}, String(a)), h('td', {}, String(b)))))) : null,
@@ -283,7 +278,7 @@ export function backupPage(main, { chrome }) {
       return;
     }
     if (!box.contains(makeCard)) {
-      fill(box, h('p', { class: 'hint' }, 'A backup does not hold Milestone’s own configuration, recordings, or what each browser keeps.'),
+      fill(box, h('p', { class: 'hint' }, 'A backup does not hold Milestone’s own configuration, recordings, statistics, logs, or what each browser keeps.'),
         columns([makeCard, restoreCard], [autoCard]));
       own.dress();
     }
@@ -291,8 +286,6 @@ export function backupPage(main, { chrome }) {
     failedSaid = !!error;
 
     const { job, ready, failed, auto, sizes, staged } = data;
-    statisticsRow.hidden = !(sizes.statistics > 0);
-    statisticsSize.textContent = bytes(sizes.statistics);
     tilesRow.hidden = !(sizes.tiles > 0);
     tilesSize.textContent = bytes(sizes.tiles);
     make.disabled = !!job;

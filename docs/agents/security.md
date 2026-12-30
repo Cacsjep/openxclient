@@ -554,4 +554,31 @@ The two MQTT nodes of XRules (`xmqtt.rs`, 4.5.15) and their connector.
   never into a log or an error.
 - Nothing a model of the assistant can call makes, tries or uses a connector (`NOT_TOOLS`).
 
+### 5.15 Backups
+
+- **The file** (`backup\file.rs`) is always encrypted with a password of 12 characters or more. `OXCBACKUP1\n`, the length of the head
+  (u32 LE), the head as JSON (`format` 1, `version`, `created`, `iterations`, `salt`, `prefix`), then pieces of 1 MiB plain text,
+  each sealed with AES-256-GCM (`ring`). Key: PBKDF2-HMAC-SHA256, 600,000 iterations; a file that names fewer than 100,000 or more than
+  5,000,000 is refused before it is worked. Nonce: prefix, number of the piece, 1 for the last piece; additional data: everything before the pieces.
+  So a file that was changed, cut, reordered or added to does not open. Inside: `manifest.json`, `secrets.json`, `openxclient.db`,
+  `model.onnx`, `local.mbtiles`, any other name is refused.
+- **What is in it is decided in one place**: `TABLES` and `key_policy` of `backup.rs` (`Back`: comes back; `New`: only on another
+  installation; `Stays`: not in a backup). **A new table is listed there** (a test fails without it); a new settings key comes back unless it is
+  listed. **Secrets are found, not listed**: every settings value that begins with `u1:` and every object with `sealed` in stored JSON, at
+  any depth. A new secret is stored in one of these two ways, or a backup would hold it sealed for this computer only.
+- **Secrets are readable to whoever has the file and its password** (owner, 2026-12-30), which no route allows otherwise. Therefore
+  **never in it**: the service account's password, the password of the daily backup, the certificate and its key. In the file they stand
+  unsealed inside the encryption only; on disk they are never written unencrypted.
+- **A database out of a file is outside data**: opened read-only with SQLite's defences, checked, and only the known tables and columns are copied
+  into a database the service makes itself, each JSON parsed.
+- **What an old backup must not bring back.** On the same installation (`vmsInstanceId`, or `restoredFrom`) the locks of work schedules
+  (`shiftLocked`) and the open tasks stay the current ones: an old list would unlock somebody an administrator has locked since.
+  On another installation they come along, and XRules and connectors come switched off unless the administrator says otherwise: the old computer may still run them.
+- **No logs and no statistics** (owner, 2026-12-30): Activity, the run log of XRules, the log files and `statistics.db` are not in a backup, and
+  a restore leaves the current ones as they are, so it cannot wipe the trail.
+- **The change of the databases** happens at the start, before anything reads one (`finish_restore`, before `migrate::take_over`): what stays is
+  taken over in one transaction, the current file becomes `openxclient.db.before-restore`, the new one takes its place. Each point where it can be
+  cut off is taken up by the next start; an error leaves the earlier database in use, with an ERROR line and an Activity entry.
+- Nothing of it is a tool of the assistant (`NOT_TOOLS`).
+
 End of the guide.

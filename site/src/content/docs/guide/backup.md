@@ -10,8 +10,8 @@ them and puts it back. It is for members of the Administrators role only.
 ## Make a backup
 
 Under **Back up now** enter a password twice (12 characters or more) and press **Back up**. The file
-`OpenXClient-<date>-<time>.oxcbackup` is then downloaded. Two things are left out unless you switch them on, because
-they can be large: **Statistics** and the **Local map file** of the [tile servers](../tile-servers/).
+`OpenXClient-<date>-<time>.oxcbackup` is then downloaded. The **Local map file** of the
+[tile servers](../tile-servers/) is left out unless you switch it on, because it can be large.
 
 The file is encrypted with your password. It holds names of people and cameras, and the passwords and keys of
 connectors, HTTP nodes, tile servers and AI assistants. **Whoever has the file and its password can read them**, so
@@ -26,7 +26,7 @@ and the newest 7 are kept. A failed backup is tried again an hour later and note
 - The folder is `backups` in the [data folder](../../start/installation/#the-data-folder-backup-and-move) at first.
   Choose a folder on another drive, so that a broken disk does not take the backups with it.
 - A network share cannot be chosen. Let your backup program pick the files up from the folder.
-- Automatic backups hold neither statistics nor the local map file.
+- Automatic backups do not hold the local map file.
 
 Each file of the list can be downloaded, restored or deleted.
 
@@ -39,13 +39,13 @@ This brings back what was broken or deleted.
 3. Look at what is in the backup and what is there now.
 4. Press **Restore…** and confirm. The service restarts, which takes about a minute, and the page loads again.
 
-Some things stay as they are now: the Activity, the users that work schedules locked, the connection to Milestone,
+Some things stay as they are now: the Activity, the statistics, the users that work schedules locked, the connection to Milestone,
 the port, the certificate and the chosen folders. The database from before is kept for 30 days as
 `openxclient.db.before-restore` in the data folder.
 
 ## Move to a new computer
 
-1. Make a backup on the old computer, with the two switches if you want those files.
+1. Make a backup on the old computer, with the local map file switched on if you want it.
 2. **Stop the service on the old computer.** Otherwise both run the same work schedules and rules.
 3. [Install](../../start/installation/) OpenXClient on the new computer and do the first setup.
 4. Open **Backup**, choose the file, enter its password and check the summary.
@@ -65,8 +65,8 @@ nothing is translated.
 | User groups, work schedules, XRules, data points and their values, connectors | Milestone's own configuration and recordings |
 | Dashboards, alarm views, maps with their pictures, tile servers, AI assistants | The password of the Milestone service account |
 | Passwords and keys of connectors, HTTP nodes, tile servers and assistants | The certificate and its key |
-| Settings, Activity, the model of Object Tools | Exports, reports, logs, server reports, the run log of XRules |
-| Statistics and the local map file, if switched on | What each browser keeps (object watches, layout, client settings) |
+| Settings, the model of Object Tools | Statistics, Activity, logs, the run log of XRules, exports, reports |
+| The local map file, if switched on | What each browser keeps (object watches, layout, client settings) |
 
 ## A lost password
 

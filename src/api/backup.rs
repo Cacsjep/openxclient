@@ -28,7 +28,7 @@ const EXTENSION: &str = ".oxcbackup";
 const CHANGES_A_MINUTE: u32 = 20;
 const PASSWORD_AT_LEAST: usize = 12;
 const PASSWORD_AT_MOST: usize = 1024;
-/// With statistics and the largest map file, and room to spare.
+/// With the largest map file, and room to spare.
 const UPLOAD_AT_MOST: u64 = 2 << 40;
 const UPLOAD_WITHIN: Duration = Duration::from_secs(12 * 3600);
 const MADE_FOR: Duration = Duration::from_secs(600);
@@ -74,7 +74,7 @@ async fn answer(app: App) -> R {
         let files = folder.map(|f| backup::list(&f)).unwrap_or_default();
         let last = Last::read(&app.store).map(|l| json!({ "at": l.at, "ok": l.ok, "said": l.said }));
         let time = if auto.time.is_empty() { "02:00" } else { &auto.time };
-        let sizes = json!({ "statistics": size_of(&data.join(file::STATISTICS)), "tiles": size_of(&data.join("tiles").join(file::MAP)) });
+        let sizes = json!({ "tiles": size_of(&data.join("tiles").join(file::MAP)) });
         let auto = json!({ "on": auto.on, "time": time, "folder": auto.folder, "passwordSet": !auto.password.is_empty() });
         let state = app.backups.state();
         let job = state.job.as_ref().map(|(what, p)| json!({ "what": what, "done": p.done.load(Ordering::Relaxed), "total": p.total.load(Ordering::Relaxed) }));
@@ -170,8 +170,6 @@ pub async fn put(State(app): State<App>, Extension(Who(who)): Extension<Who>, Ex
 pub struct Make {
     password: String,
     #[serde(default)]
-    statistics: bool,
-    #[serde(default)]
     tiles: bool,
 }
 
@@ -192,10 +190,10 @@ pub async fn make(State(app): State<App>, Extension(Who(who)): Extension<Who>, E
             let _ = std::fs::remove_file(earlier.path); // else it goes at the next start
         }
     }
-    let (statistics, tiles) = (asked.statistics, asked.tiles);
+    let tiles = asked.tiles;
     let job = app.clone();
     crate::log::spawn(async move {
-        let wanted = Wanted { password, statistics, tiles, by: who.clone(), site: backup::site(&job).await };
+        let wanted = Wanted { password, tiles, by: who.clone(), site: backup::site(&job).await };
         let (of, progress) = (job.clone(), busy.progress.clone());
         let done = tokio::task::spawn_blocking(move || -> Result<(String, PathBuf, backup::Made), String> {
             of.points.persist();
