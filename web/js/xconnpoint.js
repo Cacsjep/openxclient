@@ -9,7 +9,7 @@ import { row, sect, field, choice, toggle } from './xnode.js';
 import { REGISTER, registerProblems, TOPIC, topicProblems } from './xcheck.js';
 import { kindOf, KIND_WORDS } from './xpoints.js';
 import { onBits, QOS } from './xwords.js';
-import { TABLES, TYPES, ORDERS, WRITTEN, sourceOf, isWide } from './xrows.js';
+import { TABLES, TYPES, ORDERS, WRITTEN, sourceOf, topicOf, isWide } from './xrows.js';
 
 /** The dialog of a new point of `connector` (its id), or of `p` to change. */
 export async function editConnectorPoint(connector, p = null) {
@@ -19,7 +19,7 @@ export async function editConnectorPoint(connector, p = null) {
   let unit = p?.unit || '';
   let kind = kindOf(p); // chosen for a topic, a register's follows from its table
   const fields = {}; // by what the checks name
-  const problems = () => (heard ? topicProblems(m, name.trim()) : registerProblems(m));
+  const problems = () => (heard ? topicProblems(topicOf(m, kind), name.trim()) : registerProblems(m));
   const check = (key) => problems().find((x) => x.field === key)?.said || '';
   /** A field of the source; `read` makes of its text what is kept. */
   const input = (label, key, more = {}, read = (text) => text) => {
@@ -58,12 +58,20 @@ export async function editConnectorPoint(connector, p = null) {
     holds = row('Holds', seg);
     const topicRow = input('Topic', 'topic', { maxlength: '300', placeholder: 'site/sensor/temperature' });
     fields.topic.addEventListener('input', () => showMessage()); // that was of another topic
+    const factorRow = number('Factor', 'factor');
+    const onRow = input('Word for on', 'on', { maxlength: '40', placeholder: 'on, true or 1' });
+    const offRow = input('Word for off', 'off', { maxlength: '40', placeholder: 'off, false or 0' });
     part = sect('Topic', topicRow,
       input('JSON path', 'path', { maxlength: '200', placeholder: 'battery', hint: 'Empty: the whole message.' }),
       choice('QoS', QOS, String(m.qos), (v) => { m.qos = Number(v); }),
-      number('Old after', 'stale', { min: '0', unit: 'min', hint: '0: never' }));
-    show = () => { unitRow.hidden = !numbers(); };
-    source = () => ({ mqtt: { topic: m.topic.trim(), qos: m.qos, path: m.path.trim(), stale: m.stale } });
+      factorRow, onRow, offRow,
+      number('Old after', 'stale', { min: '0', unit: 'min', hint: '0: never' }),
+      input('Send to', 'to', { maxlength: '300', placeholder: 'site/lamp/set', hint: 'The topic a rule’s change goes to. Empty: it is only read.' }));
+    show = () => {
+      unitRow.hidden = factorRow.hidden = !numbers();
+      onRow.hidden = offRow.hidden = kind !== 'switch';
+    };
+    source = () => ({ mqtt: { ...topicOf(m, kind), topic: m.topic.trim(), path: m.path.trim(), on: m.on.trim(), off: m.off.trim(), to: m.to.trim() } });
   } else {
     const tableRow = choice('Table', TABLES, m.table, (v) => { m.table = v; show(); });
     const typeRow = choice('Type', TYPES, m.type, (v) => { m.type = v; show(); });

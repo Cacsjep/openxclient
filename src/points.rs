@@ -92,7 +92,7 @@ impl Reads {
     fn same_thing(&self, other: &Reads) -> bool {
         match (self, other) {
             (Reads::Modbus(a), Reads::Modbus(b)) => a.same_thing(b),
-            (Reads::Mqtt(holds, a), Reads::Mqtt(other, b)) => (holds, &a.topic, &a.path) == (other, &b.topic, &b.path),
+            (Reads::Mqtt(holds, a), Reads::Mqtt(other, b)) => holds == other && a.heard_as() == b.heard_as(),
             _ => false,
         }
     }
@@ -135,6 +135,14 @@ pub struct Change {
     pub what: Happened,
     /// The value, of `Lost` the last one.
     pub now: Now,
+}
+
+/// The topics of data points: the connector, the topic and the point, each as a rule writes it.
+#[derive(Clone, Debug, Default)]
+pub struct Topics {
+    pub heard: Vec<(String, String, String)>,
+    /// Where a rule's change of the point is sent.
+    pub sent: Vec<(String, String, String)>,
 }
 
 /// What a rule asks about a point before it runs.
@@ -417,7 +425,7 @@ impl Points {
 
     /// What every point is, whatever its state.
     pub fn kinds(&self) -> HashMap<Uuid, Shape> {
-        self.held().points.values().map(|p| (p.id, Shape { kind: p.kind, source: p.source.is_some(), writable: p.modbus.as_ref().is_some_and(|m| m.writable) })).collect()
+        self.held().points.values().map(|p| (p.id, Shape { kind: p.kind, source: p.source.is_some(), writable: p.modbus.as_ref().is_some_and(|m| m.writable) || p.mqtt.as_ref().is_some_and(|t| !t.to.is_empty()) })).collect()
     }
 
     /// Every change from now on.
@@ -621,9 +629,19 @@ impl Points {
         held.points.values().filter(|p| p.source == source && p.mqtt.as_ref().is_some_and(|m| m.topic == topic)).map(|p| held.out(p)).collect()
     }
 
-    /// Every point that hears a topic: its connector, the topic and itself, as the nodes of a rule name them.
-    pub fn heard(&self) -> Vec<(String, String, String)> {
-        self.held().points.values().filter_map(|p| Some((p.source?.connector.to_string(), p.mqtt.as_ref()?.topic.clone(), p.id.to_string()))).collect()
+    /// The topics every point hears and is sent to, as the nodes of a rule name them.
+    pub fn topics(&self) -> Topics {
+        let held = self.held();
+        let mut topics = Topics::default();
+        for p in held.points.values() {
+            let (Some(source), Some(topic)) = (p.source, &p.mqtt) else { continue };
+            let of = |topic: &str| (source.connector.to_string(), topic.to_string(), p.id.to_string());
+            topics.heard.push(of(&topic.topic));
+            if !topic.to.is_empty() {
+                topics.sent.push(of(&topic.to));
+            }
+        }
+        topics
     }
 
     /// New points that read values of the connector, all or none: each waits for its first one. Refused with the place in

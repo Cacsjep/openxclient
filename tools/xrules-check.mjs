@@ -151,7 +151,7 @@ assert.deepEqual(register({ table: 'coil', type: 'float32', address: 65535, fact
   assert.deepEqual(made(null, [], 1), [['Value 1', 0]]);
   assert.ok(newRows(at('End', 65535), [], 1).said);
   assert.equal(nextName('T 09', ['T 09']), 'T 10');
-  assert.deepEqual(newRows({ name: 'A', kind: 'text', mqtt: { ...TOPIC, topic: 'site/1' } }, [], 1).add[0].mqtt.topic, 'site/2');
+  assert.deepEqual(newRows({ name: 'A', kind: 'text', mqtt: { ...TOPIC, topic: 'site/1', to: 'set/1' } }, [], 1).add[0].mqtt, { ...TOPIC, topic: 'site/2', to: 'set/2' });
 }
 // A cell: what it takes, what it says, and that a table has no use for some.
 {
@@ -170,6 +170,15 @@ assert.deepEqual(register({ table: 'coil', type: 'float32', address: 65535, fact
   assert.deepEqual(cellChange(heard, 'holds', 'switch'), { changed: true, body: { name: 'A', kind: 'switch', unit: '', mqtt: heard.mqtt } });
   assert.equal(cellChange(heard, 'holds', 'number').changed, false);
   assert.equal(editorOf(p, 'holds'), null);
+  // Its factor is a number's, its words are of on and off: what the new kind has no use for goes.
+  const tenth = cellChange(heard, 'factor', '0,1').body;
+  assert.equal(tenth.mqtt.factor, 0.1);
+  assert.equal(cellChange(tenth, 'holds', 'text').body.mqtt.factor, 1);
+  assert.ok(cellChange(heard, 'factor', '0').said && editorOf(heard, 'on') === null);
+  const door = { ...heard, kind: 'switch', mqtt: { ...heard.mqtt, on: 'OPEN' } };
+  assert.ok(editorOf(door, 'factor') === null && cellChange(door, 'off', 'open').said);
+  assert.equal(cellChange(door, 'holds', 'number').body.mqtt.on, '');
+  assert.equal(cellChange(door, 'to', ' a/set ').body.mqtt.to, 'a/set');
 }
 // What "Find topics" found: folders for JSON, what is there locked, and names of their own.
 {
@@ -179,7 +188,7 @@ assert.deepEqual(register({ table: 'coil', type: 'float32', address: 65535, fact
   assert.deepEqual(items.map((i) => [i.name, i.locked, i.kids?.map((k) => k.name)]), [['site/hall/temperature', 'Already there', undefined], ['site/a', undefined, ['x', 'b.y']]]);
   const made = foundRows([v('site/yard/temperature', ''), v('north/yard/temperature', ''), v('site/a', 'b.low', 'switch'), v(`a/${'x'.repeat(80)}`, '')], own);
   assert.deepEqual(made.map((p) => p.name), ['yard temperature', 'yard temperature 2', 'a b.low', 'x'.repeat(60)]);
-  assert.deepEqual(made[2], { name: 'a b.low', kind: 'switch', unit: '', mqtt: { topic: 'site/a', qos: 0, path: 'b.low', stale: 0 } });
+  assert.deepEqual(made[2], { name: 'a b.low', kind: 'switch', unit: '', mqtt: { ...TOPIC, topic: 'site/a', path: 'b.low' } });
 }
 
 // Numbers and texts of the other kinds.
@@ -294,6 +303,8 @@ const heard = (patch) => topicProblems({ ...TOPIC, topic: 'site/a', ...patch }).
 for (const good of [{}, { path: 'items[0].id' }, { stale: 10080 }, { topic: ' site/<b>"x" ' }]) assert.deepEqual(heard(good), [], JSON.stringify(good));
 for (const topic of ['', ' ', 'site/+', 'site/#', '$share/g/a', 'x'.repeat(301), 'a\nb']) assert.deepEqual(heard({ topic }), ['topic'], topic);
 assert.deepEqual(heard({ path: 'a..b' }), ['path']);
+for (const good of [{ factor: -0.1 }, { on: 'OPEN', off: 'CLOSED' }, { on: '0', off: '1' }, { to: 'a/set' }]) assert.deepEqual(heard(good), [], JSON.stringify(good));
+for (const [field, patch] of [['factor', { factor: 0 }], ['factor', { factor: NaN }], ['on', { on: 'Off' }], ['off', { off: 'ON' }], ['on', { on: 'x'.repeat(41) }], ['to', { to: 'a/#' }]]) assert.deepEqual(heard(patch), [field], JSON.stringify(patch));
 for (const stale of [-1, 1.5, 10081, NaN]) assert.deepEqual(heard({ stale }), ['stale'], String(stale));
 
 assert.equal(topicProblems(TOPIC, 'Door')[0].said, 'The topic of "Door" is one topic of 1 to 300 characters, without + and #.');
@@ -414,7 +425,7 @@ const struct = /struct Register \{([\s\S]*?)\n\}/.exec(sources.register);
 assert.ok(struct, 'no struct Register');
 assert.deepEqual([...struct[1].matchAll(/^\s*pub (\w+):/gm)].map((m) => (m[1] === 'value_type' ? 'type' : m[1])).sort(), Object.keys(REGISTER).sort());
 assert.equal(rust('register', /impl Default for Register \{[\s\S]*?\bevery: (\d+)/), REGISTER.every);
-assert.deepEqual(MQTT, { topic: N.mqttTopic, stale: N.mqttStale });
+assert.deepEqual(MQTT, { topic: N.mqttTopic, stale: N.mqttStale, word: constant('src/xmqtt.rs', 'WORD_AT_MOST') });
 // And a new topic of a data point: the same fields.
 const topicStruct = /struct Topic \{([\s\S]*?)\n\}/.exec(sources['src/xmqtt.rs']);
 assert.ok(topicStruct, 'no struct Topic');

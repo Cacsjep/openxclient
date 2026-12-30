@@ -53,7 +53,7 @@ export function headWords(node) {
 /** What the list knows of the data point a node names; nothing while it is not there. Never stored. */
 function pointFacts(node) {
   const p = node.point && pointOf(node.point);
-  return p ? { pointName: p.name, connectorName: connectorName(p), of: kindOf(p), sourced: !!p.source, built: p.source?.what, onDevice: !!p.modbus, writable: writable(p) } : {};
+  return p ? { pointName: p.name, connectorName: connectorName(p), of: kindOf(p), sourced: !!p.source, built: p.source?.what, onDevice: !!(p.modbus || p.mqtt), writable: writable(p) } : {};
 }
 
 /** The node with the names the lists have, for the canvas and the menus; never stored. */

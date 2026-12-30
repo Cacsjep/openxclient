@@ -168,7 +168,7 @@ pub(crate) fn device_of(host: &str, port: u32) -> String {
 }
 
 /// Twelve figures of a number: a tenth of 217 is 21.7, not 21.700000000000003.
-fn round(v: f64) -> f64 {
+pub(crate) fn round(v: f64) -> f64 {
     // Adding nothing makes -0 a plain 0.
     format!("{v:.11e}").parse::<f64>().unwrap_or(v) + 0.0
 }

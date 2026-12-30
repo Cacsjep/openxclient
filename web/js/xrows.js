@@ -1,7 +1,7 @@
 // XRules: what is reckoned for the table of a connector's data points (xpointtable.js) and its dialog (xconnpoint.js): the
 // choices of a register, what a cell can be changed to and what is then sent, and the rows that "Add row" makes. No page and no
 // service, so that node can test it.
-import { REGISTER, registerProblems, topicProblems } from './xcheck.js';
+import { REGISTER, registerProblems, TOPIC, topicProblems } from './xcheck.js';
 import { onBits, QOS, KIND_WORDS } from './xwords.js';
 
 export const TABLES = [['coil', 'Coil'], ['input', 'Discrete input'], ['holding', 'Holding register'], ['inputRegister', 'Input register']];
@@ -23,6 +23,9 @@ const holdsOf = (p) => (isNumber(p) ? 'number' : p.kind);
 
 /** What is sent of a register: what a table has no use for is as in a new one. */
 export const sourceOf = (m) => ({ ...m, ...(onBits(m.table) ? { type: REGISTER.type, order: REGISTER.order, factor: REGISTER.factor } : {}), writable: !!m.writable && WRITTEN.includes(m.table) });
+
+/** What is sent of a topic whose value is of `kind`: what that has no use for is as in a new one. */
+export const topicOf = (m, kind) => ({ ...m, ...(kind === 'number' ? {} : { factor: TOPIC.factor }), ...(kind === 'switch' ? {} : { on: TOPIC.on, off: TOPIC.off }) });
 
 /** A point as a change of it sends it, without `modified`. */
 export const bodyOf = (p) => ({ name: p.name, unit: p.unit || '', ...(p.modbus ? { modbus: p.modbus } : { kind: holdsOf(p), mqtt: p.mqtt }) });
@@ -53,7 +56,9 @@ export function editorOf(p, key) {
   }
   const q = p.mqtt;
   if (key === 'holds') return pick(holdsOf(p), HOLDS);
-  if (key === 'topic') return text(q.topic, 300);
+  if (key === 'factor') return isNumber(p) ? number(q.factor) : null;
+  if (key === 'on' || key === 'off') return p.kind === 'switch' ? text(q[key], 40) : null;
+  if (key === 'topic' || key === 'to') return text(q[key], 300);
   if (key === 'path') return text(q.path, 200);
   if (key === 'qos') return pick(q.qos, QOS);
   if (key === 'stale') return number(q.stale);
@@ -88,8 +93,9 @@ export function cellChange(p, key, raw) {
   } else if (key === 'holds') {
     body.kind = raw;
     if (raw !== 'number') body.unit = '';
+    body.mqtt = topicOf(p.mqtt, raw);
   } else {
-    body.mqtt = { ...p.mqtt, [key]: key === 'qos' || key === 'stale' ? numberOf(raw) : String(raw).trim() };
+    body.mqtt = { ...p.mqtt, [key]: key === 'qos' || key === 'stale' || key === 'factor' ? numberOf(raw) : String(raw).trim() };
     const found = topicProblems(body.mqtt, body.name);
     if (found.length) return { said: (found.find((x) => x.field === key) || found[0]).said };
   }
@@ -141,7 +147,7 @@ export function newRows(last, own, count) {
   for (let i = 0; i < count; i += 1) {
     let next;
     if (prev?.mqtt) {
-      next = { name: nextName(prev.name, names), kind: holdsOf(prev), unit: prev.unit || '', mqtt: { ...prev.mqtt, topic: nextTopic(prev.mqtt.topic) } };
+      next = { name: nextName(prev.name, names), kind: holdsOf(prev), unit: prev.unit || '', mqtt: { ...prev.mqtt, topic: nextTopic(prev.mqtt.topic), to: nextTopic(prev.mqtt.to) } };
     } else {
       const name = prev ? nextName(prev.name, names) : names.some((n) => n.toLowerCase() === 'value 1') ? nextName('Value 1', names) : 'Value 1';
       const m = { ...(prev ? prev.modbus : REGISTER) };
@@ -181,6 +187,6 @@ export function foundRows(values, own) {
     if (taken(name)) name = named(2);
     if (taken(name)) name = nextName(name, names);
     names.push(name);
-    return { name, kind: v.kind, unit: '', mqtt: { topic: v.topic, qos: 0, path: v.path, stale: 0 } };
+    return { name, kind: v.kind, unit: '', mqtt: { ...TOPIC, topic: v.topic, path: v.path } };
   });
 }

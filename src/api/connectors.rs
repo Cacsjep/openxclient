@@ -270,6 +270,7 @@ fn reads_of(c: &Connector, modbus: Option<Value>, mqtt: Option<Value>, kind: Poi
             return Err(bad("A data point of an MQTT connector hears a topic, it reads no register."));
         }
         let mut topic: Topic = mqtt.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
+        topic.fit(kind);
         topic.tidy_and_check(name).map_err(bad)?;
         return Ok(Reads::Mqtt(kind, topic));
     }
@@ -325,7 +326,13 @@ fn changes_of(before: &Point, after: &Point) -> String {
     // Of what is read the unit is the device's, not the one a number is shown with.
     for (key, value) in new.as_object().into_iter().flatten() {
         if old[key] != *value {
-            let what = if key == "unit" { "Modbus unit" } else { key };
+            let what = match key.as_str() {
+                "unit" => "Modbus unit",
+                "on" => "word for on",
+                "off" => "word for off",
+                "to" => "sent to",
+                key => key,
+            };
             parts.push(format!("{what}: {} -> {value}", old[key]));
         }
     }

@@ -525,7 +525,7 @@ say so.
 
 - The device is a connector (`connectors.rs`, 4.5.15) an administrator made; the address is always the saved connector's, never a request's
   ("Read now" takes the id of a connector and a register, "Test" the id: it connects and closes, nothing is read or written). A rule writes only
-  a data point an administrator made writable. The host is checked as that of an HTTP request (5.12): a written
+  a data point an administrator made writable (of a broker: gave a topic to send to). The host is checked as that of an HTTP request (5.12): a written
   address, and again what a name resolves to, never link-local, multicast or what names no single computer; this
   computer and the network are allowed. No proxy, nothing is followed or passed on.
 - **A device's answer is hostile input**: the header is checked (transaction id, protocol id, length 3 to 254,

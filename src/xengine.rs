@@ -417,6 +417,20 @@ impl Outgoing {
     }
 }
 
+const UNFIT: &str = "This action does not fit the kind of its data point";
+const READ_ONLY: &str = "This data point belongs to a connector and is only read";
+
+/// The picked value `from` for a point of `kind` of a device, as it arrived: not held to what a data point of our own
+/// takes, which would write another number.
+fn picked_value(kind: PointKind, from: &str, picks: &[Picked]) -> Result<Now, String> {
+    let picked = picks.iter().find(|(name, _)| name == from).and_then(|(_, v)| v.as_deref()).ok_or_else(|| missing(from))?;
+    match kind {
+        PointKind::Number => as_number(picked).map(Now::Number).ok_or_else(|| format!("“{from}” is not a number")),
+        PointKind::Switch => set_from(&Now::Switch(false), picked).map_err(|why| format!("“{from}” {why}")),
+        PointKind::Text => Ok(Now::Text(picked.to_string())),
+    }
+}
+
 /// What a held connection of a broker keeps of its subscriptions and of what it sent.
 #[derive(Default)]
 struct Line {
@@ -428,8 +442,8 @@ struct Line {
     refused: HashSet<String>,
     /// Messages the broker has not confirmed yet, by packet id. At most one for each run.
     waiting: HashMap<u16, oneshot::Sender<Result<String, String>>>,
-    /// The data points that hear a topic, with the topic and path each had and what it held when it was last looked at.
-    points: HashMap<Uuid, (String, String, PointKind)>,
+    /// The data points that hear a topic, with what made the value of each when it was last looked at.
+    points: HashMap<Uuid, (xmqtt::Topic, PointKind)>,
     /// What was wanted then, when the connector was last changed and how often it was switched or
     /// changed in more than its name.
     wanted: BTreeSet<(String, u8)>,
@@ -884,8 +898,8 @@ impl XRules {
         rule.tidy_and_check().map_err(Refused::Invalid)?;
         let kinds = self.points.kinds();
         rule.fits(&kinds).map_err(Refused::Invalid)?;
-        let heard = self.points.heard();
-        rule.check_heard(&heard).map_err(Refused::Invalid)?;
+        let topics = self.points.topics();
+        rule.check_heard(&topics).map_err(Refused::Invalid)?;
         rule.seal_secrets().map_err(Refused::Store)?;
         {
             let held = self.held();
@@ -914,7 +928,7 @@ impl XRules {
                 }
                 let mut others: Vec<&Rule> = held.values().map(|l| l.rule.as_ref()).collect();
                 others.sort_by(|a, b| crate::report::natural(&a.name, &b.name));
-                if let Some(other) = rule.loop_through(&others, &heard) {
+                if let Some(other) = rule.loop_through(&others, &topics) {
                     return Err(Refused::Invalid(format!("This rule and the rule “{}” would trigger each other without end.", other.name)));
                 }
             }
@@ -1749,8 +1763,8 @@ impl XRules {
                     (line.modified, line.wanted) = (Some(modified), wanted);
                     // A point that is new or starts over: what is subscribed already and covers its topic is asked
                     // for again, so that a kept message comes.
-                    let now: HashMap<Uuid, (String, String, PointKind)> = hearing.iter().map(|(point, t, kind)| (*point, (t.topic.clone(), t.path.clone(), *kind))).collect();
-                    let mut anew: HashSet<String> = now.iter().filter(|(point, of)| line.points.get(*point) != Some(*of)).flat_map(|(_, (topic, ..))| line.subscribed.keys().filter(move |filter| xmqtt::covers(filter, topic))).cloned().collect();
+                    let now: HashMap<Uuid, (xmqtt::Topic, PointKind)> = hearing.iter().map(|(point, t, kind)| (*point, (t.heard_as(), *kind))).collect();
+                    let mut anew: HashSet<String> = now.iter().filter(|(point, of)| line.points.get(*point) != Some(*of)).flat_map(|(_, (t, _))| line.subscribed.keys().filter(move |filter| xmqtt::covers(filter, &t.topic))).cloned().collect();
                     anew.extend(again);
                     line.points = now;
                     // The new ones first: nothing is missed while one topic takes the place of another.
@@ -2470,12 +2484,15 @@ impl XRules {
                 let number = value.unwrap_or(if *op == Op::Set { 0.0 } else { 1.0 });
                 // A value of a device is written to the device, and read back from there.
                 if let Some(point) = self.points.get(id).filter(|p| p.source.is_some()) {
+                    if point.mqtt.is_some() {
+                        return self.send_point(rule, node, how, picks, point, (*op, number, text.as_deref(), from.as_deref())).await;
+                    }
                     return self.write_point(rule, node, how, picks, point, (*op, number, from.as_deref())).await;
                 }
                 let refused = |why: PointRefused| match why {
                     PointRefused::Gone => "This data point no longer exists".to_string(),
-                    PointRefused::OfConnector => "This data point belongs to a connector and is only read".to_string(),
-                    _ => "This action does not fit the kind of its data point".to_string(),
+                    PointRefused::OfConnector => READ_ONLY.to_string(),
+                    _ => UNFIT.to_string(),
                 };
                 if let Some(from) = from {
                     let value = picks.iter().find(|(name, _)| name == from).and_then(|(_, v)| v.as_deref()).ok_or_else(|| missing(from))?;
@@ -2489,14 +2506,7 @@ impl XRules {
                         new => format!("Now {new}"),
                     });
                 }
-                let filled = match text {
-                    Some(template) => {
-                        let values = self.values_of(rule, how, picks, |place| template.contains(place)).await;
-                        all_there(&values, |place| template.contains(place))?;
-                        Some(xhttp::fill(template, &values, xhttp::Escape::Plain))
-                    }
-                    None => None,
-                };
+                let filled = self.filled_text(rule, how, picks, text.as_deref()).await?;
                 let new = self.points.change(id, |old| applied(*op, number, filled.as_deref(), old)).map_err(refused)?;
                 Ok(match new {
                     // What was filled in may be of what arrived.
@@ -2632,8 +2642,6 @@ impl XRules {
     /// it is read at once. A device is not Milestone: Activity says what was written, with a picked value as its
     /// place. What is refused before it is sent is in the run log only.
     async fn write_point(&self, rule: &Rule, node: &Node, how: &How, picks: &[Picked], point: Point, (op, number, from): (Op, f64, Option<&str>)) -> Result<String, String> {
-        const UNFIT: &str = "This action does not fit the kind of its data point";
-        const READ_ONLY: &str = "This data point belongs to a connector and is only read";
         let source = point.source.ok_or(READ_ONLY)?;
         let register = point.modbus.clone().filter(|m| m.writable).ok_or(READ_ONLY)?;
         let connector = self.usable(&source.connector.to_string())?;
@@ -2657,14 +2665,7 @@ impl XRules {
             }
         } else {
             let wanted = match from {
-                // As it arrived: not held to what a data point of our own takes, which would write another number.
-                Some(from) => {
-                    let picked = picks.iter().find(|(name, _)| name == from).and_then(|(_, v)| v.as_deref()).ok_or_else(|| missing(from))?;
-                    match point.kind {
-                        PointKind::Number => as_number(picked).map(Now::Number).ok_or_else(|| format!("“{from}” is not a number"))?,
-                        _ => set_from(&Now::Switch(false), picked).map_err(|why| format!("“{from}” {why}"))?,
-                    }
-                }
+                Some(from) => picked_value(point.kind, from, picks)?,
                 None => applied(op, number, None, &point.now()).ok_or(UNFIT)?,
             };
             let (ask, said) = register.ask(&wanted, from)?;
@@ -2681,6 +2682,50 @@ impl XRules {
             self.audit(rule, "Modbus written", &(register.detail(&connector.name, &target, &what) + &more), &result);
         }
         result.map(|_| said)
+    }
+
+    /// A "Data point" action on a value of a broker: what it asks is sent to the topic of the point; the point is not
+    /// set here, the device says on its own topic what became of it. Entered in Activity as `write_point` does.
+    async fn send_point(&self, rule: &Rule, node: &Node, how: &How, picks: &[Picked], point: Point, (op, number, text, from): (Op, f64, Option<&str>, Option<&str>)) -> Result<String, String> {
+        let source = point.source.ok_or(READ_ONLY)?;
+        let topic = point.mqtt.clone().filter(|t| !t.to.is_empty()).ok_or(READ_ONLY)?;
+        let connector = self.usable(&source.connector.to_string())?;
+        let broker = connector.mqtt().ok_or(NO_CONNECTOR)?;
+        let wanted = match from {
+            Some(from) => picked_value(point.kind, from, picks)?,
+            // A broker cannot be asked what the device holds: it is reckoned from what was heard last.
+            None if matches!(op, Op::Up | Op::Down | Op::Toggle) && point.state != State::Good => return Err("The data point has no current value to go on from".to_string()),
+            None => {
+                let filled = self.filled_text(rule, how, picks, text).await?;
+                applied(op, number, filled.as_deref(), &point.now()).ok_or(UNFIT)?
+            }
+        };
+        let message = topic.message(&wanted).ok_or("The number is too large once it is divided by the factor")?;
+        let result = self.publish(connector.id, &broker, message).await;
+        let at = format!("{}/{}", rule.id, node.id);
+        match &result {
+            Ok(_) => self.connectors.went_well(connector.id, connector.modified, Doing::Write, &at),
+            Err(why) => self.connectors.trouble(connector.id, connector.modified, Doing::Write, &at, &point.name, why),
+        }
+        let more = if how.test { Some(String::new()) } else { self.to_enter(rule, &node.id, result.as_ref().err().map(String::as_str)) };
+        if let Some(more) = more {
+            // What a rule filled in stays a place: it came from outside.
+            let what = match (from, text) {
+                (Some(from), _) => format!("{{{from}}}"),
+                (None, Some(template)) => format!("“{template}”"),
+                (None, None) => wanted.to_string(),
+            };
+            self.audit(rule, "MQTT written", &format!("{} ({}) {}: {what}{more}", connector.name, broker.address(), topic.to), &result);
+        }
+        result.map(|sent| format!("{sent}: {}", match &wanted { Now::Text(text) => format!("“{}”", short(text)), other => other.to_string() }))
+    }
+
+    /// The text of a node with its places filled.
+    async fn filled_text(&self, rule: &Rule, how: &How, picks: &[Picked], text: Option<&str>) -> Result<Option<String>, String> {
+        let Some(template) = text else { return Ok(None) };
+        let values = self.values_of(rule, how, picks, |place| template.contains(place)).await;
+        all_there(&values, |place| template.contains(place))?;
+        Ok(Some(xhttp::fill(template, &values, xhttp::Escape::Plain)))
     }
 
     /// What the places in braces stand for, of a text that `uses` some. Names are asked of
@@ -4371,6 +4416,70 @@ mod tests {
         assert_eq!(said, [("First".to_string(), "The message is not a number".to_string()), ("Third".to_string(), "The message has no “c”".to_string())]);
         assert_eq!(state_at(&points, third), State::Waiting);
         assert_eq!((points.values().get(&first), points.values().get(&second)), (Some(&Now::Number(1.0)), Some(&Now::Switch(true))));
+    }
+
+    #[tokio::test]
+    async fn a_change_of_a_data_point_is_sent_to_its_topic_and_the_device_says_what_became_of_it() {
+        let (stand, points, hub, broker) = brokered("xrules-mqtt-write").await;
+        let made = |name: &str, kind, change: fn(&mut xmqtt::Topic)| {
+            let mut topic = xmqtt::Topic { topic: format!("site/{name}"), ..Default::default() };
+            change(&mut topic);
+            let _editing = hub.store.editing();
+            hub.points.add_read_points(Uuid::parse_str(&broker).unwrap(), vec![(name.into(), String::new(), Reads::Mqtt(kind, topic))]).unwrap().remove(0).id
+        };
+        let lamp = made("lamp", PointKind::Switch, |t| (t.to, t.on, t.off, t.qos) = ("site/lamp/set".into(), "ON".into(), "OFF".into(), 1));
+        let level = made("level", PointKind::Number, |t| (t.to, t.factor) = ("site/level/set".into(), 0.1));
+        let sign = made("sign", PointKind::Text, |t| t.to = "site/sign/set".into());
+        let fixed = made("fixed", PointKind::Number, |_| {});
+        until("subscribed", || stand.subscribed().len() == 4).await;
+        let done = async |point: Uuid, mut body: Value, picks: &[Picked]| {
+            (body["kind"], body["point"]) = (json!("point"), json!(point.to_string()));
+            let rule = then(body);
+            hub.action(&rule, &rule.node("p").unwrap().clone(), &How { at: 0, test: false, act: true, came: None }, picks).await
+        };
+        assert_eq!(done(lamp, json!({ "op": "on" }), &[]).await, Ok("Sent and confirmed: on".into()));
+        assert_eq!(done(level, json!({ "op": "set", "value": 21.5 }), &[]).await, Ok("Sent: 21.5".into()));
+        let picked = |value: &str| [("x".to_string(), Some(value.to_string()))];
+        let named = then(json!({ "kind": "point", "op": "on" })).name;
+        assert_eq!(done(sign, json!({ "op": "set", "text": "Hall {rule}" }), &[]).await, Ok(format!("Sent: “Hall {named}”")));
+        // Not taken for granted, and nothing to go on from before the device said something.
+        assert_eq!(state_at(&points, lamp), State::Waiting);
+        let none = Err("The data point has no current value to go on from".to_string());
+        assert_eq!((done(lamp, json!({ "op": "toggle" }), &[]).await, done(level, json!({ "op": "up", "value": 1 }), &[]).await), (none.clone(), none));
+        stand.send("site/lamp", "ON", false);
+        until("on", || points.values().get(&lamp) == Some(&Now::Switch(true))).await;
+        assert_eq!(done(lamp, json!({ "op": "toggle" }), &[]).await, Ok("Sent and confirmed: off".into()));
+        assert_eq!(done(level, json!({ "op": "set", "from": "x" }), &picked("7")).await, Ok("Sent: 7".into()));
+        assert_eq!(done(level, json!({ "op": "set", "from": "x" }), &picked("warm")).await, Err("“x” is not a number".into()));
+        assert_eq!(done(fixed, json!({ "op": "set", "value": 1 }), &[]).await, Err("This data point belongs to a connector and is only read".into()));
+        until("all sent", || stand.published().len() == 6).await;
+        let sent: Vec<_> = stand.published().into_iter().skip(1).collect();
+        let is = |topic: &str, said: &str, qos| (topic.to_string(), said.to_string(), qos, false);
+        assert_eq!(sent, [is("site/lamp/set", "ON", 1), is("site/level/set", "215", 0), is("site/sign/set", &format!("Hall {named}"), 0), is("site/lamp/set", "OFF", 1), is("site/level/set", "70", 0)]);
+        // Activity has the place of what came from outside, never the value.
+        let entries: Vec<String> = hub.store.audit_page("MQTT written", 0, 10).0.into_iter().map(|a| a.detail).collect();
+        assert_eq!(entries.len(), 5, "{entries:?}");
+        assert!(entries.iter().any(|d| d.ends_with("site/sign/set: “Hall {rule}”")) && entries.iter().any(|d| d.ends_with("site/level/set: {x}")), "{entries:?}");
+    }
+
+    #[tokio::test]
+    async fn a_rule_that_waits_for_what_its_data_point_sends_is_refused() {
+        let (_stand, points, hub, broker) = brokered("xrules-mqtt-write-loop").await;
+        let lamp = {
+            let _editing = hub.store.editing();
+            let topic = xmqtt::Topic { topic: "site/lamp".into(), to: "site/lamp/set".into(), ..Default::default() };
+            hub.points.add_read_points(Uuid::parse_str(&broker).unwrap(), vec![("Lamp".into(), String::new(), Reads::Mqtt(PointKind::Switch, topic))]).unwrap().remove(0).id
+        };
+        let switches = json!({ "kind": "point", "point": lamp.to_string(), "op": "on" });
+        let mut own = then(switches.clone());
+        own.nodes[0] = serde_json::from_value(json!({ "id": "a", "x": 0, "y": 0, "kind": "mqtt", "connector": broker, "topic": "site/+/set" })).unwrap();
+        assert_eq!(hub.save(own).map(|r| r.id), Err(Refused::Invalid("\"Data point\" sends a message this rule waits for, so it would never end.".into())));
+        // Another data point that hears the topic the first is sent to.
+        let echo = heard_point(&hub, &broker, "Echo", PointKind::Switch, ("site/lamp/set", "", 0));
+        let mut over = then(switches);
+        over.nodes[0] = serde_json::from_value(json!({ "id": "a", "x": 0, "y": 0, "kind": "changed", "point": echo.to_string() })).unwrap();
+        assert_eq!(hub.save(over).map(|r| r.id), Err(Refused::Invalid("\"Data point\" changes a data point this rule waits for, so it would never end.".into())));
+        assert!(points.kinds()[&lamp].writable && !points.kinds()[&echo].writable);
     }
 
     #[tokio::test]

@@ -394,12 +394,25 @@ For a topic nothing comes on yet, right-click the connector and choose **New dat
 - **Holds**: a number, on or off, or a text. It can be changed as long as no rule uses the data point.
 - **Topic**: one topic, without `+` and `#`.
 - **JSON path**: where the value is in a JSON message, such as `battery`. Empty takes the whole message.
+- **Factor**: a number is what the message says times this. With 0.1 a device that sends 215 shows 21.5.
+- **Word for on** and **Word for off**: what the device says, such as `OPEN` and `CLOSED`. Empty takes `on`, `true` or `1` and `off`, `false` or `0`.
+  Capital letters make no difference.
+- **Send to**: the topic a rule's change goes to, see below. Empty means that it is only read.
 - **Old after**: after so many minutes without a value it is no longer current. 0 is never. Set it for a sensor
   that sends regularly, or its last value looks current when its battery is empty.
 
 **Read now** waits up to 8 seconds for a message and shows it, so you can see which path to use. The value is heard as long as the connector
 is on. A message the broker kept (retained) fills it, but starts no rule. When the connection is lost, the values are
-no longer current until their next message. Rules cannot write them; send a message instead.
+no longer current until their next message. 
+
+### Change a value
+
+Give the data point the topic its device takes commands on under **Send to**, such as `site/lamp/set`. The action **Change a data point** then
+switches or sets it, as it does with a value of a Modbus device. What is sent is the value alone: the number divided by the factor, the word for on or off (`on`
+and `off` when there is none), or the text. A device that wants something else, such as JSON, gets it with [Send MQTT message](#a-rule-sends-a-message).
+
+The table shows what the device says on its own topic, not what was sent. Counting up or down and switching over go on from that
+last value, so they need one that is current. The message has the QoS of the data point and is not retained.
 
 ### A message starts a rule
 

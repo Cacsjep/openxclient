@@ -19,7 +19,8 @@ const CHANGED = col('changed', 'Last changed', 135);
 const COLUMNS = {
   modbus: [...NAME, col('device', 'Device', 70), col('table', 'Table', 130), col('address', 'Address', 85), col('type', 'Type', 85), col('order', 'Word order', 130),
     col('factor', 'Factor', 75), col('every', 'Every (s)', 80), col('writable', 'Write', 65), CHANGED],
-  mqtt: [...NAME, col('holds', 'Holds', 110), col('topic', 'Topic', 240), col('path', 'JSON path', 150), col('qos', 'QoS', 65), col('stale', 'Old after (min)', 120), CHANGED],
+  mqtt: [...NAME, col('holds', 'Holds', 95), col('factor', 'Factor', 70), col('on', 'Word for on', 90), col('off', 'Word for off', 90),
+    col('topic', 'Topic', 150), col('path', 'JSON path', 100), col('to', 'Send to', 130), col('qos', 'QoS', 60), col('stale', 'Old after (min)', 105), CHANGED],
 };
 const READ_ONLY = new Set(['value', 'changed']);
 
@@ -473,11 +474,12 @@ export function pointTable() {
     const fits = (key) => list.some((i) => editorOf(now(i), key));
     const set = (key, label, ask) => fits(key) && { label, icon: 'tune', run: () => setMany(list, key, ask) };
     const number = (label, more) => () => h('ak-field', { label, inputmode: 'decimal', ...more });
-    const pick = (label, options) => () => h('ak-select', { label, value: String(options[0][0]) }, options.map(([v, words]) => h('option', { value: v }, words)));
+    const words = (label) => () => h('ak-field', { label, maxlength: '40' });
+    const pick = (label, options) => () => h('ak-select', { label, value: String(options[0][0]) }, options.map(([v, says]) => h('option', { value: v }, says)));
     return [
       ...((kind === 'modbus'
         ? [set('table', 'Set table…', pick('Table', TABLES)), set('type', 'Set type…', pick('Type', TYPES)), set('factor', 'Set factor…', number('Factor')), set('every', 'Set interval…', number('Every', { unit: 's' }))]
-        : [set('holds', 'Set holds…', pick('Holds', HOLDS)), set('qos', 'Set QoS…', pick('QoS', QOS)), set('stale', 'Set old after…', number('Old after', { unit: 'min', hint: '0: never' }))]).filter(Boolean)),
+        : [set('holds', 'Set holds…', pick('Holds', HOLDS)), set('factor', 'Set factor…', number('Factor')), set('on', 'Set word for on…', words('Word for on')), set('off', 'Set word for off…', words('Word for off')), set('qos', 'Set QoS…', pick('QoS', QOS)), set('stale', 'Set old after…', number('Old after', { unit: 'min', hint: '0: never' }))]).filter(Boolean)),
       { label: 'Delete…', icon: 'trash', danger: true, run: () => remove(list) },
     ];
   }

@@ -12228,7 +12228,7 @@ mod tests {
         }
         let asked = |name: &str, mqtt: Value| json!({ "name": name, "kind": "number", "unit": "%", "mqtt": mqtt }).to_string();
         let (status, made) = ask_json(at, "POST", &points, &me, &asked("Battery", json!({ "topic": "site/a", "path": "battery" }))).await;
-        assert_eq!((status, &made["shown"], &made["kind"], &made["state"], &made["unit"], &made["mqtt"]), (200, &json!("Broker / Battery"), &json!("number"), &json!("waiting"), &json!("%"), &json!({ "topic": "site/a", "qos": 0, "path": "battery", "stale": 0 })), "{made}");
+        assert_eq!((status, &made["shown"], &made["kind"], &made["state"], &made["unit"], &made["mqtt"]), (200, &json!("Broker / Battery"), &json!("number"), &json!("waiting"), &json!("%"), &json!({ "topic": "site/a", "qos": 0, "path": "battery", "stale": 0, "factor": 1.0, "on": "", "off": "", "to": "" })), "{made}");
         assert!(made.get("modbus").is_none());
         assert_eq!(ask(at, "POST", &points, &me, &json!({ "name": "Odd", "modbus": {} }).to_string()).await, (400, "A data point of an MQTT connector hears a topic, it reads no register.".into()));
         assert_eq!(ask(at, "POST", &other, &me, &asked("Odd", json!({ "topic": "a" }))).await, (400, "A data point of a Modbus connector reads a register, it hears no topic.".into()));

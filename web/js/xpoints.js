@@ -44,7 +44,7 @@ export function markOld(el, p) {
 export const pointsById = (answer) => new Map((Array.isArray(answer?.points) ? answer.points.map((p) => [p.id, p]) : Object.entries(answer?.points || {})).map(([id, p]) => [String(id).toLowerCase(), p]));
 
 /** Whether a rule may change it: an internal one, or a value of a connector that may be written. */
-export const writable = (p) => !p?.source || !!p.modbus?.writable;
+export const writable = (p) => !p?.source || !!p.modbus?.writable || !!p.mqtt?.to;
 
 /** Data points as folders of the picker: the internal ones first, then one per connector. */
 function pointFolders(list) {

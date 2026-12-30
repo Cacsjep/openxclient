@@ -62,7 +62,7 @@ function origin(url) {
 }
 
 /** The limits of the MQTT nodes, connectors and data points (xmqtt.rs). */
-export const MQTT = { topic: 300, stale: 10080 };
+export const MQTT = { topic: 300, stale: 10080, word: 40 };
 const PLACE = /\{(?:[A-Za-z][A-Za-z0-9_]{0,23}|point:[^{}]*)\}/g;
 
 /**
@@ -163,9 +163,9 @@ export function registerProblems(m) {
 }
 
 /** The topic of a new data point of an MQTT connector (xmqtt.rs `Topic`). */
-export const TOPIC = { topic: '', qos: 0, path: '', stale: 0 };
+export const TOPIC = { topic: '', qos: 0, path: '', stale: 0, factor: 1, on: '', off: '', to: '' };
 
-/** What is wrong with the topic of the data point `name`, in the service's words: [{ field: 'topic', 'path' or 'stale', said }]. */
+/** What is wrong with the topic of the data point `name`, in the service's words: [{ field, said }], `field` as in `TOPIC`. */
 export function topicProblems(m, name = '') {
   const out = [];
   const topic = trim(m.topic);
@@ -174,6 +174,12 @@ export function topicProblems(m, name = '') {
   else if (topic.split('/')[0] === '$share') out.push({ field: 'topic', said: `The topic of "${name}" cannot begin with $share.` });
   if (path && !pathOk(path)) out.push({ field: 'path', said: `The path of “value” of "${name}" is written like sensors.temp or items[0].id, at most 200 characters and 16 steps.` });
   if (!(Number.isInteger(m.stale) && m.stale >= 0 && m.stale <= MQTT.stale)) out.push({ field: 'stale', said: `"${name}" is old after 0 to ${MQTT.stale} minutes without a message.` });
+  if (!(Number.isFinite(m.factor) && m.factor !== 0)) out.push({ field: 'factor', said: `The factor of "${name}" is a number other than 0.` });
+  const [on, off, to] = [trim(m.on), trim(m.off), trim(m.to)];
+  const long = [['on', on], ['off', off]].find(([, word]) => word && !line(word, MQTT.word));
+  if (long) out.push({ field: long[0], said: `The words for on and off of "${name}" are at most ${MQTT.word} characters each.` });
+  else if ((on || 'on').toLowerCase() === (off || 'off').toLowerCase()) out.push({ field: on ? 'on' : 'off', said: `The words for on and off of "${name}" are the same.` });
+  if (to && (!line(to, MQTT.topic) || /[+#]/.test(to) || to.split('/')[0] === '$share')) out.push({ field: 'to', said: `"${name}" is sent to one topic of 1 to ${MQTT.topic} characters, without + and #.` });
   return out;
 }
 

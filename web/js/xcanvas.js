@@ -206,7 +206,7 @@ export function nodeWords(node, nodes = []) {
         return say(node.from ? `Set${at} to {${node.from}}` : `Set${at}`, under);
       }
       const does = nodeKind(node) === 'switch' ? { on: `Switch${at} on`, off: `Switch${at} off`, toggle: `Switch${at} over` }[node.op]
-        : nodeKind(node) === 'text' ? `Set to ${quoted(node.text, 24)}`
+        : nodeKind(node) === 'text' ? `Set${at} to ${quoted(node.text, 24)}`
           : node.op === 'set' ? `Set${at} to ${value}` : `Count${at} ${node.op === 'down' ? 'down' : 'up'} by ${value}`;
       return say(does, under);
     }

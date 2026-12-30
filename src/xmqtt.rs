@@ -21,6 +21,8 @@ use crate::xmodbus::device_of;
 use crate::xrules::{as_number, chosen, set_from};
 
 pub const TOPIC_AT_MOST: usize = 300;
+/// Characters of a word for on or off.
+const WORD_AT_MOST: usize = 40;
 /// A packet that arrives, whole.
 pub const PACKET_AT_MOST: usize = 128 * 1024;
 /// The look-up, the connection and the CONNACK together, a write, and one sending.
@@ -104,8 +106,8 @@ pub struct Sending {
     pub body: String,
 }
 
-/// What a data point of a broker's connector hears.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+/// What a data point of a broker's connector hears, and where it is sent to when a rule changes it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct Topic {
     pub topic: String,
@@ -114,6 +116,19 @@ pub struct Topic {
     pub path: String,
     /// Minutes without a message after which the value is not current; 0: never.
     pub stale: u32,
+    /// A number is what the message says times this, and is divided by it when it is sent.
+    pub factor: f64,
+    /// What the messages say for on and for off, and what is sent for them; empty: on, true, 1 and off, false, 0.
+    pub on: String,
+    pub off: String,
+    /// The topic a rule's change is sent to; empty: the value is only read.
+    pub to: String,
+}
+
+impl Default for Topic {
+    fn default() -> Topic {
+        Topic { topic: String::new(), qos: 0, path: String::new(), stale: 0, factor: 1.0, on: String::new(), off: String::new(), to: String::new() }
+    }
 }
 
 /// A message as it is sent.
@@ -217,10 +232,31 @@ impl Waiting {
 }
 
 impl Topic {
+    /// What a point of `kind` has no use for is as in a new one.
+    pub fn fit(&mut self, kind: PointKind) {
+        if kind != PointKind::Number {
+            self.factor = 1.0;
+        }
+        if kind != PointKind::Switch {
+            (self.on, self.off) = (String::new(), String::new());
+        }
+    }
+
+    /// What makes a value: with another of it the value starts over.
+    pub fn heard_as(&self) -> Topic {
+        Topic { qos: 0, stale: 0, to: String::new(), ..self.clone() }
+    }
+
+    /// The words that are sent for on and off.
+    fn words(&self) -> (&str, &str) {
+        (if self.on.is_empty() { "on" } else { &self.on }, if self.off.is_empty() { "off" } else { &self.off })
+    }
+
     /// `name` is that of the data point.
     pub fn tidy_and_check(&mut self, name: &str) -> Result<(), String> {
-        self.topic = self.topic.trim().to_string();
-        self.path = self.path.trim().to_string();
+        for text in [&mut self.topic, &mut self.path, &mut self.on, &mut self.off, &mut self.to] {
+            *text = text.trim().to_string();
+        }
         if !topic_ok(&self.topic) {
             return Err(format!("The topic of \"{name}\" is one topic of 1 to {TOPIC_AT_MOST} characters, without + and #."));
         }
@@ -234,7 +270,31 @@ impl Topic {
         if self.stale > 10_080 {
             return Err(format!("\"{name}\" is old after 0 to 10080 minutes without a message."));
         }
+        if !self.factor.is_finite() || self.factor == 0.0 {
+            return Err(format!("The factor of \"{name}\" is a number other than 0."));
+        }
+        if [&self.on, &self.off].iter().any(|word| word.chars().count() > WORD_AT_MOST || word.chars().any(char::is_control)) {
+            return Err(format!("The words for on and off of \"{name}\" are at most {WORD_AT_MOST} characters each."));
+        }
+        let (on, off) = self.words();
+        if on.to_lowercase() == off.to_lowercase() {
+            return Err(format!("The words for on and off of \"{name}\" are the same."));
+        }
+        if !self.to.is_empty() && (!topic_ok(&self.to) || self.to.split('/').next() == Some("$share")) {
+            return Err(format!("\"{name}\" is sent to one topic of 1 to {TOPIC_AT_MOST} characters, without + and #."));
+        }
         Ok(())
+    }
+
+    /// The message that asks the device for `wanted`; none: the number cannot be sent.
+    pub fn message(&self, wanted: &Now) -> Option<Message> {
+        let text = match wanted {
+            Now::Number(v) if self.factor == 1.0 => v.to_string(),
+            Now::Number(v) => Some(v / self.factor).filter(|v| v.is_finite()).map(|v| crate::xmodbus::round(v).to_string())?,
+            Now::Switch(on) => if *on { self.words().0 } else { self.words().1 }.to_string(),
+            Now::Text(text) => text.clone(),
+        };
+        Some(Message { topic: self.to.clone(), payload: text.into_bytes(), qos: self.qos, retain: false })
     }
 
     /// Whether a JSON message says nothing of the value: many devices send only what changed.
@@ -256,9 +316,22 @@ impl Topic {
             PointKind::Switch => Now::Switch(false),
             PointKind::Text => Now::Text(String::new()),
         };
-        // `set_from` would clamp it, to another number than the sender's.
-        if matches!(like, Now::Number(_)) && as_number(&found).is_some_and(|v| !crate::points::valid(v)) {
-            return Err("The number is too large".to_string());
+        if let (PointKind::Number, Some(said)) = (kind, as_number(&found)) {
+            let value = if self.factor == 1.0 { said } else { crate::xmodbus::round(said * self.factor) };
+            // `set_from` would clamp it, to another number than the sender's.
+            return if crate::points::valid(value) { Ok(Now::Number(value)) } else { Err("The number is too large".to_string()) };
+        }
+        if kind == PointKind::Switch {
+            // A word of its own stands in place of the usual ones, so that "0" can be on.
+            let is = |word: &str| !word.is_empty() && word.to_lowercase() == found.trim().to_lowercase();
+            if is(&self.on) || is(&self.off) {
+                return Ok(Now::Switch(is(&self.on)));
+            }
+            let usual = set_from(&like, &found).ok();
+            let taken = |on: bool| usual == Some(Now::Switch(on)) && !(if on { &self.on } else { &self.off }).is_empty();
+            if taken(true) || taken(false) {
+                return Err("The message is not on or off".to_string());
+            }
         }
         set_from(&like, &found).map_err(|why| format!("The message {why}"))
     }
@@ -1233,7 +1306,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_topic_of_a_data_point_is_checked_and_a_message_read_by_its_kind() {
-        let checked = |topic: &str, qos, path: &str, stale| Topic { topic: topic.into(), qos, path: path.into(), stale }.tidy_and_check("N");
+        let checked = |topic: &str, qos, path: &str, stale| Topic { topic: topic.into(), qos, path: path.into(), stale, ..Topic::default() }.tidy_and_check("N");
         assert_eq!(checked(" site/a ", 1, " a.b[0] ", 10_080), Ok(()));
         let one = "The topic of \"N\" is one topic of 1 to 300 characters, without + and #.";
         for wrong in ["", "a/+", "a/#", "a\nb", &"a".repeat(301)] {
@@ -1253,6 +1326,48 @@ pub(crate) mod tests {
         for (path, kind, payload, said) in [("", PointKind::Number, "warm", "The message is not a number"), ("", PointKind::Number, "1e13", "The number is too large"), ("a", PointKind::Number, r#"{"a":-2e12}"#, "The number is too large"), ("", PointKind::Switch, "2", "The message is not on or off"), ("battery", PointKind::Number, r#"{"a":1}"#, "The message has no “battery”"), ("battery", PointKind::Number, "7", "The message has no “battery”"), ("a", PointKind::Number, "{", "The message is not JSON"), ("", PointKind::Text, "", "The message is empty or not text")] {
             assert_eq!(value(path, kind, payload), Err(said.into()), "{path} {payload}");
         }
+    }
+
+    #[test]
+    fn a_topic_has_a_factor_words_of_its_own_and_a_topic_it_is_sent_to() {
+        let checked = |change: fn(&mut Topic)| {
+            let mut one = Topic { topic: "a".into(), ..Topic::default() };
+            change(&mut one);
+            one.tidy_and_check("N").map(|()| one)
+        };
+        // One stored before there was a factor has none.
+        assert_eq!(serde_json::from_value::<Topic>(serde_json::json!({ "topic": "a" })).unwrap(), checked(|_| {}).unwrap());
+        assert_eq!(checked(|t| t.to = " a/set ".into()).unwrap().to, "a/set");
+        for (change, said) in [
+            ((|t| t.factor = 0.0) as fn(&mut Topic), "The factor of \"N\" is a number other than 0."),
+            (|t| t.factor = f64::NAN, "The factor of \"N\" is a number other than 0."),
+            (|t| t.on = "OFF".into(), "The words for on and off of \"N\" are the same."),
+            (|t| (t.on, t.off) = ("Open".into(), "open".into()), "The words for on and off of \"N\" are the same."),
+            (|t| t.off = "x".repeat(41), "The words for on and off of \"N\" are at most 40 characters each."),
+            (|t| t.to = "a/+".into(), "\"N\" is sent to one topic of 1 to 300 characters, without + and #."),
+        ] {
+            assert_eq!(checked(change), Err(said.into()));
+        }
+        let read = |topic: &Topic, kind, payload: &str| topic.value(&Arrived::new("a", payload.as_bytes()), kind);
+        let sent = |topic: &Topic, wanted: Now| topic.message(&wanted).map(|m| (m.topic, String::from_utf8(m.payload).unwrap(), m.qos, m.retain));
+        let tenth = checked(|t| (t.factor, t.to, t.qos) = (0.1, "a/set".into(), 1)).unwrap();
+        assert_eq!(read(&tenth, PointKind::Number, "217"), Ok(Now::Number(21.7)));
+        assert_eq!(sent(&tenth, Now::Number(21.7)), Some(("a/set".into(), "217".into(), 1, false)));
+        assert_eq!(sent(&Topic { factor: 1e-300, ..tenth.clone() }, Now::Number(1e12)), None);
+        let door = checked(|t| (t.on, t.off) = ("OPEN".into(), "CLOSED".into())).unwrap();
+        assert_eq!((read(&door, PointKind::Switch, "open"), read(&door, PointKind::Switch, "CLOSED")), (Ok(Now::Switch(true)), Ok(Now::Switch(false))));
+        assert_eq!(read(&door, PointKind::Switch, "on"), Err("The message is not on or off".into()));
+        assert_eq!((sent(&door, Now::Switch(true)).unwrap().1, sent(&door, Now::Switch(false)).unwrap().1), ("OPEN".into(), "CLOSED".into()));
+        // A contact that says 0 for on; and one word alone, the other is the usual one.
+        let turned = checked(|t| (t.on, t.off) = ("0".into(), "1".into())).unwrap();
+        assert_eq!((read(&turned, PointKind::Switch, "0"), read(&turned, PointKind::Switch, "1")), (Ok(Now::Switch(true)), Ok(Now::Switch(false))));
+        let one = checked(|t| t.on = "open".into()).unwrap();
+        assert_eq!((read(&one, PointKind::Switch, "open"), read(&one, PointKind::Switch, "false"), read(&one, PointKind::Switch, "true").is_err()), (Ok(Now::Switch(true)), Ok(Now::Switch(false)), true));
+        let plain = checked(|_| {}).unwrap();
+        assert_eq!((sent(&plain, Now::Switch(true)).unwrap().1, sent(&plain, Now::Text("a b".into())).unwrap().1), ("on".into(), "a b".into()));
+        let mut kept = Topic { factor: 2.0, ..door };
+        kept.fit(PointKind::Text);
+        assert_eq!(kept, plain);
     }
 
     #[tokio::test]
