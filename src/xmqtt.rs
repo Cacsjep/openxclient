@@ -2,7 +2,7 @@
 //! xrules.rs) and of a data point that hears a topic (points.rs) with their check, the topics, the packets and the
 //! connection to a broker.
 //! What a broker sends is read as that of a stranger: never more than a packet may have, every
-//! length checked. The connection that is held open is in xengine.rs.
+//! length checked. The connection that is held open is in xengine/mqtt.rs.
 
 use std::collections::{BTreeMap, HashSet};
 use std::net::SocketAddr;

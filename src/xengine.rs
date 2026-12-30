@@ -7,7 +7,7 @@
 //! A "Data point changes" node is started by the changes of the data points (points.rs).
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -17,26 +17,31 @@ use futures::stream::{FuturesUnordered, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::{broadcast, mpsc, oneshot, Notify, Semaphore};
+use tokio::sync::{broadcast, mpsc, Notify, Semaphore};
 use uuid::Uuid;
 
 use crate::api::Why;
-use crate::connectors::{Connector, Connectors, Doing, Miss, FAILED_TIMES};
+use crate::connectors::{Connector, Connectors, Doing};
 use crate::events::Event;
-use crate::imageserver::{self, Client};
 use crate::milestone::Milestone;
 use crate::points::{Change, Now, Point, PointKind, Points, Reads, Refused as PointRefused, State, What};
 use crate::ptz::UserToken;
-use crate::recorders::{OwnToken, Recorders};
+use crate::recorders::Recorders;
 use crate::store::Store;
 use crate::sync::Conn;
 use crate::wall::{Link, Show, Shown, Wall, When, Who};
 use crate::xhttp::{self, Picked};
 use crate::xmail;
 use crate::xmeta;
-use crate::xmodbus::{self, Fault, Register};
-use crate::xmqtt::{self, REFUSED_TOPIC};
+use crate::xmodbus::{self, Fault};
+use crate::xmqtt;
 use crate::xrules::{applied, as_number, is_action, new_event, point_of, set_from, title, words, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
+
+mod metadata;
+mod modbus;
+mod mqtt;
+
+use mqtt::{Following, Outgoing};
 
 pub const RULES_AT_MOST: usize = 200;
 /// The newest rows of each rule that the run log keeps, and of all of them together, for those of deleted rules.
@@ -68,33 +73,12 @@ pub const PAGES_PER_USER: usize = 4;
 pub const LISTENED_AT_MOST: usize = 200;
 /// Messages that wait to be handed to a held connection of a broker.
 const OUTBOX: usize = 64;
-/// PINGREQ after this long without sending, and without a byte this long after it the connection is broken.
-const PING_AFTER: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 20_000 });
-const PONG_WITHIN: Duration = Duration::from_millis(if cfg!(test) { 1000 } else { 10_000 });
-/// A broker that refused the sign-in is not asked again sooner.
-const REFUSED_AT_LEAST: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 60_000 });
-/// What an "MQTT message arrives" node says while its topic is subscribed.
-const LISTENING: &str = "Listening";
 /// Different metadata devices the rules that are on follow, each over one connection.
 pub const FOLLOWED_AT_MOST: usize = 32;
-/// A metadata device that says nothing at all for this long, neither packet nor status, has lost its connection
-/// ([M] 2026 R2: a status comes every 4 s also when there is no metadata).
-const SILENT_FOR: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 30_000 });
 /// What is waited before a metadata device is asked again after this many failures in a row.
 const RETRY: [Duration; 5] = if cfg!(test) { [Duration::from_millis(50); 5] } else { [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10), Duration::from_secs(30)] };
-/// What a "Metadata arrives" node says while its device is followed.
-const FOLLOWING: &str = "Following";
 /// A second as `every` of a data point that reads a value of a device counts it.
 const SECOND: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1000 });
-/// After a reading that failed the next try comes after this long at most, until `FAILED_TIMES` in a row failed.
-const RETRY_EVERY: u32 = 5;
-/// After `FAILED_TIMES` readings in a row that failed, this many seconds lie between tries: of a unit
-/// that gives no answer for all its points together, of a point the device says no to for that one.
-const FAILING_EVERY: u32 = 30;
-/// A device nothing is read from is tried after this many seconds, so that its connectors say how it is.
-const KNOCK_EVERY: u32 = 30;
-/// Values a device did not give in one request are asked for one by one for this many seconds.
-const APART_FOR: u32 = 600;
 /// What an action did at Milestone or wrote to a device, ending as the one before of its node, is entered in
 /// Activity again only after this long.
 const ENTERED_ANEW: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 3_600_000 });
@@ -301,100 +285,6 @@ struct Entered {
     more: u64,
 }
 
-/// What the reading of a device keeps of a point from one reading to the next.
-#[derive(Default)]
-struct Polled {
-    /// The point and its connector as they were: what was changed is read anew.
-    stamp: (DateTime<Utc>, DateTime<Utc>),
-    /// Readings of this value in a row that the device answered with no, or did not answer.
-    fails: u32,
-    /// When it is read next; none: at once.
-    due: Option<tokio::time::Instant>,
-    /// Until when it is read by itself: the device did not take one request for it and its neighbours.
-    alone: Option<tokio::time::Instant>,
-}
-
-impl Polled {
-    /// What is kept of the point of `job`, begun anew when it or its connector was changed.
-    fn of<'a>(polled: &'a mut HashMap<Uuid, Polled>, job: &Job) -> &'a mut Polled {
-        let stamp = (job.modified, job.connector_modified);
-        let state = polled.entry(job.point).or_default();
-        if state.stamp != stamp {
-            *state = Polled { stamp, ..Polled::default() };
-        }
-        state
-    }
-}
-
-/// One reading that is due.
-struct Job {
-    point: Uuid,
-    /// Of the point as it was when the reading began.
-    modified: DateTime<Utc>,
-    register: Register,
-    /// What the point is called.
-    of: String,
-    /// The point's connector, as it was when the reading began.
-    connector: Uuid,
-    connector_modified: DateTime<Utc>,
-    target: xmodbus::Target,
-}
-
-/// What following a broker keeps of its data points, over its connections.
-#[derive(Default)]
-struct Following {
-    /// When each last got a value, for those that get old without one.
-    heard: HashMap<Uuid, tokio::time::Instant>,
-    /// Those that got one since their topic was asked for on this connection: a kept message that comes again, because
-    /// another one was asked for, may be older than what they have.
-    filled: HashSet<Uuid>,
-}
-
-/// What the reading of a device keeps of one of its units: readings in a row that got no answer,
-/// and until when none of its points is read.
-#[derive(Default)]
-struct Unit {
-    fails: u32,
-    until: Option<tokio::time::Instant>,
-}
-
-/// The addresses the readings take together: the first, and the one after the last.
-fn span_of(jobs: &[Job]) -> (u32, u32) {
-    let spans = || jobs.iter().map(|job| job.register.span());
-    (spans().map(|(from, _)| from).min().unwrap_or(0), spans().map(|(_, to)| to).max().unwrap_or(0))
-}
-
-/// `jobs`, one reading, with those of `others` that one request reads along with it: of the same connector, unit and
-/// table, and without an address in between that nobody asked for, which the device may not have.
-fn with_neighbours(mut jobs: Vec<Job>, mut others: Vec<Job>) -> Vec<Job> {
-    let Some(first) = jobs.first() else { return jobs };
-    let (connector, unit, table, most) = (first.connector, first.register.unit, first.register.table, first.register.at_once());
-    others.retain(|job| (job.connector, job.register.unit, job.register.table) == (connector, unit, table));
-    others.sort_by_key(|job| job.register.address);
-    let (mut from, mut to) = span_of(&jobs);
-    for (start, end) in others.iter().map(|job| job.register.span()) {
-        if start >= from && start <= to && end.saturating_sub(from) <= most {
-            to = to.max(end);
-        }
-    }
-    for (start, end) in others.iter().rev().map(|job| job.register.span()) {
-        if start < from && end >= from && to.saturating_sub(start) <= most {
-            (from, to) = (start, to.max(end));
-        }
-    }
-    jobs.extend(others.into_iter().filter(|job| { let (start, end) = job.register.span(); start >= from && end <= to }));
-    jobs
-}
-
-/// What is kept of trying a device nothing is read from.
-#[derive(Default)]
-struct Knocked {
-    /// The connectors to it as they were: after a change it is tried anew.
-    stamp: Vec<(Uuid, DateTime<Utc>)>,
-    fails: u32,
-    due: Option<tokio::time::Instant>,
-}
-
 /// The connector an MQTT or email node names.
 fn connector_of(node: &Node) -> Option<Uuid> {
     let connector = match &node.kind {
@@ -423,19 +313,6 @@ fn listens_of(rule: &Rule) -> usize {
     rule.nodes.iter().filter(|n| matches!(n.kind, Kind::Mqtt(_))).count()
 }
 
-/// A message on its way to a held connection, with where the answer goes.
-struct Outgoing {
-    message: xmqtt::Message,
-    answer: oneshot::Sender<Result<String, String>>,
-}
-
-impl Outgoing {
-    fn not_sent(self, why: &str) {
-        // Whoever gave up hears nothing any more.
-        let _ = self.answer.send(Err(format!("Not connected to the broker: {why}")));
-    }
-}
-
 const UNFIT: &str = "This action does not fit the kind of its data point";
 const READ_ONLY: &str = "This data point belongs to a connector and is only read";
 
@@ -450,47 +327,6 @@ fn picked_value(kind: PointKind, from: &str, picks: &[Picked]) -> Result<Now, St
     }
 }
 
-/// What a held connection of a broker keeps of its subscriptions and of what it sent.
-#[derive(Default)]
-struct Line {
-    /// Topics asked for and not answered yet, by packet id.
-    asked: HashMap<u16, String>,
-    /// What is subscribed, with its quality of service; then those the broker took and refused.
-    subscribed: BTreeMap<String, u8>,
-    granted: HashSet<String>,
-    refused: HashSet<String>,
-    /// Messages the broker has not confirmed yet, by packet id. At most one for each run.
-    waiting: HashMap<u16, oneshot::Sender<Result<String, String>>>,
-    /// The data points that hear a topic, with what made the value of each when it was last looked at.
-    points: HashMap<Uuid, (xmqtt::Topic, PointKind)>,
-    /// What was wanted then, when the connector was last changed and how often it was switched or
-    /// changed in more than its name.
-    wanted: BTreeSet<(String, u8)>,
-    modified: Option<DateTime<Utc>>,
-    restarts: u64,
-}
-
-impl Line {
-    fn free_id(&self, open: &mut xmqtt::Open) -> u16 {
-        loop {
-            let id = open.id();
-            if !self.asked.contains_key(&id) && !self.waiting.contains_key(&id) {
-                return id;
-            }
-        }
-    }
-
-    /// What a node that waits for `topic` says; none: the broker did not answer yet.
-    fn of(&self, topic: &str) -> Option<(bool, &'static str)> {
-        let holds = |all: &HashSet<String>| all.iter().any(|filter| filter == topic || xmqtt::covers(filter, topic));
-        // What one the broker took brings is heard, also where a wider one was refused.
-        if holds(&self.granted) {
-            return Some((true, LISTENING));
-        }
-        holds(&self.refused).then_some((false, REFUSED_TOPIC))
-    }
-}
-
 fn off(name: &str) -> String {
     format!("The connector “{name}” is off")
 }
@@ -501,11 +337,6 @@ fn watch_of(node: &Node) -> Option<&xmeta::Watch> {
         Kind::Metadata(watch) => Some(watch),
         _ => None,
     }
-}
-
-/// Whether `node` is a complete "Metadata arrives" node of `device`.
-fn watches(node: &Node, device: &str) -> bool {
-    watch_of(node).is_some_and(|w| w.lacks().is_none() && w.device.eq_ignore_ascii_case(device))
 }
 
 /// The metadata devices the nodes of a rule name, in small letters.
@@ -1294,293 +1125,7 @@ impl XRules {
         Ok(())
     }
 
-    // ---------- Modbus devices
-
-    /// One reading of a register of a connector by hand: nothing is kept.
-    pub async fn read_now(&self, connector: Uuid, register: &Register) -> Result<String, String> {
-        let target = self.usable(&connector.to_string())?.modbus().ok_or(NO_CONNECTOR)?;
-        self.modbus.read(&target, register).await.map(|value| text_of(&value)).map_err(Fault::said)
-    }
-
-    /// The devices of the connectors that are on, also of those nothing is read from.
-    fn polled_devices(&self) -> HashSet<String> {
-        self.connectors.list().into_iter().filter(|c| c.enabled).filter_map(|c| c.modbus()).map(|t| t.device()).collect()
-    }
-
-    /// The connectors that are on and lead to `device`.
-    fn leading_to(&self, device: &str) -> Vec<(Connector, xmodbus::Target)> {
-        self.connectors.list().into_iter().filter(|c| c.enabled).filter_map(|c| c.modbus().filter(|t| t.device() == device).map(|t| (c, t))).collect()
-    }
-
-    /// The point of `device` that is due longest, with those one request reads along with it, else how long until one
-    /// is due; none: nothing reads this device. A unit that is left alone holds all its points back.
-    fn next_reading(&self, device: &str, units: &HashMap<u32, Unit>, polled: &HashMap<Uuid, Polled>) -> Option<Result<Vec<Job>, Duration>> {
-        let now = tokio::time::Instant::now();
-        // When it is due (none, never read, goes before every time), and whether it is read by itself.
-        let mut all: Vec<(Option<tokio::time::Instant>, bool, Job)> = vec![];
-        for (connector, target) in self.leading_to(device) {
-            for point in self.points.read_points(connector.id) {
-                let Some(register) = point.register().cloned() else { continue };
-                let known = polled.get(&point.id).filter(|p| p.stamp == (point.modified, connector.modified));
-                let own = if self.again().contains(&point.id) { None } else { known.and_then(|p| p.due) };
-                let unit = units.get(&register.unit);
-                let due = own.max(unit.and_then(|u| u.until));
-                let alone = unit.is_some_and(|u| u.fails > 0) || known.is_some_and(|p| p.fails > 0 || p.alone.is_some_and(|until| until > now));
-                all.push((due, alone, Job { point: point.id, modified: point.modified, register, of: point.name, connector: connector.id, connector_modified: connector.modified, target: target.clone() }));
-            }
-        }
-        let at = all.iter().enumerate().min_by_key(|(_, (due, ..))| *due)?.0;
-        let (due, alone, first) = all.swap_remove(at);
-        let wait = due.map_or(Duration::ZERO, |due| due.saturating_duration_since(now));
-        if !wait.is_zero() {
-            return Some(Err(wait));
-        }
-        let mut jobs = vec![first];
-        if !alone {
-            // One that is due within half its time comes along, so that neighbours keep in step.
-            let soon = |due: Option<tokio::time::Instant>, job: &Job| due.is_none_or(|due| due <= now + SECOND * job.register.every / 2);
-            jobs = with_neighbours(jobs, all.into_iter().filter(|(due, alone, job)| !alone && soon(*due, job)).map(|(.., job)| job).collect());
-        }
-        let mut again = self.again();
-        for job in &jobs {
-            again.remove(&job.point);
-        }
-        drop(again);
-        Some(Ok(jobs))
-    }
-
-    /// Reads the points of one device, neighbours in one request and the requests one after another, as long as a
-    /// connector that is on leads there. One nothing is read from is only tried.
-    async fn follow_device(self: Arc<Self>, device: String) -> String {
-        let trouble = |unit: u32| format!("modbus {device} unit {unit}");
-        let mut units: HashMap<u32, Unit> = HashMap::new();
-        let mut polled: HashMap<Uuid, Polled> = HashMap::new();
-        let mut knocked = Knocked::default();
-        loop {
-            let jobs = match self.next_reading(&device, &units, &polled) {
-                Some(Ok(jobs)) => jobs,
-                Some(Err(wait)) => {
-                    tokio::time::sleep(wait.min(LOOK)).await;
-                    continue;
-                }
-                None if self.knock(&device, &mut knocked).await => continue,
-                None => break,
-            };
-            let started = tokio::time::Instant::now();
-            let (jobs, got) = self.read_jobs(jobs, started, &mut polled).await;
-            let Some(number) = jobs.first().map(|job| job.register.unit) else { continue };
-            let unit = units.entry(number).or_default();
-            match &got {
-                Err(Fault::Link(said) | Fault::Unreachable(said)) => {
-                    unit.fails = unit.fails.saturating_add(1);
-                    unit.until = match &got {
-                        _ if unit.fails >= FAILED_TIMES => Some(started + SECOND * FAILING_EVERY),
-                        // Else the values that are due would try one after another, and a short break be three failures.
-                        Err(Fault::Unreachable(_)) => Some(started + SECOND * RETRY_EVERY),
-                        _ => None,
-                    };
-                    crate::log::trouble("xrules", &trouble(number), &format!("a Modbus device cannot be read {} unit={number} {}", crate::log::kv("device", &device), crate::log::kv("said", said)));
-                }
-                // A device that says no still answers: that is the point's matter, and the
-                // log says nothing of it.
-                Err(Fault::Device(_)) => *unit = Unit::default(),
-                Ok(_) => {
-                    *unit = Unit::default();
-                    crate::log::recovered("xrules", &trouble(number), &format!("reading the Modbus device {device} unit {number}"));
-                }
-            }
-            let dead = unit.fails >= FAILED_TIMES;
-            let from = span_of(&jobs).0;
-            for job in jobs {
-                let value = got.as_ref().map_err(Fault::clone).and_then(|words| job.register.among(from, words));
-                self.was_read(&device, job, started, value, dead, &mut polled);
-            }
-        }
-        for unit in units.into_keys() {
-            crate::log::forget("xrules", &trouble(unit));
-        }
-        crate::log::forget("xrules", &format!("modbus {device}"));
-        device
-    }
-
-    /// Reads what `jobs` ask in one request. Where that fails the first is asked for by itself: some devices do not take
-    /// a request over addresses they do not all have, or a long one. Answers what was read, with what came of it.
-    async fn read_jobs(&self, mut jobs: Vec<Job>, started: tokio::time::Instant, polled: &mut HashMap<Uuid, Polled>) -> (Vec<Job>, Result<Vec<u16>, Fault>) {
-        let Some(first) = jobs.first() else { return (jobs, Ok(vec![])) };
-        let (target, like) = (first.target.clone(), first.register.clone());
-        let (from, to) = span_of(&jobs);
-        let mut got = self.modbus.read_span(&target, &like, from, to).await;
-        if jobs.len() > 1 && got.is_err() {
-            if !matches!(got, Err(Fault::Unreachable(_))) {
-                let (from, to) = like.span();
-                got = self.modbus.read_span(&target, &like, from, to).await;
-            }
-            // Without an answer to that either it is the unit, not what was asked.
-            if matches!(got, Ok(_) | Err(Fault::Device(_))) {
-                for job in &jobs {
-                    Polled::of(polled, job).alone = Some(started + SECOND * APART_FOR);
-                }
-            }
-            // One try that failed counts once.
-            jobs.truncate(1);
-        }
-        (jobs, got)
-    }
-
-    /// Tries a device nothing is read from when that is due, and else waits a moment. False: no connector that is on
-    /// leads there any more.
-    async fn knock(&self, device: &str, knocked: &mut Knocked) -> bool {
-        let to = self.leading_to(device);
-        let Some(target) = to.first().map(|(_, target)| target.clone()) else { return false };
-        let stamp: Vec<_> = to.iter().map(|(c, _)| (c.id, c.modified)).collect();
-        if knocked.stamp != stamp {
-            *knocked = Knocked { stamp, ..Knocked::default() };
-        }
-        let started = tokio::time::Instant::now();
-        if let Some(wait) = knocked.due.map(|due| due.saturating_duration_since(started)).filter(|wait| !wait.is_zero()) {
-            tokio::time::sleep(wait.min(LOOK)).await;
-            return true;
-        }
-        let fault = self.modbus.knock(&target).await.err();
-        let key = format!("modbus {device}");
-        match &fault {
-            Some(why) => crate::log::trouble("xrules", &key, &format!("a Modbus device cannot be reached {} {}", crate::log::kv("device", device), crate::log::kv("said", &why.clone().said()))),
-            None => crate::log::recovered("xrules", &key, &format!("reaching the Modbus device {device}")),
-        }
-        knocked.fails = if fault.is_some() { knocked.fails.saturating_add(1) } else { 0 };
-        let every = if (1..FAILED_TIMES).contains(&knocked.fails) { RETRY_EVERY } else { KNOCK_EVERY };
-        knocked.due = Some(started + SECOND * every);
-        for (c, _) in &to {
-            // One that got its first data point meanwhile is said by that.
-            if self.points.read_points(c.id).is_empty() {
-                self.only_reached(c, fault.as_ref());
-            }
-        }
-        true
-    }
-
-    /// Whether the device of a connector nothing is read from takes a connection.
-    fn only_reached(&self, connector: &Connector, fault: Option<&Fault>) {
-        self.connectors.in_use(connector.id, &HashSet::from([0]));
-        self.reached(connector.id, connector.modified, 0, fault);
-    }
-
-    /// What an exchange with a Modbus device says of its connector: whether it is
-    /// connected, and what went wrong.
-    #[allow(clippy::too_many_arguments)]
-    fn exchanged(&self, connector: Uuid, modified: DateTime<Utc>, unit: u32, doing: Doing, at: &str, of: &str, fault: Option<&Fault>) {
-        self.reached(connector, modified, unit, fault);
-        match fault {
-            // Told by `reached`, as a trouble of connecting.
-            Some(Fault::Unreachable(_)) => {}
-            Some(Fault::Device(said) | Fault::Link(said)) => self.connectors.trouble(connector, modified, doing, at, of, said),
-            None => self.connectors.went_well(connector, modified, doing, at),
-        }
-    }
-
-    /// Whether an exchange with a unit got to the device of a connector.
-    fn reached(&self, connector: Uuid, modified: DateTime<Utc>, unit: u32, fault: Option<&Fault>) {
-        let miss = match fault {
-            Some(Fault::Link(said)) => Some((Miss::Silent, said.as_str())),
-            Some(Fault::Unreachable(said)) => Some((Miss::Connect, said.as_str())),
-            Some(Fault::Device(_)) | None => None,
-        };
-        self.connectors.said(connector, modified, unit, miss);
-        match fault {
-            Some(Fault::Unreachable(said)) => self.connectors.trouble(connector, modified, Doing::Connect, "", "", said),
-            _ => self.connectors.went_well(connector, modified, Doing::Connect, ""),
-        }
-    }
-
-    /// What came of a reading: the point is told, or after `FAILED_TIMES` in a row it is not current; `dead`: its
-    /// unit failed so often.
-    fn was_read(&self, device: &str, job: Job, started: tokio::time::Instant, got: Result<Now, Fault>, dead: bool, polled: &mut HashMap<Uuid, Polled>) {
-        // Not of a connector or a point that was changed or switched meanwhile.
-        if self.connectors.get(job.connector).is_none_or(|c| c.modified != job.connector_modified) || self.points.get(job.point).is_none_or(|p| p.modified != job.modified) {
-            return;
-        }
-        self.connectors.in_use(job.connector, &self.units_of(job.connector));
-        self.exchanged(job.connector, job.connector_modified, job.register.unit, Doing::Read, &job.point.to_string(), &job.of, got.as_ref().err());
-        // Every other connector with values of that unit hears it too: of a dead unit only one value is tried,
-        // which is one connector's.
-        for (other, _) in self.leading_to(device).into_iter().filter(|(c, _)| c.id != job.connector) {
-            let units = self.units_of(other.id);
-            if self.points.read_points(other.id).is_empty() {
-                // A unit that is silent was reached all the same.
-                self.only_reached(&other, got.as_ref().err().filter(|why| matches!(why, Fault::Unreachable(_))));
-            } else if units.contains(&job.register.unit) {
-                self.connectors.in_use(other.id, &units);
-                self.reached(other.id, other.modified, job.register.unit, got.as_ref().err());
-            }
-        }
-        let state = Polled::of(polled, &job);
-        let failed = match &got {
-            Ok(_) => {
-                state.fails = 0;
-                false
-            }
-            // Counted for the value too: others of the unit may answer while this one gets nothing.
-            Err(fault @ (Fault::Device(_) | Fault::Link(_))) => {
-                state.fails = state.fails.saturating_add(1);
-                state.fails >= FAILED_TIMES || (dead && matches!(fault, Fault::Link(_)))
-            }
-            // Counted for the unit, by who reads.
-            Err(Fault::Unreachable(_)) => dead,
-        };
-        let every = job.register.every;
-        let every = match &got {
-            Ok(_) => every,
-            Err(_) if failed => every.max(FAILING_EVERY),
-            Err(_) => every.min(RETRY_EVERY),
-        };
-        state.due = Some(started + SECOND * every);
-        match got {
-            Ok(value) => self.points.tell_read(job.point, job.modified, value),
-            Err(Fault::Link(_) | Fault::Unreachable(_)) if dead => self.not_answering(device, job.register.unit),
-            Err(_) if failed => self.points.not_current(job.point, false),
-            Err(_) => {}
-        }
-    }
-
-    /// Nothing comes of the unit of the device: no point of it is current.
-    fn not_answering(&self, device: &str, unit: u32) {
-        for (connector, _) in self.leading_to(device) {
-            for point in self.points.read_points(connector.id).into_iter().filter(|p| p.register().is_some_and(|r| r.unit == unit)) {
-                self.points.not_current(point.id, false);
-            }
-        }
-    }
-
     // ---------- MQTT brokers
-
-    /// One message of a topic at the broker of a connector, for who sets up a data point: nothing is kept.
-    pub async fn hear_now(&self, connector: Uuid, topic: &xmqtt::Topic) -> Result<Vec<u8>, String> {
-        let broker = self.usable(&connector.to_string())?.mqtt().ok_or(NO_CONNECTOR)?;
-        xmqtt::hear(&broker, &topic.topic, topic.qos).await
-    }
-
-    /// What comes at the broker of a connector for some seconds, for who looks for topics: nothing is kept.
-    pub async fn find_topics(&self, connector: Uuid, filter: &str) -> Result<xmqtt::Found, String> {
-        let broker = self.usable(&connector.to_string())?.mqtt().ok_or(NO_CONNECTOR)?;
-        xmqtt::find(&broker, filter).await
-    }
-
-    /// The connectors a connection is held for: every MQTT connector that is on, also one no rule
-    /// uses, so that "Connected" is known.
-    fn wanted_brokers(&self) -> HashSet<Uuid> {
-        self.connectors.list().into_iter().filter(|c| c.enabled && c.mqtt().is_some()).map(|c| c.id).collect()
-    }
-
-    /// The broker a connection is to be held to, with when its connector was last changed.
-    fn broker_of(&self, id: Uuid) -> Option<(xmqtt::Broker, DateTime<Utc>)> {
-        let connector = self.connectors.get(id).filter(|c| c.enabled)?;
-        Some((connector.mqtt()?, connector.modified))
-    }
-
-    /// Whether the connection to `broker` is still the one that is wanted.
-    fn still_wanted(&self, id: Uuid, broker: &xmqtt::Broker) -> bool {
-        self.broker_of(id).is_some_and(|(wanted, _)| wanted == *broker)
-    }
 
     /// The nodes of rules that are on that are `wanted`: each rule as it is now with the place of the node.
     fn nodes_on(&self, wanted: impl Fn(&Node) -> bool) -> Vec<(Arc<Rule>, usize)> {
@@ -1617,267 +1162,6 @@ impl XRules {
         }
         for id in told {
             self.tell(Told::Status(id));
-        }
-    }
-
-    /// The complete "MQTT message arrives" nodes of rules that are on of a connector.
-    fn listening(&self, connector: Uuid) -> Vec<(Arc<Rule>, usize)> {
-        self.nodes_on(|node| waiting_of(node).is_some() && uses(node, connector))
-    }
-
-    /// What the nodes that wait at a broker say, by their topic.
-    fn say_of_broker(&self, connector: Uuid, said: impl Fn(&str) -> Option<(bool, String)>) {
-        self.say_of_nodes(|node| waiting_of(node).filter(|_| uses(node, connector)).and_then(|w| said(&w.topic)));
-    }
-
-    /// Holds the connection to a broker as long as a rule needs it, connecting again after one that ended.
-    async fn follow_broker(self: Arc<Self>, id: Uuid, mut outbox: mpsc::Receiver<Outgoing>) -> Uuid {
-        let key = format!("mqtt {id}");
-        // Connections in a row that did not hold.
-        let mut failures = 0u32;
-        // And how many of them the broker had taken before they were lost.
-        let mut opened = 0u32;
-        let mut of = None;
-        let mut following = Following::default();
-        while let Some((broker, modified)) = self.broker_of(id) {
-            // Another broker, or a connector switched meanwhile, has not failed yet.
-            let now = (broker.clone(), self.connectors.restarts(id));
-            if of.as_ref() != Some(&now) {
-                (of, failures, opened) = (Some(now), 0, 0);
-            }
-            let began = tokio::time::Instant::now();
-            // Ended in order: the connector or what is needed changed.
-            let Err(failed) = self.broker_connection(id, &broker, &mut outbox, &mut following, &mut opened).await else { continue };
-            if began.elapsed() >= self.live.pace.healthy {
-                failures = 0;
-            }
-            failures = failures.saturating_add(1);
-            crate::log::trouble("xrules", &key, &format!("an MQTT broker cannot be used {} {}", crate::log::kv("broker", &broker.address()), crate::log::kv("said", &failed.said)));
-            let miss = if failed.refused_sign_in { Miss::SignIn } else { Miss::Connect };
-            self.connectors.said(id, modified, 0, Some((miss, &failed.said)));
-            self.connectors.trouble(id, modified, Doing::Connect, "", "", &failed.said);
-            self.say_of_broker(id, |_| Some((false, failed.said.clone())));
-            let wait = crate::live::back_off(&RETRY, failures);
-            let until = tokio::time::Instant::now() + if failed.refused_sign_in { wait.max(REFUSED_AT_LEAST) } else { wait };
-            while tokio::time::Instant::now() < until && self.still_wanted(id, &broker) {
-                tokio::select! {
-                    Some(out) = outbox.recv() => out.not_sent(&failed.said),
-                    _ = tokio::time::sleep_until(until.min(tokio::time::Instant::now() + LOOK)) => {}
-                }
-            }
-        }
-        while let Ok(out) = outbox.try_recv() {
-            out.not_sent("The connection was ended");
-        }
-        crate::log::forget("xrules", &key);
-        crate::log::forget("xrules", &format!("mqtt large {id}"));
-        id
-    }
-
-    /// The broker took a connection, the `opened`th in a row that has not held yet (0: it holds). The trouble goes on
-    /// until one holds, so that one that comes and goes is told once.
-    fn broker_answers(&self, id: Uuid, modified: DateTime<Utc>, opened: u32) {
-        if opened < FAILED_TIMES {
-            self.connectors.said(id, modified, 0, None);
-        }
-        if opened <= 1 {
-            self.connectors.went_well(id, modified, Doing::Connect, "");
-        }
-    }
-
-    /// One connection, until it ends: why it did, or nothing when it is not the wanted one any more. `opened`
-    /// counts those the broker took, and is 0 again once one has held: at the third in a row that was lost right
-    /// away "Connected" is no longer taken from the sign-in alone.
-    async fn broker_connection(self: &Arc<Self>, id: Uuid, broker: &xmqtt::Broker, outbox: &mut mpsc::Receiver<Outgoing>, following: &mut Following, opened: &mut u32) -> Result<(), xmqtt::Failed> {
-        let opening = xmqtt::open(broker, true);
-        tokio::pin!(opening);
-        let mut open = loop {
-            tokio::select! {
-                got = &mut opening => break got?,
-                _ = tokio::time::sleep(LOOK) => if !self.still_wanted(id, broker) {
-                    return Ok(());
-                }
-            }
-        };
-        crate::log::recovered("xrules", &format!("mqtt {id}"), &format!("the connection to the MQTT broker {}", broker.address()));
-        let took = tokio::time::Instant::now();
-        *opened = opened.saturating_add(1);
-        if let Some((_, modified)) = self.broker_of(id).filter(|(wanted, _)| wanted == broker) {
-            self.broker_answers(id, modified, *opened);
-        }
-        let mut line = Line { restarts: self.connectors.restarts(id), ..Line::default() };
-        let mut sent = tokio::time::Instant::now();
-        let mut received = sent;
-        let mut pinged: Option<tokio::time::Instant> = None;
-        let mut look = tokio::time::interval(LOOK);
-        let mut handled = 0u32;
-        loop {
-            while let Some(packet) = open.packet()? {
-                // A burst of packets leaves the other tasks their turn.
-                handled = handled.wrapping_add(1);
-                if handled.is_multiple_of(100) {
-                    tokio::task::yield_now().await;
-                }
-                let confirm = match packet {
-                    xmqtt::Packet::Publish { topic, payload, retain, id: confirm } => {
-                        self.message_came(id, broker, &topic, &payload, retain, following);
-                        confirm
-                    }
-                    xmqtt::Packet::TooLarge { id: confirm } => {
-                        crate::log::trouble("xrules", &format!("mqtt large {id}"), &format!("an MQTT message of more than {} KB was dropped {}", xmqtt::PACKET_AT_MOST / 1024, crate::log::kv("broker", &broker.address())));
-                        confirm
-                    }
-                    xmqtt::Packet::Puback(of) => {
-                        if let Some(answer) = line.waiting.remove(&of) {
-                            let _ = answer.send(Ok("Sent and confirmed".to_string()));
-                        }
-                        None
-                    }
-                    xmqtt::Packet::Suback { id: of, codes } => {
-                        if let Some(topic) = line.asked.remove(&of) {
-                            let refused = codes.first() == Some(&0x80);
-                            if let Some(modified) = self.connectors.get(id).map(|c| c.modified) {
-                                if refused {
-                                    self.connectors.trouble(id, modified, Doing::Listen, &topic, &topic, REFUSED_TOPIC);
-                                } else {
-                                    self.connectors.went_well(id, modified, Doing::Listen, &topic);
-                                }
-                            }
-                            if refused {
-                                line.granted.remove(&topic);
-                                line.refused.insert(topic);
-                            } else {
-                                line.refused.remove(&topic);
-                                line.granted.insert(topic);
-                            }
-                        }
-                        None
-                    }
-                    xmqtt::Packet::Connack { .. } | xmqtt::Packet::Unsuback | xmqtt::Packet::Pingresp => None,
-                };
-                if let Some(confirm) = confirm {
-                    open.write(&xmqtt::puback(confirm)).await?;
-                    sent = tokio::time::Instant::now();
-                }
-            }
-            // A ping when nothing was sent, or nothing came: a broker that hangs is noticed also while
-            // rules keep sending.
-            let due = match pinged {
-                Some(at) => at + PONG_WITHIN,
-                None => sent.min(received) + PING_AFTER,
-            };
-            tokio::select! {
-                got = open.read() => {
-                    got?;
-                    received = tokio::time::Instant::now();
-                    // Also a part of a long message says that the broker is there.
-                    pinged = None;
-                }
-                Some(out) = outbox.recv(), if line.waiting.len() < RUNS_AT_ONCE => {
-                    // Whoever gave up was told it may not have arrived: then it is not sent.
-                    if out.answer.is_closed() {
-                        continue;
-                    }
-                    // The connector was changed and the next look ends this connection.
-                    if !self.still_wanted(id, broker) {
-                        out.not_sent("The connector was changed");
-                        continue;
-                    }
-                    let message = out.message;
-                    let packet_id = if message.qos > 0 { line.free_id(&mut open) } else { 0 };
-                    open.write(&xmqtt::publish(&message, packet_id)).await?;
-                    sent = tokio::time::Instant::now();
-                    if message.qos == 0 {
-                        let _ = out.answer.send(Ok("Sent".to_string()));
-                    } else {
-                        line.waiting.insert(packet_id, out.answer);
-                    }
-                }
-                _ = look.tick() => {
-                    let Some((_, modified)) = self.broker_of(id).filter(|(wanted, _)| wanted == broker) else {
-                        open.close().await;
-                        return Ok(());
-                    };
-                    line.waiting.retain(|_, answer| !answer.is_closed());
-                    let listening = self.listening(id);
-                    let points = self.points.read_points(id);
-                    let hearing: Vec<(Uuid, &xmqtt::Topic, PointKind)> = points.iter().filter_map(|p| Some((p.id, p.topic()?, p.kind))).collect();
-                    let nodes = listening.iter().filter_map(|(rule, at)| waiting_of(rule.nodes.get(*at)?)).map(|w| (w.topic.as_str(), w.qos));
-                    let wanted: BTreeSet<(String, u8)> = nodes.chain(hearing.iter().map(|(_, t, _)| (t.topic.as_str(), t.qos))).map(|(topic, qos)| (topic.to_string(), qos)).collect();
-                    // Switched off and on, or changed in more than its name, on the same connection: every point is
-                    // new, so that a kept message comes again.
-                    let restarts = self.connectors.restarts(id);
-                    if restarts != line.restarts {
-                        (line.restarts, *opened) = (restarts, 0);
-                        line.points.clear();
-                    }
-                    // What the broker refused is asked for again only when the connector or what is wanted changed.
-                    let again = if line.modified != Some(modified) || line.wanted != wanted { std::mem::take(&mut line.refused) } else { HashSet::new() };
-                    let topics = xmqtt::subscriptions(wanted.iter().map(|(topic, qos)| (topic.as_str(), *qos)), &line.refused);
-                    self.connectors.listens(id, &wanted);
-                    (line.modified, line.wanted) = (Some(modified), wanted);
-                    // A point that is new or starts over: what is subscribed already and covers its topic is asked
-                    // for again, so that a kept message comes.
-                    let now: HashMap<Uuid, (xmqtt::Topic, PointKind)> = hearing.iter().map(|(point, t, kind)| (*point, (t.heard_as(), *kind))).collect();
-                    let mut anew: HashSet<String> = now.iter().filter(|(point, of)| line.points.get(*point) != Some(*of)).flat_map(|(_, (t, _))| line.subscribed.keys().filter(move |filter| xmqtt::covers(filter, &t.topic))).cloned().collect();
-                    anew.extend(again);
-                    for (point, _) in now.iter().filter(|(point, of)| line.points.get(*point) != Some(*of)) {
-                        following.filled.remove(point);
-                        // What was wrong with the value it took before.
-                        if line.points.contains_key(point) {
-                            self.connectors.went_well(id, modified, Doing::Read, &point.to_string());
-                        }
-                    }
-                    line.points = now;
-                    // The new ones first: nothing is missed while one topic takes the place of another.
-                    for (topic, qos) in &topics {
-                        if line.subscribed.get(topic) != Some(qos) || anew.contains(topic) {
-                            let packet_id = line.free_id(&mut open);
-                            open.write(&xmqtt::subscribe(packet_id, topic, *qos)).await?;
-                            line.asked.insert(packet_id, topic.clone());
-                            sent = tokio::time::Instant::now();
-                        }
-                    }
-                    let mut kept = vec![];
-                    for (topic, qos) in line.subscribed.iter().filter(|(t, _)| !topics.contains_key(*t)) {
-                        // What a wider one is to take the place of stays until the broker took that one.
-                        if !line.refused.contains(topic) && topics.keys().any(|by| xmqtt::covers(by, topic) && !line.granted.contains(by) && !line.refused.contains(by)) {
-                            kept.push((topic.clone(), *qos));
-                            continue;
-                        }
-                        let packet_id = line.free_id(&mut open);
-                        open.write(&xmqtt::unsubscribe(packet_id, topic)).await?;
-                        line.granted.remove(topic);
-                        line.refused.remove(topic);
-                        self.connectors.went_well(id, modified, Doing::Listen, topic);
-                        sent = tokio::time::Instant::now();
-                    }
-                    line.subscribed = topics;
-                    line.subscribed.extend(kept);
-                    for (point, topic, _) in &hearing {
-                        if topic.stale > 0 && following.heard.get(point).is_some_and(|at| at.elapsed() >= SECOND * 60 * topic.stale) {
-                            self.points.not_current(*point, false);
-                        }
-                    }
-                    following.heard.retain(|point, _| line.points.contains_key(point));
-                    following.filled.retain(|point| line.points.contains_key(point));
-                    if took.elapsed() >= self.live.pace.healthy {
-                        *opened = 0;
-                    }
-                    // Of the connector as it is now: a new name alone keeps the connection. A broker that drops
-                    // each connection right after the sign-in is not connected.
-                    self.broker_answers(id, modified, *opened);
-                    self.say_of_broker(id, |topic| line.of(topic).map(|(ok, said)| (ok, said.to_string())));
-                }
-                _ = tokio::time::sleep_until(due) => {
-                    if pinged.is_some() {
-                        return Err(xmqtt::SILENT.into());
-                    }
-                    open.write(&xmqtt::PINGREQ).await?;
-                    sent = tokio::time::Instant::now();
-                    pinged = Some(sent);
-                }
-            }
         }
     }
 
@@ -1929,173 +1213,7 @@ impl XRules {
         self.fire_nodes(held, found, now, None);
     }
 
-    /// What the data points of a topic take of its message; one that finds no value of its kind keeps its own.
-    fn points_heard(&self, connector: Uuid, modified: DateTime<Utc>, points: Vec<Point>, message: &xmqtt::Arrived, kept: bool, following: &mut Following) {
-        for point in points {
-            let Some(topic) = point.topic() else { continue };
-            if kept && following.filled.contains(&point.id) {
-                continue;
-            }
-            let at = point.id.to_string();
-            match topic.value(message, point.kind) {
-                Ok(value) => {
-                    // Not for a message without a value: what gets old is the value.
-                    following.heard.insert(point.id, tokio::time::Instant::now());
-                    following.filled.insert(point.id);
-                    self.points.tell_heard(point.id, point.modified, value, kept);
-                    self.connectors.went_well(connector, modified, Doing::Read, &at);
-                }
-                // Said until the first value came: a wrong path shows, a message of other changes is no trouble.
-                Err(_) if point.state != State::Waiting && topic.left_out(message) => {}
-                Err(why) => self.connectors.trouble(connector, modified, Doing::Read, &at, &point.name, &why),
-            }
-        }
-    }
-
-    /// One message of a "Send MQTT message" node: over the held connection, else over one of its
-    /// own. It is sent once.
-    async fn publish(&self, connector: Uuid, broker: &xmqtt::Broker, message: xmqtt::Message) -> Result<String, String> {
-        if let Some(why) = self.not_connected(connector, "broker") {
-            return Err(why);
-        }
-        let link = self.links().get(&connector).filter(|link| !link.is_closed()).cloned();
-        let Some(link) = link else {
-            let done = if message.qos == 0 { "Sent" } else { "Sent and confirmed" };
-            return xmqtt::once(broker, Some(&message)).await.map(|()| done.to_string());
-        };
-        let (answer, got) = oneshot::channel();
-        let handed = async {
-            link.send(Outgoing { message, answer }).await.map_err(|_| xmqtt::ENDED.to_string())?;
-            got.await.unwrap_or_else(|_| Err(xmqtt::ENDED.to_string()))
-        };
-        tokio::time::timeout(xmqtt::WITHIN, handed).await.unwrap_or_else(|_| Err(xmqtt::NOT_CONFIRMED.to_string()))
-    }
-
     // ---------- metadata devices
-
-    /// The devices rules that are on follow: those of their complete "Metadata arrives" nodes.
-    fn followed_devices(&self) -> HashSet<String> {
-        let held = self.held();
-        let watches = held.values().filter(|l| l.rule.enabled).flat_map(|l| l.rule.nodes.iter()).filter_map(watch_of);
-        watches.filter(|w| w.lacks().is_none()).map(|w| w.device.to_ascii_lowercase()).collect()
-    }
-
-    /// The complete nodes of rules that are on that watch `device`.
-    fn watching(&self, device: &str) -> Vec<(Arc<Rule>, usize)> {
-        self.nodes_on(|node| watches(node, device))
-    }
-
-    /// Whether a rule that is on still has a node that watches `device`.
-    fn watched(&self, device: &str) -> bool {
-        !self.watching(device).is_empty()
-    }
-
-    /// What the nodes of `device` say of it.
-    fn say_of_device(&self, device: &str, ok: bool, said: &str) {
-        self.say_of_nodes(|node| watches(node, device).then(|| (ok, said.to_string())));
-    }
-
-    /// Follows one device as long as a rule watches it, connecting again after a connection that ended.
-    async fn follow_metadata(self: Arc<Self>, device: String) -> String {
-        let token = service_token(self.recorders.clone());
-        let key = format!("metadata {device}");
-        let mut failures = 0u32;
-        while self.watched(&device) {
-            let began = tokio::time::Instant::now();
-            let Some(why) = self.follow_connection(&device, &token).await else { break };
-            if began.elapsed() >= self.live.pace.healthy {
-                failures = 0;
-            }
-            failures = failures.saturating_add(1);
-            // Where the device is recorded is asked anew: it may have moved.
-            self.live.forget(&device);
-            crate::log::trouble("xrules", &key, &format!("a metadata device cannot be followed {} {}", crate::log::kv("device", &device), crate::log::kv("said", &why)));
-            self.say_of_device(&device, false, &why);
-            let until = tokio::time::Instant::now() + crate::live::back_off(&RETRY, failures);
-            while tokio::time::Instant::now() < until && self.watched(&device) {
-                tokio::time::sleep_until(until.min(tokio::time::Instant::now() + LOOK)).await;
-            }
-        }
-        crate::log::forget("xrules", &key);
-        device
-    }
-
-    /// The connection of a metadata device, asked to send what it has as it comes.
-    async fn metadata_connection(&self, device: &str, token: &UserToken) -> Result<(Client, OwnToken), String> {
-        let r = self.live.place_of("metadata", device).await.map_err(|(_, text)| text)?.recorder;
-        let own = OwnToken::get(token).await?;
-        let (addresses, _) = self.live.recorders.addresses(&r).await?;
-        let io = imageserver::dial(&addresses, &r.host, r.tls, self.live.recorders.trust(), self.live.pace.dial).await.map_err(|e| crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why))?;
-        let mut client = Client::metadata_live(io, device);
-        match tokio::time::timeout(self.live.pace.dial, client.connect(&own.token)).await {
-            Ok(Ok(Ok(()))) => {}
-            Ok(Ok(Err(reason))) => {
-                if crate::live::token_trouble(&reason) {
-                    own.refused().await;
-                }
-                return Err(format!("{} refused the metadata: {}.", r.name, reason.replace(&own.token, "<token>").trim_end_matches('.')));
-            }
-            // What a recording server does for a device that is disabled or that it does not know.
-            Ok(Err(_)) => return Err(format!("{} {}", r.name, crate::metadata::NOTHING)),
-            Err(_) => return Err(format!("{} did not answer the request for metadata.", r.name)),
-        }
-        client.listen().await?;
-        Ok((client, own))
-    }
-
-    /// One connection, until it ends: why it did, or None when no rule watches the device any more.
-    async fn follow_connection(self: &Arc<Self>, device: &str, token: &UserToken) -> Option<String> {
-        let (mut client, mut own) = match self.metadata_connection(device, token).await {
-            Ok(open) => open,
-            Err(why) => return Some(why),
-        };
-        let recheck = self.live.pace.recheck;
-        let mut look = tokio::time::interval(LOOK);
-        let mut last = tokio::time::Instant::now();
-        let mut heard = false;
-        loop {
-            tokio::select! {
-                event = client.next() => match event {
-                    imageserver::Event::Closed(why) => return Some(why),
-                    imageserver::Event::Reply { connected: Some(false), .. } => {
-                        own.refused().await;
-                        return Some("The recording server did not take the renewed token.".into());
-                    }
-                    event @ (imageserver::Event::Metadata { .. } | imageserver::Event::Status(_)) => {
-                        last = tokio::time::Instant::now();
-                        if !heard {
-                            heard = true;
-                            crate::log::recovered("xrules", &format!("metadata {device}"), &format!("following the metadata device {device}"));
-                            self.say_of_device(device, true, FOLLOWING);
-                        }
-                        if let imageserver::Event::Metadata { timestamp_ms, data } = event {
-                            self.metadata_packet(device, i64::try_from(timestamp_ms).unwrap_or(i64::MAX), &data);
-                        }
-                    }
-                    _ => {}
-                },
-                _ = look.tick() => {
-                    if !self.watched(device) {
-                        return None;
-                    }
-                    // A rule saved meanwhile starts with nothing said.
-                    if heard {
-                        self.say_of_device(device, true, FOLLOWING);
-                    }
-                    if last.elapsed() >= SILENT_FOR {
-                        return Some(format!("The recording server sent nothing of this device for {} s.", SILENT_FOR.as_secs()));
-                    }
-                }
-                _ = tokio::time::sleep_until(own.due(recheck).into()) => {
-                    if let Some(fresh) = own.renewed().await {
-                        if let Err(why) = client.update_token(&fresh).await {
-                            return Some(why);
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     /// One packet of a device: parsed once for all nodes that watch it, looked at outside the lock, and the rules it
     /// starts are run. `time` is the packet's own.
@@ -3031,6 +2149,11 @@ impl XRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::modbus::{span_of, with_neighbours, Job};
+    use super::mqtt::LISTENING;
+    use crate::connectors::{Miss, FAILED_TIMES};
+    use crate::xmodbus::Register;
+    use crate::xmqtt::REFUSED_TOPIC;
     use crate::recorders::tests::{stand_in, temp_store};
     use crate::points::{Takes, What};
     use crate::xmodbus::{Table, ValueType};
