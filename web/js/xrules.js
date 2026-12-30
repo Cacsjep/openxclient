@@ -9,9 +9,9 @@ import { h, fill, icon, toast, when, kept, keep, byNameOf, plural, spread, dated
 import { post, put, socketUrl } from './api.js';
 import { go, rekey } from './nav.js';
 import { menuAt, confirmDialog, unsavedDialog, divider, closeDialogs } from './ui.js';
-import { xrulesList, xrulesError, loadXRules, xconnectorsList, whenXRulesChange, whenRuleWritten, beingDeleted, switchRule, deleteRule, ruleCopy, freeName, NAME_AT_MOST } from './xstore.js';
+import { xrulesList, xrulesError, loadXRules, xconnectorsList, xconnectorsError, whenXRulesChange, whenRuleWritten, beingDeleted, switchRule, deleteRule, ruleCopy, freeName, NAME_AT_MOST } from './xstore.js';
 import { ruleCanvas } from './xcanvas.js';
-import { liveStatus, runStatus, runNodes, canonical, copyOf, switched } from './xwords.js';
+import { liveStatus, runStatus, runNodes, canonical, copyOf, switched, connectorShape, clockOffset } from './xwords.js';
 import { unstored } from './xsecret.js';
 import { unfinished } from './xcheck.js';
 import { describe, named, titleOf, learnNames, usePoints, pointSays } from './xnode.js';
@@ -40,6 +40,7 @@ export function xrulesPage(main, { chrome, param }) {
   let switching = false;
   let banner = null; // { text, load }
   let status = null; // the last status of the open rule, from the socket
+  let offset = 0; // the service's clock less this computer's, as the last status said
   let replay = null; // a row of the log that is shown on the canvas
   let dialog = null; // the dialog of a node, while it is open
   let fresh = 0; // numbers the rules that are not stored yet
@@ -95,7 +96,13 @@ export function xrulesPage(main, { chrome, param }) {
   editor.append(stage);
 
   const pointList = pointsView({ told: (list) => { points = list; usePoints(list); renamed(); dialog?.redraw(); } });
-  const connectorList = connectorsView({ told: () => { renamed(); dialog?.redraw(); offer(); } });
+  const shape = () => connectorShape(xconnectorsList(), xconnectorsError());
+  let shaped = shape();
+  const connectorList = connectorsView({ told: () => {
+    const next = shape();
+    if (next !== shaped) { shaped = next; renamed(); dialog?.redraw(); }
+    offer();
+  } });
   const connectorPage = connectorView();
   const log = logPanel({
     use: useEvent,
@@ -600,7 +607,7 @@ export function xrulesPage(main, { chrome, param }) {
 
   function paintLive() {
     if (replay || !draft) return;
-    canvas.setStatus(status ? liveStatus(draft, status, Date.now(), { title: titleOf, time: (t) => when(t, 'time'), point }) : {});
+    canvas.setStatus(status ? liveStatus(draft, status, Date.now() + offset, { title: titleOf, time: (t) => when(t, 'time'), point }) : {});
   }
 
   // ---------- the socket
@@ -662,6 +669,7 @@ export function xrulesPage(main, { chrome, param }) {
     } else if (word.status) {
       if (word.status.rule !== base?.id) return;
       status = word.status;
+      offset = clockOffset(status, Date.now());
       paintLive();
       paintFacts();
     } else if (word.cleared) log.cleared();

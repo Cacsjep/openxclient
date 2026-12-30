@@ -20,7 +20,7 @@
 //     .give(what)    { title, alarms }: the panel lists these (a bar of the statistics, alarmstats.js) until they are let go
 //                    (onGiven), null: its own list again. onChanged(alarms) gets what was read anew; onStats: the chart icon
 //   onArchive(ids, at): "Open in the Archive" of the dialog, with the cameras of the alarm the user may play back
-//   quiet(): true while a new alarm needs no toast (an alarm view shows); the sound is played all the same
+//   quiet(alarm): true when this new alarm needs no toast (an alarm view has a tile for it); the sound is played all the same
 //     .destroy()
 import { h, fill, toast, when, matches, plural, ic, icon, keep, kept, moreLine } from './util.js';
 import { get, post } from './api.js';
@@ -643,7 +643,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   function tell(fresh) {
     if (!fresh.length) return;
     if (client.sound) chimeFor(fresh.map((a) => a.id));
-    if (quiet()) return; // an alarm view shows: the alarm comes onto the wall, which says it
+    fresh = fresh.filter((a) => !quiet(a)); // one with a tile on the alarm view that shows is said by the wall
+    if (!fresh.length) return;
     const one = fresh.length === 1 ? fresh[0] : null;
     const go = () => (one ? openAlarm(one.id) : onPanel());
     const leave = toast(one ? `New alarm: ${one.name} – ${one.source || 'unknown source'}` : `${fresh.length} new alarms`, { kind: 'alarm', stay: 10000, action: { label: one ? 'Open' : 'Show', run: go } });
@@ -674,6 +675,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     if (dead || (!now && document.hidden)) return;
     if (!cursor) { await readAll(); first = false; since = Date.now(); count(); paint(); announce(); return; }
     const turnOf = ++begun;
+    let news = [];
     try {
       const r = await get(`alarms/changes?since=${encodeURIComponent(cursor)}`);
       // An answer overtaken by that of a later reading is older than what is shown: the later one had all of it.
@@ -706,7 +708,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       }
       trouble = '';
       readAt = Date.now();
-      tell(fresh);
+      news = fresh;
     } catch (e) {
       // A limit of the service or a Milestone that does not answer: asked again with the next turn.
       const passing = e.status === 429 || e.status === 503;
@@ -717,6 +719,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     count();
     paint();
     announce();
+    tell(news); // after the watchers: an alarm view has placed its tiles by now
   }
 
   async function turn() {

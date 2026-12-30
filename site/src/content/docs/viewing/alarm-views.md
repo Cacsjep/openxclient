@@ -37,7 +37,8 @@ do not fit and how many of them are High; **Open the list** shows the list of al
 on the wall. With no open alarm the wall says **No open alarms** and when it last
 read them. When the alarms cannot be read, it says so.
 
-While an alarm view shows, a new alarm brings no message of its own: it comes onto the wall. The
+While an alarm view shows, a new alarm that gets a tile brings no message of its own: it comes onto the
+wall. One the view does not show, or has no room for, brings its message as everywhere else. The
 [sound for a new alarm](../alarms/#new-alarms) is played as everywhere.
 
 ## A tile

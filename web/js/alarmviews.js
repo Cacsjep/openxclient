@@ -115,7 +115,7 @@ export function alarmViewsPage(main, { chrome }) {
   };
   const of = (el) => list?.find((v) => v.id === el?.dataset.id);
   const choose = (c) => { chosenId = c.dataset.id; box.querySelectorAll('.lc-card').forEach((x) => x.classList.toggle('sel', x === c)); };
-  const menu = (c, x, y) => { const v = of(c); if (!v) return; choose(c); menuAt(x, y, viewActions(v).map((it) => (it.label === 'Open' ? { ...it, key: 'Enter' } : it.label === 'Delete…' ? { ...it, key: 'Del' } : it)), v.name); };
+  const menu = (c, x, y) => { const v = of(c); if (!v) return; choose(c); menuAt(x, y, viewActions(v).map((it) => (it.label === 'Delete…' ? { ...it, key: 'Del' } : it)), v.name); };
   box.addEventListener('click', (e) => { const c = e.target.closest('.lc-card'); if (c) go(`alarmview:${c.dataset.id}`); });
   rowKeys(box, '.lc-card', { across: true, menu, moved: choose, del: (c) => { const v = of(c); if (v) deleteAlarmView(v); } });
   const off = whenAlarmViewsChange(paint);

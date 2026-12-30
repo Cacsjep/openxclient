@@ -1430,7 +1430,13 @@ impl Memory {
         self.waiting.iter().map(|w| w.due).min()
     }
 
-    /// Asked for a run that reaches an action. After one too many nothing acts for a minute.
+    /// What a run left waiting at a "Wait" is taken back: it was one run too many (`may_act`).
+    pub fn not_waiting(&mut self, ids: &[u64]) {
+        self.waiting.retain(|w| !ids.contains(&w.id));
+    }
+
+    /// Asked for a run that reaches an action or leaves something waiting at a "Wait". After one too many nothing
+    /// acts for a minute.
     pub fn may_act(&mut self, at: i64) -> Storm {
         self.set_back(at);
         if self.silent_until.is_some_and(|until| at < until) {

@@ -20,7 +20,8 @@ const DAY = 86400000;
 const PINNED_FOR = [[1, 'For a day'], [7, 'For a week'], [30, 'For 30 days']];
 const drafts = new Map(); // thread → { doc, title, list }
 const filters = new Map(); // forum → { q, tag } of its list
-onReset(() => { drafts.clear(); filters.clear(); });
+const onWay = new Map(); // thread → the reply being sent, resolving to the answer or null; a page opened meanwhile waits for it
+onReset(() => { drafts.clear(); filters.clear(); onWay.clear(); });
 
 export const draftOf = (thread) => drafts.get(thread);
 export const dropDraft = (thread) => { drafts.delete(thread); };
@@ -299,7 +300,6 @@ function threadPage(shown, host) {
   let sent = 0; // the last post the service was told is read
   let reading = null; // the read of further posts that runs
   let once = false; // something new was said while it ran
-  let sending = false; // a reply is on its way
   let loading = false;
   let isLost = false;
   const els = new Map(); // post id → element
@@ -313,7 +313,20 @@ function threadPage(shown, host) {
   const writes = () => !!forum?.write;
   const back = () => host.go({ forum: shown.forum });
 
-  const makeWriter = () => editor({ doc: drafts.get(id)?.doc || [], placeholder: 'Write a reply…', forum: () => thread?.forum || '', onInput: () => keepDraft(), onSend: reply });
+  function makeWriter() {
+    const own = editor({ doc: drafts.get(id)?.doc || [], placeholder: 'Write a reply…', forum: () => thread?.forum || '', onInput: () => keepDraft(), onSend: reply });
+    // Its text is on the way from the page before this one: it cannot be sent again, and goes once it arrived.
+    const job = onWay.get(id);
+    if (job) {
+      own.el.inert = true;
+      job.then((got) => {
+        if (gone) return;
+        own.el.inert = false;
+        if (got) { own.reset([]); catchUp(); }
+      });
+    }
+    return own;
+  }
 
   /** A typed reply stays to be copied; it goes with Back. */
   function lost(text) {
@@ -464,6 +477,12 @@ function threadPage(shown, host) {
       // As it is now: another tick may have been answered meanwhile.
       const now = posts.find((x) => x.id === p.id);
       if (!now) return;
+      // An edit that was read meanwhile may have moved or taken away the list: `block` and `item` say nothing of it.
+      if (now.rev !== p.rev) {
+        toast('This post was changed meanwhile. It is shown as it is now.', { kind: 'warn' });
+        again(p.id);
+        return;
+      }
       const doc = structuredClone(now.doc);
       doc[block].i[item].done = done;
       replace({ ...now, doc, ticks: Math.max(now.ticks, got.ticks) });
@@ -476,7 +495,7 @@ function threadPage(shown, host) {
   }
 
   function quote(p) {
-    if (!writer) return;
+    if (!writer || onWay.has(id)) return;
     writer.reset([{ t: 'quote', r: [{ s: `${p.name}: `, b: true }, ...quoteRuns(p.doc, 300)] }, { t: 'p', r: [] }, ...writer.value()]);
     keepDraft();
     writer.el.scrollIntoView({ block: 'nearest' });
@@ -487,7 +506,7 @@ function threadPage(shown, host) {
     let now = p;
     let first = '';
     inDialog({ doc: p.doc, placeholder: 'Text', least: 220, forum: () => thread?.forum || '' }, (own, ready) => formDialog({ title: 'Edit post', wide: true, enter: false, body: [own.el], ready: ({ save }) => { first = JSON.stringify(own.value()); ready(save); setTimeout(own.focusEnd, 60); },
-      discard: { title: 'Discard the changes?', changed: () => JSON.stringify(own.value()) !== first },
+      discard: { title: 'Discard the changes?', changed: () => JSON.stringify(own.value()) !== first || own.busy() },
       primary: { label: 'Save', run: async () => {
         const doc = own.value();
         if (own.busy()) throw new Error(PICTURE_WAIT);
@@ -533,15 +552,17 @@ function threadPage(shown, host) {
   };
 
   async function reply() {
-    if (!thread || sending) return;
+    if (!thread || onWay.has(id)) return;
     const doc = writer.value();
     if (writer.busy()) { toast(PICTURE_WAIT, { kind: 'bad' }); return; }
     if (!doc.length) { toast('A post needs a text.', { kind: 'bad' }); return; }
-    sending = true;
     const typing = writer.el.contains(document.activeElement);
     writer.el.inert = true; // what is typed on the way would go with the reset
-    let got = null;
-    try { got = await post(`viewing/forums/threads/${id}/posts`, { doc }); } catch (e) { fail(e); } finally { sending = false; writer.el.inert = false; }
+    const job = post(`viewing/forums/threads/${id}/posts`, { doc }).catch((e) => { fail(e); return null; });
+    onWay.set(id, job);
+    const got = await job;
+    onWay.delete(id);
+    writer.el.inert = false;
     if (got) drafts.delete(id);
     if (gone) return;
     if (got) writer.reset([]);

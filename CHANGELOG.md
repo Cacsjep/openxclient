@@ -17,6 +17,12 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 - **Overview tidied**: The Overview shows all servers in one card with their storages line by line, and who is connected in one list.
 
+### Fixed
+
+- **Old values are marked**: Values and connector states that can no longer be read are dimmed instead of looking current.
+- **XRules**: A rule paused by a flood of events still carries out what comes after a wait, one busy rule no longer fills the log and Activity, a write to a device that is not connected fails at once, and editing is no longer disturbed by a save or a failing connector.
+- **Viewing**: An alarm the open alarm view does not show is announced again, replacing an object model leaves search and watches on, and exports, time-lapses and object searches get past a slow close or a dropped connection.
+
 ## [1.6.0] - 2026-12-30
 
 ### Added

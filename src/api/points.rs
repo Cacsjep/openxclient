@@ -16,7 +16,9 @@ use crate::points::{valid, Now, Point, PointKind, Refused, NAME_MOST, POINTS_AT_
 use crate::store::Store;
 
 /// Changes of data points a user may make in a minute.
-const CHANGES_A_MINUTE: u32 = 30;
+pub(super) const CHANGES_A_MINUTE: u32 = 30;
+/// What `not_too_often` counts them as.
+pub(super) const CHANGES: &str = "data point changes";
 /// The values of the points of a dashboard, and apart from those of a map, read by one user in a minute: the page
 /// asks every 5 seconds for each one in sight, and a view may show several.
 pub(super) const VALUES_A_MINUTE: u32 = 120;
@@ -161,7 +163,7 @@ pub async fn list(State(app): State<App>) -> R {
 
 /// `POST /api/points`: a new point.
 pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Json(asked): Json<Asked>) -> R {
-    not_too_often(&me.user, "data point changes", CHANGES_A_MINUTE)?;
+    not_too_often(&me.user, CHANGES, CHANGES_A_MINUTE)?;
     let name = name_of(asked.name.as_deref(), "A data point", NAME_MOST)?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Data point created", &name, &e); e };
     let kind = kind_of(asked.kind.as_deref()).map_err(refused)?;
@@ -180,7 +182,7 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
 
 /// `PUT /api/points/{id}`: name and unit, and the value where one is set by hand.
 pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Asked>) -> R {
-    not_too_often(&me.user, "data point changes", CHANGES_A_MINUTE)?;
+    not_too_often(&me.user, CHANGES, CHANGES_A_MINUTE)?;
     let _editing = app.store.editing();
     let before = app.points.get(id).ok_or_else(|| not_found(WHAT))?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Data point changed", &before.name, &e); e };
@@ -226,7 +228,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
 /// `DELETE /api/points/{id}`. One that a rule uses stays; one that a dashboard or a map shows goes, and the answer and
 /// Activity name those (`shown`): they say that it is gone.
 pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
-    not_too_often(&me.user, "data point changes", CHANGES_A_MINUTE)?;
+    not_too_often(&me.user, CHANGES, CHANGES_A_MINUTE)?;
     let store = app.store.clone();
     let shown = tokio::task::spawn_blocking(move || showing(&store, &[id])).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The dashboards and maps could not be read"))?;
     let _editing = app.store.editing();

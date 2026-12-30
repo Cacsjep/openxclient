@@ -83,6 +83,8 @@ export async function readForums() {
   forums = next;
   for (const done of ready.splice(0)) done(forums);
   if (forums.length) connect(); else { close(); notes = null; known = null; }
+  // The bell is filled by whichever reading of the forums is the first that works, not only by the one at the sign-in.
+  if (forums.length && !notes) readNotes();
   paintButtons();
   if (changed) emit({ list: true });
 }
@@ -162,8 +164,7 @@ const seen = () => { if (!document.hidden && socket?.readyState !== 1) tick(); }
 export function startForums() {
   stopForums();
   running = true;
-  const mine = gen;
-  readForums().then(() => { if (mine === gen) readNotes(); });
+  readForums();
   ticker = setInterval(tick, POLL);
   document.addEventListener('visibilitychange', seen);
 }

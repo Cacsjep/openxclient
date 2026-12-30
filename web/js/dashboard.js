@@ -11,6 +11,7 @@ import { view as openInViewing } from './nav.js';
 import { onReset } from './state.js';
 import { POINT_GONE, kindOf, pickPoint, pointsById, markOld, shownName } from './xpoints.js';
 import { readPoints } from './xstore.js';
+import { missed, asOld } from './xwords.js';
 import { drawPoint, fitLook, lookFields, lookProblem } from './xlooks.js';
 
 export const COLS = 48;
@@ -72,8 +73,10 @@ async function press(w, button) {
 // the alarm panel counts against the same limit, so a widget never asks for itself. After a refusal it waits a minute.
 // A reading outlives its last widget by LINGER: the editor draws its widgets anew at every change, and each would else
 // ask again (and soon be refused). A taker gets (reading) or, while nothing was read yet, (undefined, why it was refused).
+// After OLD_AFTER rounds in a row that failed it gets (reading, undefined, { since, why }): what it shows is not current;
+// the next reading that works comes alone again.
 const LINGER = 30000;
-const readings = new Map(); // path -> { takers: Map of taker -> element or null, quiet, timer, last, error, linger }
+const readings = new Map(); // path -> { takers: Map of taker -> element or null, quiet, timer, last, error, read, failed, stale, linger }
 // What was read with one login is never shown to the next.
 onReset(() => { for (const r of readings.values()) { clearTimeout(r.timer); clearTimeout(r.linger); } readings.clear(); });
 const inSight = (el) => !!el?.isConnected && (el.checkVisibility?.() ?? true);
@@ -93,12 +96,16 @@ export function share(path, ms, take, at = null) {
         try {
           const got = await get(path);
           if (readings.get(path) !== r) return; // let go (or signed out) meanwhile
-          r.last = got; r.error = null;
+          r.last = got; r.error = null; r.read = Date.now(); r.failed = 0; r.stale = null;
           for (const t of r.takers.keys()) t(r.last);
         } catch (e) {
           if (readings.get(path) !== r) return;
           if (e.status === 429) wait = 60000; // the last state stays
           else if (r.last === undefined) { r.error = e.message; for (const t of r.takers.keys()) t(undefined, r.error); }
+          else if (missed(r)) {
+            r.stale = { since: r.read, why: `No current value since ${when(r.read, 'time')}: ${e.message}` };
+            for (const t of r.takers.keys()) t(r.last, undefined, r.stale);
+          }
         }
       }
       if (readings.get(path) === r) r.timer = setTimeout(round, wait); // not after it was let go meanwhile
@@ -108,7 +115,7 @@ export function share(path, ms, take, at = null) {
   const first = !r.started;
   r.started = true;
   r.takers.set(take, at);
-  if (r.last !== undefined) take(r.last); else if (r.error) take(undefined, r.error);
+  if (r.last !== undefined) take(r.last, undefined, r.stale); else if (r.error) take(undefined, r.error);
   if (first) r.round();
   return () => {
     r.takers.delete(take);
@@ -116,8 +123,13 @@ export function share(path, ms, take, at = null) {
   };
 }
 
-/** A taker of `share` that says a refusal in `list` and hands a reading to `show`. */
-const fed = (list, show) => (got, why) => (why ? list.replaceChildren(h('div', { class: 'dw-sub dw-said' }, why)) : show(got));
+/** A taker of `share` that says a refusal in `list` and hands a reading to `show`; `list` is muted while that is not current. */
+const fed = (list, show) => (got, why, stale) => {
+  if (why) { list.replaceChildren(h('div', { class: 'dw-sub dw-said' }, why)); return; }
+  show(got);
+  list.classList.toggle('pt-old', !!stale);
+  if (stale) list.dataset.tip = stale.why; else delete list.dataset.tip;
+};
 
 /** One widget as the Viewing mode draws it; `editing` draws it as a preview: nothing pressed, no picture loaded again. */
 function drawWidget(w, { editing = false, points = 'points' } = {}) {
@@ -181,11 +193,13 @@ function drawWidget(w, { editing = false, points = 'points' } = {}) {
   } else if (w.kind === 'point') {
     const body = h('div', { class: 'dw-point-body' }, h('div', { class: 'dw-sub' }, w.point ? 'Reading…' : 'No data point chosen'));
     box.append(body);
-    const show = (got) => {
-      const p = pointsById(got).get(w.point);
+    const take = (got, why, stale) => {
+      if (why) { body.replaceChildren(h('div', { class: 'dw-sub dw-said' }, why)); return; }
+      const all = pointsById(got);
+      const p = (stale ? asOld(all, stale) : all).get(w.point);
       markOld(body, p || {}).replaceChildren(...(p ? drawPoint(w, p) : [h('div', { class: 'dw-sub dw-said' }, POINT_GONE)]));
     };
-    if (w.point) stops.push(share(points, 5000, fed(body, show), box));
+    if (w.point) stops.push(share(points, 5000, take, box));
   } else if (w.kind === 'image') {
     const bad = w.picture ? '' : addressError(w.url);
     if (bad) box.append(title(w.title), h('div', { class: 'dw-sub dw-said' }, icon('image'), w.url ? bad : 'No picture yet'));

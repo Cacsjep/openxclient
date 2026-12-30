@@ -38,7 +38,7 @@ const TIP_ROWS = 12;
 /** The height strips of on and off take at most. */
 const STRIPS = 160;
 const KEPT = 'oxc.stats.sources';
-onReset(() => keep(KEPT, null));
+onReset(() => { keep(KEPT, null); keep('oxc.stats.span', null); });
 
 // ---------- what can be added
 

@@ -62,7 +62,7 @@ const whoUses = (used) => [used.admins ? 'Administrators' : null, ...groupNames(
 function usedByPart(used) {
   const chosen = (label, names, choose) => {
     const said = () => names().join(', ') || 'None';
-    const box = chooser(said(), `Choose the ${label.toLowerCase()}`, async () => { await choose(); const el = box.querySelector('.link-said'); el.textContent = el.title = said(); });
+    const box = chooser(said(), `Choose the ${label.toLowerCase()}`, async () => { await choose(); const el = box.querySelector('.link-said'); el.textContent = said(); el.setAttribute('data-tip', el.textContent); });
     return formRow(label, box);
   };
   const admins = h('ak-switch', { checked: used.admins || null, 'aria-label': 'Administrators' });

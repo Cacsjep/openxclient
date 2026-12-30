@@ -25,7 +25,7 @@ use crate::connectors::{Connector, Connectors, Doing, Miss, FAILED_TIMES};
 use crate::events::Event;
 use crate::imageserver::{self, Client};
 use crate::milestone::Milestone;
-use crate::points::{Change, Now, Point, PointKind, Points, Reads, Refused as PointRefused, State};
+use crate::points::{Change, Now, Point, PointKind, Points, Reads, Refused as PointRefused, State, What};
 use crate::ptz::UserToken;
 use crate::recorders::{OwnToken, Recorders};
 use crate::store::Store;
@@ -39,8 +39,9 @@ use crate::xmqtt::{self, REFUSED_TOPIC};
 use crate::xrules::{applied, as_number, is_action, new_event, point_of, set_from, title, words, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
 
 pub const RULES_AT_MOST: usize = 200;
-/// The rows of the run log that are kept.
-pub const LOG_KEPT: i64 = 2000;
+/// The newest rows of each rule that the run log keeps, and of all of them together, for those of deleted rules.
+pub const LOG_KEPT_OF_A_RULE: i64 = 200;
+pub const LOG_KEPT: i64 = LOG_KEPT_OF_A_RULE * RULES_AT_MOST as i64;
 /// Time is told to the rules this often, and whenever a wait is over.
 const TICK: Duration = Duration::from_secs(10);
 /// What the write of one action may take.
@@ -94,8 +95,8 @@ const FAILING_EVERY: u32 = 30;
 const KNOCK_EVERY: u32 = 30;
 /// Values a device did not give in one request are asked for one by one for this many seconds.
 const APART_FOR: u32 = 600;
-/// Writes of a "Data point" action to a device that end as the one before are entered in Activity again
-/// only after this long.
+/// What an action did at Milestone or wrote to a device, ending as the one before of its node, is entered in
+/// Activity again only after this long.
 const ENTERED_ANEW: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 3_600_000 });
 /// The reading of a device looks at least this often at what it is to read.
 const LOOK: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1000 });
@@ -169,6 +170,8 @@ pub struct RuleStatus {
     pub actions: BTreeMap<String, Last>,
     /// Until when the rule carries nothing out, as it ran too often (`Memory::may_act`).
     pub paused: Option<i64>,
+    /// The service's time when this was said, in ms since 1970 as the `until` of the nodes: what counts down goes by it.
+    pub now: i64,
 }
 
 /// What `subscribe` hears.
@@ -283,7 +286,7 @@ struct Live {
     /// By the node a run stopped at: when a row last said so, and how many more were left out
     /// since. At most one entry a node of the rule.
     quiet: HashMap<String, (i64, u64)>,
-    /// By "Data point" action that writes to a device, what Activity last said of it.
+    /// By action node that writes to Milestone or to a device, what Activity last said of it.
     written: HashMap<String, Entered>,
 }
 
@@ -553,15 +556,25 @@ impl Live {
         Live { rule: Arc::new(rule), memory: Memory::default(), waiting: HashMap::new(), last: HashMap::new(), metas: HashMap::new(), quiet: HashMap::new(), written: HashMap::new() }
     }
 
-    fn settle(&mut self, run: Run, how: How, now: i64) -> Due {
+    fn settle(&mut self, mut run: Run, how: How, now: i64) -> Due {
         for gone in &run.replaced {
             self.waiting.remove(gone);
+        }
+        // What a "Wait" holds back acts later, once for each event, so leaving something there counts as acting
+        // does. A "Quiet for" holds one at a time and is free.
+        let waits = |rule: &Rule, wait: &crate::xrules::Waits| rule.node(&wait.node).is_some_and(|n| matches!(n.kind, Kind::Wait { .. }));
+        let delays = run.waiting.iter().any(|w| waits(&self.rule, w));
+        // A test by hand is neither counted nor stopped. Nor is what comes out of a "Wait" or "Quiet for": it was
+        // counted when it was left there, and dropping it would leave on what the run before it switched on.
+        let storm = if how.act && !how.test && run.wait.is_none() && (delays || !run.actions.is_empty()) { self.memory.may_act(now) } else { Storm::Act };
+        if storm != Storm::Act {
+            let back: Vec<u64> = run.waiting.iter().filter(|w| waits(&self.rule, w)).map(|w| w.id).collect();
+            self.memory.not_waiting(&back);
+            run.waiting.retain(|w| !back.contains(&w.id));
         }
         for wait in &run.waiting {
             self.waiting.insert(wait.id, how.clone());
         }
-        // A test by hand is neither counted nor stopped.
-        let storm = if how.act && !how.test && !run.actions.is_empty() { self.memory.may_act(now) } else { Storm::Act };
         let more = match stopped(&run) {
             Some(stop) if !how.test && run.actions.is_empty() => self.say_stopped(&stop.node, now),
             _ => Some(0),
@@ -1042,6 +1055,17 @@ impl XRules {
         Ok(found)
     }
 
+    /// Why nothing is written to the `what` of a connector that is known not to be connected: it would only wait for
+    /// its time limit. None where it is connected, or where that is not known yet.
+    fn not_connected(&self, connector: Uuid, what: &str) -> Option<String> {
+        let connected = self.points.of(connector, What::Connected).and_then(|id| self.points.get(id))?;
+        if connected.state != State::Good || connected.now() != Now::Switch(false) {
+            return None;
+        }
+        let why = self.connectors.state(connector, &self.units_of(connector)).filter(|health| !health.ok).map(|health| format!(": {}", health.said));
+        Some(format!("Not connected to the {what}{}", why.unwrap_or_default()))
+    }
+
     /// The rules that show the view `old` show `new` from now on: a view made anew has another
     /// id. Answers their names. What they remember stays.
     pub fn follow_view(&self, old: &str, new: &str) -> Vec<String> {
@@ -1079,7 +1103,7 @@ impl XRules {
         let now = now_at(Utc::now().timestamp_millis(), &values);
         let held = self.held();
         let live = held.get(&id)?;
-        let mut status = RuleStatus { nodes: live.memory.status(&live.rule, now), actions: live.last.iter().map(|(n, l)| (n.clone(), l.clone())).collect(), paused: live.memory.paused(now.at) };
+        let mut status = RuleStatus { nodes: live.memory.status(&live.rule, now), actions: live.last.iter().map(|(n, l)| (n.clone(), l.clone())).collect(), paused: live.memory.paused(now.at), now: now.at };
         // Said when asked, of the connector as it is now: nothing of it is kept with the rule.
         for node in live.rule.nodes.iter().filter(|_| live.rule.enabled) {
             let Some(connector) = connector_of(node).and_then(|id| self.connectors.get(id)).filter(|c| !c.enabled) else { continue };
@@ -1202,7 +1226,7 @@ impl XRules {
         let runs = due.len();
         for d in due {
             let lag = came.map(|t| now.at.saturating_sub(t).to_string());
-            let line = format!("rule fired {} event={} {} id={} lag_ms={}", crate::log::kv("rule", &d.rule.name), event.kind, crate::log::kv("source", &event.source), event.id, lag.unwrap_or_else(|| "-".to_string()));
+            let line = format!("rule fired {} {} {} {} lag_ms={}", crate::log::kv("rule", &d.rule.name), crate::log::kv("event", &event.kind), crate::log::kv("source", &event.source), crate::log::kv("id", &event.id), lag.unwrap_or_else(|| "-".to_string()));
             // One that does not act may come many times a second.
             if !d.run.actions.is_empty() && d.how.act && d.storm == Storm::Act {
                 crate::info!("{line}");
@@ -1944,6 +1968,9 @@ impl XRules {
     /// One message of a "Send MQTT message" node: over the held connection, else over one of its
     /// own. It is sent once.
     async fn publish(&self, connector: Uuid, broker: &xmqtt::Broker, message: xmqtt::Message) -> Result<String, String> {
+        if let Some(why) = self.not_connected(connector, "broker") {
+            return Err(why);
+        }
         let link = self.links().get(&connector).filter(|link| !link.is_closed()).cloned();
         let Some(link) = link else {
             let done = if message.qos == 0 { "Sent" } else { "Sent and confirmed" };
@@ -2305,7 +2332,10 @@ impl XRules {
             let mut heard = waiting.unwrap_or_else(|| self.points.changes());
             loop {
                 match heard.recv().await {
-                    Ok(change) => self.point_changed(&change),
+                    Ok(change) => {
+                        crate::log::recovered("xrules", "data points", "telling the rules the changes of data points");
+                        self.point_changed(&change);
+                    }
                     Err(RecvError::Lagged(missed)) => crate::log::trouble("xrules", "data points", &format!("changes of data points were missed by the rules count={missed}")),
                     Err(RecvError::Closed) => break,
                 }
@@ -2568,7 +2598,7 @@ impl XRules {
                     Some(client) => within(deadline(), NOT_IN_TIME, async { crate::api::raise(client, event).await.map_err(|e| crate::api::not_raised(e).why()) }).await,
                     None => Err(NOT_CONNECTED.to_string()),
                 };
-                self.audit(rule, "User-defined event triggered", &what, &result);
+                self.enter_write(rule, node, how, "User-defined event triggered", &result, || what);
                 result.map(|_| "Triggered".to_string())
             }
             Kind::Output { output, on } => {
@@ -2586,7 +2616,7 @@ impl XRules {
                     within(deadline(), NOT_IN_TIME, async { crate::api::switch_now(&self.store, client, Some(client), output, task, did, ACTION_WITHIN, (&by, &what)).await.map_err(|e| e.why()) }).await
                 }
                 .await;
-                self.audit(rule, action, &what, &result);
+                self.enter_write(rule, node, how, action, &result, || what);
                 result.map(|_| if *on { "Activated".to_string() } else { "Deactivated".to_string() })
             }
             Kind::Record { camera, on, for_s } => {
@@ -2618,7 +2648,7 @@ impl XRules {
                 .await;
                 // Nothing was changed at Milestone by a run that found it recording by hand.
                 if !result.as_ref().is_ok_and(|said| said == BY_HAND) {
-                    self.audit(rule, if *on { "Recording started" } else { "Recording stopped" }, &detail, &result);
+                    self.enter_write(rule, node, how, if *on { "Recording started" } else { "Recording stopped" }, &result, || detail);
                 }
                 result
             }
@@ -2652,7 +2682,7 @@ impl XRules {
                     None => Err(NOT_CONNECTED.to_string()),
                 };
                 let detail = format!("{name}: “{written}”, {} to {}", crate::models::moment(begin), crate::models::moment(end));
-                self.audit(rule, "Bookmark added", &detail, &result);
+                self.enter_write(rule, node, how, "Bookmark added", &result, || detail);
                 result.map(|_| "Bookmark added".to_string())
             }
             // Nothing at Milestone is changed: the run log says what came of it, Activity nothing.
@@ -2794,6 +2824,21 @@ impl XRules {
         let connector = self.usable(&source.connector.to_string())?;
         let target = connector.modbus().ok_or(NO_CONNECTOR)?;
         let at = format!("{}/{}", rule.id, node.id);
+        if let Some(why) = self.not_connected(connector.id, "device") {
+            self.connectors.trouble(connector.id, connector.modified, Doing::Write, &at, &point.name, &why);
+            let what = match (from, op) {
+                (Some(from), _) => format!("{{{from}}}"),
+                (None, Op::Up) => "up".to_string(),
+                (None, Op::Down) => "down".to_string(),
+                (None, Op::Toggle) => "toggle".to_string(),
+                (None, Op::On) => "on".to_string(),
+                (None, Op::Off) => "off".to_string(),
+                (None, Op::Set) => number.to_string(),
+            };
+            let result: Result<(), String> = Err(why.clone());
+            self.enter_write(rule, node, how, "Modbus written", &result, || register.detail(&connector.name, &target, &what));
+            return Err(why);
+        }
         let (wanted, said, result) = if from.is_none() && matches!(op, Op::Up | Op::Down | Op::Toggle) {
             // Reckoned from what the register holds now, not from what was last read: two quick ones
             // would both write the same number.
@@ -2829,8 +2874,8 @@ impl XRules {
         result.map(|_| said)
     }
 
-    /// The entry in Activity about a value that was written to a device. What a person runs by hand is always entered
-    /// and is not counted.
+    /// The entry in Activity about what was written to Milestone or a device. What a person runs by hand is always
+    /// entered and is not counted.
     fn enter_write<T>(&self, rule: &Rule, node: &Node, how: &How, action: &str, result: &Result<T, String>, detail: impl FnOnce() -> String) {
         let more = if how.test { Some(String::new()) } else { self.to_enter(rule, &node.id, result.as_ref().err().map(String::as_str)) };
         if let Some(more) = more {
@@ -3079,19 +3124,28 @@ mod tests {
     }
 
     #[test]
-    fn the_run_log_keeps_two_thousand_rows_and_is_read_newest_first() {
+    fn the_run_log_keeps_the_newest_rows_of_each_rule_and_is_read_newest_first() {
         let store = temp_store("xrules-log");
-        store.run_sql("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) INSERT INTO xrule_log(time, rule, name, test, outcome, detail) SELECT i, '-', 'old', 0, 'o', '{}' FROM n");
-        let rule = Uuid::new_v4();
-        for time in 0..3 {
+        let (busy, rare) = (Uuid::new_v4(), Uuid::new_v4());
+        let add = |rule: Uuid, time: i64| {
             let mut row = LogRow { id: 0, time, rule, name: "Door".into(), test: true, outcome: "Ran".into(), detail: json!({ "passed": ["a"] }) };
             store.add_rule_log(&mut row).unwrap();
-            assert_eq!(row.id, 2001 + time);
+            row.id
+        };
+        assert_eq!(add(rare, 0), 1);
+        for time in 1..=LOG_KEPT_OF_A_RULE + 3 {
+            add(busy, time);
         }
         let page = store.rule_log(None, None, 1000);
-        assert_eq!((page.len(), page[0].id, page[0].test, page[0].detail["passed"][0].as_str()), (200, 2003, true, Some("a")));
-        assert_eq!(store.rule_log(None, Some(5), 200).iter().map(|r| r.id).collect::<Vec<_>>(), [4], "the oldest three are gone");
-        assert_eq!(store.rule_log(Some(rule), Some(2003), 200).iter().map(|r| r.id).collect::<Vec<_>>(), [2002, 2001]);
+        assert_eq!((page.len(), page[0].id, page[0].test, page[0].detail["passed"][0].as_str()), (200, 204, true, Some("a")));
+        assert!(store.rule_log(Some(busy), Some(5), 200).is_empty(), "the oldest three of the busy rule are gone");
+        assert_eq!(store.rule_log(Some(busy), Some(7), 200).iter().map(|r| r.id).collect::<Vec<_>>(), [6, 5]);
+        assert_eq!(store.rule_log(Some(rare), None, 200).len(), 1, "the row of a rare rule stays");
+        // Rows of rules that are gone fill it up to the end of all: then the oldest goes, whose it is.
+        store.run_sql(&format!("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {}) INSERT INTO xrule_log(time, rule, name, test, outcome, detail) SELECT i, 'gone' || i, 'old', 0, 'o', '{{}}' FROM n", LOG_KEPT - 201));
+        add(Uuid::new_v4(), 1);
+        assert!(store.rule_log(Some(rare), None, 200).is_empty());
+        assert_eq!(store.rule_log(Some(busy), None, 200).len(), 200);
     }
 
     #[test]
@@ -3252,6 +3306,95 @@ mod tests {
         let saved = hub.save(rule).unwrap();
         assert_eq!(hub.status(saved.id).unwrap().paused, None);
         assert_eq!(points.get(point).unwrap().value, ACTS_AT_MOST as f64);
+    }
+
+    #[tokio::test]
+    async fn what_comes_out_of_a_wait_is_carried_out_also_in_the_silent_minute() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-storm-wait"));
+        let door = points.add("Door".into(), String::new(), Now::Switch(false)).unwrap().id;
+        let mut rule = then(json!({ "kind": "point", "point": door.to_string(), "op": "on" }));
+        let quiet = json!({ "id": "q", "x": 0, "y": 0, "kind": "quiet", "for": 5 });
+        let off = json!({ "id": "o", "x": 0, "y": 0, "kind": "point", "point": door.to_string(), "op": "off" });
+        rule.nodes.extend([quiet, off].map(|n| serde_json::from_value::<Node>(n).unwrap()));
+        rule.wires.extend([("a", "q"), ("q", "o")].map(|(from, to)| Wire { from: from.into(), to: to.into(), slot: 0 }));
+        hub.save(rule).unwrap();
+        for n in 0..ACTS_AT_MOST {
+            hub.take(&ev(&n.to_string()), &HashMap::new());
+            rows(&hub, n + 1).await;
+        }
+        hub.take(&ev("over"), &HashMap::new());
+        rows(&hub, ACTS_AT_MOST + 1).await;
+        assert_eq!(points.values().get(&door), Some(&Now::Switch(true)));
+        let values = points.values();
+        hub.tick(now_at(Utc::now().timestamp_millis() + 6000, &values));
+        rows(&hub, ACTS_AT_MOST + 2).await;
+        assert_eq!(points.values().get(&door), Some(&Now::Switch(false)));
+    }
+
+    #[tokio::test]
+    async fn events_left_at_a_wait_are_counted_as_runs_that_act_are() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-storm-delayed"));
+        let count = points.add("Count".into(), String::new(), 0.0).unwrap().id;
+        let mut rule = then(json!({ "kind": "wait", "for": 5 }));
+        let add = json!({ "id": "o", "x": 0, "y": 0, "kind": "point", "point": count.to_string(), "op": "up" });
+        rule.nodes.push(serde_json::from_value::<Node>(add).unwrap());
+        rule.wires.push(Wire { from: "p".into(), to: "o".into(), slot: 0 });
+        let rule = hub.save(rule).unwrap();
+        for n in 0..ACTS_AT_MOST + 20 {
+            hub.take(&ev(&n.to_string()), &HashMap::new());
+        }
+        assert!(hub.status(rule.id).unwrap().paused.is_some(), "one too many pauses the rule, though nothing acted yet");
+        let values = points.values();
+        hub.tick(now_at(Utc::now().timestamp_millis() + 6000, &values));
+        for _ in 0..200 {
+            if points.get(count).unwrap().value >= ACTS_AT_MOST as f64 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(points.get(count).unwrap().value, ACTS_AT_MOST as f64, "what was left waiting acts, and no more than that");
+    }
+
+    #[tokio::test]
+    async fn an_action_at_milestone_that_ends_alike_is_entered_once_until_it_ends_otherwise() {
+        let (base, _) = slow_milestone(&[]).await;
+        let (conn, _, _, hub) = hub_on(temp_store("xrules-milestone-entries"));
+        let rule = hub.save(then(json!({ "kind": "trigger", "event": CAM }))).unwrap();
+        let act = async || {
+            let node = rule.node("p").unwrap().clone();
+            let _ = hub.action(&rule, &node, &How { at: 0, test: false, act: true, came: None }, &[]).await;
+        };
+        let entries = || hub.store.audit_page("User-defined event triggered", 0, 10).0;
+        for _ in 0..3 {
+            act().await;
+        }
+        assert_eq!((entries().len(), entries()[0].success), (1, false), "not connected, said once");
+        let settings = crate::models::ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() };
+        conn.connect(settings).await.ok().unwrap();
+        act().await;
+        assert_eq!((entries().len(), entries()[0].success), (2, true));
+        assert!(entries()[0].detail.contains("; 2 writes like the one before were not entered since "), "{}", entries()[0].detail);
+    }
+
+    #[tokio::test]
+    async fn a_write_to_a_device_that_is_known_not_to_be_connected_fails_at_once() {
+        let device = crate::xmodbus::tests::stand_in().await;
+        let (_, _, _, hub) = hub_on(temp_store("xrules-modbus-not-connected"));
+        let level = reads(&hub, device.port, "Level", Register { writable: true, ..Register::default() });
+        let id = hub.save(then(json!({ "kind": "point", "point": level.to_string(), "op": "set", "value": 1 }))).unwrap().id;
+        let meter = Uuid::parse_str(&to_device(&hub, device.port)).unwrap();
+        let modified = hub.connectors.get(meter).unwrap().modified;
+        for _ in 0..FAILED_TIMES {
+            hub.connectors.said(meter, modified, 1, Some((Miss::Connect, "The device could not be reached")));
+        }
+        hub.run_now(id, "p").unwrap();
+        assert_eq!(rows(&hub, 1).await[0].outcome, "Ran, 1 of 1 failed: Not connected to the device: The device could not be reached");
+        assert_eq!(requests(&device), 0);
+        hub.connectors.said(meter, modified, 1, None);
+        hub.run_now(id, "p").unwrap();
+        assert_eq!(rows(&hub, 2).await[1].outcome, "Ran: 1 action ok");
+        assert_eq!(requests(&device), 1);
     }
 
     #[test]

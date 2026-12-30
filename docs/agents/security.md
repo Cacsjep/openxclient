@@ -164,7 +164,7 @@
 Everything that is OpenXClient's own (not Milestone's) is for administrators only, **reads included**.
 Decided by path in `admin_only(method, path)`, whatever the method: `settings` (server report and
 certificate included), `statistics`, `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,
-`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards, maps, forums and tile servers made, changed, copied, deleted and read whole with their roles; a tile-server entry is never read with its key), `xrules` (the rules of XRules, their run log and its clearing, tests, actions by hand, button presses and live socket; the XVideo-Wall socket `/api/wall` is
+`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards, alarm views, overlays, forums, maps, their Smart Map lists and tile servers made, changed, copied, deleted and read whole with their roles; a tile-server entry is never read with its key), `xrules` (the rules of XRules, their run log and its clearing, tests, actions by hand, button presses and live socket; the XVideo-Wall socket `/api/wall` is
 open to every signed-in user), `points` (data points), `connectors` (the connections of XRules), `viewing/viewgroups` (Milestone's top-level view groups and deleting an
 empty one), `status/mobile` (who uses the mobile app is personal), `status/certificates` (addresses and certificates of every server), `status/online` (who is connected, the users of OpenXClient with their address included: the same), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
 `rules.unreadable`, 409 otherwise; the one exception, undoing a look-ahead Milestone took as a rule, is
@@ -618,8 +618,9 @@ What people write to each other (`api\forums.rs`, 4.5.18). Every route asks on e
   with their author**: only they change a post, administrators included; the title its author or an administrator.
 - **Viewing-only sessions** have the routes under `viewing/forums` (`viewonly.rs`), with the same roles; of the linkable
   kinds only camera, dashboard, alarm view and map are known to them, and no address of a thing.
-- **A linked thing is named only to who may open it**, read with their own rights (`find.rs`): else neither id nor name is
-  sent, the kind only. The same holds for quotes in notes and to-dos; names of links are not searched; "Threads about" a
+- **A linked thing is named only to who may open it**: a camera, hardware or recording server out of what the service read
+  for all (`sysstatus`), filtered by `Me::sees`; every other kind read with their own rights (`find.rs`): else neither id
+  nor name is sent, the kind only. The same holds for quotes in notes and to-dos; names of links are not searched; "Threads about" a
   thing is 404 for who may not open it. SIDs of authors never reach the page.
 - **Mentions**: only users and roles that read the forum (their members, the Administrators role, and administrators who
   are signed in) can be called; anybody else is refused by name. Accounts Windows runs services under and Windows groups

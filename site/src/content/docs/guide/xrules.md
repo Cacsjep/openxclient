@@ -289,7 +289,8 @@ The number is divided by the factor, so the same factor works for reading and wr
 written, and the run log says so. For the whole number types the run log says what was written after rounding, for a floating-point
 number the number asked for. A write is sent once. [Activity](../activity-log/) does not list every write: a node is entered when its write
 ends otherwise than before (it works, it fails, it fails for another reason) and else once an hour, with the number of
-writes in between. A **Run now** and a test with actions are always entered. The run log keeps every run.
+writes in between. A **Run now** and a test with actions are always entered. What a rule does in Milestone (events, outputs, recording,
+bookmarks) is entered in the same way. While the connector is not connected, a write fails at once.
 
 For example, an energy meter and a relay box: the data point "Power" reads input register 0 of the meter as `float32` every 10
 seconds. "Data point changes" starts the rule, "Compare a data point" asks whether "Power" is above 3000, and "Only if" lets "Change a data point" switch
@@ -515,8 +516,9 @@ deleting it says where it was shown.
 - MQTT: a topic of 300 characters, a sent message of 8 KB, an arriving one of 128 KB.
 - Email: 20 recipients, 4 pictures, a subject of 200 characters and a text of 8 KB; each connector sends at most the emails an hour set on it; 32 email connectors.
 - 32 different metadata devices named by rules that are on.
-- A rule that reaches its actions more than 60 times in a minute pauses for a minute. It stays switched on; beside the switch stands until when it is paused, and
-  the log has one line for it.
+- A rule that reaches its actions, or puts an event into a **Wait**, more than 60 times in a minute pauses for a minute. It stays switched on; beside the switch stands until when it is paused, and
+  the log has one line for it. What comes out of a **Wait** or **Quiet for** is carried out also then.
+- The run log keeps the newest 200 runs of each rule.
 - What a rule remembers, such as an event that is waiting, is forgotten when the rule is saved and when the service
   restarts.
 - The runs of one rule are carried out one after the other, in the order they came. Up to 64 wait; one that waited longer

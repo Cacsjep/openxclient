@@ -104,9 +104,16 @@ function configItems() {
   if (S.viewingOnly) return { out, camPage: new Map() };
   const camPage = new Map(); // camera id → { key, path }
   const seen = new Set();
+  let nodes = [];
+  try { nodes = treeNodes(); } catch { /* the tree is not there yet */ }
+  // Hardware of one name is told apart by its address: on its own row and in the path of its cameras.
+  const names = new Map(); // hardware name → the keys that carry it
+  const count = (list) => { for (const n of list) { if (n.kind === 'hardware') names.set(n.title, (names.get(n.title) || new Set()).add(n.key)); if (n.kids?.length) count(n.kids); } };
+  count(nodes);
   const walk = (list, path) => {
     for (const n of list) {
-      const below = [...path, n.kind === 'hardware' && n.sub ? `${n.title} ${n.sub}` : n.title]; // several of one name: with their address, as the tree has them
+      const address = n.kind === 'hardware' && names.get(n.title).size > 1 ? n.hardware.address : '';
+      const below = [...path, address ? `${n.title} (${address})` : n.title];
       const kind = n.kind === 'camera' ? 'cam' : n.kind === 'hardware' ? 'hardware' : n.kind === 'user' ? 'user' : n.kind === 'role' ? 'role' : n.kind === 'work' ? 'work'
         : n.kind === 'devgroup' ? 'devgroup' : n.kind === 'server' ? 'server' : n.kind === 'group' ? 'usergroup'
           : n.kind === 'status' ? (n.key === 'overview' ? 'page' : 'recorder') : n.kind === 'rxitem' ? n.rxKind
@@ -122,7 +129,7 @@ function configItems() {
           const g = n.group;
           out.push({ id: kind === 'user' ? `user:${lower(id)}` : `cfg:${n.key}`, kind, title: n.title, state: ['rxitem', 'xrule', 'xconnector'].includes(n.kind) && n.tone === 'off' ? 'disabled' : undefined,
             // A data point of a connector is told apart by its connector ("Connected" is there once for each).
-            sub: kind === 'xpoint' && n.key.startsWith('xrules/connectors/') ? path.at(-1) : path.slice(DEPTH[kind] ?? 1).join(' › '), icon: ic(n.icon), search: n.search || n.user?.account || '',
+            sub: kind === 'xpoint' && n.key.startsWith('xrules/connectors/') ? path.at(-1) : [path.slice(DEPTH[kind] ?? 1).join(' › '), address].filter(Boolean).join(' · '), icon: ic(n.icon), search: n.search || n.user?.account || '',
             run: kind === 'usergroup' ? () => goTo('groups', () => dialogs.userGroup({ existing: g })) : () => goTo(n.key),
             // A user-defined event is triggered from its row, by a press on its button only: no key of the field does it (9).
             act: kind === 'userevents' && can('trigger') ? { label: 'Trigger', icon: ic('bolt'), run: () => trigger(n.item) } : null });
@@ -131,7 +138,7 @@ function configItems() {
       if (n.kids?.length) walk(n.kids, below);
     }
   };
-  try { walk(treeNodes(), []); } catch { /* the tree is not there yet */ }
+  walk(nodes, []);
   return { out, camPage };
 }
 

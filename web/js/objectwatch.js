@@ -12,7 +12,7 @@
 //   startWatch(id) / stopWatch(id) / removeWatch(id) / resetWatch(id) / watchesOf(camera) / onWatch(fn)
 //   shown(camera, on) / onSeen(camera, fn)     a cell's picture is in sight; what the model saw at its last look
 //   alerts() / onAlert(fn)             the last hits, newest first
-import { h, fill, svg, ic, toast, plural, keep, kept } from './util.js';
+import { h, fill, svg, ic, toast, plural, keep, kept, spread } from './util.js';
 import { report } from './api.js';
 import { confirmDialog } from './ui.js';
 import { view } from './nav.js';
@@ -22,7 +22,7 @@ import { client } from './client.js';
 import { chime } from './chime.js';
 import { cleared, drawBox } from './metaboxes.js';
 import { cutMask } from './privacy.js';
-import { trails, glide } from './detect.js';
+import { trails, glide, restarts, fitModel } from './detect.js';
 import { SEARCH, objectsWorker, objectTools, onObjectTools, modelWord, kindName, chosenKinds, keepKinds, kindSelect, sureSlider, popWithKinds, pictureIn, placeIn, pointDrawing } from './objectsearch.js';
 import { sv, areaNode, draftNode } from './mapareas.js';
 import { AREA_COLOURS } from './mapmath.js';
@@ -54,6 +54,9 @@ const BOXES_HOLD = 1500; // ms a look's boxes stay without a newer one
 const INTERRUPTED = 'The watch was interrupted.';
 const OFF = 'Object Tools are switched off.';
 const REPLACED = 'The model was replaced. Choose what to look for again.';
+// Watches that ended without the user's doing are started again this long after, one wait after the other.
+const AGAIN = [5_000, 30_000, 120_000, 600_000];
+const STEADY = 120_000; // ms a worker has run well before the waits begin anew
 const ELSEWHERE = 'The watches run in another window.';
 /** Our own drawings in the size of the map icons; only these go in as markup. */
 const own = (paths) => h('span', { class: 'mic', prop: { innerHTML: `<svg class="mi" viewBox="0 0 16 16" aria-hidden="true">${paths}</svg>` } });
@@ -88,6 +91,9 @@ let engine = '';
 let heard = 0; // when the worker last said how the watches are
 let paused = false;
 let ticker = null;
+const again = restarts(AGAIN);
+let againTimer = 0;
+let madeAt = 0; // when the worker was made
 let list = []; // the alerts, newest first
 let gathered = []; // hits that wait for their toast
 let gather = null;
@@ -143,6 +149,7 @@ export function stopWatches() {
   release = null;
   holder = false;
   drop();
+  forgetRetry();
   things = [];
   seen = null;
   list = [];
@@ -171,7 +178,7 @@ onObjectTools(() => {
     if (turn !== generation) return;
     info = now;
     for (const w of things) if (w.running) check(w, now);
-    if (!now.on) seen = null;
+    if (!now.on) { seen = null; later(); }
     save();
     send();
     tell();
@@ -291,10 +298,28 @@ function claim(name) {
   });
 }
 
-/** A running watch stays stopped when the model cannot serve it. */
-function check(w, now) {
-  const text = !now.on ? OFF : w.kinds.some((i) => i >= now.kinds) ? REPLACED : '';
-  if (text) Object.assign(w, { running: false, ended: text, now: null });
+const check = (w, now) => fitModel(w, now, OFF, REPLACED);
+
+/** Tries the running watches again after a while: a few times, with growing waits. */
+function later() {
+  if (againTimer || !things.some((w) => w.running)) return;
+  const wait = again.next();
+  if (wait === null) return;
+  const turn = generation;
+  againTimer = setTimeout(() => {
+    againTimer = 0;
+    if (turn !== generation) return;
+    for (const w of things) if (w.running) w.ended = '';
+    resume();
+    tell();
+  }, spread(wait));
+}
+
+/** The user took a hand: nothing waits to be tried, and the waits begin anew. */
+function forgetRetry() {
+  clearTimeout(againTimer);
+  againTimer = 0;
+  again.reset();
 }
 
 /** The watches that shall run are given to the worker, after the model was asked for. */
@@ -310,10 +335,14 @@ function resume() {
     for (const w of things.filter(live).slice(AT_MOST)) Object.assign(w, { running: false, ended: `At most ${AT_MOST} watches run at once.`, now: null });
     if (things.some((w) => !w.running && w.ended)) save();
     send();
+    if (!now.on) later();
     tell();
   }, (e) => {
     if (turn !== generation) return;
+    drop(); // one that still runs would watch behind rows that say "Stopped"
+    seen = null;
     for (const w of things) if (w.running) w.ended = e.message;
+    later();
     tell();
   });
 }
@@ -342,13 +371,14 @@ function make() {
     return false;
   }
   worker = mine;
-  heard = performance.now();
+  heard = madeAt = performance.now();
   mine.onmessage = (e) => { if (worker === mine) take(e.data || {}); };
   mine.onerror = (e) => {
     e.preventDefault();
     if (worker !== mine) return;
     report('error', `Object watch: the worker failed: ${e.message || ''}`);
     end(INTERRUPTED);
+    later();
   };
   ticker = setInterval(() => {
     const now = document.visibilityState === 'hidden' && performance.now() - heard > SILENT;
@@ -381,12 +411,13 @@ function take(m) {
     return;
   }
   if (m.type === 'hit') { hit(m); return; }
-  if (m.type === 'end') { end(m.text || INTERRUPTED); return; }
+  if (m.type === 'end') { end(m.text || INTERRUPTED); later(); return; }
   if (m.type === 'watching') engine = m.engine;
   else if (m.type === 'states') {
     heard = performance.now();
     paused = false;
     total = m.total || null;
+    if (heard - madeAt > STEADY && (m.watches || []).some((s) => s.state === 'running' || s.state === 'slow')) again.reset();
     for (const s of m.watches || []) {
       const w = byId(s.id);
       if (!w || !live(w)) continue;
@@ -416,6 +447,7 @@ export async function startWatch(id) {
   if (w.kinds.some((i) => i >= now.kinds)) { toast(REPLACED, { kind: 'warn' }); return false; }
   if (things.filter(live).length >= AT_MOST) { toast(`At most ${AT_MOST} watches run at once. Stop one first.`, { kind: 'warn' }); return false; }
   info = now;
+  again.reset();
   Object.assign(w, { running: true, ended: '', now: null });
   save();
   send();
@@ -442,6 +474,7 @@ export function removeWatch(id) {
 }
 
 function stopAll() {
+  forgetRetry();
   seen = null;
   for (const w of things) Object.assign(w, { running: false, ended: '', now: null });
   save();

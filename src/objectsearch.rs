@@ -47,6 +47,23 @@ const WINDOW: u64 = 32;
 /// A connection that breaks without getting further is opened again this often.
 const TRIES: usize = 3;
 
+/// The retry of a read of a recording server, here and in the export (export.rs): a connection that broke is opened
+/// again after half a second, until `TRIES` breaks came without getting further.
+#[derive(Default)]
+pub(crate) struct Tries(usize);
+
+impl Tries {
+    /// Waits and answers true when it is to be tried once more. `further`: it got further since the break before.
+    pub(crate) async fn again(&mut self, further: bool) -> bool {
+        self.0 = if further { 0 } else { self.0 + 1 };
+        if self.0 >= TRIES {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        true
+    }
+}
+
 const NO_LONGER: &str = "The search has ended: you are signed out, or Milestone no longer allows you to play these recordings.";
 const TOO_LONG: &str = "The search has run for four hours and was stopped. Search a shorter time.";
 const NOT_TAKEN: &str = "The search has ended: the page did not take the pictures.";
@@ -336,17 +353,15 @@ impl Reading {
         let live = self.hub.live.clone();
         let timelines = crate::lapse::read(&live, &self.asked.token, vec![self.asked.camera.clone()], from, to).await.pop().unwrap_or_else(|| Ok(vec![])).map_err(Halt::Said)?;
         let stretches: Vec<(i64, i64)> = crate::lapse::segments(&timelines).into_iter().filter(|(begin, end)| *end > from && *begin <= to).collect();
-        let (mut next, mut tries) = (0, 0);
+        let (mut next, mut tries) = (0, Tries::default());
         while next < stretches.len() {
             let before = self.last;
             match self.connection(&stretches, &mut next).await {
                 // One that got further may go on as often as it takes.
                 Err(Halt::Broke(why)) => {
-                    tries = if self.last > before { 0 } else { tries + 1 };
-                    if tries >= TRIES {
+                    if !tries.again(self.last > before).await {
                         return Err(Halt::Broke(why));
                     }
-                    tokio::time::sleep(Duration::from_millis(500)).await;
                 }
                 other => other?,
             }

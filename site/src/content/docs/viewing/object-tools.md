@@ -25,7 +25,8 @@ An administrator does this once, under **System > OpenXClient > Object Tools** i
 
 ![The page Object Tools: the card Model with the uploaded file, its family, picture size and kinds, and the card Use switched on](../../../assets/screens/object-tools.png)
 
-**Replace…** puts another model in its place. The bin removes the model and switches Object Tools off. These changes are
+**Replace…** puts another model in its place: the one in use goes on until your browser has read the new file, and the
+switch stays as it is. The bin removes the model and switches Object Tools off. These changes are
 written to Activity.
 
 ### Which model
@@ -176,6 +177,8 @@ that moment. **Close** closes it, and **Close and next** goes on to the next new
   sleeps ends the watching.
 - While the tab is hidden or minimised, nothing is promised.
 - A reload or your next sign-in in the same browser starts the watches again that were running.
+- A watch that ends by itself (the graphics card stopped, the model could not be fetched, Object Tools were off) is
+  tried again a few times over about 12 minutes. After that it says why it stopped.
 - With two tabs open, only one of them runs the watches.
 - Nobody else sees your watches or your alerts.
 - **The alerts are not Milestone alarms.** They are not in Smart Client, on alarm views or in the alarm statistics, and

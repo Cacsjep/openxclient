@@ -2469,6 +2469,8 @@ pub(crate) mod tests {
         pub resized_from: Option<u64>,
         /// After this many requests for recordings nothing more is answered.
         pub silent_after: Option<usize>,
+        /// These requests for recordings, counted from 1, close their connection.
+        pub broken_at: Vec<usize>,
         /// A renewed token (`connectupdate`) is refused on connections for recordings.
         pub refuse_update: bool,
         /// The ids of the cameras asked for through the configuration.
@@ -2496,7 +2498,7 @@ pub(crate) mod tests {
         pub(crate) async fn start() -> Fake {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
-            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], connected_at: vec![], breaks: 0, lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], packets: vec![], packet_xml: None, live_metadata: None, cut_metadata: false, followed: 0, group_pictures: 5, slowly: None, stalls_at: None, asked: vec![], playing: 0, commands: vec![], manual: false, manual_refused: 0, ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
+            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], connected_at: vec![], breaks: 0, lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], packets: vec![], packet_xml: None, live_metadata: None, cut_metadata: false, followed: 0, group_pictures: 5, slowly: None, stalls_at: None, asked: vec![], playing: 0, commands: vec![], manual: false, manual_refused: 0, ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, broken_at: vec![], refuse_update: false, looked_up: vec![] }));
             let (its_base, its_script) = (base.clone(), script.clone());
             tokio::spawn(async move {
                 while let Ok((socket, _)) = listener.accept().await {
@@ -2689,6 +2691,9 @@ pub(crate) mod tests {
                         script.asked.push(format!("{method} {}", text("time")).trim().to_string());
                         if script.breaks > 0 {
                             script.breaks -= 1;
+                            return;
+                        }
+                        if script.broken_at.contains(&script.asked.len()) {
                             return;
                         }
                         let last = script.recorded.len().saturating_sub(1);

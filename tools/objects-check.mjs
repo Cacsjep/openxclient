@@ -1,7 +1,7 @@
 // Self-check of what Object Tools reckons about a model's output (web\js\detect.js): node tools\objects-check.mjs
 // All numbers are invented: no model, no picture, no browser.
 import assert from 'node:assert/strict';
-import { COCO, iou, suppress, rows, ofBatch, yolox, cutOf, cutNumbers, KEPT, keptRows, yoloxKept, detrLogits, detrLabels, inside, roomAround, areaAlert, enough, track, crossing, around, intoPicture, sightings, keepSeen, nearest, joiner, parts, joinAt, pictureInput, probe, trails, glide } from '../web/js/detect.js';
+import { COCO, iou, suppress, rows, ofBatch, yolox, cutOf, cutNumbers, KEPT, keptRows, yoloxKept, detrLogits, detrLabels, inside, roomAround, areaAlert, enough, track, crossing, around, intoPicture, sightings, keepSeen, nearest, joiner, parts, joinAt, pictureInput, probe, trails, glide, handOver, restarts, fitModel } from '../web/js/detect.js';
 
 const near = (got, want, what) => assert.ok(got.length === want.length && got.every((v, i) => Math.abs(v - want[i]) < 1e-5), `${what}: ${got} is not ${want}`);
 const one = (kind, sure, box) => ({ kind, sure, box });
@@ -263,5 +263,32 @@ for (const [why, other] of [
   ['another grid', model([image(640)], [['output', [1, 25200, 85]]])],
   ['two pictures', model([image(640), ['mask', [1, 3, 640, 640]]], [['output', [1, 8400, 85]]])],
 ]) assert.ok(probe(other).text, why);
+
+// The part of a search that waits for a seat is connected once another is through and closed, whichever comes first.
+for (const closedFirst of [true, false]) {
+  const socket = { readyState: 2 };
+  const a = { done: false, socket };
+  const b = { done: false, socket: null };
+  const lanes = [a, b];
+  const connected = [];
+  const pass = () => { const rest = handOver(lanes, a); if (rest) { rest.socket = {}; connected.push(rest); } };
+  const close = () => { socket.readyState = 3; pass(); };
+  const through = () => { a.done = true; pass(); };
+  for (const step of closedFirst ? [close, through, through] : [through, close, close]) step();
+  assert.deepEqual(connected, [b], `closed ${closedFirst ? 'first' : 'last'}`);
+}
+
+// Object Tools off for a moment does not stop a watch: it waits and goes on. A model that lacks a kind stops it.
+const watch = { running: true, ended: '', kinds: [2] };
+const fit = (on, kinds) => { fitModel(watch, { on, kinds }, 'off', 'replaced'); return [watch.running, watch.ended]; };
+assert.deepEqual(fit(false, null), [true, 'off']);
+assert.deepEqual(fit(true, 80), [true, '']);
+assert.deepEqual(fit(true, 2), [false, 'replaced']);
+
+// Watches that ended by themselves are started again after each wait once, and anew after a reset.
+const waits = restarts([5, 30]);
+assert.deepEqual([waits.next(), waits.next(), waits.next(), waits.next()], [5, 30, null, null]);
+waits.reset();
+assert.equal(waits.next(), 5);
 
 console.log('objects: all passed');

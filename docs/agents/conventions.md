@@ -36,6 +36,10 @@ Look here first, and extend what is there before writing a second one:
 | a page socket with a time limit, its end at the stop | `live::Browser`, `live::Sockets` |
 | a language model's words in the page | `parse`, `build`, `splitter`, `chips` (`saytext.js`): never a second reader, never markup |
 | what a language model may see or ask for | `assistant::run` and its `hide` (5.10): never a handler called for it. A new route gets a row in a table of `src\assistant\tools\`, or in its `NOT_TOOLS` with why |
+| a value or data point of XRules chosen | `pickPlace`, `pickPoint` (`xpoints.js`) |
+| what a kind of connector is and takes | `KINDS` (`xconnectors.js`), `TABLES` (`xrows.js`), `connectorProblems` (`xcheck.js`) |
+| the text of a forum post | `editor`, `drawBlocks` (`editor.js`): blocks, never HTML |
+| a secret of XRules, sealed | `xhttp::Secret` |
 
 ## 4. Conventions
 
@@ -112,7 +116,7 @@ some failed; the page must show them.
 | Site | "Site changed" (`<name>: name: "old" -> "new"`). |
 | Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted".. "Storage moved" / "Archive moved" (`<server>: <storage>: <old path> -> <new path>`), "Storage encrypted" (`…: Light`), "Storage encryption changed" / "password changed" / "removed": when the task has ended and was read back, never with a password |
 | XRules (the page) | "XRule created", "XRule changed" (`<name before>: name: "old" -> "new"; off -> on; nodes or wires changed`, the parts that apply), "XRule switched on" / "XRule switched off" (a change of nothing but the switch), "XRule deleted", "XRule tested" (`<name>: with its actions` / `without its actions`), "XRule action run" (`<name>`), "XRule button pressed" (`<name>`), "XRules run log cleared" (`412 rows`): each also refused (`ok=false`); a save that changes nothing writes none. A deletion of a data point a rule uses is "Data point deleted", refused. Milestone's own rules are "Rule …". |
-| XRules (`xengine.rs`) | What a rule changed at Milestone, under who = `XRules: <rule>`, the failure too (with Milestone's reason): "User-defined event triggered" (the event), "Output activated" / "Output deactivated" (the output), "Bookmark added" (`<camera>: “<header>”, <begin> to <end>`), "Recording started" (`<camera>`, or `<camera>, for 30 s`; none when somebody recorded by hand already) / "Recording stopped" (`<camera>`, or `<camera>, its time was over`). A request a rule sends, and one that arrives, write none. A write to a Modbus device is "Modbus written" (`<connector> (<host>:502) unit 1, holding register 7: 21.5`, a picked value as its place `{value}`), the failure too, but not every write (a rule may write at every change): per node an entry is written when the outcome differs from the node's last entry (the first after a start or a save, a failure after a success, a success after a failure, another sentence), else the writes are counted until that entry is an hour old; the next entry ends "; 412 writes like the one before were not entered since <moment>" (before the reason of a failure). "Run now" and a test with actions are always entered and not counted. The count is kept in memory with the rule. A change of an MQTT data point is "MQTT written" (`<connector> (<host>:1883) site/lamp/set: on`; a text with its places unfilled), by the same rule. What is refused before it is sent is in the run log only; readings write none. What a rule shows on XVideo-Wall or writes to a data point writes no entry: the run log has it. Once, at the start: "XVideo-Wall entries moved to XRules" (the rules' names, without a user). |
+| XRules (`xengine.rs`) | What a rule changed at Milestone, under who = `XRules: <rule>`, the failure too (with Milestone's reason): "User-defined event triggered" (the event), "Output activated" / "Output deactivated" (the output), "Bookmark added" (`<camera>: “<header>”, <begin> to <end>`), "Recording started" (`<camera>`, or `<camera>, for 30 s`; none when somebody recorded by hand already) / "Recording stopped" (`<camera>`, or `<camera>, its time was over`). Not every one of these is entered (a rule may act at every event): as for a device write below, per node, with the same count and the same words. A request a rule sends, and one that arrives, write none. A write to a Modbus device is "Modbus written" (`<connector> (<host>:502) unit 1, holding register 7: 21.5`, a picked value as its place `{value}`), the failure too, but not every write (a rule may write at every change): per node an entry is written when the outcome differs from the node's last entry (the first after a start or a save, a failure after a success, a success after a failure, another sentence), else the writes are counted until that entry is an hour old; the next entry ends "; 412 writes like the one before were not entered since <moment>" (before the reason of a failure). "Run now" and a test with actions are always entered and not counted. The count is kept in memory with the rule. A change of an MQTT data point is "MQTT written" (`<connector> (<host>:1883) site/lamp/set: on`; a text with its places unfilled), by the same rule. What is refused before it is sent is in the run log only, but for a write refused because the connector is not connected, which is a failed write; readings write none. What a rule shows on XVideo-Wall or writes to a data point writes no entry: the run log has it. Once, at the start: "XVideo-Wall entries moved to XRules" (the rules' names, without a user). |
 | Connectors (4.5.15) | "Connector created" (`<name>: <host>:502`), "Connector changed" (`<name before>: name: "old" -> "new"; host: "a" -> "b"; port: 502 -> 503`; of a broker also encryption, untrusted certificate, user, status topic and "password changed", never the password), "Connector switched on" / "Connector switched off" (a change of nothing but the switch), "Connector deleted"; refused ones too. A test writes none. |
 | Data points | "Data point created" (`<name>: value 0 cars`; a switch `<name>: off`, a text `<name>: text "…"`), "Data point changed" (`<name before>: name: "old" -> "new"; unit: "" -> "cars"; value: 0 -> 7`), "Data point value set" (only the value: `<name>: value: 0 -> 7`, `<name>: state: off -> on`, `<name>: text: "a" -> "b"`), "Data point deleted" (`<name>`, with `; shown on Dashboard “X”, Map “Y”` where dashboards or maps show it). One of a connector with the name it is shown by: created `<connector> / <name>: unit 1, holding 5`, changed also `address: 5 -> 6`, `Modbus unit: 1 -> 2`. A value a rule writes writes no entry. |
 | AI Assistant | "Assistant added" (`<name>: <host>, "<model>", apiKey: (changed), untrusted certificate allowed`, the last two as they apply), "Assistant changed" (`<name before>: name: "old" -> "new"; address: "host" -> "host"` or `address changed`; `model`; `untrusted certificate: allowed / not allowed`; `apiKey: (changed)` or `(removed)`; `on -> off` or `off -> on`; last `used by: nobody -> Administrators, groups “A”, “B”, users “x”`, by names; "Assistant added" ends with `used by: …` and `on` as they apply), "Assistant removed" (`<name>: <host>`), "Assistant settings changed" (`answer and open things: off -> on; propose changes: …`). Of an address only the host. A save that changes nothing and a test write none; a turn writes none of its own (what a tool's route writes, it writes: a read of Milestone's logs, the question to the recording servers). A card of the assistant that is pressed writes the entries of the routes it sends to, each marked `via` "assistant" (a tag "Assistant" in the list, the column "Through" of the CSV), never words in the text; a failed item always has its entry: one that no route wrote gets a failed "Camera changed" / "Device changed" |
@@ -719,7 +723,7 @@ see: Visuals and System are for administrators only, and Security shows others t
   out of the system (retrieve, export). **It takes the first layout in which every button is seen** (`fitBar`): one row, closer together (`tight`), the two sides
   in a row below Play (`two`), each in a row of its own (`stack`). Measured, never a fixed width: locks, marks, exports and rights change the buttons. A new button
   in `leftCtl` or `rightCtl` is watched by itself. An icon whose drawing is not in the middle of its box gets it there with `svgAt`.
-- **Object watch** (`objectwatch.js`; `docs/plans/object-watch-plan.md`): a live cell of a camera has the tool "Object watch" (the sign of Object search in the
+- **Object watch** (`objectwatch.js`): a live cell of a camera has the tool "Object watch" (the sign of Object search in the
   Archive, so that Object Tools look the same in both; the eye is for what watches: the round button, the chip, an alert) beside the snapshot tool while Object Tools is on with a model. It switches the bar of that cell on and
   off (pressed while on; shown as active also while a watch of the camera runs). The bar is the map editor's, at the top left of the picture (in
   a row when the picture is low): Select, Area, Line, Remove (while a thing is chosen) and the switch Boxes (on at first, kept per
@@ -734,6 +738,9 @@ see: Visuals and System are for administrators only, and Security shows others t
   <camera>", "5 in Yard: <camera>" for a count, with the small picture and "Show" (hits within a
   second: one toast), with the sound of "Sound for a new alarm". Watches run again after a reload or a new sign-in, in one tab of the browser
   only ("The watches run in another window." in the others); 8 at once, 20 things kept. Nothing goes to Milestone.
+  Watches that ended without the user's doing (the worker failed, the model could not be fetched, Object Tools off) are
+  tried again after 5 s, 30 s, 2 min and 10 min, then stay stopped with the reason; the waits begin anew after 2 minutes
+  of running or when the user starts or stops all. While Object Tools are off a watch stays kept as running.
 - **Object search** (`objectsearch.js`, the settings page `objecttools.js`; the worker does the search): its button stands
   beside Metadata search while Object Tools is on with a model and the Archive shows one camera the user may play, alone or
   enlarged. The card (that of Metadata search) holds one field "What to look for" (owner: as a
@@ -1029,7 +1036,7 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
   `closeDialogs` and the end of the mode take it down with its pictures. In "At the alarm" a short
   timeline lies under the pictures (`momentTimeline`); "From the alarm" brings its span back.
 - A new alarm (not the backlog at load) is one toast (kind `alarm`, a bell) "New alarm: <name> – <source>", several "3 new
-  alarms" (not while an alarm view shows, `quiet`: the wall says it; owner, 2026-12-24), and with the Client Setting "Sound for a new alarm" two short quiet tones at the same moment (once for
+  alarms" (none for an alarm that has a tile on the alarm view that shows, `quiet`: the wall says it; one it filters out, one without a camera and one that does not fit have their toast), and with the Client Setting "Sound for a new alarm" two short quiet tones at the same moment (once for
   several; once in this browser, whichever of its windows reads the alarm first). Where the browser holds sound back
   (nothing was pressed in the page since it was loaded) nothing is played, then or later, and nothing is said. Read every 5 s while the mode shows and the tab is in sight, once a minute while
   Milestone refuses. An answer overtaken by that of a later reading is dropped (it would undo a change on the screen). A full reading of changes (`more`) reads the open list again and takes it in like
@@ -1254,12 +1261,18 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
   is shorter. A disabled camera, and a start on one whose recording is off, are refused before anything is sent.
 - A rule that is on is refused when what it raises comes back to it over other rules that are on ("trigger each
   other"). Known limit: what an output sets off at Milestone is not followed; the only brake on such a loop is the
-  60 runs a minute. So are two data points of the same register or topic, and the same broker behind two connectors.
+  60 runs a minute, and none where the actions come only after a "Wait" or "Quiet for". So are two data points of the same register or topic, and the same broker behind two connectors.
 - One row of the run log per run that reached an action ("Ran: 3 actions ok", "Ran, 1 of 3 failed: <first
   sentence>") or was stopped ("Once in", "Only if", "In order", a full "Wait"; more than 60 runs in a minute: "Paused for a minute: …"). A
   run that only waits for more, or is put into a "Wait" or "Quiet for", writes none; a test by hand always writes one. Of the
   stopped runs a rule writes at most one row in 10 s for each node; the next one says how many were left out.
-  Tests and actions run by hand are not counted by the limit of a minute, nor stopped by it.
+  Tests and actions run by hand are not counted by the limit of a minute, nor stopped by it. Nor is a run that comes
+  out of a "Wait" or "Quiet for" (owner, 2026-12-30: the "off" after a wait is not lost with the flood that armed it). A
+  run that leaves its event at a "Wait" is counted as one that reaches an action is, once for both, and one too many
+  leaves nothing there (`Live::settle`): a "Wait" acts later once for each event. A "Quiet for" holds one event at a
+  time and is free.
+- The run log keeps the newest 200 rows of each rule (`LOG_KEPT_OF_A_RULE`), and 40,000 of all together (`LOG_KEPT`:
+  200 rules of 200; only rows of deleted rules fill it beyond that, the oldest go first).
 - A row's `detail` is `passed`, `stops`, `actions`, `values` where the run carried picked ones, and `cause`, what
   started it: `{kind, at}` (`at`: the time of what started it, ms), `kind` `event`, `hook`, `button`, `point`, `mqtt`, `time`
   (the clock) or `test` (a test or "Run now"). An event adds `id` (its own), `event` (the id of its type), `sourceKind`
@@ -1478,7 +1491,7 @@ it), `every` (1 to 3600 s, 5) and `writable` (of a coil or a holding register). 
   nothing is sent ("70000 does not fit uint16"; of a picked value its name, never its value). `up`, `down` and `toggle` read the
   register and write it with the device to themselves in between, so two of them count twice; a failed reading fails the
   action with its reason and writes nothing. One register by
-  function 6, two by 16, a coil by 5. Sent once. The point is not set by us: it is read again within a second. The row
+  function 6, two by 16, a coil by 5. Sent once. While "Connected" of the connector is off, nothing is sent and the action fails at once with "Not connected to the device: <why>"; a state that is not known yet refuses nothing. So it is for a message to a broker ("Not connected to the broker: <why>"). The point is not set by us: it is read again within a second. The row
   says "Written: 21.5" (of an integer type what was written after rounding, of `float32` the number asked for) or
   "Switched on". A test without its actions writes nothing; "Run now" and a test with them write.
 - Modbus connectors to the same device (host and port; a name in small letters, an address written one way) share one connection.
@@ -1528,16 +1541,25 @@ The service side (`api\xrules.rs`, administrators only but for the hook; a rule 
 | `POST /api/xrules/metadata/find` `{device, minutes, before?, what?, name?, text?}` | `{packets:[{time, size, xml, cut}], older, from}`: 50, newest first, 10 s; `older` is where to go on. 120 a minute |
 | `POST /api/xrules/metadata/try` `{node, minutes}` (a day at most) | `{starts, times:[{time, values}], matches, packets, from, to}`: what the node would have done with what was recorded. These three write nothing, and read with the user's own token and right to play; one waits up to 5 s for the user's other readings (two at once), as a reading runs to its end also when the browser is gone |
 | `GET /api/xrules/live` | a WebSocket |
-| `GET`, `POST /api/hook/{key}` (no session, 5.4) | 204, the rule runs after; 404 "There is no such address" for an unknown key and a rule that is off; 401 with `WWW-Authenticate`; 405 for other methods; 429 |
+| `GET`, `POST /api/hook/{key}` (no session, 5.3) | 204, the rule runs after; 404 "There is no such address" for an unknown key and a rule that is off; 401 with `WWW-Authenticate`; 405 for other methods; 429 |
 | `GET /api/tiles/{key}/{look}/{z}/{x}/{y}.png` (no session, 5.3; `HEAD` too) | a PNG or the raster tile as stored, 304 for its tag; 404 "There is nothing at this address." for an unknown key, switched off and another look; 400 bad coordinates; 429; 503 while the block is drawn longer than 30 s |
 | `PUT /api/viewitems/tileservers/local/external` `{"on"}` or `{"newKey":true}` (administrators) | as `GET viewitems/tileservers/local`, with `external: {on, key}` (`key` null while off); 400 "Upload a map file first." |
 
 The page sends `{"watch":"<rule id>"|null}` and `{"feed":true|false}`; anything else is ignored, a message over 1 KiB
-ends the socket. The service sends `{"row":…}` for every new row (all rules); `{"status":{"rule","nodes","actions","paused"}}`
-(`paused`: until when it carries nothing out after 60 runs in a minute, or null; the page says it with the reason beside the switch, in place of the last run) of the watched rule after `watch`, at each change and every 2 s; `{"event":…}` (an `xengine::Seen`) while the feed is
+ends the socket. The service sends `{"row":…}` for every new row (all rules); `{"status":{"rule","nodes","actions","paused","now"}}`
+(`paused`: until when it carries nothing out after 60 runs in a minute, or null; the page says it with the reason beside the switch, in place of the last run; `now`: the service's time in ms, by which the page counts down to the `until` of a node) of the watched rule after `watch`, at each change and every 2 s; `{"event":…}` (an `xengine::Seen`) while the feed is
 wanted, or `{"feedFull":true}` once when 32 pages have it; `{"points":{"<id>":value}}` (a number, of a switch 1 or 0; of a text point its text, a string; of a point of a connector `{"value"}` or `{"text"}` with `state` and `since`)
 at the start and at most once a second while values change; `{"rules":true}` when a rule was saved or removed, also by this page; `{"cleared":true}` when the run log was cleared. A page that does not
 take what it is sent, or falls behind the hub, is closed. Deleting a data point a rule uses is refused (409).
+
+**The page.** A status of a rule carries the service's `now`: the countdowns under the nodes go by that, not by the clock of the
+computer. The answer of a save, or somebody else's save of the open rule, leaves a running drag or wire pull going. The rules page
+takes the connectors again only when id, name, kind or enabled of one changed (the connectors' own page, the tree and the Overview
+take every change); the open dialog of "Compare a data point" and "Change a data point" keeps what is typed, the focus and an open
+list while the chosen point's kind stays. While the connectors cannot be read again, their state icons are grey and the tip says why.
+**Values that are not current**: a reading shared by `share` (`dashboard.js`) that fails 3 rounds in a row (a 429 does not count)
+shows as old (`pt-old`, the reason in the tip; over live video the pills say since when) until a round works: data points on
+dashboards, maps, live pictures and the overlay editor, and the Alarms, State and Inputs and outputs widgets.
 
 #### 4.5.16 The XRules page
 
@@ -1783,7 +1805,8 @@ pictures.
 
 - **Configuration**: under Visuals, administrators only, made as an alarm view is (folders by group in the tree, cards, a
   page with the cards Forum, Tags, Who can write, Who can read and the save bar; New, Rename, Delete, whose question says
-  how many threads and posts go).
+  how many threads and posts go; a Save that shortens "Threads are kept" asks first with the number of threads that go,
+  when it is not zero).
 - **Viewing**: the row "Forums" under Visuals (all forums), the forums below it in folders by group; only those the user
   reads, the icon coloured and the title bold while something is new. A tab of kind `forum`: `forum/all`, `forum/<id>`,
   `forum/<id>/<thread>`, a link also `…/<post>`, where the post is marked for a moment. A forum is also found in the smart
@@ -1799,7 +1822,8 @@ and deletions show). A thread that could not be read is asked for again. Menu of
 - **A reply being typed** stays while the page lives, whatever the tab shows; closing its tab asks "Discard your reply?",
   signing out too, leaving the browser's page is asked by the browser, and the rebuild for changed rights waits for it.
   A thread gone, closed or no longer writable while one is typed keeps the editor under the message, without "Reply", to
-  copy from; "Back" drops it. The editor cannot be typed in while a reply is on its way.
+  copy from; "Back" drops it. A reply on its way is sent once: its editor cannot be typed in, also in the thread opened
+  again meanwhile, and empties when it arrived.
 - **A quote** keeps the links the quoter was shown, says the kind for the others and names a mentioned person without
   calling them.
 - **Editor**: the browser types (`contenteditable`), `blocksOf` keeps what is on a list and takes the text of anything
@@ -1808,7 +1832,8 @@ and deletions show). A thread that could not be read is asked for again. Menu of
   editor learns is said there too); Ctrl+Enter sends, Ctrl+Space ticks an entry being typed. Paste and drop give plain text or a
   picture (copied text wins over a picture that comes with it; nothing can be dragged inside the editor). A picture is made
   smaller (1600 pixels) and drawn anew before it is sent, so nothing of the file but the picture goes; where it becomes a
-  JPEG, what was clear is white. A press on a picture of a post shows it in real size, or as large as the window lets it be. While one is uploaded nothing is sent ("A picture is still being uploaded."). A post
+  JPEG, what was clear is white; the service takes 4096 pixels a side at most, and the pictures of a text that is read are
+  fetched when they come near. A press on a picture of a post shows it in real size, or as large as the window lets it be. While one is uploaded nothing is sent ("A picture is still being uploaded."). A post
   changed by somebody else while it is edited: "Save again", or, when its text changed and the edit holds a link that was
   not opened for the author, "copy your text and edit again". The stored form is that of 2.5.
 - **"@" is for people, "#" for things.** "@" opens a list at the caret where a word begins; typing filters it, Enter or
@@ -1832,6 +1857,22 @@ and deletions show). A thread that could not be read is asked for again. Menu of
   counts as seen. Opening a thread, while the page is seen, reads it and its notes.
 - **In the browser no text of a post is kept**: drafts and filters are gone with the page. The titles of open tabs and the
   open groups of the tree are remembered like those of every other tab (2.9).
+
+#### 4.5.19 Backup
+
+**System > OpenXClient > Backup** (`backup.js`, `api\backup.rs`; the file, what is in it and the restore in 5.15), administrators only:
+
+- **Three cards**: "Back up now" (a password typed twice, 12 characters or more; the switch "Local map file" only when
+  there is one; the made file is downloaded by itself once), "Automatic" (the switch, the time, the folder, the password,
+  which switching on asks for first; the files of the folder to download, restore or delete) and "Restore" (a file chosen
+  or one of the list, its password, then the summary).
+- **The summary** sets what the backup holds beside what is here (`PARTS` of `backup.js`: **a new table of 5.15 that a
+  person counts gets its row**), warns of a backup of another Milestone system and of secrets that are not in it, and for
+  another installation offers "Switch XRules and connectors on".
+- **One job at a time**: while one runs the page reads `settings/backup` every second. After "Restore" it waits until the
+  service has stopped and answers again, then loads anew; after two minutes, or at once where it does not run as a
+  Windows service, it says to start the service.
+- An upload counts as unsaved (Back and closing the tab ask); what was typed as a password goes with the page.
 
 ### 4.6 Tests
 

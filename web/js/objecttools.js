@@ -66,11 +66,12 @@ async function uploadModel(file, end) {
   try {
     await uploadDialog({
       title: 'Uploading the model', path: `${ROUTE}/model?name=${encodeURIComponent(file.name)}`, file, end, checking: 'Checking the file…',
-      then: async (_, say) => {
+      // The service keeps using the model it has until it is told what this one is, with the tag of this file.
+      then: async (answer, say) => {
         say('Reading the model…');
         const got = await probe(file, end.signal);
-        if (!got.ok) { refused = got.text || 'This file is no model that can be used.'; await del(`${ROUTE}/model`); return; }
-        await put(ROUTE, { kind: got.kind, size: got.size, kinds: got.kinds });
+        if (!got.ok) { refused = got.text || 'This file is no model that can be used.'; await del(`${ROUTE}/model?uploaded=${encodeURIComponent(answer.uploaded)}`); return; }
+        await put(ROUTE, { kind: got.kind, size: got.size, kinds: got.kinds, etag: answer.uploaded });
       },
     });
     if (refused) toast(refused, { kind: 'bad' }); else toast('Model uploaded', { kind: 'ok' });

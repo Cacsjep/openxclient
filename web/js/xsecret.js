@@ -34,6 +34,20 @@ export function restored(step, now) {
   return state;
 }
 
+/**
+ * Puts a typed secret into its field as the text of its input once the kit has made that. Given to the element before,
+ * the kit would write it into an attribute.
+ */
+export function typedInto(field, value, Observer = globalThis.MutationObserver) {
+  if (!value) return field;
+  const set = () => { if (!field.querySelector('input')) return false; field.value = value; return true; };
+  if (!set()) {
+    const made = new Observer(() => { if (set()) made.disconnect(); });
+    made.observe(field, { childList: true });
+  }
+  return field;
+}
+
 /** The fields of a connector besides its name, as the service takes them; a stored password stays where it is. */
 const signIn = (c) => ({ user: c.user || '', secret: c.secret?.value ? { value: c.secret.value } : c.secret?.set ? { set: true } : {} });
 const FIELDS = {

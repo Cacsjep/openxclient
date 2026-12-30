@@ -13,6 +13,7 @@ import { mi, camGlyph, cameraKind, linkIcon, CAMERA_KINDS, LINK_ICONS, STATE_WOR
 import { dragged } from './tree.js';
 import { get } from './api.js';
 import { share } from './dashboard.js';
+import { asOld } from './xwords.js';
 import { POINT_GONE, kindOf, pointsById, valueWords, markOld, oldSays, shownName } from './xpoints.js';
 import { colourVar, iconOf, mapLookFields } from './xlooks.js';
 import { geoSurface } from './geomap.js';
@@ -539,10 +540,10 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     if (editing) bindMove(box, b, i, 'point');
     return box;
   }
-  function takePoints(got) {
+  function takePoints(got, why, stale) {
     if (dead || !got) return; // refused before the first reading: the pills stay as they are
-    pointValues = pointsById(got);
-    pointsRead = Date.now();
+    pointValues = stale ? asOld(pointsById(got), stale) : pointsById(got);
+    pointsRead = stale ? stale.since : Date.now();
     for (const i of items.points) { const b = boxes.get(i.id)?.firstElementChild; if (b) paintPoint(b, i); }
     if (selected?.type === 'point') panel?.sync();
     card?.sync?.();

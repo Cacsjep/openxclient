@@ -7,6 +7,7 @@
 //
 //   alarmWall(id, { alarms, cameras, onPanel, onName, onGone })
 //     .el         the wall
+//     .shows(id)  whether this alarm has a tile now
 //     .destroy()  ends its players, timers and listeners
 import { h, fill, ic, when, toast, plural } from './util.js';
 import { get, getFile } from './api.js';
@@ -164,6 +165,7 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
       media: h('div', { class: 'aw-media' }), cam: h('span', { class: 'aw-cam' }), moreText: h('span'), who: h('span', { class: 'aw-who' }),
       tools: h('span', { class: 'aw-tools' }), acts: h('span', { class: 'aw-acts' }), sign: '', toolSign: '', shows: '',
     };
+    t.name.style.pointerEvents = 'auto'; // the head lets the pointer through, and the tip of the name needs it
     t.more = h('button', { class: 'aw-more', type: 'button' }, h('span', { class: 'aw-mi', prop: { innerHTML: ic('camera') } }), t.moreText);
     const sep = () => h('i', { class: 'aw-sep' });
     // All there is to press is one bar at the top right (owner's choice of three drafts, 2026-12-24): the time, the
@@ -238,7 +240,8 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     if (t.el.className !== cls) t.el.className = cls;
     set(t.prio, a.priority?.name || '');
     set(t.name, a.name || 'Alarm');
-    t.name.title = [a.name, a.source].filter(Boolean).join(' · ');
+    const full = [a.name, a.source].filter(Boolean).join(' · ');
+    if (t.name.getAttribute('data-tip') !== full) t.name.setAttribute('data-tip', full);
     set(t.age, [atWords(a.time), age].filter(Boolean).join(' · '));
     set(t.who, who);
     const at = (turned.get(alarmId) || 0) % (cams.length || 1);
@@ -246,7 +249,7 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     const camName = known().get(cams[at])?.name || '';
     set(t.cam, camName); // of the still as of the live picture, shown as the Client Settings say (always, or on hover)
     const tip = cams.length > 1 ? `${camName}. Press for the next camera of this alarm.` : '';
-    if (t.more.title !== tip) { t.more.title = tip; t.more.setAttribute('aria-label', `Camera ${at + 1} of ${cams.length}, ${camName}: next camera`); }
+    if ((t.more.getAttribute('data-tip') || '') !== tip) { t.more.setAttribute('data-tip', tip); t.more.setAttribute('aria-label', `Camera ${at + 1} of ${cams.length}, ${camName}: next camera`); }
     t.more.hidden = cams.length < 2;
     const label = [a.priority?.name, a.name, a.source, who].filter(Boolean).join(', ');
     if (t.el.getAttribute('aria-label') !== label) t.el.setAttribute('aria-label', label);
@@ -638,6 +641,8 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
 
   return {
     el,
+    // What `arrange` placed: an alarm the view filters out, one without a camera and one that does not fit have no tile.
+    shows: (alarmId) => places.includes(alarmId),
     destroy() {
       if (dead) return;
       dead = true;

@@ -799,6 +799,16 @@ impl Inner {
     }
 }
 
+/// The names the snapshot holds, (id, name), for whoever shows the name of a thing and must not read the lists of
+/// Milestone anew. Nothing is filtered: who shows them asks `Me::sees`.
+pub struct Names {
+    pub cameras: Vec<(String, String)>,
+    pub hardware: Vec<(String, String)>,
+    pub recorders: Vec<(String, String)>,
+    /// The lists were read since the last change and without a failure: what is not in them is gone.
+    pub current: bool,
+}
+
 /// What the statistics take of the snapshot.
 pub struct Sampled {
     pub recorders: Vec<RecorderOut>,
@@ -860,6 +870,20 @@ impl SysStatus {
             (row, streams)
         }).collect();
         Some(Sampled { recorders, cameras })
+    }
+
+    /// None: nothing was read through this connection yet. As old as the snapshot is; does not count as looking.
+    pub fn names(&self, of: &Arc<Milestone>, changes: u64) -> Option<Names> {
+        let inner = self.inner.lock().unwrap();
+        if inner.inventory_at.is_none() || !inner.of.as_ref().is_some_and(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(of))) {
+            return None;
+        }
+        Some(Names {
+            cameras: inner.cameras.iter().map(|c| (c.id.clone(), c.name.clone())).collect(),
+            hardware: inner.hardware.iter().map(|h| (h.id.clone(), h.name.clone())).collect(),
+            recorders: inner.recorders.iter().map(|r| (r.id.clone(), r.name.clone())).collect(),
+            current: inner.whole() && inner.inventory_error.is_none() && matches!(inner.inventory_tried, Some((_, at, true)) if at == changes),
+        })
     }
 
     /// How long the recording storage of a camera keeps recordings, in minutes. None when it is not known, and on a

@@ -133,7 +133,7 @@ export function exportsCenter() {
     const remove = (label) => act(label, j.state === 'done' ? (j.downloaded ? 'The file is deleted from the service.' : 'The file is deleted from the service without having been downloaded.') : 'It is taken off the list.', `Delete ${what}?`, 'Delete export', `Deleted ${what}`);
     const about = aboutText(j);
     if (j.state === 'running') {
-      return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about),
+      return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about), j.text ? h('span', { class: 'sub' }, j.text) : null,
         h('ak-progress', { label: `Export of ${j.name}`, value: Math.round(j.progress * 100) })), stop());
     }
     if (j.state === 'done') {
@@ -152,9 +152,9 @@ export function exportsCenter() {
     const paint = () => {
       // Only what changed is built anew, so that a button that is being pressed stays under the pointer.
       const own = listed();
-      const now = own.map((j) => `${j.id}|${j.state}|${j.downloaded || ''}|${j.bytes}|${Math.round(j.progress * 100)}`).join('\n');
+      const now = own.map((j) => `${j.id}|${j.state}|${j.downloaded || ''}|${j.text}|${j.bytes}|${Math.round(j.progress * 100)}`).join('\n');
       if (now === key) return;
-      const stays = own.length === rows.children.length && own.every((j, i) => rows.children[i].dataset?.id === j.id && key.includes(`${j.id}|${j.state}|${j.downloaded || ''}|`));
+      const stays = own.length === rows.children.length && own.every((j, i) => rows.children[i].dataset?.id === j.id && key.includes(`${j.id}|${j.state}|${j.downloaded || ''}|${j.text}|`));
       key = now;
       if (stays) {
         own.forEach((j, i) => { const bar = rows.children[i].querySelector('ak-progress'); if (bar) { bar.value = Math.round(j.progress * 100); const sub = rows.children[i].querySelector('.sub'); if (sub) sub.textContent = aboutText(j); } });

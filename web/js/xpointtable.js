@@ -4,7 +4,7 @@
 import { h, fill, icon, when, toast, matches } from './util.js';
 import { post, put } from './api.js';
 import { confirmDialog, formDialog, menuAt, suggest, isMenuKey, sortable } from './ui.js';
-import { loadPoints, xpointsList, xpointsError, xconnectorsList, connectorTone } from './xstore.js';
+import { loadPoints, xpointsList, xpointsError, xconnectorsList, connectorTone, connectorsStale } from './xstore.js';
 import { pointsOf } from './xconnectors.js';
 import { valueWords, markOld, oldSays, kindOf, removePoint } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
@@ -143,6 +143,8 @@ export function pointTable() {
     if (!row.check) { // "Connected" as in the tree, "Last error" red when there is one
       const c = (xconnectorsList() || []).find((x) => String(x.id) === id);
       row.tr.dataset.tone = p.source?.what === 'error' ? (p.text ? 'bad' : '') : connectorTone(c);
+      const stale = connectorsStale();
+      if (stale) row.tr.firstChild.dataset.tip = stale; else delete row.tr.firstChild.dataset.tip;
     }
     const value = row.tds.value;
     const words = valueWords({ ...p, unit: '' });

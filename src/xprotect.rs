@@ -30,6 +30,10 @@ const PART: &str = "export";
 const CONNECT_WITHIN: Duration = Duration::from_secs(60);
 const ASK_WITHIN: Duration = Duration::from_secs(10);
 const END_WITHIN: Duration = Duration::from_secs(3);
+/// Closing a large export, signed or with a password, on a slow disk can take far longer than any other answer. [U] how long.
+const CLOSE_WITHIN: Duration = Duration::from_secs(600);
+/// What a running export says of itself while the library closes it.
+const CLOSING: &str = "Milestone's library is closing the export.";
 const ASKED_EVERY: Duration = Duration::from_millis(500);
 const WEIGHED_EVERY: Duration = Duration::from_secs(2);
 /// An export that gets neither further nor larger for this long is given up: it would hold its place for writing for ever.
@@ -195,12 +199,16 @@ async fn run(exports: &Exports, job: &Job, sub: &mut Sub, dir: &Path, (server, u
     }
 
     let ended = follow(exports, job, sub, &written, &login.token, &mut token).await?;
+    // Closed after a failure too; then what the library said of the writing is the reason.
+    let closed = close(job, sub, &written, CLOSE_WITHIN).await;
     if ended["progress"].as_i64().is_none_or(|p| p < 0) || ended["error"].as_i64().unwrap_or(0) != 0 {
         let why = ended["said"].as_str().unwrap_or_default();
         crate::warn!("the library could not write the export id={} error={} {}", job.id, ended["error"], crate::log::kv("said", why));
         let why = said(why, dir);
         return Err(if why.is_empty() { "Milestone's library could not write the export.".into() } else { format!("Milestone's library could not write the export: {why}") });
     }
+    // Until then the files are not complete and may be held open.
+    closed?;
     {
         let mut status = job.status.lock().unwrap();
         if ended["warning"].as_i64() == Some(1) {
@@ -267,6 +275,17 @@ async fn follow(exports: &Exports, job: &Job, sub: &mut Sub, written: &Path, log
             }
         }
     }
+}
+
+/// Has the library close an export it has written, and says so on the job while it does.
+async fn close(job: &Job, sub: &mut Sub, written: &Path, within: Duration) -> Result<(), String> {
+    job.status.lock().unwrap().text = CLOSING.into();
+    let closed = sub.ask("export.end", json!({}), within).await;
+    job.status.lock().unwrap().text.clear();
+    closed.map(drop).map_err(|e| {
+        crate::warn!("the library did not close the export id={} {}", job.id, crate::log::kv("said", &e));
+        format!("Milestone's library could not close the export: {}", said(&e, written))
+    })
 }
 
 /// Moves what the library wrote beside the files of the other formats, each with its name in the download.
@@ -625,7 +644,19 @@ pub(crate) mod tests {
         Order { cameras: cameras.iter().map(|(id, name)| (id.to_string(), name.to_string())).collect(), from: 10_000, to: 20_000, format: Format::XProtect, reason: None, sound: Microphones::new(), lapse: None, xprotect: Some(XProtect { options, login }) }
     }
 
+    /// A sub service that is a batch file: it says who it is and then does `script`, one `set /p` for each request.
+    async fn stand_in(root: &Path, part: &'static str, script: &[String]) -> Sub {
+        let program = root.join("stand-in.cmd");
+        std::fs::write(&program, ["@echo off\r\n".to_string(), answer(1, "{\"protocol\":1,\"version\":\"9.9.9\"}"), script.concat(), "set /p a=\r\n".to_string()].concat()).unwrap();
+        Sub::start(&program, part, "9.9.9").await.unwrap()
+    }
+
+    fn answer(id: u32, result: &str) -> String {
+        format!("set /p a=\r\necho {{\"id\":{id},\"result\":{result}}}\r\n")
+    }
+
     /// The helper loop against a batch file that answers each request in turn and writes what the library would.
+    /// The project file is there only once the export was closed.
     #[tokio::test]
     async fn an_export_is_followed_to_its_end_and_its_files_are_taken() {
         let b = crate::live::tests::bench(Default::default()).await;
@@ -633,20 +664,14 @@ pub(crate) mod tests {
         let exports = Exports::with(b.live.clone(), root.join("exports"), Limits::default());
         let dir = root.join("work");
         let x = dir.join("x").display().to_string();
-        let answer = |id: u32, result: &str| format!("set /p a=\r\necho {{\"id\":{id},\"result\":{result}}}\r\n");
         let script = [
-            "@echo off\r\n".to_string(),
-            answer(1, "{\"protocol\":1,\"version\":\"9.9.9\"}"),
             answer(2, "{}"),
-            format!("set /p a=\r\nmkdir \"{x}\\Data\\a\"\r\n>\"{x}\\Project.scp\" echo project\r\n>\"{x}\\Data\\a\\1.blk\" echo block\r\necho {{\"id\":3,\"result\":{{\"started\":true,\"missing\":[\"CCCCCCCC-0000-4000-8000-000000000002\"]}}}}\r\n"),
+            format!("set /p a=\r\nmkdir \"{x}\\Data\\a\"\r\n>\"{x}\\Data\\a\\1.blk\" echo block\r\necho {{\"id\":3,\"result\":{{\"started\":true,\"missing\":[\"CCCCCCCC-0000-4000-8000-000000000002\"]}}}}\r\n"),
             answer(4, "{\"progress\":40,\"ended\":false}"),
             answer(5, "{\"progress\":100,\"ended\":true,\"error\":0,\"said\":\"\",\"warning\":1,\"signatures\":true}"),
-            "set /p a=\r\n".to_string(),
-        ]
-        .concat();
-        let program = root.join("stand-in.cmd");
-        std::fs::write(&program, script).unwrap();
-        let mut sub = Sub::start(&program, "xprotectrun", "9.9.9").await.unwrap();
+            format!("set /p a=\r\n>\"{x}\\Project.scp\" echo project\r\necho {{\"id\":6,\"result\":{{}}}}\r\n"),
+        ];
+        let mut sub = stand_in(&root, "xprotectrun", &script).await;
         let order = order(&[("cccccccc-0000-4000-8000-000000000001", "Gate"), ("cccccccc-0000-4000-8000-000000000002", "Yard")], Options { sign: true, protected: true, ..Options::default() }, Some("Stand-in-Secret-9911"));
         let job = exports.planted("ann", &order);
         std::fs::create_dir_all(&dir).unwrap();
@@ -658,6 +683,49 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read(dir.join("1")).unwrap(), b"project\r\n");
         assert!(!dir.join("x").exists() && status.bytes == status.files.iter().map(|f| f.size).sum::<u64>() && status.missed.len() == 1);
         assert!(job.login.lock().unwrap().is_none() && !crate::log::seen().iter().any(|l| l.contains("Stand-in-Secret-9911")));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn an_export_that_has_ended_but_was_not_closed_is_not_finished() {
+        let b = crate::live::tests::bench(Default::default()).await;
+        let root = folder("unclosed");
+        let exports = Exports::with(b.live.clone(), root.join("exports"), Limits::default());
+        let dir = root.join("work");
+        let x = dir.join("x").display().to_string();
+        let script = [
+            answer(2, "{}"),
+            format!("set /p a=\r\n>\"{x}\\Project.scp\" echo project\r\necho {{\"id\":3,\"result\":{{\"started\":true,\"missing\":[]}}}}\r\n"),
+            answer(4, "{\"progress\":100,\"ended\":true,\"error\":0,\"said\":\"\",\"warning\":0,\"signatures\":false}"),
+            "set /p a=\r\necho {\"id\":5,\"error\":{\"code\":-32000,\"message\":\"IOException: The disk is gone.\"}}\r\n".to_string(),
+        ];
+        let mut sub = stand_in(&root, "xprotectunclosed", &script).await;
+        let job = exports.planted("ann", &order(&[("cccccccc-0000-4000-8000-000000000001", "Gate")], Options::default(), None));
+        std::fs::create_dir_all(&dir).unwrap();
+        let why = run(&exports, &job, &mut sub, &dir, ("https://vms.example", false), vec![0], vec![]).await.unwrap_err();
+        sub.stop(END_WITHIN, "the test is over").await;
+        assert_eq!(why, "Milestone's library could not close the export: The disk is gone.");
+        assert!(job.status.lock().unwrap().files.is_empty());
+        assert!(crate::log::seen().iter().any(|l| l.contains("the library did not close the export")));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_close_that_runs_out_of_time_is_an_error_and_is_said_while_it_runs() {
+        let b = crate::live::tests::bench(Default::default()).await;
+        let root = folder("slow-close");
+        let exports = Exports::with(b.live.clone(), root.join("exports"), Limits::default());
+        // Reads the request and never answers it.
+        let mut sub = stand_in(&root, "xprotectslow", &["set /p a=\r\n".to_string()]).await;
+        let job = exports.planted("ann", &order(&[("cccccccc-0000-4000-8000-000000000001", "Gate")], Options::default(), None));
+        let during = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            job.status.lock().unwrap().text.clone()
+        };
+        let (closed, said_meanwhile) = tokio::join!(close(&job, &mut sub, &root, Duration::from_secs(1)), during);
+        sub.stop(END_WITHIN, "the test is over").await;
+        assert_eq!(closed, Err("Milestone's library could not close the export: It did not answer within 1 seconds.".into()));
+        assert_eq!(said_meanwhile, CLOSING);
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -11,7 +11,7 @@ import { nodeWords, SIGN_INS, ICONS } from './xcanvas.js';
 import { lower, ruleDay, nodeKind, pickNames, RELATIONS, QOS } from './xwords.js';
 import { isValue } from './xrows.js';
 import { connectorName, kindOf, pickPlace, pickPoint, shownName, writable } from './xpoints.js';
-import { keeps } from './xsecret.js';
+import { keeps, typedInto } from './xsecret.js';
 import { problems, META, MQTT, MAIL } from './xcheck.js';
 import { pickFromRecordings } from './xmeta.js';
 import { xconnectorsList, xconnectorsError, pointWords } from './xstore.js';
@@ -233,15 +233,17 @@ function days(list, set) {
 /** One link ({type, id}) chosen in the one picker, with its name. */
 function oneThing({ label, type, id, pick, alive, more = [] }) {
   const said = () => (id ? nameById(id) || 'Gone' : 'None');
+  /** The words of the choice and their tip, written anew. */
+  const write = () => { const el = box.querySelector('.link-said'); el.textContent = said(); el.dataset.tip = el.textContent; };
   const box = chooser(said(), `Choose the ${label.toLowerCase()}`, async () => {
     const r = await pickLinks({ title: label, types: [type], many: false, picked: id ? [{ type, id }] : [] });
     if (!alive() || !r?.[0]?.id) return;
     id = lower(r[0].id);
-    box.querySelector('.link-said').textContent = said();
+    write();
     pick(id, nameById(id));
   });
   // The names are learned from the list of its kind.
-  if (id && !nameById(id)) thingsOf(type).then(() => { box.querySelector('.link-said').textContent = said(); }, () => {});
+  if (id && !nameById(id)) thingsOf(type).then(write, () => {});
   return row(label, box, ...more);
 }
 
@@ -618,7 +620,9 @@ function signRows(kind, now, set, schemes, draw, stored, ui) {
   if (node.auth && node.auth !== 'none') {
     const word = node.auth === 'bearer' ? 'Token' : node.auth === 'apikey' || node.auth === 'query' ? 'Key' : 'Password';
     const kept = () => keeps(stored(), now());
-    out.push(row(word, ui.mark('secret', unfilled(field(word, node.secret?.value, (v) => set({ secret: v ? { value: v } : kept() ? { set: true } : {} }), { type: 'password', maxlength: '500', placeholder: kept() ? 'Set. Type a new one to replace it.' : '' })))));
+    // What was typed goes into the field as its text, never into an attribute of the page.
+    const secret = field(word, '', (v) => set({ secret: v ? { value: v } : kept() ? { set: true } : {} }), { type: 'password', maxlength: '500', placeholder: kept() ? 'Set. Type a new one to replace it.' : '' });
+    out.push(row(word, ui.mark('secret', unfilled(typedInto(secret, node.secret?.value)))));
   }
   return out;
 }
@@ -755,9 +759,17 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
     return { redraw: draw };
   }
   if (kind === 'compare' || kind === 'point') {
+    let shown = ''; // what of the chosen data point the rows were made for
+    let chosen = null; // the words of the chosen data point, in the form
+    const find = () => points().find((p) => lower(p.id) === lower(now().point));
+    /** All that the rows go by of the data point: while it stays, only its words are written anew. */
+    const shape = () => { const p = find(); return JSON.stringify(p ? [kindOf(p), writable(p), !!p.source, p.source?.what] : null); };
+    const wordsOf = (p) => (p ? `${pointWords(p)}${p.unit ? `, ${p.unit}` : ''}` : now().point ? 'Gone' : 'None');
     const draw = () => {
+      shown = shape();
+      chosen = null;
       const n = now();
-      const picked = points().find((p) => lower(p.id) === lower(n.point));
+      const picked = find();
       const of = picked ? kindOf(picked) : nodeKind(n); // the kind of the point decides what may be done with it
       const choose = async () => {
         // One of a connector that is only read is not offered to be changed.
@@ -766,7 +778,11 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
         set({ point: p.id, label: cut(shownName(p)), ...(kindOf(p) !== nodeKind(now()) ? FRESH[kind][kindOf(p)] : {}) });
         draw();
       };
-      const pointRow = (...more) => row('Data point', chooser(picked ? `${pointWords(picked)}${picked.unit ? `, ${picked.unit}` : ''}` : n.point ? 'Gone' : 'None', 'Choose the data point', choose), ...more);
+      const pointRow = (...more) => {
+        const box = chooser(wordsOf(picked), 'Choose the data point', choose);
+        chosen = box.querySelector('.link-said');
+        return row('Data point', box, ...more);
+      };
       const textField = (label) => ui.mark('text', field(label, n.text, (v) => set({ text: v.slice(0, 200) }), { maxlength: '200' }));
       const textRow = (label) => row(label, textField(label));
       // What a picked value may stand in for, once the rule picks one.
@@ -810,7 +826,14 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
         n.op === 'set' ? takes({ value: 0 }) : null,
         fromPick ? pickRow(n.from, 'from') : number(ui, n.op === 'set' ? 'Value' : 'By', 'value', n.value ?? (n.op === 'set' ? 0 : 1), (v) => set({ value: v }))));
     };
-    return draw();
+    draw();
+    // The data points or connectors arrived: what is typed, the focus and an open list stay.
+    return { redraw: () => {
+      if (shape() !== shown) { draw(); return; }
+      if (!chosen) return;
+      chosen.textContent = wordsOf(find());
+      chosen.dataset.tip = chosen.textContent;
+    } };
   }
   const n = now();
   if (kind === 'all' || kind === 'order') return put(sect(null, number(ui, 'Within', 'within', n.within, (v) => set({ within: v }), { min: 1, max: 3600, unit: 's' })));
@@ -846,7 +869,8 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
 /**
  * The form of one node. `ctx`: `node()` (the copy the dialog edits), `update(node)`, `nodes()` and `wires()` (all of the
  * rule), `stored()` (the node as saved), `points()` and `connectors()`. `end()` once the dialog is gone: what a picker or a list answers
- * after that changes nothing. `redraw()` draws the form of an MQTT kind or of "Data point changes" again, as its list of connectors changed.
+ * after that changes nothing. `redraw()` takes the
+ * connectors and data points that arrived into the form of a kind that shows them.
  */
 export function nodeForm(ctx) {
   const form = h('div', { class: 'xr-form' });

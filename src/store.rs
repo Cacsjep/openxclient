@@ -110,6 +110,7 @@ impl Store {
              CREATE TABLE IF NOT EXISTS connectors(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS xrules(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS xrule_log(id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, rule TEXT NOT NULL, name TEXT NOT NULL, test INTEGER NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS xrule_log_rule ON xrule_log(rule, id);
              CREATE TABLE IF NOT EXISTS dashboards(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS alarm_views(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS overlays(id TEXT PRIMARY KEY, json TEXT NOT NULL);
@@ -526,14 +527,20 @@ impl Store {
         self.delete("xrules", "the removal of the rule", id)
     }
 
-    /// Writes a row of the run log, which gets its id, and takes away the oldest beyond `LOG_KEPT`.
+    /// Writes a row of the run log, which gets its id, and takes away the oldest of its rule beyond
+    /// `LOG_KEPT_OF_A_RULE`, and of all beyond `LOG_KEPT` (the rows of deleted rules).
     pub fn add_rule_log(&self, row: &mut crate::xengine::LogRow) -> Result<(), String> {
         let db = self.db();
         let done = (|| -> rusqlite::Result<usize> {
             let tx = db.unchecked_transaction()?;
             tx.execute("INSERT INTO xrule_log(time, rule, name, test, outcome, detail) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", params![row.time, row.rule.to_string(), row.name, row.test, row.outcome, row.detail.to_string()])?;
             let id = tx.last_insert_rowid();
-            tx.execute("DELETE FROM xrule_log WHERE id <= (SELECT id FROM xrule_log ORDER BY id DESC LIMIT 1 OFFSET ?1)", params![crate::xengine::LOG_KEPT])?;
+            tx.execute("DELETE FROM xrule_log WHERE rule = ?1 AND id <= (SELECT id FROM xrule_log WHERE rule = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)", params![row.rule.to_string(), crate::xengine::LOG_KEPT_OF_A_RULE])?;
+            // Counted first, over the index: walking to an offset would read the whole log at every row.
+            let rows: i64 = tx.query_row("SELECT count(*) FROM xrule_log", [], |r| r.get(0))?;
+            if rows > crate::xengine::LOG_KEPT {
+                tx.execute("DELETE FROM xrule_log WHERE id IN (SELECT id FROM xrule_log ORDER BY id LIMIT ?1)", params![rows - crate::xengine::LOG_KEPT])?;
+            }
             tx.commit()?;
             row.id = id;
             Ok(1)

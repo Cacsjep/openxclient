@@ -9,7 +9,7 @@ import { pager, menuAt, shareBar, sortable, formDialog } from './ui.js';
 import { go } from './nav.js';
 import { deviceLicences } from './licenses.js';
 import { liveTiles, stateWord, asShown, setStarting } from './live.js';
-import { xconnectorsList, connectorTone } from './xstore.js';
+import { xconnectorsList, connectorTone, connectorsStale } from './xstore.js';
 import { stateOf } from './xconnectors.js';
 import { serversData, reachOf, standInFor } from './servers.js';
 
@@ -564,7 +564,7 @@ function connectorsCard() {
   const list = [...all].sort((a, b) => rank[connectorTone(a)] - rank[connectorTone(b)]); // by name within each
   const icons = { bad: ['error', 'bad'], '': ['clock', 'idle'], ok: ['check', 'ok'], off: ['pause', 'off'] };
   return card('Connectors', ['go:xrules/connectors', 'All connectors'], h('div', { class: 'ov-rows' },
-    list.slice(0, CONNECTORS_SHOWN).map((c) => { const { word } = stateOf(c); return line(`go:xrules/connectors/${c.id}`, mark(...icons[connectorTone(c)]), c.name, h('span', { 'data-tip': word }, word), 'ov-state'); }),
+    list.slice(0, CONNECTORS_SHOWN).map((c) => { const { word } = stateOf(c); return line(`go:xrules/connectors/${c.id}`, mark(...icons[connectorTone(c)]), c.name, h('span', { 'data-tip': connectorsStale() || word }, word), 'ov-state'); }),
     list.length > CONNECTORS_SHOWN ? line('go:xrules/connectors', null, `${n(list.length - CONNECTORS_SHOWN)} more`, null, 'quiet') : null));
 }
 

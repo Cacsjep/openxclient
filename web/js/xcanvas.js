@@ -1039,10 +1039,19 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
     act = { type: 'wire', from, target: null, ...more };
     el.classList.add('xr-wiring');
     draft.setAttribute('class', `xr-wire xr-draft xr-s-${KINDS[nodeOf(from).kind].out}`);
-    for (const [id, v] of views) {
-      for (const port of v.el.querySelectorAll('.xr-in')) port.classList.add(fits(data, from, id, Number(port.dataset.slot)) ? 'xr-fits' : 'xr-no');
-    }
+    markPorts(from);
     plusHide();
+  }
+
+  /** The inputs the wire of `from` fits, and those it does not. */
+  function markPorts(from) {
+    for (const [id, v] of views) {
+      for (const port of v.el.querySelectorAll('.xr-in')) {
+        const can = fits(data, from, id, Number(port.dataset.slot));
+        port.classList.toggle('xr-fits', can);
+        port.classList.toggle('xr-no', !can);
+      }
+    }
   }
 
   /** Every input the wire of `from` fits, with where it is. */
@@ -1328,10 +1337,20 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
    * is lit stay; the page says it where the id changed, as when a new rule is saved.
    */
   function setRule(next, { same = !!data && data.id === next?.id } = {}) {
-    stopAct();
+    // The same rule again, as the answer of a save brings it: a drag and a wire being pulled go on.
+    if (!same) stopAct();
+    const dragged = act?.type === 'node' ? nodeOf(act.id) : null;
     data = copyOf(next || {});
     data.nodes = (data.nodes || []).filter((n) => KINDS[n.kind]);
     data.wires = data.wires || [];
+    if (act?.type === 'node' && !nodeOf(act.id)) stopAct();
+    else if (act?.type === 'wire' && !nodeOf(act.from)) stopAct();
+    else if (act?.type === 'node') {
+      const node = nodeOf(act.id);
+      act.at = { x: node.x, y: node.y };
+      act.before = state();
+      if (act.moved) Object.assign(node, { x: dragged.x, y: dragged.y });
+    }
     highest = Math.max(same ? highest : 0, ...data.nodes.map((n) => numberOf(n.id)));
     if (!same) {
       past = [];
@@ -1343,6 +1362,11 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
       selected = null;
     }
     render();
+    if (act?.type === 'wire') {
+      markPorts(act.from);
+      const to = act.target && nodeOf(act.target.to) && fits(data, act.from, act.target.to, act.target.slot) ? act.target : null;
+      if (to) wireAim(to); else act.target = null;
+    }
     if (!same) home();
   }
 

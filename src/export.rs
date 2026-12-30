@@ -42,6 +42,7 @@ use crate::h26x::{self, Codec, Params, Sets};
 use crate::imageserver::{self, Client, Event, Picture};
 use crate::lapse::{self, Timelapse};
 use crate::live::{self, Live};
+use crate::objectsearch::Tries;
 use crate::ptz::UserToken;
 use crate::recorders::OwnToken;
 use crate::soundtrack::Track;
@@ -1338,6 +1339,17 @@ struct Opened {
     recorder: crate::recorders::Recorder,
 }
 
+/// What a read of the pictures of a camera asks for.
+struct Wanted<'a> {
+    camera: &'a str,
+    picture: Picture,
+    /// The time asked by `goto`: also the way back to it over a new connection.
+    at: i64,
+    /// Ask `next` instead, the group after the one before.
+    next: bool,
+    first: bool,
+}
+
 /// The recordings of a microphone, read beside those of its camera.
 struct Ear {
     open: Opened,
@@ -2080,9 +2092,7 @@ impl Exports {
 
     /// `goto` a time, with what keeps a picture of it out of an export.
     async fn ask(&self, job: &Job, open: &mut Opened, camera: &str, at: i64, first: bool, nothing: String) -> Result<imageserver::Group, Fault> {
-        open.renew().await.map_err(Fault::Camera)?;
-        let request = open.client.goto(at.max(0) as u64).await.map_err(Fault::Camera)?;
-        let answer = self.answer(open, request, first, camera, job.from, nothing).await.map_err(Fault::Camera)?;
+        let answer = self.fetch(job, open, Wanted { camera, picture: Picture::Raw, at, next: false, first }, nothing).await.map_err(Fault::Camera)?;
         if answer.mask.as_deref().is_some_and(|m| crate::privacy::from_header(m) != Ok(None)) {
             return Err(Fault::Camera(MASKED.into()));
         }
@@ -2230,6 +2240,35 @@ impl Exports {
         }
     }
 
+    /// One read of the pictures of a camera. A connection that broke is opened again, as the object search does
+    /// (`Tries`), and asked by `goto`: a new one has no place for `next`.
+    async fn fetch(&self, job: &Job, open: &mut Opened, wanted: Wanted<'_>, nothing: String) -> Result<imageserver::Group, String> {
+        let Wanted { camera, picture, at, next, first } = wanted;
+        let (mut tries, mut broken) = (Tries::default(), false);
+        loop {
+            let got: Result<imageserver::Group, String> = async {
+                if broken {
+                    *open = self.open(job, camera, picture).await?;
+                } else {
+                    open.renew().await?;
+                }
+                let request = if next && !broken { open.client.following().await? } else { open.client.goto(at.max(0) as u64).await? };
+                self.answer(open, request, first, camera, job.from, nothing.clone()).await
+            }
+            .await;
+            match got {
+                Ok(answer) => return Ok(answer),
+                Err(why) => {
+                    // No recordings is an answer, not a break.
+                    if why == nothing || !tries.again(false).await {
+                        return Err(why);
+                    }
+                    broken = true;
+                }
+            }
+        }
+    }
+
     /// The answer to a request, or why there is none. The first request of a camera that gets
     /// no answer is told apart: a recording server says nothing at all for a camera without
     /// recordings, and nothing when it is too busy, and its list of recordings tells the two apart.
@@ -2314,7 +2353,8 @@ impl Exports {
         let (mut sounding, mut other) = (false, false);
         // The file being written: its place among the files of the export, and the file.
         let mut writing: Option<(usize, tokio::fs::File)> = None;
-        let mut request = open.client.goto(job.from.max(0) as u64).await.map_err(Fault::Camera)?;
+        // Where the next read begins: `goto` the span's begin, then `next` from the group that is at `at`.
+        let (mut at, mut next_group) = (job.from, false);
         let mut before: Option<u64> = None;
         // Why the export ends before the span does, when it does.
         let mut full: Option<String> = None;
@@ -2323,7 +2363,8 @@ impl Exports {
         // The pictures of the export before this camera, and of the parts of this camera that are complete.
         let (base, mut earlier) = (job.status.lock().unwrap().pictures, 0u64);
         loop {
-            let answer = self.answer(&mut open, request, before.is_none(), camera, job.from, nothing()).await.map_err(Fault::Camera)?;
+            let wanted = Wanted { camera, picture: Picture::Raw, at, next: next_group, first: before.is_none() };
+            let answer = self.fetch(job, &mut open, wanted, nothing()).await.map_err(Fault::Camera)?;
             if answer.mask.as_deref().is_some_and(|m| crate::privacy::from_header(m) != Ok(None)) {
                 return Err(Fault::Camera(MASKED.into()));
             }
@@ -2335,6 +2376,7 @@ impl Exports {
                 break;
             }
             before = Some(answer.current);
+            (at, next_group) = (answer.next as i64, true);
             let follows = answer.next > answer.current;
             let mut codec = None;
             let mut shots: Vec<Shot> = vec![];
@@ -2463,8 +2505,6 @@ impl Exports {
             if cut.is_some() || !follows {
                 break;
             }
-            open.renew().await.map_err(Fault::Camera)?;
-            request = open.client.following().await.map_err(Fault::Camera)?;
         }
         // Said to have sound is what has some.
         if sounding || mux.sounding() {
@@ -2546,10 +2586,19 @@ impl Exports {
     /// key frame, or the JPEG itself. One request on a connection of its own. None where nothing says it (nothing
     /// recorded at that time); the error is an answer that began and broke off, which is said, not passed over.
     async fn size_of(&self, job: &Job, camera: &str, at: i64) -> Result<Option<(u32, u32)>, String> {
-        let Ok(mut open) = self.open(job, camera, Picture::Raw).await else { return Ok(None) };
-        let Ok(request) = open.client.goto(at.max(0) as u64).await else { return Ok(None) };
-        let Some(answer) = open.client.group(request, self.limits.answer).await? else { return Ok(None) };
-        Ok(live::recorded_size(&answer.pictures))
+        let mut tries = Tries::default();
+        loop {
+            let Ok(mut open) = self.open(job, camera, Picture::Raw).await else { return Ok(None) };
+            let Ok(request) = open.client.goto(at.max(0) as u64).await else { return Ok(None) };
+            match open.client.group(request, self.limits.answer).await {
+                Ok(answer) => return Ok(answer.and_then(|answer| live::recorded_size(&answer.pictures))),
+                Err(why) => {
+                    if !tries.again(false).await {
+                        return Err(why);
+                    }
+                }
+            }
+        }
     }
 
     /// Still images of one camera: the recording server converts the picture at every interval
@@ -2568,8 +2617,8 @@ impl Exports {
         let mut mine = 0u64;
         let mut full: Option<String> = None;
         while at <= job.to {
-            let request = open.client.goto(at.max(0) as u64).await.map_err(Fault::Camera)?;
-            let answer = self.answer(&mut open, request, first, camera, job.from, nothing()).await.map_err(Fault::Camera)?;
+            let wanted = Wanted { camera, picture: Picture::Jpeg { width, height }, at, next: false, first };
+            let answer = self.fetch(job, &mut open, wanted, nothing()).await.map_err(Fault::Camera)?;
             first = false;
             if answer.mask.as_deref().is_some_and(|m| crate::privacy::from_header(m) != Ok(None)) {
                 return Err(Fault::Camera(MASKED.into()));
@@ -4055,6 +4104,25 @@ pub(crate) mod tests {
         let job = few.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None, sound: Default::default(), lapse: None, xprotect: None }).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!((status.state, status.text.as_str(), status.files.len()), ("done", "The export stopped at 3 still images: an export holds at most 3 still images.", 3));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_connection_that_breaks_while_pictures_are_read_is_opened_again() {
+        let b = bench(crate::live::Limits::default()).await;
+        b.fake.set(|s| s.recorded = vec![10_000, 11_000, 12_000]);
+        let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
+        let exports = Exports::with(b.live.clone(), folder.clone(), Limits { answer: Duration::from_millis(500), per_user: 10, ..Limits::default() });
+        let video = one(CAMERA, "Front door", 10_000, 12_500);
+        let stills = Order { format: Format::Stills { every_ms: 1000 }, ..one(CAMERA, "Front door", 10_000, 12_500) };
+        for (order, pictures) in [(video, 15), (stills, 3), (lapsed(Format::Mkv, 10_000, 12_500, 1000), 3)] {
+            // The second and the third request find their connection closed.
+            b.fake.set(|s| (s.asked, s.broken_at) = (vec![], vec![2, 3]));
+            let job = exports.start("ann", own(&b.live.recorders), order).map_err(|r| r.sentence).unwrap();
+            let status = finished(&job).await;
+            assert_eq!((status.state, status.text.as_str(), status.pictures), ("done", "", pictures), "{status:?}");
+            assert!(b.fake.get(|s| s.asked.len() > 3), "the broken requests were asked again");
+        }
         let _ = std::fs::remove_dir_all(folder);
     }
 

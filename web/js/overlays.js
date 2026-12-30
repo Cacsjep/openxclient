@@ -9,6 +9,7 @@ import { askName, confirmDialog, menuAt, rowKeys, tag, tags, said } from './ui.j
 import { pickDialog } from './picker.js';
 import { pageEdits } from './rules.js';
 import { share } from './dashboard.js';
+import { asOld } from './xwords.js';
 import { mapLookFields } from './xlooks.js';
 import { POINT_GONE, kindOf, pickPoint, pointsById, shownName } from './xpoints.js';
 import { cameraList, cameraName, loadCameraNames } from './mapdata.js';
@@ -283,6 +284,6 @@ export function overlayPage(main, { chrome, param: id }) {
   fill(main, body);
   fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
   read();
-  const stopValues = share('points', 5000, (got) => { if (over || !got) return; values = pointsById(got); if (item && !gone) sync(); }, body);
+  const stopValues = share('points', 5000, (got, why, stale) => { if (over || !got) return; values = stale ? asOld(pointsById(got), stale) : pointsById(got); if (item && !gone) sync(); }, body);
   return { dirty: edits.dirty, save: edits.save, update: () => true, stop: () => { over = true; stopValues(); if (shownId === id) shownId = null; renamed = () => {}; } };
 }

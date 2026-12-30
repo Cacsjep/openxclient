@@ -26,6 +26,13 @@ const PINNED_AT_MOST: usize = 200;
 const TODOS_AT_MOST: usize = 100;
 const ABOUT_AT_MOST: usize = 20;
 
+/// The threads of the forum `?1` whose time is over at `now` with `keep` days, a condition on `forum_threads`: what the
+/// tidy removes, and what is counted before a shorter `keep` is saved.
+fn past_keeping(keep: u32, now: i64) -> String {
+    let before = now - i64::from(keep) * DAY_MS;
+    format!("forum = ?1 AND latest < {before} AND NOT (pinned = 1 AND (until IS NULL OR until > {now}))")
+}
+
 pub const CHARS_AT_MOST: usize = 20_000;
 const BLOCKS_AT_MOST: usize = 400;
 const ITEMS_AT_MOST: usize = 1000;
@@ -896,14 +903,22 @@ impl Store {
 
     // ---------- tidying
 
+    /// How many threads the tidy would remove from a forum at `now`, did it keep them `keep` days (0: for good).
+    pub fn forum_past_keeping(&self, id: Uuid, keep: u32, now: i64) -> Result<i64, String> {
+        if keep == 0 {
+            return Ok(0);
+        }
+        let sql = format!("SELECT count(*) FROM forum_threads WHERE {}", past_keeping(keep, now));
+        self.db().query_row(&sql, params![id.to_string()], |r| r.get(0)).map_err(|e| format!("The threads of the forum could not be counted: {e}"))
+    }
+
     /// Threads past the time their forum keeps them, pictures never used and old notes. Answers of each forum that
     /// lost threads its name, how many and the days.
     pub fn forum_tidy(&self, now: i64) -> Vec<(String, usize, u32)> {
         let _editing = self.editing();
         let mut gone = vec![];
         for f in self.forums().into_iter().filter(|f| f.keep > 0) {
-            let before = now - i64::from(f.keep) * DAY_MS;
-            let which = format!("forum = ?1 AND latest < {before} AND NOT (pinned = 1 AND (until IS NULL OR until > {now}))");
+            let which = past_keeping(f.keep, now);
             match self.forum_write("the removal of old threads", |db| drop_threads(db, &which, &Sql::Text(f.id.to_string()))) {
                 Ok(0) | Err(_) => {} // a write that failed is a line in the log
                 Ok(n) => gone.push((f.name, n, f.keep)),
@@ -1129,6 +1144,31 @@ mod tests {
         }
         let (posts, earlier, later, _) = store.forum_page(thread, Page::At(last + 1));
         assert_eq!((posts.len() as i64, earlier, later), (POSTS_A_PAGE, false, false));
+    }
+
+    #[test]
+    fn what_is_counted_before_a_shorter_keep_is_what_the_tidy_removes() {
+        let store = crate::recorders::tests::temp_store("forum-keep");
+        let now = 100 * DAY_MS;
+        let mut f = Forum { id: Uuid::new_v4(), name: "F".into(), ..Default::default() };
+        store.try_save_forum(&mut f).unwrap();
+        let start = |days_ago: i64| {
+            let text = Written { author: "S-A".into(), name: "a".into(), now: now - days_ago * DAY_MS, doc: "[]".into(), plain: String::new(), links: vec![], pictures: vec![] };
+            store.forum_start(f.id, "T", &[], &text, &[]).unwrap().0
+        };
+        let (_, _, pinned) = (start(40), start(5), start(60));
+        let mut t = store.forum_thread(pinned).unwrap();
+        t.pinned = true;
+        store.forum_save_thread(&t).unwrap();
+        assert_eq!(store.forum_past_keeping(f.id, 0, now), Ok(0));
+        assert_eq!(store.forum_past_keeping(f.id, 7, now), Ok(1));
+        assert_eq!(store.forum_past_keeping(Uuid::new_v4(), 7, now), Ok(0));
+        let counted = store.forum_past_keeping(f.id, 30, now).unwrap();
+        f.keep = 30;
+        store.try_save_forum(&mut f).unwrap();
+        let gone = store.forum_tidy(now);
+        assert_eq!((counted, gone.iter().map(|g| g.1).sum::<usize>()), (1, 1));
+        assert_eq!(store.forum_counts(f.id).0, 2);
     }
 
     #[test]

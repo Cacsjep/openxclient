@@ -99,7 +99,7 @@ A watch uses a live stream of its camera and counts among the streams and viewer
 | Threads in a forum, posts in a thread | 20,000 and 5,000 |
 | Title of a thread | 200 characters |
 | One post | 20,000 characters, 100 links, 20 pictures, 400 paragraphs, 1,000 list entries |
-| One picture | 2 MB as sent (the page makes it smaller to 1600 pixels) |
+| One picture | 2 MB and 4096 pixels on a side as sent (the page makes it smaller to 1600 pixels) |
 | All pictures together | 1 GB |
 | Pictures of one person that are in no post yet | 40; one that no post uses goes after a day |
 | Pages of one person that follow the forums at once | 8 |
@@ -170,10 +170,13 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | XRules: new, changed, deleted | 30 |
 | XRules: tests and actions run by hand | 30 |
 | XRules: requests to the address of a "HTTP request arrives" node, from one computer and to one address | 120 each |
-| XRules: "Read now" of a data point of a connector | 30 |
+| XRules: what a metadata device sent ("Pick from recordings" of a "Metadata arrives" node) and "Try" of such a node, together | 30 |
+| XRules: searches in what a metadata device sent | 120 |
+| XRules: "Read now" of a data point of a connector and "Find topics", together | 30 |
 | Connectors: new, changed, deleted | 30 |
 | Connectors: tests | 30 |
 | Data points: new, changed, deleted | 30 |
+| Data points of a connector: added, changed, removed, together (counted apart from the line above) | 240 |
 | Bookmarks and evidence locks of a part of the timeline, read | 120 each |
 | Every evidence lock of the cameras played (the button with their number) | 20 |
 | Dashboards shown: the list and each one opened, together | 120 |
@@ -224,7 +227,7 @@ More than this is refused, not cut:
 | Rules, events, profiles or alarm definitions drawn in a list | 500; the search looks through all, and the list says how many it leaves out |
 | Cameras in the tree and on the Cameras page | 5000; a line says how many are left out |
 | Comment on an alarm | 1000 characters |
-| XRules | 200 rules, 40 nodes in a rule, 500 data points of your own and 500 values of connectors; 8 values picked by a node, 200 characters each; 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus and 32 MQTT connectors; MQTT topic 300 characters, message sent 8 KB, received 128 KB; 32 email connectors, an email to 20 recipients with 4 pictures and a text of 8 KB, and the emails an hour set on the connector; 2000 lines of the run log; 4 pages of one user watch at once |
+| XRules | 200 rules, 40 nodes in a rule, 500 data points of your own and 500 values of connectors; 8 values picked by a node, 200 characters each; 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus and 32 MQTT connectors; MQTT topic 300 characters, message sent 8 KB, received 128 KB; 32 email connectors, an email to 20 recipients with 4 pictures and a text of 8 KB, and the emails an hour set on the connector; the newest 200 lines of the run log of each rule (40,000 in all); 4 pages of one user watch at once |
 | XVideo-Wall | In one node 500 users and user groups and 16 cameras, 64 sources of an event; 8 open pages of one user follow it |
 | Reason before recordings are opened or exported | 500 characters, one line; more is cut |
 | A bookmark | A header of 100 characters, a description of 2000; at most a day long |

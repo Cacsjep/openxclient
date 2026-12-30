@@ -29,6 +29,8 @@ use crate::objectsearch::{Asked, Note, Refused};
 pub const UPLOAD: &str = "/api/settings/objecttools/model";
 const FILE: &str = "model.onnx";
 const PART: &str = "model.onnx.part";
+/// An uploaded file that waits for what the page finds in it: the model in use stays until then.
+const NEW: &str = "model.onnx.new";
 const KEY: &str = "objectTools";
 /// The largest model taken: what the models of the documentation need, several times over.
 const MODEL_AT_MOST: u64 = 128 * 1024 * 1024;
@@ -61,14 +63,20 @@ impl ObjectModel {
         if let Err(e) = std::fs::create_dir_all(&folder) {
             crate::warn!("the folder of Object Tools could not be made {}", crate::log::kv("said", &e.to_string()));
         }
-        // What an upload that was cut off left.
+        // What an upload that was cut off, or never read by the page, left.
         let _ = std::fs::remove_file(folder.join(PART));
+        let _ = std::fs::remove_file(folder.join(NEW));
         ObjectModel { folder, uploading: AtomicBool::new(false) }
     }
 
     /// Size and time of the file, and the tag that changes with it. None without a file.
     fn file(&self) -> Option<Model> {
         Model::of(&std::fs::metadata(self.folder.join(FILE)).ok()?)
+    }
+
+    /// The same of the uploaded file that waits to be read; its tag stays when it is put in place.
+    fn waiting(&self) -> Option<Model> {
+        Model::of(&std::fs::metadata(self.folder.join(NEW)).ok()?)
     }
 }
 
@@ -96,6 +104,8 @@ struct Stored {
     kinds: Option<u32>,
     /// The name the file was uploaded with, to be shown.
     name: Option<String>,
+    /// The name of the file that waits to be read.
+    new_name: Option<String>,
 }
 
 impl Stored {
@@ -137,29 +147,35 @@ pub struct Change {
     kind: Option<String>,
     size: Option<i64>,
     kinds: Option<i64>,
+    /// The tag of the uploaded file the three above are of.
+    etag: Option<String>,
 }
 
 fn switch(on: bool) -> &'static str {
     if on { "on" } else { "off" }
 }
 
-/// What the settings become, or why not.
-fn changed(before: &Stored, asked: &Change, file: bool) -> Result<Stored, ApiError> {
+/// What the settings become, or why not. `waiting` is the tag of the uploaded file that waits: what is known of it is
+/// stored as it becomes the model, and the switch stays as it is.
+fn changed(before: &Stored, asked: &Change, file: bool, waiting: Option<&str>) -> Result<Stored, ApiError> {
     let mut after = before.clone();
-    match (&asked.kind, asked.size, asked.kinds) {
-        (None, None, None) => {}
-        (Some(kind), Some(size), Some(kinds)) => {
+    let mut file = file;
+    match (&asked.kind, asked.size, asked.kinds, &asked.etag) {
+        (None, None, None, None) => {}
+        (Some(kind), Some(size), Some(kinds), Some(etag)) => {
             if !["yolox", "detr"].contains(&kind.as_str()) {
                 return Err(bad("The kind of a model is yolox or detr."));
             }
             let size = u32::try_from(size).ok().filter(|n| (32..=2048).contains(n)).ok_or_else(|| bad("The side of a model's picture is from 32 to 2048."))?;
             let kinds = u32::try_from(kinds).ok().filter(|n| (1..=1000).contains(n)).ok_or_else(|| bad("A model knows from 1 to 1000 kinds of object."))?;
-            if !file {
-                return Err(conflict("Upload a model first."));
+            if waiting != Some(etag.as_str()) {
+                return Err(conflict("The uploaded file is no longer there: another one may have been uploaded meanwhile. Upload yours again."));
             }
             (after.kind, after.size, after.kinds) = (Some(kind.clone()), Some(size), Some(kinds));
+            after.name = after.new_name.take();
+            file = true;
         }
-        _ => return Err(bad("The kind, the size and the number of kinds of a model are stored together.")),
+        _ => return Err(bad("The kind, the size, the number of kinds and the file of a model are stored together.")),
     }
     if let Some(on) = asked.on {
         if on && !file {
@@ -179,7 +195,8 @@ pub async fn put(State(app): State<App>, Extension(Who(who)): Extension<Who>, Ex
     {
         let _editing = app.store.editing();
         let before = stored(&app)?;
-        let after = match changed(&before, &asked, app.object_model.file().is_some()) {
+        let waiting = app.object_model.waiting().map(|model| model.etag);
+        let after = match changed(&before, &asked, app.object_model.file().is_some(), waiting.as_deref()) {
             Ok(after) => after,
             Err(refused) => {
                 let wanted = asked.on.map_or_else(|| "model".to_string(), |on| format!("switch {}", switch(on)));
@@ -192,15 +209,27 @@ pub async fn put(State(app): State<App>, Extension(Who(who)): Extension<Who>, Ex
             if after.on != before.on {
                 said.push(format!("on: {} -> {}", switch(before.on), switch(after.on)));
             }
-            if (&after.kind, after.size, after.kinds) != (&before.kind, before.size, before.kinds) {
-                said.push(format!("model: {}, {} px, {} kinds", after.kind.as_deref().unwrap_or("-"), after.size.unwrap_or(0), after.kinds.unwrap_or(0)));
+            if asked.etag.is_some() {
+                said.push(format!("model: {}, {}, {} px, {} kinds", after.name.as_deref().unwrap_or(FILE), after.kind.as_deref().unwrap_or("-"), after.size.unwrap_or(0), after.kinds.unwrap_or(0)));
             }
-            let written = save(&app, &after);
+            let written = if asked.etag.is_some() { put_in_place(&app, &before, &after) } else { save(&app, &after) };
             note(&app, &who, CHANGED, &said.join(", "), &written);
             written?;
         }
     }
     answer(&app)
+}
+
+/// The waiting file becomes the model. Nothing is known while the files change places: the facts of one file must never
+/// stand beside another.
+fn put_in_place(app: &App, before: &Stored, after: &Stored) -> Result<(), ApiError> {
+    save(app, &Stored { on: before.on, new_name: before.new_name.clone(), ..Stored::default() })?;
+    let folder = &app.object_model.folder;
+    if let Err(e) = std::fs::rename(folder.join(NEW), folder.join(FILE)) {
+        save(app, before)?;
+        return Err(fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be put in place: {e}")));
+    }
+    save(app, after)
 }
 
 /// The name an upload says it has. It is shown and nothing else; one that reads like a path is refused all the same.
@@ -222,8 +251,8 @@ impl Drop for Uploading {
     }
 }
 
-/// `PUT /api/settings/objecttools/model?name=<file name>`: the body is the file, streamed to disk. A new file is
-/// unknown until the page looked at it: what was stored of the earlier one is forgotten and the search is off.
+/// `PUT /api/settings/objecttools/model?name=<file name>`: the body is the file, streamed to disk. It waits until the
+/// page looked at it and stored what it is with its tag (`uploaded` of the answer): the model in use stays until then.
 pub async fn upload(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, body: Body) -> R {
     not_too_often(&me.user, "object tools changes", CHANGES_A_MINUTE)?;
     let name = name_said(q.get("name").map(String::as_str)).inspect_err(|e| note_refused(&app, &who, UPLOADED, "model", e))?;
@@ -264,36 +293,50 @@ pub async fn upload(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     if bytes == 0 {
         return Err(refused(bad("The file is empty.")));
     }
-    {
+    let uploaded = {
         let _editing = app.store.editing();
         let before = stored(&app)?;
-        // Forgotten first: facts of one file must never stand beside another.
-        save(&app, &Stored { name: Some(name.clone()), ..Stored::default() }).map_err(refused)?;
-        std::fs::rename(&part, app.object_model.folder.join(FILE)).map_err(|e| refused(fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be put in place: {e}"))))?;
-        let off = if before.on { "; on: on -> off" } else { "" };
-        app.store.audit(&who, UPLOADED, &format!("{name}, {}{off}", size_text(bytes)), true);
-    }
-    answer(&app)
+        std::fs::rename(&part, app.object_model.folder.join(NEW)).map_err(|e| refused(fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be put in place: {e}"))))?;
+        save(&app, &Stored { new_name: Some(name.clone()), ..before }).map_err(refused)?;
+        app.store.audit(&who, UPLOADED, &format!("{name}, {}", size_text(bytes)), true);
+        app.object_model.waiting().map(|model| model.etag)
+    };
+    let mut said = answer(&app)?;
+    said.0["uploaded"] = json!(uploaded);
+    Ok(said)
 }
 
-/// `DELETE /api/settings/objecttools/model`: the file goes, and the search is off.
-pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>) -> R {
+/// `DELETE /api/settings/objecttools/model`: the file goes, and the search is off. With `?uploaded=<tag>` only the
+/// waiting file of that tag goes, one the page could not read; the model in use stays.
+pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
     not_too_often(&me.user, "object tools changes", CHANGES_A_MINUTE)?;
     {
         let _editing = app.store.editing();
         let before = stored(&app)?;
-        let name = before.name.clone().unwrap_or_else(|| FILE.into());
+        let uploaded = q.get("uploaded");
+        let name = if uploaded.is_some() { before.new_name.clone() } else { before.name.clone() }.unwrap_or_else(|| FILE.into());
         let refused = |e: ApiError| {
             note_refused(&app, &who, REMOVED, &name, &e);
             e
         };
-        if app.object_model.file().is_none() {
-            return Err(refused(not_found("The model")));
+        let gone = |file: &str| std::fs::remove_file(app.object_model.folder.join(file)).map_err(|e| refused(fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be deleted: {e}"))));
+        if let Some(tag) = uploaded {
+            if app.object_model.waiting().is_none_or(|model| &model.etag != tag) {
+                return Err(refused(not_found("The uploaded file")));
+            }
+            gone(NEW)?;
+            save(&app, &Stored { new_name: None, ..before }).map_err(refused)?;
+            app.store.audit(&who, REMOVED, &format!("{name}, not in use"), true);
+        } else {
+            if app.object_model.file().is_none() {
+                return Err(refused(not_found("The model")));
+            }
+            save(&app, &Stored::default()).map_err(refused)?;
+            gone(FILE)?;
+            let _ = std::fs::remove_file(app.object_model.folder.join(NEW)); // there is none, mostly
+            let off = if before.on { "; on: on -> off" } else { "" };
+            app.store.audit(&who, REMOVED, &format!("{name}{off}"), true);
         }
-        save(&app, &Stored::default()).map_err(refused)?;
-        std::fs::remove_file(app.object_model.folder.join(FILE)).map_err(|e| refused(fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be deleted: {e}"))))?;
-        let off = if before.on { "; on: on -> off" } else { "" };
-        app.store.audit(&who, REMOVED, &format!("{name}{off}"), true);
     }
     answer(&app)
 }
@@ -415,7 +458,9 @@ mod tests {
 
     #[test]
     fn what_is_known_of_a_model_is_stored_whole_and_within_its_limits_and_on_needs_it() {
-        let change = |on: Option<bool>, kind: Option<&str>, size: Option<i64>, kinds: Option<i64>| Change { on, kind: kind.map(Into::into), size, kinds };
+        // Facts come with the tag of the file that waits, "new".
+        let change = |on: Option<bool>, kind: Option<&str>, size: Option<i64>, kinds: Option<i64>| Change { on, kind: kind.map(Into::into), size, kinds, etag: kind.map(|_| "new".into()) };
+        let changed = |before: &Stored, asked: &Change, file: bool| super::changed(before, asked, file, file.then_some("new"));
         let none = Stored::default();
         let facts = changed(&none, &change(None, Some("yolox"), Some(416), Some(80)), true).unwrap();
         assert_eq!((facts.kind.as_deref(), facts.size, facts.kinds, facts.on), (Some("yolox"), Some(416), Some(80), false));
@@ -429,6 +474,18 @@ mod tests {
         assert!(changed(&facts, &change(Some(true), None, None, None), true).is_ok_and(|s| s.on));
         assert!(changed(&none, &change(Some(true), Some("detr"), Some(640), Some(80)), true).is_ok_and(|s| s.on));
         assert!(changed(&facts, &change(Some(false), None, None, None), false).is_ok());
+    }
+
+    #[test]
+    fn what_is_known_of_a_new_file_goes_with_its_tag_and_the_switch_stays() {
+        let before = Stored { on: true, kind: Some("yolox".into()), size: Some(416), kinds: Some(80), name: Some("old.onnx".into()), new_name: Some("new.onnx".into()) };
+        let facts = |etag: Option<&str>| Change { on: None, kind: Some("detr".into()), size: Some(640), kinds: Some(3), etag: etag.map(Into::into) };
+        let after = changed(&before, &facts(Some("b")), true, Some("b")).unwrap();
+        assert_eq!((after.on, after.kind.as_deref(), after.name.as_deref(), after.new_name), (true, Some("detr"), Some("new.onnx"), None));
+        // Of another file than the one that waits, of none, or without saying of which: not stored.
+        for (etag, waiting, status) in [(Some("a"), Some("b"), StatusCode::CONFLICT), (Some("a"), None, StatusCode::CONFLICT), (None, Some("b"), StatusCode::BAD_REQUEST)] {
+            assert_eq!(changed(&before, &facts(etag), true, waiting).err().map(|e| e.0), Some(status), "{etag:?} {waiting:?}");
+        }
     }
 
     #[test]

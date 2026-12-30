@@ -27,9 +27,10 @@ use super::{bad, conflict, cookie, fail, kept, name_of, not_found, not_too_often
 use crate::forums::{self as model, Block, Entity, Forum, Known, Listed, Page, Post, Tag, Thread, Told, Written, KINDS};
 use crate::live::{Ask, Browser, Recheck, GOING_AWAY, STOPPING};
 use crate::metadata::Seat;
-use crate::milestone::MsError;
+use crate::milestone::{MsError, Visible};
 use crate::models::{counted, cut, moment, MilestoneRole, RoleMember};
 use crate::store::Store;
+use crate::sysstatus::Names;
 use crate::wall::SIGNED_OUT;
 
 const FORUMS_AT_MOST: usize = 200;
@@ -49,8 +50,7 @@ pub(super) const PICTURE_BODY: usize = PICTURE_AT_MOST + 64 * 1024;
 const PICTURES_BYTES: i64 = 1024 * 1024 * 1024;
 /// Uploads of one user that no post uses yet: else one writer alone fills the room of all.
 const UNUSED_PICTURES_AT_MOST: i64 = 40;
-const SIDE_AT_MOST: u32 = 8000;
-const PIXELS_AT_MOST: u64 = 40_000_000;
+const SIDE_AT_MOST: u32 = 4096;
 
 // By one user in a minute.
 const CHANGES_A_MINUTE: u32 = 30;
@@ -186,8 +186,52 @@ async fn mine(app: &App, me: &Me) -> Vec<String> {
 
 // ---------- what a text links to
 
-/// The lists of these kinds as this user may open them, read at most once a minute. A kind a viewing-only session
-/// has nothing to do with is left out: not known.
+/// The kinds whose names the service holds already (`sysstatus`).
+const HELD_KINDS: [&str; 3] = ["camera", "hardware", "recorder"];
+/// How long a reading of names waits for the one of the same kind and user before it.
+const NAMES_WITHIN: Duration = Duration::from_secs(20);
+
+/// The things of one of `HELD_KINDS` out of what the service holds, only those this user may see (`seen` is `Me::sees`;
+/// `sighted`: it could be read).
+fn held_known(kind: &'static str, held: &Names, seen: Option<&Visible>, sighted: bool, admin: bool) -> Known<Thing> {
+    let (all, may) = match kind {
+        "camera" => (&held.cameras, seen.map(|s| &s.cameras)),
+        "hardware" => (&held.hardware, seen.map(|s| &s.hardware)),
+        _ => (&held.recorders, seen.map(|s| &s.recorders)),
+    };
+    let things: Vec<Thing> = all.iter().filter(|(id, _)| may.is_none_or(|may| may.contains(&id.to_lowercase()))).map(|(id, name)| Thing::new(kind, &id.to_lowercase(), name, "")).collect();
+    let places = things.iter().enumerate().map(|(at, t)| (t.id.clone(), at)).collect();
+    let live = match (kind, seen) {
+        ("camera", Some(seen)) => seen.live.clone(),
+        ("camera", None) => things.iter().map(|t| t.id.clone()).collect(),
+        _ => HashSet::new(),
+    };
+    Known { things, places, live, complete: admin && sighted && held.current, failed: !sighted }
+}
+
+/// What a text links to, by name: cameras, hardware and recording servers out of what the service holds, so that reading
+/// a thread asks Milestone for no list; the other kinds, and these while nothing is held yet, out of `known_of`.
+async fn names_of(app: &App, me: &Me, kinds: &HashSet<String>) -> HashMap<&'static str, Arc<Known<Thing>>> {
+    let mut rest = kinds.clone();
+    let mut all = HashMap::new();
+    let wanted: Vec<&'static str> = HELD_KINDS.iter().copied().filter(|k| kinds.contains(*k) && (!me.viewing_only() || VIEWING_KINDS.contains(k))).collect();
+    if !wanted.is_empty() {
+        app.sysstatus.touch();
+        if let Some(held) = app.conn.client().and_then(|ms| app.sysstatus.names(&ms, app.conn.changes())) {
+            let seen = me.sees(app, false).await;
+            let sighted = !me.sight_failed().await;
+            for kind in wanted {
+                rest.remove(kind);
+                all.insert(kind, Arc::new(held_known(kind, &held, seen.as_deref(), sighted, me.is_admin())));
+            }
+        }
+    }
+    all.extend(known_of(app, me, &rest).await);
+    all
+}
+
+/// The lists of these kinds as this user may open them, read at most once a minute and by one request at a time. A kind
+/// a viewing-only session has nothing to do with is left out: not known.
 async fn known_of(app: &App, me: &Me, kinds: &HashSet<String>) -> HashMap<&'static str, Arc<Known<Thing>>> {
     let sid = me.sid().to_uppercase();
     let changes = app.conn.changes();
@@ -203,6 +247,18 @@ async fn known_of(app: &App, me: &Me, kinds: &HashSet<String>) -> HashMap<&'stat
             None => missing.push(kind),
         }
     }
+    // Taken in the order of `KINDS` by everyone, so two cannot wait for each other. Who waited finds it kept.
+    let mut turns = vec![];
+    for kind in &missing {
+        turns.push(Seat::wait_of(&format!("forum names {sid} {kind}"), 1, NAMES_WITHIN).await);
+    }
+    missing.retain(|kind| match app.forums.known(&sid, kind, changes).filter(|k| k.failed || k.complete == admin) {
+        Some(known) => {
+            all.insert(*kind, known);
+            false
+        }
+        None => true,
+    });
     if missing.is_empty() {
         return all;
     }
@@ -278,7 +334,7 @@ fn show(doc: &mut [Block], look: &Look) {
 }
 
 async fn look(app: &App, me: &Me, kinds: &HashSet<String>, writer: bool) -> Look {
-    Look { known: known_of(app, me, kinds).await, sid: me.sid().to_uppercase(), roles: mine(app, me).await, admin: me.is_admin(), writer }
+    Look { known: names_of(app, me, kinds).await, sid: me.sid().to_uppercase(), roles: mine(app, me).await, admin: me.is_admin(), writer }
 }
 
 fn post_json(mut p: Post, sid: &str, first: i64, look: &Look) -> Value {
@@ -442,11 +498,22 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     Ok(Json(json!({ "items": items, "names": names })))
 }
 
-/// `GET /api/viewitems/forums/{id}`.
-pub async fn one(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
-    let (forum, (threads, posts)) = off(&app, move |s| s.forum(id).map(|f| (f, s.forum_counts(id))).ok_or_else(|| not_found(FORUM))).await?;
+#[derive(Deserialize)]
+pub struct Shorter {
+    keep: Option<u32>,
+}
+
+/// `GET /api/viewitems/forums/{id}?keep=`: with `keep`, also how many threads (`old`) the tidy would remove with that
+/// many days.
+pub async fn one(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Query(q): Query<Shorter>) -> R {
+    let (forum, (threads, posts), old) = off(&app, move |s| {
+        let forum = s.forum(id).ok_or_else(|| not_found(FORUM))?;
+        let old = q.keep.map(|keep| stored(s.forum_past_keeping(id, keep, now_ms()))).transpose()?;
+        Ok((forum, s.forum_counts(id), old))
+    })
+    .await?;
     let names = role_names(&app, &me).await.unwrap_or_default();
-    Ok(Json(json!({ "forum": forum, "names": names, "threads": threads, "posts": posts })))
+    Ok(Json(json!({ "forum": forum, "names": names, "threads": threads, "posts": posts, "old": old })))
 }
 
 /// `POST /api/viewitems/forums`.
@@ -642,7 +709,7 @@ async fn prepare(app: &App, me: &Me, f: &Forum, sent: Value, before: &[Block]) -
     if let Some(wrong) = wrong {
         return Err(bad(wrong));
     }
-    let known = known_of(app, me, &linked(std::iter::once(&doc))).await;
+    let known = names_of(app, me, &linked(std::iter::once(&doc))).await;
     model::each_run(&mut doc, |run, _, _| {
         let Some(e) = run.e.as_ref().filter(|e| !e.call) else { return };
         let id = e.id.as_deref().unwrap_or("");
@@ -1085,6 +1152,16 @@ pub async fn tick(State(app): State<App>, Extension(me): Extension<Me>, Path(id)
 
 // ---------- pictures
 
+/// The type of a picture the forums take: a PNG or a JPEG of at most `SIDE_AT_MOST` pixels a side, since every reader of
+/// its thread has it drawn.
+fn picture_kind(bytes: &[u8]) -> Result<&'static str, ApiError> {
+    let (mime, w, h) = sniff(bytes).ok_or_else(|| bad("A picture is a PNG or a JPEG file."))?;
+    if w == 0 || h == 0 || w > SIDE_AT_MOST || h > SIDE_AT_MOST {
+        return Err(bad(format!("A picture is at most {SIDE_AT_MOST} pixels on a side.")));
+    }
+    Ok(mime)
+}
+
 /// `POST /api/viewing/forums/pictures`: the bytes of a PNG or JPEG; its owner's alone until a post uses it.
 pub async fn picture_put(State(app): State<App>, Extension(me): Extension<Me>, headers: HeaderMap, body: Bytes) -> R {
     not_too_often(&me.user, "forum pictures", PICTURES_A_MINUTE)?;
@@ -1096,10 +1173,7 @@ pub async fn picture_put(State(app): State<App>, Extension(me): Extension<Me>, h
     if body.len() > PICTURE_AT_MOST {
         return Err(fail(StatusCode::PAYLOAD_TOO_LARGE, format!("A picture is at most {} MB.", PICTURE_AT_MOST / 1024 / 1024)));
     }
-    let (mime, w, h) = sniff(&body).ok_or_else(|| bad("A picture is a PNG or a JPEG file."))?;
-    if w == 0 || h == 0 || w > SIDE_AT_MOST || h > SIDE_AT_MOST || u64::from(w) * u64::from(h) > PIXELS_AT_MOST {
-        return Err(bad(format!("A picture is at most {SIDE_AT_MOST} pixels on a side and {} million pixels.", PIXELS_AT_MOST / 1_000_000)));
-    }
+    let mime = picture_kind(&body)?;
     let id = Uuid::new_v4().to_string();
     let made = id.clone();
     off(&app, move |s| {
@@ -1248,7 +1322,7 @@ pub async fn about(State(app): State<App>, Extension(me): Extension<Me>, Query(q
     let id = q.get("id").map(|v| v.to_lowercase()).unwrap_or_default();
     let gone = || not_found("This thing");
     let kind = kind.ok_or_else(gone)?;
-    let known = known_of(&app, &me, &[kind.to_string()].into()).await;
+    let known = names_of(&app, &me, &[kind.to_string()].into()).await;
     if !known.get(kind).is_some_and(|k| k.thing(&id).is_some()) {
         return Err(gone());
     }
@@ -1480,6 +1554,33 @@ mod tests {
         let forum = Forum { read: vec!["r".into()], ..Default::default() };
         assert_eq!(people.of_roles(&forum).into_keys().collect::<Vec<_>>(), ["S-ANNA"]);
         assert_eq!(people.members("r"), ["S-ANNA"]);
+    }
+
+    #[test]
+    fn a_name_out_of_what_the_service_holds_is_given_only_to_who_may_see_the_thing() {
+        let pair = |id: &str, name: &str| (id.to_string(), name.to_string());
+        let held = Names { cameras: vec![pair("C1", "Gate"), pair("c2", "Vault")], hardware: vec![pair("h2", "Cellar box")], recorders: vec![pair("r2", "Site B")], current: true };
+        let mut seen = Visible::default();
+        seen.cameras.insert("c1".into());
+        let name = |known: &Known<Thing>, id: &str| known.thing(id).map(|t| t.name.clone());
+        let mine = held_known("camera", &held, Some(&seen), true, false);
+        assert_eq!((name(&mine, "c1"), name(&mine, "c2")), (Some("Gate".into()), None));
+        assert_eq!(name(&held_known("hardware", &held, Some(&seen), true, false), "h2"), None);
+        assert_eq!(name(&held_known("recorder", &held, Some(&seen), true, false), "r2"), None);
+        assert_eq!(name(&held_known("camera", &held, None, true, true), "C2"), Some("Vault".into()));
+        let mut doc = model::parse(json!([{ "t": "p", "r": [{ "s": "Vault", "e": { "kind": "camera", "id": "c2" } }] }]), &[]).unwrap();
+        show(&mut doc, &Look { known: [("camera", Arc::new(mine))].into(), sid: "S-ME".into(), roles: vec![], admin: false, writer: false });
+        assert_eq!(serde_json::to_value(&doc).unwrap(), json!([{ "t": "p", "r": [{ "s": "Camera", "e": { "kind": "camera", "keep": 0 } }] }]));
+    }
+
+    #[test]
+    fn a_picture_over_4096_pixels_a_side_is_refused() {
+        // The head of a PNG is all that is read of it.
+        let png = |w: u32, h: u32| [&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13][..], b"IHDR", &w.to_be_bytes(), &h.to_be_bytes()].concat();
+        assert_eq!(picture_kind(&png(4096, 4096)).ok(), Some("image/png"));
+        assert!(picture_kind(&png(4097, 1)).is_err());
+        assert!(picture_kind(&png(1, 4097)).is_err());
+        assert!(picture_kind(&png(0, 1)).is_err());
     }
 
     #[test]

@@ -470,3 +470,34 @@ export function probe(session, ran = {}) {
   }
   return { text: 'This model is neither a YOLOX nor a D-FINE or RT-DETR model.' };
 }
+
+/**
+ * A search's part that was one connection too many waits, without a socket, for another to be through (objects-worker.js).
+ * Asked when `lane` is through and when its socket has closed, in either order: once both are so, its socket is let go
+ * and the part to connect is answered, else null. Only once for a lane.
+ */
+export function handOver(lanes, lane) {
+  if (!lane.done || lane.socket?.readyState !== 3) return null; // 3: closed, so its place at the service is free
+  lane.socket = null;
+  return lanes.find((other) => !other.done && !other.socket) ?? null;
+}
+
+/**
+ * A running watch and what the service says of Object Tools (`now`): it is stopped when the model cannot serve it.
+ * While Object Tools are off (also for the moment a model is replaced) it only waits, with `off` as the reason, and
+ * stays kept as running: nobody stopped it.
+ */
+export function fitModel(watch, now, off, replaced) {
+  if (!now.on) Object.assign(watch, { ended: off, now: null });
+  else if (watch.kinds.some((kind) => kind >= now.kinds)) Object.assign(watch, { running: false, ended: replaced, now: null });
+  else if (watch.ended === off) watch.ended = '';
+}
+
+/** Starting again what ended by itself: after each of the `waits` once, then no more until `reset`. */
+export function restarts(waits) {
+  let used = 0;
+  return {
+    next: () => (used < waits.length ? waits[used++] : null),
+    reset: () => { used = 0; },
+  };
+}

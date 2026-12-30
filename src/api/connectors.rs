@@ -26,6 +26,8 @@ const CHANGES_A_MINUTE: u32 = 30;
 const TESTS_A_MINUTE: u32 = 30;
 /// Changes of their data points, and apart from those readings of a value by hand.
 const POINT_CHANGES_A_MINUTE: u32 = 240;
+/// What `not_too_often` counts them as: apart from the changes of the data points of our own, which have a lower limit.
+const POINT_CHANGES: &str = "data point changes of a connector";
 const READINGS_A_MINUTE: u32 = 30;
 
 const WHAT: &str = "This connector";
@@ -482,7 +484,7 @@ fn changed_point(app: &App, c: &Connector, before: &Point, asked: PointAsked) ->
 
 /// `POST /api/connectors/{id}/points`: a new data point that reads a value of the device.
 pub async fn add_point(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<PointAsked>) -> R {
-    not_too_often(&me.user, "data point changes", POINT_CHANGES_A_MINUTE)?;
+    not_too_often(&me.user, POINT_CHANGES, POINT_CHANGES_A_MINUTE)?;
     let _editing = app.store.editing();
     let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
     let shown = format!("{} / {}", c.name, asked.name.as_deref().unwrap_or("").trim());
@@ -496,7 +498,7 @@ pub async fn add_point(State(app): State<App>, Extension(Who(who)): Extension<Wh
 
 /// `PUT /api/connectors/{id}/points/{point}`: name, unit and what is read.
 pub async fn change_point(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path((id, point)): Path<(Uuid, Uuid)>, Json(asked): Json<PointAsked>) -> R {
-    not_too_often(&me.user, "data point changes", POINT_CHANGES_A_MINUTE)?;
+    not_too_often(&me.user, POINT_CHANGES, POINT_CHANGES_A_MINUTE)?;
     let _editing = app.store.editing();
     let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
     has_points(&c)?;
@@ -536,7 +538,7 @@ fn about(e: ApiError, name: &str) -> ApiError {
 
 /// `POST /api/connectors/{id}/points/many` `{add | change | remove: […]}`: all of them or none, with one Activity entry.
 pub async fn many_points(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Many>) -> R {
-    not_too_often(&me.user, "data point changes", POINT_CHANGES_A_MINUTE)?;
+    not_too_often(&me.user, POINT_CHANGES, POINT_CHANGES_A_MINUTE)?;
     let (action, count) = match &asked {
         Many::Add(all) => ("Data points created", all.len()),
         Many::Change(all) => ("Data points changed", all.len()),
@@ -623,7 +625,7 @@ fn remove_many(app: &App, c: &Connector, ids: Vec<Uuid>) -> Done {
 /// `DELETE /api/connectors/{id}/points/{point}`. One that a rule uses stays; a dashboard or a map that shows one is named
 /// by the answer and Activity (`shown`).
 pub async fn remove_point(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path((id, point)): Path<(Uuid, Uuid)>) -> R {
-    not_too_often(&me.user, "data point changes", POINT_CHANGES_A_MINUTE)?;
+    not_too_often(&me.user, POINT_CHANGES, POINT_CHANGES_A_MINUTE)?;
     let store = app.store.clone();
     let on = tokio::task::spawn_blocking(move || showing(&store, &[point])).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The dashboards and maps could not be read"))?;
     let _editing = app.store.editing();
@@ -693,4 +695,18 @@ pub async fn read_point(State(app): State<App>, Extension(me): Extension<Me>, Pa
             Err(said) => answer(Err(said)),
         },
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_of_points_being_edited_does_not_use_up_the_changes_of_our_own_data_points() {
+        let user = "counted-apart-user";
+        for _ in 0..=super::super::points::CHANGES_A_MINUTE {
+            assert!(not_too_often(user, POINT_CHANGES, POINT_CHANGES_A_MINUTE).is_ok());
+        }
+        assert!(not_too_often(user, super::super::points::CHANGES, super::super::points::CHANGES_A_MINUTE).is_ok());
+    }
 }

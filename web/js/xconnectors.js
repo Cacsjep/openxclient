@@ -3,7 +3,7 @@
 import { h, fill, when, toast, matches, findToggle, kept, keep, byNameOf, plural } from './util.js';
 import { post, put, del } from './api.js';
 import { formDialog, confirmDialog, menuAt, said, unfilled } from './ui.js';
-import { loadConnectors, loadPoints, xpointsList, xconnectorsList, xconnectorsError, whenXConnectorsChange, NAME_AT_MOST } from './xstore.js';
+import { loadConnectors, loadPoints, xpointsList, xconnectorsList, xconnectorsError, connectorsStale, whenXConnectorsChange, NAME_AT_MOST } from './xstore.js';
 import { go } from './nav.js';
 import { onOff } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
@@ -28,10 +28,12 @@ export function pointsOf(id, points = xpointsList() || []) {
 /** { icon, word, tone, tip } of the state: off, not tried yet, or what the last exchange with the device said. */
 export function stateOf(c) {
   if (!c.enabled) return { icon: 'minuscircle', word: 'Off', tone: 'off' };
+  const stale = connectorsStale();
   // Until the first result; a mail server is not spoken to until an email or a test.
   if (!c.state) return { icon: 'clock', word: c.kind === 'email' ? 'Not used yet' : 'Connecting', tone: 'off' };
-  const tip = c.state.time ? `since ${when(c.state.time, 'stamp')}` : null;
-  return c.state.ok ? { icon: 'done', word: 'Connected', tone: 'on', tip } : { icon: 'error', word: c.state.said, tone: 'bad', tip };
+  const tip = stale || (c.state.time ? `since ${when(c.state.time, 'stamp')}` : null);
+  const is = c.state.ok ? { icon: 'done', word: 'Connected', tone: 'on', tip } : { icon: 'error', word: c.state.said, tone: 'bad', tip };
+  return stale ? { ...is, tone: 'off' } : is;
 }
 
 /**

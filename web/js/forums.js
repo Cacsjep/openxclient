@@ -156,6 +156,13 @@ export function forumPage(main, { chrome, param: id }) {
   const body = h('div', {});
   const edits = pageEdits({ item: () => item, undo: () => paint(), word: (key) => WORDS[key] || key,
     async write(changes, saved) {
+      // Fewer days than before: the threads that are too old now go with the next tidy, so the number is said first.
+      const { keep } = changes;
+      if (keep && (!item.keep || keep < item.keep)) {
+        const { old } = await get(`viewitems/forums/${id}?keep=${keep}`);
+        if (old && !(await confirmDialog(`${plural(old, 'thread')} older than ${keep} days will be deleted. ${old === 1 ? 'It' : 'They'} cannot be brought back.`,
+          { title: `Delete old threads of “${item.name}”?`, ok: 'Save', danger: true }))) return;
+      }
       const r = await put(`viewitems/forums/${id}`, { ...changes, modified: item.modified });
       saved();
       item = r;

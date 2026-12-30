@@ -111,6 +111,24 @@ export const runNodes = (row) => [...new Set([...(row?.detail?.passed || []), ..
 
 export const runFailed = (row) => (row?.detail?.actions || []).some((a) => !a.ok);
 
+/**
+ * What the rules page shows of the connectors: it is drawn again only when this changes, not at every change of a state
+ * or an error. `error` counts while there is no list.
+ */
+export const connectorShape = (list, error = '') => (list ? JSON.stringify(list.map((c) => [c.id, c.name, c.kind, !!c.enabled])) : error);
+
+/** What is added to the clock of this computer to have the service's: the `now` of a status as it arrives; 0 without one. */
+export const clockOffset = (status, here) => (Number.isFinite(status?.now) ? status.now - here : 0);
+
+/** Failed rounds in a row after which what was last read is no longer shown as current. */
+export const OLD_AFTER = 3;
+/** One round of a reading (`r.failed` in a row) failed: true when what was read has just become old. */
+export function missed(r) { r.failed = (r.failed || 0) + 1; return r.failed === OLD_AFTER; }
+
+/** Data points (by id) of a reading that is not current (`stale`: { since, why }): each is old, one never read stays so. */
+export const asOld = (points, stale) => new Map([...points].map(([id, p]) => [id, p.state === 'waiting' ? p
+  : { ...p, state: 'old', since: p.state === 'old' ? p.since : stale.since, why: stale.why }]));
+
 /** A rule as it would be stored, in one order, to tell whether something changed: an empty label and no "for" are none. */
 export function canonical(rule) {
   const sorted = (v) => {

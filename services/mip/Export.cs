@@ -14,12 +14,10 @@ namespace OpenXClient.Mip
     internal static class Export
     {
         private static DBExporter _running;
-        private static JObject _ended;
 
         internal static JObject Start(JObject with)
         {
             if (_running != null) throw new InvalidOperationException("An export is being written already.");
-            _ended = null;
             var missing = new JArray();
             var cameras = Items(with["cameras"], Kind.Camera, missing);
             var microphones = Items(with["microphones"], Kind.Microphone, missing);
@@ -56,10 +54,10 @@ namespace OpenXClient.Mip
             return new JObject { ["started"] = true, ["missing"] = missing };
         }
 
-        /// <summary>How far it is. Once it has ended (progress 100, or an error) the library is closed and the last answer stays.</summary>
+        /// <summary>How far it is. Ended (progress 100, or an error) is not finished: the library is closed by `Close`.</summary>
         internal static JObject Status()
         {
-            if (_running == null) return _ended ?? throw new InvalidOperationException("No export was started.");
+            if (_running == null) throw new InvalidOperationException("No export was started.");
             var progress = _running.Progress;
             // An error ends it whatever the progress says, as in Milestone's own export sample (ExportSample, `lastError > 0`).
             var status = new JObject { ["progress"] = progress, ["ended"] = progress >= 100 || progress < 0 || _running.LastError > 0 };
@@ -69,10 +67,20 @@ namespace OpenXClient.Mip
             // 1: not everything was exported; 2: the video was coded anew (a privacy mask).
             status["warning"] = _running.LastWarning;
             status["signatures"] = _running.SignErrorsDetected;
-            End(_running);
-            _running = null;
-            _ended = status;
             return status;
+        }
+
+        /// <summary>
+        /// Closes an export that has ended. It can take far longer than any other answer, so it is a request of its own;
+        /// what fails is answered as its error.
+        /// </summary>
+        internal static JObject Close()
+        {
+            var export = _running ?? throw new InvalidOperationException("No export was started.");
+            _running = null;
+            try { export.EndExport(); }
+            finally { export.Close(); }
+            return new JObject();
         }
 
         internal static JObject Cancel()
@@ -83,7 +91,6 @@ namespace OpenXClient.Mip
                 End(_running);
                 _running = null;
             }
-            _ended = null;
             return new JObject();
         }
 

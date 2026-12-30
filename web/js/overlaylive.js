@@ -3,6 +3,7 @@
 // drawn on, steered or replayed (app.css, `.dpo`). Values are read every 5 s while a live picture is in sight.
 import { h, fill } from './util.js';
 import { share } from './dashboard.js';
+import { asOld } from './xwords.js';
 import { mi } from './mapicons.js';
 import { iconOf, colourVar } from './xlooks.js';
 import { kindOf, valueWords, sinceWords, pointsById } from './xpoints.js';
@@ -92,10 +93,10 @@ export function liveOverlays(view) {
     if (!el.isConnected) box.append(el);
   };
   const sized = new ResizeObserver((all) => { for (const { target } of all) { const c = cells.find((x) => x.box === target); if (c) paint(c); } });
-  const take = (got) => {
+  const take = (got, why, stale) => {
     if (!got) return; // refused before the first reading: nothing shows
     items = got.items || [];
-    values = pointsById(got);
+    values = stale ? asOld(pointsById(got), stale) : pointsById(got);
     cells.forEach(paint);
   };
   return {

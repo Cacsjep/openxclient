@@ -20,7 +20,7 @@ Members of the Administrators role in Milestone make forums.
 | --- | --- |
 | **Group** | Forums of one group stand in a folder of that name. |
 | **Tags** | The words threads can be marked with, such as Fault or Maintenance. |
-| **Threads are kept** | **For good**, or a number of days after the last post. Pinned threads always stay. |
+| **Threads are kept** | **For good**, or a number of days after the last post. Pinned threads always stay. Before a shorter time is saved, the page asks and says how many threads it deletes. |
 
 Deleting a forum deletes everything in it.
 
@@ -84,7 +84,7 @@ A picture you put into a post is seen by everybody who can read the forum. This 
 ## Limits
 
 - 200 forums, 50 tags in each, 20,000 threads in a forum, 5,000 posts in a thread.
-- 20,000 characters, 20 pictures and 100 links in a post. Pictures are made smaller to 1600 pixels; all together they take at most 1 GB.
+- 20,000 characters, 20 pictures and 100 links in a post. Pictures are made smaller to 1600 pixels (none over 4096 pixels on a side is taken); all together they take at most 1 GB.
 - One person can have 40 pictures that are in no post yet. A picture that no post uses goes after a day.
 - The bell keeps the newest 200 notes of a user, for 90 days.
 - No emails, no private messages, and no files other than pictures.

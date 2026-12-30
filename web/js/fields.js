@@ -106,7 +106,7 @@ export { dayWord };
 /** A row of a form: its label and its control. */
 export const formRow = (label, ctl) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, label), h('span', { class: 'grow cam-ctl' }, ctl));
 /** What is chosen, in words, with the button that chooses anew; `label` names the button. */
-export const chooser = (said, label, run) => h('span', { class: 'link-ctl' }, h('span', { class: 'grow link-said', title: said }, said), h('button', { class: 'pill tiny', type: 'button', 'aria-label': label, onclick: run }, 'Choose…'));
+export const chooser = (said, label, run) => h('span', { class: 'link-ctl' }, h('span', { class: 'grow link-said', 'data-tip': said }, said), h('button', { class: 'pill tiny', type: 'button', 'aria-label': label, onclick: run }, 'Choose…'));
 
 /** Whether Milestone's bounds of a number say something: both given, and not the ends of a 32-bit number it names for "any" (measured: -2147482800 to 2147482800 for a delay). */
 const bounded = (def) => [def.MinValue, def.MaxValue].every((v) => v !== undefined && v !== null && v !== '' && Math.abs(Number(String(v).replace(',', '.'))) < 2e9);
@@ -163,7 +163,7 @@ export function control(key, def, value, change, o = {}) {
     let now = listOf(value).filter((l) => !(l.id === EVENT_DEVICE && l.type === 'ptzPresets'));
     if (!many && now.length && now[0].id === EVENT_DEVICE && !o.extra?.some((x) => x.id === EVENT_DEVICE)) now = [];
     const said = h('span', { class: 'grow link-said' });
-    const paint = () => { fill(said, now.length ? now.map(nameOf).join(', ') : o.none || 'None'); said.title = now.map(tipOf).filter((t, i) => t !== nameOf(now[i])).join('\n'); };
+    const paint = () => { fill(said, now.length ? now.map(nameOf).join(', ') : o.none || 'None'); said.setAttribute('data-tip', now.map(tipOf).filter((t, i) => t !== nameOf(now[i])).join('\n')); };
     paint();
     const b = h('button', { class: 'pill tiny', type: 'button', 'aria-label': `Choose ${text.toLowerCase()}`, onclick: async () => {
       const picked = await pickLinks({ title: text, types: linkTypes(def), many, picked: now, of: typeof o.of === 'function' ? o.of() : o.of, extra: o.extra || [], allowAll: !!def.allowAllItems, pluginKinds: def.kinds });

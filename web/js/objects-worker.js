@@ -22,7 +22,7 @@
 import * as ort from '../vendor/onnxruntime/ort.webgpu.min.mjs';
 import { decodable, lengthPrefixed } from './live.js';
 import { paintMask } from './privacy.js';
-import { pictureInput, probe, rows, parts, ofBatch, yolox, KEPT, keptRows, yoloxKept, detrLogits, detrLabels, inside as inArea, around, roomAround, cutOf, cutNumbers, intoPicture, sightings, joiner, areaAlert, enough, track, crossing } from './detect.js';
+import { pictureInput, probe, rows, parts, ofBatch, yolox, KEPT, keptRows, yoloxKept, detrLogits, detrLabels, inside as inArea, around, roomAround, cutOf, cutNumbers, intoPicture, sightings, joiner, areaAlert, enough, track, crossing, handOver } from './detect.js';
 
 const CONNECTIONS = 2; // one connection of the service gives at most about 285 pictures a second, two 509; one model session takes what both bring, as a second would wait for the first at the graphics card
 const FINDS_AT_MOST = 5000;
@@ -450,14 +450,13 @@ function search(job) {
   let most = 1; // pictures in one run
   let woken = null;
   let over = false; // nothing more is read or looked at
-  let silent = false; // a newer search took over: nothing is said either
   let looked = 0;
   let changed = false;
   let unsaid = []; // [time, boxes] of the pictures with a find in them that the page was not told of
   let sending = Promise.resolve();
   let ticker = 0;
 
-  const say = (m) => { if (!silent) postMessage(m); };
+  const say = (m) => postMessage(m);
   const send = ({ socket }, m) => { if (socket?.readyState === 1) socket.send(JSON.stringify(m)); };
   const sayTaken = (lane) => { lane.told = performance.now(); send(lane, { taken: lane.taken }); };
   const took = (lane, n) => { lane.taken += n; sayTaken(lane); };
@@ -855,7 +854,8 @@ function search(job) {
     lane.reached = lane.end;
     changed = true;
     closeDecoder(lane);
-    lane.socket?.close(); // when it is closed its place at the service is free (connect)
+    lane.socket?.close(); // when it is closed its place at the service is free (pass)
+    pass(lane); // it may be closed already: the service closes right after its last word
     if (lanes.every((other) => other.done)) await finish('done');
   }
 
@@ -956,6 +956,12 @@ function search(job) {
     }
   }
 
+  /** A part that was one too many takes the place of one that is through. */
+  function pass(lane) {
+    const rest = handOver(lanes, lane);
+    if (rest) connect(rest);
+  }
+
   function connect(lane) {
     const reason = job.reason ? `&reason=${encodeURIComponent(job.reason)}` : '';
     const every = step > 1 ? `&every=${step}` : '';
@@ -986,9 +992,7 @@ function search(job) {
       clearTimeout(opening);
       if (over || lane.socket !== socket) return;
       if (!lane.done) { came(null); return; } // after what came before it: the last word may be in there
-      lane.socket = null;
-      const rest = lanes.find((other) => !other.done && !other.socket); // one that was one too many
-      if (rest) connect(rest);
+      pass(lane);
     };
   }
 
@@ -1040,12 +1044,6 @@ function search(job) {
 
   return {
     stop() {
-      lanes.forEach((lane) => send(lane, { stop: true }));
-      finish('stopped');
-    },
-    /** A newer search: this one ends without a word. */
-    drop() {
-      silent = true;
       lanes.forEach((lane) => send(lane, { stop: true }));
       finish('stopped');
     },
@@ -1662,7 +1660,7 @@ let watching = null;
 self.onmessage = (e) => {
   const m = e.data;
   if (m?.type === 'probe') probeFile(m.file);
-  else if (m?.type === 'start') { current?.drop(); current = search(m); }
+  else if (m?.type === 'start') current = search(m); // a worker runs one search
   else if (m?.type === 'stop') current?.stop();
   else if (m?.type === 'watch') (watching ||= watcher()).set(m);
   else if (m?.type === 'show') (watching ||= watcher()).show(m.cameras);

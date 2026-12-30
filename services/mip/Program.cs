@@ -68,6 +68,7 @@ namespace OpenXClient.Mip
                 case "online.list": return Online.List();
                 case "export.start": return Export.Start(with);
                 case "export.status": return Export.Status();
+                case "export.end": return Export.Close();
                 case "export.cancel": return Export.Cancel();
                 default: throw new ArgumentException("There is no such method.");
             }

@@ -4,8 +4,8 @@
 // All values are invented: no page, no service.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bare, isStep, restored, keeps, draftOf, retype, connectorFields, unstored } from '../web/js/xsecret.js';
-import { differs, switched } from '../web/js/xwords.js';
+import { bare, isStep, restored, keeps, draftOf, retype, connectorFields, unstored, typedInto } from '../web/js/xsecret.js';
+import { differs, switched, connectorShape, clockOffset, missed, asOld, OLD_AFTER } from '../web/js/xwords.js';
 import { wiringLacks, unfinished, rangeSays, nextRange } from '../web/js/xcheck.js';
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
 import { nodeWords } from '../web/js/xcanvas.js';
@@ -61,7 +61,44 @@ assert.deepEqual(unstored(again), { address: true, secret: true });
 assert.deepEqual([again[0].secret, again[1].secret, again[1].key], [{}, { value: 'Typed-Secret-4' }, '']);
 assert.deepEqual(unstored([{ id: 'n1', kind: 'time' }, node({ kind: 'hook', key: '' })]), { address: false, secret: false });
 
+// A typed secret goes into the field once its input is there, never to the element before (it would be an attribute).
+{
+  let input = null;
+  let seen = () => {};
+  const written = [];
+  const field = { querySelector: () => input, set value(v) { written.push(input ? v : `attribute ${v}`); } };
+  class Observer { constructor(fn) { seen = fn; } observe() {} disconnect() {} }
+  typedInto(field, 'Typed-Secret-5', Observer);
+  assert.deepEqual(written, []);
+  input = {};
+  seen();
+  assert.deepEqual(written, ['Typed-Secret-5']);
+  // The dialog of a node hands the typed secret to no attribute.
+  assert.ok(!/field\(word, node\.secret/.test(readFileSync(new URL('../web/js/xnode.js', import.meta.url), 'utf8')));
+}
+
 console.log('XRules secrets: in order.');
+
+// The rules page is told of connectors only when id, name, kind or whether one is on changed.
+const watched = { id: 'c1', name: 'Broker', kind: 'mqtt', enabled: true, state: { ok: true }, errors: [] };
+assert.equal(connectorShape([watched]), connectorShape([{ ...watched, state: { ok: false, said: 'x' }, errors: [{ times: 9 }] }]));
+for (const change of [{ id: 'c2' }, { name: 'Other' }, { kind: 'modbus' }, { enabled: false }]) assert.notEqual(connectorShape([watched]), connectorShape([{ ...watched, ...change }]));
+assert.equal(connectorShape([watched], 'No answer'), connectorShape([watched]));
+assert.notEqual(connectorShape(null, 'No answer'), connectorShape(null));
+
+// A countdown goes by the clock of the service; without its `now`, by that of this computer.
+assert.equal(clockOffset({ now: 100_000 }, 40_000), 60_000);
+assert.equal(clockOffset({}, 40_000), 0);
+
+// After so many failed rounds in a row, once, what was read is old: each point, but one never read.
+const reading = {};
+assert.deepEqual(Array.from({ length: OLD_AFTER + 2 }, () => missed(reading)), [false, false, true, false, false]);
+reading.failed = 0;
+assert.equal(missed(reading), false);
+const olds = asOld(new Map([['a', { state: 'good' }], ['b', { state: 'waiting' }], ['c', { state: 'old', since: 'then' }], ['d', { value: 1 }]]), { since: 5, why: 'why' });
+assert.deepEqual([...olds.values()], [{ state: 'old', since: 5, why: 'why' }, { state: 'waiting' }, { state: 'old', since: 'then', why: 'why' }, { value: 1, state: 'old', since: 5, why: 'why' }]);
+
+console.log('XRules live values: in order.');
 
 // On or Off onto a newer version than the draft came from: the draft's stamp stays, so Save is still refused.
 const mine = { modified: '1', enabled: false, name: 'mine' };

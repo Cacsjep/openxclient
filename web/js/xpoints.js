@@ -29,7 +29,7 @@ export function valueWords(p) {
 /** "14:03", with the day when it was not today; '' when unknown. */
 const timeOf = (t) => when(t, new Date(t).toDateString() === new Date().toDateString() ? 'minute' : 'short');
 /** What is said of a value that is not current: the last one shows, muted. '' for a current one. */
-export const oldSays = (p) => (p?.state !== 'old' ? '' : p.since ? `No current value since ${timeOf(p.since)}` : 'No current value');
+export const oldSays = (p) => (p?.state !== 'old' ? '' : p.why ? p.why : p.since ? `No current value since ${timeOf(p.since)}` : 'No current value');
 /** The same, short, for beside a name. */
 export const sinceWords = (p) => (p?.state !== 'old' || !p.since ? '' : `since ${timeOf(p.since)}`);
 /** Marks an element that shows a value: muted and with the reason as its title while it is old. */

@@ -1186,7 +1186,7 @@ every write answers at once, no task record):
   servers say which cameras have recordings in the span (the library leaves one without out in silence); a sub service of
   its own (2.10) signs in with the user's access token and `export.start`s into `<id>.part\x`; it is asked every 500 ms how
   far it is, what it takes on the disk is booked every 2 s, a new token of the user is handed over every 20 s when there is
-  one; ten minutes without getting further or larger ends it. The helper says it has ended at progress 100, below 0, or with `LastError` above 0 ([D] Milestone's ExportSample ends on that; [U] what `Progress` does after an error). Its files are moved beside those of the other formats, each
+  one; ten minutes without getting further or larger ends it. The helper says it has ended at progress 100, below 0, or with `LastError` above 0 ([D] Milestone's ExportSample ends on that; [U] what `Progress` does after an error). Then `export.end` closes the library (`EndExport`, `Close`) with 10 minutes of its own ([U] how long a large export takes), while the running export says "Milestone's library is closing the export."; only its answer makes the files complete, and a close that fails or runs out fails the export with its log line. Its files are moved beside those of the other formats, each
   with its name in the ZIP, laid out as a Smart Client's own export: `Client Files/Exported Project.scp` (its `Project.scp`)
   and `Client Files/Data/…`. Nothing is taken when anything fails: a part of a database is of no use. Sound: the
   microphones as for video go along; a camera is said to have sound when its microphone was handed to the library ([U]

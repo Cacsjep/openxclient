@@ -14041,14 +14041,22 @@ mod tests {
         assert_eq!(upload("..%2Fmodel.onnx", b"bytes").await.0, 400);
         assert_eq!(upload("model.onnx", b"").await.0, 400);
 
+        // What the page says of an uploaded file, with the tag the upload answered.
+        let facts = |uploaded: &Value, on: bool| {
+            let mut asked = json!({ "kind": "yolox", "size": 416, "kinds": 80, "etag": uploaded["uploaded"] });
+            if on {
+                asked["on"] = json!(true);
+            }
+            asked.to_string()
+        };
         let (status, taken) = upload("yolox%20s.onnx", b"not looked into").await;
-        assert_eq!((status, &taken["on"], &taken["kind"], &taken["file"]["name"], &taken["file"]["size"]), (200, &json!(false), &Value::Null, &json!("yolox s.onnx"), &json!(15)), "{taken}");
-        assert!(app.place.data.join("objecttools").join("model.onnx").is_file() && !app.place.data.join("objecttools").join("model.onnx.part").exists());
+        assert_eq!((status, &taken["on"], &taken["kind"], &taken["file"]), (200, &json!(false), &Value::Null, &Value::Null), "{taken}");
+        assert!(app.place.data.join("objecttools").join("model.onnx.new").is_file() && !app.place.data.join("objecttools").join("model.onnx.part").exists());
         // Unknown until the page says what it is.
         assert_eq!(ask_json(at, "PUT", settings, &admin, "{\"on\":true}").await.0, 409);
         assert_eq!(ask(at, "GET", model, &anna, "").await.0, 404);
-        let (status, on) = ask_json(at, "PUT", settings, &admin, "{\"on\":true,\"kind\":\"yolox\",\"size\":416,\"kinds\":80}").await;
-        assert_eq!((status, &on["on"], &on["size"]), (200, &json!(true), &json!(416)), "{on}");
+        let (status, on) = ask_json(at, "PUT", settings, &admin, &facts(&taken, true)).await;
+        assert_eq!((status, &on["on"], &on["size"], &on["file"]["name"], &on["file"]["size"]), (200, &json!(true), &json!(416), &json!("yolox s.onnx"), &json!(15)), "{on}");
 
         let (status, said) = ask_json(at, "GET", offered, &anna, "").await;
         assert_eq!((status, &said["on"], &said["kind"], &said["kinds"]), (200, &json!(true), &json!("yolox"), &json!(80)), "{said}");
@@ -14060,10 +14068,18 @@ mod tests {
         let (status, _, body) = ask_whole(at, "GET", model, &[anna[0], ("If-None-Match", &etag)], "").await;
         assert_eq!((status, body.len()), (304, 0));
 
-        // Another file is another model: off, and unknown again.
+        // Another file waits: the model in use stays until the page has read the new one, and the switch with it.
         let (status, again) = upload("other.onnx", b"another").await;
-        assert_eq!((status, &again["on"], &again["kind"]), (200, &json!(false), &Value::Null), "{again}");
-        assert_eq!(ask_json(at, "GET", offered, &anna, "").await.1["on"], json!(false));
+        assert_eq!((status, &again["on"], &again["file"]["name"]), (200, &json!(true), &json!("yolox s.onnx")), "{again}");
+        assert_eq!(ask_whole(at, "GET", model, &anna, "").await.2.as_slice(), b"not looked into".as_slice());
+        // One that cannot be read goes alone.
+        let tag = again["uploaded"].as_str().unwrap().replace('"', "%22");
+        assert_eq!(ask_json(at, "DELETE", &format!("/api/settings/objecttools/model?uploaded={tag}"), &admin, "").await.1["on"], json!(true));
+        assert_eq!(ask_json(at, "PUT", settings, &admin, &facts(&again, false)).await.0, 409);
+        let (_, third) = upload("third.onnx", b"the third").await;
+        let (status, after) = ask_json(at, "PUT", settings, &admin, &facts(&third, false)).await;
+        assert_eq!((status, &after["on"], &after["file"]["name"]), (200, &json!(true), &json!("third.onnx")), "{after}");
+        assert_eq!(ask_whole(at, "GET", model, &anna, "").await.2.as_slice(), b"the third".as_slice());
         assert_eq!(ask_json(at, "DELETE", "/api/settings/objecttools/model", &admin, "").await, (200, nothing));
         assert_eq!(ask(at, "DELETE", "/api/settings/objecttools/model", &admin, "").await.0, 404);
 
@@ -14081,7 +14097,7 @@ mod tests {
         assert!(entries_come(&app, "Objects searched", 1).await.iter().any(|(_, ok)| !ok));
 
         let audit: Vec<(String, String, bool)> = app.store.audit_page("Object", 0, 50).0.into_iter().map(|a| (a.action, a.detail, a.success)).collect();
-        for (action, start, ok) in [("Object model uploaded", "yolox s.onnx, ", true), ("Object model uploaded", "model.onnx (", false), ("Object Tools changed", "on: off -> on, model: yolox, 416 px, 80 kinds", true), ("Object Tools changed", "switch on (", false), ("Object model uploaded", "other.onnx, ", true), ("Object model removed", "other.onnx", true), ("Object model removed", "model.onnx (", false)] {
+        for (action, start, ok) in [("Object model uploaded", "yolox s.onnx, ", true), ("Object model uploaded", "model.onnx (", false), ("Object Tools changed", "on: off -> on, model: yolox s.onnx, yolox, 416 px, 80 kinds", true), ("Object Tools changed", "switch on (", false), ("Object model uploaded", "other.onnx, ", true), ("Object model removed", "other.onnx, not in use", true), ("Object model removed", "third.onnx; on: on -> off", true), ("Object model removed", "model.onnx (", false)] {
             assert!(audit.iter().any(|(a, d, fine)| a == action && d.starts_with(start) && *fine == ok), "{action} {start} {audit:?}");
         }
     }

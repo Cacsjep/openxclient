@@ -182,7 +182,8 @@ function element(n, how) {
     return how ? h('span', { class: `fm-c-${colour[0]}` }, kids) : h('font', { color: colour[2] }, kids);
   }
   if (n.n === 'img') {
-    const img = h('img', { src: PICTURE(n.id), alt: 'Picture', dataset: { id: n.id } });
+    // In a text that is read, a picture is fetched when it comes near: a page of a thread may hold many.
+    const img = h('img', { src: PICTURE(n.id), alt: 'Picture', dataset: { id: n.id }, loading: how ? 'lazy' : null });
     if (!how?.onPicture) return img;
     return h('button', { class: 'fm-pic', type: 'button', 'aria-label': 'Show the picture large', onclick: () => how.onPicture(n.id) }, img);
   }
