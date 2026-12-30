@@ -17,7 +17,7 @@ export async function editConnectorPoint(connector, p = null) {
   const m = heard ? { ...TOPIC, ...p?.mqtt } : { ...REGISTER, ...p?.modbus };
   let name = p?.name || '';
   let unit = p?.unit || '';
-  let kind = kindOf(p); // chosen for a topic; a register's follows from its table
+  let kind = kindOf(p); // chosen for a topic, a register's follows from its table
   const fields = {}; // by what the checks name
   const problems = () => (heard ? topicProblems(m, name.trim()) : registerProblems(m));
   const check = (key) => problems().find((x) => x.field === key)?.said || '';
@@ -51,11 +51,11 @@ export async function editConnectorPoint(connector, p = null) {
   let source;
   let part;
   const nameRow = row('Name', field('Name', name, (v) => { name = v; }, { maxlength: '60' }));
-  let holds = null; // the kind of a point never changes
+  let holds = null;
   if (heard) {
-    const seg = p ? null : h('ak-seg', { label: 'Holds', value: kind }, Object.entries(KIND_WORDS).map(([v, words]) => h('option', { value: v }, words)));
-    seg?.addEventListener('change', (e) => { kind = String(e.detail ?? seg.value); show(); });
-    holds = seg && row('Holds', seg);
+    const seg = h('ak-seg', { label: 'Holds', value: kind }, Object.entries(KIND_WORDS).map(([v, words]) => h('option', { value: v }, words)));
+    seg.addEventListener('change', (e) => { kind = String(e.detail ?? seg.value); show(); });
+    holds = row('Holds', seg);
     const topicRow = input('Topic', 'topic', { maxlength: '300', placeholder: 'site/sensor/temperature' });
     fields.topic.addEventListener('input', () => showMessage()); // that was of another topic
     part = sect('Topic', topicRow,

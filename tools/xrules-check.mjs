@@ -9,7 +9,7 @@ import { differs, switched } from '../web/js/xwords.js';
 import { wiringLacks, unfinished, rangeSays, nextRange } from '../web/js/xcheck.js';
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
 import { problems, connectorProblems, registerProblems, REGISTER, topicProblems, TOPIC, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches } from '../web/js/xcheck.js';
-import { newRows, nextName, cellChange, editorOf } from '../web/js/xrows.js';
+import { newRows, nextName, cellChange, editorOf, foundItems, foundRows } from '../web/js/xrows.js';
 import { pickNames, liveStatus, runStatus, changeWords, CHANGES } from '../web/js/xwords.js';
 import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
@@ -165,6 +165,21 @@ assert.deepEqual(register({ table: 'coil', type: 'float32', address: 65535, fact
   // A register becomes a coil in its cell, and loses what a coil has not.
   assert.deepEqual(cellChange({ ...p, unit: 'kW', modbus: { ...REGISTER, type: 'float32', factor: 2 } }, 'table', 'coil').body, { name: 'A', unit: '', modbus: { ...REGISTER, table: 'coil' } });
   assert.equal(editorOf({ name: 'Connected' }, 'name'), null);
+  // What a topic holds is a cell too; only a number has a unit.
+  const heard = { name: 'A', kind: 'number', unit: '%', mqtt: { ...TOPIC, topic: 'a' } };
+  assert.deepEqual(cellChange(heard, 'holds', 'switch'), { changed: true, body: { name: 'A', kind: 'switch', unit: '', mqtt: heard.mqtt } });
+  assert.equal(cellChange(heard, 'holds', 'number').changed, false);
+  assert.equal(editorOf(p, 'holds'), null);
+}
+// What "Find topics" found: folders for JSON, what is there locked, and names of their own.
+{
+  const v = (topic, path, kind = 'number') => ({ topic, path, kind, said: '1' });
+  const own = [{ name: 'temperature', mqtt: { ...TOPIC, topic: 'site/hall/temperature' } }];
+  const items = foundItems([v('site/hall/temperature', ''), v('site/a', 'x'), v('site/a', 'b.y')], own);
+  assert.deepEqual(items.map((i) => [i.name, i.locked, i.kids?.map((k) => k.name)]), [['site/hall/temperature', 'Already there', undefined], ['site/a', undefined, ['x', 'b.y']]]);
+  const made = foundRows([v('site/yard/temperature', ''), v('north/yard/temperature', ''), v('site/a', 'b.low', 'switch'), v(`a/${'x'.repeat(80)}`, '')], own);
+  assert.deepEqual(made.map((p) => p.name), ['yard temperature', 'yard temperature 2', 'a b.low', 'x'.repeat(60)]);
+  assert.deepEqual(made[2], { name: 'a b.low', kind: 'switch', unit: '', mqtt: { topic: 'site/a', qos: 0, path: 'b.low', stale: 0 } });
 }
 
 // Numbers and texts of the other kinds.

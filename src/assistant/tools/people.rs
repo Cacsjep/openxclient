@@ -585,4 +585,5 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("PUT", "/api/connectors/{id}/points/{point}", "a change: stage 3"),
     ("DELETE", "/api/connectors/{id}/points/{point}", "a change: stage 3"),
     ("POST", "/api/connectors/{id}/points/read", "asks a device on the network"),
+    ("POST", "/api/connectors/{id}/topics", "listens at a broker on the network"),
 ];

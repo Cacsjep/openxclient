@@ -7,8 +7,9 @@ import { formDialog, confirmDialog, menuAt, working } from './ui.js';
 import { pickDialog } from './picker.js';
 import { rekey } from './nav.js';
 import { readPoints, loadPoints, xpointsList, xpointsError, whenXPointsChange, freeName, shownName, connectorWords } from './xstore.js';
+import { KIND_WORDS } from './xwords.js';
 
-export { shownName };
+export { shownName, KIND_WORDS };
 /** The name of the connector a data point belongs to; '' of an internal one. */
 export const connectorName = (p) => (p?.source ? shownName(p).slice(0, -(p.name.length + 3)) : '');
 
@@ -17,7 +18,6 @@ const SORT = 'oxc.sort.xrules.points'; // as the sort of a plain table is kept (
 /** A value with as many decimals as asked for, else with those it has (six at most). */
 export const numberWords = (v, decimals = null) => Number(v ?? 0).toLocaleString(undefined, decimals === null ? { maximumFractionDigits: 6 } : { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 export const kindOf = (p) => (p?.kind === 'switch' || p?.kind === 'text' ? p.kind : 'number');
-export const KIND_WORDS = { number: 'Number', switch: 'On or off', text: 'Text' };
 /** A value in words: a number with its unit, "On" or "Off", the text (a dash when it is empty); one of a connector that was never read says so. */
 export function valueWords(p) {
   if (p.state === 'waiting') return 'Not read yet';

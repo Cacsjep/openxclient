@@ -6,9 +6,10 @@ import { post, put } from './api.js';
 import { confirmDialog, formDialog, menuAt, isMenuKey, sortable } from './ui.js';
 import { loadPoints, xpointsList, xpointsError, xconnectorsList, connectorTone } from './xstore.js';
 import { pointsOf } from './xconnectors.js';
-import { valueWords, markOld, oldSays, kindOf, KIND_WORDS, removePoint } from './xpoints.js';
+import { valueWords, markOld, oldSays, kindOf, removePoint } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
-import { isValue, editorOf, cellWords, cellChange, newRows, TABLES, TYPES } from './xrows.js';
+import { findTopics } from './xfind.js';
+import { isValue, editorOf, cellWords, cellChange, newRows, HOLDS, TABLES, TYPES } from './xrows.js';
 import { QOS } from './xwords.js';
 
 // The width is fixed, so that nothing moves when a value changes or a cell is opened; wider than their sum they share the rest.
@@ -18,9 +19,9 @@ const CHANGED = col('changed', 'Last changed', 135);
 const COLUMNS = {
   modbus: [...NAME, col('device', 'Device', 70), col('table', 'Table', 130), col('address', 'Address', 85), col('type', 'Type', 85), col('order', 'Word order', 130),
     col('factor', 'Factor', 75), col('every', 'Every (s)', 80), col('writable', 'Write', 65), CHANGED],
-  mqtt: [...NAME, col('holds', 'Holds', 85), col('topic', 'Topic', 240), col('path', 'JSON path', 150), col('qos', 'QoS', 65), col('stale', 'Old after (min)', 120), CHANGED],
+  mqtt: [...NAME, col('holds', 'Holds', 110), col('topic', 'Topic', 240), col('path', 'JSON path', 150), col('qos', 'QoS', 65), col('stale', 'Old after (min)', 120), CHANGED],
 };
-const READ_ONLY = new Set(['value', 'changed', 'holds']);
+const READ_ONLY = new Set(['value', 'changed']);
 
 export function pointTable() {
   let id = ''; // the connector, '' while none is shown
@@ -47,8 +48,9 @@ export function pointTable() {
   const host = h('div', { class: 'xr-grid', density: 'compact' });
   const addOne = h('button', { class: 'pill small', type: 'button', onclick: () => add(1) }, 'Add row');
   const addTen = h('button', { class: 'pill small', type: 'button', onclick: () => add(10) }, 'Add 10 rows');
+  const find = h('button', { class: 'pill small', type: 'button', onclick: () => findTopics(id, () => pointsOf(id)) }, icon('search'), 'Find topics');
   const chosen = h('div', { class: 'xr-chosen', role: 'toolbar', 'aria-label': 'Selected rows', hidden: true });
-  const addBar = h('div', { class: 'xr-addrows' }, addOne, addTen, chosen); // stays in sight below the rows
+  const addBar = h('div', { class: 'xr-addrows' }, addOne, addTen, find, chosen); // stays in sight below the rows
   let chosenSign = '';
 
   const columns = () => COLUMNS[kind];
@@ -104,7 +106,6 @@ export function pointTable() {
       delete td.dataset.value;
       let content;
       if (c.key === 'name') content = h('span', { class: pid === marked ? 'xr-marked' : null, 'data-tip': p.name.length > 20 ? p.name : null }, typed ?? p.name);
-      else if (c.key === 'holds') content = isValue(p) ? h('span', {}, KIND_WORDS[kindOf(p)]) : null;
       else if (ed?.type === 'switch') {
         const on = typed === undefined ? ed.value : typed;
         content = h('ak-switch', { checked: on ? true : null, label: `Rules may write ${p.name}` });
@@ -185,6 +186,7 @@ export function pointTable() {
       if (focused?.isConnected && document.activeElement !== focused) focused.focus();
     }
     const lastValue = list.some(isValue);
+    find.hidden = kind !== 'mqtt';
     addTen.hidden = kind === 'mqtt' && !lastValue;
     addOne.disabled = addTen.disabled = busy;
     if (!current?.isConnected || current.closest('tr').hidden) roving(valueRows()[0]?.cells[1] || visible()[0]?.cells[1]);
@@ -475,7 +477,7 @@ export function pointTable() {
     return [
       ...((kind === 'modbus'
         ? [set('table', 'Set table…', pick('Table', TABLES)), set('type', 'Set type…', pick('Type', TYPES)), set('factor', 'Set factor…', number('Factor')), set('every', 'Set interval…', number('Every', { unit: 's' }))]
-        : [set('qos', 'Set QoS…', pick('QoS', QOS)), set('stale', 'Set old after…', number('Old after', { unit: 'min', hint: '0: never' }))]).filter(Boolean)),
+        : [set('holds', 'Set holds…', pick('Holds', HOLDS)), set('qos', 'Set QoS…', pick('QoS', QOS)), set('stale', 'Set old after…', number('Old after', { unit: 'min', hint: '0: never' }))]).filter(Boolean)),
       { label: 'Delete…', icon: 'trash', danger: true, run: () => remove(list) },
     ];
   }
@@ -534,7 +536,7 @@ export function pointTable() {
       const listed = shown.length ? shown : [...body.rows].filter((tr) => tr.dataset.pinned === undefined);
       const last = from || (listed.length ? now(listed[listed.length - 1].dataset.id) : null);
       // A broker's first one has nothing to copy.
-      if (!last && kind === 'mqtt') { await editConnectorPoint(of); return; }
+      if (!last && kind === 'mqtt') { await findTopics(of, () => pointsOf(of)); return; }
       const made = newRows(last, own, count);
       if (made.said) { toast(made.said, { kind: 'bad' }); return; }
       const answer = await post(`connectors/${of}/points/many`, { add: made.add });

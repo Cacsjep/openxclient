@@ -2,10 +2,12 @@
 // choices of a register, what a cell can be changed to and what is then sent, and the rows that "Add row" makes. No page and no
 // service, so that node can test it.
 import { REGISTER, registerProblems, topicProblems } from './xcheck.js';
-import { onBits, QOS } from './xwords.js';
+import { onBits, QOS, KIND_WORDS } from './xwords.js';
 
 export const TABLES = [['coil', 'Coil'], ['input', 'Discrete input'], ['holding', 'Holding register'], ['inputRegister', 'Input register']];
 export const TYPES = ['uint16', 'int16', 'uint32', 'int32', 'float32'].map((t) => [t, t]);
+/** What a topic may hold. */
+export const HOLDS = Object.entries(KIND_WORDS);
 export const ORDERS = [['high', 'High word first'], ['low', 'Low word first']];
 /** The tables a rule can write. */
 export const WRITTEN = ['coil', 'holding'];
@@ -17,12 +19,13 @@ export const isValue = (p) => !!(p?.modbus || p?.mqtt);
 /** Whether a register takes two registers. */
 export const isWide = (m) => !onBits(m.table) && WIDE.includes(m.type);
 const isNumber = (p) => p.kind !== 'switch' && p.kind !== 'text';
+const holdsOf = (p) => (isNumber(p) ? 'number' : p.kind);
 
 /** What is sent of a register: what a table has no use for is as in a new one. */
 export const sourceOf = (m) => ({ ...m, ...(onBits(m.table) ? { type: REGISTER.type, order: REGISTER.order, factor: REGISTER.factor } : {}), writable: !!m.writable && WRITTEN.includes(m.table) });
 
 /** A point as a change of it sends it, without `modified`. */
-export const bodyOf = (p) => ({ name: p.name, unit: p.unit || '', ...(p.modbus ? { modbus: p.modbus } : { mqtt: p.mqtt }) });
+export const bodyOf = (p) => ({ name: p.name, unit: p.unit || '', ...(p.modbus ? { modbus: p.modbus } : { kind: holdsOf(p), mqtt: p.mqtt }) });
 
 /**
  * The control of the cell `key` of a point: { type: 'text' | 'number' | 'select' | 'switch', value, most?, options? }; null
@@ -49,6 +52,7 @@ export function editorOf(p, key) {
     return null;
   }
   const q = p.mqtt;
+  if (key === 'holds') return pick(holdsOf(p), HOLDS);
   if (key === 'topic') return text(q.topic, 300);
   if (key === 'path') return text(q.path, 200);
   if (key === 'qos') return pick(q.qos, QOS);
@@ -81,6 +85,9 @@ export function cellChange(p, key, raw) {
     if (onBits(body.modbus.table)) body.unit = '';
     const found = registerProblems(body.modbus);
     if (found.length) return { said: (found.find((x) => x.field === field) || found[0]).said };
+  } else if (key === 'holds') {
+    body.kind = raw;
+    if (raw !== 'number') body.unit = '';
   } else {
     body.mqtt = { ...p.mqtt, [key]: key === 'qos' || key === 'stale' ? numberOf(raw) : String(raw).trim() };
     const found = topicProblems(body.mqtt, body.name);
@@ -134,8 +141,7 @@ export function newRows(last, own, count) {
   for (let i = 0; i < count; i += 1) {
     let next;
     if (prev?.mqtt) {
-      const kind = isNumber(prev) ? 'number' : prev.kind;
-      next = { name: nextName(prev.name, names), kind, unit: prev.unit || '', mqtt: { ...prev.mqtt, topic: nextTopic(prev.mqtt.topic) } };
+      next = { name: nextName(prev.name, names), kind: holdsOf(prev), unit: prev.unit || '', mqtt: { ...prev.mqtt, topic: nextTopic(prev.mqtt.topic) } };
     } else {
       const name = prev ? nextName(prev.name, names) : names.some((n) => n.toLowerCase() === 'value 1') ? nextName('Value 1', names) : 'Value 1';
       const m = { ...(prev ? prev.modbus : REGISTER) };
@@ -148,4 +154,33 @@ export function newRows(last, own, count) {
     prev = next;
   }
   return { add };
+}
+
+// ---------- what "Find topics" found: values { topic, path, kind, said }
+
+const foundId = (v) => `${v.topic}\n${v.path}`;
+
+/** Them as items of the picker: a topic with one value is one, a JSON message is a folder with its values. What a point of `own` has already is locked. */
+export function foundItems(values, own) {
+  const have = new Set(own.filter((p) => p.mqtt).map((p) => foundId(p.mqtt)));
+  const item = (v, name) => ({ id: foundId(v), name, sub: v.said, search: `${v.topic} ${v.path}`, icon: 'database', ...(have.has(foundId(v)) ? { locked: 'Already there' } : {}) });
+  const topics = new Map();
+  for (const v of values) topics.set(v.topic, [...(topics.get(v.topic) || []), v]);
+  return [...topics].map(([topic, list]) => (list.some((v) => v.path)
+    ? { id: `topic\n\n${topic}`, name: topic, icon: 'folder', kids: list.map((v) => item(v, v.path || 'Whole message')) } : item(list[0], topic)));
+}
+
+/** The new points for the chosen ones, named by the last level of the topic and the path: one that is taken gets the level before too, then a number. */
+export function foundRows(values, own) {
+  const names = own.map((p) => p.name);
+  const taken = (name) => names.some((n) => n.toLowerCase() === name.toLowerCase());
+  return values.map((v) => {
+    const levels = v.topic.split('/').filter(Boolean);
+    const named = (count) => [...levels.slice(-count), v.path].filter(Boolean).join(' ').trim().slice(0, NAME_MOST).trim() || 'Value';
+    let name = named(1);
+    if (taken(name)) name = named(2);
+    if (taken(name)) name = nextName(name, names);
+    names.push(name);
+    return { name, kind: v.kind, unit: '', mqtt: { topic: v.topic, qos: 0, path: v.path, stale: 0 } };
+  });
 }

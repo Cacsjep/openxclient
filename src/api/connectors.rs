@@ -291,7 +291,6 @@ fn point_refusal(why: PointRefused, shown: &str) -> ApiError {
     match why {
         PointRefused::Full => conflict(format!("There are {CONNECTOR_POINTS_AT_MOST} data points of connectors already, the most there may be.")),
         PointRefused::Name => conflict(format!("A data point named “{shown}” exists already.")),
-        PointRefused::Kind => bad("The kind of a data point cannot be changed. Make a new one."),
         PointRefused::Store(said) => fail(StatusCode::INTERNAL_SERVER_ERROR, said),
         _ => not_found("This data point"),
     }
@@ -317,6 +316,9 @@ fn changes_of(before: &Point, after: &Point) -> String {
     }
     if before.unit != after.unit {
         parts.push(format!("unit: {} -> {}", json!(before.unit), json!(after.unit)));
+    }
+    if before.kind != after.kind {
+        parts.push(format!("holds: {} -> {}", json!(before.kind), json!(after.kind)));
     }
     let read = |p: &Point| p.mqtt.as_ref().map_or_else(|| json!(p.modbus), |t| json!(t));
     let (old, new) = (read(before), read(after));
@@ -346,14 +348,11 @@ fn changed_point(app: &App, c: &Connector, before: &Point, asked: PointAsked) ->
     let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST)?;
     let unit = asked.unit.as_deref().map_or_else(|| Ok(before.unit.clone()), unit_of)?;
     let kind = asked.kind.as_deref().map_or(Ok(before.kind), |kind| kind_of(Some(kind)))?;
-    if kind != before.kind {
-        return Err(point_refusal(PointRefused::Kind, &before.shown));
-    }
     let reads = reads_of(c, asked.modbus, asked.mqtt, kind, &name)?;
-    // On or off instead of a number, or the other way round: a node of a rule fits one of them only.
+    // A node of a rule fits what the point holds, and nothing else.
     if reads.kind() != before.kind {
         if let Some(rule) = app.xrules.uses_point(before.id) {
-            return Err(conflict(format!("This data point is used by the rule “{rule}”, so it stays a number or on/off as it is. Take it out of the rule first.")));
+            return Err(conflict(format!("This data point is used by the rule “{rule}”, so what it holds stays as it is. Take it out of the rule first.")));
         }
     }
     Ok((before.id, name, unit, reads))
@@ -519,6 +518,31 @@ pub async fn remove_point(State(app): State<App>, Extension(Who(who)): Extension
         return super::done();
     }
     Ok(Json(json!({ "ok": true, "shown": on })))
+}
+
+#[derive(Deserialize)]
+pub struct Looked {
+    /// With + and # where wanted; none: all topics.
+    filter: Option<String>,
+}
+
+/// `POST /api/connectors/{id}/topics`: listens at the broker for 5 s and keeps nothing. `{ok, values: [{topic, path, kind, said}],
+/// more}`, or `{ok: false, said}` why nothing could be heard.
+pub async fn find_topics(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Looked>) -> R {
+    not_too_often(&me.user, "XRules value readings", READINGS_A_MINUTE)?;
+    let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
+    if c.mqtt().is_none() {
+        return Err(bad("Only an MQTT connector has topics."));
+    }
+    let filter = asked.filter.as_deref().map(str::trim).filter(|f| !f.is_empty()).unwrap_or("#");
+    xmqtt::filter_says(filter).map_err(bad)?;
+    Ok(Json(match app.xrules.find_topics(id, filter).await {
+        Ok(found) => {
+            let values: Vec<Value> = found.values.iter().map(|((topic, path), value)| json!({ "topic": topic, "path": path, "kind": value.kind(), "said": cut(&text_of(value), 200) })).collect();
+            json!({ "ok": true, "values": values, "more": found.more })
+        }
+        Err(said) => json!({ "ok": false, "said": said }),
+    }))
 }
 
 /// `POST /api/connectors/{id}/points/read`: reads the value once and keeps nothing. `{ok, said}` is the value, or why

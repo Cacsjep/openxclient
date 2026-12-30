@@ -4014,6 +4014,7 @@ pub fn routes() -> Router<App> {
         .route("/api/connectors/{id}/points/{point}", put(connectors::change_point).delete(connectors::remove_point))
         .route("/api/connectors/{id}/points/many", post(connectors::many_points))
         .route("/api/connectors/{id}/points/read", post(connectors::read_point))
+        .route("/api/connectors/{id}/topics", post(connectors::find_topics))
         .route("/api/warnings/dismiss", post(warnings::dismiss))
         .route("/api/workschedules", post(save_work_schedule))
         .route("/api/workschedules/{id}", delete(delete_work_schedule))
@@ -12196,7 +12197,7 @@ mod tests {
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await, (409, "This data point is used by the rule “Gate”. Take it out of the rule first.".into()));
         // A register becomes a coil only while no rule counts on a number.
         let coil = change("Load", "coil", 1, &changed["modified"]);
-        assert_eq!(ask(at, "PUT", &path, &me, &coil).await, (409, "This data point is used by the rule “Gate”, so it stays a number or on/off as it is. Take it out of the rule first.".into()));
+        assert_eq!(ask(at, "PUT", &path, &me, &coil).await, (409, "This data point is used by the rule “Gate”, so what it holds stays as it is. Take it out of the rule first.".into()));
         app.xrules.remove(rule.id).unwrap();
         let (status, turned) = ask_json(at, "PUT", &path, &me, &coil).await;
         assert_eq!((status, &turned["kind"], &turned["unit"], &turned["state"]), (200, &json!("switch"), &json!(""), &json!("waiting")), "{turned}");
@@ -12221,7 +12222,8 @@ mod tests {
         let (_, meter) = ask_json(at, "POST", "/api/connectors", &me, &json!({ "name": "Meter", "kind": "modbus", "host": "192.0.2.1", "port": 502 }).to_string()).await;
         let (points, other) = (format!("/api/connectors/{}/points", broker["id"].as_str().unwrap()), format!("/api/connectors/{}/points", meter["id"].as_str().unwrap()));
         let read = format!("{points}/read");
-        for path in [&points, &read] {
+        let topics = format!("/api/connectors/{}/topics", broker["id"].as_str().unwrap());
+        for path in [&points, &read, &topics] {
             assert_eq!(ask(at, "POST", path, &[plain, json_type], "{}").await, (403, ADMIN_ONLY.into()), "{path}");
         }
         let asked = |name: &str, mqtt: Value| json!({ "name": name, "kind": "number", "unit": "%", "mqtt": mqtt }).to_string();
@@ -12235,9 +12237,11 @@ mod tests {
 
         let path = format!("{points}/{}", made["id"].as_str().unwrap());
         let change = |kind: &str, field: &str| json!({ "name": "Battery", "kind": kind, "unit": "%", "mqtt": { "topic": "site/a", "path": field }, "modified": made["modified"] }).to_string();
-        assert_eq!(ask(at, "PUT", &path, &me, &change("switch", "battery")).await, (400, "The kind of a data point cannot be changed. Make a new one.".into()));
-        let (status, changed) = ask_json(at, "PUT", &path, &me, &change("number", "level")).await;
-        assert_eq!((status, &changed["mqtt"]["path"]), (200, &json!("level")), "{changed}");
+        let (status, changed) = ask_json(at, "PUT", &path, &me, &change("switch", "battery")).await;
+        assert_eq!((status, &changed["kind"], &changed["unit"], &changed["state"]), (200, &json!("switch"), &json!(""), &json!("waiting")), "{changed}");
+        let back = json!({ "name": "Battery", "kind": "number", "unit": "%", "mqtt": { "topic": "site/a", "path": "level" }, "modified": changed["modified"] });
+        let (status, changed) = ask_json(at, "PUT", &path, &me, &back.to_string()).await;
+        assert_eq!((status, &changed["kind"], &changed["mqtt"]["path"]), (200, &json!("number"), &json!("level")), "{changed}");
         let (_, listed) = ask_json(at, "GET", "/api/points", &[admin], "").await;
         assert!(listed["points"].as_array().unwrap().iter().any(|p| p["mqtt"]["path"] == "level"), "{listed}");
 
@@ -12257,11 +12261,17 @@ mod tests {
         tell(2);
         assert_eq!(ask_json(at, "POST", &read, &me, &once("volts")).await, (200, json!({ "ok": false, "said": "The message has no “volts”", "message": r#"{"level":21.5}"# })));
         assert_eq!(ask_json(at, "POST", &read, &me, &once("level")).await, (200, json!({ "ok": false, "said": "No message came within 8 s" })));
+        // Topics are looked for: each value of what came, and nothing is made.
+        tell(4);
+        assert_eq!(ask_json(at, "POST", &topics, &me, "{}").await, (200, json!({ "ok": true, "values": [{ "topic": "site/a", "path": "level", "kind": "number", "said": "21.5" }], "more": false })));
+        assert_eq!(ask_json(at, "POST", &topics, &me, r#"{"filter":"refused/#"}"#).await, (200, json!({ "ok": false, "said": "The broker refused the topic" })));
+        assert_eq!(ask(at, "POST", &topics, &me, r#"{"filter":"a#"}"#).await.0, 400);
+        assert_eq!(ask(at, "POST", &format!("/api/connectors/{}/topics", meter["id"].as_str().unwrap()), &me, "{}").await, (400, "Only an MQTT connector has topics.".into()));
         assert_eq!(app.points.list().iter().filter(|p| p.mqtt.is_some()).count(), 1);
 
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
         let audit: Vec<String> = app.store.audit_page("Data point ", 0, 20).0.into_iter().rev().filter(|a| a.success && a.detail.starts_with("Broker / ")).map(|a| a.detail).collect();
-        assert_eq!(audit, ["Broker / Battery: topic site/a, path battery", "Broker / Battery: path: \"battery\" -> \"level\"", "Broker / Battery"]);
+        assert_eq!(audit, ["Broker / Battery: topic site/a, path battery", "Broker / Battery: unit: \"%\" -> \"\"; holds: \"number\" -> \"switch\"", "Broker / Battery: unit: \"\" -> \"%\"; holds: \"switch\" -> \"number\"; path: \"battery\" -> \"level\"", "Broker / Battery"]);
     }
 
     #[tokio::test]

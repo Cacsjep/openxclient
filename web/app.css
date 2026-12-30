@@ -723,7 +723,7 @@
   .cam-ctl > .chips { justify-content: flex-end; } .cam-ctl > ak-field[rows] { width: 100%; }
   /* the one picker (picker.js): rows and search of 13 px, a tick of 16 px, a dialog and a list a fifth larger than a form */
   .pk { font-size: 13px; }
-  dialog.ak-dialog:has(> .ak-body > .pk) { width: min(768px, calc(100vw - 32px)); }
+  dialog.ak-dialog:has(> .ak-body > :is(.pk, .xr-found)) { width: min(768px, calc(100vw - 32px)); }
   dialog.ak-dialog:has(> .ak-body > .pk-form) { width: min(960px, 92vw); }
   .pk-list { position: relative; height: 312px; overflow-y: auto; border-radius: var(--r); background: var(--group); padding: 4px; display: flex; flex-direction: column; gap: 1px; outline: 0; }
   .pk.alone .pk-list { height: clamp(312px, 56vh, 620px); }
@@ -2455,6 +2455,7 @@ ak-dialog.xr-dlg.xr-helped dialog.ak-dialog { width: min(940px, calc(100vw - 32p
 .xr-filled > .ak-in svg { width: 15px; height: 15px; }
 /* The node's own buttons at the left of the dialog's foot, with what came of them. */
 .xr-runbar { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
+.xr-listen { display: flex; align-items: center; gap: 8px; } .xr-found > .pk .pk-list { height: clamp(220px, 46vh, 540px); } .xr-listen > ak-field { flex: 0 1 260px; } .xr-listen > .pill { flex: none; }
 .xr-got { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; } .xr-got.bad { color: var(--red); }
 /* The help of a kind, on demand. */
 .xr-help { flex: 45 1 0; min-width: 0; overflow: auto; padding: 12px 14px; border-radius: var(--r); background: var(--group); font-size: 13px; }

@@ -17,6 +17,8 @@ export const lower = (id) => String(id ?? '').toLowerCase();
 /** A day of a rule in words. */
 export const ruleDay = (d, how) => dayWord(d % 7, how);
 export const daysList = (days) => (days?.length ? [...days].sort((a, b) => a - b).map((d) => ruleDay(d)).join(', ') : '');
+/** What a data point holds. */
+export const KIND_WORDS = { number: 'Number', switch: 'On or off', text: 'Text' };
 export const RELATIONS = { above: 'Above', below: 'Below', equal: 'Equal to', atleast: 'At least', atmost: 'At most' };
 /** The names of the values the "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and the "Data point changes" nodes give, each once. */
 export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (['hook', 'mqtt', 'metadata'].includes(n.kind) ? (n.picks || []).map((p) => p.name) : n.kind === 'changed' ? [n.name] : [])).filter(Boolean))];

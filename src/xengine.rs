@@ -428,8 +428,8 @@ struct Line {
     refused: HashSet<String>,
     /// Messages the broker has not confirmed yet, by packet id. At most one for each run.
     waiting: HashMap<u16, oneshot::Sender<Result<String, String>>>,
-    /// The data points that hear a topic, with the topic and path each had when it was last looked at.
-    points: HashMap<Uuid, (String, String)>,
+    /// The data points that hear a topic, with the topic and path each had and what it held when it was last looked at.
+    points: HashMap<Uuid, (String, String, PointKind)>,
     /// What was wanted then, when the connector was last changed and how often it was switched or
     /// changed in more than its name.
     wanted: BTreeSet<(String, u8)>,
@@ -1500,6 +1500,12 @@ impl XRules {
         xmqtt::hear(&broker, &topic.topic, topic.qos).await
     }
 
+    /// What comes at the broker of a connector for some seconds, for who looks for topics: nothing is kept.
+    pub async fn find_topics(&self, connector: Uuid, filter: &str) -> Result<xmqtt::Found, String> {
+        let broker = self.usable(&connector.to_string())?.mqtt().ok_or(NO_CONNECTOR)?;
+        xmqtt::find(&broker, filter).await
+    }
+
     /// The connectors a connection is held for: every MQTT connector that is on, also one no rule
     /// uses, so that "Connected" is known.
     fn wanted_brokers(&self) -> HashSet<Uuid> {
@@ -1727,9 +1733,9 @@ impl XRules {
                     line.waiting.retain(|_, answer| !answer.is_closed());
                     let listening = self.listening(id);
                     let points = self.points.read_points(id);
-                    let hearing: Vec<(Uuid, &xmqtt::Topic)> = points.iter().filter_map(|p| Some((p.id, p.mqtt.as_ref()?))).collect();
+                    let hearing: Vec<(Uuid, &xmqtt::Topic, PointKind)> = points.iter().filter_map(|p| Some((p.id, p.mqtt.as_ref()?, p.kind))).collect();
                     let nodes = listening.iter().filter_map(|(rule, at)| waiting_of(rule.nodes.get(*at)?)).map(|w| (w.topic.as_str(), w.qos));
-                    let wanted: BTreeSet<(String, u8)> = nodes.chain(hearing.iter().map(|(_, t)| (t.topic.as_str(), t.qos))).map(|(topic, qos)| (topic.to_string(), qos)).collect();
+                    let wanted: BTreeSet<(String, u8)> = nodes.chain(hearing.iter().map(|(_, t, _)| (t.topic.as_str(), t.qos))).map(|(topic, qos)| (topic.to_string(), qos)).collect();
                     // Switched off and on, or changed in more than its name, on the same connection: every point is
                     // new, so that a kept message comes again.
                     let restarts = self.connectors.restarts(id);
@@ -1743,8 +1749,8 @@ impl XRules {
                     (line.modified, line.wanted) = (Some(modified), wanted);
                     // A point that is new or starts over: what is subscribed already and covers its topic is asked
                     // for again, so that a kept message comes.
-                    let now: HashMap<Uuid, (String, String)> = hearing.iter().map(|(point, t)| (*point, (t.topic.clone(), t.path.clone()))).collect();
-                    let mut anew: HashSet<String> = now.iter().filter(|(point, of)| line.points.get(*point) != Some(*of)).flat_map(|(_, (topic, _))| line.subscribed.keys().filter(move |filter| xmqtt::covers(filter, topic))).cloned().collect();
+                    let now: HashMap<Uuid, (String, String, PointKind)> = hearing.iter().map(|(point, t, kind)| (*point, (t.topic.clone(), t.path.clone(), *kind))).collect();
+                    let mut anew: HashSet<String> = now.iter().filter(|(point, of)| line.points.get(*point) != Some(*of)).flat_map(|(_, (topic, ..))| line.subscribed.keys().filter(move |filter| xmqtt::covers(filter, topic))).cloned().collect();
                     anew.extend(again);
                     line.points = now;
                     // The new ones first: nothing is missed while one topic takes the place of another.
@@ -1772,7 +1778,7 @@ impl XRules {
                     }
                     line.subscribed = topics;
                     line.subscribed.extend(kept);
-                    for (point, topic) in &hearing {
+                    for (point, topic, _) in &hearing {
                         if topic.stale > 0 && heard.get(point).is_some_and(|at| at.elapsed() >= SECOND * 60 * topic.stale) {
                             self.points.not_current(*point, false);
                         }
@@ -4385,6 +4391,16 @@ mod tests {
         until("asked for the change", || stand.subscribed().len() == 3).await;
         stand.send("site/a", r#"{"a":3}"#, true);
         until("filled", || points.values().get(&level) == Some(&Now::Number(3.0))).await;
+        // So does one that is to hold something else, and the kept message is asked for again.
+        {
+            let _editing = hub.store.editing();
+            let topic = xmqtt::Topic { topic: "site/a".into(), path: "a".into(), ..Default::default() };
+            hub.points.edit_read_points(vec![(level, "Level".into(), "kW".into(), Reads::Mqtt(PointKind::Text, topic))]).unwrap();
+        }
+        assert_eq!((state_at(&points, level), points.get(level).unwrap().unit), (State::Waiting, String::new()));
+        until("asked for the text", || stand.subscribed().len() == 4).await;
+        stand.send("site/a", r#"{"a":3}"#, true);
+        until("a text", || points.values().get(&level) == Some(&Now::Text("3".into()))).await;
         // Another topic is another thing: it starts over.
         {
             let _editing = hub.store.editing();

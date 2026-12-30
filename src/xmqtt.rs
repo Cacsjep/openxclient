@@ -27,6 +27,11 @@ pub const PACKET_AT_MOST: usize = 128 * 1024;
 pub const WITHIN: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 /// How long the one message is waited for that is read by hand.
 const HEARD_WITHIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 8 });
+/// How long is listened when topics are looked for.
+const FIND_FOR: Duration = Duration::from_millis(if cfg!(test) { 400 } else { 5000 });
+/// The values of one such search, and of one message in it.
+const FOUND_AT_MOST: usize = 2000;
+const FOUND_IN_ONE: usize = 200;
 pub const NONE_CAME: &str = "No message came within 8 s";
 pub const REFUSED_TOPIC: &str = "The broker refused the topic";
 /// After how many seconds without a packet a broker takes a connection for broken (times 1.5).
@@ -324,6 +329,15 @@ fn wildcards_ok(filter: &str) -> bool {
         }
     }
     true
+}
+
+/// What topics are looked for with, or why not.
+pub fn filter_says(filter: &str) -> Result<(), &'static str> {
+    let fits = !filter.is_empty() && filter.chars().count() <= TOPIC_AT_MOST && !filter.chars().any(char::is_control);
+    if !fits || !wildcards_ok(filter) || filter.split('/').next() == Some("$share") {
+        return Err("Topics are looked for with a topic of 1 to 300 characters: + stands for one whole level, # at the end for all below.");
+    }
+    Ok(())
 }
 
 /// Whether it is one topic, as a message is sent to.
@@ -822,6 +836,79 @@ pub async fn hear(broker: &Broker, topic: &str, qos: u8) -> Result<Vec<u8>, Stri
     heard
 }
 
+/// The values that came while topics were looked for, by topic and path, each as a data point would hold it.
+#[derive(Debug, Default)]
+pub struct Found {
+    pub values: BTreeMap<(String, String), Now>,
+    /// There were more than are kept.
+    pub more: bool,
+}
+
+/// The paths of the values in a JSON document, the first `FOUND_IN_ONE`.
+fn paths_in(json: &Value, path: &str, depth: usize, out: &mut Vec<String>) {
+    if out.len() >= FOUND_IN_ONE || depth > 16 {
+        return;
+    }
+    match json {
+        Value::Object(fields) => fields.iter().for_each(|(key, inner)| paths_in(inner, &if path.is_empty() { key.clone() } else { format!("{path}.{key}") }, depth + 1, out)),
+        Value::Array(items) => items.iter().enumerate().for_each(|(at, inner)| paths_in(inner, &format!("{path}[{at}]"), depth + 1, out)),
+        _ => out.push(path.to_string()),
+    }
+}
+
+/// The values of one message with their paths: of JSON each one in it, else the message itself. What no path leads to is left out.
+fn values_in(topic: &str, payload: &[u8]) -> Vec<(String, Now)> {
+    let message = Arrived::new(topic, payload);
+    let mut paths = vec![];
+    match &message.json {
+        Some(json) if json.is_object() || json.is_array() => paths_in(json, "", 0, &mut paths),
+        _ => paths.push(String::new()),
+    }
+    let kinds = [PointKind::Number, PointKind::Switch, PointKind::Text];
+    paths.into_iter().filter_map(|path| {
+        let mut one = Topic { topic: topic.to_string(), path, ..Topic::default() };
+        one.tidy_and_check("").ok()?;
+        let value = kinds.iter().find_map(|kind| one.value(&message, *kind).ok())?;
+        Some((one.path, value))
+    }).collect()
+}
+
+async fn gather(open: &mut Open, filter: &str, found: &mut Found) -> Result<(), String> {
+    let id = open.id();
+    open.write(&subscribe(id, filter, 0)).await?;
+    loop {
+        while let Some(packet) = open.packet()? {
+            match packet {
+                Packet::Publish { topic, payload, .. } if matches(filter, &topic) => {
+                    for (path, value) in values_in(&topic, &payload) {
+                        let key = (topic.clone(), path);
+                        if found.values.len() < FOUND_AT_MOST || found.values.contains_key(&key) {
+                            found.values.insert(key, value);
+                        } else {
+                            found.more = true;
+                        }
+                    }
+                }
+                Packet::Suback { codes, .. } if codes.first() == Some(&0x80) => return Err(REFUSED_TOPIC.to_string()),
+                _ => {}
+            }
+        }
+        open.read().await?;
+    }
+}
+
+/// What comes for some seconds under `filter`, kept or new, over a connection of its own.
+pub async fn find(broker: &Broker, filter: &str) -> Result<Found, String> {
+    let mut open = own(broker, tokio::time::Instant::now() + WITHIN).await?;
+    let mut found = Found::default();
+    let ended = tokio::time::timeout(FIND_FOR, gather(&mut open, filter, &mut found)).await;
+    open.close().await;
+    match ended {
+        Ok(Err(said)) if found.values.is_empty() => Err(said),
+        _ => Ok(found),
+    }
+}
+
 /// A connection of its own for one try or one message.
 pub async fn once(broker: &Broker, message: Option<&Message>) -> Result<(), String> {
     let by = tokio::time::Instant::now() + WITHIN;
@@ -1184,6 +1271,44 @@ pub(crate) mod tests {
         assert_eq!(hear(&settings, "quiet", 0).await, Err(NONE_CAME.to_string()));
         assert_eq!(hear(&settings, "refused/a", 0).await, Err(REFUSED_TOPIC.to_string()));
         assert_eq!((stand.published(), stand.disconnects()), (vec![], 3), "no status topic");
+    }
+
+    #[test]
+    fn every_value_of_a_message_is_found_with_its_path_and_what_it_would_hold() {
+        let of = |payload: &str| values_in("a", payload.as_bytes());
+        let text = |t: &str| Now::Text(t.into());
+        assert_eq!(of("21.5"), [(String::new(), Now::Number(21.5))]);
+        assert_eq!(of("on"), [(String::new(), Now::Switch(true))]);
+        assert_eq!(of("Open until 18:00"), [(String::new(), text("Open until 18:00"))]);
+        assert_eq!(of(r#"{"b":{"low":false,"level":87},"list":[1,{"x":"y"}],"none":null,"a b":{"/":1}}"#).into_iter().filter(|(path, _)| !path.contains(' ')).collect::<Vec<_>>(),
+            [("b.low".into(), Now::Switch(false)), ("b.level".into(), Now::Number(87.0)), ("list[0]".into(), Now::Number(1.0)), ("list[1].x".into(), text("y"))]);
+        assert!(of("").is_empty() && of("{}").is_empty() && values_in("a", &[0xff, 0xfe]).is_empty());
+        assert_eq!(of(&format!("[{}1]", "1,".repeat(300))).len(), FOUND_IN_ONE);
+    }
+
+    #[tokio::test]
+    async fn topics_are_looked_for_over_a_connection_of_its_own() {
+        let stand = broker::stand_in().await;
+        let settings = at(stand.port);
+        let teller = stand.clone();
+        let told = tokio::spawn(async move {
+            while teller.subscribed().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            teller.send("site/a", r#"{"t":1}"#, true);
+            teller.send("site/a", r#"{"t":2,"on":true}"#, false);
+            teller.send("other/b", "5", false);
+        });
+        let found = find(&settings, "site/#").await.unwrap();
+        told.await.unwrap();
+        assert_eq!(found.values.into_iter().collect::<Vec<_>>(), [(("site/a".into(), "on".into()), Now::Switch(true)), (("site/a".into(), "t".into()), Now::Number(2.0))]);
+        assert!(!found.more && find(&settings, "quiet").await.unwrap().values.is_empty());
+        assert_eq!(find(&settings, "refused/#").await.unwrap_err(), REFUSED_TOPIC);
+        assert_eq!((stand.published(), stand.disconnects()), (vec![], 3), "no status topic");
+        assert!(filter_says("#").is_ok() && filter_says("site/+/a").is_ok());
+        for wrong in ["", "a#", "#/a", "a\nb", "$share/g/a"] {
+            assert!(filter_says(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]

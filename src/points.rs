@@ -92,7 +92,7 @@ impl Reads {
     fn same_thing(&self, other: &Reads) -> bool {
         match (self, other) {
             (Reads::Modbus(a), Reads::Modbus(b)) => a.same_thing(b),
-            (Reads::Mqtt(_, a), Reads::Mqtt(_, b)) => (&a.topic, &a.path) == (&b.topic, &b.path),
+            (Reads::Mqtt(holds, a), Reads::Mqtt(other, b)) => (holds, &a.topic, &a.path) == (other, &b.topic, &b.path),
             _ => false,
         }
     }
@@ -664,16 +664,11 @@ impl Points {
             let held = self.held();
             for (at, (id, name, unit, reads)) in changes.into_iter().enumerate() {
                 let Some(mut p) = held.points.get(&id).filter(|p| p.reads().is_some()).cloned() else { return Err((at, Refused::Gone)) };
-                // A register may become a coil and the other way round; what a topic holds stays.
-                if p.kind != reads.kind() {
-                    if p.modbus.is_none() {
-                        return Err((at, Refused::Kind));
-                    }
-                    p.kind = reads.kind();
-                }
+                let before = p.reads();
+                // A register may become a coil and the other way round, and a topic may hold something else.
+                p.kind = reads.kind();
                 let renamed = p.name != name;
                 let unit = if p.kind == PointKind::Number { unit } else { String::new() };
-                let before = p.reads();
                 let another = !before.as_ref().is_some_and(|b| b.same_thing(&reads));
                 if renamed || p.unit != unit || before.as_ref() != Some(&reads) {
                     let (modbus, mqtt) = reads.split();
