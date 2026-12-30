@@ -74,7 +74,25 @@ export function openLink(e, name, el) {
   else if (!S.viewingOnly) settings(e, name);
 }
 
-const openPicture = (id) => formDialog({ title: 'Picture', wide: true, body: [h('img', { src: PICTURE(id), alt: 'Picture', class: 'fm-large' })], primary: { label: 'Close', run: () => {} }, cancel: null });
+/** The picture as large as the window lets it be; one that is larger still shows its real size at a press, to scroll. */
+function openPicture(id) {
+  const img = h('img', { src: PICTURE(id), alt: 'Picture' });
+  const box = h('button', { class: 'fm-large', type: 'button', onclick: () => {
+    const full = box.classList.contains('is-full');
+    if (!full && img.naturalWidth <= img.clientWidth) return; // all of it is shown already
+    box.classList.toggle('is-full', !full);
+    look();
+  } }, img);
+  const look = () => {
+    const full = box.classList.contains('is-full');
+    const more = full || img.naturalWidth > img.clientWidth;
+    box.classList.toggle('is-more', more);
+    box.setAttribute('aria-label', !more ? 'Picture' : full ? 'Fit the picture to the window' : 'Show the picture in real size');
+  };
+  const sized = new ResizeObserver(look);
+  sized.observe(img);
+  formDialog({ title: 'Picture', body: [box], primary: { label: 'Close', run: () => {} }, cancel: null }).then(() => sized.disconnect());
+}
 const readers = { may: mayOpen, onLink: openLink, onPicture: openPicture };
 
 // ---------- what is done to a thread

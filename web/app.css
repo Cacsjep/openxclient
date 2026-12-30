@@ -2633,7 +2633,11 @@ p.bad.xr-none, .xr-note.bad { color: var(--red); }
   .fm-text blockquote { margin: 0 0 9px; padding: 2px 12px; border-left: 3px solid var(--sep); color: var(--sec); }
   .fm-text img { display: block; max-width: min(100%, 460px); max-height: 320px; margin: 4px 0 9px; border-radius: 10px; }
   .fm-pic { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 10px; } .fm-pic:focus-visible { outline: 2px solid var(--accent); }
-  .fm-large { width: 100%; border-radius: 10px; }
+  dialog.ak-dialog:has(> .ak-body > .fm-large) { width: fit-content; min-width: min(320px, calc(100vw - 32px)); max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); }
+  .ak-dialog > .ak-body:has(> .fm-large) { overflow: auto; }
+  .fm-large { display: block; flex: none; width: fit-content; margin: 0 auto; padding: 0; border: 0; background: none; cursor: default; } .fm-large.is-more { cursor: zoom-in; } .fm-large.is-full { margin: 0; cursor: zoom-out; }
+  .fm-large img { display: block; max-width: calc(100vw - 72px); max-height: calc(100vh - 190px); border-radius: 10px; } .fm-large.is-full img { max-width: none; max-height: none; }
+  .fm-large:focus-visible { outline: 2px solid var(--accent); }
   .fm-text ul.fm-todo { list-style: none; padding-left: 26px; }
   .fm-todo > li { position: relative; }
   .fm-ed .fm-todo > li::before, .fm-tick { content: ''; position: absolute; left: -26px; top: 2px; width: 16px; height: 16px; padding: 0; box-sizing: border-box; border: 1.5px solid var(--sec); border-radius: 5px; background: none; cursor: pointer; }

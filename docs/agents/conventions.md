@@ -1791,7 +1791,7 @@ and deletions show). A thread that could not be read is asked for again. Menu of
   editor learns is said there too); Ctrl+Enter sends, Ctrl+Space ticks an entry being typed. Paste and drop give plain text or a
   picture (copied text wins over a picture that comes with it; nothing can be dragged inside the editor). A picture is made
   smaller (1600 pixels) and drawn anew before it is sent, so nothing of the file but the picture goes; where it becomes a
-  JPEG, what was clear is white. While one is uploaded nothing is sent ("A picture is still being uploaded."). A post
+  JPEG, what was clear is white. A press on a picture of a post shows it as large as the window lets it be, a further press in real size. While one is uploaded nothing is sent ("A picture is still being uploaded."). A post
   changed by somebody else while it is edited: "Save again", or, when its text changed and the edit holds a link that was
   not opened for the author, "copy your text and edit again". The stored form is that of 2.5.
 - **"@" is for people, "#" for things.** "@" opens a list at the caret where a word begins; typing filters it, Enter or

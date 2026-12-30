@@ -45,7 +45,7 @@ A thread can be renamed by its author, or by an administrator.
 Nobody changes the words of somebody else, administrators included. Deleting a post is noted in
 [Activity](../../guide/activity-log/) with whose it was.
 
-The editor has headlines, bold, italic, four colours, lists, to-do lists and pictures. Paste or drop a picture, or press the button for it.
+The editor has headlines, bold, italic, four colours, lists, to-do lists and pictures. Paste or drop a picture, or press the button for it. A click on a picture in a post shows it large, a second click in real size when it is larger than the window.
 The **?** at the right end of the bar shows how everything is written, with examples. **Ctrl+Enter** sends. A post is sent once its pictures are uploaded.
 
 A reply you typed but did not send stays while the page is open, and signing out asks before it is lost. If the thread is
