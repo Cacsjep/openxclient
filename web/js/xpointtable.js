@@ -52,7 +52,9 @@ export function pointTable() {
   let chosenSign = '';
 
   const columns = () => COLUMNS[kind];
-  const now = (pid) => latest.get(pid) || pointsOf(id).find((p) => String(p.id) === pid);
+  /** The point as last stored: the answer of its save where the list is still older. */
+  const stored = (of, pid) => latest.get(pid) || pointsOf(of).find((p) => String(p.id) === pid);
+  const now = (pid) => stored(id, pid);
   const visible = () => [...body.rows].filter((tr) => !tr.hidden);
   const valueRows = () => visible().filter((tr) => tr.dataset.pinned === undefined);
 
@@ -153,6 +155,7 @@ export function pointTable() {
     const focused = table.contains(document.activeElement) ? document.activeElement : null;
     for (const listed of list) {
       const pid = String(listed.id);
+      if (Date.parse(listed.modified) >= Date.parse(latest.get(pid)?.modified)) latest.delete(pid); // the list has it now
       const p = latest.get(pid) || listed;
       seen.add(pid);
       let row = rows.get(pid);
@@ -172,6 +175,7 @@ export function pointTable() {
       if (editing?.pid === pid) editing = null; // deleted elsewhere
       row.tr.remove();
       rows.delete(pid);
+      latest.delete(pid);
       selected.delete(pid);
     }
     // Never under an edit: a row that moves loses its focus.
@@ -300,16 +304,15 @@ export function pointTable() {
     failed.delete(k);
     pending.set(k, value);
     const run = async () => {
-      const p = latest.get(pid) || pointsOf(of).find((x) => String(x.id) === pid);
+      const p = stored(of, pid);
       const c = p && cellChange(p, key, value);
       let said = c ? c.said : 'This data point is gone.';
       if (c?.changed) {
         try { latest.set(pid, await put(`connectors/${of}/points/${pid}`, { ...c.body, modified: p.modified })); } catch (e) { said = e.message; }
       }
       if (pending.get(k) === value) pending.delete(k);
-      if (said) refused(of, pid, key, value, said, name);
-      await loadPoints();
-      latest.delete(pid);
+      if (said && !pending.has(k)) refused(of, pid, key, value, said, name); // else another value is on its way already
+      await loadPoints(); // a later reading may have taken its place, so `latest` stays until the list has it
       if (of === id) redraw(pid);
     };
     queues.set(pid, (queues.get(pid) || Promise.resolve()).then(run));
@@ -489,7 +492,7 @@ export function pointTable() {
       await settled();
       const change = [];
       for (const pid of list) {
-        const p = pointsOf(of).find((x) => String(x.id) === pid);
+        const p = stored(of, pid);
         if (!p || !editorOf(p, key)) continue;
         const c = cellChange(p, key, String(control.value ?? ''));
         if (c.said) throw new Error(`“${p.name}”: ${c.said}`);
