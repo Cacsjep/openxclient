@@ -489,21 +489,34 @@ Rules and alarm definitions in detail:
 #### 4.5.4 The Overview and the pages of the areas
 
 **The Overview** (`statusPage`, `.ov-*`): 1280 px, centred, following the page width by container
-queries (under 900 px figures 2×2 and columns stacked, thinner under 560 and 380 px). No head line (owner's decision,
-2026-12-18); **one band of four figures of one anatomy** (label with icon, number with
+queries (under 900 px figures 2×2, the three cards in one column and the bit rates left out; thinner under 560 and 380 px).
+No head line (owner's decision, 2026-12-18). **One band of four figures of one anatomy** (label with icon, number with
 unit, thin meter, a state line with icon): cameras online of the enabled, recording servers connected,
-fullest storage, device licences; then "Recording servers" (a row per server with its first storage, then a row for each other storage, recording storages before archives
-as the service sends them, the server named once (`data-follows`, so sorting keeps them under it); Incoming and Recorded, the bit rates of all its streams and of the recording streams of the cameras recording now (`RecordingStream` names the stream set up for recording, also while nothing is recorded); the reason under one not connected),
-"Failover and mobile servers" (only when there are any; out of what the tree last read, `otherServersCard`; a mobile server with its `Version`,
-a failover server has none in Milestone) and "Cameras" (bar and a key per
-state that opens the list below); for administrators "Users and roles" and "Work schedules" as rows with
-numbers and, where there are some, "Connectors" of XRules (`connectorsCard`, owner, 2026-12-30: a row each with its state, those in trouble first, eight at most; out of the list the tree keeps current), for others the two system cards side by side; under "Cameras", for administrators, "Smart/Management/OXC Client users" (`connectedCard`: who uses the Smart Client, the Management Client or OpenXClient (owner, 2026-12-30) now, no services and no integrations (owner's decision, 2026-12-21),
-a row like those of Mobile users: the name left, right the number of connections where there are several, the client and the address; it scrolls when it gets long; no list of Milestone: one calm line why, under the rows of OpenXClient), and below it, while there is a mobile server, "Mobile users" (a row per
-user of the mobile app or Web Client with the bandwidth out and in, the server's name when there are several; pressed, the mobile server's page;
-nobody: one calm line; nothing read: no card). **No "Needs attention" list**: what is wrong is
-said where it belongs (figure state, server or storage row, camera keys, warning row; a source that is
-down is a banner above). Status colour never stands alone (icon and words); numbers keep the text
-colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<state>`) for one listener;
+fullest storage, device licences. Then **one card "Servers" over the whole width**, then **one line of up to three cards
+of equal width**: "Connected now", "Users and roles", "Connectors" (owner, 2026-12-30).
+- **Servers**: a table with one row per recording server, all its storages in the one storage cell, a line each (name,
+  how long it keeps, bar, how full with the warning icon; recording storages before archives as the service sends them;
+  one that is not available says so; under 900 px without how long it keeps, under 560 px without the bar). Incoming and Recorded are the bit rates of
+  all its streams and of the recording streams of the cameras recording now (`RecordingStream` names the stream set up
+  for recording, also while nothing is recorded). The reason stands under a server that is not connected (`data-follows`,
+  so sorting keeps it there). Under the table, after a line, the failover and mobile servers as rows (`otherServerRows`,
+  out of what the tree last read; a mobile server with its `Version`, a failover server has none in Milestone), a mobile
+  server for administrators with how many use it and what goes out while somebody does.
+- **Connected now** (administrators; `connectedCard`): who uses the Smart Client, the Management Client or OpenXClient
+  (owner, 2026-12-30) now, no services and no integrations (owner's decision, 2026-12-21), a row each: the name left,
+  right the number of connections where there are several, the client and the address. Then, in the same list, a row per
+  user of the mobile app or Web Client: "Mobile app", the bit rate that goes out and over how many connections, the
+  server's name under the name when users of several are listed; pressed, the mobile server's page. It scrolls when it
+  gets long. A mobile server read over http is warned about on top. No list of Milestone: one calm line why, under the
+  rows; nobody at all: one calm line; nothing read: no card.
+- **Users and roles** (administrators): Users, Roles, User groups and Work schedules as rows with numbers, one quiet row
+  with who is on shift, who is deactivated and the next change while there are schedules, and the warnings.
+- **Connectors** of XRules (administrators, where there are some; `connectorsCard`, owner, 2026-12-30: a row each with its
+  state, those in trouble first, eight at most; out of the list the tree keeps current).
+
+**No "Needs attention" list**: what is wrong is said where it belongs (figure state, server or storage row, warning row;
+a source that is down is a banner above). Status colour never stands alone (icon and words); numbers keep the text
+colour. Everything pressed has a `data-act` (`go:<page>`, `cams:<state>`) for one listener;
 **new figures are written into the elements that are there** (`morph`).
 
 **Certificate Status** (owner, 2026-12-30): a button of the Overview left of "Statistics", for administrators, no page and no

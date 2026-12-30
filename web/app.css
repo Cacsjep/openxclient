@@ -326,8 +326,8 @@
   .cert-key { flex: none; width: 150px; font-size: 13px; } .cert-value { overflow-wrap: anywhere; } .cert-print { font-family: var(--mono, monospace); font-size: 11px; }
   .cert-part { display: flex; flex-direction: column; gap: 12px; } .cert-pick { display: flex; flex-direction: column; gap: 6px; font-size: 13px; } .cert-pick .sub { display: block; color: var(--sec); font-size: 12px; }
   .cert-file { font: inherit; color: inherit; max-width: 100%; }
-  /* overview: one measure, centred; a head line, four figures of one anatomy, the detail in two columns.
-     The bands follow the width of the page (the side can be dragged), not that of the window. */
+  /* overview: one measure, centred; four figures of one anatomy, the servers over the whole width, up to three cards in a line
+     (the area pages have their cards in two columns). The bands follow the width of the page (the side can be dragged), not that of the window. */
   .page.wide.ov-page { max-width: 1280px; container: ov / inline-size; }
   /* One look each (ui.js): a state with its icon and word (said), a chip that names a thing (tag, tags), a thin bar of parts (shareBar). */
   .said { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 500; white-space: nowrap; }
@@ -372,12 +372,12 @@
   .ov-note { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 18px; color: var(--sec); font-size: 12px; } .ov-note svg { width: 14px; height: 14px; }
   .ov-cols { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 14px; align-items: start; }
   .ov-stack { display: grid; gap: 14px; min-width: 0; align-items: start; }
-  .ov.solo .ov-cols { grid-template-columns: minmax(0, 1fr); } .ov.solo .ov-stack { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
+  .ov-three { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
   /* The table is a grid whose rows share its columns: a row can be pressed as a whole, a line under it reaches across, and a narrow page drops columns. */
-  .ov-table { display: grid; grid-template-columns: minmax(0, 26fr) minmax(0, 13fr) minmax(0, 13fr) minmax(0, 13fr) minmax(0, 35fr); margin-top: 8px; }
+  .ov-table { display: grid; grid-template-columns: minmax(0, 23fr) minmax(0, 11fr) minmax(0, 12fr) minmax(0, 12fr) minmax(0, 42fr); margin-top: 8px; }
   .ov-table :is(thead, tbody) { display: contents; }
   .ov-table tr { position: relative; display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; }
-  .ov-table tbody tr:not(.ov-why, .ov-also) { border-top: 1px solid var(--sep); } .ov-table tr.ov-also td { padding-top: 0; } .ov-table tbody tr:hover, .ov-table tbody tr.has-why:hover + .ov-why, .ov-table tbody tr:has(+ .ov-why:hover) { background: var(--group-hover); }
+  .ov-table tbody tr:not(.ov-why) { border-top: 1px solid var(--sep); } .ov-table tbody tr:hover, .ov-table tbody tr.has-why:hover + .ov-why, .ov-table tbody tr:has(+ .ov-why:hover) { background: var(--group-hover); }
   .ov-table :is(th, td) { display: block; min-width: 0; padding: 10px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
   .ov-table th { padding-block: 6px; color: var(--sec); font-size: 12px; font-weight: 500; }
   .ov-table :is(th, td):first-child { padding-left: 18px; } .ov-table :is(th, td):last-child { padding-right: 18px; }
@@ -388,28 +388,30 @@
   .ov-server .ov-two { min-width: 0; } .ov-server strong { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
   .cert-status .ov-rows { padding-inline: 0; } .cert-status .ov-row { padding-inline: 0; } .cert-status .ov-val { flex: none; max-width: 45%; text-align: right; }
   .ov-two { display: grid; } .ov-two small { overflow: hidden; text-overflow: ellipsis; color: var(--sec); font-size: 12px; }
-  .ov-sto { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
-  .ov-sto small { overflow: hidden; text-overflow: ellipsis; color: var(--sec); font-size: 12px; } .ov-sto b { display: inline-flex; align-items: center; gap: 4px; font-weight: 650; font-variant-numeric: tabular-nums; } .ov-sto b svg { width: 14px; height: 14px; }
-  .ov-sto .share-bar { grid-column: 1 / -1; }
+  /* The storages of a server, a line each: name, how long it keeps, the bar, how full. */
+  .ov-stos { display: grid; grid-template-columns: minmax(0, 170px) 52px minmax(64px, 1fr) 62px; gap: 6px 10px; align-items: center; font-size: 12px; cursor: pointer; }
+  .ov-stos > * { position: relative; min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* over .ov-server::after, so their tips are reached */
+  .ov-stos small { color: var(--sec); font-size: 12px; text-align: right; } .ov-gone { grid-column: span 2; color: var(--sec); }
+  .ov-stos b { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; font-weight: 650; font-variant-numeric: tabular-nums; } .ov-stos b svg { width: 14px; height: 14px; }
+  .ov-table + .ov-rows { margin-top: 4px; border-top: 1px solid var(--sep); } /* the failover and mobile servers under the recording servers */
   /* Why a recording server is not connected: under its row, as part of it. */
   .ov-table tr.has-why td { padding-bottom: 4px; } .ov-table tr.ov-why td { grid-column: 1 / -1; padding-top: 0; white-space: normal; color: var(--sec); font-size: 12px; } .ov-why td > span { display: flex; align-items: flex-start; gap: 8px; } .ov-why svg { width: 14px; height: 14px; margin-top: 1px; }
   .ov-split { padding: 12px 18px 4px; } .ov-split .share-bar { height: 8px; } .ov-split .share-bar > i { border-radius: 4px; }
   .ov-legend { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0 4px; padding: 0 6px; }
-  .ov.solo .ov-legend { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ov-key { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: 8px 12px; border: 0; border-radius: var(--r); background: none; color: var(--text); font: inherit; text-align: left; }
   .ov-key span { display: flex; align-items: center; gap: 6px; max-width: 100%; color: var(--sec); font-size: 12px; white-space: nowrap; } .ov-key b { font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
   @container ov (max-width: 900px) {
     .ov-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .ov-fig:nth-child(odd) { box-shadow: none; } .ov-fig:nth-child(n+3) { border-top: 1px solid var(--sep); }
-    .ov-cols, .ov.solo .ov-stack { grid-template-columns: minmax(0, 1fr); }
-    .ov-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .ov.solo .ov-legend { grid-auto-flow: column; grid-template-columns: none; }
+    .ov-cols { grid-template-columns: minmax(0, 1fr); }
+    .ov-three { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
+    .ov-stos { grid-template-columns: minmax(0, 170px) minmax(48px, 1fr) 62px; } .ov-stos small { display: none; } .ov-gone { grid-column: auto; }
     .ov-table .ov-wide { display: none; }
     .ov-table { grid-template-columns: minmax(0, 36fr) minmax(0, 20fr) minmax(0, 44fr); }
   }
   @container ov (max-width: 560px) {
-    .ov-side { grid-template-columns: minmax(0, 1fr); }
-    .ov-legend, .ov.solo .ov-legend { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ov-stos { grid-template-columns: minmax(0, 1fr) 62px; } .ov-stos .share-bar, .ov-gone { display: none; }
+    .ov-legend { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .ov-fig { padding: 14px 14px 16px; } .ov-num { min-height: 30px; } .ov-num b { font-size: 28px; }
     .ov-card > header { padding: 12px 14px 0; } .ov-table :is(th, td):first-child { padding-left: 14px; } .ov-table :is(th, td):last-child, .ov-table :is(th, td):nth-child(5) { padding-right: 14px; }
   }

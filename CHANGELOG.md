@@ -13,6 +13,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **OpenXClient users**: The Overview also shows administrators who uses OpenXClient now, beside the users of the Smart Client and the Management Client.
 - **Certificate Status**: See on the Overview until when the certificates of Milestone's servers and services are valid; see the docs for the limits.
 
+### Changed
+
+- **Overview tidied**: The Overview shows all servers in one card with their storages line by line, and who is connected in one list.
+
 ## [1.6.0] - 2026-12-30
 
 ### Added

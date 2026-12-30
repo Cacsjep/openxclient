@@ -360,9 +360,9 @@ function deviceTable(withRecorder) {
 
 // ---------- the whole system: the Overview
 //
-// One measure, a head line and two bands: four figures of one anatomy, and the detail in two columns.
-// There is no list of what is wrong: each figure, the row of a recording server and of its storage,
-// the cameras by state and the warning rows say it where it belongs. What is pressed says where it leads in `data-act` ("go:<page>" or "cams:<state>"), and one
+// One measure and three bands: four figures of one anatomy, the servers over the whole width, and a line of up to
+// three cards. There is no list of what is wrong: each figure, the row of a recording server and of its storage
+// and the warning rows say it where it belongs. What is pressed says where it leads in `data-act` ("go:<page>" or "cams:<state>"), and one
 // listener of the page hears it: so new figures are written into the rows that are there (`morph`)
 // and nothing is built again under the pointer or the focus.
 
@@ -433,20 +433,24 @@ export function licenceFigure(f) {
     f.state, note, [f.line, ...(f.warnings || []).map((w) => w.text)].filter(Boolean).join(' · '));
 }
 
-/** A storage in a row of its recording server: name and how long it keeps, how full, and the bar. */
-function storageOf(st) {
+/** A storage as a line of its recording server's cell: name, how long it keeps, how full as a bar and as a figure.
+ * The tip is on the words and figures; the bar has its own. */
+function storageLine(st) {
   const gone = st.available === false;
   const none = gone || st.percent === null || st.percent === undefined;
-  const about = [`${st.name}${st.archive ? ' (archive)' : ''}`, gone ? 'not available' : st.retainMinutes ? `keeps ${keeps(st.retainMinutes)}` : null].filter(Boolean).join(' · ');
-  return h('span', { class: 'ov-sto', 'data-tip': gone ? st.path || about : `${about} · ${bytes(st.free)} free of ${bytes(st.total)}` },
-    h('small', {}, about), h('b', {}, st.level === 'ok' ? null : mark('warn', st.level), none ? '–' : `${ONE.format(st.percent)} %`),
-    shareBar(none ? [] : [[st.percent, st.level === 'ok' ? 'fill' : st.level, 'Used', bytes(st.used)], [Math.max(0, 100 - st.percent), '', 'Free', bytes(st.free)]]));
+  const name = `${st.name}${st.archive ? ' (archive)' : ''}`;
+  const span = !gone && st.retainMinutes ? keeps(st.retainMinutes) : '';
+  const about = [name, gone ? 'not available' : span ? `keeps ${span}` : null].filter(Boolean).join(' · ');
+  const tip = gone ? st.path || about : `${about} · ${bytes(st.free)} free of ${bytes(st.total)}`;
+  return [h('span', { 'data-tip': tip }, name),
+    ...(gone ? [h('span', { class: 'ov-gone', 'data-tip': tip }, 'not available')] : [h('small', { 'data-tip': tip }, span),
+      shareBar(none ? [] : [[st.percent, st.level === 'ok' ? 'fill' : st.level, 'Used', bytes(st.used)], [Math.max(0, 100 - st.percent), '', 'Free', bytes(st.free)]])]),
+    h('b', { 'data-tip': tip }, st.level === 'ok' ? null : mark('warn', st.level), none ? '–' : `${ONE.format(st.percent)} %`)];
 }
 
 /**
- * A recording server as rows of the table: its own row with its first storage, under a server that is not connected
- * the reason the service has, then a row for each of its other storages, the recording storages before the archives
- * (as the service sends them), the server named only once.
+ * A recording server as rows of the table: its own row with all its storages, the recording storages before the archives
+ * (as the service sends them), and under a server that is not connected the reason the service has.
  */
 function recorderRows(r) {
   const fo = r.enabled && standInFor(r.id);
@@ -456,62 +460,70 @@ function recorderRows(r) {
   // What a column sorts by (sortable of ui.js), where the cell shows more than one figure.
   const cell = (cls, ...kids) => h('td', { class: cls || null, role: 'cell' }, kids);
   const by = (value, td) => { td.dataset.value = value ?? ''; return td; };
+  const act = `go:status/recorder:${r.id}`;
   return [h('tr', { class: why ? 'has-why' : null, role: 'row' },
-    by(r.name, cell('', h('button', { class: 'ov-server', type: 'button', dataset: { act: `go:status/recorder:${r.id}` } }, mark(icon, tone), h('span', { class: 'ov-two' }, h('strong', {}, r.name), h('small', {}, word))))),
+    by(r.name, cell('', h('button', { class: 'ov-server', type: 'button', dataset: { act } }, mark(icon, tone), h('span', { class: 'ov-two' }, h('strong', {}, r.name), h('small', {}, word))))),
     by(r.camerasOnline, cell('num', h('span', { class: 'ov-two' }, `${n(r.camerasOnline)} online`, r.camerasOffline ? h('small', {}, `${n(r.camerasOffline)} offline`) : null))),
     // What it receives from the cameras, and of that what it records; what goes out to clients Milestone does not tell.
     by(r.ok && r.bytesPerSecond ? r.bytesPerSecond : null, cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.bytesPerSecond) : '–')),
     by(r.ok && r.bytesPerSecond ? r.recordedBytesPerSecond || 0 : null, cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.recordedBytesPerSecond || 0) : '–')),
-    by(Math.max(-1, ...stos.map((x) => x.percent ?? -1)) >= 0 ? Math.max(...stos.map((x) => x.percent ?? -1)) : null, cell('', stos.length ? storageOf(stos[0]) : h('span', { class: 'sec' }, '–')))),
-  why ? h('tr', { class: 'ov-why', role: 'row', 'data-follows': '' }, cell('', h('span', {}, mark('warn', 'bad'), h('span', {}, why)))) : null,
-  // Its other storages: under it when the table is sorted, the other columns empty.
-  ...stos.slice(1).map((st) => h('tr', { class: 'ov-also', role: 'row', 'data-follows': '' }, cell(''), cell('num'), cell('num ov-wide'), cell('num ov-wide'), cell('', storageOf(st))))];
+    // The storages lie above the area the server's button spreads over the row (for their tips), so they lead there too.
+    by(Math.max(-1, ...stos.map((x) => x.percent ?? -1)) >= 0 ? Math.max(...stos.map((x) => x.percent ?? -1)) : null, cell('', stos.length ? h('span', { class: 'ov-stos', dataset: { act } }, stos.map(storageLine)) : h('span', { class: 'sec' }, '–')))),
+  why ? h('tr', { class: 'ov-why', role: 'row', 'data-follows': '' }, cell('', h('span', {}, mark('warn', 'bad'), h('span', {}, why)))) : null];
 }
 
+/** The last answer of `status/mobile`, for administrators: read with the Overview while there is a mobile server. */
+let mobileNow = null;
+onReset(() => { mobileNow = null; });
+
 /** The failover and mobile servers, as the tree last read them (servers.js): a row each, with its group or kind, how it is
- * and, of a mobile server, its version (a failover server tells none). None of them: no card. */
-export function otherServersCard() {
+ * and, of a mobile server, its version (a failover server tells none). `use(server)` says what stands at the right of a
+ * mobile server's row. None of them: nothing. */
+export function otherServerRows(use = () => null) {
   const data = serversData();
   const fo = data?.failover;
   const all = [...(fo?.groups || []).flatMap((g) => g.servers.map((s) => [s, `Failover · ${g.name}`, `fo:server:${s.id}`])),
     ...(fo?.ungrouped || []).map((s) => [s, 'Failover · Not in a group', `fo:server:${s.id}`]),
-    ...(data?.mobile || []).map((s) => [s, 'Mobile server', `mobile:${s.id}`])];
+    ...(data?.mobile || []).map((s) => [s, 'Mobile server', `mobile:${s.id}`, use(s)])];
   if (!all.length) return null;
   const TONE_ICON = { ok: 'check', bad: 'warn', warn: 'warn', work: 'sync', off: 'pause' };
-  return card('Failover and mobile servers', null, h('div', { class: 'ov-rows' }, all.map(([s, what, key]) => {
+  return h('div', { class: 'ov-rows' }, all.map(([s, what, key, value = null]) => {
     const [tone, why] = reachOf(s);
-    return line(`go:${key}`, mark(TONE_ICON[tone] || 'clock', tone || 'idle'), h('span', { class: 'ov-two' }, h('strong', {}, s.name), h('small', {}, why ? `${what} · ${why}` : what)), null, 'ov-plain');
-  })));
+    return line(`go:${key}`, mark(TONE_ICON[tone] || 'clock', tone || 'idle'), h('span', { class: 'ov-two' }, h('strong', {}, s.name), h('small', {}, why ? `${what} · ${why}` : what)), value, 'ov-plain');
+  }));
+}
+export function otherServersCard() {
+  const rows = otherServerRows();
+  return rows ? card('Failover and mobile servers', null, rows) : null;
 }
 
-/** Who uses the mobile app now, for administrators: a row per user of every mobile server with what goes out to them and
- * comes in. Read with the Overview (`status/mobile`) while there is a mobile server; nothing read: no card, nobody: one calm line. */
-let mobileNow = null;
-onReset(() => { mobileNow = null; });
-export function mobileUsersCard() {
-  if (!mobileNow?.servers?.length) return null;
-  const rows = mobileNow.servers.flatMap((m) => (m.status?.users || []).map((u, i) => [m, { ...u, name: u.name || `User ${i + 1}` }]));
-  // Read over http (the https address did not answer, or Milestone names none): said here too, per mobile server.
-  const plain = mobileNow.servers.filter((m) => m.warning).map((m) => h('ak-banner', { kind: 'warn' }, mobileNow.servers.length > 1 ? `${m.name}: ${m.warning}` : m.warning));
-  if (!rows.length) return card('Mobile users', null, plain, h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Nobody uses the mobile app now.'));
-  const several = new Set(rows.map(([m]) => m.id)).size > 1;
-  return card('Mobile users', null, plain, h('div', { class: 'ov-rows' }, rows.map(([m, u]) => line(`go:mobile:${m.id}`, null,
-    h('span', { class: 'ov-two' }, h('strong', {}, u.name), several ? h('small', {}, m.name) : null), `${bitrate(u.bytesOut)} @ ${plural((u.connections || []).length, 'connection')}`)))); // what goes out to the app; the mobile server's own figure
+/** How many use the mobile app through this mobile server and what goes out to them; nothing when nobody does or nothing was read. */
+function mobileUse(server) {
+  const users = mobileNow?.servers?.find((m) => m.id === server.id)?.status?.users || [];
+  return users.length ? `${plural(users.length, 'user')} · ${bitrate(users.reduce((sum, u) => sum + (u.bytesOut || 0), 0))}` : null;
 }
 
-/** Who is connected, for administrators: who uses the Smart Client, the Management Client (both of Milestone's Event Server)
- * or OpenXClient (its own sessions, there also when Milestone's list is not), the same name, kind and address in one row. Read with the Overview (`status/online`); nothing read: no card. */
+/** Who is connected, for administrators, in one card: who uses the Smart Client, the Management Client (both of Milestone's Event
+ * Server) or OpenXClient (its own sessions, there also when Milestone's list is not), the same name, kind and address in one row
+ * (`status/online`), then a row per user of the mobile app with what goes out to them (`status/mobile`). Nothing read: no card. */
 let onlineNow = null;
 onReset(() => { onlineNow = null; });
-export function connectedCard() {
-  if (!onlineNow) return null;
-  const { ready, error, clients, more } = onlineNow;
-  const title = h('span', { 'data-tip': 'Who uses the Smart Client, the Management Client or OpenXClient now. Somebody who left may be listed for some minutes.' }, 'Smart/Management/OXC Client users');
-  const calm = error || !ready || !clients.length ? h('div', { class: 'ov-calm' }, error ? mark('warn', 'warn') : mark('info', 'idle'), error || (ready ? 'Nobody is connected now.' : 'Asking Milestone who is connected…')) : null;
-  if (!clients.length) return card(title, null, calm);
-  return card(title, null, h('div', { class: 'ov-rows ov-many' }, clients.map((c) => line(null, null,
+function connectedCard() {
+  const { ready, error, clients = [], more } = onlineNow || {};
+  const servers = mobileNow?.servers || [];
+  const users = servers.flatMap((m) => (m.status?.users || []).map((u, i) => [m, { ...u, name: u.name || `User ${i + 1}` }]));
+  // Read over http (the https address did not answer, or Milestone names none): said here too, per mobile server.
+  const plain = servers.filter((m) => m.warning).map((m) => h('ak-banner', { kind: 'warn' }, servers.length > 1 ? `${m.name}: ${m.warning}` : m.warning));
+  if (!onlineNow && !users.length && !plain.length) return null;
+  const several = new Set(users.map(([m]) => m.id)).size > 1;
+  const rows = [...clients.map((c) => line(null, null,
     h('span', { class: 'ov-two' }, h('strong', {}, c.name || 'Unknown user')),
-    [c.count > 1 ? `${n(c.count)} connections` : null, c.kind, c.address].filter(Boolean).join(' · '), 'ov-plain')), more ? h('div', { class: 'ov-calm' }, `${n(more)} more`) : null), calm);
+    [c.count > 1 ? `${n(c.count)} connections` : null, c.kind, c.address].filter(Boolean).join(' · '), 'ov-plain')),
+  ...users.map(([m, u]) => line(`go:mobile:${m.id}`, null,
+    h('span', { class: 'ov-two' }, h('strong', {}, u.name), several ? h('small', {}, m.name) : null), `Mobile app · ${bitrate(u.bytesOut)} @ ${plural((u.connections || []).length, 'connection')}`, 'ov-plain'))]; // what goes out to the app; the mobile server's own figure
+  const calm = onlineNow && (error || !ready || !rows.length) ? h('div', { class: 'ov-calm' }, error ? mark('warn', 'warn') : mark('info', 'idle'), error || (ready ? 'Nobody is connected now.' : 'Asking Milestone who is connected…')) : null;
+  return card(h('span', { 'data-tip': 'Who uses the Smart Client, the Management Client or OpenXClient now. Somebody who left may be listed for some minutes.' }, 'Connected now'), null,
+    plain, rows.length ? h('div', { class: 'ov-rows ov-many' }, rows, more ? h('div', { class: 'ov-calm' }, `${n(more)} more`) : null) : null, calm);
 }
 
 /** How a certificate is, for its row: rank (worst first), tone, icon, word. */
@@ -626,28 +638,22 @@ export function statusPage(main, { chrome, options }) {
     }
     const c = s.counts || {};
     const recorders = s.recorders || [];
-    // Users, roles and work schedules are for administrators: the others get the two cards of the system side by side.
+    // Who is connected, users and roles and the connectors are for administrators: the others get the figures and the servers.
     const people = S.admin ? options?.people?.() || null : null;
-    const next = h('div', { class: `ov${people ? '' : ' solo'}` },
+    const servers = card('Servers', ['go:recorders', 'All servers'],
+      recorders.length ? h('table', { class: 'ov-table', role: 'table' },
+        h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, [['', 'Server'], ['num', 'Cameras'], ['num ov-wide', 'Incoming'], ['num ov-wide', 'Recorded'], ['', 'Storage']].map(([cls, text]) => h('th', { class: cls || null, role: 'columnheader' }, text)))),
+        h('tbody', { role: 'rowgroup' }, recorders.map(recorderRows))) : h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Milestone lists no recording servers.'),
+      otherServerRows(mobileUse));
+    const three = [connectedCard(), people ? card('Users and roles', null, h('div', { class: 'ov-rows' },
+      line('go:users:basic', null, 'Users', n(people.users)), line('go:roles', null, 'Roles', n(people.roles)), line('go:groups', null, 'User groups', n(people.groups)),
+      line('go:works', null, 'Work schedules', n(people.schedules)),
+      people.schedules ? line('go:works', mark('clock', 'idle'), `${n(people.onShift)} on shift · ${n(people.deactivated)} deactivated · ${people.next ? `Next change ${people.next}` : 'No change ahead'}`, null, 'quiet') : null,
+      line('go:users:warnings', mark(people.warnings ? 'warn' : 'check', people.warnings ? 'warn' : 'ok'), people.warnings ? (people.warnings === 1 ? 'One user has a warning' : `${n(people.warnings)} users have a warning`) : 'No warnings'))) : null,
+    people ? connectorsCard() : null].filter(Boolean);
+    const next = h('div', { class: 'ov' },
       h('section', { class: 'ov-card ov-figs' }, cameraFigure(c), recorderFigure(recorders), storageFigure(recorders), licenceFigure(deviceLicences(() => { if (last?.ready && main.isConnected) show(last); }))),
-      h('div', { class: 'ov-cols' },
-        h('div', { class: 'ov-stack' },
-          card('Recording servers', ['go:recorders', 'All servers'],
-            recorders.length ? h('table', { class: 'ov-table', role: 'table' },
-              h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, [['', 'Server'], ['num', 'Cameras'], ['num ov-wide', 'Incoming'], ['num ov-wide', 'Recorded'], ['', 'Storage']].map(([cls, text]) => h('th', { class: cls || null, role: 'columnheader' }, text)))),
-              h('tbody', { role: 'rowgroup' }, recorders.map(recorderRows))) : h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Milestone lists no recording servers.')),
-          otherServersCard(),
-          camerasCard(c),
-          connectedCard(),
-          mobileUsersCard()),
-        people ? h('div', { class: 'ov-stack ov-side' },
-          card('Users and roles', null, h('div', { class: 'ov-rows' },
-            line('go:users:basic', null, 'Users', n(people.users)), line('go:roles', null, 'Roles', n(people.roles)), line('go:groups', null, 'User groups', n(people.groups)),
-            line('go:users:warnings', mark(people.warnings ? 'warn' : 'check', people.warnings ? 'warn' : 'ok'), people.warnings ? (people.warnings === 1 ? 'One user has a warning' : `${n(people.warnings)} users have a warning`) : 'No warnings'))),
-          card('Work schedules', null, h('div', { class: 'ov-rows' },
-            line('go:works', null, 'Schedules', n(people.schedules)), line('go:works', null, 'On shift now', n(people.onShift)), line('go:works', null, 'Deactivated by a schedule', n(people.deactivated)),
-            line('go:works', mark('clock', 'idle'), people.next ? `Next change ${people.next}` : people.schedules ? 'No change ahead' : 'No work schedules yet', null, 'quiet'))),
-          connectorsCard()) : null));
+      servers, three.length ? h('div', { class: 'ov-three' }, three) : null);
     const sorted = next.querySelector('.ov-table');
     if (sorted) sortable(sorted, 'overview.recorders');
     const had = body.firstElementChild;

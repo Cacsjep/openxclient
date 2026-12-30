@@ -1,12 +1,12 @@
 ---
 title: Overview and system status
-description: The first page of OpenXClient's Configuration, with four figures (cameras, recording servers, storage, licences), the recording servers and the cameras by state; and the tree.
+description: The first page of OpenXClient's Configuration, with four figures (cameras, recording servers, storage, licences), the servers and who is connected; and the tree.
 ---
 
 **Overview** is the first page of the Configuration and the first button of the rail. It shows the state of the
 system at a glance.
 
-![The Overview: four figures, the recording servers and the cameras by state](../../../assets/screens/overview-dark.png)
+![The Overview: four figures, the servers, and under them who is connected, users and roles and the connectors](../../../assets/screens/overview-dark.png)
 
 The figures are collected only while somebody has the page open, and the page keeps itself current.
 There is no refresh button anywhere: **F5** on the tree reads everything again from Milestone.
@@ -24,32 +24,39 @@ Each one can be pressed.
 
 | | | |
 | --- | --- | --- |
-| **Cameras online** | Of the cameras that are enabled, how many are online; the line counts the offline, not licensed and disabled ones. | Opens the list of cameras below. |
+| **Cameras online** | Of the cameras that are enabled, how many are online; the line counts the offline, not licensed and disabled ones. | Opens the list of cameras below (see under the table). |
 | **Recording servers** | How many are connected; the line says how many are not, or the bit rate of the video that comes in. | Opens [Recording servers](../servers/). |
 | **Storage** | How full the fullest storage is, with its free space and the number of storages; a storage that is not available is said here. | Opens its recording server. |
 | **Device licences** | How many are in use and free, and whether all are activated, in a grace period or without a licence. | Opens [Licence and system](../licences/). |
 
 A storage is marked as a warning from 90 % full and as critical from 95 %.
 
-## Recording servers
+The list of cameras has the columns Camera, State, Why, Recording server, Resolution, Bitrate and Recording, a
+search (the icon at the end of the row) and the filters All / Online / Offline / Not licensed / Disabled.
+
+## Servers
 
 A table with one row per recording server: **Connected**, **Not connected**, **Disabled** or, with a warning,
 **Failover … stands in** (a failover server records for it; the figure above says how many are on failover), how many of its
 cameras are online and offline, **Incoming** (the bit rate it receives from its cameras), **Recorded** (how much of
 that it records) and its storages. What it sends to clients Milestone does not tell. Every storage of the server is
-shown, its recording storages first and then its archives, one under the other with the server named once, each with
-its name, how long it keeps recordings, how full it is and a bar. Under a server that is not connected stands the reason. Press a row to
-open the server. In a narrow window the bit rates are left out.
+a line in its row, its recording storages first and then its archives, each with its name, how long it keeps
+recordings, a bar and how full it is. Under a server that is not connected stands the reason. Press a row to
+open the server. In a narrow window the bit rates are left out, in a very narrow one also how long a storage keeps.
 
-## Failover and mobile servers
+Under the table are the failover and mobile servers, when Milestone has any: one row per server with its group or kind
+and how it is: **Answers**, **Does not answer**, **Stands in for …** (a failover server at work, in blue) or
+**Disabled**. Administrators also see on a mobile server how many use it now and the bit rate that goes out to them.
+Press a row to open the server.
 
-Shown when Milestone has failover or mobile servers: one row per server with its group or kind and how it is:
-**Answers**, **Does not answer**, **Stands in for …** (a failover server at work, in blue) or **Disabled**. Press a row to open the server.
-
-## Smart/Management/OXC Client users
+## Connected now
 
 For administrators only: who uses the **Smart Client**, the **Management Client** or **OpenXClient** now, each with the address they come from.
 Milestone's clients are read every minute and when somebody connects. Several connections of the same name from the same address are one row with their number.
+
+Below them, in the same list, is one row per user of the mobile app or the Web Client, with the bit rate that goes out
+to them and over how many connections, and the mobile server's name when there are several. Press such a row to open the
+[mobile server](../servers/#mobile-servers).
 
 Limits:
 
@@ -63,24 +70,12 @@ Limits:
 - In a federated system only the site OpenXClient is connected to.
 - For Milestone's clients the computer of OpenXClient needs .NET Framework 4.7.2 or newer (part of Windows Server 2019 and newer).
 
-## Mobile users
-
-For administrators only, while somebody uses the mobile app or the Web Client: one row per user with their name, the
-bit rate that goes out to them and over how many connections, and the mobile server's name when there are several. Press a row to open the
-[mobile server](../servers/#mobile-servers). Nobody: one line that says so.
-
-## Cameras
-
-A bar and one entry per state: **Online**, **Offline**, **Not licensed**, **Disabled** and, when there are any,
-**Unknown**. Press a state to get the list of those cameras below, with the columns Camera, State, Why,
-Recording server, Resolution, Bitrate and Recording, a search (the icon at the end of the row) and the filters All / Online / Offline / Not
-licensed / Disabled.
-
 ## Users and roles, work schedules
 
-For administrators only: how many users, roles and [user groups](../user-groups/) there are and whether users
-have a [warning](../users/#warnings); how many [work schedules](../work-schedules/) there are, who is on shift
-now, who is deactivated by a schedule, and when the next change comes. Each row leads to its page.
+For administrators only: how many users, roles, [user groups](../user-groups/) and
+[work schedules](../work-schedules/) there are and whether users have a [warning](../users/#warnings). When there are
+work schedules, one line says how many are on shift now, how many are deactivated by a schedule and when the next
+change comes. Each row leads to its page.
 
 ## Connectors
 
