@@ -747,7 +747,6 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
           number(ui, 'Value', 'value', n.value, (v) => set({ value: v }))));
       }
       const fromPick = n.from !== undefined;
-      const device = picked?.modbus?.writable ? h('p', { class: 'xr-note sec' }, 'Written to the device.') : null;
       /** "Set" takes what is written here, or a picked value. */
       const takes = (fixed) => (names.length || fromPick ? choice('Takes', [['fixed', 'A fixed value'], ['pick', 'A picked value']], fromPick ? 'pick' : 'fixed', (v) => {
         if ((v === 'pick') === (now().from !== undefined)) return;
@@ -756,13 +755,13 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
       }) : null);
       if (of === 'switch') {
         const ops = [['on', 'Switch on'], ['off', 'Switch off'], ['toggle', 'Switch over'], ...(names.length || fromPick ? [['set', 'Set from a picked value']] : [])];
-        return put(sect(null, pointRow(ui.noted('point'), device), choice('Does', ops, n.op, (v) => { set({ op: v, from: v === 'set' ? now().from ?? '' : undefined }); draw(); }),
+        return put(sect(null, pointRow(ui.noted('point')), choice('Does', ops, n.op, (v) => { set({ op: v, from: v === 'set' ? now().from ?? '' : undefined }); draw(); }),
           n.op === 'set' ? pickRow(n.from, 'from') : null));
       }
       if (of === 'text') {
         return put(sect(null, pointRow(ui.noted('point')), takes({ text: '' }), fromPick ? pickRow(n.from, 'from') : textRow('Set to', places('in the text', names))));
       }
-      return put(sect(null, pointRow(ui.noted('point'), device), choice('Does', [['up', 'Count up'], ['down', 'Count down'], ['set', 'Set to']], n.op, (v) => { set({ op: v, value: v === 'set' ? 0 : 1, from: undefined }); draw(); }),
+      return put(sect(null, pointRow(ui.noted('point')), choice('Does', [['up', 'Count up'], ['down', 'Count down'], ['set', 'Set to']], n.op, (v) => { set({ op: v, value: v === 'set' ? 0 : 1, from: undefined }); draw(); }),
         n.op === 'set' ? takes({ value: 0 }) : null,
         fromPick ? pickRow(n.from, 'from') : number(ui, n.op === 'set' ? 'Value' : 'By', 'value', n.value ?? (n.op === 'set' ? 0 : 1), (v) => set({ value: v }))));
     };
