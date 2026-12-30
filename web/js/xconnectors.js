@@ -40,6 +40,7 @@ export async function editConnector(c, kind) {
   let of = c?.kind || kind || 'modbus';
   const text = (label, value, more = {}) => h('ak-field', { label, value: value || '', ...more });
   const toggle = (label, on) => h('ak-switch', { checked: on ? true : null }, label);
+  const enabled = c ? toggle('On', c.enabled) : null; // a new one is on
   const name = text('Name', c?.name, { maxlength: String(NAME_AT_MOST) });
   const host = text('Host', c?.host, { maxlength: '253' });
   const modbusPort = text('Port', String((c?.kind === 'modbus' && c.port) || 502), { type: 'number' });
@@ -96,11 +97,11 @@ export async function editConnector(c, kind) {
   draw();
 
   let stored = null;
-  const done = await formDialog({ title: c ? `Connector “${c.name}”` : 'New connector', body: [chooser, name, host, rest], primary: { label: c ? 'Save' : 'Create', run: async () => {
+  const done = await formDialog({ title: c ? `Connector “${c.name}”` : 'New connector', body: [chooser, enabled, name, host, rest], primary: { label: c ? 'Save' : 'Create', run: async () => {
     const n = String(name.value || '').trim();
     if (!n) throw new Error('A name is needed.');
     if (check().length) { Object.keys(marked()).forEach(mark); return false; }
-    stored = c ? await put(`connectors/${c.id}`, { name: n, enabled: c.enabled, kind: c.kind, ...typed(), modified: c.modified })
+    stored = c ? await put(`connectors/${c.id}`, { name: n, enabled: !!enabled.checked, kind: c.kind, ...typed(), modified: c.modified })
       : await post('connectors', { name: n, kind: of, ...typed() });
     await reload();
   } } });

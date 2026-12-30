@@ -4,8 +4,7 @@
 import { h, fill, icon, when } from './util.js';
 import { go } from './nav.js';
 import { xconnectorsList, xconnectorsError, whenXConnectorsChange, whenXPointsChange } from './xstore.js';
-import { KINDS, addressOf, testing, testConnector, editConnector, removeConnector, switchConnector } from './xconnectors.js';
-import { onOff } from './xpoints.js';
+import { KINDS, addressOf, testing, testConnector, editConnector, removeConnector } from './xconnectors.js';
 import { pointTable } from './xpointtable.js';
 
 const WHAT = { read: 'Read', write: 'Write', listen: 'Listen', send: 'Send' };
@@ -46,14 +45,12 @@ export function connectorView() {
   }
 
   function paintHead(c) {
-    if (!moved('head', [c && [c.id, c.name, c.kind, c.host, c.port, c.enabled, c.modified], testing.has(id), xconnectorsError()])) return undefined;
+    if (!moved('head', [c && [c.id, c.name, c.kind, c.host, c.port, c.modified], testing.has(id), xconnectorsError()])) return undefined;
     seg.hidden = !c;
     if (!c) { fill(acts); return fill(who, h('span', { class: 'sec' }, xconnectorsError() || 'Reading')); }
-    const on = onOff(c.enabled, { 'aria-label': `${c.name} on` });
-    on.addEventListener('change', async () => { await switchConnector(c, !!on.checked); delete shown.head; paint(); });
     const glyph = (name, label, run) => h('button', { class: 'pill small icon', type: 'button', title: label, 'aria-label': `${label} ${c.name}`, onclick: run }, icon(name));
     fill(who, h('h2', {}, c.name), h('span', { class: 'sec' }, `${KINDS[c.kind] || c.kind} · ${addressOf(c)}`));
-    return fill(acts, on,
+    return fill(acts,
       h('button', { class: 'pill small', type: 'button', disabled: testing.has(c.id), onclick: async (e) => { e.currentTarget.disabled = true; await testConnector(c); delete shown.head; paint(); } }, 'Test'),
       glyph('edit', 'Edit', () => editConnector(c)),
       glyph('trash', 'Delete', () => removeConnector(c)));

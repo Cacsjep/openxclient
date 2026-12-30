@@ -1665,7 +1665,7 @@ and watched.
 - **The tree shows how a connector is** (owner, 2026-12-30): its icon is green while connected and red while not, with the reason as its tip; plain before the first
   result, dimmed when off. A folded branch above it is marked as over a camera that is offline.
 - **The page of a connector** (`xconnector.js`, `xrules/connectors/<id>`, `…/<point id>` with that row marked): one row with what it is, the
-  tabs "Data points" and "Errors" (with their count), the search, the switch, Test and the icon buttons Edit and Delete. No state there (owner): "Connected" and the tree say it. Its points are its kids in the tree; "Data points" of the folder holds the internal ones only.
+  tabs "Data points" and "Errors" (with their count), the search, Test and the icon buttons Edit and Delete; it is switched on and off in the dialog "Edit" and in the table of connectors. No state there (owner): "Connected" and the tree say it. Its points are its kids in the tree; "Data points" of the folder holds the internal ones only.
 - **Its data points are a table edited in place** (`xpointtable.js`, reckoned in `xrows.js`; owner, 2026-12-30: a form for each of a hundred points is no way to
   work), in the look of the log tables, sorted by kind (`oxc.sort.xrules.cpoints.<kind>`), searched from the row above. "Connected" and "Last error" stay on top
   (`data-pinned` of `sortable`), dimmed, with an icon where others have their tick: green or red as in the tree (`connectorTone`), and a triangle, red when there is an error, never edited, chosen or deleted. A press, Enter or F2 opens a cell; Enter saves, Escape gives the old value back, Tab goes
