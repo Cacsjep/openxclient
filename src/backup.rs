@@ -60,6 +60,13 @@ pub const TABLES: &[(&str, Policy)] = &[
     ("map_pictures", Policy::Back),
     ("tile_servers", Policy::Back),
     ("assistants", Policy::Back),
+    ("forums", Policy::Back),
+    ("forum_threads", Policy::Back),
+    ("forum_posts", Policy::Back),
+    ("forum_pictures", Policy::Back),
+    ("forum_links", Policy::Back),
+    ("forum_seen", Policy::Back),
+    ("forum_notes", Policy::Back),
     ("open_tasks", Policy::New),
     ("audit", Policy::Stays),
     ("xrule_log", Policy::Stays),
@@ -641,6 +648,7 @@ fn build(staged: &Path, from: &Path, secrets: &[SecretAt]) -> Result<(), String>
             copy_table(&from, &tx, table)?;
         }
     }
+    raise_counters(&from, &tx)?;
     copy_settings(&from, &tx)?;
     let until = Instant::now() + READ_WITHIN;
     for secret in secrets {
@@ -681,6 +689,30 @@ fn copy_table(from: &Connection, to: &Connection, table: &str) -> Result<(), Str
             continue;
         }
         to.execute(&insert, params_from_iter(values)).map_err(damaged)?;
+    }
+    Ok(())
+}
+
+/// An id a table counts (AUTOINCREMENT) is never used again, also that of a row deleted before the backup was made.
+fn raise_counters(from: &Connection, to: &Connection) -> Result<(), String> {
+    let damaged = |_: rusqlite::Error| file::DAMAGED.to_string();
+    if !is_table(from, "sqlite_sequence").map_err(damaged)? {
+        return Ok(());
+    }
+    for (table, policy) in TABLES {
+        if *policy == Policy::Stays {
+            continue;
+        }
+        let theirs: Option<i64> = from.query_row("SELECT max(seq) FROM sqlite_sequence WHERE name = ?1", params![table], |r| r.get(0)).map_err(damaged)?;
+        let Some(theirs) = theirs else { continue };
+        raise_counter(to, table, theirs).map_err(sql)?;
+    }
+    Ok(())
+}
+
+fn raise_counter(db: &Connection, table: &str, seq: i64) -> rusqlite::Result<()> {
+    if db.execute("UPDATE main.sqlite_sequence SET seq = max(seq, ?2) WHERE name = ?1", params![table, seq])? == 0 {
+        db.execute("INSERT INTO main.sqlite_sequence(name, seq) VALUES(?1, ?2)", params![table, seq])?;
     }
     Ok(())
 }
@@ -928,6 +960,15 @@ fn take_current(db: &Connection, same: bool) -> rusqlite::Result<()> {
         let list = columns(db, "main", table)?.into_iter().filter(|c| theirs.contains(c)).collect::<Vec<_>>().join(", ");
         db.execute(&format!("DELETE FROM main.{table}"), [])?;
         db.execute(&format!("INSERT INTO main.{table}({list}) SELECT {list} FROM cur.{table}"), [])?;
+    }
+    // Nor is an id that was given here since the backup was made.
+    if same && has("sqlite_sequence")? && is_table(db, "sqlite_sequence")? {
+        for (table, _) in TABLES {
+            let here: Option<i64> = db.query_row("SELECT max(seq) FROM cur.sqlite_sequence WHERE name = ?1", params![table], |r| r.get(0))?;
+            if let Some(here) = here {
+                raise_counter(db, table, here)?;
+            }
+        }
     }
     let keys = |schema: &str| -> rusqlite::Result<Vec<String>> {
         let mut q = db.prepare(&format!("SELECT key FROM {schema}.settings"))?;

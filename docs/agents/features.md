@@ -120,6 +120,10 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Data point overlays (4.5.17): the value of a data point over live pictures, under Visuals. Looked at with invented cameras and
   values (sizes of a cell from 190×230, zoom, PTZ, replay and the object watch, dark and light) and with invented values over
   real video; not tried: a value of a real device, a user of a role in the page, a phone.
+- Forums (4.5.18): threads, to-dos, pictures, links and mentions for the roles of a forum, under Visuals. Routes, rights,
+  links, notes and the socket's filter are tested with a stand-in, the editor's reader by `tools\editor-check.mjs`.
+  Seen in the page against a real system as one administrator in two sessions; a second user and a viewing-only session
+  only with the stand-in.
 - Alarm views (4.5.14): walls of the open alarms with a camera under Visuals, seen by the roles chosen, in a tab of the
   Viewing mode; accept and give back measured on a test alarm (6.16, 2026-12-23). Seen in the page as an administrator with
   six test alarms; not tried: a second user (take over, somebody else's alarm), more alarms than fit, a view shared with a role.

@@ -61,6 +61,7 @@ const PAGES: &[(&str, &str, &str, bool)] = &[
     ("viewitems", "Visuals", "", true),
     ("dashboards", "Dashboards", "Visuals", true),
     ("alarmviews", "Alarm views", "Visuals", true),
+    ("forums", "Forums", "Visuals", true),
     ("overlays", "Overlays", "Visuals", true),
     ("maps", "Maps", "Visuals", true),
     ("tiles", "Tile Servers", "Visuals › Maps", true),
@@ -88,16 +89,17 @@ const PAGES: &[(&str, &str, &str, bool)] = &[
     ("licenses", "Licence and system", "System › Milestone", false),
 ];
 
-struct Thing {
-    kind: &'static str,
-    id: String,
-    name: String,
-    at: String,
-    disabled: bool,
+#[derive(Clone)]
+pub struct Thing {
+    pub(super) kind: &'static str,
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) at: String,
+    pub(super) disabled: bool,
 }
 
 impl Thing {
-    fn new(kind: &'static str, id: &str, name: &str, at: impl Into<String>) -> Thing {
+    pub(super) fn new(kind: &'static str, id: &str, name: &str, at: impl Into<String>) -> Thing {
         Thing { kind, id: id.to_string(), name: name.to_string(), at: at.into(), disabled: false }
     }
 
@@ -204,7 +206,7 @@ fn switched_on(things: &mut Vec<Thing>) {
 }
 
 /// The best `limit` of what fits, and whether there is more.
-fn ranked(things: Vec<Thing>, words: &[String], limit: usize) -> (Vec<Thing>, bool) {
+pub(super) fn ranked(things: Vec<Thing>, words: &[String], limit: usize) -> (Vec<Thing>, bool) {
     let order = |kind: &str| KINDS.iter().position(|k| *k == kind).unwrap_or(KINDS.len());
     let mut hits: Vec<(u32, Thing)> = things.into_iter().filter_map(|t| Some((score(&t.name.to_lowercase(), &t.at.to_lowercase(), words)?, t))).collect();
     // A switched-off thing comes after the working one of the same fit.
@@ -272,7 +274,7 @@ fn below(path: &str, name: &str) -> String {
 }
 
 /// What several kinds are made of, read once.
-struct Shared {
+pub(super) struct Shared {
     seen: Option<Arc<Visible>>,
     hardware: Option<Result<Vec<Value>, ApiError>>,
     by_id: HashMap<String, Hardware>,
@@ -285,7 +287,7 @@ fn again(e: &ApiError) -> ApiError {
     ApiError(e.0, e.1.clone())
 }
 
-async fn shared(app: &App, me: &Me, wanted: &[&'static str]) -> Shared {
+pub(super) async fn shared(app: &App, me: &Me, wanted: &[&'static str]) -> Shared {
     let any = |of: &[&str]| wanted.iter().any(|k| of.contains(k));
     let devices = any(&["camera", "hardware", "microphone", "speaker", "input", "output", "metadata"]);
     let (seen, hardware, recorders, data) = tokio::join!(
@@ -317,7 +319,7 @@ async fn shared(app: &App, me: &Me, wanted: &[&'static str]) -> Shared {
     Shared { seen, hardware, by_id, recorders, data }
 }
 
-async fn read(kind: &'static str, app: &App, me: &Me, shared: &Shared) -> Result<Vec<Thing>, ApiError> {
+pub(super) async fn read(kind: &'static str, app: &App, me: &Me, shared: &Shared) -> Result<Vec<Thing>, ApiError> {
     let seen = shared.seen.as_deref();
     let asked = |a: &Option<Result<Value, ApiError>>| match a {
         Some(Ok(v)) => Ok(v.clone()),
@@ -539,7 +541,7 @@ mod tests {
     #[test]
     fn pages_of_our_own_are_for_administrators() {
         let of = |admin: bool| pages(admin).into_iter().map(|t| t.id).collect::<Vec<_>>();
-        for own in ["groups", "activity", "connection", "xrules", "xrules/points", "xrules/connectors", "dashboards", "alarmviews", "overlays", "mslog:events", "assistants", "objecttools", "backup"] {
+        for own in ["groups", "activity", "connection", "xrules", "xrules/points", "xrules/connectors", "dashboards", "alarmviews", "forums", "overlays", "mslog:events", "assistants", "objecttools", "backup"] {
             assert!(of(true).iter().any(|k| k == own), "{own}");
             assert!(!of(false).iter().any(|k| k == own), "{own}");
         }

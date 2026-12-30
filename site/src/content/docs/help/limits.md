@@ -91,6 +91,21 @@ A watch uses a live stream of its camera and counts among the streams and viewer
 | Cameras retrieved from at once | 16 |
 | Its end | at most a minute after now |
 
+## Forums
+
+| | |
+| --- | --- |
+| [Forums](../../viewing/forums/) | 200; a group of 60 characters; 50 tags of 30 characters each; 500 roles that read and 500 that write |
+| Threads in a forum, posts in a thread | 20,000 and 5,000 |
+| Title of a thread | 200 characters |
+| One post | 20,000 characters, 100 links, 20 pictures, 400 paragraphs, 1,000 list entries |
+| One picture | 2 MB as sent (the page makes it smaller to 1600 pixels) |
+| All pictures together | 1 GB |
+| Pictures of one person that are in no post yet | 40; one that no post uses goes after a day |
+| Pages of one person that follow the forums at once | 8 |
+| Keeping threads | For good, or 7 to 3650 days after the last post; pinned threads stay |
+| Notes of the bell, per user | The newest 200, for 90 days |
+
 ## Towards Milestone
 
 | | |
@@ -165,6 +180,14 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Dashboards made, changed, copied and deleted, together | 30 |
 | Values of overlays over live pictures (the page asks every 5 seconds) | 120 |
 | Overlays made, changed and deleted, together | 30 |
+| Forum posts: threads started, replies and edits, together | 20 |
+| Forum threads changed (title, tags, pin, close, move) and threads or posts deleted, together | 60 |
+| To-dos ticked in forums | 120 |
+| Searches in forums (one at a time) | 60 |
+| Forums: the list, a thread, a post, and what is marked as seen, followed or read | 240 each |
+| Forum pictures: uploaded, and shown | 30 and 600 |
+| Forums: the bell, people to mention, things to link to, "Threads about this" | 120 each |
+| Forums made, changed and deleted, together | 30 |
 | Alarm views shown (an open one reads its settings every 30 seconds) | 120 |
 | Alarm views made, changed and deleted, together | 30 |
 | States of inputs and outputs (a widget asks every 15 seconds) | 240 |
@@ -250,6 +273,7 @@ More than this is refused, not cut:
 | Daily reports | 365 days at first (1 to 365, Reports page) |
 | Device inventory and recordings report | At most 5000 hardware or cameras; first and last recording are asked for at most 10 minutes |
 | Exports | 10 minutes after they were downloaded, 24 hours at most |
+| A forum picture that no post uses | 1 day |
 | A server report waiting for its download | 10 minutes; at most 200 MB |
 | The previous certificate (`.bak`) | 30 days |
 | The self-signed certificate | Valid 820 days, renewed 30 days before its end |

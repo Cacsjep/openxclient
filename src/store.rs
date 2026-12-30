@@ -83,7 +83,7 @@ fn audit_filter(search: &str) -> (String, Vec<String>) {
 }
 
 /// A write the database did not take: an ERROR line, and a sentence for whoever asked for it.
-fn wrote(what: &str, result: rusqlite::Result<usize>) -> Result<(), String> {
+pub(crate) fn wrote(what: &str, result: rusqlite::Result<usize>) -> Result<(), String> {
     result.map(|_| ()).map_err(|e| {
         crate::error!("the database did not take a write {} {}", crate::log::kv("what", what), crate::log::kv("said", &e.to_string()));
         format!("The database of the service did not take {what}: {e}")
@@ -119,6 +119,7 @@ impl Store {
              CREATE TABLE IF NOT EXISTS map_pictures(id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL);",
         )
         .map_err(|e| format!("Cannot set up the database: {e}"))?;
+        db.execute_batch(crate::forums::TABLES_SQL).map_err(|e| format!("Cannot set up the database: {e}"))?;
         // What later versions added to a table that is there already.
         for (table, column, kind) in [("open_tasks", "server", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "user", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "about", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "told", "INTEGER NOT NULL DEFAULT 0"), ("open_tasks", "subject", "TEXT NOT NULL DEFAULT ''"), ("audit", "rid", "TEXT NOT NULL DEFAULT ''"), ("audit", "via", "TEXT NOT NULL DEFAULT ''")] {
             let there: bool = db.query_row(&format!("SELECT count(*) FROM pragma_table_info('{table}') WHERE name = ?1"), params![column], |r| r.get::<_, i64>(0)).map(|n| n > 0).unwrap_or(false);
@@ -135,12 +136,12 @@ impl Store {
         Ok(Store { db: Mutex::new(db), long: Mutex::new(long), audit_rows: audit_rows.into(), edit: Mutex::new(()), changes: Default::default(), has_connection: Default::default(), unreadable_said: std::sync::atomic::AtomicBool::new(false) })
     }
 
-    fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The connection of the long readings. It takes time: called from `spawn_blocking`, never in a request's own thread.
-    fn long(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn long(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.long.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -184,7 +185,7 @@ impl Store {
         self.changes.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    fn read<T: DeserializeOwned>(&self, table: &str) -> Vec<T> {
+    pub(crate) fn read<T: DeserializeOwned>(&self, table: &str) -> Vec<T> {
         let db = self.db();
         let Ok(mut q) = db.prepare(&format!("SELECT json FROM {table}")) else { return vec![] };
         let rows = q.query_map([], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect::<Vec<_>>()).unwrap_or_default();
@@ -203,7 +204,7 @@ impl Store {
         Ok(rows.iter().filter_map(|json| serde_json::from_str(json).ok()).collect())
     }
 
-    fn upsert<T: Serialize>(&self, table: &str, what: &str, id: Uuid, value: &T) -> Result<(), String> {
+    pub(crate) fn upsert<T: Serialize>(&self, table: &str, what: &str, id: Uuid, value: &T) -> Result<(), String> {
         let json = serde_json::to_string(value).map_err(|e| format!("The service could not write down {what}: {e}"))?;
         let done = self.db().execute(&format!("INSERT INTO {table}(id, json) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET json = excluded.json"), params![id.to_string(), json]);
         self.count(table);

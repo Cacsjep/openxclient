@@ -3,7 +3,7 @@
 // `dashboardEditor`); a viewer sees one in a tab of its own or in a cell of a view of XProtect, which names it by its id
 // (`dashboardShown`). Everything is drawn as text through h(); what the service hands over it has checked, and an address is
 // checked here again with the address this page was opened with.
-import { h, icon, toast, when } from './util.js';
+import { h, icon, toast, when, pictureCanvas } from './util.js';
 import { get, post } from './api.js';
 import { confirmDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
@@ -483,15 +483,7 @@ function settingsOf(w, changed) {
 /** A picture chosen to upload, made at most PICTURE_SIDE on its longer side and encoded small enough to keep (WebP keeps
  * transparency). Answers a data: address. */
 async function shrunk(f) {
-  if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type)) throw new Error('Choose a PNG, JPEG, WebP or GIF picture.');
-  let bitmap;
-  try { bitmap = await createImageBitmap(f); } catch { throw new Error('This picture cannot be read.'); }
-  const scale = Math.min(1, PICTURE_SIDE / Math.max(bitmap.width, bitmap.height));
-  const c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(bitmap.width * scale));
-  c.height = Math.max(1, Math.round(bitmap.height * scale));
-  c.getContext('2d').drawImage(bitmap, 0, 0, c.width, c.height);
-  bitmap.close();
+  const c = await pictureCanvas(f, PICTURE_SIDE);
   for (const q of [0.9, 0.8, 0.65, 0.5, 0.35]) {
     const url = c.toDataURL('image/webp', q);
     if (url.length * 0.75 <= PICTURE_BYTES) return url;

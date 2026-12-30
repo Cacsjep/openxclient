@@ -968,7 +968,7 @@ fn picture_response(mime: &str, data: Vec<u8>) -> Result<axum::response::Respons
 }
 
 /// Bytes, not a form: a page of another site cannot send this type without asking first.
-fn sent_as_bytes(headers: &axum::http::HeaderMap) -> Result<(), ApiError> {
+pub(super) fn sent_as_bytes(headers: &axum::http::HeaderMap) -> Result<(), ApiError> {
     if headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) != Some("application/octet-stream") {
         return Err(fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, "The picture is sent as the bytes of the file, with Content-Type: application/octet-stream."));
     }

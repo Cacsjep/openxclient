@@ -391,3 +391,39 @@ fn an_automatic_backup_is_made_into_its_folder_and_says_so() {
     assert!(!Last::read(&store).unwrap().ok);
     assert_eq!(store.audit_page("Automatic backup failed", 0, 10).1, 1);
 }
+
+#[test]
+fn a_restore_brings_the_forums_and_never_gives_an_id_of_theirs_again() {
+    let (first, second) = (folder("ids-from"), folder("ids-to"));
+    let store = service(&first, "Service-Pw-9911", "6001");
+    let forum = Uuid::new_v4();
+    let text = || crate::forums::Written { author: "S-A".into(), name: "a".into(), now: 1, doc: "[]".into(), plain: String::new(), links: vec![], pictures: vec![] };
+    let start = |store: &Store| {
+        let (thread, post, notes) = store.forum_start(forum, "T", &[], &text(), &[("S-B".into(), "mention")]).unwrap();
+        [thread, post, notes[0].1]
+    };
+    assert_eq!(start(&store), [1, 1, 1]);
+    // The highest ids go before the backup is made: no row of it says they were given.
+    assert_eq!(start(&store), [2, 2, 2]);
+    store.forum_delete_thread(2).unwrap();
+    let file = backup(&store, &first);
+    let other = service(&second, "Other-Pw-7722", "7001");
+    let found = staged(&other, &second, &file);
+    confirm(&second, &found, false, "anna").unwrap();
+    drop(other);
+    assert!(finish_restore(&second).unwrap().unwrap().ok);
+    let restored = Store::open(&second.join(DB)).unwrap();
+    assert_eq!(restored.forum_thread(1).map(|t| t.title).as_deref(), Some("T"));
+    assert_eq!(start(&restored), [3, 3, 3]);
+
+    // The same installation gave ids after the backup was made: they are not given again either.
+    assert_eq!(start(&store), [3, 3, 3]);
+    let found = staged(&store, &first, &file);
+    assert!(found.same);
+    confirm(&first, &found, false, "anna").unwrap();
+    drop(store);
+    assert!(finish_restore(&first).unwrap().unwrap().ok);
+    let restored = Store::open(&first.join(DB)).unwrap();
+    assert!(restored.forum_thread(3).is_none());
+    assert_eq!(start(&restored), [4, 4, 4]);
+}

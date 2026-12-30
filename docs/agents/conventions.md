@@ -10,6 +10,7 @@ Look here first, and extend what is there before writing a second one:
 | dates, numbers, sorting | `when`, `dated`, `bytes`, `bitrate`, `byName`, `byNameOf`, `clock`, `minutes` (`util.js`), `momentField`, `momentPopup` (`ui.js`), `numberError` (`sheet.js`) |
 | a field for a key that goes to another server (no saved password filled in) | `unfilled` (`ui.js`) |
 | a tooltip | `data-tip` (the kit's, `web\kit\elements\overlay.js`), never `title`; an icon button has the same words as `aria-label` |
+| a picture made smaller in the page before it is sent | `pictureCanvas` (`util.js`) |
 | messages, questions, forms, waiting | `toast` (`util.js`); `confirmDialog`, `formDialog`, `askName` (asks one name), `progressDialog`, `working`, `unsavedDialog`, `loading` (`ui.js`) |
 | texts offered below a field while one types | `suggest(field, options, took)` (`ui.js`) |
 | menus, tables, filters, pages of a list | `menuAt`, `tableComfort`, `sortable`, `sortChoice`, `filterMenu`, `pager`, `downloadButton` (`ui.js`), `findToggle`, `choiceChips` (`util.js`) |
@@ -120,6 +121,7 @@ some failed; the page must show them.
 | Backup | "Backup made" (only when it failed, was refused or a secret could not be read), "Backup downloaded" (name and size), "Automatic backup failed" (once a day), "Automatic backup" (a secret could not be read), "Backup settings changed" (`on`, `time`, `folder`, `password set`), "Backup deleted", "Restore begun" (refused uploads and checks too), "Backup restored" (written by the next start, ok or not, by who began it). Never a password. |
 | Export | One entry per outcome. "Export created" ("<cameras>: <format>, recordings from <span>, <size>"; format "MP4", "Matroska", both with " with sound" behind when a file has some, "still images (JPEG), one every 10 s", or "XProtect format" with ", signed", ", with a password", ", re-export prevented", ", with the Smart Client Player" as they apply (no SHA-256 list, as for still images); the folder of that Player: "Settings", "Smart Client folder: the usual place -> <folder>"; of a time-lapse with what behind, "MP4, time-lapse: a picture every 10 minutes, 10 pictures a second, only between 08:00 and 17:00" or "…, time-lapse: up to 10 pictures of each event, one every 5 seconds, …", also in "Export failed"; `<cameras>` those exported, the others after the size as "; not exported: <camera> (<why>), …"; then of video "; SHA-256: <sum>, …", one per file in the order of `export.txt`, without the names of the files: the server report does not know a camera's name in the form a file gets; then the reason), "Export failed" (the same with the reason, also of each camera that could not be read), "Export cancelled", "Export deleted" (by its owner, without a download), "Export downloaded" (written when the download ends, with its request id; `<name>` is the export's name): "<name>: <size>; the export is deleted 10 minutes after its first download" (one entry for every download that took all of it), "<name>: <size>; the export was deleted by its owner meanwhile", not ok "<name>: the download stopped after <n> of <size>; the export is kept", or "… the export was deleted by its owner meanwhile". An export that goes by itself, ten minutes after its download or after its 24 hours, is no entry. |
 | Overlays | "Overlay created" (`<name>: seen by <roles>; data point “<name>”, 3 cameras, top left, always`), "Overlay changed" (`<name before>: <what>: "<old>" -> "<new>"; …`, `look: changed`), "Overlay deleted" (`<name>`). |
+| Forums | "Forum created" (`<name>: read by <roles>; written by <roles>; 2 tags; kept for good`), "Forum changed" (`<name before>: <what>: "<old>" -> "<new>"; …`), "Forum deleted" (`<name>`). "Forum thread started" and "Forum post written" / "changed" (`<forum> / <title>`), "Forum post deleted" (`…, written by <name>`), "Forum thread deleted" (`…, started by <name>`), "Forum thread changed" (title, tags), "moved" (`: moved to <forum>`), "pinned" (`, until <moment>`), "unpinned", "closed", "opened"; refused writes of these too (a refused change of a thread under the first thing asked), a thing that is not to be seen writes none. By the service: "Forum threads deleted" (`<forum>: 3 threads, kept 90 days after the last post`). Never the text of a post; ticks, pictures, "seen", follow and notes read write none. |
 | Alarm views | "Alarm view created" (`<name>: seen by <roles>; <order>, <new alarms>, <definitions>, grid up to 4×4`), "Alarm view changed" (`<name>: <what>: "<old>" -> "<new>"; …`), "Alarm view deleted" (`<name>`). |
 | Alarms | "Alarm statistics downloaded" (`<from> to <to>; 280 alarms as PDF`), "Alarm acknowledged", "Alarm put on hold", "Alarm closed" (with `: reason “…”`), "Alarm assigned" (`to <who>`, `to nobody`), "Alarm priority changed" (`: High -> Medium`; the priority it has already: nothing is sent and no entry, unless a comment goes along), "Alarm commented", "Alarm accepted" (` from <who>` when somebody else had it) and "Alarm given back" (so already and no comment: no entry; a refusal too: taken by somebody else, not theirs to give back, closed, being changed, the last with `alarm <id>` as the object; not all of it taken by Milestone: `ok=false` with what did); one per alarm and outcome, `; comment “…”` when one went along. Object "<number> <name>" as Milestone said them; an alarm that is gone gets no entry. |
 | Rules | "Rule created", "Rule changed", "Rule renamed", "Rule copied" (`from → to`), "Rule deleted", "Rule made anew", "Rule unreadable at Milestone" (always `ok=false`, with an ERROR line), "Unreadable rule removed" (one entry with its outcome, after `rules?disabled` was read again), "Rules exported" (`3 rules as JSON`); an import writes the entries of the routes above, each detail ending `; imported` (with what took the place of what: `; imported, Gate → Gate west`, cut to 600 characters), and "Rules import stopped" (`ok=false`) when it ended before its last rule. Details below. |
@@ -1755,6 +1757,64 @@ and watched.
 - **Room**: several in one place stand under each other, those that always show nearest the edge, so that what comes with the
   pointer moves nothing. In a narrow cell (`NARROW`) the stacks of a band join at the side; what finds no room is counted ("+2")
   on the last pill, and the name is cut before the value.
+
+#### 4.5.18 Forums
+
+**Where the people of a system write to each other** (`forums.js`, `forumview.js`, `editor.js`, `forumnews.js`,
+`api\forums.rs`, `forums.rs`; contract in 2.5, rights in 5.17, owner's decisions in 9). Not chat, no e-mail, no files but
+pictures.
+
+- **Configuration**: under Visuals, administrators only, made as an alarm view is (folders by group in the tree, cards, a
+  page with the cards Forum, Tags, Who can write, Who can read and the save bar; New, Rename, Delete, whose question says
+  how many threads and posts go).
+- **Viewing**: the row "Forums" under Visuals (all forums), the forums below it in folders by group; only those the user
+  reads, the icon coloured and the title bold while something is new. A tab of kind `forum`: `forum/all`, `forum/<id>`,
+  `forum/<id>/<thread>`, a link also `…/<post>`, where the post is marked for a moment. A forum is also found in the smart
+  bar. A folder row only folds.
+- **List**: search (title and posts), a select of tags, "Mark as read", "New thread" for who may write; pinned threads
+  above; more are read while scrolling. A row's menu is that of the thread. A search or tag that changed reads from the start; the same one as far as was read
+before. A "Show more" that failed can be pressed again.
+- **Thread**: title, tags, pin, "Follow" / "Following", the menu "…"; 50 posts with "Show earlier / later posts"; it
+  follows what others do without touching what is typed (without the socket it reads the shown posts again, so edits, ticks
+and deletions show). A thread that could not be read is asked for again. Menu of a thread (writers): Pin, Pin until…, Unpin, Close / Open
+  again, Tags…, Move…, Delete…; "Rename…" for its author who may write and for administrators. Menu of a post: Quote,
+  Edit… (own), Delete… (writers, not the first); Quote and Edit not in a closed thread.
+- **A reply being typed** stays while the page lives, whatever the tab shows; closing its tab asks "Discard your reply?",
+  signing out too, leaving the browser's page is asked by the browser, and the rebuild for changed rights waits for it.
+  A thread gone, closed or no longer writable while one is typed keeps the editor under the message, without "Reply", to
+  copy from; "Back" drops it. The editor cannot be typed in while a reply is on its way.
+- **A quote** keeps the links the quoter was shown, says the kind for the others and names a mentioned person without
+  calling them.
+- **Editor**: the browser types (`contenteditable`), `blocksOf` keeps what is on a list and takes the text of anything
+  else; **the page draws blocks with `h()`, never HTML**. Headline, Bold, Italic, four colours, list, numbered and to-do
+  list, Picture…, "@", "#", and at the right end the help, a dialog with an example of each (`help` in `editor.js`: what the
+  editor learns is said there too); Ctrl+Enter sends, Ctrl+Space ticks an entry being typed. Paste and drop give plain text or a
+  picture (copied text wins over a picture that comes with it; nothing can be dragged inside the editor). A picture is made
+  smaller (1600 pixels) and drawn anew before it is sent, so nothing of the file but the picture goes; where it becomes a
+  JPEG, what was clear is white. While one is uploaded nothing is sent ("A picture is still being uploaded."). A post
+  changed by somebody else while it is edited: "Save again", or, when its text changed and the edit holds a link that was
+  not opened for the author, "copy your text and edit again". The stored form is that of 2.5.
+- **"@" is for people, "#" for things.** "@" opens a list at the caret where a word begins; typing filters it, Enter or
+  Tab takes. "#" there, or its button, opens the one picker ("Link to"): All and a tab per group of kinds that has something;
+  closed without a choice, the "#" stays as text. "@" offers users and roles that read the forum and tells them; "#" links a thing and tells nobody.
+- **Browser Back**: into, within and out of a forum each step is an entry of the history (`writeHash` in `view.js`, `setMode`
+  in `app.js`); the rest of the Viewing mode replaces its address.
+- **A press on a link**: a dashboard, alarm view or map opens in the Viewing mode; a camera opens Live, "Settings" or a
+  menu of both, as the user may; anything else its page of the Configuration (not for a viewing-only session). A link not
+  to be opened shows its kind, a gone one (administrators) the kept name crossed out. The card "Threads about this" stands
+  on the page of a camera and of hardware while there is one.
+- **Told**: a mention is a note at the top right for 10 seconds ("Show" jumps to the post), unless its thread is in sight.
+  The bell beside the round button, in both modes, hidden while the user reads no forum: above the number of unread, below
+  in the colour of the text the number of open to-dos of the user; it opens on the to-dos when only these are there. "News"
+  (mentions, replies in followed threads, ticks of to-dos in own posts) and "My to-dos" (open entries that mention the user
+  or a role of theirs in threads that are not closed, ticked there or in the post), "Mark all as read". An
+  entry that mentions nobody is for those mentioned in the line above its list (`link_rows`; empty lines are passed over). An entry ticked to
+  and fro is one unread note. Nobody is told of what they did. Who starts a
+  thread or replies follows it until they switch it off. An edit tells only who is newly mentioned.
+- **Seen**: a thread is new while its latest post is above what the user has seen; what was there at their first look
+  counts as seen. Opening a thread, while the page is seen, reads it and its notes.
+- **In the browser no text of a post is kept**: drafts and filters are gone with the page. The titles of open tabs and the
+  open groups of the tree are remembered like those of every other tab (2.9).
 
 ### 4.6 Tests
 

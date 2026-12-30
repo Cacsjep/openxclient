@@ -14,6 +14,7 @@ import { streamTable, streamEntries, streamChanges } from './streams.js';
 import { liveView, liveTiles, stateWord, figures } from './live.js';
 import { EVERY, poll, tell, keeps, lastStatus, rereadTree, hardwareById, starting, startingHardware, notStarting } from './status.js';
 import { painter, twoMasks, masksXml, SOLID, regionsParse, regionsText, resample, GRIDS, gridOf, gridName } from './regions.js';
+import { threadsAbout } from './forumview.js';
 
 // ---------- events, as Management Client has them: the ones in use, "Add…", and a way to take one out
 
@@ -514,6 +515,7 @@ export function cameraPage(main, { chrome, param }) {
   const figuresLine = h('div', { class: 'live-facts cam-line' });
   const toolsLine = h('div', { class: 'live-facts cam-line area-bar', hidden: true });
   const under = h('div', { class: 'cam-under' }); // what is only read, under the picture on every tab
+  const about = threadsAbout('camera', id);
   const failed = h('ak-banner', { kind: 'bad', class: 'status-box', hidden: true });
   const paintOn = (a) => { fill(easel, a.canvas); fill(toolsLine, a.bar); easel.hidden = toolsLine.hidden = false; figuresLine.hidden = true; stage.classList.add('painting'); return a; };
   const paintOff = () => { if (easel.hidden) return; fill(easel); fill(toolsLine); easel.hidden = toolsLine.hidden = true; figuresLine.hidden = false; stage.classList.remove('painting'); };
@@ -532,7 +534,7 @@ export function cameraPage(main, { chrome, param }) {
     fill(under, section('Hardware', facts(pair('Hardware', hw?.name || row?.hardwareName, { to: hw?.id && recorderId ? `status/recorder:${recorderId}/hw:${hw.id}` : '' }),
       pair('Recording server', recorderName, { to: recorderId ? `status/recorder:${recorderId}` : '' }),
       pair('Model', hw?.model), pair('Address', hw?.address || row?.address), hw?.enabled === false ? pair('Enabled', yes(false)) : null,
-      tab === 'record' ? null : [pair('Storage', cfg.storage?.name), pair('Kept for', keptWords(cfg.storage))], shownId(c.id || id))));
+      tab === 'record' ? null : [pair('Storage', cfg.storage?.name), pair('Kept for', keptWords(cfg.storage))], shownId(c.id || id))), about);
     const driver = driverGroups(cfg);
     if (tab === 'info') return cards(section('General', rowsOf(entries, 'Info', 'General', x), groupRows(driver.general, x), copyId(c.id || id)));
     if (tab === 'settings') return [streamTable(cfg, x, LEFT.camera), groupTables(driver.rest, x)];
@@ -643,6 +645,7 @@ export function hardwarePage(main, { chrome, param }) {
   const stage = h('div', { class: 'cam-view' });
   const summary = h('div', { class: 'live-facts cam-line' });
   const under = h('div', { class: 'cam-under' }); // what is only read, under the pictures on every tab
+  const about = threadsAbout('hardware', id);
   const failed = h('ak-banner', { kind: 'bad', class: 'status-box', hidden: true });
   let rows = null; // its cameras as the status has them
 
@@ -654,7 +657,7 @@ export function hardwarePage(main, { chrome, param }) {
     const driver = cfg.driver || null;
     fill(under, section('Device', facts(pair('Model', hw.model), pair('MAC address', plain(general.macAddress)), pair('Firmware version', plain(general.firmwareVersion)), pair('Driver', driver?.name),
       pair('Recording server', cfg.recorder?.id ? cfg.recorder.name || lastStatus()?.recorders?.find((r) => r.id === cfg.recorder.id)?.name || '' : '', { to: `status/recorder:${cfg.recorder?.id}` }),
-      pair('Password last changed', day(hw.passwordLastModified)), pair('Changed', day(hw.lastModified)), shownId(hw.id || id))));
+      pair('Password last changed', day(hw.passwordLastModified)), pair('Changed', day(hw.lastModified)), shownId(hw.id || id))), about);
     if (tab === 'info') {
       const network = rowsOf(entries, 'Info', 'Network', x);
       // A button at the end of the row of a value, where its field stands, so the fields of the card end in one line; without that row a row of its own.

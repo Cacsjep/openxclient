@@ -45,10 +45,15 @@ pub struct Seat(String);
 
 impl Seat {
     pub fn take(user: &str) -> Option<Seat> {
+        Seat::take_of(user, PER_USER)
+    }
+
+    /// `places`: how many of this kind `user` may have under way.
+    pub fn take_of(user: &str, places: usize) -> Option<Seat> {
         let user = user.to_lowercase();
         let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
         let n = busy.entry(user.clone()).or_default();
-        (*n < PER_USER).then(|| {
+        (*n < places).then(|| {
             *n += 1;
             Seat(user)
         })
@@ -56,9 +61,13 @@ impl Seat {
 
     /// Waits up to `within` for a place: who presses one thing after another asks again before the last answer is there.
     pub async fn wait(user: &str, within: Duration) -> Option<Seat> {
+        Seat::wait_of(user, PER_USER, within).await
+    }
+
+    pub async fn wait_of(user: &str, places: usize, within: Duration) -> Option<Seat> {
         let until = Instant::now() + within;
         loop {
-            if let Some(seat) = Seat::take(user) {
+            if let Some(seat) = Seat::take_of(user, places) {
                 return Some(seat);
             }
             if Instant::now() >= until {

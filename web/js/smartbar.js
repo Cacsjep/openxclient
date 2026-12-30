@@ -38,7 +38,7 @@ const FULL = svg('M5,5H10V7H7V10H5V5M14,5H19V10H17V7H14V5M17,14H19V19H14V17H17V1
 
 // The kinds, in the order they come when nothing else decides, each with its heading.
 const KINDS = {
-  recent: 'Recent', cmd: 'Commands', cam: 'Cameras', grp: 'Camera groups', xview: 'Views', dash: 'Dashboards', wallview: 'Alarm views', map: 'Maps', alarm: 'Alarms',
+  recent: 'Recent', cmd: 'Commands', cam: 'Cameras', grp: 'Camera groups', xview: 'Views', dash: 'Dashboards', wallview: 'Alarm views', forum: 'Forums', map: 'Maps', alarm: 'Alarms',
   page: 'Pages', recorder: 'Recording servers', hardware: 'Hardware', devgroup: 'Device groups', server: 'Servers',
   ...Object.fromEntries(RX.map((k) => [k.key, k.title])), // the things of "Rules and events", a heading per kind as in the tree
   xrule: 'XRules', xpoint: 'Data points', xconnector: 'Connectors', // administrators only
@@ -50,12 +50,12 @@ const ORDER = Object.keys(KINDS);
 const DEPTH = { page: 0, user: 1, devgroup: 1, hardware: 2, server: 2, recorder: 9, role: 9, work: 9, usergroup: 9, xrule: 9, xpoint: 9, xconnector: 9, ...Object.fromEntries(RX.map((k) => [k.key, 9])) };
 // How a camera is, as both trees say it: the colour of its icon and, when it is not online, the word.
 const WORD = { offline: 'offline', unlicensed: 'not licensed', disabled: 'disabled', unknown: 'unknown' };
-const VIEWING = new Set(['cam', 'grp', 'xview', 'dash', 'wallview', 'map', 'alarm']);
+const VIEWING = new Set(['cam', 'grp', 'xview', 'dash', 'wallview', 'forum', 'map', 'alarm']);
 // The chips under the field: one kind of thing at a time (Alt+1…, Alt+0 all). A chip is there only when something of its kind is.
 const CHIPS = [
   { key: 'cam', label: 'Cameras', kinds: ['cam'] },
   { key: 'grp', label: 'Groups', kinds: ['grp'] },
-  { key: 'view', label: 'Views', kinds: ['xview', 'dash', 'wallview', 'map'] },
+  { key: 'view', label: 'Views', kinds: ['xview', 'dash', 'wallview', 'forum', 'map'] },
   { key: 'alarm', label: 'Alarms', kinds: ['alarm'] },
   { key: 'cfg', label: 'Configuration', kinds: ['page', 'recorder', 'hardware', 'devgroup', 'server', ...RX.map((k) => k.key), 'xrule', 'xpoint', 'xconnector'] },
   { key: 'people', label: 'Users and roles', kinds: ['user', 'role', 'usergroup', 'work'] },
@@ -75,9 +75,9 @@ export const closeSmartBar = () => dialog?.close();
 
 // ---------- what the Viewing mode offers, read from the service and kept for a moment
 
-const cache = { cams: null, xview: null, dash: null, walls: null, maps: null, alarms: null };
-const AGE = { cams: 120000, xview: 120000, dash: 120000, walls: 120000, maps: 120000, alarms: 15000 };
-const PATH = { cams: 'viewing/cameras', xview: 'viewing/xprotect', dash: 'viewing/dashboards', walls: 'viewing/alarmviews', maps: 'viewing/maps', alarms: 'alarms?state=open' };
+const cache = { cams: null, xview: null, dash: null, walls: null, forums: null, maps: null, alarms: null };
+const AGE = { cams: 120000, xview: 120000, dash: 120000, walls: 120000, forums: 120000, maps: 120000, alarms: 15000 };
+const PATH = { cams: 'viewing/cameras', xview: 'viewing/xprotect', dash: 'viewing/dashboards', walls: 'viewing/alarmviews', forums: 'viewing/forums', maps: 'viewing/maps', alarms: 'alarms?state=open' };
 let readFor = ''; // whose lists the cache holds
 onReset(() => { for (const k of Object.keys(cache)) cache[k] = null; readFor = ''; });
 /** Reads what is older than its age; answers when all of it is there (or failed: then what was there stays, and the next opening asks again). */
@@ -111,7 +111,7 @@ function configItems() {
         : n.kind === 'devgroup' ? 'devgroup' : n.kind === 'server' ? 'server' : n.kind === 'group' ? 'usergroup'
           : n.kind === 'status' ? (n.key === 'overview' ? 'page' : 'recorder') : n.kind === 'rxitem' ? n.rxKind
             : n.kind === 'xrule' || n.kind === 'xpoint' || n.kind === 'xconnector' ? n.kind
-            : ['page', 'roles', 'groups', 'works', 'devkind', 'rxkind', 'serverfolder', 'fogroup', 'xrfolder', 'xpoints', 'xconnectors', 'dashboards', 'dash', 'alarmviews', 'alarmview', 'overlays', 'overlay', 'mapsroot', 'maplist', 'tiles'].includes(n.kind) || (n.kind === 'category' && n.key.startsWith('users:'))
+            : ['page', 'roles', 'groups', 'works', 'devkind', 'rxkind', 'serverfolder', 'fogroup', 'xrfolder', 'xpoints', 'xconnectors', 'dashboards', 'dash', 'alarmviews', 'alarmview', 'overlays', 'overlay', 'forums', 'forum', 'mapsroot', 'maplist', 'tiles'].includes(n.kind) || (n.kind === 'category' && n.key.startsWith('users:'))
               || (n.kind === 'category' && !path.length && (n.key !== 'system' || S.admin)) ? 'page' : null; // an area's own page (areas.js)
       if (kind) {
         const id = kind === 'cam' ? n.camera?.id : kind === 'user' ? n.user?.sid : n.key;
@@ -161,6 +161,7 @@ function viewingItems(camPage) {
   xgroups(cache.xview?.body?.groups, []);
   for (const d of cache.dash?.body?.items || []) out.push({ id: `dash:${d.id}`, kind: 'dash', title: d.name, sub: '', icon: ic('widgets'), run: () => view(`dashboard/${d.id}`) });
   for (const v of cache.walls?.body?.items || []) { const id = lower(v.id); out.push({ id: `alarmview:${id}`, kind: 'wallview', title: v.name, sub: '', icon: ic('siren'), run: () => view(`alarmview/${id}`) }); }
+  for (const f of cache.forums?.body?.items || []) { const id = lower(f.id); out.push({ id: `forum:${id}`, kind: 'forum', title: f.name, sub: f.group || '', icon: ic('forum'), run: () => view(`forum/${id}`) }); }
   for (const m of cache.maps?.body?.items || []) { const id = lower(m.id); out.push({ id: `map:${id}`, kind: 'map', title: m.name, sub: '', icon: ic(kindIcon(m)), run: () => view(inMode(`map/${id}`)) }); }
   for (const a of cache.alarms?.body?.alarms || []) {
     out.push({ id: `alarm:${a.id}`, kind: 'alarm', title: a.name || 'Alarm', sub: [a.localId, a.source, when(a.time, 'stamp')].filter((x) => x !== undefined && x !== null && x !== '').join(' · '), search: `${a.localId ?? ''} ${a.message || ''}`, icon: ic('bell'), run: () => view(`alarm/${a.id}`) });
@@ -195,6 +196,7 @@ async function syncViews() {
     cache.xview = null; // the bar's own copies: read again when it opens
     cache.dash = null;
     cache.walls = null;
+    cache.forums = null;
     cache.maps = null;
     toast('Views are up to date', { kind: 'ok' });
   } catch (e) { toast(`Not all views, dashboards and maps could be read: ${e.message}`, { kind: 'bad' }); } finally { clearTimeout(late); }

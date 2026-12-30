@@ -14,7 +14,7 @@ const ASK = 3000; // ms between two questions whether the service is back
 const PATIENCE = 120000; // ms until the user is asked to start the service
 // What the summary of a backup compares: the table of the service, and what the page calls it.
 const PARTS = [['groups', 'User groups'], ['work_schedules', 'Work schedules'], ['xrules', 'XRules'], ['points', 'Data points'], ['connectors', 'Connectors'],
-  ['dashboards', 'Dashboards'], ['alarm_views', 'Alarm views'], ['overlays', 'Overlays'], ['maps', 'Maps'], ['tile_servers', 'Tile servers'], ['assistants', 'AI assistants']];
+  ['dashboards', 'Dashboards'], ['alarm_views', 'Alarm views'], ['overlays', 'Overlays'], ['forums', 'Forums'], ['forum_threads', 'Forum threads'], ['forum_posts', 'Forum posts'], ['maps', 'Maps'], ['tile_servers', 'Tile servers'], ['assistants', 'AI assistants']];
 const MAP = 'local.mbtiles'; // the entry of the map file
 
 let data = null;

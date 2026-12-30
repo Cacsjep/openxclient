@@ -3,7 +3,7 @@
 // and the timeline. Live cells are the live views of live.js, recordings come from archive.js,
 // a PTZ camera is moved through ptz.js. A part of a picture is shown larger by zoom.js, and what
 // arrives at a cell is counted by stats.js. What is shown is held by a tab of tabs.js.
-import { ic, h, fill, svg, keep, kept, matches, toast, plural, bitrate, bytes, pool } from './util.js';
+import { ic, h, fill, svg, keep, kept, matches, toast, plural, bitrate, bytes, pool, byName, byNameOf } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, CAM_TONE } from './state.js';
 import { liveView, mirrorView, streamFor, sameStep, sharpest } from './live.js';
@@ -35,6 +35,8 @@ import { alarmWall } from './alarmwall.js';
 import { mapShown, trailOf, GRID_AT_MOST } from './mapview.js';
 import { go as goConfig } from './nav.js';
 import { liftable } from './privacy.js';
+import { forumPage, draftOf, dropDraft } from './forumview.js';
+import { forumList, onForums, readForums } from './forumnews.js';
 import { playDial, SPEEDS } from './playdial.js';
 
 // An icon whose drawing is not in the middle of its box: (`x`, `y`) is the middle of what is drawn.
@@ -227,6 +229,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let wallBoard = null; // the alarm view of a tab of its own
   let plans = null; // the maps this user sees ([{ id, name, kind }]); null: not read yet
   let mapHost = null; // the map of a tab of its own
+  let forumHost = null; // the threads or the thread of a tab of its own
   let xreads = 0; // readings of the views after a change made here: one begun by itself before gives way to them
   let xTimer = null; // the cameras, then the views, are asked for again after a failure
   let term = '';
@@ -397,7 +400,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const unfold = h('button', { class: 'vw-unfold away', type: 'button', hidden: true, 'aria-label': 'Show cameras and views', 'data-tip': 'Show cameras and views', onclick: (e) => { fold(false); if (!e.detail) resizer.focus(); } },
     h('span', { class: 'vw-unfold-arrow', prop: { innerHTML: I.chevron } }), unfoldBell, unfoldCount);
   // The tabs: each holds what it shows; the open one is `shown`.
-  const tabs = tabStrip({ key: tabsKey, show: (t) => { const r = t.shown && /^(cams|temp)$/.test(t.shown.kind) ? null : resolve(t.shown ? whatOf(t.shown) : t.what); if (r) t.shown = r; picked = t.shown?.kind === 'cams' ? [...t.shown.cells] : []; apply(t.shown || null); }, look: lookOf, what: whatOf, busy: () => !!document.querySelector('dialog[open], body > [role="menu"]') });
+  const tabs = tabStrip({ key: tabsKey, show: (t) => { const r = t.shown && /^(cams|temp|forum)$/.test(t.shown.kind) ? null : resolve(t.shown ? whatOf(t.shown) : t.what); if (r) t.shown = r; picked = t.shown?.kind === 'cams' ? [...t.shown.cells] : []; apply(t.shown || null); }, look: lookOf, what: whatOf, busy: () => !!document.querySelector('dialog[open], body > [role="menu"]') });
   const el = h('div', { class: 'screen vw' }, side, unfold,
     h('div', { class: 'pane' }, tabs.el, h('div', { class: 'surface' }, h('div', { class: 'vw-main' }, stage, bar)), h('div', { class: 'notch tr' }, tools), tab));
   const pane = el.lastElementChild;
@@ -692,6 +695,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         out.push(r);
       }
     }
+    forumRows(out, boards.length || sirens.length || atlas.length);
     const top = treeBox.scrollTop;
     const had = treeBox.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
     fill(treeBox, ...out);
@@ -702,6 +706,27 @@ export function mountViewing({ tools, target = '', configure = null }) {
     stop?.setAttribute('tabindex', '0');
     if (had) rowOf(had)?.focus({ preventScroll: true });
     hideOffline();
+  }
+
+  /** The forums this user reads under a row of their own, in folders by group; the icon has a colour while something is new. */
+  function forumRows(out, headed) {
+    const all = forumList();
+    const hit = (f) => !term || matches(f.name, term) || matches(f.group || '', term) || matches('Forums', term);
+    const some = all.filter(hit).sort(byNameOf);
+    if (!some.length) return;
+    if (!headed) out.push(h('div', { class: 'cap vw-cap' }, 'Visuals'));
+    const unfolded = (key) => open.has(key) || !!term;
+    out.push(row({ key: 'fm:all', depth: 0, icon: ic('forums'), text: 'Forums', has: true, cls: !unfolded('fm:all') && all.some((f) => f.fresh) ? ' is-new' : '',
+      menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey('fm:all', true) }], 'Forums') }));
+    if (!unfolded('fm:all')) return;
+    const forumRow = (f, depth) => row({ key: `fm:${f.id}`, depth, icon: ic('forum'), text: f.name, cls: f.fresh ? ' is-new' : '',
+      menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(`fm:${f.id}`, true) }, S.admin && { label: 'Change the forum…', icon: 'edit', run: () => goConfig(`forum:${f.id}`) }].filter(Boolean), f.name) });
+    for (const g of [...new Set(some.map((f) => f.group).filter(Boolean))].sort(byName)) {
+      const key = `fg:${g}`;
+      out.push(row({ key, depth: 1, icon: I.folder, text: g, has: true, cls: !unfolded(key) && some.some((f) => f.group === g && f.fresh) ? ' is-new' : '' }));
+      if (unfolded(key)) for (const f of some.filter((x) => x.group === g)) out.push(forumRow(f, 2));
+    }
+    for (const f of some.filter((x) => !x.group)) out.push(forumRow(f, 1));
   }
 
   /** A folder row takes a view dragged onto it: the view is moved there. */
@@ -736,7 +761,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (!r || e.target.closest('.tm')) return;
     const key = r.dataset.key;
     const toggles = r.hasAttribute('aria-expanded');
-    if (toggles && (e.target.closest('.tw') || shown?.key === key)) {
+    // A folder of forums only folds.
+    if (key.startsWith('fg:')) { if (open.has(key)) open.delete(key); else open.add(key); keep('oxc.view.open', JSON.stringify([...open])); return paintTree(); }
+    if (toggles && (e.target.closest('.tw') || shown?.key === key && (!shown.thread))) {
       if (open.has(key)) open.delete(key); else open.add(key);
       keep('oxc.view.open', JSON.stringify([...open]));
       if (e.target.closest('.tw')) return paintTree();
@@ -788,9 +815,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (e.button !== 1 || !r) return;
     e.preventDefault();
     const key = r.dataset.key;
-    if (key === 'all' || /^(c|g|xv|d):/.test(key)) endSearch(r);
+    if (key === 'all' || /^(c|g|xv|d|fm):/.test(key)) endSearch(r);
     if (key.startsWith('c:')) show(camsShown([key.slice(2).split('@')[0]], key), true);
-    else if (key === 'all' || /^(g|xv|d):/.test(key)) openKey(key, true);
+    else if (key === 'all' || /^(g|xv|d|fm):/.test(key)) openKey(key, true);
   });
 
   /** One camera or several picked ones; a selection is called so in its tab. */
@@ -818,6 +845,13 @@ export function mountViewing({ tools, target = '', configure = null }) {
   /** A link on a map: the target replaces the map in this tab, with the way back. */
   const openMap = (id, pos, trail) => { const next = mapTabShown(String(id).toLowerCase(), pos, trailOf(trail || [])); tabs.update(next); apply(next); };
 
+  /** The threads of a forum or of all ('all'), or one thread, in a tab of its own. `post` is where a link begins it. */
+  const forumShown = (forum, thread = null, post = null, title = '') => ({ key: `fm:${forum}`, kind: 'forum', forum, thread, post,
+    title: title || (thread ? 'Thread' : forum === 'all' ? 'Forums' : forumList().find((f) => f.id === forum)?.name || 'Forum'), layout: '1', cells: [], more: 0, unseen: null, view: null });
+  /** `forum/all`, `forum/<id>`, `forum/<id>/<thread>`, a link also `…/<post>`. */
+  const forumOfLink = (id, thread, post) => (id === 'all' || /^[0-9a-f-]{36}$/i.test(id || '')
+    ? forumShown(id.toLowerCase(), /^\d{1,15}$/.test(thread || '') ? Number(thread) : null, /^\d{1,15}$/.test(post || '') ? Number(post) : null) : null);
+
   /** What a row of the tree shows, or null when it is gone. */
   function shownOfKey(key) {
     if (key === 'all' || key.startsWith('g:')) {
@@ -837,6 +871,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (key.startsWith('d:')) return dashShown(key.slice(2));
     if (key.startsWith('av:')) return alarmViewShown(key.slice(3));
     if (key.startsWith('m:')) return mapTabShown(key.slice(2));
+    if (key.startsWith('fm:')) return forumShown(key.slice(3));
     return null;
   }
   /** Shows a row of the tree: in the open tab, or in a new one (`fresh`, or the open tab is pinned). */
@@ -856,6 +891,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (s.kind === 'alarmstats') return 'alarmstats';
     if (s.kind === 'dashboard') return `dashboard/${s.dash}`;
     if (s.kind === 'alarmview') return `alarmview/${s.alarmview}`;
+    if (s.kind === 'forum') return s.thread ? `forum/${s.forum}/${s.thread}` : `forum/${s.forum}`;
     if (s.kind === 'map') return s.pos && mode !== 'archive' ? `map/${s.map}/${s.pos.x},${s.pos.y},${s.pos.zoom}` : `map/${s.map}`;
     if (s.kind === 'temp') return { temp: { title: s.title, layout: s.layout, grid: s.grid || null, rects: s.rects || null, cells: s.cells } };
     return null;
@@ -874,6 +910,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       return cells.some(Boolean) ? { key: 'temp', kind: 'temp', title: String(t.title || 'Selection'), layout: t.layout || 'auto', grid: t.grid || null, rects: Array.isArray(t.rects) ? t.rects : null, cells, unseen: null, view: null, more: 0 } : null;
     }
     const [kind, id, wants] = String(what || '').split('/');
+    if (kind === 'forum') return forumOfLink(id, wants);
     if (kind === 'alarmstats') return statsShown();
     if (kind === 'dashboard' && /^[0-9a-f-]{36}$/i.test(id || '')) return dashShown(id.toLowerCase());
     if (kind === 'alarmview' && /^[0-9a-f-]{36}$/i.test(id || '')) return alarmViewShown(id.toLowerCase());
@@ -883,10 +920,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (kind === 'xview' && id) return xgroups === null ? undefined : shownOfKey(`xv:${id}`);
     return null;
   }
-  const KIND_ICON = { group: I.folder, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall, alarmstats: ic('chart'), dashboard: I.dash, alarmview: ic('siren'), map: I.map };
+  const KIND_ICON = { group: I.folder, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall, alarmstats: ic('chart'), dashboard: I.dash, alarmview: ic('siren'), map: I.map, forum: ic('forum') };
   function lookOf(t) {
     const s = t.shown;
     if (!s) return { title: t.title || 'Camera', icon: typeof t.what === 'string' && /^cam\/[^,]+$/.test(t.what) ? I.camera : KIND_ICON[t.kind] || I.grid };
+    if (s.kind === 'forum') return { title: s.title, icon: ic(s.thread ? 'comment' : s.forum === 'all' ? 'forums' : 'forum') };
     const one = s.kind === 'cams' && s.cells.length === 1 ? cams.get(s.cells[0]) : null;
     return { title: s.title, icon: one ? (one.ptz ? I.ptz : I.camera) : KIND_ICON[s.kind] || I.grid };
   }
@@ -1212,6 +1250,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     wallBoard = null;
     mapHost?.destroy();
     mapHost = null;
+    forumHost?.destroy();
+    forumHost = null;
     for (const c of cells) { clearTimeout(c.resize); c.dash?.destroy(); c.map?.destroy(); c.own?.destroy(); c.zoom?.destroy(); c.watch?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
     session?.close();
     shutPick?.();
@@ -1483,7 +1523,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       paintBar();
       return;
     }
-    if (shown.kind === 'alarmstats' || shown.kind === 'dashboard' || shown.kind === 'alarmview' || shown.kind === 'map') {
+    if (shown.kind === 'alarmstats' || shown.kind === 'dashboard' || shown.kind === 'alarmview' || shown.kind === 'map' || shown.kind === 'forum') {
       for (const m of maps) m.destroy();
       for (const v of spare.values()) v.live.destroy();
       for (const p of plays.values()) p.destroy();
@@ -1495,6 +1535,15 @@ export function mountViewing({ tools, target = '', configure = null }) {
         const mine = shown;
         wallBoard = alarmWall(mine.alarmview, { alarms, cameras: () => cams, onPanel: () => sideTo('alarms', { keys: true }), onGone: () => alarmViewGone(mine.alarmview), onName: (name) => { if (name !== mine.title) { mine.title = name; tabs.paint(); tabs.save(); } } });
         fill(grid, wallBoard.el);
+      }
+      else if (shown.kind === 'forum') {
+        const mine = shown;
+        forumHost = forumPage(mine, {
+          go: ({ forum, thread = null }) => { const next = forumShown(forum, thread); tabs.update(next); apply(next); },
+          title: (name) => { if (name !== mine.title) { mine.title = name; tabs.paint(); tabs.save(); document.title = `${name} · OpenXClient`; } },
+        });
+        mine.post = null; // the jump of a link is made once
+        fill(grid, forumHost.el);
       }
       else if (shown.kind === 'map') {
         const mine = shown;
@@ -1718,7 +1767,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
 
   // A view the user may not change is shown as it is: nothing is dropped into it (it can be saved as another view).
-  const takesDrops = () => !!shown && shown.kind !== 'wall' && shown.kind !== 'alarmstats' && shown.kind !== 'dashboard' && shown.kind !== 'alarmview' && shown.kind !== 'map' && !(shown.kind === 'xview' && !shown.canEdit);
+  const takesDrops = () => !!shown && shown.kind !== 'wall' && shown.kind !== 'alarmstats' && shown.kind !== 'dashboard' && shown.kind !== 'alarmview' && shown.kind !== 'map' && shown.kind !== 'forum' && !(shown.kind === 'xview' && !shown.canEdit);
   function dropInto(i, ids) {
     const known = ids.filter((id) => cams.has(id));
     if (!known.length) return;
@@ -1765,7 +1814,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function apply(next) {
     applied = true;
     shown = next;
-    if (next && next.kind !== 'wall' && next.kind !== 'alarmstats' && next.kind !== 'dashboard' && next.kind !== 'alarmview' && next.kind !== 'map') beforeWall = next;
+    if (next && next.kind !== 'wall' && next.kind !== 'alarmstats' && next.kind !== 'dashboard' && next.kind !== 'alarmview' && next.kind !== 'map' && next.kind !== 'forum') beforeWall = next;
     for (const c of cells) c.zoom?.reset(); // something else is shown: nothing of it begins zoomed
     sel = -1;
     render();
@@ -2295,7 +2344,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const hash = `#viewing${what ? `/${what}` : ''}${time}`;
     hashAt = performance.now();
     if (what) keep(lastKey(), what);
-    if (location.hash !== hash) history.replaceState(null, '', hash);
+    if (location.hash === hash) return;
+    // A forum is read like pages, and its links lead away from it: into and out of its places the browser's Back works.
+    const was = /^#viewing\/(.+)$/.exec(location.hash)?.[1] || '';
+    const step = was && what && (was.startsWith('forum/') || what.startsWith('forum/')) && was !== what && !was.startsWith(`${what}/`);
+    history[step ? 'pushState' : 'replaceState'](null, '', hash);
   }
 
   function openTarget(text, quiet = false) {
@@ -2321,6 +2374,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (kind === 'alarmstats') return show(statsShown());
     if (kind === 'dashboard' && /^[0-9a-f-]{36}$/i.test(id || '')) return show(dashShown(id.toLowerCase()));
     if (kind === 'alarmview' && /^[0-9a-f-]{36}$/i.test(id || '')) return show(alarmViewShown(id.toLowerCase()));
+    if (kind === 'forum') { const next = forumOfLink(id, wants, at); if (next) return show(next); }
     if (kind === 'map' && /^[0-9a-f-]{36}$/i.test(id || '')) {
       // `map/<id>/<x>,<y>,<zoom>`: the place a link opens it at (whether it lies on the map is checked when the map is read).
       return show(mapTabShown(id.toLowerCase(), startOf(wants)));
@@ -2412,7 +2466,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     // The tabs of last time, as far as what they show is still there; a link goes into them as a pick does.
     if (tabs.restore()) {
       const gone = [];
-      for (const t of tabs.all()) { const r = resolve(t.what); if (r === null) gone.push(t); else if (r) t.shown = r; }
+      for (const t of tabs.all()) { const r = resolve(t.what); if (r === null) gone.push(t); else if (r) t.shown = r.kind === 'forum' && t.title ? { ...r, title: t.title } : r; }
       tabs.forget(gone);
       tabs.paint();
       if (target) openTarget(target); else apply(tabs.active?.shown ?? null);
@@ -2521,6 +2575,26 @@ export function mountViewing({ tools, target = '', configure = null }) {
   })().finally(() => { syncing = null; }));
   window.addEventListener('focus', readLists);
 
+  // The forums: their rows follow what is new in them. Who read none had no socket that tells of a new one.
+  if (!forumList().length) readForums();
+  const offForums = onForums((what) => { if (!dead && what.list) paintTree(); });
+  // A reply that waits is not lost with its tab without a word: when the tab of its thread is closed, that is asked.
+  let openTabs = new Set();
+  const closed = new MutationObserver(() => {
+    const now = new Set(tabs.all());
+    for (const t of openTabs) {
+      const s = now.has(t) ? null : t.shown;
+      if (s?.kind !== 'forum' || !s.thread || !draftOf(s.thread) || [...now].some((o) => o.shown?.kind === 'forum' && o.shown.thread === s.thread)) continue;
+      const { list, title } = draftOf(s.thread);
+      confirmDialog(`The reply to “${title}” is not sent.`, { title: 'Discard your reply?', ok: 'Discard', cancel: 'Keep writing', danger: true }).then((drop) => {
+        if (drop) dropDraft(s.thread);
+        else if (!dead) openTarget(`forum/${list}/${s.thread}`);
+      });
+    }
+    openTabs = now;
+  });
+  closed.observe(tabs.el, { childList: true, subtree: true });
+
   // ---------- how the cameras are
   // The Configuration rests while this mode shows, so the tree asks by itself: every 15 s while the tab is in
   // sight, two small requests that the service answers out of what it collects (no request to Milestone of their
@@ -2581,6 +2655,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
       clearTimeout(xTimer);
       clearInterval(listsTimer);
       window.removeEventListener('focus', readLists);
+      offForums();
+      closed.disconnect();
       document.removeEventListener('visibilitychange', onVisible);
       lapse.destroy();
       objects.destroy();

@@ -36,6 +36,9 @@ Also written down, although nothing changes: signing in and out, the start of a 
 per person and camera), opening and watching the archive, snapshots, PTZ moves, exports and their downloads,
 reading Milestone's logs, downloading a log as CSV, downloading a server report.
 
+Of [forums](../../viewing/forums/) the titles of threads are written down, never the text of a post. Ticks, following a
+thread and what you have read are not written.
+
 A password never appears: a changed password reads "(changed)".
 
 Activity is kept in the database of the service until it reaches 100 MB; then the oldest tenth goes.

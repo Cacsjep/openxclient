@@ -45,6 +45,7 @@ mod devadmin;
 mod alarmdefs;
 pub(crate) mod external;
 mod events;
+mod forums;
 pub mod find;
 mod eventlog;
 mod edge;
@@ -489,6 +490,8 @@ pub struct AppState {
     pub connectors: Arc<crate::connectors::Connectors>,
     /// The rules of XRules, what they remember and their run log.
     pub xrules: Arc<crate::xengine::XRules>,
+    /// Forums: the live sockets of their pages and what was read of the things their texts link to.
+    pub forums: Arc<crate::forums::Hub<find::Thing>>,
     pub sessions: Mutex<HashMap<String, Session>>,
     /// The sign-ins that were tried lately, and how many may ask Milestone at once.
     pub signins: SignIns,
@@ -817,6 +820,7 @@ fn end_session(app: &AppState, headers: &HeaderMap, me: &Me) {
     if gone {
         app.store.audit(&me.user, "Signed out", "Milestone no longer accepts this login", false);
         crate::assistant::proposals::forget(me.sid());
+        app.forums.forget(me.sid());
     }
 }
 
@@ -1253,7 +1257,8 @@ pub async fn to_the_end(State(app): State<App>, request: Request, next: Next) ->
     let line = format!("{} {}{}", request.method(), hidden_path(request.uri().path()), if who.is_empty() { String::new() } else { format!(" by {who}") });
     let (parts, body) = request.into_parts();
     let picture = parts.method == Method::PUT && parts.uri.path().starts_with("/api/viewitems/maps/") && parts.uri.path().ends_with("/picture") || parts.method == Method::POST && parts.uri.path() == "/api/viewitems/maps/drawing";
-    let (at_most, within) = if who.is_empty() { (UNKNOWN_BODY_AT_MOST, UNKNOWN_BODY_WITHIN) } else if picture { (maps::DRAWING_AT_MOST, BODY_WITHIN) } else { (BODY_AT_MOST, BODY_WITHIN) };
+    let forum_picture = parts.method == Method::POST && parts.uri.path() == "/api/viewing/forums/pictures";
+    let (at_most, within) = if who.is_empty() { (UNKNOWN_BODY_AT_MOST, UNKNOWN_BODY_WITHIN) } else if picture { (maps::DRAWING_AT_MOST, BODY_WITHIN) } else if forum_picture { (forums::PICTURE_BODY, BODY_WITHIN) } else { (BODY_AT_MOST, BODY_WITHIN) };
     // A map file, a model and a backup are not read into memory: their routes stream them to disk, with limits of their own.
     let streamed = !who.is_empty() && parts.method == Method::PUT && [localtiles::UPLOAD, objecttools::UPLOAD, backup::UPLOAD].contains(&parts.uri.path());
     let body = if streamed {
@@ -1366,6 +1371,7 @@ pub async fn keep_tidy(app: Arc<AppState>) {
         if hourly(&mut half_minutes) {
             certificate::renew_self_signed(&app).await;
             app.reports.check_folder();
+            forums::tidy(&app).await;
         }
         round = tidy_tasks(&app, round).await;
     }
@@ -1950,6 +1956,7 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
         if let Some(session) = gone {
             app.store.audit(&session.me.user, "Signed out", "", true);
             crate::assistant::proposals::forget(session.me.sid());
+            app.forums.forget(session.me.sid());
         }
     }
     ([(header::SET_COOKIE, format!("{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}", cookie_name(app.secure), if app.secure { "; Secure" } else { "" }))], Json(json!({ "ok": true }))).into_response()
@@ -3890,6 +3897,24 @@ pub fn routes() -> Router<App> {
         .route("/api/viewitems/overlays/{id}", get(overlays::one).put(overlays::change).delete(overlays::remove))
         .route("/api/viewitems/alarmviews", get(alarmviews::list).post(alarmviews::create))
         .route("/api/viewitems/alarmviews/{id}", get(alarmviews::one).put(alarmviews::change).delete(alarmviews::remove))
+        .route("/api/viewitems/forums", get(forums::list).post(forums::create))
+        .route("/api/viewitems/forums/{id}", get(forums::one).put(forums::change).delete(forums::remove))
+        .route("/api/viewing/forums", get(forums::seen))
+        .route("/api/viewing/forums/threads", get(forums::threads).post(forums::start))
+        .route("/api/viewing/forums/threads/{id}", get(forums::thread).put(forums::head).delete(forums::remove_thread))
+        .route("/api/viewing/forums/threads/{id}/posts", post(forums::reply))
+        .route("/api/viewing/forums/threads/{id}/follow", post(forums::follow))
+        .route("/api/viewing/forums/posts/{id}", get(forums::one_post).put(forums::edit).delete(forums::remove_post))
+        .route("/api/viewing/forums/posts/{id}/tick", post(forums::tick))
+        .route("/api/viewing/forums/pictures", post(forums::picture_put).layer(axum::extract::DefaultBodyLimit::max(forums::PICTURE_BODY)))
+        .route("/api/viewing/forums/pictures/{id}", get(forums::picture))
+        .route("/api/viewing/forums/seen", post(forums::mark_seen))
+        .route("/api/viewing/forums/people", get(forums::who_reads))
+        .route("/api/viewing/forums/things", get(forums::things))
+        .route("/api/viewing/forums/about", get(forums::about))
+        .route("/api/viewing/forums/notes", get(forums::notes))
+        .route("/api/viewing/forums/notes/read", post(forums::notes_read))
+        .route("/api/viewing/forums/live", get(forums::live))
         .route("/api/viewing/dashboards", get(dashboards::seen))
         .route("/api/viewing/dashboards/{id}", get(dashboards::seen_one))
         .route("/api/viewing/dashboards/{id}/points", get(dashboards::seen_points))
@@ -4339,6 +4364,7 @@ mod tests {
             points,
             connectors,
             xrules,
+            forums: crate::forums::Hub::new(),
             live,
             recorders,
             sysstatus: crate::sysstatus::SysStatus::default(),
@@ -4543,7 +4569,7 @@ mod tests {
             let licence = path.starts_with("/api/licenses") && method != "GET";
             let file = path.ends_with("/csv") || path.ends_with("/pdf") || path.ends_with("/file") || path.ends_with("/video") || path.ends_with("/picture") || path.ends_with("/export")
                 || ["/api/reports/{id}/{kind}", "/api/settings/report/{id}"].contains(&path) || path.starts_with("/api/viewing/maptiles/") || path.starts_with("/api/viewing/mapassets/");
-            let socket = ["/api/live/{camera}", "/api/archive", "/api/sound/{camera}", "/api/ptz/{camera}", "/api/archive/search", "/api/archive/objects", "/api/wall", "/api/xrules/live"].contains(&path);
+            let socket = ["/api/live/{camera}", "/api/archive", "/api/sound/{camera}", "/api/ptz/{camera}", "/api/archive/search", "/api/archive/objects", "/api/wall", "/api/xrules/live", "/api/viewing/forums/live"].contains(&path);
             let keyed = path.starts_with("/api/tiles/") || path.ends_with("/local/external");
             assert!(!(signs_in || guarded || licence || file || socket || keyed), "{}: {method} {path} is never a tool", tool.name);
         }
@@ -8429,6 +8455,8 @@ mod tests {
         stuck: Vec<String>,
         /// Milestone makes a view and does not say its id.
         silent: bool,
+        /// Anna is taken out of the guards.
+        anna_out: bool,
     }
 
     /// A Milestone with one private view group and its views, as measured on 2026 R2: a view is made
@@ -8459,7 +8487,7 @@ mod tests {
                 ("GET", "roles") | ("GET", "basicUsers") => (200, "{\"array\":[]}".into()),
                 // Anna is a guard; nobody is in the night role.
                 ("GET", "roles?includeChildren=users") => (200, json!({ "array": [
-                    { "id": XV_GUARDS.to_uppercase(), "name": "Guards", "users": [{ "sid": "S-anna", "displayName": "anna", "name": "anna", "identityType": "BasicUser" }] },
+                    { "id": XV_GUARDS.to_uppercase(), "name": "Guards", "users": if all.anna_out { json!([]) } else { json!([{ "sid": "S-anna", "displayName": "anna", "name": "anna", "identityType": "BasicUser" }]) } },
                     { "id": XV_NIGHT, "name": "Night", "users": [] }] }).to_string()),
                 ("GET", "cameras?disabled") => (200, json!({ "array": [{ "id": XV_CAM, "name": "Gate North", "enabled": true }] }).to_string()),
                 ("GET", p) if p == format!("viewGroups/{XV_GROUP}/views") => (200, json!({ "array": all.views }).to_string()),
@@ -14921,4 +14949,378 @@ mod tests {
         assert!(activity.iter().all(|a| !a.detail.contains("Route-")));
         let _ = std::fs::remove_dir_all(&app.backups.data);
     }
+
+    // ---------- forums
+
+    /// The stand-in, an administrator of its own name as `tok` (the limits of a minute are by name, and tests run
+    /// side by side) and anna, a guard.
+    async fn forums_served(name: &str, chief: &str) -> (App, std::net::SocketAddr, Arc<Mutex<Views>>) {
+        let (base, milestone) = views_milestone();
+        let (app, at) = served(name, Some(&base), true).await;
+        sign_in(&app, "tok", chief, true, &base);
+        sign_in(&app, "anna", "anna", false, &base);
+        sign_in(&app, "bert", "bert", false, &base);
+        (app, at, milestone)
+    }
+
+    const F_CHIEF: [(&str, &str); 2] = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+    const F_ANNA: [(&str, &str); 2] = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+    const F_BERT: [(&str, &str); 2] = [("Cookie", "oxc_session=bert"), ("Content-Type", "application/json")];
+    const FORUMS: &str = "/api/viewing/forums";
+
+    async fn new_forum(at: std::net::SocketAddr, body: Value) -> Value {
+        let (status, made) = ask_json(at, "POST", "/api/viewitems/forums", &F_CHIEF, &body.to_string()).await;
+        assert_eq!(status, 200, "{made}");
+        made
+    }
+
+    fn said(text: &str) -> Value {
+        json!([{ "t": "p", "r": [{ "s": text }] }])
+    }
+
+    async fn new_thread(at: std::net::SocketAddr, who: &[(&str, &str)], forum: &Value, title: &str, doc: Value) -> (i64, i64) {
+        let (status, made) = ask_json(at, "POST", &format!("{FORUMS}/threads"), who, &json!({ "forum": forum["id"], "title": title, "doc": doc }).to_string()).await;
+        assert_eq!(status, 200, "{made}");
+        (made["id"].as_i64().unwrap(), made["post"].as_i64().unwrap())
+    }
+
+    #[tokio::test]
+    async fn forums_are_read_and_written_by_the_roles_they_name_and_are_gone_for_others() {
+        let (app, at, _) = forums_served("forum-rights", "chief-rights").await;
+        for (method, path) in [("GET", "/api/viewitems/forums"), ("POST", "/api/viewitems/forums")] {
+            assert_eq!(ask(at, method, path, &F_ANNA, "{}").await, (403, ADMIN_ONLY.into()));
+        }
+        let ours = new_forum(at, json!({ "name": "Shift", "write": [XV_GUARDS.to_uppercase()], "tags": [{ "name": "Open" }] })).await;
+        let rules = new_forum(at, json!({ "name": "Rules", "read": [XV_GUARDS] })).await;
+        let secret = new_forum(at, json!({ "name": "Secret" })).await;
+        assert_eq!((&ours["write"], ours["tags"][0]["id"].as_str().map(str::len)), (&json!([XV_GUARDS]), Some(36)), "{ours}");
+        assert_eq!(ask(at, "POST", "/api/viewitems/forums", &F_CHIEF, &json!({ "name": "shift" }).to_string()).await.0, 409);
+        let one = format!("/api/viewitems/forums/{}", ours["id"].as_str().unwrap());
+        assert_eq!(ask(at, "PUT", &one, &F_CHIEF, &json!({ "group": "x", "modified": 1 }).to_string()).await.0, 409);
+        assert_eq!(ask(at, "PUT", &one, &F_CHIEF, &json!({ "keep": 3 }).to_string()).await.0, 400);
+
+        let (_, list) = ask_json(at, "GET", FORUMS, &F_ANNA, "").await;
+        let seen: Vec<(&str, bool)> = list["items"].as_array().unwrap().iter().map(|f| (f["name"].as_str().unwrap(), f["write"] == true)).collect();
+        assert_eq!(seen, [("Rules", false), ("Shift", true)], "{list}");
+        assert_eq!(ask_json(at, "GET", FORUMS, &F_BERT, "").await.1, json!({ "items": [] }));
+
+        let (thread, post) = new_thread(at, &F_CHIEF, &secret, "Hidden", said("words of the secret")).await;
+        for (method, path, body) in [
+            ("GET", format!("{FORUMS}/threads/{thread}"), json!({})),
+            ("PUT", format!("{FORUMS}/threads/{thread}"), json!({ "closed": true, "rev": 1 })),
+            ("DELETE", format!("{FORUMS}/threads/{thread}"), json!({})),
+            ("POST", format!("{FORUMS}/threads/{thread}/posts"), json!({ "doc": said("x") })),
+            ("POST", format!("{FORUMS}/threads/{thread}/follow"), json!({ "on": true })),
+            ("GET", format!("{FORUMS}/posts/{post}"), json!({})),
+            ("PUT", format!("{FORUMS}/posts/{post}"), json!({ "doc": said("x"), "rev": 1, "ticks": 0 })),
+            ("DELETE", format!("{FORUMS}/posts/{post}"), json!({})),
+            ("POST", format!("{FORUMS}/posts/{post}/tick"), json!({ "block": 0, "item": 0, "done": true, "rev": 1 })),
+            ("POST", format!("{FORUMS}/seen"), json!({ "thread": thread, "post": post })),
+            ("GET", format!("{FORUMS}/people?forum={}", secret["id"].as_str().unwrap()), json!({})),
+            ("GET", format!("{FORUMS}/threads?forum={}", secret["id"].as_str().unwrap()), json!({})),
+        ] {
+            assert_eq!(ask(at, method, &path, &F_ANNA, &body.to_string()).await.0, 404, "{method} {path}");
+        }
+        let (_, all) = ask_json(at, "GET", &format!("{FORUMS}/threads?q=secret"), &F_ANNA, "").await;
+        assert_eq!(all, json!({ "pinned": [], "items": [], "more": false }));
+        // A reader reads and writes nothing.
+        let refused = ask(at, "POST", &format!("{FORUMS}/threads"), &F_ANNA, &json!({ "forum": rules["id"], "title": "Mine", "doc": said("x") }).to_string()).await;
+        assert_eq!(refused, (403, "You may read this forum but not write in it.".into()));
+        let (thread, post) = new_thread(at, &F_CHIEF, &rules, "Read me", said("x")).await;
+        let (status, read) = ask_json(at, "GET", &format!("{FORUMS}/threads/{thread}"), &F_ANNA, "").await;
+        assert_eq!((status, &read["forum"]["write"], &read["posts"][0]["mine"], &read["posts"][0]["name"]), (200, &json!(false), &json!(false), &json!("chief-rights")), "{read}");
+        assert!(!read.to_string().to_uppercase().contains("S-CHIEF-RIGHTS"), "the SID of an author never reaches the page: {read}");
+        assert_eq!(ask(at, "DELETE", &format!("{FORUMS}/threads/{thread}"), &F_ANNA, "").await.0, 403);
+        assert_eq!(ask(at, "POST", &format!("{FORUMS}/posts/{post}/tick"), &F_ANNA, &json!({ "block": 0, "item": 0, "done": true, "rev": 1 }).to_string()).await.0, 403);
+        assert_eq!(ask(at, "DELETE", &one, &F_CHIEF, "").await.0, 200);
+        assert_eq!(ask(at, "DELETE", &one, &F_CHIEF, "").await.0, 404);
+        let audit = app.store.audit_page("Forum", 0, 50).0;
+        assert!(audit.iter().any(|a| a.action == "Forum thread started" && !a.success) && audit.iter().any(|a| a.action == "Forum deleted" && a.success), "{audit:?}");
+        assert!(audit.iter().all(|a| !a.detail.contains("words of the secret")), "no text of a post in Activity");
+    }
+
+    #[tokio::test]
+    async fn a_post_is_changed_by_its_author_only_and_no_tick_or_change_is_written_over() {
+        let (_app, at, _) = forums_served("forum-change", "chief-change").await;
+        let ours = new_forum(at, json!({ "name": "Shift", "write": [XV_GUARDS], "tags": [{ "name": "Open" }] })).await;
+        let rules = new_forum(at, json!({ "name": "Rules", "read": [XV_GUARDS], "tags": [{ "name": "OPEN" }] })).await;
+        let todo = json!([{ "t": "todo", "i": [{ "r": [{ "s": "Lock the gate" }], "done": false }] }]);
+        let (thread, first) = new_thread(at, &F_CHIEF, &ours, "Night", todo.clone()).await;
+        let post = format!("{FORUMS}/posts/{first}");
+        let edit = |rev: i64, ticks: i64| json!({ "doc": todo, "rev": rev, "ticks": ticks }).to_string();
+        assert_eq!(ask(at, "PUT", &post, &F_ANNA, &edit(1, 0)).await, (403, "Only its author can change a post.".into()));
+        let tick = format!("{post}/tick");
+        assert_eq!(ask_json(at, "POST", &tick, &F_ANNA, &json!({ "block": 0, "item": 0, "done": true, "rev": 1 }).to_string()).await, (200, json!({ "ticks": 1 })));
+        assert_eq!(ask(at, "POST", &tick, &F_ANNA, &json!({ "block": 0, "item": 1, "done": true, "rev": 1 }).to_string()).await.0, 400);
+        assert_eq!(ask(at, "POST", &tick, &F_ANNA, &json!({ "block": 0, "item": 0, "done": false, "rev": 2 }).to_string()).await.0, 409);
+        assert_eq!(ask(at, "PUT", &post, &F_CHIEF, &edit(1, 0)).await.0, 409, "a tick came in between");
+        let (status, changed) = ask_json(at, "PUT", &post, &F_CHIEF, &edit(1, 1)).await;
+        assert_eq!((status, &changed["rev"], &changed["first"]), (200, &json!(2), &json!(true)), "{changed}");
+        assert_eq!(ask(at, "PUT", &post, &F_CHIEF, &edit(1, 1)).await.0, 409);
+        assert_eq!(ask(at, "PUT", &post, &F_CHIEF, &json!({ "doc": [{ "t": "p", "r": [{ "s": "x", "onclick": 1 }] }], "rev": 2, "ticks": 1 }).to_string()).await, (400, crate::forums::NOT_A_TEXT.into()));
+        assert_eq!(ask(at, "DELETE", &post, &F_ANNA, "").await, (409, "Delete the thread instead.".into()));
+        let (_, reply) = ask_json(at, "POST", &format!("{FORUMS}/threads/{thread}/posts"), &F_ANNA, &json!({ "doc": said("Done") }).to_string()).await;
+        assert_eq!(ask(at, "DELETE", &format!("{FORUMS}/posts/{}", reply["id"]), &F_CHIEF, "").await.0, 200);
+
+        let head = format!("{FORUMS}/threads/{thread}");
+        assert_eq!(ask(at, "PUT", &head, &F_ANNA, &json!({ "title": "Mine", "rev": 1 }).to_string()).await.0, 403);
+        let (status, closed) = ask_json(at, "PUT", &head, &F_ANNA, &json!({ "closed": true, "pinned": { "until": 1000 }, "tags": [ours["tags"][0]["id"]], "rev": 1 }).to_string()).await;
+        assert_eq!((status, &closed["closed"], &closed["pinned"], &closed["rev"]), (200, &json!(true), &Value::Null, &json!(2)), "a pin whose time is over is none: {closed}");
+        assert_eq!(ask(at, "PUT", &head, &F_ANNA, &json!({ "closed": false, "rev": 1 }).to_string()).await.0, 409);
+        assert_eq!(ask(at, "POST", &format!("{head}/posts"), &F_ANNA, &json!({ "doc": said("x") }).to_string()).await, (409, "This thread is closed.".into()));
+        assert_eq!(ask(at, "PUT", &post, &F_CHIEF, &edit(2, 1)).await.0, 409);
+        assert_eq!(ask(at, "POST", &tick, &F_ANNA, &json!({ "block": 0, "item": 0, "done": false, "rev": 2 }).to_string()).await.0, 409);
+        assert_eq!(ask(at, "PUT", &head, &F_ANNA, &json!({ "forum": rules["id"], "rev": 2 }).to_string()).await.0, 403);
+        let (status, moved) = ask_json(at, "PUT", &head, &F_CHIEF, &json!({ "forum": rules["id"], "rev": 2 }).to_string()).await;
+        assert_eq!((status, &moved["forum"], &moved["tags"]), (200, &rules["id"], &json!([rules["tags"][0]["id"]])), "tags go along by name: {moved}");
+        assert_eq!(ask(at, "DELETE", &head, &F_CHIEF, "").await.0, 200);
+        assert_eq!(ask(at, "GET", &head, &F_CHIEF, "").await.0, 404);
+    }
+
+    #[tokio::test]
+    async fn a_search_of_the_forums_takes_its_signs_as_text() {
+        let (_app, at, _) = forums_served("forum-search", "chief-search").await;
+        let forum = new_forum(at, json!({ "name": "Shift" })).await;
+        for title in ["100% sure", "1000 sure", "a_b gate", "aXb gate", "it's \"here\""] {
+            new_thread(at, &F_CHIEF, &forum, title, said("x")).await;
+        }
+        for (q, title) in [("100%25", "100% sure"), ("a_b", "a_b gate"), ("it%27s%20%22here%22", "it's \"here\"")] {
+            let (_, found) = ask_json(at, "GET", &format!("{FORUMS}/threads?q={q}"), &F_CHIEF, "").await;
+            let titles: Vec<&str> = found["items"].as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap()).collect();
+            assert_eq!(titles, [title], "{q}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reader_learns_nothing_of_a_link_they_may_not_open_and_a_save_keeps_it() {
+        let (app, at, _) = forums_served("forum-links", "chief-links").await;
+        let (status, wall) = ask_json(at, "POST", "/api/viewitems/alarmviews", &F_CHIEF, &json!({ "name": "Vault wall" }).to_string()).await;
+        assert_eq!(status, 200);
+        let forum = new_forum(at, json!({ "name": "Shift", "write": [XV_GUARDS] })).await;
+        let link = json!([{ "t": "p", "r": [{ "s": "look at " }, { "s": "made up", "e": { "kind": "alarmview", "id": wall["id"] } }] }]);
+        let (thread, first) = new_thread(at, &F_CHIEF, &forum, "Vault", link).await;
+        let thread_of = format!("{FORUMS}/threads/{thread}");
+        let (_, read) = ask_json(at, "GET", &thread_of, &F_CHIEF, "").await;
+        assert_eq!(read["posts"][0]["doc"][0]["r"][1], json!({ "s": "Vault wall", "e": { "kind": "alarmview", "id": wall["id"] } }), "{read}");
+        let (_, read) = ask_json(at, "GET", &thread_of, &F_ANNA, "").await;
+        assert_eq!(read["posts"][0]["doc"][0]["r"][1], json!({ "s": "Alarm view", "e": { "kind": "alarmview", "keep": 0 } }), "{read}");
+        assert!(!read.to_string().contains("Vault wall") && !read.to_string().contains(wall["id"].as_str().unwrap()));
+        let about = format!("{FORUMS}/about?kind=alarmview&id={}", wall["id"].as_str().unwrap());
+        assert_eq!(ask(at, "GET", &about, &F_ANNA, "").await.0, 404);
+        assert_eq!(ask_json(at, "GET", &about, &F_CHIEF, "").await.1["items"][0]["id"], json!(thread));
+        // Anna's reply sends back what she got: the stored link takes its place, a number there is none of is refused.
+        let kept = |n: usize| json!({ "doc": [{ "t": "p", "r": [{ "s": "Alarm view", "e": { "kind": "alarmview", "keep": n } }] }], "rev": 1, "ticks": 0 }).to_string();
+        let post = format!("{FORUMS}/posts/{first}");
+        assert_eq!(ask(at, "PUT", &post, &F_CHIEF, &kept(1)).await.0, 400);
+        assert_eq!(ask(at, "PUT", &post, &F_CHIEF, &kept(0)).await.0, 200);
+        let wall_id = wall["id"].as_str().unwrap();
+        assert_eq!(ask_json(at, "GET", &about, &F_CHIEF, "").await.1["items"].as_array().unwrap().len(), 1);
+        assert_eq!(ask(at, "DELETE", &format!("/api/viewitems/alarmviews/{wall_id}"), &F_CHIEF, "").await.0, 200);
+        app.forums.forget("S-chief-links");
+        let (_, read) = ask_json(at, "GET", &post, &F_CHIEF, "").await;
+        assert_eq!(read["post"]["doc"][0]["r"][0], json!({ "s": "Vault wall", "e": { "kind": "alarmview", "keep": 0, "gone": true } }), "{read}");
+        let (_, read) = ask_json(at, "GET", &post, &F_ANNA, "").await;
+        assert_eq!(read["post"]["doc"][0]["r"][0]["s"], "Alarm view", "{read}");
+    }
+
+    #[tokio::test]
+    async fn a_call_reaches_each_once_and_only_who_reads_the_forum() {
+        let (_app, at, _) = forums_served("forum-calls", "chief-calls").await;
+        let forum = new_forum(at, json!({ "name": "Shift", "write": [XV_GUARDS] })).await;
+        let secret = new_forum(at, json!({ "name": "Secret" })).await;
+        let call = |kind: &str, id: &str, s: &str| json!({ "s": s, "e": { "kind": kind, "id": id, "call": true } });
+        let refused = ask(at, "POST", &format!("{FORUMS}/threads"), &F_CHIEF, &json!({ "forum": secret["id"], "title": "x", "doc": [{ "t": "p", "r": [call("user", "S-anna", "anna")] }] }).to_string()).await;
+        assert_eq!(refused, (400, "anna cannot read this forum.".into()));
+        // The first look: what is there counts as seen.
+        assert_eq!(ask_json(at, "GET", &format!("{FORUMS}/notes"), &F_ANNA, "").await.1, json!({ "news": [], "todos": [], "unread": 0 }));
+        let doc = json!([{ "t": "p", "r": [call("user", "s-anna", "x"), call("role", XV_GUARDS, "y")] }, { "t": "todo", "i": [{ "r": [call("role", XV_GUARDS, "y"), { "s": " count keys" }], "done": false }] }]);
+        let (thread, first) = new_thread(at, &F_CHIEF, &forum, "Keys", doc.clone()).await;
+        let (_, notes) = ask_json(at, "GET", &format!("{FORUMS}/notes"), &F_ANNA, "").await;
+        assert_eq!((notes["unread"].as_i64(), notes["news"][0]["kind"].as_str(), notes["news"].as_array().unwrap().len()), (Some(1), Some("mention"), 1), "{notes}");
+        assert_eq!(notes["todos"][0]["text"], "@Guards count keys", "{notes}");
+        let (_, read) = ask_json(at, "GET", &format!("{FORUMS}/threads/{thread}"), &F_ANNA, "").await;
+        assert_eq!((&read["posts"][0]["doc"][0]["r"][0], &read["thread"]["fresh"]), (&json!({ "s": "anna", "e": { "kind": "user", "call": true, "me": true, "id": "S-ANNA" } }), &json!(true)), "{read}");
+        // Edited, nobody is told twice.
+        assert_eq!(ask(at, "PUT", &format!("{FORUMS}/posts/{first}"), &F_CHIEF, &json!({ "doc": doc, "rev": 1, "ticks": 0 }).to_string()).await.0, 200);
+        assert_eq!(ask_json(at, "GET", &format!("{FORUMS}/notes"), &F_ANNA, "").await.1["unread"], 1);
+        assert_eq!(ask(at, "POST", &format!("{FORUMS}/posts/{first}/tick"), &F_ANNA, &json!({ "block": 1, "item": 0, "done": true, "rev": 2 }).to_string()).await.0, 200);
+        assert_eq!(ask_json(at, "GET", &format!("{FORUMS}/notes"), &F_ANNA, "").await.1["todos"], json!([]));
+        assert_eq!(ask_json(at, "GET", &format!("{FORUMS}/notes"), &F_CHIEF, "").await.1["news"][0]["kind"], "tick");
+        // Seeing the thread reads the notes about it.
+        assert_eq!(ask(at, "POST", &format!("{FORUMS}/seen"), &F_ANNA, &json!({ "thread": thread, "post": first }).to_string()).await.0, 200);
+        assert_eq!(ask_json(at, "GET", &format!("{FORUMS}/notes"), &F_ANNA, "").await.1["unread"], 0);
+        // Who started a thread follows it.
+        assert_eq!(ask(at, "POST", &format!("{FORUMS}/threads/{thread}/posts"), &F_ANNA, &json!({ "doc": said("counted") }).to_string()).await.0, 200);
+        assert_eq!(ask_json(at, "GET", &format!("{FORUMS}/notes"), &F_CHIEF, "").await.1["news"][0]["kind"], "reply");
+    }
+
+    #[tokio::test]
+    async fn an_entry_ticked_to_and_fro_is_one_note_and_a_closed_thread_has_no_to_dos() {
+        let (_app, at, _) = forums_served("forum-ticks", "chief-ticks").await;
+        let forum = new_forum(at, json!({ "name": "Shift", "write": [XV_GUARDS] })).await;
+        let todo = json!([{ "t": "todo", "i": [{ "r": [{ "s": "anna", "e": { "kind": "user", "id": "S-anna", "call": true } }], "done": false }] }]);
+        let (thread, post) = new_thread(at, &F_CHIEF, &forum, "Keys", todo).await;
+        for done in [true, false, true] {
+            assert_eq!(ask(at, "POST", &format!("{FORUMS}/posts/{post}/tick"), &F_ANNA, &json!({ "block": 0, "item": 0, "done": done, "rev": 1 }).to_string()).await.0, 200);
+        }
+        let notes = ask_json(at, "GET", &format!("{FORUMS}/notes"), &F_CHIEF, "").await.1;
+        assert_eq!((notes["unread"].as_i64(), notes["news"].as_array().unwrap().len()), (Some(1), 1), "{notes}");
+        // After an edit the place of the entry may be another's: the note goes.
+        let longer = json!([{ "t": "todo", "i": [{ "r": [{ "s": "new" }], "done": false }, { "r": [{ "s": "anna", "e": { "kind": "user", "id": "S-anna", "call": true } }], "done": true }] }]);
+        assert_eq!(ask(at, "PUT", &format!("{FORUMS}/posts/{post}"), &F_CHIEF, &json!({ "doc": longer, "rev": 1, "ticks": 3 }).to_string()).await.0, 200);
+        assert_eq!(ask_json(at, "GET", &format!("{FORUMS}/notes"), &F_CHIEF, "").await.1["news"], json!([]));
+        assert_eq!(ask(at, "POST", &format!("{FORUMS}/posts/{post}/tick"), &F_ANNA, &json!({ "block": 0, "item": 1, "done": false, "rev": 2 }).to_string()).await.0, 200);
+        assert_eq!(ask_json(at, "GET", &format!("{FORUMS}/notes"), &F_ANNA, "").await.1["todos"].as_array().unwrap().len(), 1);
+        assert_eq!(ask(at, "PUT", &format!("{FORUMS}/threads/{thread}"), &F_CHIEF, &json!({ "closed": true, "rev": 1 }).to_string()).await.0, 200);
+        assert_eq!(ask_json(at, "GET", &format!("{FORUMS}/notes"), &F_ANNA, "").await.1["todos"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn who_is_taken_out_of_a_role_is_given_nothing_of_its_forums_any_more() {
+        let (app, at, milestone) = forums_served("forum-out", "chief-out").await;
+        let forum = new_forum(at, json!({ "name": "Shift", "write": [XV_GUARDS] })).await;
+        let up = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/octet-stream")];
+        let (status, _, made) = ask_bytes(at, "POST", &format!("{FORUMS}/pictures"), &up, &png_of(4, 4, 64)).await;
+        assert_eq!(status, 200);
+        let picture = serde_json::from_slice::<Value>(&made).unwrap()["id"].as_str().unwrap().to_string();
+        let doc = json!([{ "t": "p", "r": [{ "s": "anna", "e": { "kind": "user", "id": "S-anna", "call": true } }] }, { "t": "img", "id": picture }]);
+        ask(at, "GET", &format!("{FORUMS}/notes"), &F_ANNA, "").await;
+        let (thread, _) = new_thread(at, &F_CHIEF, &forum, "Keys", doc).await;
+        let thread = format!("{FORUMS}/threads/{thread}");
+        let picture = format!("{FORUMS}/pictures/{picture}");
+        let anna = [("Cookie", "oxc_session=anna")];
+        assert_eq!(ask_json(at, "GET", FORUMS, &F_ANNA, "").await.1["items"].as_array().unwrap().len(), 1);
+        assert_eq!(ask(at, "GET", &thread, &F_ANNA, "").await.0, 200);
+        assert_eq!(ask_bytes(at, "GET", &picture, &anna, &[]).await.0, 200);
+        assert_eq!(ask_json(at, "GET", &format!("{FORUMS}/notes"), &F_ANNA, "").await.1["unread"], 1);
+
+        milestone.lock().unwrap().anna_out = true;
+        app.conn.invalidate();
+        assert_eq!(ask_json(at, "GET", FORUMS, &F_ANNA, "").await.1, json!({ "items": [] }));
+        assert_eq!(ask(at, "GET", &thread, &F_ANNA, "").await.0, 404);
+        assert_eq!(ask_bytes(at, "GET", &picture, &anna, &[]).await.0, 404);
+        assert_eq!(ask_json(at, "GET", &format!("{FORUMS}/notes"), &F_ANNA, "").await.1, json!({ "news": [], "todos": [], "unread": 0 }));
+    }
+
+    #[tokio::test]
+    async fn a_viewing_only_session_learns_no_hardware_of_a_forum() {
+        let (app, at, _) = forums_served("forum-bare", "chief-bare").await;
+        let forum = new_forum(at, json!({ "name": "Shift", "write": [XV_GUARDS] })).await;
+        let link = json!([{ "t": "p", "r": [{ "s": "Box at 192.0.2.7", "e": { "kind": "hardware", "id": "h1" } }] }]);
+        let (thread, post) = new_thread(at, &F_CHIEF, &forum, "Fault", link).await;
+        app.sessions.lock().unwrap()["anna"].me.own.no_configuration.store(true, std::sync::atomic::Ordering::Relaxed);
+        for path in [format!("{FORUMS}/threads/{thread}"), format!("{FORUMS}/posts/{post}"), format!("{FORUMS}/threads"), format!("{FORUMS}/notes"), format!("{FORUMS}/things?q=192.0.2.7")] {
+            let (status, said) = ask_json(at, "GET", &path, &F_ANNA, "").await;
+            assert!(status == 200 && !said.to_string().contains("192.0.2.7"), "{path}: {status} {said}");
+        }
+        assert_eq!(ask_json(at, "GET", &format!("{FORUMS}/things?kind=hardware"), &F_ANNA, "").await.1, json!({ "things": [], "kinds": [] }));
+        assert_eq!(ask(at, "GET", &format!("{FORUMS}/about?kind=hardware&id=h1"), &F_ANNA, "").await.0, 404);
+        assert_eq!(ask(at, "GET", "/api/viewitems/forums", &F_ANNA, "").await.0, 403);
+    }
+
+    #[tokio::test]
+    async fn a_list_sifted_by_rights_that_could_not_be_read_counts_as_failed() {
+        // The stand-in names no security namespaces: what anna may see cannot be read.
+        let (app, at, _) = forums_served("forum-unsighted", "chief-unsighted").await;
+        let forum = new_forum(at, json!({ "name": "Shift", "write": [XV_GUARDS] })).await;
+        let link = json!([{ "t": "p", "r": [{ "s": "Gate", "e": { "kind": "camera", "id": XV_CAM } }] }]);
+        let (thread, _) = new_thread(at, &F_CHIEF, &forum, "Gate", link).await;
+        assert_eq!(ask(at, "GET", &format!("{FORUMS}/threads/{thread}"), &F_ANNA, "").await.0, 200);
+        assert!(app.forums.known("S-ANNA", "camera", app.conn.changes()).is_some_and(|k| k.failed));
+    }
+
+    #[tokio::test]
+    async fn the_limits_of_a_forum_say_so() {
+        let (app, at, _) = forums_served("forum-limits", "chief-limits").await;
+        let forum = new_forum(at, json!({ "name": "Shift" })).await;
+        let (thread, _) = new_thread(at, &F_CHIEF, &forum, "Long", said("x")).await;
+        app.store.run_sql(&format!("UPDATE forum_threads SET replies = 4999 WHERE id = {thread}"));
+        let reply = ask(at, "POST", &format!("{FORUMS}/threads/{thread}/posts"), &F_CHIEF, &json!({ "doc": said("x") }).to_string()).await;
+        assert_eq!(reply, (409, "This thread has 5000 posts already, the most there may be.".into()));
+
+        for n in 0..39 {
+            app.store.forum_add_picture(&format!("p{n}"), "S-CHIEF-LIMITS", "image/png", &[0], Utc::now().timestamp_millis()).unwrap();
+        }
+        let up = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/octet-stream")];
+        let pictures = format!("{FORUMS}/pictures");
+        assert_eq!(ask_bytes(at, "POST", &pictures, &up, &png_of(4, 4, 64)).await.0, 200);
+        let (status, _, said_of_it) = ask_bytes(at, "POST", &pictures, &up, &png_of(4, 4, 64)).await;
+        assert!(status == 409 && String::from_utf8_lossy(&said_of_it).contains("40 pictures that are in no post yet"), "{status}");
+
+        let gone = json!([{ "t": "img", "id": Uuid::new_v4().to_string() }]);
+        let refused = ask(at, "POST", &format!("{FORUMS}/threads"), &F_CHIEF, &json!({ "forum": forum["id"], "title": "x", "doc": gone }).to_string()).await;
+        assert_eq!(refused, (400, "A picture of this text is gone. Add it again.".into()));
+
+        for _ in 0..240 {
+            assert_eq!(ask(at, "GET", FORUMS, &F_CHIEF, "").await.0, 200);
+        }
+        assert_eq!(ask(at, "GET", FORUMS, &F_CHIEF, "").await.0, 429);
+    }
+
+    #[tokio::test]
+    async fn a_user_searches_the_forums_once_at_a_time() {
+        let (_app, at, _) = forums_served("forum-wait", "chief-wait").await;
+        new_forum(at, json!({ "name": "Shift" })).await;
+        let held = crate::metadata::Seat::take_of("forum search chief-wait", 1).unwrap();
+        let search = tokio::spawn(async move { ask(at, "GET", &format!("{FORUMS}/threads?q=x"), &F_CHIEF, "").await.0 });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!search.is_finished(), "it waits for the one before it");
+        drop(held);
+        assert_eq!(search.await.unwrap(), 200);
+    }
+
+    #[tokio::test]
+    async fn a_picture_of_a_forum_is_its_owners_until_a_post_shows_it_to_who_reads() {
+        let (app, at, _) = forums_served("forum-pictures", "chief-pictures").await;
+        new_forum(at, json!({ "name": "Shift", "write": [XV_GUARDS] })).await;
+        let forum = ask_json(at, "GET", FORUMS, &F_ANNA, "").await.1["items"][0].clone();
+        let up = format!("{FORUMS}/pictures");
+        let bytes = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/octet-stream")];
+        let put = |body: Vec<u8>| {
+            let up = up.clone();
+            async move { ask_bytes(at, "POST", &up, &bytes, &body).await }
+        };
+        assert_eq!(ask_bytes(at, "POST", &up, &[("Cookie", "oxc_session=anna"), ("Content-Type", "image/png")], &png_of(4, 4, 64)).await.0, 415);
+        assert_eq!(put(b"<svg/>".to_vec()).await.0, 400);
+        assert_eq!(put(png_of(9000, 4, 64)).await.0, 400);
+        assert_eq!(put(png_of(4, 4, 2 * 1024 * 1024 + 1)).await.0, 413);
+        assert_eq!(ask_bytes(at, "POST", &up, &[("Cookie", "oxc_session=bert"), ("Content-Type", "application/octet-stream")], &png_of(4, 4, 64)).await.0, 403);
+        let (status, _, body) = put(png_of(4, 4, 64)).await;
+        assert_eq!(status, 200);
+        let id = serde_json::from_slice::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
+        let one = format!("{up}/{id}");
+        assert_eq!(ask_bytes(at, "GET", &one, &F_ANNA, b"").await.0, 200);
+        assert_eq!(ask(at, "GET", &one, &F_CHIEF, "").await.0, 404, "unused, it is its owner's alone");
+        let doc = json!([{ "t": "img", "id": id }]);
+        let taken = ask(at, "POST", &format!("{FORUMS}/threads"), &F_CHIEF, &json!({ "forum": forum["id"], "title": "x", "doc": doc }).to_string()).await;
+        assert_eq!(taken, (400, "A picture of this text is not yours to use.".into()));
+        let (_, post) = new_thread(at, &F_ANNA, &forum, "Look", doc).await;
+        let (status, head, data) = ask_bytes(at, "GET", &one, &F_CHIEF, b"").await;
+        let head = head.to_lowercase();
+        assert_eq!((status, data.len()), (200, 64));
+        assert!(head.contains("content-type: image/png") && head.contains("x-content-type-options: nosniff") && head.contains("default-src 'none'; sandbox") && head.contains("cache-control: private, no-cache"), "{head}");
+        assert_eq!(ask(at, "GET", &one, &F_BERT, "").await.0, 404);
+        assert_eq!(ask(at, "PUT", &format!("{FORUMS}/posts/{post}"), &F_ANNA, &json!({ "doc": said("gone"), "rev": 1, "ticks": 0 }).to_string()).await.0, 200);
+        assert_eq!(ask(at, "GET", &one, &F_CHIEF, "").await.0, 404);
+        assert_eq!(app.store.forum_picture_bytes(), 0);
+    }
+
+    #[tokio::test]
+    async fn old_threads_and_unused_pictures_go_and_a_backup_holds_the_forums() {
+        let (app, at, _) = forums_served("forum-tidy", "chief-tidy").await;
+        let short = new_forum(at, json!({ "name": "Short", "keep": 7 })).await;
+        let (old, _) = new_thread(at, &F_CHIEF, &short, "Old", said("x")).await;
+        let (pinned, _) = new_thread(at, &F_CHIEF, &short, "Pinned", said("x")).await;
+        assert_eq!(ask(at, "PUT", &format!("{FORUMS}/threads/{pinned}"), &F_CHIEF, &json!({ "pinned": { "until": null }, "rev": 1 }).to_string()).await.0, 200);
+        app.store.forum_add_picture("p", "S-X", "image/png", &[1], 0).unwrap();
+        let now = chrono::Utc::now().timestamp_millis();
+        assert!(app.store.forum_tidy(now).is_empty());
+        assert_eq!(app.store.forum_tidy(now + 8 * crate::forums::DAY_MS), [("Short".to_string(), 1, 7)]);
+        assert!(app.store.forum_thread(old).is_none() && app.store.forum_thread(pinned).is_some());
+        assert_eq!(app.store.forum_picture_bytes(), 0);
+        for table in ["forums", "forum_threads", "forum_posts", "forum_pictures", "forum_links", "forum_seen", "forum_notes"] {
+            assert!(crate::backup::TABLES.iter().any(|(t, p)| *t == table && matches!(p, crate::backup::Policy::Back)), "{table}");
+        }
+    }
+
 }

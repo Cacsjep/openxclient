@@ -164,14 +164,14 @@
 Everything that is OpenXClient's own (not Milestone's) is for administrators only, **reads included**.
 Decided by path in `admin_only(method, path)`, whatever the method: `settings` (server report and
 certificate included), `statistics`, `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,
-`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards, maps and tile servers made, changed, copied, deleted and read whole with their roles; a tile-server entry is never read with its key), `xrules` (the rules of XRules, their run log and its clearing, tests, actions by hand, button presses and live socket; the XVideo-Wall socket `/api/wall` is
+`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards, maps, forums and tile servers made, changed, copied, deleted and read whole with their roles; a tile-server entry is never read with its key), `xrules` (the rules of XRules, their run log and its clearing, tests, actions by hand, button presses and live socket; the XVideo-Wall socket `/api/wall` is
 open to every signed-in user), `points` (data points), `connectors` (the connections of XRules), `viewing/viewgroups` (Milestone's top-level view groups and deleting an
 empty one), `status/mobile` (who uses the mobile app is personal), `status/online` (who is connected: the same), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
 `rules.unreadable`, 409 otherwise; the one exception, undoing a look-ahead Milestone took as a rule, is
 in 6.17). `/api/data` and `/api/data/local` answer a non-administrator the same shape with empty groups
 and work schedules, and without the users only a user group names; `/api/status` answers `null` for the worker's fields and `stored`. Open to every
 signed-in user: the own session, `clientlog`, the approval of a lift of a privacy mask (`privacy/approve`), the mark of the first-start tour (`tour/shown`, a flag
-that hands out nothing; the first user may be an operator), the views and their folders (Milestone decides), the dashboards, alarm views, overlays and maps shared with the user (`viewing/dashboards`, `viewing/alarmviews`, `viewing/overlays`, `viewing/maps`: the service filters them by the user's roles (an alarm view grants nothing: its alarms, pictures and actions go with the user's own login, 5.2), the cameras of a map by the user's own rights, those of an overlay by which the user may watch live; the values of the data points on a dashboard, a map (`…/{id}/points`) or an overlay go to whoever it is shared with, since a data point is the service's own and has no right of Milestone beyond that sharing), the pictures of a map (`viewing/maptiles`, `viewing/mapassets`, 5.9), own exports, live, archive, PTZ,
+that hands out nothing; the first user may be an operator), the views and their folders (Milestone decides), the dashboards, alarm views, overlays and maps shared with the user (`viewing/dashboards`, `viewing/alarmviews`, `viewing/overlays`, `viewing/maps`, `viewing/forums…` (by the roles of each forum, 5.17): the service filters them by the user's roles (an alarm view grants nothing: its alarms, pictures and actions go with the user's own login, 5.2), the cameras of a map by the user's own rights, those of an overlay by which the user may watch live; the values of the data points on a dashboard, a map (`…/{id}/points`) or an overlay go to whoever it is shared with, since a data point is the service's own and has no right of Milestone beyond that sharing), the pictures of a map (`viewing/maptiles`, `viewing/mapassets`, 5.9), own exports, live, archive, PTZ,
 alarms, and the pages of Milestone's things, "Rules and events" included (Milestone decides there), and `find`,
 `streams`, `assistant/entries` and `assistant/chat` (both only for who an entry names, 5.10; `settings/assistant` is
 under `settings`).
@@ -605,5 +605,35 @@ The "Send email" action of XRules (`xmail.rs`, 4.5.15) and its connector.
 - **Pictures leave the system**: a camera with a privacy mask, and one of which it is not known whether it has one, gives none.
   The mask is asked of Milestone again once the picture is there, never taken from what is kept (`still`, 6.12).
 - Upper ends: 20 recipients, 4 pictures, the hourly limit of the connector (a refused sign-in or email counts too: tried without end it locks the mailbox); a sending is never retried.
+
+### 5.17 Forums
+
+What people write to each other (`api\forums.rs`, 4.5.18). Every route asks on every request.
+
+- **Who**: each forum names roles that read and roles that write; writing includes reading; no role in either is
+  administrators only. Administrators (`Me::is_admin`) read and write in every forum. Membership is `roles_of` of the
+  dashboards, by the user's own account: who is in a role only through a Windows group reads no forum and cannot be
+  mentioned. A forum, thread, post or picture somebody may not read is 404 as one that is gone; a reader who writes is 403.
+- **Writers** start, reply, tick, tag, pin, close, move (writing in both forums) and delete any thread or post. **Words stay
+  with their author**: only they change a post, administrators included; the title its author or an administrator.
+- **Viewing-only sessions** have the routes under `viewing/forums` (`viewonly.rs`), with the same roles; of the linkable
+  kinds only camera, dashboard, alarm view and map are known to them, and no address of a thing.
+- **A linked thing is named only to who may open it**, read with their own rights (`find.rs`): else neither id nor name is
+  sent, the kind only. The same holds for quotes in notes and to-dos; names of links are not searched; "Threads about" a
+  thing is 404 for who may not open it. SIDs of authors never reach the page.
+- **Mentions**: only users and roles that read the forum (their members, the Administrators role, and administrators who
+  are signed in) can be called; anybody else is refused by name. Accounts Windows runs services under and Windows groups
+  are nobody to call: neither offered nor taken. A
+  reply or tick tells only who is among those readers at that moment, so a Windows-group administrator who is not signed in
+  gets no such note. Notes are shown only of forums read today. `people` answers writers only.
+- **Text** is blocks with a list of what is known, checked by the service whatever the page did, drawn with `h()`.
+- **Pictures**: PNG or JPEG by content; uploaded by who may write in some forum; its owner's alone until a post uses it, and
+  a text takes only the writer's unused ones or those of the post itself; then of who reads the forum. Served with
+  `nosniff` and `default-src 'none'; sandbox`. **A picture in a post is seen by every reader of the forum**, also a snapshot
+  of a camera they may not watch.
+- **Socket**: `same_origin` first, 8 pages a user, session and rights asked every 20 s (2.6); it carries ids only and only
+  of forums read and own notes, so the rest is decided by the routes. A change of forums silences it until rights are known.
+- **Limits** per user and minute and of what is kept: 2.5. No route is a tool of the assistant (`NOT_TOOLS`): a post is text
+  of other people and could steer the model.
 
 End of the guide.

@@ -15,6 +15,7 @@ import { viewItemsNode, viewItemActions, needDashboards, renameDashboard, delete
 import { needMaps, renameMap, deleteMap, loadMaps } from './maps.js';
 import { needOverlays, renameOverlay, deleteOverlay, loadOverlays } from './overlays.js';
 import { needAlarmViews, renameAlarmView, deleteAlarmView, loadAlarmViews } from './alarmviews.js';
+import { needForums, renameForum, deleteForum, loadForums, forumWay } from './forums.js';
 import { needXRules, loadXRules, loadPoints, loadConnectors, ruleActions } from './xstore.js';
 import { connectorActions, editConnector } from './xconnectors.js';
 import { pointActions, editPoint } from './xpoints.js';
@@ -289,6 +290,7 @@ function row(n, depth) {
   if (n.kind === 'dashboards' && isOpen) needDashboards();
   if (n.kind === 'alarmviews' && isOpen) needAlarmViews();
   if (n.kind === 'overlays' && isOpen) needOverlays();
+  if (n.kind === 'forums' && isOpen) needForums();
   if ((n.kind === 'maplist' || n.kind === 'mapsroot') && isOpen) needMaps();
   if (n.kind === 'hardware' && open.has(n.key)) devadmin.needDevicesOfHardware(n.hardware.id); // by who opened it, not by a search that unfolds it
   if (n.kind === 'devkind' && isOpen) devadmin.needGroups(n.devKind); // read when first opened; not again by itself after a failure
@@ -419,7 +421,7 @@ export function select(key, { follow = true } = {}) {
     : ['recorders', 'failover', 'mobile'].includes(head) ? ['servers'] : head.startsWith('mobile:') ? ['servers', 'mobile'] : head.startsWith('fo:group:') ? ['servers', 'failover']
     : head.startsWith('fo:server:') ? ['servers', 'failover', failoverGroupOf(head.slice(10)) ? `fo:group:${failoverGroupOf(head.slice(10)).id}` : 'fo:none']
     : head === 'xrules' ? ['rx'] : head.startsWith('rx:') ? ['rx', ...(EVENT_KINDS.has(head.slice(3)) ? [EVENTS_KEY] : [])]
-    : head === 'dashboards' || head === 'alarmviews' || head === 'overlays' || head === 'maps' || head === 'tiles' ? ['viewitems'] : head.startsWith('dash:') ? ['viewitems', 'dashboards'] : head.startsWith('alarmview:') ? ['viewitems', 'alarmviews'] : head.startsWith('overlay:') ? ['viewitems', 'overlays'] : head === 'maplist' ? ['viewitems', 'maps'] : head.startsWith('map:') ? ['viewitems', 'maps', 'maplist'] : [];
+    : head === 'dashboards' || head === 'alarmviews' || head === 'overlays' || head === 'forums' || head === 'maps' || head === 'tiles' ? ['viewitems'] : head.startsWith('dash:') ? ['viewitems', 'dashboards'] : head.startsWith('alarmview:') ? ['viewitems', 'alarmviews'] : head.startsWith('overlay:') ? ['viewitems', 'overlays'] : head.startsWith('forum:') ? ['viewitems', 'forums', ...forumWay(head.slice(6))] : head === 'maplist' ? ['viewitems', 'maps'] : head.startsWith('map:') ? ['viewitems', 'maps', 'maplist'] : [];
   const at = areaOf(key, above);
   if (at && follow) chooseArea(at); // the rail goes to the area that holds the page, not when the same page is drawn again
   for (const k of parts.length > 1 ? [...above, head] : above) open.add(k);
@@ -461,9 +463,9 @@ function activate(n) {
   if (term && n.key === current) return select(n.key); // open already: the search ends at its row all the same
   if (n.area) return n.key === current ? undefined : go(n.key); // the area's own row: its page; it never folds
   if (n.kind === 'camera' || n.kind === 'device') return go(n.key);
-  if (n.kind === 'user' || n.kind === 'role' || n.kind === 'page' || n.kind === 'work' || n.kind === 'server' || n.kind === 'rxitem' || n.kind === 'dash' || n.kind === 'alarmview' || n.kind === 'overlay' || n.kind === 'map' || n.kind === 'tiles' || n.kind === 'xrule' || n.kind === 'xpoint' || n.kind === 'xconnector') return go(n.key);
+  if (n.kind === 'user' || n.kind === 'role' || n.kind === 'page' || n.kind === 'work' || n.kind === 'server' || n.kind === 'rxitem' || n.kind === 'dash' || n.kind === 'alarmview' || n.kind === 'overlay' || n.kind === 'forum' || n.kind === 'map' || n.kind === 'tiles' || n.kind === 'xrule' || n.kind === 'xpoint' || n.kind === 'xconnector') return go(n.key);
   // A folder opens its list on the right and its children here.
-  if (n.kind === 'roles' || n.kind === 'groups' || n.kind === 'works' || n.kind === 'status' || n.kind === 'hardware' || n.kind === 'devkind' || n.kind === 'devgroup' || n.kind === 'serverfolder' || n.kind === 'fogroup' || n.kind === 'rxkind' || n.kind === 'xrfolder' || n.kind === 'xpoints' || n.kind === 'xconnectors' || n.kind === 'dashboards' || n.kind === 'alarmviews' || n.kind === 'overlays' || n.kind === 'mapsroot' || n.kind === 'maplist' || (n.kind === 'category' && n.key.startsWith('users:'))) {
+  if (n.kind === 'roles' || n.kind === 'groups' || n.kind === 'works' || n.kind === 'status' || n.kind === 'hardware' || n.kind === 'devkind' || n.kind === 'devgroup' || n.kind === 'serverfolder' || n.kind === 'fogroup' || n.kind === 'rxkind' || n.kind === 'xrfolder' || n.kind === 'xpoints' || n.kind === 'xconnectors' || n.kind === 'dashboards' || n.kind === 'alarmviews' || n.kind === 'overlays' || n.kind === 'forums' || n.kind === 'mapsroot' || n.kind === 'maplist' || (n.kind === 'category' && n.key.startsWith('users:'))) {
     if (current === n.key) return toggle(n); // a second press folds it again
     open.add(n.key);
     return go(n.key);
@@ -555,7 +557,7 @@ function actions(n) {
     case 'xpoint': return own && n.point ? pointActions(n.point) : []; // one of a connector is only read
     case 'xconnectors': return [own && { label: 'New connector', icon: 'plus', run: () => editConnector(null) }];
     case 'xconnector': return own ? connectorActions(n.connector) : [];
-    case 'dashboards': case 'dash': case 'alarmviews': case 'alarmview': case 'overlays': case 'overlay': case 'mapsroot': case 'maplist': case 'map': case 'tiles': return S.admin ? viewItemActions(n) : [];
+    case 'dashboards': case 'dash': case 'alarmviews': case 'alarmview': case 'overlays': case 'overlay': case 'forums': case 'forum': case 'mapsroot': case 'maplist': case 'map': case 'tiles': return S.admin ? viewItemActions(n) : [];
     case 'hardware': return devadmin.hardwareActions(n.hardware); // asks Milestone first what this hardware can do
     case 'devkind': return [can('management') && { label: 'New group…', icon: 'plus', run: () => devadmin.newGroup(n.devKind) }];
     case 'devgroup': return devadmin.groupActions(n.devKind, n.devGroup);
@@ -618,8 +620,8 @@ function keyed(list, items) {
   const del = list.every((n) => n.kind === 'user')
     ? (list.every((n) => n.key.startsWith('users:basic/') && n.user.kind !== 'Windows') ? (l) => /^Delete (user|\d+ users)…$/.test(l)
       : shownUnder ? (l) => l === `Remove from “${shownUnder.name}”` : (l) => /^Remove \d+ users from where they are shown$/.test(l))
-    : one?.kind === 'hardware' ? (l) => l === 'Remove hardware…' : one?.kind === 'devgroup' || one?.kind === 'dash' || one?.kind === 'alarmview' || one?.kind === 'overlay' || one?.kind === 'map' ? (l) => l === 'Delete…' : shownUnder ? (l) => l === `Remove from “${shownUnder.name}”` : () => false;
-  const f2 = one && ['hardware', 'camera', 'device', 'devgroup', 'dash', 'alarmview', 'overlay', 'map'].includes(one.kind);
+    : one?.kind === 'hardware' ? (l) => l === 'Remove hardware…' : one?.kind === 'devgroup' || one?.kind === 'dash' || one?.kind === 'alarmview' || one?.kind === 'overlay' || one?.kind === 'forum' || one?.kind === 'map' ? (l) => l === 'Delete…' : shownUnder ? (l) => l === `Remove from “${shownUnder.name}”` : () => false;
+  const f2 = one && ['hardware', 'camera', 'device', 'devgroup', 'dash', 'alarmview', 'overlay', 'forum', 'map'].includes(one.kind);
   return items.map((it) => !it || it.sep ? it : f2 && it.label === 'Rename…' ? { ...it, key: 'F2' } : del(it.label) ? { ...it, key: 'Del' } : it);
 }
 
@@ -628,6 +630,7 @@ function removeChosen(at) {
   if (at.kind === 'dash') return S.admin ? deleteDashboard(at.dash) : undefined;
   if (at.kind === 'overlay') return S.admin ? deleteOverlay(at.overlay) : undefined;
   if (at.kind === 'alarmview') return S.admin ? deleteAlarmView(at.alarmview) : undefined;
+  if (at.kind === 'forum') return S.admin ? deleteForum(at.forum) : undefined;
   if (at.kind === 'map') return S.admin ? deleteMap(at.map) : undefined;
   const list = chosenWith(at);
   if (list.length > 1 && list.every((n) => n.kind === 'rxitem' && n.rxKind === 'rules')) return can('rules') ? rxHooks.removeMany.rules?.(list.map((n) => n.item)) : undefined;
@@ -790,8 +793,9 @@ export function mount(container, onOpen, railBox = null, onEmptied = () => {}) {
     else if (e.key === 'F2' && n.kind === 'dash' && S.admin) { e.preventDefault(); renameDashboard(n.dash); }
     else if (e.key === 'F2' && n.kind === 'overlay' && S.admin) { e.preventDefault(); renameOverlay(n.overlay); }
     else if (e.key === 'F2' && n.kind === 'alarmview' && S.admin) { e.preventDefault(); renameAlarmView(n.alarmview); }
+    else if (e.key === 'F2' && n.kind === 'forum' && S.admin) { e.preventDefault(); renameForum(n.forum); }
     else if (e.key === 'F2' && n.kind === 'map' && S.admin) { e.preventDefault(); renameMap(n.map); }
-    else if (e.key === 'F5' && !e.ctrlKey) { e.preventDefault(); reloadKinds(); devadmin.refreshTree(); if (S.admin) { loadXRules(); loadPoints(); loadConnectors(); loadDashboards(); loadAlarmViews(); loadOverlays(); loadMaps(); } }
+    else if (e.key === 'F5' && !e.ctrlKey) { e.preventDefault(); reloadKinds(); devadmin.refreshTree(); if (S.admin) { loadXRules(); loadPoints(); loadConnectors(); loadDashboards(); loadAlarmViews(); loadOverlays(); loadForums(); loadMaps(); } }
     else if (isMenuKey(e)) {
       e.preventDefault();
       const r = el.getBoundingClientRect();

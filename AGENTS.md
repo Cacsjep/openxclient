@@ -20,7 +20,7 @@ Labels used for facts in the guide:
 | 0 Rules, 1 Product, 3 Build, run, test, 7 Safety rules, 10 Release, 11 Keeping the guide current | this file (the table of 0.6 is in `docs\agents\conventions.md`) |
 | 2 Repository map and architecture (2.1 to 2.10), 3.1 CI, 3.2 Documentation in the product | `docs\agents\architecture.md` |
 | 4 Conventions (4.1 code, 4.2 sentences, 4.3 errors, 4.4 Activity, 4.5 the page, 4.6 tests), 0.6 the table | `docs\agents\conventions.md` |
-| 5 Security model (5.1 to 5.16) | `docs\agents\security.md` |
+| 5 Security model (5.1 to 5.17) | `docs\agents\security.md` |
 | 6 Milestone API knowledge base (6.1 to 6.18) | `docs\agents\milestone-api.md` |
 | 8 Feature status | `docs\agents\features.md` (and `site\src\data\features.json`) |
 | 9 Decisions log | `docs\agents\decisions.md` |
@@ -161,6 +161,7 @@ node tools\saytext-check.mjs               # the reader of a model's words (sayt
 node tools\examples-check.mjs              # what the assistant offers to be asked (examples.js)
 node tools\objects-check.mjs               # what is reckoned about an object model's output (detect.js)
 node tools\xrules-check.mjs                # XRules nodes in the page: typed secrets, marked values (xsecret.js, xcheck.js)
+node tools\editor-check.mjs                # the text of a forum post: blocks and back (editor.js)
 
 # site (documentation); scripts of dependencies never run
 cd site; npm ci --ignore-scripts; npm audit --audit-level=high; npm run build; npm run build:offline; cd ..
@@ -193,7 +194,7 @@ cargo install cargo-audit --locked; cargo audit
 
 **CI** and **documentation in the product**: 3.1 and 3.2 in `docs\agents\architecture.md`.
 
-**Done means:** `cargo check --locked --all-targets` and `cargo test --locked` pass, `cargo clippy --locked --all-targets` has no warning, `tools\check-agents.ps1` passes, `node --check` passes for every changed module, `node tools\saytext-check.mjs`, `node tools\examples-check.mjs`, `node tools\objects-check.mjs` and `node tools\xrules-check.mjs` pass, the change was seen working in the page (dark and light theme where it has UI), an audit entry exists for every new write, `site\src\data\features.json` matches, and the guide (the file of each topic touched) is updated.
+**Done means:** `cargo check --locked --all-targets` and `cargo test --locked` pass, `cargo clippy --locked --all-targets` has no warning, `tools\check-agents.ps1` passes, `node --check` passes for every changed module, `node tools\saytext-check.mjs`, `node tools\examples-check.mjs`, `node tools\objects-check.mjs`, `node tools\xrules-check.mjs` and `node tools\editor-check.mjs` pass, the change was seen working in the page (dark and light theme where it has UI), an audit entry exists for every new write, `site\src\data\features.json` matches, and the guide (the file of each topic touched) is updated.
 
 **While working, run what the change touches, not everything**: `cargo check`, and only the tests of that part (`cargo test --locked <words of the test names>`, `cargo test --locked --lib privacy::`); clippy and the whole run **once**, on the final state. Several fixes are made first and then built and tested together, not one build per fix. A fix's test is taken out of the fix once with that filter, not with the whole run. Each worktree has a build folder of its own (`CARGO_TARGET_DIR`, outside the repository): in a shared one two trees ran each other's test programs, so a result said nothing. Do not restart a running service or run cargo while another agent works in the same tree unless you were told to.
 

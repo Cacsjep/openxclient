@@ -13,6 +13,7 @@ import { closeNotice, tellUpdate, termsAccepted, termsText } from './updates.js'
 import { startWall, stopWall, wallViewing } from './wall.js';
 import { startTasks, stopTasks, taskButton } from './tasks.js';
 import { startWatches, stopWatches, watchButton } from './objectwatch.js';
+import { startForums, stopForums, forumsButton } from './forumnews.js';
 import { startAlerts, stopAlerts } from './objectalerts.js';
 import * as tree from './tree.js';
 import * as pages from './pages.js';
@@ -29,13 +30,15 @@ import { deviceKindPage, deviceGroupPage, whenGroupsChange, reloadGroups } from 
 import { rxPage, whenRulesChange } from './rules.js';
 import './alarmdefs.js';
 import './rulewiz.js'; // hangs its pages into rules.js
-import { unsavedDialog, closeDialogs, menuAt, dropTip, divider, initials, said, tag, tags, rowKeys, brandMark } from './ui.js';
+import { unsavedDialog, confirmDialog, closeDialogs, menuAt, dropTip, divider, initials, said, tag, tags, rowKeys, brandMark } from './ui.js';
 import { licensePage } from './licenses.js';
 import * as idp from './idp.js';
 import { dashboardsPage, dashboardPage, whenDashboardsChange } from './viewitems.js';
 import { mapListPage, mapPage, whenMapsChange } from './maps.js';
 import { overlaysPage, overlayPage, whenOverlaysChange } from './overlays.js';
 import { alarmViewsPage, alarmViewPage, whenAlarmViewsChange } from './alarmviews.js';
+import { forumsPage, forumPage, whenForumsChange } from './forums.js';
+import { draftWaits } from './forumview.js';
 import { tileServersPage } from './tileservers.js';
 import { assistantsPage } from './assistants.js';
 import { objectToolsPage } from './objecttools.js';
@@ -72,6 +75,7 @@ function leave() {
   stopWall();
   stopTasks();
   stopWatches();
+  stopForums();
   stopAlerts();
   stopTree(); stopConnectors();
   stopServers();
@@ -289,6 +293,7 @@ async function signOut() {
     const how = await unsavedDialog(!!page.view.save);
     if (!how || (how === 'save' && !(await page.view.save()))) return;
   }
+  if (draftWaits() && !(await confirmDialog('A reply is typed and not sent.', { title: 'Discard your reply?', ok: 'Sign out', cancel: 'Keep writing', danger: true }))) { location.hash = `#viewing/${draftWaits()}`; return; }
   try { await post('logout'); } catch { /* signed out anyway */ }
   signedIn({});
   closeNotice();
@@ -428,6 +433,8 @@ function route(key) {
   if (key.startsWith('overlay:')) return S.admin ? [overlayPage, key.slice(8)] : [overview, ''];
   if (key === 'alarmviews') return S.admin ? [alarmViewsPage, ''] : [overview, ''];
   if (key.startsWith('alarmview:')) return S.admin ? [alarmViewPage, key.slice(10)] : [overview, ''];
+  if (key === 'forums') return S.admin ? [forumsPage, ''] : [overview, ''];
+  if (key.startsWith('forum:')) return S.admin ? [forumPage, key.slice(6)] : [overview, ''];
   if (key === 'maps') return S.admin ? [mapsFolderPage, ''] : [overview, ''];
   if (key === 'maplist') return S.admin ? [mapListPage, ''] : [overview, ''];
   if (key === 'tiles') return S.admin ? [tileServersPage, ''] : [overview, ''];
@@ -451,6 +458,7 @@ async function shell({ fresh = false } = {}) {
   startWall();
   if (!S.viewingOnly) startTasks();
   startWatches();
+  startForums();
   startAlerts();
   const search = h('ak-field', { type: 'search', placeholder: 'Search users, groups, roles… (Ctrl+F)' });
   const treeBox = h('div', { class: 'tree' });
@@ -544,16 +552,17 @@ async function shell({ fresh = false } = {}) {
       viewing = null;
       wallViewing(null);
       config.hidden = false;
+      // From a forum, whose links lead here, Back returns to it. Before the page comes: it would take that entry.
+      if (location.hash) history[location.hash.startsWith('#viewing/forum/') ? 'pushState' : 'replaceState']({ oxc: page?.key || null }, '', location.pathname + location.search);
       if (was) wake();
       document.title = title.textContent === 'OpenXClient' || !title.textContent ? 'OpenXClient' : `${title.textContent} · OpenXClient`;
-      if (location.hash) history.replaceState({ oxc: page?.key || null }, '', location.pathname + location.search);
     }
   };
   function corner(mode) {
     // The other mode first: the one that shows needs no entry. The Client Settings are offered in the Viewing mode only.
     // The documentation is the copy of the website that came with the service, when this build carries it. The settings
     // offer "Install as app" when the browser says the page can be installed (a secure address, and not installed yet).
-    return [watchButton(), taskButton(), dial(() => [
+    return [watchButton(), taskButton(), forumsButton(), dial(() => [
       S.viewingOnly ? null : mode === 'viewing' ? { label: 'Configuration', icon: 'cog', run: () => setMode('config') } : { label: 'Viewing', icon: 'camera', run: () => setMode('viewing') },
       { label: `Smart bar (${client.keys})`, icon: 'search', run: openSmartBar },
       mode === 'viewing' ? { label: 'Client Settings', icon: 'tune', run: () => openSettings({ install: installPrompt ? installApp : null }) } : null,
@@ -596,7 +605,7 @@ async function shell({ fresh = false } = {}) {
       return true;
     }
     try { page?.view?.stop?.(); } catch { /* the next page comes all the same */ }
-    const box = h('div', { class: `page stagger${key.startsWith('work:') || key.startsWith('mslog:') || key.startsWith('status') || key.startsWith('dg:') || key.startsWith('many:') || key.startsWith('dash:') || key.startsWith('alarmview:') || key.startsWith('overlay:') || key.startsWith('map:') || key === 'overview' || key === 'log' || key === 'activity' || key === 'xrules' || key.startsWith('xrules/') || areaOf(key) ? ' wide' : ''}` });
+    const box = h('div', { class: `page stagger${key.startsWith('work:') || key.startsWith('mslog:') || key.startsWith('status') || key.startsWith('dg:') || key.startsWith('many:') || key.startsWith('dash:') || key.startsWith('alarmview:') || key.startsWith('overlay:') || key.startsWith('forum:') || key.startsWith('map:') || key === 'overview' || key === 'log' || key === 'activity' || key === 'xrules' || key.startsWith('xrules/') || areaOf(key) ? ' wide' : ''}` });
     fill(main, banner, missed, box);
     main.scrollTop = 0;
     const again = page?.key === key && !page.asked;
@@ -640,6 +649,7 @@ async function shell({ fresh = false } = {}) {
   if (!shell.dashboards) shell.dashboards = whenDashboardsChange(() => tree.paint()); // the dashboards under Visuals
   if (!shell.alarmViews) shell.alarmViews = whenAlarmViewsChange(() => tree.paint());
   if (!shell.overlays) shell.overlays = whenOverlaysChange(() => tree.paint());
+  if (!shell.forums) shell.forums = whenForumsChange(() => tree.paint());
   if (!shell.maps) shell.maps = whenMapsChange(() => tree.paint()); // and the maps
   if (!S.viewingOnly) { watchTree(); watchConnectors(); }
   if (!S.viewingOnly) reloadGroups(); // after signing in again: the device groups that could not be read meanwhile
@@ -749,13 +759,14 @@ async function rights() {
     S.assistant = !!session.assistant;
     const mayChanged = JSON.stringify(session.may || {}) !== JSON.stringify(S.may || {});
     if (!!session.admin !== S.admin || !!session.viewingOnly !== S.viewingOnly) {
-      // Not under somebody's hands: unsaved changes and an open dialog are finished first (the
+      // Not under somebody's hands: unsaved changes, a typed reply and an open dialog are finished first (the
       // service goes by the rights there are now all the same), and a quiet line says why.
-      if (page?.view?.dirty?.() || document.querySelector('dialog[open]')) {
+      const held = () => page?.view?.dirty?.() || draftWaits() || document.querySelector('dialog[open]'); // the rebuild would lose it
+      if (held()) {
         if (!rightsNote.isConnected) document.body.append(rightsNote);
         // The service is asked again when the hands are free, not every two seconds until then.
         clearInterval(rightsLater);
-        rightsLater = setInterval(() => { if (asking) return; if (!S.user || !(page?.view?.dirty?.() || document.querySelector('dialog[open]'))) { clearInterval(rightsLater); rightsLater = null; rights(); } }, 1000);
+        rightsLater = setInterval(() => { if (asking) return; if (!S.user || !held()) { clearInterval(rightsLater); rightsLater = null; rights(); } }, 1000);
         return;
       }
       rightsNote.remove();

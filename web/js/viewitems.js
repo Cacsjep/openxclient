@@ -12,6 +12,7 @@ import { pageEdits } from './rules.js';
 import { mapsNode, mapItemActions } from './maps.js';
 import { newTileServer } from './tileservers.js';
 import { alarmViewsNode, alarmViewItemActions } from './alarmviews.js';
+import { forumsNode, forumItemActions } from './forums.js';
 import { overlaysNode, overlayItemActions } from './overlays.js';
 
 // ---------- the list as last read: read when the tree first shows it and after every change
@@ -54,16 +55,16 @@ export const seenBy = (d) => (d.roles.length ? d.roles.map(roleName).join(', ') 
 /** The names of roles as another list of the area read them with it. */
 export const learnRoles = (more) => Object.assign(names, more || {});
 
-/** "Who sees it" on the page of a dashboard or an alarm view: the roles as chips and the picker of them, without the
- *  Administrators role, who see everything. `set(ids)` gets what was chosen. */
-export function whoSees(name, roles, set) {
+/** "Who sees it" on the page of a dashboard or an alarm view (a forum asks who reads and who writes, with its own words):
+ *  the roles as chips and the picker of them, without the Administrators role, who see everything. `set(ids)` gets what was chosen. */
+export function whoSees(name, roles, set, { title = 'Who sees', none = 'Administrators only' } = {}) {
   const el = h('div', { class: 'dash-who' });
   let now = roles;
-  const draw = () => fill(el, now.length ? tags(...now.map((r) => tag('shield', roleName(r)))) : said('lock', 'Administrators only', 'off'),
+  const draw = () => fill(el, now.length ? tags(...now.map((r) => tag('shield', roleName(r)))) : said('lock', none, 'off'),
     h('button', { class: 'pill', type: 'button', onclick: choose }, 'Choose roles…'));
   async function choose() {
     const all = (S.data?.roles || []).filter((r) => !isAdminRole(r));
-    const got = await pickDialog({ title: `Who sees “${name}”`, primary: 'Use', placeholder: 'Search roles…', empty: 'No role matches.', label: 'Roles', picked: new Set(now),
+    const got = await pickDialog({ title: `${title} “${name}”`, primary: 'Use', placeholder: 'Search roles…', empty: 'No role matches.', label: 'Roles', picked: new Set(now),
       items: all.map((r) => ({ id: r.id.toLowerCase(), name: r.name, icon: 'shield', sub: r.description || '' })) });
     if (!got) return;
     now = got.map((r) => r.id);
@@ -82,7 +83,7 @@ const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info'
 export function viewItemsNode() {
   const kids = list ? (list.length ? list.map((d) => ({ key: `dash:${d.id}`, kind: 'dash', dash: d, title: d.name, icon: 'widgets', tip: `${d.name}\nSeen by ${seenBy(d)}` })) : [note('dashboards/none', 'No dashboards')])
     : [error ? note('dashboards/failed', 'Could not read them. Press F5 to try again.', error) : note('dashboards/wait', 'Reading…')];
-  return { key: 'viewitems', kind: 'category', title: 'Visuals', icon: 'eye', kids: [{ key: 'dashboards', kind: 'dashboards', title: 'Dashboards', icon: 'widgets', kids }, alarmViewsNode(), overlaysNode(), mapsNode()] };
+  return { key: 'viewitems', kind: 'category', title: 'Visuals', icon: 'eye', kids: [{ key: 'dashboards', kind: 'dashboards', title: 'Dashboards', icon: 'widgets', kids }, alarmViewsNode(), overlaysNode(), forumsNode(), mapsNode()] };
 }
 
 /** What the menu of a row offers. */
@@ -91,6 +92,7 @@ export function viewItemActions(n) {
   if (n.kind === 'mapsroot' || n.kind === 'maplist' || n.kind === 'map' || n.kind === 'tiles') return mapItemActions(n, newTileServer);
   if (n.kind === 'overlays' || n.kind === 'overlay') return overlayItemActions(n);
   if (n.kind === 'alarmviews' || n.kind === 'alarmview') return alarmViewItemActions(n);
+  if (n.kind === 'forums' || n.kind === 'forum') return forumItemActions(n);
   if (n.kind !== 'dash') return [];
   return dashActions(n.dash);
 }
