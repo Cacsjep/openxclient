@@ -26,7 +26,7 @@ export async function findTopics(id, own) {
   const place = h('div', { class: 'xr-found' });
   const said = h('span', { class: 'xr-got', role: 'status' });
   const again = h('button', { class: 'pill small', type: 'button', onclick: () => listen() }, 'Listen again');
-  const topics = field('Topics', filter, (v) => { filter = v; }, { maxlength: '300', 'data-tip': '# is all topics, site/# all below site' });
+  const topics = field('Topics', filter, (v) => { filter = v; }, { maxlength: '300', placeholder: '# is all, site/# all below site' });
   topics.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (!again.disabled) listen(); } });
 
   function draw() {
