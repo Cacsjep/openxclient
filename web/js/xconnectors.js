@@ -61,11 +61,11 @@ export async function editConnector(c, kind) {
 
   const unchecked = h('div', { class: 'xr-trust' }, anyCertificate, trusting);
   const secured = () => String(security.value || 'starttls');
-  /** What the kinds differ in: the field of the port, the fields below the host, those of them with a check, an example of a host; of one that can be encrypted whether it is, and what is on the way. */
+  /** What the kinds differ in: the field of the port, the fields below the host, those of them with a check, an example of a host (and what the field is called, where not "Host"); of one that can be encrypted whether it is, and what is on the way. */
   const KIND_PARTS = {
     modbus: { port: modbusPort, rest: [modbusPort], example: '192.0.2.10' },
     mqtt: { port: mqttPort, rest: [tls, mqttPort, unchecked, user, password, statusTopic], checked: { statusTopic }, example: '192.0.2.20', encrypted: () => !!tls.checked, sent: 'messages' },
-    email: { port: mailPort, rest: [security, mailPort, unchecked, user, password, from, fromName, perHour], checked: { from, fromName, perHour }, example: '192.0.2.30', encrypted: () => secured() !== 'none', sent: 'emails' },
+    email: { port: mailPort, rest: [security, mailPort, unchecked, user, password, from, fromName, perHour], checked: { from, fromName, perHour }, hostLabel: 'SMTP server', example: 'smtp.vms.example', encrypted: () => secured() !== 'none', sent: 'emails' },
   };
   const port = () => KIND_PARTS[of].port;
   /** The fields of the kind as they are typed. */
@@ -95,6 +95,7 @@ export async function editConnector(c, kind) {
   // Shown and hidden, not drawn anew: the switch that is pressed keeps the focus.
   const showTrust = () => { unchecked.hidden = !KIND_PARTS[of].encrypted?.(); trusting.hidden = !anyCertificate.checked; };
   const draw = () => {
+    host.setAttribute('label', KIND_PARTS[of].hostLabel || 'Host');
     host.setAttribute('placeholder', KIND_PARTS[of].example);
     trusting.textContent = `Self-signed, expired and wrong certificates are accepted: whoever is on the way can read and change the ${KIND_PARTS[of].sent} and the password.`;
     fill(rest, KIND_PARTS[of].rest);

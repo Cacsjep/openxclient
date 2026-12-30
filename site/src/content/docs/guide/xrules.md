@@ -465,11 +465,11 @@ XRules sends emails through a mail server you have, such as the one of your comp
 
 An email [connector](#connectors) names the server:
 
-- **Host**, **Encryption** (STARTTLS, TLS or none) and **Port**: 587 with STARTTLS, 465 with TLS, 25 without encryption. Without encryption
+- **SMTP server** (the one for outgoing mail, not IMAP or POP3), **Encryption** (STARTTLS, TLS or none) and **Port**: 587 with STARTTLS, 465 with TLS, 25 without encryption. Without encryption
   the password and every email can be read on the way.
 - **Allow untrusted certificate** is for a server with a certificate of its own.
 - **User** and **Password**, if the server asks for them. The password is stored encrypted and never shown again; type it
-  again when you change the host, the port or the user, switch the encryption off or allow an untrusted certificate.
+  again when you change the server, the port or the user, switch the encryption off or allow an untrusted certificate.
 - **Sender**, the email address the emails come from, and **Sender name**, if you like.
 - **Emails per hour at most**: 60 unless you set another number, up to 1000.
 
