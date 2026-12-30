@@ -7,6 +7,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-30
+
 ### Added
 
 - **Backup and restore**: Keep everything OpenXClient holds in one file with a password, by hand or every day, and restore it on the same or a new computer; see the docs for the limits.
