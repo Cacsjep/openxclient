@@ -2447,11 +2447,11 @@ ak-dialog.xr-dlg.xr-helped dialog.ak-dialog { width: min(940px, calc(100vw - 32p
 .xr-control > :is(.xr-note, .ak-fh) { margin: -2px 0 0; padding-left: 4px; }
 .xr-rows > .xr-note { margin: 0 0 0 calc(var(--xr-label) + 8px); }
 .xr-rows .xr-note:not(.bad) { color: var(--sec); }
-.xr-rows > .xr-places { margin: -6px 0 0; }
-.xr-rows > .xr-places:not(:last-child) { margin-bottom: 10px; }
-.xr-places { display: flex; flex-wrap: wrap; gap: 4px; }
-.xr-places > span { flex-basis: 100%; }
-.xr-places > code { font-family: var(--mono); font-size: 11px; user-select: all; }
+/* A field that takes places in braces, with the button that chooses one at its right end. */
+.xr-filled { position: relative; width: 100%; min-width: 0; } .xr-filled > ak-field { width: 100%; max-width: none; }
+.xr-filled .ak-fb { padding-right: calc(var(--ctl-xs) + 6px); }
+.xr-filled > .ak-in { position: absolute; top: calc((var(--ctl-s) - var(--ctl-xs)) / 2); right: 3px; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+.xr-filled > .ak-in svg { width: 15px; height: 15px; }
 /* The node's own buttons at the left of the dialog's foot, with what came of them. */
 .xr-runbar { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
 .xr-got { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; } .xr-got.bad { color: var(--red); }

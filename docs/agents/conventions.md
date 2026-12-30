@@ -1591,6 +1591,8 @@ and watched.
   `node tools\xrules-check.mjs` compares with the constants of the service, each "Read more" a heading of
   `site\src\content\docs\guide\xrules.md`. The example call of "HTTP request arrives" is built from the form as it
   is (the address only of a stored node) with placeholders, never a secret. No help anywhere else in XRules.
+- **A field that takes places in braces** has the button `{ }` at its right end (`filled` of `xnode.js`): `pickPlace` offers the
+  seven of the run, the picked values and the data points in the one picker, and what is chosen goes in at the cursor. No list of places below a field.
 - **A value the service would refuse is marked where it stands** (`xcheck.js`, `problems`: one place for dialog and
   canvas, only a help, the service judges; a rule changed in Rust is changed there): below its field in the service's
   words (`ak-field`'s `error`, `.ak-fh.bad` under a choice), at once for what the form is drawn with, else when the

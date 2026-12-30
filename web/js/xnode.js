@@ -1,7 +1,7 @@
 // XRules, the form of one node, which its dialog shows (xdialog.js): its parameters, in parts where a kind has several,
 // and the names it is labelled with (the service looks no names up). The events and their sources are read by rule
 // look-aheads, which make nothing; who sees it and what is shown go by the one picker.
-import { h, icon, fill, when, choiceChips, byName, debounce, copyText } from './util.js';
+import { h, icon, fill, when, toast, choiceChips, byName, debounce, copyText } from './util.js';
 import { unfilled } from './ui.js';
 import { get, post } from './api.js';
 import { S, onReset } from './state.js';
@@ -9,7 +9,7 @@ import { control, names as linkNames, learn, choiceWords, thingsOf, pickLinks, f
 import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
 import { nodeWords, SIGN_INS, ICONS } from './xcanvas.js';
 import { lower, ruleDay, nodeKind, pickNames, RELATIONS, QOS } from './xwords.js';
-import { connectorName, kindOf, pickPoint, shownName, writable } from './xpoints.js';
+import { connectorName, kindOf, pickPlace, pickPoint, shownName, writable } from './xpoints.js';
 import { keeps } from './xsecret.js';
 import { problems, META, MQTT } from './xcheck.js';
 import { pickFromRecordings } from './xmeta.js';
@@ -389,7 +389,7 @@ export function toggle(label, on, set) {
 
 /** "MQTT message arrives" and "Send MQTT message". */
 function mqttRows(kind, now, set, put, names, ui, connectors, alive) {
-  const topicRow = (placeholder, ...more) => row('Topic', ui.mark('topic', field('Topic', now().topic, (v) => set({ topic: v }), { maxlength: String(MQTT.topic), placeholder })), ...more);
+  const topicField = (placeholder) => ui.mark('topic', field('Topic', now().topic, (v) => set({ topic: v }), { maxlength: String(MQTT.topic), placeholder }));
   const qosRow = () => choice('QoS', QOS, String(now().qos || 0), (v) => set({ qos: Number(v) }));
   const draw = () => {
     const node = now();
@@ -398,10 +398,9 @@ function mqttRows(kind, now, set, put, names, ui, connectors, alive) {
       put(
         sect('Node', nameRow(ui, now, set)),
         broker,
-        sect('Message', topicRow('site/alarm'),
+        sect('Message', row('Topic', filled(topicField('site/alarm'), names)),
           choice('Message is', MQTT_BODIES, node.content || 'text', (content) => set({ content })),
-          row('Message', ui.mark('body', field('Message', node.body, (v) => set({ body: v }), { rows: '5', maxlength: '8192' }))),
-          places('in the topic and the message', names),
+          row('Message', filled(ui.mark('body', field('Message', node.body, (v) => set({ body: v }), { rows: '5', maxlength: '8192' })), names)),
           qosRow(),
           toggle('Retain', node.retain, (retain) => set({ retain }))));
       return;
@@ -420,7 +419,7 @@ function mqttRows(kind, now, set, put, names, ui, connectors, alive) {
     put(
       sect('Node', nameRow(ui, now, set)),
       broker,
-      sect('Message', topicRow('site/+/door', h('p', { class: 'xr-note sec' }, '+ stands for one level, # at the end for all below.')),
+      sect('Message', row('Topic', topicField('site/+/door'), h('p', { class: 'xr-note sec' }, '+ stands for one level, # at the end for all below.')),
         qosRow()),
       sect('Values', table(['Name', 'Taken from', 'Path'], picks.map((x, i) => ({
         key: `value-${i}`,
@@ -553,9 +552,21 @@ const HEADERS_AT_MOST = 10;
 const PICKS_AT_MOST = 8;
 const PICKED_FROM = [['json', 'JSON path'], ['field', 'Field'], ['text', 'Whole body']];
 
-/** The places a text of a rule takes, with the values its "HTTP request arrives" nodes pick. */
-const places = (where, names) => h('div', { class: 'xr-note xr-places' }, h('span', {}, `Filled ${where}:`),
-  ['rule', 'time', 'event', 'source', 'eventId', 'sourceId', 'sourceType', 'point:Name', ...names].map((n) => h('code', { class: 'tag-chip' }, `{${n}}`)));
+/** A field whose text takes places in braces, with the button that chooses one and puts it where the cursor is. `names`: the values the rule picks. */
+function filled(el, names) {
+  const insert = async () => {
+    const input = el.querySelector('input, textarea');
+    const { selectionStart: from, selectionEnd: to } = input;
+    const place = await pickPlace(names);
+    if (!place || !input.isConnected) return;
+    // The browser holds only typing to the length.
+    if (input.maxLength > 0 && input.value.length - (to - from) + place.length > input.maxLength) { toast(`No room for it: at most ${input.maxLength} characters.`, { kind: 'warn' }); return; }
+    input.focus();
+    input.setRangeText(place, from, to, 'end');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  return h('div', { class: 'xr-filled' }, el, h('button', { class: 'ak-in', type: 'button', 'data-tip': 'Insert a value', 'aria-label': `Insert a value into ${el.getAttribute('aria-label')}`, onclick: insert }, icon('braces')));
+}
 
 /** How somebody signs in, with what that way asks for. A secret is never shown: only whether one is set. */
 function signRows(kind, now, set, schemes, draw, stored, ui) {
@@ -631,21 +642,18 @@ function httpRows(now, set, put, stored, names, ui) {
     const headerTable = table(['Name', 'Value'], headers.map((x, i) => ({
       key: `header-${i}`,
       cells: [ui.mark(`headerName:${i}`, field(`Name of header ${i + 1}`, x.name, (v) => alter(i, { name: v }), { maxlength: '64', placeholder: 'Name' })),
-        ui.mark(`headerValue:${i}`, field(`Value of header ${i + 1}`, x.value, (v) => alter(i, { value: v }), { maxlength: '500', placeholder: 'Value' })),
+        filled(ui.mark(`headerValue:${i}`, field(`Value of header ${i + 1}`, x.value, (v) => alter(i, { value: v }), { maxlength: '500', placeholder: 'Value' })), names),
         removeButton(`header ${i + 1}`, () => { change(now().headers.filter((_, at) => at !== i)); draw(); })],
     })));
-    const filled = places('in the address, headers and body', names);
     put(
       sect('Node', nameRow(ui, now, set)),
       sect('Request', choice('Method', [['GET', 'GET'], ['POST', 'POST']], node.method, (method) => { set({ method }); draw(); }),
-        row('Address', ui.mark('url', field('Address', node.url, (v) => set({ url: v }), { maxlength: '2000', placeholder: 'https://vms.example/path?rule={rule}' }))),
+        row('Address', filled(ui.mark('url', field('Address', node.url, (v) => set({ url: v }), { maxlength: '2000', placeholder: 'https://vms.example/path?rule={rule}' })), names)),
         row('Allow untrusted certificate', secure,
           node.anyCertificate ? h('p', { class: 'xr-note sec' }, 'Self-signed, expired and wrong certificates are accepted: whoever is on the way can read and change what is sent.') : null),
-        row('Headers', headerTable, headers.length < HEADERS_AT_MOST ? addOne('Add a header', () => { change([...(now().headers || []), { name: '', value: '' }]); draw(); }) : null),
-        node.method === 'POST' ? null : filled),
+        row('Headers', headerTable, headers.length < HEADERS_AT_MOST ? addOne('Add a header', () => { change([...(now().headers || []), { name: '', value: '' }]); draw(); }) : null)),
       node.method === 'POST' ? sect('Body', choice('Body is', BODIES, node.content || 'json', (content) => set({ content })),
-        row('Body', ui.mark('body', field('Body', node.body, (v) => set({ body: v || undefined }), { rows: '5', maxlength: '8192' }))),
-        filled) : null,
+        row('Body', filled(ui.mark('body', field('Body', node.body, (v) => set({ body: v || undefined }), { rows: '5', maxlength: '8192' })), names))) : null,
       sect('Sign-in', signRows('http', now, set, OUTGOING, draw, stored, ui)));
   };
   draw();
@@ -723,7 +731,8 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
         draw();
       };
       const pointRow = (...more) => row('Data point', chooser(picked ? `${pointWords(picked)}${picked.unit ? `, ${picked.unit}` : ''}` : n.point ? 'Gone' : 'None', 'Choose the data point', choose), ...more);
-      const textRow = (label, ...more) => row(label, ui.mark('text', field(label, n.text, (v) => set({ text: v.slice(0, 200) }), { maxlength: '200' })), ...more);
+      const textField = (label) => ui.mark('text', field(label, n.text, (v) => set({ text: v.slice(0, 200) }), { maxlength: '200' }));
+      const textRow = (label) => row(label, textField(label));
       // What a picked value may stand in for, once the rule picks one.
       const names = pickNames(nodes());
       const pickRow = (name, key) => pickChoice(ui, key, names, name, (v) => { set({ [key]: v }); draw(); });
@@ -759,7 +768,7 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
           n.op === 'set' ? pickRow(n.from, 'from') : null));
       }
       if (of === 'text') {
-        return put(sect(null, pointRow(ui.noted('point')), takes({ text: '' }), fromPick ? pickRow(n.from, 'from') : textRow('Set to', places('in the text', names))));
+        return put(sect(null, pointRow(ui.noted('point')), takes({ text: '' }), fromPick ? pickRow(n.from, 'from') : row('Set to', filled(textField('Set to'), names))));
       }
       return put(sect(null, pointRow(ui.noted('point')), choice('Does', [['up', 'Count up'], ['down', 'Count down'], ['set', 'Set to']], n.op, (v) => { set({ op: v, value: v === 'set' ? 0 : 1, from: undefined }); draw(); }),
         n.op === 'set' ? takes({ value: 0 }) : null,
@@ -774,7 +783,7 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
   if (kind === 'wait') return put(sect(null, number(ui, 'Wait', 'for', n.for, (v) => set({ for: v }), { min: 1, max: 3600, unit: 's' })));
   if (kind === 'bookmark') {
     return put(sect('Bookmark', oneThing({ label: 'Camera', type: 'cameras', id: n.camera, pick: (id, name) => set({ camera: id, label: cut(`Bookmark on ${name}`) }), alive }),
-      row('Headline', ui.mark('header', field('Headline', n.header, (v) => set({ header: v.slice(0, 100) }), { maxlength: '100' })), places('in the headline', pickNames(nodes())))),
+      row('Headline', filled(ui.mark('header', field('Headline', n.header, (v) => set({ header: v.slice(0, 100) }), { maxlength: '100' })), pickNames(nodes())))),
       sect('Time', number(ui, 'Before', 'before', n.before, (v) => set({ before: v }), { min: 0, max: 3600, unit: 's' }),
         number(ui, 'After', 'after', n.after, (v) => set({ after: v }), { min: 0, max: 3600, unit: 's' })));
   }

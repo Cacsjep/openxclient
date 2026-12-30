@@ -186,7 +186,7 @@ what the body looks like.
 text, form or XML, and a sign-in: Basic, Digest (MD5 or SHA-256), Bearer token or an API key in a header. In the address, the headers
 and the body these are filled in: `{rule}`, `{time}`, `{event}`, `{source}`, `{eventId}`, `{sourceId}`,
 `{sourceType}`, the names of [picked values](#values-from-a-request) and `{point:Name}` for the value of the data point
-with that name. The same places work in the headline of a bookmark and in the text a data point is set to. The
+with that name. The button **{ }** in such a field lists them all, with a search, and inserts the one you choose at the cursor. The same places work in the headline of a bookmark and in the text a data point is set to. The
 server's name in the address is written out.
 
 A request is sent once and has 10 seconds. A redirect is not followed. An answer of 200 to 299 counts as done, any
