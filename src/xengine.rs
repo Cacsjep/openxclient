@@ -332,6 +332,16 @@ struct Job {
     target: xmodbus::Target,
 }
 
+/// What following a broker keeps of its data points, over its connections.
+#[derive(Default)]
+struct Following {
+    /// When each last got a value, for those that get old without one.
+    heard: HashMap<Uuid, tokio::time::Instant>,
+    /// Those that got one since their topic was asked for on this connection: a kept message that comes again, because
+    /// another one was asked for, may be older than what they have.
+    filled: HashSet<Uuid>,
+}
+
 /// What the reading of a device keeps of one of its units: readings in a row that got no answer,
 /// and until when none of its points is read.
 #[derive(Default)]
@@ -961,6 +971,11 @@ impl XRules {
         self.list().into_iter().find(|r| r.nodes.iter().any(|n| point_of(n) == Some(id))).map(|r| r.name)
     }
 
+    /// A rule, on or off, with an action that changes the data point.
+    pub fn writes_point(&self, id: Uuid) -> Option<String> {
+        self.list().into_iter().find(|r| r.nodes.iter().any(|n| matches!(n.kind, Kind::Point { .. }) && point_of(n) == Some(id))).map(|r| r.name)
+    }
+
     /// The names of the rules, on or off, with a node that names the connector or one of its data points.
     pub fn uses_connector(&self, id: Uuid) -> Vec<String> {
         let points = self.points.ids_of(id);
@@ -1333,7 +1348,12 @@ impl XRules {
             match &got {
                 Err(Fault::Link(said) | Fault::Unreachable(said)) => {
                     unit.fails = unit.fails.saturating_add(1);
-                    unit.until = (unit.fails >= FAILED_TIMES).then(|| started + SECOND * FAILING_EVERY);
+                    unit.until = match &got {
+                        _ if unit.fails >= FAILED_TIMES => Some(started + SECOND * FAILING_EVERY),
+                        // Else the values that are due would try one after another, and a short break be three failures.
+                        Err(Fault::Unreachable(_)) => Some(started + SECOND * RETRY_EVERY),
+                        _ => None,
+                    };
                     crate::log::trouble("xrules", &trouble(number), &format!("a Modbus device cannot be read {} unit={number} {}", crate::log::kv("device", &device), crate::log::kv("said", said)));
                 }
                 // A device that says no still answers: that is the point's matter, and the
@@ -1583,8 +1603,7 @@ impl XRules {
         // And how many of them the broker had taken before they were lost.
         let mut opened = 0u32;
         let mut of = None;
-        // When each data point last got a value, for those that get old without one.
-        let mut heard = HashMap::new();
+        let mut following = Following::default();
         while let Some((broker, modified)) = self.broker_of(id) {
             // Another broker, or a connector switched meanwhile, has not failed yet.
             let now = (broker.clone(), self.connectors.restarts(id));
@@ -1593,7 +1612,7 @@ impl XRules {
             }
             let began = tokio::time::Instant::now();
             // Ended in order: the connector or what is needed changed.
-            let Err(failed) = self.broker_connection(id, &broker, &mut outbox, &mut heard, &mut opened).await else { continue };
+            let Err(failed) = self.broker_connection(id, &broker, &mut outbox, &mut following, &mut opened).await else { continue };
             if began.elapsed() >= self.live.pace.healthy {
                 failures = 0;
             }
@@ -1634,7 +1653,7 @@ impl XRules {
     /// One connection, until it ends: why it did, or nothing when it is not the wanted one any more. `opened`
     /// counts those the broker took, and is 0 again once one has held: at the third in a row that was lost right
     /// away "Connected" is no longer taken from the sign-in alone.
-    async fn broker_connection(self: &Arc<Self>, id: Uuid, broker: &xmqtt::Broker, outbox: &mut mpsc::Receiver<Outgoing>, heard: &mut HashMap<Uuid, tokio::time::Instant>, opened: &mut u32) -> Result<(), xmqtt::Failed> {
+    async fn broker_connection(self: &Arc<Self>, id: Uuid, broker: &xmqtt::Broker, outbox: &mut mpsc::Receiver<Outgoing>, following: &mut Following, opened: &mut u32) -> Result<(), xmqtt::Failed> {
         let opening = xmqtt::open(broker, true);
         tokio::pin!(opening);
         let mut open = loop {
@@ -1666,7 +1685,7 @@ impl XRules {
                 }
                 let confirm = match packet {
                     xmqtt::Packet::Publish { topic, payload, retain, id: confirm } => {
-                        self.message_came(id, broker, &topic, &payload, retain, heard);
+                        self.message_came(id, broker, &topic, &payload, retain, following);
                         confirm
                     }
                     xmqtt::Packet::TooLarge { id: confirm } => {
@@ -1760,12 +1779,20 @@ impl XRules {
                     // What the broker refused is asked for again only when the connector or what is wanted changed.
                     let again = if line.modified != Some(modified) || line.wanted != wanted { std::mem::take(&mut line.refused) } else { HashSet::new() };
                     let topics = xmqtt::subscriptions(wanted.iter().map(|(topic, qos)| (topic.as_str(), *qos)), &line.refused);
+                    self.connectors.listens(id, &wanted);
                     (line.modified, line.wanted) = (Some(modified), wanted);
                     // A point that is new or starts over: what is subscribed already and covers its topic is asked
                     // for again, so that a kept message comes.
                     let now: HashMap<Uuid, (xmqtt::Topic, PointKind)> = hearing.iter().map(|(point, t, kind)| (*point, (t.heard_as(), *kind))).collect();
                     let mut anew: HashSet<String> = now.iter().filter(|(point, of)| line.points.get(*point) != Some(*of)).flat_map(|(_, (t, _))| line.subscribed.keys().filter(move |filter| xmqtt::covers(filter, &t.topic))).cloned().collect();
                     anew.extend(again);
+                    for (point, _) in now.iter().filter(|(point, of)| line.points.get(*point) != Some(*of)) {
+                        following.filled.remove(point);
+                        // What was wrong with the value it took before.
+                        if line.points.contains_key(point) {
+                            self.connectors.went_well(id, modified, Doing::Read, &point.to_string());
+                        }
+                    }
                     line.points = now;
                     // The new ones first: nothing is missed while one topic takes the place of another.
                     for (topic, qos) in &topics {
@@ -1793,11 +1820,12 @@ impl XRules {
                     line.subscribed = topics;
                     line.subscribed.extend(kept);
                     for (point, topic, _) in &hearing {
-                        if topic.stale > 0 && heard.get(point).is_some_and(|at| at.elapsed() >= SECOND * 60 * topic.stale) {
+                        if topic.stale > 0 && following.heard.get(point).is_some_and(|at| at.elapsed() >= SECOND * 60 * topic.stale) {
                             self.points.not_current(*point, false);
                         }
                     }
-                    heard.retain(|point, _| line.points.contains_key(point));
+                    following.heard.retain(|point, _| line.points.contains_key(point));
+                    following.filled.retain(|point| line.points.contains_key(point));
                     if took.elapsed() >= self.live.pace.healthy {
                         *opened = 0;
                     }
@@ -1820,7 +1848,7 @@ impl XRules {
 
     /// A message of a broker came: the data points of its topic take it, and every node whose topic matches starts
     /// its rule, but for a `kept` one. It is read once for all of them, outside the lock.
-    fn message_came(self: &Arc<Self>, connector: Uuid, broker: &xmqtt::Broker, topic: &str, payload: &[u8], kept: bool, heard: &mut HashMap<Uuid, tokio::time::Instant>) {
+    fn message_came(self: &Arc<Self>, connector: Uuid, broker: &xmqtt::Broker, topic: &str, payload: &[u8], kept: bool, following: &mut Following) {
         // Not of a connector that was changed or switched meanwhile, up to the look that ends the connection:
         // no rule starts, and its points start over.
         let Some((_, modified)) = self.broker_of(connector).filter(|(wanted, _)| wanted == broker) else { return };
@@ -1834,7 +1862,7 @@ impl XRules {
         let message = xmqtt::Arrived::new(topic, payload);
         // The points first: a rule of this message compares with what it brought.
         if let Some((modified, points)) = points {
-            self.points_heard(connector, modified, points, &message, kept, heard);
+            self.points_heard(connector, modified, points, &message, kept, following);
         }
         if listening.is_empty() {
             return;
@@ -1878,14 +1906,18 @@ impl XRules {
     }
 
     /// What the data points of a topic take of its message; one that finds no value of its kind keeps its own.
-    fn points_heard(&self, connector: Uuid, modified: DateTime<Utc>, points: Vec<Point>, message: &xmqtt::Arrived, kept: bool, heard: &mut HashMap<Uuid, tokio::time::Instant>) {
+    fn points_heard(&self, connector: Uuid, modified: DateTime<Utc>, points: Vec<Point>, message: &xmqtt::Arrived, kept: bool, following: &mut Following) {
         for point in points {
             let Some(topic) = &point.mqtt else { continue };
+            if kept && following.filled.contains(&point.id) {
+                continue;
+            }
             let at = point.id.to_string();
             match topic.value(message, point.kind) {
                 Ok(value) => {
                     // Not for a message without a value: what gets old is the value.
-                    heard.insert(point.id, tokio::time::Instant::now());
+                    following.heard.insert(point.id, tokio::time::Instant::now());
+                    following.filled.insert(point.id);
                     self.points.tell_heard(point.id, point.modified, value, kept);
                     self.connectors.went_well(connector, modified, Doing::Read, &at);
                 }
@@ -4510,6 +4542,14 @@ mod tests {
         until("asked for the text", || stand.subscribed().len() == 4).await;
         stand.send("site/a", r#"{"a":3}"#, true);
         until("a text", || points.values().get(&level) == Some(&Now::Text("3".into()))).await;
+        // What comes again because another point asked is older than what this one has.
+        stand.send("site/a", r#"{"a":4}"#, false);
+        until("the newer one", || points.values().get(&level) == Some(&Now::Text("4".into()))).await;
+        let other = heard_point(&hub, &broker, "Other", PointKind::Number, ("site/a", "a", 0));
+        until("asked for the other", || stand.subscribed().len() == 5).await;
+        stand.send("site/a", r#"{"a":3}"#, true);
+        until("the other is filled", || points.values().get(&other) == Some(&Now::Number(3.0))).await;
+        assert_eq!(points.values().get(&level), Some(&Now::Text("4".into())));
         // Another topic is another thing: it starts over.
         {
             let _editing = hub.store.editing();
@@ -4715,7 +4755,7 @@ mod tests {
             hub.connectors.edit(id, old.name.clone(), true, kind).unwrap();
         }
         // Before the next look: the old connection is still there.
-        hub.message_came(id, &settings, "a", b"1", false, &mut HashMap::new());
+        hub.message_came(id, &settings, "a", b"1", false, &mut Following::default());
         let _ = hub.publish(id, &settings, xmqtt::Message { topic: "x".into(), payload: vec![], qos: 0, retain: false }).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         hub.flush();

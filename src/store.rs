@@ -481,8 +481,22 @@ impl Store {
         self.upsert("connectors", "the connector", c.id, c)
     }
 
-    pub fn try_delete_connector(&self, id: Uuid) -> Result<(), String> {
-        self.delete("connectors", "the removal of the connector", id)
+    /// The connector and its data points, all or none.
+    pub fn try_delete_connector(&self, id: Uuid, points: &[Uuid]) -> Result<(), String> {
+        let db = self.db();
+        let done = (|| -> rusqlite::Result<usize> {
+            let tx = db.unchecked_transaction()?;
+            for point in points {
+                tx.execute("DELETE FROM points WHERE lower(id) = ?1", params![point.to_string()])?;
+            }
+            let gone = tx.execute("DELETE FROM connectors WHERE lower(id) = ?1", params![id.to_string()])?;
+            tx.commit()?;
+            Ok(gone)
+        })();
+        drop(db);
+        self.count("points");
+        self.count("connectors");
+        wrote("the removal of the connector", done)
     }
 
     // ---------- rules of XRules and their run log (xengine.rs, which alone writes them)

@@ -152,6 +152,13 @@ assert.deepEqual(register({ table: 'coil', type: 'float32', address: 65535, fact
   assert.ok(newRows(at('End', 65535), [], 1).said);
   assert.equal(nextName('T 09', ['T 09']), 'T 10');
   assert.deepEqual(newRows({ name: 'A', kind: 'text', mqtt: { ...TOPIC, topic: 'site/1', to: 'set/1' } }, [], 1).add[0].mqtt, { ...TOPIC, topic: 'site/2', to: 'set/2' });
+  // A copied row never sends to the device of the one it is copied from.
+  const sent = (topic, to) => { const { mqtt } = newRows({ name: 'A', kind: 'switch', mqtt: { ...TOPIC, topic, to } }, [], 1).add[0]; return [mqtt.topic, mqtt.to]; };
+  assert.deepEqual(sent('z/lamp1', 'z/lamp1/set'), ['z/lamp2', 'z/lamp2/set']);
+  assert.deepEqual(sent('s/relay/0', 's/relay/0/command'), ['s/relay/1', 's/relay/1/command']);
+  assert.deepEqual(sent('a/1', 'a/1'), ['a/2', 'a/2']);
+  assert.deepEqual(sent('a/1', 'b/set'), ['a/2', '']);
+  assert.deepEqual(sent('lamp/state', 'lamp/set'), ['lamp/state', 'lamp/set']);
 }
 // A cell: what it takes, what it says, and that a table has no use for some.
 {

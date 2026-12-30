@@ -414,7 +414,9 @@ export function suggest(el, options, took) {
   let panel = null;
   let close = null;
   let marked = -1;
+  const escape = (e) => { if (e.key === 'Escape') e.preventDefault(); }; // closes the list, not the dialog around it
   const end = () => {
+    window.removeEventListener('keydown', escape, true);
     close?.();
     panel?.remove();
     panel = close = null;
@@ -438,6 +440,7 @@ export function suggest(el, options, took) {
     panel = h('div', { class: 'ak-list menu', role: 'listbox', id, 'aria-label': 'Suggestions' }, list.map((o, i) => h('div', { class: `ak-opt${o.hint ? ' has-hint' : ''}`, role: 'option', id: `${id}-${i}`, 'aria-selected': 'false',
       onpointerdown: (e) => e.preventDefault(), onpointermove: () => { if (marked !== i) mark(i); }, onclick: (e) => { e.stopPropagation(); take(o.text); } }, h('span', {}, o.text, o.hint ? h('small', {}, o.hint) : null))));
     el.append(panel);
+    window.addEventListener('keydown', escape, true);
     close = openPopup(panel, el.querySelector('.ak-fb'), { match: true, gap: 4, onClose: end });
     input.setAttribute('aria-expanded', 'true');
   };

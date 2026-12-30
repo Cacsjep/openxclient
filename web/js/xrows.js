@@ -124,6 +124,14 @@ export function nextTopic(topic) {
   return m ? m[1] + counted(m[2], 1) : topic;
 }
 
+/** Where the copy of a point with the new `topic` is sent to: never to what the old one is sent to; '' where that is not plain. */
+function nextTo({ topic: old, to }, topic) {
+  if (!to || topic === old) return to;
+  if (to === old || to.startsWith(`${old}/`)) return topic + to.slice(old.length);
+  const next = nextTopic(to);
+  return next === to ? '' : next;
+}
+
 /**
  * The first address from `from` where the register `m` fits without a register that one of `points` of the same Modbus unit and
  * table takes; null when none is left up to 65535.
@@ -147,7 +155,8 @@ export function newRows(last, own, count) {
   for (let i = 0; i < count; i += 1) {
     let next;
     if (prev?.mqtt) {
-      next = { name: nextName(prev.name, names), kind: holdsOf(prev), unit: prev.unit || '', mqtt: { ...prev.mqtt, topic: nextTopic(prev.mqtt.topic), to: nextTopic(prev.mqtt.to) } };
+      const topic = nextTopic(prev.mqtt.topic);
+      next = { name: nextName(prev.name, names), kind: holdsOf(prev), unit: prev.unit || '', mqtt: { ...prev.mqtt, topic, to: nextTo(prev.mqtt, topic) } };
     } else {
       const name = prev ? nextName(prev.name, names) : names.some((n) => n.toLowerCase() === 'value 1') ? nextName('Value 1', names) : 'Value 1';
       const m = { ...(prev ? prev.modbus : REGISTER) };

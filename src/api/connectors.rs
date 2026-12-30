@@ -362,6 +362,11 @@ fn changed_point(app: &App, c: &Connector, before: &Point, asked: PointAsked) ->
             return Err(conflict(format!("This data point is used by the rule “{rule}”, so what it holds stays as it is. Take it out of the rule first.")));
         }
     }
+    if before.reads().is_some_and(|b| b.writable()) && !reads.writable() {
+        if let Some(rule) = app.xrules.writes_point(before.id) {
+            return Err(conflict(format!("This data point is changed by the rule “{rule}”, so rules must be able to write it. Take it out of the rule first.")));
+        }
+    }
     Ok((before.id, name, unit, reads))
 }
 

@@ -88,6 +88,14 @@ impl Reads {
         }
     }
 
+    /// Whether rules may write it, through the device.
+    pub fn writable(&self) -> bool {
+        match self {
+            Reads::Modbus(register) => register.writable,
+            Reads::Mqtt(_, topic) => !topic.to.is_empty(),
+        }
+    }
+
     /// Whether both take the same: then a value of one is one of the other.
     fn same_thing(&self, other: &Reads) -> bool {
         match (self, other) {
@@ -295,7 +303,7 @@ impl Point {
     }
 
     /// What it takes of its connector; none: it is no point of a value.
-    fn reads(&self) -> Option<Reads> {
+    pub fn reads(&self) -> Option<Reads> {
         match (&self.modbus, &self.mqtt) {
             (Some(register), _) => Some(Reads::Modbus(register.clone())),
             (None, Some(topic)) => Some(Reads::Mqtt(self.kind, topic.clone())),
@@ -425,7 +433,7 @@ impl Points {
 
     /// What every point is, whatever its state.
     pub fn kinds(&self) -> HashMap<Uuid, Shape> {
-        self.held().points.values().map(|p| (p.id, Shape { kind: p.kind, source: p.source.is_some(), writable: p.modbus.as_ref().is_some_and(|m| m.writable) || p.mqtt.as_ref().is_some_and(|t| !t.to.is_empty()) })).collect()
+        self.held().points.values().map(|p| (p.id, Shape { kind: p.kind, source: p.source.is_some(), writable: p.reads().is_some_and(|r| r.writable()) })).collect()
     }
 
     /// Every change from now on.
@@ -741,12 +749,19 @@ impl Points {
         Ok(())
     }
 
-    /// Deletes the points of a connector that is deleted.
+    /// Deletes a connector with its points, all or none.
     pub fn unmake(&self, connector: Uuid) -> Result<(), String> {
-        for id in self.ids_of(connector) {
-            self.delete(id)?;
+        let ids = self.ids_of(connector);
+        self.store.try_delete_connector(connector, &ids)?;
+        {
+            let mut held = self.held();
+            for id in &ids {
+                held.points.remove(id);
+                held.dirty.remove(id);
+            }
+            held.names.remove(&connector);
         }
-        self.held().names.remove(&connector);
+        self.tell();
         Ok(())
     }
 
