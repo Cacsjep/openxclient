@@ -24,7 +24,7 @@ use crate::{xmodbus, xmqtt};
 const CHANGES_A_MINUTE: u32 = 30;
 const TESTS_A_MINUTE: u32 = 30;
 /// Changes of their data points, and apart from those readings of a value by hand.
-const POINT_CHANGES_A_MINUTE: u32 = 30;
+const POINT_CHANGES_A_MINUTE: u32 = 240;
 const READINGS_A_MINUTE: u32 = 30;
 
 const WHAT: &str = "This connector";
@@ -297,53 +297,20 @@ fn point_refusal(why: PointRefused, shown: &str) -> ApiError {
     }
 }
 
-/// `POST /api/connectors/{id}/points`: a new data point that reads a value of the device.
-pub async fn add_point(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<PointAsked>) -> R {
-    not_too_often(&me.user, "data point changes", POINT_CHANGES_A_MINUTE)?;
-    let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST)?;
-    let _editing = app.store.editing();
-    let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
-    let shown = format!("{} / {name}", c.name);
-    let refused = |e: ApiError| { note_refused(&app, &who, "Data point created", &shown, &e); e };
-    let kind = kind_of(asked.kind.as_deref()).map_err(refused)?;
-    let unit = unit_of(asked.unit.as_deref().unwrap_or("")).map_err(refused)?;
-    let reads = reads_of(&c, asked.modbus, asked.mqtt, kind, &name).map_err(refused)?;
-    let p = app.points.add_read_point(id, name, unit, reads).map_err(|why| refused(point_refusal(why, &shown)))?;
-    app.xrules.points_changed();
-    let detail = match &p.mqtt {
+/// What a new point reads, in words for Activity.
+fn read_words(p: &Point) -> String {
+    match &p.mqtt {
         Some(t) if t.path.is_empty() => format!("topic {}", t.topic),
         Some(t) => format!("topic {}, path {}", t.topic, t.path),
         None => {
             let read = json!(p.modbus);
             format!("unit {}, {} {}", read["unit"], read["table"].as_str().unwrap_or(""), read["address"])
         }
-    };
-    app.store.audit(&who, "Data point created", &format!("{}: {detail}", p.shown), true);
-    Ok(Json(told(&p)))
+    }
 }
 
-/// `PUT /api/connectors/{id}/points/{point}`: name, unit and what is read.
-pub async fn change_point(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path((id, point)): Path<(Uuid, Uuid)>, Json(asked): Json<PointAsked>) -> R {
-    not_too_often(&me.user, "data point changes", POINT_CHANGES_A_MINUTE)?;
-    let _editing = app.store.editing();
-    let before = value_point(&app, id, point)?;
-    let refused = |e: ApiError| { note_refused(&app, &who, "Data point changed", &before.shown, &e); e };
-    let seen = must_name_modified(asked.modified).map_err(refused)?;
-    unchanged_since(Some(seen), before.modified, "This data point", OPEN_AGAIN).map_err(refused)?;
-    let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST).map_err(refused)?;
-    let unit = asked.unit.as_deref().map_or_else(|| Ok(before.unit.clone()), unit_of).map_err(refused)?;
-    let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
-    let kind = asked.kind.as_deref().map_or(Ok(before.kind), |kind| kind_of(Some(kind))).map_err(refused)?;
-    if kind != before.kind {
-        return Err(refused(point_refusal(PointRefused::Kind, &before.shown)));
-    }
-    let reads = reads_of(&c, asked.modbus, asked.mqtt, kind, &name).map_err(refused)?;
-    let shown = format!("{} / {name}", c.name);
-    let after = app.points.edit_read_point(point, name, unit, reads).map_err(|why| refused(point_refusal(why, &shown)))?;
-    if after.modified == before.modified {
-        return Ok(Json(told(&after)));
-    }
-    app.xrules.points_changed();
+/// What a change of a point changed, for Activity.
+fn changes_of(before: &Point, after: &Point) -> String {
     let mut parts = vec![];
     if before.name != after.name {
         parts.push(format!("name: {} -> {}", json!(before.name), json!(after.name)));
@@ -352,7 +319,7 @@ pub async fn change_point(State(app): State<App>, Extension(Who(who)): Extension
         parts.push(format!("unit: {} -> {}", json!(before.unit), json!(after.unit)));
     }
     let read = |p: &Point| p.mqtt.as_ref().map_or_else(|| json!(p.modbus), |t| json!(t));
-    let (old, new) = (read(&before), read(&after));
+    let (old, new) = (read(before), read(after));
     // Of what is read the unit is the device's, not the one a number is shown with.
     for (key, value) in new.as_object().into_iter().flatten() {
         if old[key] != *value {
@@ -360,8 +327,168 @@ pub async fn change_point(State(app): State<App>, Extension(Who(who)): Extension
             parts.push(format!("{what}: {} -> {value}", old[key]));
         }
     }
-    app.store.audit(&who, "Data point changed", &format!("{}: {}", before.shown, cut(&parts.join("; "), 600)), true);
-    Ok(Json(told(&after)))
+    parts.join("; ")
+}
+
+/// A new point as it was asked for, checked: its name, the unit of its value and what it reads.
+fn new_point(c: &Connector, asked: PointAsked) -> Result<(String, String, Reads), ApiError> {
+    let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST)?;
+    let kind = kind_of(asked.kind.as_deref())?;
+    let unit = unit_of(asked.unit.as_deref().unwrap_or(""))?;
+    let reads = reads_of(c, asked.modbus, asked.mqtt, kind, &name)?;
+    Ok((name, unit, reads))
+}
+
+/// The point `before` as it was asked to be, checked as a new one, and that nobody changed it meanwhile.
+fn changed_point(c: &Connector, before: &Point, asked: PointAsked) -> Result<(Uuid, String, String, Reads), ApiError> {
+    let seen = must_name_modified(asked.modified)?;
+    unchanged_since(Some(seen), before.modified, "This data point", OPEN_AGAIN)?;
+    let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST)?;
+    let unit = asked.unit.as_deref().map_or_else(|| Ok(before.unit.clone()), unit_of)?;
+    let kind = asked.kind.as_deref().map_or(Ok(before.kind), |kind| kind_of(Some(kind)))?;
+    if kind != before.kind {
+        return Err(point_refusal(PointRefused::Kind, &before.shown));
+    }
+    let reads = reads_of(c, asked.modbus, asked.mqtt, kind, &name)?;
+    Ok((before.id, name, unit, reads))
+}
+
+/// `POST /api/connectors/{id}/points`: a new data point that reads a value of the device.
+pub async fn add_point(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<PointAsked>) -> R {
+    not_too_often(&me.user, "data point changes", POINT_CHANGES_A_MINUTE)?;
+    let _editing = app.store.editing();
+    let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
+    let shown = format!("{} / {}", c.name, asked.name.as_deref().unwrap_or("").trim());
+    let made = new_point(&c, asked).and_then(|new| app.points.add_read_points(id, vec![new]).map_err(|(_, why)| point_refusal(why, &shown)));
+    let made = made.inspect_err(|e| note_refused(&app, &who, "Data point created", &cut(&shown, 600), e))?;
+    app.xrules.points_changed();
+    let p = made.first().ok_or_else(|| not_found("This data point"))?;
+    app.store.audit(&who, "Data point created", &format!("{}: {}", p.shown, read_words(p)), true);
+    Ok(Json(told(p)))
+}
+
+/// `PUT /api/connectors/{id}/points/{point}`: name, unit and what is read.
+pub async fn change_point(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path((id, point)): Path<(Uuid, Uuid)>, Json(asked): Json<PointAsked>) -> R {
+    not_too_often(&me.user, "data point changes", POINT_CHANGES_A_MINUTE)?;
+    let _editing = app.store.editing();
+    let before = value_point(&app, id, point)?;
+    let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
+    let shown = format!("{} / {}", c.name, asked.name.as_deref().unwrap_or("").trim());
+    let changed = changed_point(&c, &before, asked).and_then(|new| app.points.edit_read_points(vec![new]).map_err(|(_, why)| point_refusal(why, &shown)));
+    let changed = changed.inspect_err(|e| note_refused(&app, &who, "Data point changed", &before.shown, e))?;
+    let after = changed.first().ok_or_else(|| not_found("This data point"))?;
+    if after.modified != before.modified {
+        app.xrules.points_changed();
+        app.store.audit(&who, "Data point changed", &format!("{}: {}", before.shown, cut(&changes_of(&before, after), 600)), true);
+    }
+    Ok(Json(told(after)))
+}
+
+/// Several data points of one connector at once: one of the three.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+pub enum Many {
+    Add(Vec<PointAsked>),
+    Change(Vec<OneOfMany>),
+    Remove(Vec<Uuid>),
+}
+
+#[derive(Deserialize)]
+pub struct OneOfMany {
+    id: Uuid,
+    #[serde(flatten)]
+    asked: PointAsked,
+}
+
+/// A refusal of one of several points, which says which one it is about.
+fn about(e: ApiError, name: &str) -> ApiError {
+    let said = e.1["error"].as_str().unwrap_or_default();
+    if said.contains(name) { e } else { fail(e.0, format!("{}: {said}", cut(name, POINT_NAME_MOST))) }
+}
+
+/// `POST /api/connectors/{id}/points/many` `{add | change | remove: […]}`: all of them or none, with one Activity entry.
+pub async fn many_points(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Many>) -> R {
+    not_too_often(&me.user, "data point changes", POINT_CHANGES_A_MINUTE)?;
+    let (action, count) = match &asked {
+        Many::Add(all) => ("Data points created", all.len()),
+        Many::Change(all) => ("Data points changed", all.len()),
+        Many::Remove(all) => ("Data points deleted", all.len()),
+    };
+    if !(1..=CONNECTOR_POINTS_AT_MOST).contains(&count) {
+        return Err(bad(format!("One to {CONNECTOR_POINTS_AT_MOST} data points at once.")));
+    }
+    let on = match &asked {
+        Many::Remove(ids) => {
+            let (store, ids) = (app.store.clone(), ids.clone());
+            tokio::task::spawn_blocking(move || showing(&store, &ids)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The dashboards and maps could not be read"))?
+        }
+        _ => vec![],
+    };
+    let _editing = app.store.editing();
+    let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
+    let done = match asked {
+        Many::Add(all) => add_many(&app, &c, all),
+        Many::Change(all) => change_many(&app, &c, all),
+        Many::Remove(ids) => remove_many(&app, &c, ids),
+    };
+    let (points, words) = done.inspect_err(|e| note_refused(&app, &who, action, &c.name, e))?;
+    if !words.is_empty() {
+        app.xrules.points_changed();
+        let shown = if on.is_empty() { String::new() } else { format!("; shown on {}", cut(&on.join(", "), 600)) };
+        app.store.audit(&who, action, &format!("{}: {}: {}{shown}", c.name, words.len(), cut(&words.join(", "), 600)), true);
+    }
+    let mut out = json!({ "ok": true });
+    if !points.is_empty() {
+        out["points"] = json!(points.iter().map(told).collect::<Vec<_>>());
+    }
+    if !on.is_empty() {
+        out["shown"] = json!(on);
+    }
+    Ok(Json(out))
+}
+
+/// The points as they are now, and what Activity says of each that is another than before.
+type Done = Result<(Vec<Point>, Vec<String>), ApiError>;
+
+fn add_many(app: &App, c: &Connector, all: Vec<PointAsked>) -> Done {
+    let new = all.into_iter().map(|asked| {
+        let name = asked.name.as_deref().unwrap_or("").trim().to_string();
+        new_point(c, asked).map_err(|e| about(e, &name))
+    }).collect::<Result<Vec<_>, _>>()?;
+    let names: Vec<String> = new.iter().map(|(name, ..)| format!("{} / {name}", c.name)).collect();
+    let made = app.points.add_read_points(c.id, new).map_err(|(at, why)| point_refusal(why, names.get(at).map_or("", String::as_str)))?;
+    let words = made.iter().map(|p| format!("{} ({})", p.name, read_words(p))).collect();
+    Ok((made, words))
+}
+
+fn change_many(app: &App, c: &Connector, all: Vec<OneOfMany>) -> Done {
+    let (mut before, mut new) = (vec![], vec![]);
+    for one in all {
+        let p = value_point(app, c.id, one.id)?;
+        if before.iter().any(|other: &Point| other.id == p.id) {
+            return Err(bad(format!("{} is there twice.", p.name)));
+        }
+        new.push(changed_point(c, &p, one.asked).map_err(|e| about(e, &p.name))?);
+        before.push(p);
+    }
+    let names: Vec<String> = new.iter().map(|(_, name, ..)| format!("{} / {name}", c.name)).collect();
+    let after = app.points.edit_read_points(new).map_err(|(at, why)| point_refusal(why, names.get(at).map_or("", String::as_str)))?;
+    let words = before.iter().zip(&after).filter(|(old, new)| old.modified != new.modified).map(|(old, new)| format!("{} ({})", old.name, changes_of(old, new))).collect();
+    Ok((after, words))
+}
+
+/// None goes while a rule uses one of them.
+fn remove_many(app: &App, c: &Connector, ids: Vec<Uuid>) -> Done {
+    let mut names = vec![];
+    for id in &ids {
+        let p = value_point(app, c.id, *id)?;
+        if let Some(rule) = app.xrules.uses_point(*id) {
+            return Err(conflict(format!("The data point “{}” is used by the rule “{rule}”. Take it out of the rule first.", p.name)));
+        }
+        names.push(p.name);
+    }
+    app.points.remove_read_points(&ids).map_err(|why| point_refusal(why, &c.name))?;
+    Ok((vec![], names))
 }
 
 /// `DELETE /api/connectors/{id}/points/{point}`. One that a rule uses stays; a dashboard or a map that shows one is named
@@ -377,7 +504,7 @@ pub async fn remove_point(State(app): State<App>, Extension(Who(who)): Extension
         note_refused(&app, &who, "Data point deleted", &p.shown, &refused);
         return Err(refused);
     }
-    let written = app.points.remove_read_point(point).map_err(|why| point_refusal(why, &p.shown));
+    let written = app.points.remove_read_points(&[point]).map_err(|why| point_refusal(why, &p.shown));
     let detail = if on.is_empty() { p.shown.clone() } else { format!("{}; shown on {}", p.shown, cut(&on.join(", "), 600)) };
     note(&app, &who, "Data point deleted", &detail, &written);
     written?;

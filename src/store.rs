@@ -455,6 +455,22 @@ impl Store {
         self.delete("points", "the removal of the data point", id)
     }
 
+    /// All of them or none.
+    pub fn try_delete_points(&self, ids: &[Uuid]) -> Result<(), String> {
+        let db = self.db();
+        let done = (|| -> rusqlite::Result<usize> {
+            let tx = db.unchecked_transaction()?;
+            for id in ids {
+                tx.execute("DELETE FROM points WHERE lower(id) = ?1", params![id.to_string()])?;
+            }
+            tx.commit()?;
+            Ok(ids.len())
+        })();
+        drop(db);
+        self.count("points");
+        wrote("the removal of the data points", done)
+    }
+
     // ---------- connectors (connectors.rs, which alone writes them: it sets their times)
 
     pub fn connectors(&self) -> Vec<crate::connectors::Connector> {

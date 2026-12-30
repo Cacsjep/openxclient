@@ -4012,6 +4012,7 @@ pub fn routes() -> Router<App> {
         .route("/api/connectors/{id}/test", post(connectors::test))
         .route("/api/connectors/{id}/points", post(connectors::add_point))
         .route("/api/connectors/{id}/points/{point}", put(connectors::change_point).delete(connectors::remove_point))
+        .route("/api/connectors/{id}/points/many", post(connectors::many_points))
         .route("/api/connectors/{id}/points/read", post(connectors::read_point))
         .route("/api/warnings/dismiss", post(warnings::dismiss))
         .route("/api/workschedules", post(save_work_schedule))
@@ -12327,6 +12328,38 @@ mod tests {
         app.store.try_save_dashboard(&mut board).unwrap();
         assert_eq!(ask_json(at, "DELETE", &connector, &admin, "").await, (200, json!({ "ok": true, "shown": ["Dashboard “Lobby”"] })));
         assert!(app.points.list().is_empty() && app.store.points().is_empty());
+    }
+
+    #[tokio::test]
+    async fn many_data_points_of_a_connector_are_stored_all_or_none_with_one_entry() {
+        let (app, at) = served("connector-many-points", None, true).await;
+        sign_in(&app, "owner", "many points owner", true, "http://127.0.0.1:9");
+        let me = [("Cookie", "oxc_session=owner"), ("Content-Type", "application/json")];
+        let (_, made) = ask_json(at, "POST", "/api/connectors", &me, &json!({ "name": "Meter", "kind": "modbus", "host": "192.0.2.1", "port": 502 }).to_string()).await;
+        let many = format!("/api/connectors/{}/points/many", made["id"].as_str().unwrap());
+        let row = |name: &str, address: u32| json!({ "name": name, "unit": "kW", "modbus": { "address": address } });
+        let (status, said) = ask_json(at, "POST", &many, &me, &json!({ "add": [row("Temp 1", 0), row("Temp 2", 70_000)] }).to_string()).await;
+        assert_eq!((status, &said["error"]), (400, &json!("The address of \"Temp 2\" is from 0 to 65535.")));
+        assert_eq!(app.points.list().len(), 2, "none of them");
+        let (status, added) = ask_json(at, "POST", &many, &me, &json!({ "add": [row("Temp 1", 0), row("Temp 2", 1)] }).to_string()).await;
+        assert_eq!((status, &added["points"][1]["shown"]), (200, &json!("Meter / Temp 2")), "{added}");
+        let change = |modified: &Value| json!({ "change": added["points"].as_array().unwrap().iter().map(|p| json!({ "id": p["id"], "modified": modified, "name": p["name"], "unit": "W", "modbus": { "address": p["modbus"]["address"], "every": 60 } })).collect::<Vec<_>>() }).to_string();
+        let (status, said) = ask_json(at, "POST", &many, &me, &change(&json!("2020-01-01T00:00:00Z"))).await;
+        assert!(status == 409 && said["error"].as_str().unwrap().starts_with("Temp 1: "), "{said}");
+        let (status, changed) = ask_json(at, "POST", &many, &me, &change(&added["points"][0]["modified"])).await;
+        assert_eq!((status, &changed["points"][0]["unit"], &changed["points"][1]["modbus"]["every"]), (200, &json!("W"), &json!(60)), "{changed}");
+        let ids: Vec<Value> = added["points"].as_array().unwrap().iter().map(|p| p["id"].clone()).collect();
+        // "Connected" is no value and stays, and so do those asked for with it.
+        let connected = app.points.list().into_iter().find(|p| p.name == "Connected").unwrap().id;
+        assert_eq!(ask_json(at, "POST", &many, &me, &json!({ "remove": [ids[0], connected] }).to_string()).await.0, 404);
+        assert_eq!(app.points.list().len(), 4);
+        assert_eq!(ask_json(at, "POST", &many, &me, &json!({ "remove": ids }).to_string()).await, (200, json!({ "ok": true })));
+        assert_eq!(app.points.list().len(), 2);
+        assert_eq!(ask_json(at, "POST", &many, &me, &json!({ "remove": [] }).to_string()).await.0, 400);
+        let entries = |action: &str| app.store.audit_page(action, 0, 10).0.into_iter().map(|a| (a.success, a.detail)).collect::<Vec<_>>();
+        assert_eq!(entries("Data points created")[0], (true, "Meter: 2: Temp 1 (unit 1, holding 0), Temp 2 (unit 1, holding 1)".to_string()));
+        assert_eq!(entries("Data points deleted")[0], (true, "Meter: 2: Temp 1, Temp 2".to_string()));
+        assert!(entries("Data points created").iter().any(|(ok, _)| !ok) && entries("Data points changed").len() == 2);
     }
 
     /// The next word of the rules' socket that has `key`; others are passed over.

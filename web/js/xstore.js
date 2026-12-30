@@ -93,6 +93,25 @@ export async function loadConnectors() {
   if (mine === connectorsAsked && JSON.stringify([connectors, connectorsError]) !== was) tell(connectorListeners);
 }
 
+const AGAIN_MS = 5000; // how a connector is changes by itself
+let watch = 0; // grows with every start and stop: a round of an earlier watch ends
+let watchTimer = 0;
+/** Keeps the connectors current for the tree and their pages, not while nobody can see them. Safe to call again. */
+export function watchConnectors() {
+  stopConnectors();
+  const mine = watch;
+  const round = async () => {
+    if (S.admin && !document.hidden) await loadConnectors();
+    if (mine === watch) watchTimer = setTimeout(round, AGAIN_MS);
+  };
+  round();
+}
+/** Ends it: while the Viewing mode is on the screen, and when nobody is signed in. */
+export function stopConnectors() {
+  watch += 1;
+  clearTimeout(watchTimer);
+}
+
 export const needXRules = () => {
   if (!S.admin) return;
   if (!list && !busy && !error) loadXRules();
@@ -167,7 +186,9 @@ export function xrulesNode() {
   // A point of a connector opens the page of its connector, where it is marked.
   const pointsOf = (c) => (points || []).filter((p) => String(p.source?.connector).toLowerCase() === String(c.id).toLowerCase())
     .map((p) => ({ key: `xrules/connectors/${c.id}/${p.id}`, kind: 'xpoint', title: p.name, icon: p.kind === 'switch' ? 'toggleon' : 'database', tip: shownName(p) }));
-  const links = connectors ? connectors.map((c) => ({ key: `xrules/connectors/${c.id}`, kind: 'xconnector', title: c.name, icon: 'link', tone: c.enabled ? '' : 'off', tip: [c.name, c.enabled ? null : 'Switched off'].filter(Boolean).join('\n'), connector: c, ...(pointsOf(c).length ? { kids: pointsOf(c) } : {}) }))
+  // Green while connected, red with the reason while not; plain until the first result.
+  const tone = (c) => (!c.enabled ? 'off' : !c.state ? '' : c.state.ok ? 'ok' : 'bad');
+  const links = connectors ? connectors.map((c) => ({ key: `xrules/connectors/${c.id}`, kind: 'xconnector', title: c.name, icon: 'link', tone: tone(c), why: c.state?.said, tip: [c.name, c.enabled ? c.state?.said : 'Switched off'].filter(Boolean).join('\n'), connector: c, ...(pointsOf(c).length ? { kids: pointsOf(c) } : {}) }))
     : connectorsError ? [note('xrules/noconnectors', 'Could not read them. Press F5 to try again.', connectorsError)] : [];
   return { key: 'xrules', kind: 'xrfolder', title: 'XRules', icon: 'flow', kids: [{ key: 'xrules/points', kind: 'xpoints', title: 'Data points', icon: 'database', kids: data },
     { key: 'xrules/connectors', kind: 'xconnectors', title: 'Connectors', icon: 'link', kids: links }, ...rules] };

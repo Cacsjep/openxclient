@@ -3,15 +3,15 @@
 import { h, fill, when, toast, matches, findToggle, kept, keep, byNameOf, plural } from './util.js';
 import { post, put, del } from './api.js';
 import { formDialog, confirmDialog, menuAt, said, unfilled } from './ui.js';
-import { loadConnectors, loadPoints, xpointsList, whenXPointsChange, xconnectorsList, xconnectorsError, whenXConnectorsChange, NAME_AT_MOST } from './xstore.js';
+import { loadConnectors, loadPoints, xpointsList, xconnectorsList, xconnectorsError, whenXConnectorsChange, NAME_AT_MOST } from './xstore.js';
 import { go } from './nav.js';
 import { onOff } from './xpoints.js';
+import { editConnectorPoint } from './xconnpoint.js';
 import { connectorProblems } from './xcheck.js';
 import { connectorFields, retype, RETYPE } from './xsecret.js';
 
 export const CONNECTOR_GONE = 'This connector is gone.';
 const SORT = 'oxc.sort.xrules.connectors';
-const AGAIN_MS = 5000; // the state is what the rules last saw
 export const KINDS = { modbus: 'Modbus TCP', mqtt: 'MQTT' };
 const MQTT_PORTS = { false: 1883, true: 8883 }; // the usual ones, by whether it is encrypted
 /** `host:port`, an IPv6 address in brackets. */
@@ -24,11 +24,10 @@ export function pointsOf(id, points = xpointsList() || []) {
   return [...own.filter(value), ...own.filter((p) => !value(p))];
 }
 
-/** { icon, word, tone, tip } of the state: off, not used yet, or what the last exchange with the device said. */
+/** { icon, word, tone, tip } of the state: off, not tried yet, or what the last exchange with the device said. */
 export function stateOf(c) {
   if (!c.enabled) return { icon: 'minuscircle', word: 'Off', tone: 'off' };
-  // A device nothing is read from is not used: said with what is missing.
-  if (!c.state) return { icon: 'clock', word: c.kind === 'modbus' && xpointsList() && !pointsOf(c.id).some((p) => p.modbus) ? 'No data points yet' : 'Not used yet', tone: 'off' };
+  if (!c.state) return { icon: 'clock', word: 'Connecting', tone: 'off' }; // until the first result
   const tip = c.state.time ? `since ${when(c.state.time, 'stamp')}` : null;
   return c.state.ok ? { icon: 'done', word: 'Connected', tone: 'on', tip } : { icon: 'error', word: c.state.said, tone: 'bad', tip };
 }
@@ -154,6 +153,7 @@ export function connectorActions({ id }) {
     else toast(xconnectorsError() || CONNECTOR_GONE, { kind: 'bad' });
   };
   return [
+    { label: 'New data point…', icon: 'plus', run: on((c) => editConnectorPoint(c.id)) },
     { label: 'Test', icon: 'play', run: on(testConnector) },
     { label: 'Edit…', icon: 'edit', run: on(editConnector) },
     { label: 'Delete…', icon: 'trash', danger: true, run: on(removeConnector) },
@@ -164,8 +164,6 @@ export function connectorActions({ id }) {
 export function connectorsView({ told }) {
   let term = '';
   let field = null; // the search field of the page actions
-  let watching = false;
-  let timer = 0;
   const all = () => xconnectorsList() || [];
 
   const table = h('ak-table', { density: 'compact', empty: 'Nothing matches', label: 'Connectors', sort: kept(SORT) || 'name' });
@@ -215,29 +213,15 @@ export function connectorsView({ told }) {
     table.rows = rows;
   }
 
-  /** While the table is shown it is read again, and not while nobody can see the page. */
-  async function again() {
-    timer = 0;
-    if (document.visibilityState === 'visible') await loadConnectors();
-    if (watching && !timer) timer = setTimeout(again, AGAIN_MS);
-  }
-
   const unlisten = whenXConnectorsChange(() => {
     told();
     paint();
   });
-  const unheard = whenXPointsChange(paint); // the state says whether there is anything to read
 
   paint();
   return {
     el,
     load: loadConnectors,
-    shown(on) {
-      if (on === watching) return;
-      watching = on;
-      clearTimeout(timer);
-      timer = on ? setTimeout(again, AGAIN_MS) : 0;
-    },
     /** The search for the page actions, empty each time it is put there. */
     finder() {
       term = '';
@@ -246,10 +230,7 @@ export function connectorsView({ told }) {
       return findToggle(field, 'Search connectors');
     },
     stop() {
-      watching = false;
-      clearTimeout(timer);
       unlisten();
-      unheard();
     },
   };
 }

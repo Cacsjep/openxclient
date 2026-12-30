@@ -500,21 +500,6 @@ impl Connectors {
         }
     }
 
-    /// Nothing reads the Modbus device `device` any more: what its connectors know is not current.
-    pub fn unread(&self, device: &str) {
-        let mut held = self.held();
-        let held = &mut *held;
-        for c in held.all.values().filter(|c| c.enabled && c.modbus().is_some_and(|t| t.device() == device)) {
-            held.reach.remove(&c.id);
-            if let Some(connected) = self.points.of(c.id, What::Connected) {
-                self.points.not_current(connected, true);
-            }
-            for point in self.points.read_points(c.id) {
-                self.points.not_current(point.id, true);
-            }
-        }
-    }
-
     /// Something went wrong for `at` (a node or a topic, in the words `of`). The same that goes on
     /// is one: "Last error" is told and an entry made at its first time only, then it counts up.
     pub fn trouble(&self, id: Uuid, modified: DateTime<Utc>, doing: Doing, at: &str, of: &str, said: &str) {
@@ -784,9 +769,6 @@ mod tests {
         assert_eq!(is(), (State::Good, Now::Switch(false)));
         hub.said(c.id, c.modified, 1, None);
         while rx.try_recv().is_ok() {}
-        hub.unread("192.0.2.1:502");
-        assert_eq!((is(), rx.try_recv().is_ok()), ((State::Old, Now::Switch(true)), false));
-        hub.said(c.id, c.modified, 1, None);
         let off = hub.edit(c.id, "Meter".into(), false, c.kind.clone()).unwrap();
         assert_eq!((is(), rx.try_recv().is_ok()), ((State::Good, Now::Switch(false)), false), "switched off by hand");
         hub.edit(c.id, "Meter".into(), true, off.kind.clone()).unwrap();

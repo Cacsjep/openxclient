@@ -2505,9 +2505,30 @@ p.bad.xr-none, .xr-note.bad { color: var(--red); }
 .xr-connectors td:is(:nth-child(3), :nth-child(5)) { white-space: nowrap; }
 .xr-connectors .said { white-space: normal; } /* why a device cannot be reached is a sentence */
   .xr-chead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; } .xr-chead > div { margin-right: auto; min-width: 0; overflow-wrap: anywhere; }
-  .xr-chead .xr-acts { display: flex; gap: 6px; } .xr-chead .xr-acts .pill { margin: 0; } .xr-chead h2 { margin: 0; font-size: 18px; } .xr-connector h3 { margin: 20px 0 6px; font-size: 14px; } .xr-connector .said { white-space: normal; }
-  .xr-connector td:is(:nth-child(1), :nth-child(3)) { white-space: nowrap; } .xr-connector td:nth-child(2) { white-space: normal; } .xr-ptv { overflow-wrap: anywhere; }
-  .xr-cpoints td:nth-child(n+3) { white-space: nowrap; }
-  .xr-topic { display: inline-block; max-width: 340px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+  .xr-chead .xr-acts { display: flex; gap: 6px; } .xr-chead .xr-acts .pill { margin: 0; } .xr-chead h2 { margin: 0; font-size: 18px; } .xr-connector .said { white-space: normal; }
+/* The page of a connector: head, tabs, then the table of its data points or its errors over the rest of the height. */
+.xr-connector { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.xr-connector > :is(.xr-chead, .xr-cbar) { flex: none; } .xr-cbar { display: flex; align-items: center; gap: 12px; min-height: var(--ctl); } .xr-cbar > .xr-csearch { width: 260px; margin-left: auto; } .xr-cbar > [hidden] { display: none; }
+.xr-connector > :is(.xr-grid, .xr-errors) { flex: 1 1 0; min-height: 0; overflow: auto; } .xr-connector > [hidden] { display: none; }
+.xr-errors td:first-child { white-space: nowrap; }
+/* Its data points (xpointtable.js), a plain table in the look of the kit's strips. */
+.xr-grid table { width: 100%; border-collapse: separate; border-spacing: 0 4px; margin: -4px 0 0; font-size: 13px; }
+.xr-grid th { position: sticky; top: 0; z-index: 2; height: var(--ctl-xs); padding: 4px 10px 0; background: var(--panel); text-align: left; font-size: 12px; font-weight: 500; color: var(--sec); white-space: nowrap; }
+.xr-grid td { height: var(--row); padding: 0 10px; background: var(--strip); color: var(--sec); white-space: nowrap; transition: background var(--t1) var(--ease); }
+.xr-grid tbody tr > :first-child { border-radius: var(--r) 0 0 var(--r); } .xr-grid tbody tr > :last-child { border-radius: 0 var(--r) var(--r) 0; }
+.xr-grid tbody tr:hover td { background: var(--strip-hover); }
+.xr-grid tbody tr.picked td { background: color-mix(in srgb, var(--accent) 18%, var(--strip)); }
+.xr-grid tbody tr[data-pinned] td > * { opacity: .6; }
+.xr-grid .xr-tick { width: var(--row); padding: 0 0 0 10px; } .xr-grid td.xr-tick { cursor: pointer; }
+.xr-grid td.xr-name { color: var(--text); font-weight: 600; } .xr-grid td.xr-value { color: var(--text); }
+.xr-grid td.xr-can { cursor: text; } .xr-grid td:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.xr-grid td > :is(ak-field, ak-select) { display: block; width: 100%; min-width: 80px; font-weight: 400; color: var(--text); }
+.xr-grid td.xr-name > ak-field, .xr-grid td[data-key='topic'] > ak-field { min-width: 200px; }
+.xr-grid td[data-key='table'] > ak-select, .xr-grid td[data-key='order'] > ak-select, .xr-grid td[data-key='qos'] > ak-select { min-width: 170px; }
+.xr-grid ak-field input { width: 0; min-width: 0; flex: 1; }
+.xr-grid :is(.ak-fh.bad, .xr-said) { display: block; max-width: 260px; font-size: 12px; font-weight: 400; line-height: 1.35; white-space: normal; }
+.xr-grid .xr-said, .xr-grid td.xr-bad > span:first-child { color: var(--red); }
+.xr-addrows { display: flex; gap: 8px; padding: 4px 0; }
+.xr-topic { display: inline-block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
   .xr-register > .xr-came { flex: none; max-height: calc(9em + 16px); overflow: auto; margin: 0; color: var(--sec); }
   .xr-register { display: flex; flex-direction: column; gap: 14px; --xr-label: 104px; } /* the dialog of a data point of a connector */

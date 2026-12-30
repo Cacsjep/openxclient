@@ -1,0 +1,558 @@
+// XRules, the data points of one connector as a table that is edited in place (xconnector.js): a cell turns into its field, is
+// stored row by row and in order, and the live values go on around it. Rows are added by copying the last one, several are
+// changed or deleted from their menu. What a cell takes and what a new row holds is reckoned in xrows.js.
+import { h, fill, when, toast, matches } from './util.js';
+import { post, put } from './api.js';
+import { confirmDialog, formDialog, menuAt, isMenuKey, sortable } from './ui.js';
+import { loadPoints, xpointsList, xpointsError } from './xstore.js';
+import { pointsOf } from './xconnectors.js';
+import { valueWords, markOld, oldSays, kindOf, KIND_WORDS, removePoint } from './xpoints.js';
+import { editConnectorPoint } from './xconnpoint.js';
+import { isValue, editorOf, cellWords, cellChange, newRows, TYPES } from './xrows.js';
+import { QOS } from './xwords.js';
+
+const col = (key, label, cls = '') => ({ key, label, cls });
+const NAME = [col('name', 'Name', 'xr-name'), col('value', 'Value', 'xr-value'), col('unit', 'Unit')];
+const CHANGED = col('changed', 'Last changed');
+const COLUMNS = {
+  modbus: [...NAME, col('device', 'Device'), col('table', 'Table'), col('address', 'Address'), col('type', 'Type'), col('order', 'Word order'),
+    col('factor', 'Factor'), col('every', 'Every (s)'), col('writable', 'Write'), CHANGED],
+  mqtt: [...NAME, col('holds', 'Holds'), col('topic', 'Topic'), col('path', 'JSON path'), col('qos', 'QoS'), col('stale', 'Old after (min)'), CHANGED],
+};
+const READ_ONLY = new Set(['value', 'changed', 'holds']);
+
+export function pointTable() {
+  let id = ''; // the connector, '' while none is shown
+  let kind = '';
+  let marked = '';
+  let seek = false; // the marked row is still to be scrolled into view
+  let term = '';
+  let table = null; // built anew for another connector or kind
+  let body = null;
+  let all = null; // the check of the head
+  let busy = false; // rows are being added
+  let unsorted = false; // rows came, went or changed since they were last sorted
+  let editing = null; // { pid, key, td, control }
+  let current = null; // the cell Tab comes to
+  let anchor = '';
+  const rows = new Map(); // point id → { tr, sign, tds: {key → td}, check }
+  const selected = new Set();
+  const queues = new Map(); // point id → the last of its saves, one after another
+  const latest = new Map(); // point id → the answer of a save until the list has it
+  const pending = new Map(); // `id:key` → what was typed and is on its way
+  const failed = new Map(); // `id:key` → { text, said }: typed and not stored
+
+  const search = h('ak-field', { type: 'search', class: 'xr-csearch', placeholder: 'Search data points…', 'aria-label': 'Search data points', oninput: (e) => { term = e.currentTarget.value; paint(); } });
+  const host = h('div', { class: 'xr-grid', density: 'compact' });
+  const addOne = h('button', { class: 'pill small', type: 'button', onclick: () => add(1) }, 'Add row');
+  const addTen = h('button', { class: 'pill small', type: 'button', onclick: () => add(10) }, 'Add 10 rows');
+  const addBar = h('div', { class: 'xr-addrows' }, addOne, addTen);
+
+  const columns = () => COLUMNS[kind];
+  const now = (pid) => latest.get(pid) || pointsOf(id).find((p) => String(p.id) === pid);
+  const visible = () => [...body.rows].filter((tr) => !tr.hidden);
+  const valueRows = () => visible().filter((tr) => tr.dataset.pinned === undefined);
+
+  // ---------- drawing
+
+  function build() {
+    all = h('ak-check', { class: 'small', label: 'Select all' });
+    all.addEventListener('change', () => {
+      for (const tr of valueRows()) if (all.checked) selected.add(tr.dataset.id); else selected.delete(tr.dataset.id);
+      markRows();
+    });
+    body = h('tbody');
+    table = h('table', { role: 'grid', 'aria-label': 'Data points', 'aria-multiselectable': 'true' },
+      h('thead', {}, h('tr', {}, h('th', { class: 'xr-tick', 'data-nosort': '' }, all), columns().map((c) => h('th', { scope: 'col' }, c.label)))), body);
+    table.addEventListener('click', clickModified, true);
+    table.addEventListener('click', click);
+    table.addEventListener('mousedown', (e) => { if (e.shiftKey) e.preventDefault(); }); // no text is marked by a choice of rows
+    table.addEventListener('keydown', keys);
+    table.addEventListener('contextmenu', context);
+    table.addEventListener('focusin', (e) => { const td = e.target.closest('tbody td'); if (td) roving(td); });
+    table.addEventListener('focusout', leave);
+    table.addEventListener('change', changed);
+    rows.clear();
+    current = null;
+  }
+
+  function rowOf(p) {
+    const tds = {};
+    const check = h('ak-check', { class: 'small', label: `Select ${p.name}` });
+    const tr = h('tr', { dataset: { id: String(p.id), ...(isValue(p) ? {} : { pinned: '' }) } },
+      h('td', { class: 'xr-tick', tabindex: '-1' }, isValue(p) ? check : null),
+      columns().map((c) => { tds[c.key] = h('td', { class: c.cls || null, tabindex: '-1', dataset: { key: c.key } }); return tds[c.key]; }));
+    return { tr, tds, check: isValue(p) ? check : null, sign: '' };
+  }
+
+  /** The cells of the settings; the one under edit is left alone. */
+  function drawRow(row, p) {
+    const pid = String(p.id);
+    for (const c of columns()) {
+      const td = row.tds[c.key];
+      if (c.key === 'value' || c.key === 'changed' || (editing?.pid === pid && editing.key === c.key)) continue;
+      const k = `${pid}:${c.key}`;
+      const bad = failed.get(k);
+      const typed = bad ? bad.text : pending.get(k);
+      const ed = editorOf(p, c.key);
+      td.classList.toggle('xr-can', !!ed);
+      delete td.dataset.value;
+      let content;
+      if (c.key === 'name') content = h('span', { class: pid === marked ? 'xr-marked' : null, title: p.name }, typed ?? p.name);
+      else if (c.key === 'holds') content = isValue(p) ? h('span', {}, KIND_WORDS[kindOf(p)]) : null;
+      else if (ed?.type === 'switch') {
+        const on = typed === undefined ? ed.value : typed;
+        content = h('ak-switch', { checked: on ? true : null, label: `Rules may write ${p.name}` });
+        td.dataset.value = on ? '1' : '0';
+      } else if (ed) {
+        const words = cellWords(p, c.key, typed);
+        content = c.key === 'topic' || c.key === 'path' ? h('span', { class: 'xr-topic', title: words }, words) : h('span', {}, words);
+      }
+      const inside = td !== document.activeElement && td.contains(document.activeElement);
+      fill(td, content, bad ? h('span', { class: 'xr-said', role: 'alert' }, bad.said) : null);
+      if (inside) td.focus(); // its switch is a new one
+      td.classList.toggle('xr-bad', !!bad);
+    }
+    paintLive(row, p);
+  }
+
+  /** Value and time, written only where they moved. */
+  function paintLive(row, p) {
+    const value = row.tds.value;
+    const words = [valueWords({ ...p, unit: '' }), oldSays(p)].filter(Boolean).join(' · ');
+    let span = value.firstChild;
+    if (!span) value.append((span = h('span', { class: 'xr-ptv' })));
+    if (span.textContent !== words) span.textContent = words;
+    markOld(span, p);
+    value.dataset.value = String(kindOf(p) === 'text' ? p.text || '' : p.value ?? '');
+    const stamp = p.changed ? when(p.changed, 'stamp') : '';
+    const changed = row.tds.changed;
+    if (changed.textContent !== stamp) changed.textContent = stamp;
+    changed.dataset.value = String(Date.parse(p.changed) || '');
+  }
+
+  function paint() {
+    if (!id || !kind) return;
+    addBar.hidden = !xpointsList();
+    if (!xpointsList()) {
+      fill(host, xpointsError() ? h('ak-empty', { heading: xpointsError() }) : h('ak-empty', { kind: 'loading', heading: 'Reading' }));
+      return;
+    }
+    if (!table) build();
+    if (host.firstChild !== table) fill(host, table, addBar);
+    const list = pointsOf(id);
+    const seen = new Set();
+    const focused = table.contains(document.activeElement) ? document.activeElement : null;
+    for (const listed of list) {
+      const pid = String(listed.id);
+      const p = latest.get(pid) || listed;
+      seen.add(pid);
+      let row = rows.get(pid);
+      if (!row) {
+        rows.set(pid, (row = rowOf(p)));
+        // "Connected" and "Last error" stay on top whatever the sort.
+        if (isValue(p)) body.append(row.tr);
+        else body.insertBefore(row.tr, [...body.rows].find((tr) => tr.dataset.pinned === undefined) || null);
+      }
+      const sign = JSON.stringify([p.name, p.unit, p.kind, p.modbus, p.mqtt, pid === marked]);
+      if (row.sign !== sign) { row.sign = sign; unsorted = true; drawRow(row, p); } else paintLive(row, listed);
+      row.tr.hidden = !matches(p.name, term);
+      if (row.tr.hidden) selected.delete(pid);
+    }
+    for (const [pid, row] of rows) {
+      if (seen.has(pid)) continue;
+      if (editing?.pid === pid) editing = null; // deleted elsewhere
+      row.tr.remove();
+      rows.delete(pid);
+      selected.delete(pid);
+    }
+    // Never under an edit: a row that moves loses its focus.
+    if (unsorted && !editing) {
+      unsorted = false;
+      sortable(table, `xrules.cpoints.${kind}`);
+      if (focused?.isConnected && document.activeElement !== focused) focused.focus();
+    }
+    const lastValue = list.some(isValue);
+    addTen.hidden = kind === 'mqtt' && !lastValue;
+    addOne.disabled = addTen.disabled = busy;
+    if (!current?.isConnected || current.closest('tr').hidden) roving(valueRows()[0]?.cells[1] || visible()[0]?.cells[1]);
+    markRows();
+    const row = seek ? rows.get(marked) : null;
+    if (row) { seek = false; row.tr.scrollIntoView({ block: 'nearest' }); }
+  }
+
+  function markRows() {
+    for (const [pid, row] of rows) {
+      const on = selected.has(pid);
+      row.tr.classList.toggle('picked', on);
+      row.tr.setAttribute('aria-selected', String(on));
+      if (row.check) row.check.checked = on;
+    }
+    const values = valueRows();
+    all.checked = values.length > 0 && values.every((tr) => selected.has(tr.dataset.id));
+    // The grid has one tab stop: the arrows go on from there.
+    for (const b of body.querySelectorAll('ak-check, ak-switch')) b.tabIndex = -1;
+  }
+
+  function roving(td) {
+    if (!td) return;
+    if (current) current.tabIndex = -1;
+    current = td;
+    td.tabIndex = 0;
+  }
+
+  // ---------- editing
+
+  /** Turns a cell into its control; a switch is one already. */
+  function open(pid, key) {
+    if (editing) {
+      if (editing.pid === pid && editing.key === key) return;
+      if (!commit()) park();
+    }
+    const row = rows.get(pid);
+    const p = now(pid);
+    const ed = p && editorOf(p, key);
+    const td = row?.tds[key];
+    if (!ed || !td) return;
+    roving(td);
+    if (ed.type === 'switch') { td.focus(); return; }
+    const bad = failed.get(`${pid}:${key}`);
+    const text = bad?.text ?? pending.get(`${pid}:${key}`) ?? ed.value;
+    const more = { 'aria-label': `${columns().find((c) => c.key === key).label} of ${p.name}` };
+    const control = ed.type === 'select'
+      ? h('ak-select', { ...more, value: String(text) }, ed.options.map(([v, words]) => h('option', { value: v }, words)))
+      : h('ak-field', { ...more, value: String(text), maxlength: ed.most ? String(ed.most) : null, inputmode: ed.type === 'number' ? 'decimal' : null, error: bad?.said || null });
+    editing = { pid, key, td, control, from: String(ed.value) };
+    td.classList.remove('xr-bad');
+    fill(td, control);
+    if (ed.type === 'select') { control.button.focus(); control.open(); } else { control.focus(); control.select(); }
+  }
+
+  /** Takes the control away and draws the cell again. */
+  function close() {
+    const ed = editing;
+    if (!ed) return;
+    editing = null;
+    const row = rows.get(ed.pid);
+    const p = now(ed.pid);
+    if (row && p) drawRow(row, p);
+  }
+
+  /** Keeps what is in the control and sends it. False where it is wrong: said at the field, which stays. */
+  function commit() {
+    const ed = editing;
+    if (!ed) return true;
+    const { pid, key, control } = ed;
+    const k = `${pid}:${key}`;
+    const text = String(control.value ?? '');
+    const p = now(pid);
+    if (p && (text !== ed.from || pending.has(k))) {
+      const c = cellChange(p, key, text);
+      if (c.said) { control.error = c.said; return false; }
+      save(pid, key, text);
+    } else failed.delete(k);
+    close();
+    return true;
+  }
+
+  /** A wrong value that is left for another cell stays in its own, with the sentence. */
+  function park() {
+    const { pid, key, control } = editing;
+    failed.set(`${pid}:${key}`, { text: String(control.value ?? ''), said: control.error });
+    close();
+  }
+
+  function cancel() {
+    const { pid, key, td } = editing;
+    failed.delete(`${pid}:${key}`);
+    close();
+    td.focus();
+    paint();
+  }
+
+  /** Sends one cell after what the row has on its way, with the `modified` of the last answer. */
+  function save(pid, key, value) {
+    const of = id;
+    const k = `${pid}:${key}`;
+    const name = now(pid)?.name;
+    failed.delete(k);
+    pending.set(k, value);
+    const run = async () => {
+      const p = latest.get(pid) || pointsOf(of).find((x) => String(x.id) === pid);
+      const c = p && cellChange(p, key, value);
+      let said = c ? c.said : 'This data point is gone.';
+      if (c?.changed) {
+        try { latest.set(pid, await put(`connectors/${of}/points/${pid}`, { ...c.body, modified: p.modified })); } catch (e) { said = e.message; }
+      }
+      if (pending.get(k) === value) pending.delete(k);
+      if (said) refused(of, pid, key, value, said, name);
+      await loadPoints();
+      latest.delete(pid);
+      if (of === id) redraw(pid);
+    };
+    queues.set(pid, (queues.get(pid) || Promise.resolve()).then(run));
+    redraw(pid);
+  }
+
+  function redraw(pid) {
+    const row = rows.get(pid);
+    const p = now(pid);
+    if (row && p) { row.sign = ''; paint(); }
+  }
+
+  function refused(of, pid, key, text, said, name) {
+    if (of !== id) { toast(`${name}: ${said}`, { kind: 'bad' }); return; }
+    failed.set(`${pid}:${key}`, { text, said });
+    redraw(pid);
+    // Opened again with what was typed, where the focus is still on that cell.
+    if (!editing && key !== 'writable' && document.activeElement === rows.get(pid)?.tds[key]) open(pid, key);
+  }
+
+  function leave(e) {
+    const ed = editing;
+    if (!ed || !ed.td.contains(e.target)) return;
+    setTimeout(() => { if (editing === ed && !ed.td.contains(document.activeElement)) { commit(); paint(); } }, 0);
+  }
+
+  function changed(e) {
+    const tr = e.target.closest('tr');
+    if (e.target.matches('ak-switch')) save(tr.dataset.id, 'writable', !!e.target.checked);
+    else if (editing && e.target === editing.control && e.target.matches('ak-select')) {
+      const { td } = editing;
+      commit();
+      td.focus();
+      paint();
+    }
+  }
+
+  /** The next cell that can be edited, `by` 1 or -1, over the rows as they are shown. */
+  function step(pid, key, by) {
+    const cells = valueRows().flatMap((tr) => columns().filter((c) => !READ_ONLY.has(c.key) && editorOf(now(tr.dataset.id), c.key)).map((c) => ({ pid: tr.dataset.id, key: c.key })));
+    const at = cells.findIndex((c) => c.pid === pid && c.key === key);
+    return at < 0 ? null : cells[at + by];
+  }
+
+  // ---------- keys, presses and the menu
+
+  function choose(tr, e) {
+    if (tr.dataset.pinned !== undefined) return;
+    const pid = tr.dataset.id;
+    if (e.shiftKey && anchor && rows.has(anchor)) {
+      const shown = valueRows().map((x) => x.dataset.id);
+      const [a, b] = [shown.indexOf(anchor), shown.indexOf(pid)].sort((m, n) => m - n);
+      for (const x of shown.slice(Math.max(0, a), b + 1)) selected.add(x);
+    } else {
+      if (selected.has(pid)) selected.delete(pid); else selected.add(pid);
+      anchor = pid;
+    }
+    markRows();
+  }
+
+  function clickModified(e) {
+    const tr = e.target.closest('tbody tr');
+    if (!tr || !(e.shiftKey || e.ctrlKey || e.metaKey) || editing?.td.contains(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (editing && !commit()) park();
+    choose(tr, e);
+  }
+
+  function click(e) {
+    const td = e.target.closest('tbody td');
+    if (!td || editing?.td === td) return;
+    const tr = td.parentElement;
+    if (td.classList.contains('xr-tick')) {
+      if (e.target.closest('ak-check')) { // it has flipped itself
+        if (e.target.closest('ak-check').checked) selected.add(tr.dataset.id); else selected.delete(tr.dataset.id);
+        anchor = tr.dataset.id;
+        markRows();
+      } else choose(tr, {});
+      return;
+    }
+    if (tr.dataset.pinned === undefined && !e.target.closest('ak-switch')) open(tr.dataset.id, td.dataset.key);
+  }
+
+  function keys(e) {
+    if (e.defaultPrevented) return; // the list of a select took it
+    if (editing?.td.contains(e.target)) {
+      const { pid, key, td, control } = editing;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
+      else if (e.key === 'Enter' && !control.matches('ak-select')) { e.preventDefault(); if (commit()) { td.focus(); paint(); } }
+      else if (e.key === 'Tab') {
+        const next = step(pid, key, e.shiftKey ? -1 : 1);
+        e.preventDefault(); // the field is gone before the browser would move on from it
+        if (!commit()) return;
+        if (next) open(next.pid, next.key); else { td.focus(); paint(); }
+      }
+      return;
+    }
+    const td = e.target.closest('tbody td');
+    if (!td) return;
+    const tr = td.parentElement;
+    const pid = tr.dataset.id;
+    const key = td.dataset.key;
+    const shown = visible();
+    const at = shown.indexOf(tr);
+    const move = { ArrowUp: [at - 1, td.cellIndex], ArrowDown: [at + 1, td.cellIndex], ArrowLeft: [at, td.cellIndex - 1], ArrowRight: [at, td.cellIndex + 1], Home: [at, 0], End: [at, tr.cells.length - 1] }[e.key];
+    const flip = () => td.querySelector('ak-switch')?.click();
+    if (move) {
+      const next = shown[move[0]]?.cells[move[1]];
+      if (next) { roving(next); next.focus(); if (e.shiftKey && move[0] !== at) choose(shown[move[0]], e); }
+    } else if ((e.key === 'Enter' || e.key === 'F2') && tr.dataset.pinned === undefined) {
+      if (td.querySelector('ak-switch')) flip(); else if (key) open(pid, key);
+    } else if (e.key === ' ') {
+      if (td.querySelector('ak-switch')) flip(); else choose(tr, {});
+    } else if (e.key === 'Tab' && td.querySelector('ak-switch')) {
+      const next = step(pid, key, e.shiftKey ? -1 : 1);
+      if (!next) return;
+      open(next.pid, next.key);
+    } else if (e.key === 'Delete') {
+      if (selected.size) remove([...selected]); else if (tr.dataset.pinned === undefined) remove([pid]);
+    } else if (e.key === 'Escape' && selected.size) {
+      selected.clear();
+      markRows();
+    } else if (isMenuKey(e)) {
+      const b = td.getBoundingClientRect();
+      menu(pid, b.left, b.bottom);
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  function context(e) {
+    const tr = e.target.closest('tbody tr');
+    if (!tr || tr.dataset.pinned !== undefined || editing?.td.contains(e.target)) return; // a field keeps the browser's menu
+    e.preventDefault();
+    menu(tr.dataset.id, e.clientX, e.clientY);
+  }
+
+  function menu(pid, x, y) {
+    if (!rows.get(pid)?.check) return;
+    if (!selected.has(pid) && selected.size) { selected.clear(); markRows(); } // the menu is about what was pressed
+    const list = selected.has(pid) && selected.size > 1 ? [...selected] : [pid];
+    const p = now(list[0]);
+    if (list.length === 1) {
+      menuAt(x, y, [
+        { label: 'Edit…', icon: 'edit', run: () => editConnectorPoint(id, now(pid)) },
+        { label: 'Duplicate', icon: 'copy', run: () => add(1, now(pid)) },
+        { label: 'Delete…', icon: 'trash', danger: true, run: () => remove(list) },
+      ], p.name);
+      return;
+    }
+    const fits = (key) => list.some((i) => editorOf(now(i), key));
+    const set = (key, label, ask) => fits(key) && { label, icon: 'tune', run: () => setMany(list, key, ask) };
+    const number = (label, more) => () => h('ak-field', { label, inputmode: 'decimal', ...more });
+    const pick = (label, options) => () => h('ak-select', { label, value: String(options[0][0]) }, options.map(([v, words]) => h('option', { value: v }, words)));
+    menuAt(x, y, [
+      ...(kind === 'modbus'
+        ? [set('type', 'Set type…', pick('Type', TYPES)), set('factor', 'Set factor…', number('Factor')), set('every', 'Set interval…', number('Every', { unit: 's' }))]
+        : [set('qos', 'Set QoS…', pick('QoS', QOS)), set('stale', 'Set old after…', number('Old after', { unit: 'min', hint: '0: never' }))]),
+      { label: 'Delete…', icon: 'trash', danger: true, run: () => remove(list) },
+    ], `${list.length} selected`);
+  }
+
+  // ---------- several at once, and new ones
+
+  /** What is on its way is stored first, so that `modified` is the current one. */
+  const settled = () => Promise.all([...queues.values()]);
+
+  async function setMany(list, key, ask) {
+    const of = id;
+    const control = ask();
+    await formDialog({ title: control.getAttribute('label'), body: [control], primary: { label: 'Set', run: async () => {
+      await settled();
+      const change = [];
+      for (const pid of list) {
+        const p = pointsOf(of).find((x) => String(x.id) === pid);
+        if (!p || !editorOf(p, key)) continue;
+        const c = cellChange(p, key, String(control.value ?? ''));
+        if (c.said) throw new Error(`“${p.name}”: ${c.said}`);
+        if (c.changed) change.push({ id: p.id, modified: p.modified, ...c.body });
+      }
+      if (!change.length) return;
+      await post(`connectors/${of}/points/many`, { change });
+      await loadPoints();
+    } } });
+  }
+
+  async function remove(list) {
+    const of = id;
+    if (editing && !commit()) park();
+    await settled();
+    const points = list.map((pid) => pointsOf(of).find((p) => String(p.id) === pid)).filter(Boolean);
+    if (!points.length) return;
+    if (points.length === 1) { await removePoint(points[0]); return; }
+    let shown = [];
+    const ok = await confirmDialog('Their values are lost.', { title: `Delete ${points.length} data points?`, ok: 'Delete', danger: true, run: async () => {
+      shown = (await post(`connectors/${of}/points/many`, { remove: points.map((p) => p.id) }))?.shown || [];
+      await loadPoints();
+    } });
+    if (ok) toast(`Deleted ${points.length} data points${shown.length ? `. They were shown on: ${shown.join(', ')}.` : ''}`);
+  }
+
+  /** `count` rows copied from `from`, else from the last one shown. */
+  async function add(count, from = null) {
+    if (busy || !id) return;
+    const of = id;
+    if (editing && !commit()) park();
+    busy = true;
+    paint();
+    try {
+      await settled();
+      if (of !== id) return;
+      const own = pointsOf(of);
+      const shown = valueRows();
+      const listed = shown.length ? shown : [...body.rows].filter((tr) => tr.dataset.pinned === undefined);
+      const last = from || (listed.length ? now(listed[listed.length - 1].dataset.id) : null);
+      // A broker's first one has nothing to copy.
+      if (!last && kind === 'mqtt') { await editConnectorPoint(of); return; }
+      const made = newRows(last, own, count);
+      if (made.said) { toast(made.said, { kind: 'bad' }); return; }
+      const answer = await post(`connectors/${of}/points/many`, { add: made.add });
+      await loadPoints();
+      if (of !== id) return;
+      term = '';
+      search.value = '';
+      const first = String(answer.points[0].id);
+      busy = false;
+      paint();
+      open(first, 'name');
+      rows.get(first)?.tr.scrollIntoView({ block: 'nearest' });
+    } catch (e) {
+      toast(e.message, { kind: 'bad' });
+    } finally {
+      busy = false;
+      paint();
+    }
+  }
+
+  return {
+    el: host,
+    /** The search field, which the page puts above the table. */
+    search,
+    paint,
+    /** Shows the points of a connector, one marked or none; '' keeps what was typed and shows none. */
+    show(of, its, point = '') {
+      if (of !== id || its !== kind) {
+        if (editing && !commit()) editing = null;
+        id = of;
+        kind = its;
+        table = null;
+        term = '';
+        search.value = '';
+        editing = null;
+        anchor = '';
+        for (const state of [selected, queues, latest, pending, failed]) state.clear();
+        fill(host);
+      }
+      marked = point;
+      seek = !!point;
+      if (point && term) { term = ''; search.value = ''; } // the one that is opened is not left out by the search
+      paint();
+    },
+    stop() {
+      if (editing) commit();
+      id = '';
+    },
+  };
+}

@@ -225,7 +225,7 @@ function problemOf(n) {
   if (n.key === 'users:warnings') return ['warn', `${n.kids.length === 1 ? 'One user has' : `${n.kids.length} users have`} a warning`]; // said once, by the node Warnings
   if (n.kind === 'category' || n.kind === 'hardware' || n.kind === 'note' || n.user) return null; // a user's warning is said on its row and under Warnings, not on every group and role it is in
   if (n.recorder) { const t = trouble(n.recorder); return t ? [t === 'not connected' ? 'bad' : 'warn', `${n.title}: ${t}`] : null; }
-  if (n.tone === 'bad') return ['bad', `${n.title}: ${n.sub || CAM_WORD.offline}`];
+  if (n.tone === 'bad') return ['bad', `${n.title}: ${n.sub || n.why || CAM_WORD.offline}`];
   if (n.warn) return ['warn', `${n.title}: ${n.sub || (n.devGroup ? `Milestone advises fewer than ${devadmin.GROUP_LIMIT} devices in a group` : 'warning')}`];
   return null;
 }

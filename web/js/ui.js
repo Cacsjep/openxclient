@@ -623,7 +623,7 @@ const keepJson = (key, value) => keep(key, JSON.stringify(value));
  * choice in this browser (`oxc.sort.<key>`); a page calls it again whenever it drew the body anew, and the choice is
  * applied again. A cell sorts by its `data-value` when it has one, else by its text, naturally; an empty cell (or
  * "–") is last either way. Rows of a tree (`aria-level`) are sorted among their siblings, each with what is under
- * it; a row with `data-follows` stays under the row before it. A head with `data-nosort`, or without text, is not
+ * it; a row with `data-follows` stays under the row before it, one with `data-pinned` stays on top. A head with `data-nosort`, or without text, is not
  * offered. Without a choice the rows stay in the order they were drawn. `changed(column, desc)` is told of a press, for a
  * page that shows only a part of its rows and must choose them anew by the order (`sortChoice` reads the choice).
  */
@@ -659,7 +659,9 @@ export function sortable(table, key, changed = null) {
     const root = { kids: [] };
     const stack = [{ node: root, level: 0 }];
     let last = null;
+    const pinned = [];
     for (const tr of body.rows) {
+      if (tr.dataset.pinned !== undefined) { pinned.push(tr); continue; }
       if (tr.dataset.follows !== undefined && last) { last.tail.push(tr); continue; }
       const level = Number(tr.getAttribute('aria-level')) || 1;
       while (stack.length > 1 && stack[stack.length - 1].level >= level) stack.pop();
@@ -679,7 +681,7 @@ export function sortable(table, key, changed = null) {
       const r = Number.isFinite(nx) && Number.isFinite(ny) ? nx - ny : byName(x, y);
       return dir === 'desc' ? -r : r;
     };
-    const order = [];
+    const order = [...pinned];
     const walk = (n) => { for (const k of [...n.kids].sort(cmp)) { order.push(k.tr, ...k.tail); walk(k); } };
     walk(root);
     // Moved only when the order differs: a row that keeps its place keeps the focus.

@@ -9,7 +9,8 @@ import { differs, switched } from '../web/js/xwords.js';
 import { wiringLacks, unfinished, rangeSays, nextRange } from '../web/js/xcheck.js';
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
 import { problems, connectorProblems, registerProblems, REGISTER, topicProblems, TOPIC, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches } from '../web/js/xcheck.js';
-import { pickNames, liveStatus, runStatus, changeWords, CHANGES, readsFrom } from '../web/js/xwords.js';
+import { newRows, nextName, cellChange, editorOf } from '../web/js/xrows.js';
+import { pickNames, liveStatus, runStatus, changeWords, CHANGES } from '../web/js/xwords.js';
 import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
 const node = (patch) => ({ id: 'n1', x: 0, y: 0, auth: 'bearer', url: 'http://vms.example/a', secret: {}, ...patch });
@@ -141,8 +142,28 @@ assert.deepEqual(register({ unit: NaN, address: -1, every: 0 }), ['unit', 'addre
 assert.deepEqual(register({ unit: 255, address: 65535, every: 1 }), []);
 assert.deepEqual(register({ type: 'float32', address: 65535 }), ['address']);
 assert.deepEqual(register({ table: 'coil', type: 'float32', address: 65535, factor: 0 }), []); // bits have neither
-assert.equal(readsFrom({ ...REGISTER, address: 5 }), 'Unit 1 · holding 5 · uint16');
-assert.equal(readsFrom({ ...REGISTER, table: 'coil', address: 3 }), 'Unit 1 · coil 3');
+// The rows "Add row" makes: names and addresses go on, over what is taken, up to the last address.
+{
+  const at = (name, address, more = {}) => ({ name, unit: '°', modbus: { ...REGISTER, address, ...more } });
+  const made = (...x) => newRows(...x).add.map((p) => [p.name, p.modbus.address]);
+  assert.deepEqual(made(at('Temp 1', 0), [at('Temp 1', 0), at('Temp 3', 2)], 3), [['Temp 2', 1], ['Temp 4', 3], ['Temp 5', 4]]);
+  assert.deepEqual(made(at('Power', 0, { type: 'float32' }), [at('Power', 0, { type: 'float32' }), at('X', 3)], 2), [['Power 2', 4], ['Power 3', 6]]);
+  assert.deepEqual(made(null, [], 1), [['Value 1', 0]]);
+  assert.ok(newRows(at('End', 65535), [], 1).said);
+  assert.equal(nextName('T 09', ['T 09']), 'T 10');
+  assert.deepEqual(newRows({ name: 'A', kind: 'text', mqtt: { ...TOPIC, topic: 'site/1' } }, [], 1).add[0].mqtt.topic, 'site/2');
+}
+// A cell: what it takes, what it says, and that a table has no use for some.
+{
+  const p = { name: 'A', unit: '', modbus: { ...REGISTER } };
+  assert.equal(cellChange(p, 'address', '12').body.modbus.address, 12);
+  assert.equal(cellChange(p, 'address', '0').changed, false);
+  assert.ok(cellChange(p, 'address', '70000').said && cellChange(p, 'factor', '').said && cellChange(p, 'name', ' ').said);
+  assert.equal(cellChange(p, 'factor', '0,1').body.modbus.factor, 0.1);
+  const coil = { ...p, kind: 'switch', modbus: { ...REGISTER, table: 'coil' } };
+  assert.ok(['type', 'factor', 'unit', 'order'].every((key) => editorOf(coil, key) === null));
+  assert.equal(editorOf({ name: 'Connected' }, 'name'), null);
+}
 
 // Numbers and texts of the other kinds.
 for (const [kind, key, good, wrong] of [['time', 'every', 1440, 1441], ['all', 'within', 3600, 0], ['order', 'within', 1, 3601], ['once', 'in', 86400, 86401], ['wait', 'for', 1, 1.5], ['quiet', 'for', 86400, 86401]]) {

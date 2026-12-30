@@ -5,16 +5,11 @@ import { h, toast } from './util.js';
 import { post, put } from './api.js';
 import { formDialog } from './ui.js';
 import { loadPoints, xconnectorsList } from './xstore.js';
-import { row, sect, field, choice, toggle, QOS } from './xnode.js';
+import { row, sect, field, choice, toggle } from './xnode.js';
 import { REGISTER, registerProblems, TOPIC, topicProblems } from './xcheck.js';
 import { kindOf, KIND_WORDS } from './xpoints.js';
-import { onBits } from './xwords.js';
-
-const TABLES = [['coil', 'Coil'], ['input', 'Discrete input'], ['holding', 'Holding register'], ['inputRegister', 'Input register']];
-const TYPES = ['uint16', 'int16', 'uint32', 'int32', 'float32'].map((t) => [t, t]);
-const ORDERS = [['high', 'High word first'], ['low', 'Low word first']];
-/** The tables a rule can write. */
-const WRITTEN = ['coil', 'holding'];
+import { onBits, QOS } from './xwords.js';
+import { TABLES, TYPES, ORDERS, WRITTEN, sourceOf, isWide } from './xrows.js';
 
 /** The dialog of a new point of `connector` (its id), or of `p` to change. */
 export async function editConnectorPoint(connector, p = null) {
@@ -75,21 +70,19 @@ export async function editConnectorPoint(connector, p = null) {
     const typeRow = choice('Type', TYPES, m.type, (v) => { m.type = v; show(); });
     const orderRow = choice('Word order', ORDERS, m.order, (v) => { m.order = v; });
     const unitNumber = number('Unit', 'unit');
-    const addressRow = number('Address', 'address');
+    const addressRow = number('Address', 'address', { hint: 'The address as it is sent: the first is 0. Many manuals count from 1, or write 40001 for holding register 0.' });
     const factorRow = number('Factor', 'factor');
     const writableRow = toggle('Rules may write it', m.writable, (v) => { m.writable = v; });
     part = sect('Register', unitNumber, tableRow, addressRow,
-      h('p', { class: 'xr-note sec' }, 'The address as it is sent: the first is 0. Many manuals count from 1, or write 40001 for holding register 0.'),
       typeRow, orderRow, factorRow, number('Every', 'every', { unit: 's' }), writableRow);
     // Shown and hidden, not drawn anew: what is pressed keeps the focus.
     show = () => {
       const bits = onBits(m.table);
       unitRow.hidden = typeRow.hidden = factorRow.hidden = bits;
-      orderRow.hidden = bits || !['uint32', 'int32', 'float32'].includes(m.type);
+      orderRow.hidden = !isWide(m);
       writableRow.hidden = !WRITTEN.includes(m.table);
     };
-    // What a table has no use for is as in a new one.
-    source = () => ({ modbus: { ...m, ...(onBits(m.table) ? { type: REGISTER.type, order: REGISTER.order, factor: REGISTER.factor } : {}), writable: m.writable && WRITTEN.includes(m.table) } });
+    source = () => ({ modbus: sourceOf(m) });
   }
   const body = h('div', { class: 'xr-register' }, sect(null, nameRow, holds, unitRow), part, heard ? came : null);
   show();

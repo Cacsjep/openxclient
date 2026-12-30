@@ -41,7 +41,7 @@ import { objectToolsPage } from './objecttools.js';
 import { recorderFrame, serverFolderPage, failoverGroupPage, failoverServerPage, mobilePage, whenServersChange, watchServers, stopServers } from './servers.js';
 import { areaOf, mapsFolderPage } from './areas.js';
 import { xrulesPage } from './xrules.js';
-import { whenXRulesChange, whenXPointsChange, whenXConnectorsChange } from './xstore.js';
+import { whenXRulesChange, whenXPointsChange, whenXConnectorsChange, watchConnectors, stopConnectors } from './xstore.js';
 
 const app = document.getElementById('app');
 let page = null; // { key, options, view }
@@ -71,7 +71,7 @@ function leave() {
   stopTasks();
   stopWatches();
   stopAlerts();
-  stopTree();
+  stopTree(); stopConnectors();
   stopServers();
   closeDialogs();
   closeSettings();
@@ -480,12 +480,12 @@ async function shell({ fresh = false } = {}) {
     try { page?.view?.stop?.(); } catch { /* it is taken out anyway */ }
     if (page) page.view = null;
     fill(main);
-    stopTree();
+    stopTree(); stopConnectors();
     stopServers();
   };
   const wake = () => {
     watchServers();
-    watchTree();
+    watchTree(); watchConnectors();
     if (page) open(page.key, page.options, false);
     refreshStatus();
     reloadAll();
@@ -617,7 +617,7 @@ async function shell({ fresh = false } = {}) {
   if (!shell.dashboards) shell.dashboards = whenDashboardsChange(() => tree.paint()); // the dashboards under Visuals
   if (!shell.alarmViews) shell.alarmViews = whenAlarmViewsChange(() => tree.paint());
   if (!shell.maps) shell.maps = whenMapsChange(() => tree.paint()); // and the maps
-  if (!S.viewingOnly) watchTree();
+  if (!S.viewingOnly) { watchTree(); watchConnectors(); }
   if (!S.viewingOnly) reloadGroups(); // after signing in again: the device groups that could not be read meanwhile
 
   search.addEventListener('input', () => tree.search(search.value));

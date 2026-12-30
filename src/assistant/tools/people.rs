@@ -581,6 +581,7 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("DELETE", "/api/connectors/{id}", "a change: stage 3"),
     ("POST", "/api/connectors/{id}/test", "reaches a device"),
     ("POST", "/api/connectors/{id}/points", "a change: stage 3"),
+    ("POST", "/api/connectors/{id}/points/many", "a change: stage 3"),
     ("PUT", "/api/connectors/{id}/points/{point}", "a change: stage 3"),
     ("DELETE", "/api/connectors/{id}/points/{point}", "a change: stage 3"),
     ("POST", "/api/connectors/{id}/points/read", "asks a device on the network"),

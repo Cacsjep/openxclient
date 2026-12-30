@@ -211,6 +211,23 @@ impl Register {
         if self.table.bits() { 1 } else { self.value_type.registers() }
     }
 
+    /// The addresses it takes: the first, and the one after the last.
+    pub fn span(&self) -> (u32, u32) {
+        (self.address, self.address.saturating_add(u32::from(self.registers())))
+    }
+
+    /// How many addresses of its table one request may read.
+    pub fn at_once(&self) -> u32 {
+        if self.table.bits() { 2000 } else { 125 }
+    }
+
+    /// Its value among `words`, which were read from the address `from` on.
+    pub fn among(&self, from: u32, words: &[u16]) -> Result<Now, Fault> {
+        let at = self.address.checked_sub(from).and_then(|at| usize::try_from(at).ok()).ok_or_else(|| link(WRONG_SIZE))?;
+        let own = words.get(at..).and_then(|rest| rest.get(..usize::from(self.registers()))).ok_or_else(|| link(WRONG_SIZE))?;
+        self.taken(own)
+    }
+
     /// The value from what the device answered: a switch, or the number times the factor.
     fn value(&self, words: &[u16]) -> Option<Now> {
         if self.table.bits() {
@@ -600,9 +617,22 @@ impl Devices {
 
     /// One reading of a register.
     pub async fn read(&self, target: &Target, register: &Register) -> Result<Now, Fault> {
-        let address = u16::try_from(register.address).map_err(|_| link(NOT_CALLABLE))?;
-        let words = self.ask(&target.host, target.port, register.unit, &Ask::Read { table: register.table, address, count: register.registers() }).await?;
-        register.taken(&words)
+        let (from, to) = register.span();
+        register.among(from, &self.read_span(target, register, from, to).await?)
+    }
+
+    /// What the addresses `from` to before `to` of the unit and the table of `like` hold, in one request.
+    pub async fn read_span(&self, target: &Target, like: &Register, from: u32, to: u32) -> Result<Vec<u16>, Fault> {
+        let (Ok(address), Ok(count)) = (u16::try_from(from), u16::try_from(to.saturating_sub(from))) else { return Err(link(NOT_CALLABLE)) };
+        self.ask(&target.host, target.port, like.unit, &Ask::Read { table: like.table, address, count }).await
+    }
+
+    /// Whether the device takes a connection now; it is closed again and nothing is sent. One that is still open says
+    /// nothing of a device that lost its power, and some devices take one at a time: it is closed first.
+    pub async fn knock(&self, target: &Target) -> Result<(), Fault> {
+        let mut state = self.turn(&target.device()).await?;
+        state.stream = None;
+        connect(&target.host, target.port).await.map(drop).map_err(|why| Fault::Unreachable(why.said()))
     }
 
     /// Reads a register and writes what `reckon` makes of it, with the device to itself in between, so
@@ -667,7 +697,7 @@ pub(crate) mod tests {
         pub mood: Mutex<Mood>,
         /// Requests to this unit are dropped whatever the mood.
         pub dead_unit: Mutex<Option<u8>>,
-        /// Requests that begin at this address are dropped too.
+        /// Readings of this address are dropped too, also among others.
         pub dead_address: Mutex<Option<u16>>,
     }
 
@@ -680,7 +710,11 @@ pub(crate) mod tests {
             vec![function | 0x80, 2]
         } else {
             match function {
-                1 | 2 => vec![function, 1, u8::from(at(&registers, address) != 0)],
+                1 | 2 => {
+                    let mut bits = vec![0u8; usize::from(word(10)).div_ceil(8)];
+                    (0..word(10)).filter(|n| at(&registers, address + n) != 0).for_each(|n| bits[usize::from(n / 8)] |= 1 << (n % 8));
+                    [vec![function, u8::try_from(bits.len()).unwrap()], bits].concat()
+                }
                 3 | 4 => {
                     let count = word(10);
                     let mut out = vec![function, u8::try_from(count * 2).unwrap()];
@@ -705,6 +739,12 @@ pub(crate) mod tests {
         out
     }
 
+    /// The addresses a request reads.
+    pub(crate) fn reads_of(request: &[u8]) -> std::ops::Range<u16> {
+        let word = |at: usize| u16::from_be_bytes([request[at], request[at + 1]]);
+        if request[7] <= 4 { word(8)..word(8) + word(10) } else { 0..0 }
+    }
+
     pub(crate) async fn stand_in() -> Arc<Device> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let device = Arc::new(Device { port: listener.local_addr().unwrap().port(), registers: Default::default(), got: Default::default(), connections: Default::default(), mood: Mutex::new(Mood::Good), dead_unit: Default::default(), dead_address: Default::default() });
@@ -726,7 +766,7 @@ pub(crate) mod tests {
                         }
                         device.got.lock().unwrap().push(request.clone());
                         let mood = *device.mood.lock().unwrap();
-                        if mood == Mood::Drops || *device.dead_unit.lock().unwrap() == Some(request[6]) || *device.dead_address.lock().unwrap() == Some(u16::from_be_bytes([request[8], request[9]])) {
+                        if mood == Mood::Drops || *device.dead_unit.lock().unwrap() == Some(request[6]) || device.dead_address.lock().unwrap().is_some_and(|dead| reads_of(&request).contains(&dead)) {
                             return;
                         }
                         let answer = if mood == Mood::Garbage { b"HTTP/1.1 400 Bad Request\r\n\r\n".to_vec() } else { reply(&device, &request) };

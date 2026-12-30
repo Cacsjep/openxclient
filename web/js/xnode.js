@@ -8,7 +8,7 @@ import { S, onReset } from './state.js';
 import { control, names as linkNames, learn, choiceWords, thingsOf, pickLinks, filler, formRow, chooser, ALL_GROUPS } from './fields.js';
 import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
 import { nodeWords, SIGN_INS, ICONS } from './xcanvas.js';
-import { lower, ruleDay, nodeKind, pickNames, RELATIONS } from './xwords.js';
+import { lower, ruleDay, nodeKind, pickNames, RELATIONS, QOS } from './xwords.js';
 import { connectorName, kindOf, pickPoint, shownName, writable } from './xpoints.js';
 import { keeps } from './xsecret.js';
 import { problems, META, MQTT } from './xcheck.js';
@@ -373,7 +373,6 @@ function connectorRows(kind, now, set, connectors, alive, draw) {
 // ---------- the two MQTT nodes
 
 const MQTT_PICKED_FROM = [['json', 'JSON path'], ['text', 'Whole message'], ['topic', 'Topic level']];
-export const QOS = [['0', '0: at most once'], ['1', '1: at least once']];
 const MQTT_BODIES = [['text', 'Text'], ['json', 'JSON']];
 
 /** A switch in a row of the form. */

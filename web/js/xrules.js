@@ -21,7 +21,6 @@ import { N } from './xhelp.js';
 import { pointsView, editPoint } from './xpoints.js';
 import { connectorsView, editConnector } from './xconnectors.js';
 import { connectorView } from './xconnector.js';
-import { editConnectorPoint } from './xconnpoint.js';
 
 const SPLIT = 'oxc.xrules.split'; // the share of the height the rules take, in per cent
 
@@ -455,24 +454,22 @@ export function xrulesPage(main, { chrome, param }) {
 
   // ---------- the editor
 
-  /** The button of the cut-out: a new rule on the start, a new data point or connector beside their lists and on the page of a connector. */
+  /** The button of the cut-out: a new rule on the start, a new data point or connector beside their lists. */
   function offer() {
-    const shownOne = section === 'connector' ? connectorPage.takes() : '';
-    const what = section === 'points' ? 'point' : section === 'connectors' ? 'connector' : section === 'rules' && !draft && !wanted && xrulesList() ? 'rule' : shownOne;
+    const what = section === 'points' ? 'point' : section === 'connectors' ? 'connector' : section === 'rules' && !draft && !wanted && xrulesList() ? 'rule' : '';
     if (what === offered) return;
     offered = what;
     page.classList.toggle('xr-offer', what === 'rule'); // the button lies over the end of the log
     const add = (label, run) => h('button', { class: 'pill primary', type: 'button', onclick: run }, label);
     const actions = what === 'point' ? [pointList.finder(), add('New data point', () => editPoint(null))]
       : what === 'connector' ? [connectorList.finder(), add('New connector', () => editConnector(null))]
-        : what === 'rule' ? [add('New rule', () => newRule())] : what ? [add('New data point', () => editConnectorPoint(shownOne))] : [];
+        : what === 'rule' ? [add('New rule', () => newRule())] : [];
     chrome({ title: 'XRules', icon: 'flow', actions });
   }
 
   function paintWork() {
     offer();
     page.classList.toggle('xr-alone', section !== 'rules'); // the table has the whole height
-    connectorList.shown(section === 'connectors' || section === 'connector'); // it reads them again for both
     // The start shows only where the key names no rule.
     const what = section === 'points' ? pointList.el : section === 'connectors' ? connectorList.el : section === 'connector' ? connectorPage.el : draft ? editor : !wanted && xrulesList() ? empty : xrulesError() ? h('p', { class: 'bad xr-none' }, xrulesError()) : h('p', { class: 'sec xr-none' }, 'Reading');
     if (top.firstChild !== what || top.childElementCount !== 1) fill(top, what);

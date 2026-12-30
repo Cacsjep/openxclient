@@ -28,12 +28,10 @@ export function changeWords(n) {
   const built = n.built === 'error' ? { value: 'error' } : n.built === 'connected' ? { on: 'connected', off: 'disconnected', value: 'connects or disconnects' } : {};
   return built[n.on] ? `${n.connectorName} ${built[n.on]}` : `${n.pointName} ${CHANGES[n.on] || CHANGES.value}`;
 }
-/** The tables of a Modbus device, as the page calls them. */
-export const TABLES = { coil: 'coil', input: 'input', holding: 'holding', inputRegister: 'input register' };
+/** How sure a message of MQTT is to arrive: the choices of a node and of a data point. */
+export const QOS = [['0', '0: at most once'], ['1', '1: at least once']];
 /** Whether a table of a Modbus device holds bits, which are read as on or off. */
 export const onBits = (table) => table === 'coil' || table === 'input';
-/** Where a data point of a Modbus connector is read from: "Unit 1 · holding 5 · uint16". */
-export const readsFrom = (m) => [`Unit ${m.unit}`, `${TABLES[m.table] || m.table} ${m.address}`, onBits(m.table) ? '' : m.type].filter(Boolean).join(' · ');
 /** A text of a data point in quotes, cut when long. */
 export const quoted = (text, most = 30) => `"${String(text ?? '').length > most ? `${String(text).slice(0, most - 1)}…` : text ?? ''}"`;
 /** The kind of the data point of a node: as the page knows the point (`of`), else as what the node holds says. */

@@ -206,13 +206,23 @@ It has a name, the **Host** (a name or an IP address) and the **Port**: for [Mod
 [MQTT](#connect-to-a-broker) 1883, or 8883 with encryption. A change of a connector holds for all rules at once.
 A number above 1,000,000,000,000 that comes from a connector is refused with an error.
 
-- **State** says whether the last exchange worked, or why not, and since when. "Not used yet" means that no rule has
-  used it since the service started or the connector was changed.
+- **State** says whether the last exchange worked, or why not, and since when. In the tree its icon is
+  green while it is connected and red while it is not. A Modbus device nothing is read from is tried every 30 seconds.
 - **Test** connects, for MQTT with the sign-in, and closes the connection again. Nothing is read or written.
 - The switch turns a connector off: nothing is read or arrives, its actions fail, and the nodes say so. The rules stay on.
 - **Used by** says how many rules use it or one of its data points. Such a connector cannot be deleted.
 
-Press the name of a connector, in the list or in the tree, for its own page with its data points and its last errors.
+Press the name of a connector, in the list or in the tree, for its own page with its data points and, under **Errors**, what went wrong last.
+
+### The table of data points
+
+The data points of a connector are a table you edit in place. Press a cell to change it: Enter saves, Escape gives the old value
+back, Tab goes to the next cell. A value that does not fit is marked and not saved. "Connected" and "Last error" always stand on
+top and can be neither changed nor deleted.
+
+- **Add row** copies the last row with the next free address and the next name, such as "Temp 2" after "Temp 1"; **Add 10 rows** does it ten times.
+- Tick rows, or press them with Ctrl or Shift, and right-click to set the type, factor or interval of all of them or to delete them.
+- Right-click one row for **Edit…**, the form with **Read now**, for **Duplicate** and for **Delete…**.
 
 ### Is it connected?
 
@@ -226,7 +236,7 @@ Every connector has two [data points](#data-points) of its own. Use them as any 
 - **Last error** is what went wrong last: connecting, reading, writing, listening or sending, and for which node. It stays when things work
   again. An error that goes on counts as one.
 
-The page of the connector lists the last 20 errors since the service started, each with how often it came. For an alarm
+**Errors** on the page of the connector lists the last 20 errors since the service started, each with how often it came. For an alarm
 that does not come with every short break, put **Quiet for** between "Connected goes off" and the action.
 
 ## Modbus
@@ -238,7 +248,7 @@ read and changed on the way. Keep such devices on a network you trust.
 
 ### Read a value
 
-Make a [connector](#connectors) for the device, open its page and press **New data point**. Each value is a
+Make a [connector](#connectors) for the device, open its page and press **Add row**, or right-click the connector and choose **New data point…** for a form. Each value is a
 [data point](#data-points) of the connector, read as long as the connector is on. Show it on a dashboard or a map, ask for it in
 **Compare a data point**, or start a rule with **Data point changes**.
 
@@ -251,7 +261,8 @@ the **Word order**, which differs from maker to maker. The number read is multip
 a device that says 215 gives 21.5. A coil or input is on or off.
 
 **Every** says how often it is read. The first reading after the service starts, or after the connector or the data point is
-changed, starts no rule.
+changed, starts no rule. Values whose addresses lie side by side in the same table of a unit are read in one request, so many of them keep up
+best without gaps. A device that does not take that is asked for each value by itself.
 
 After three failed readings in a row a value is no longer current: it is dimmed, **Compare a data point** is not true for it, and
 **Data point changes** can start a rule. When a unit of a device gives no answer, all its values are tried only every 30 seconds until it
@@ -372,8 +383,8 @@ and eight characters that stay the same.
 
 ### Values of topics
 
-A value that comes with a topic, such as a temperature, is a [data point](#data-points) of the connector. **New data point** on the
-page of the connector asks for:
+A value that comes with a topic, such as a temperature, is a [data point](#data-points) of the connector. Right-click
+the connector and choose **New data point…**, which asks for:
 
 - **Holds**: a number, on or off, or a text. It cannot be changed later.
 - **Topic**: one topic, without `+` and `#`.
@@ -440,7 +451,7 @@ deleting it says where it was shown.
   than 60 seconds is not carried out, and the log says so. 32 rules are carried out at once, others wait.
 - At the change of the clocks a **Time** of day in the hour that comes twice strikes twice, and one in the hour that is
   skipped does not strike.
-- 30 changes and 30 tests and runs by hand a minute for each person; of connectors 30 changes and 30 tests.
+- 30 changes and 30 tests and runs by hand a minute for each person; of connectors 30 changes and 30 tests, of their data points 240 changes.
 
 Making, changing, deleting and testing a rule, running an action, pressing a button, clearing the run log and
 making, changing, switching and deleting a connector are written to [Activity](../activity-log/).
