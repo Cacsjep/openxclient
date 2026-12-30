@@ -17,10 +17,10 @@ use serde_json::json;
 use tokio::io::AsyncReadExt;
 use zeroize::Zeroizing;
 
-use super::localtiles::{receive, Broke};
+use super::localtiles::receive_upload;
 use super::{bad, conflict, fail, kept, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, R};
 use crate::backup::{self, file, Auto, Last, Waiting, Wanted};
-use crate::export::{free_space, size_text};
+use crate::export::size_text;
 
 /// The address of the upload, whose body the guard does not read into memory (`to_the_end`).
 pub const UPLOAD: &str = "/api/settings/backup/upload";
@@ -316,25 +316,7 @@ pub async fn upload(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     if let Some(folder) = to.parent() {
         tokio::fs::create_dir_all(folder).await.map_err(|e| refused(fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The service cannot create {}: {e}", folder.display()))))?;
     }
-    let reserve = crate::export::Limits::default().free_bytes;
-    let room = free_space(&app.backups.data).map_or(u64::MAX, |free| free.saturating_sub(reserve));
-    let no_room = || conflict(format!("The disk of the service has not enough room for this file: {} stay free.", size_text(reserve)));
-    let said = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-    if said > room {
-        return Err(refused(no_room()));
-    }
-    let got = tokio::time::timeout(UPLOAD_WITHIN, receive(body, &part.0, UPLOAD_AT_MOST, room)).await.unwrap_or(Err(Broke::Silent));
-    if let Err(why) = got {
-        return Err(refused(match why {
-            Broke::TooLarge => fail(StatusCode::PAYLOAD_TOO_LARGE, "The file is too large for a backup."),
-            Broke::NoRoom => no_room(),
-            Broke::Cut => bad("The upload did not arrive complete."),
-            Broke::Silent => fail(StatusCode::REQUEST_TIMEOUT, "The upload did not arrive in time."),
-            Broke::Stopping => fail(StatusCode::SERVICE_UNAVAILABLE, "The service is stopping. Upload the file again after it has started."),
-            Broke::Disk(e) if e.kind() == std::io::ErrorKind::StorageFull => no_room(),
-            Broke::Disk(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be written: {e}")),
-        }));
-    }
+    receive_upload(&headers, body, &part.0, &app.backups.data, UPLOAD_AT_MOST, UPLOAD_WITHIN, "The file is too large for a backup.").await.map_err(refused)?;
     let mut magic = [0u8; file::MAGIC.len()];
     let begins = match tokio::fs::File::open(&part.0).await {
         Ok(mut from) => from.read_exact(&mut magic).await.is_ok() && magic == *file::MAGIC,

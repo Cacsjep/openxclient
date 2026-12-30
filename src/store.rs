@@ -55,6 +55,17 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STA
 /// sealed by an earlier version for the whole computer, and is sealed anew when it is read.
 pub(crate) const FOR_ACCOUNT: &str = "u1:";
 
+/// `plain` sealed by Windows for the account the service runs as, as base64: every secret that is stored. A secret
+/// that is found by its mark has `FOR_ACCOUNT` before it (5.15). None when Windows could not.
+pub(crate) fn seal(plain: &str) -> Option<String> {
+    win::protect(plain.as_bytes()).map(|bytes| B64.encode(bytes))
+}
+
+/// What `seal` sealed (without the mark); none when this account cannot read it, or nothing is in it.
+pub(crate) fn unseal(sealed: &str) -> Option<String> {
+    B64.decode(sealed).ok().and_then(|bytes| win::unprotect(&bytes)).and_then(|plain| String::from_utf8(plain).ok()).filter(|s| !s.is_empty())
+}
+
 /// What a write of a tile server or an assistant does with its key.
 pub enum KeyChange {
     Keep,
@@ -65,7 +76,7 @@ pub enum KeyChange {
 /// A new key as it is kept: sealed by Windows for the account the service runs as.
 fn sealed_key(key: &KeyChange) -> Result<Option<String>, String> {
     let KeyChange::Set(plain) = key else { return Ok(None) };
-    Ok(Some(format!("{FOR_ACCOUNT}{}", B64.encode(win::protect(plain.as_bytes()).ok_or("Windows could not encrypt the key for the account the service runs as")?))))
+    Ok(Some(format!("{FOR_ACCOUNT}{}", seal(plain).ok_or("Windows could not encrypt the key for the account the service runs as")?)))
 }
 
 /// What an entry of the activity is read from, in this order.
@@ -784,8 +795,7 @@ impl Store {
     /// A key sealed by `sealed_key` and kept in the settings under `name`, in plain text.
     fn unsealed_key(&self, name: &str) -> Option<String> {
         let stored = self.setting(name)?;
-        let sealed = stored.strip_prefix(FOR_ACCOUNT)?;
-        B64.decode(sealed).ok().and_then(|bytes| win::unprotect(&bytes)).and_then(|plain| String::from_utf8(plain).ok()).filter(|k| !k.is_empty())
+        unseal(stored.strip_prefix(FOR_ACCOUNT)?)
     }
 
     // ---------- AI assistants (`api\assistants.rs`): entries and keys as those of the tile servers, and one row of the settings for what the assistant may do.
@@ -925,7 +935,7 @@ impl Store {
         #[cfg(test)]
         tests::UNSEALED.with(|times| times.set(times.get() + 1));
         let (ours, sealed) = stored.strip_prefix(FOR_ACCOUNT).map_or((false, stored.as_str()), |rest| (true, rest));
-        let Some(plain) = B64.decode(sealed).ok().and_then(|bytes| win::unprotect(&bytes)).and_then(|plain| String::from_utf8(plain).ok()) else {
+        let Some(plain) = unseal(sealed) else {
             if !self.unreadable_said.swap(true, Ordering::Relaxed) {
                 crate::error!("The stored service account cannot be read by the account this service runs as now {}: the data folder was used under another account. Set the connection up again on the computer of the service.", crate::log::kv("account", &win::process_account()));
             }
@@ -950,7 +960,7 @@ impl Store {
             copy.password = self.connection().and_then(|c| c.password);
         }
         copy.password = match copy.password.filter(|p| !p.is_empty()) {
-            Some(plain) => Some(format!("{FOR_ACCOUNT}{}", B64.encode(win::protect(plain.as_bytes()).ok_or("Windows could not encrypt the password for the account the service runs as")?))),
+            Some(plain) => Some(format!("{FOR_ACCOUNT}{}", seal(&plain).ok_or("Windows could not encrypt the password for the account the service runs as")?)),
             None => None,
         };
         let json = serde_json::to_string(&copy).map_err(|e| e.to_string())?;

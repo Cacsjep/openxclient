@@ -44,7 +44,7 @@ use crate::lapse::{self, Timelapse};
 use crate::live::{self, Live};
 use crate::objectsearch::Tries;
 use crate::ptz::UserToken;
-use crate::recorders::OwnToken;
+use crate::recorders::{NotOpened, OwnToken};
 use crate::soundtrack::Track;
 use crate::xprotect::{self, XProtect};
 
@@ -2225,18 +2225,10 @@ impl Exports {
         let ask = job.token.lock().unwrap().clone().ok_or("The export has ended.")?;
         let own = OwnToken::get(&ask).await?;
         let (addresses, _) = live.recorders.addresses(&r).await?;
-        let io = imageserver::dial(&addresses, &r.host, r.tls, live.recorders.trust(), live.pace.dial).await.map_err(|e| crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why))?;
-        let mut client = client(io);
-        match tokio::time::timeout(live.pace.dial, client.connect(&own.token)).await {
-            Ok(Ok(Ok(()))) => Ok(Opened { client, own, recorder: r }),
-            Ok(Ok(Err(reason))) => {
-                if live::token_trouble(&reason) {
-                    own.refused().await;
-                }
-                Err(format!("{} refused the {what}: {}.", r.name, reason.replace(&own.token, "<token>").trim_end_matches('.')))
-            }
-            Ok(Err(_)) => Err(format!("The recording server has no recordings of this {what}: the {what} is disabled, or it closed the connection.")),
-            Err(_) => Err(format!("{} did not answer the request for recordings.", r.name)),
+        match crate::recorders::open_recordings(&r, &addresses, live.recorders.trust(), live.pace.dial, &own, what, client).await {
+            Ok(client) => Ok(Opened { client, own, recorder: r }),
+            Err(NotOpened::Unreached(text) | NotOpened::Refused(text) | NotOpened::Silent(text)) => Err(text),
+            Err(NotOpened::Closed) => Err(format!("The recording server has no recordings of this {what}: the {what} is disabled, or it closed the connection.")),
         }
     }
 

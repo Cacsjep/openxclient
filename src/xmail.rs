@@ -2,7 +2,6 @@
 //! and the sending over SMTP (crate lettre). The connector is in connectors.rs, the pictures come from
 //! live.rs, and the action is in xengine.rs.
 
-use std::net::SocketAddr;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -314,8 +313,7 @@ fn tls(server: &Server) -> Result<TlsParameters, Failed> {
         .map_err(|_| failed(TLS_FAILED, Miss::Connect))
 }
 
-/// Connected to an address of the host that may be called, by itself: a name cannot lead where its
-/// address could not be written.
+/// Connected to an address of the host that may be called (`xhttp::resolve`), by itself.
 async fn dial(server: &Server, hello: &ClientId) -> Result<AsyncSmtpConnection, Failed> {
     let unreachable = || failed(UNREACHABLE, Miss::Connect);
     let port = u16::try_from(server.port).map_err(|_| unreachable())?;
@@ -324,19 +322,15 @@ async fn dial(server: &Server, hello: &ClientId) -> Result<AsyncSmtpConnection, 
         return Err(unreachable());
     }
     let until = tokio::time::Instant::now() + CONNECT_WITHIN;
-    let found: Vec<SocketAddr> = tokio::net::lookup_host((server.host.as_str(), port)).await.map_err(|_| unreachable())?.filter(|a| xhttp::reachable(a.ip())).collect();
-    let mut last = unreachable();
-    for (at, address) in found.iter().enumerate() {
-        // One that is silent leaves the others their share of the time.
-        let share = until.saturating_duration_since(tokio::time::Instant::now()) / u32::try_from(found.len() - at).unwrap_or(1);
-        let implicit = if server.security == Security::Tls { Some(tls(server)?) } else { None };
-        match tokio::time::timeout(share, AsyncSmtpConnection::connect_tokio1(*address, None, hello, implicit, None)).await {
-            Ok(Ok(conn)) => return Ok(conn),
-            Err(_) => last = failed(SILENT, Miss::Silent),
-            Ok(Err(e)) => last = connect_failed(&e, server.security == Security::Tls),
-        }
+    let found = xhttp::resolve(&server.host, port).await.map_err(|_| unreachable())?;
+    if found.is_empty() {
+        return Err(unreachable());
     }
-    Err(last)
+    let implicit = if server.security == Security::Tls { Some(tls(server)?) } else { None };
+    xhttp::in_turn(&found, until, |address| AsyncSmtpConnection::connect_tokio1(address, None, hello, implicit.clone(), None)).await.map_err(|last| match last {
+        Some(e) => connect_failed(&e, server.security == Security::Tls),
+        None => failed(SILENT, Miss::Silent),
+    })
 }
 
 /// Connected, encrypted as the connector says and signed in. Nothing, above all no password, goes

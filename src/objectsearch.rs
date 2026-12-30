@@ -28,14 +28,14 @@ use futures::future::BoxFuture;
 use futures::StreamExt;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
-use tokio::time::{timeout, Instant};
+use tokio::time::Instant;
 
 use crate::archive::{wire, Collector, Shot, LOCKED};
 use crate::imageserver::{self, Client, Picture};
 use crate::live::{self, Allowed, Browser, Config, Feed, Live, Out, Stored};
 use crate::privacy::{self, Mask};
 use crate::ptz::UserToken;
-use crate::recorders::OwnToken;
+use crate::recorders::{open_recordings, NotOpened, OwnToken};
 
 /// Connections that run at once: of one user, and of everyone. Apart from the Archive's sessions. The page reads one
 /// search over two connections, as one gives fewer pictures than its model takes (objects-worker.js).
@@ -377,22 +377,16 @@ impl Reading {
         let r = live.place(&camera).await.map_err(|(_, text)| Halt::Said(text))?.recorder;
         let mut own = OwnToken::get(&self.asked.token).await.map_err(Halt::Said)?;
         let (addresses, _) = live.recorders.addresses(&r).await.map_err(Halt::Said)?;
-        let io = imageserver::dial(&addresses, &r.host, r.tls, live.recorders.trust(), live.pace.dial).await.map_err(|e| {
-            live.forget(&camera);
-            Halt::Broke(crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why))
-        })?;
-        let mut client = Client::playback(io, &camera, Picture::Raw);
-        match timeout(live.pace.dial, client.connect(&own.token)).await {
-            Ok(Ok(Ok(()))) => {}
-            Ok(Ok(Err(reason))) => {
-                if live::token_trouble(&reason) {
-                    own.refused().await;
-                }
-                return Err(Halt::Said(format!("{} refused the camera: {}.", r.name, reason.replace(&own.token, "<token>").trim_end_matches('.'))));
+        let mut client = match open_recordings(&r, &addresses, live.recorders.trust(), live.pace.dial, &own, "camera", |io| Client::playback(io, &camera, Picture::Raw)).await {
+            Ok(client) => client,
+            Err(NotOpened::Unreached(why)) => {
+                live.forget(&camera);
+                return Err(Halt::Broke(why));
             }
-            Ok(Err(_)) => return Err(Halt::Said("The recording server has no recordings of this camera to show: the camera is disabled, or it closed the connection.".into())),
-            Err(_) => return Err(Halt::Broke(format!("{} did not answer the request for recordings.", r.name))),
-        }
+            Err(NotOpened::Refused(why)) => return Err(Halt::Said(why)),
+            Err(NotOpened::Closed) => return Err(Halt::Said("The recording server has no recordings of this camera to show: the camera is disabled, or it closed the connection.".into())),
+            Err(NotOpened::Silent(why)) => return Err(Halt::Broke(why)),
+        };
         let (from, to) = (self.asked.from, self.asked.to);
         while let Some(&(begin, stretch_end)) = stretches.get(*next) {
             let mut request = client.goto(u64::try_from(begin.max(from).max(self.last.map_or(0, |t| t.saturating_add(1)))).unwrap_or(0)).await.map_err(Halt::Broke)?;
@@ -510,6 +504,7 @@ mod tests {
 
     use super::*;
     use crate::live::tests::{bench, own, CAMERA};
+    use tokio::time::timeout;
 
     type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 

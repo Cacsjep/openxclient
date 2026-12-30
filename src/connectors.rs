@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::points::{Now, Points, What};
 use crate::store::Store;
-use crate::xhttp;
+use crate::xhttp::{self, KeptFor};
 use crate::xmail;
 use crate::xmodbus::{device_of, Target};
 use crate::xmqtt;
@@ -70,15 +70,17 @@ pub struct Mqtt {
 }
 
 impl Mqtt {
-    /// A kept password belongs to the broker, the user and the check of the certificate it was typed
-    /// for: another broker, or whoever stands in for one once the connection is open, must not get it.
+    fn kept_for(&self) -> KeptFor<'_, String> {
+        KeptFor { server: device_of(&self.host, self.port), user: &self.user, encrypted: self.tls, any_certificate: self.any_certificate }
+    }
+
+    /// A kept password does not follow the connector where `KeptFor` does not allow it.
     fn keep(&mut self, old: Option<&Mqtt>) -> Result<(), &'static str> {
         if self.user.is_empty() {
             return Ok(());
         }
         let old = old.filter(|o| !o.secret.sealed.is_empty());
-        let other = |o: &Mqtt| device_of(&o.host, o.port) != device_of(&self.host, self.port) || o.user != self.user || (o.tls && !self.tls) || (self.any_certificate && !o.any_certificate);
-        if self.secret.value.is_empty() && old.is_some_and(other) {
+        if self.secret.value.is_empty() && old.is_some_and(|o| !o.kept_for().allows(&self.kept_for())) {
             return Err(PASSWORD_AGAIN);
         }
         self.secret.keep(old.map(|o| &o.secret));
@@ -111,16 +113,18 @@ impl Default for Email {
 }
 
 impl Email {
-    /// As `Mqtt::keep`: the password belongs to the server, the user, the encryption and the check
-    /// of the certificate it was typed for.
+    /// STARTTLS and TLS count alike: neither sends the password unencrypted.
+    fn kept_for(&self) -> KeptFor<'_, String> {
+        KeptFor { server: device_of(&self.host, self.port), user: &self.user, encrypted: self.security != xmail::Security::None, any_certificate: self.any_certificate }
+    }
+
+    /// As `Mqtt::keep`.
     fn keep(&mut self, old: Option<&Email>) -> Result<(), &'static str> {
         if self.user.is_empty() {
             return Ok(());
         }
         let old = old.filter(|o| !o.secret.sealed.is_empty());
-        let plain = |e: &Email| e.security == xmail::Security::None;
-        let other = |o: &Email| device_of(&o.host, o.port) != device_of(&self.host, self.port) || o.user != self.user || (!plain(o) && plain(self)) || (self.any_certificate && !o.any_certificate);
-        if self.secret.value.is_empty() && old.is_some_and(other) {
+        if self.secret.value.is_empty() && old.is_some_and(|o| !o.kept_for().allows(&self.kept_for())) {
             return Err(PASSWORD_AGAIN);
         }
         self.secret.keep(old.map(|o| &o.secret));

@@ -16,7 +16,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use axum::http::Method;
-use base64::Engine;
 use chrono::{DateTime, Local, Utc};
 use rusqlite::config::DbConfig;
 use rusqlite::limits::Limit;
@@ -31,7 +30,7 @@ use zeroize::{Zeroize, Zeroizing};
 use self::file::{Reader, Writer};
 use crate::api::AppState;
 use crate::export::{free_space, size_text};
-use crate::store::{Store, FOR_ACCOUNT};
+use crate::store::{seal, unseal, Store, FOR_ACCOUNT};
 
 // ---------- what goes where
 
@@ -111,7 +110,6 @@ const VALUE_AT_MOST: i32 = 128 * 1024 * 1024;
 const JSON_AT_MOST: usize = 32 * 1024 * 1024;
 /// How long reading the database out of a file may take: a view in it could run for ever. The secrets have as long.
 const READ_WITHIN: Duration = Duration::from_secs(600);
-const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
 fn sql(e: rusqlite::Error) -> String {
     format!("A database could not be worked on: {e}")
@@ -220,13 +218,7 @@ impl Drop for SecretAt {
     }
 }
 
-fn unseal(sealed: &str) -> Option<String> {
-    B64.decode(sealed).ok().and_then(|bytes| crate::win::unprotect(&bytes)).and_then(|plain| String::from_utf8(plain).ok()).filter(|s| !s.is_empty())
-}
-
-fn seal(plain: &str) -> Result<String, String> {
-    crate::win::protect(plain.as_bytes()).map(|bytes| B64.encode(bytes)).ok_or_else(|| "Windows could not encrypt a secret for the account the service runs as.".into())
-}
+const CANNOT_SEAL: &str = "Windows could not encrypt a secret for the account the service runs as.";
 
 /// Every object with a non-empty `sealed`, at any depth: its pointer and what it holds (none when this account cannot
 /// read it). The sealed text is taken out on the way, so that a backup holds none of this computer's.
@@ -738,7 +730,7 @@ fn copy_settings(from: &Connection, to: &Connection) -> Result<(), String> {
 
 /// Seals a secret for this computer at its place.
 fn put_back(db: &Connection, secret: &SecretAt) -> Result<(), String> {
-    let sealed = seal(&secret.plain)?;
+    let sealed = seal(&secret.plain).ok_or(CANNOT_SEAL)?;
     if secret.table == "settings" {
         if key_policy(&secret.id) == Policy::Stays {
             return Ok(());
@@ -1033,7 +1025,7 @@ impl Auto {
     }
 
     pub fn set_password(&mut self, plain: &str) -> Result<(), String> {
-        self.password = format!("{FOR_ACCOUNT}{}", seal(plain)?);
+        self.password = format!("{FOR_ACCOUNT}{}", seal(plain).ok_or(CANNOT_SEAL)?);
         Ok(())
     }
 }

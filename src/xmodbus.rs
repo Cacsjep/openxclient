@@ -3,7 +3,7 @@
 //! stranger: never more than a frame may have, every length checked.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -530,21 +530,11 @@ async fn connect(host: &str, port: u32) -> Result<TcpStream, Fault> {
         return Err(link(NOT_CALLABLE));
     }
     let port = u16::try_from(port).map_err(|_| link(NOT_CALLABLE))?;
-    let found = tokio::time::timeout(RESOLVE_WITHIN, tokio::net::lookup_host((host, port))).await.map_err(|_| link(NO_NAME))?.map_err(|_| link(NO_NAME))?;
-    // A name cannot lead where its address could not be written.
-    let found: Vec<SocketAddr> = found.filter(|a| xhttp::reachable(a.ip())).collect();
+    let found = tokio::time::timeout(RESOLVE_WITHIN, xhttp::resolve(host, port)).await.map_err(|_| link(NO_NAME))?.map_err(|_| link(NO_NAME))?;
     if found.is_empty() {
         return Err(link(NOT_CALLABLE));
     }
-    let first_that_takes = async {
-        for address in found {
-            if let Ok(stream) = TcpStream::connect(address).await {
-                return Some(stream);
-            }
-        }
-        None
-    };
-    tokio::time::timeout(CONNECT_WITHIN, first_that_takes).await.ok().flatten().ok_or_else(|| link(UNREACHABLE))
+    xhttp::dial(&found, CONNECT_WITHIN).await.ok_or_else(|| link(UNREACHABLE))
 }
 
 async fn exchange(stream: &mut TcpStream, transaction: u16, unit: u8, ask: &Ask) -> Result<Vec<u16>, Fault> {

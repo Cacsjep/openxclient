@@ -20,10 +20,10 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
-use super::dashboards::{role_names, roles_of, seen_by, shared_with};
+use super::dashboards::{role_names, roles_of, seen_by, shared_with, shares};
 use super::find::{self, Thing};
 use super::maps::{sent_as_bytes, sniff};
-use super::{bad, conflict, cookie, fail, kept, name_of, not_found, not_too_often, note, note_refused, same_origin, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
+use super::{bad, changed_meanwhile, conflict, cookie, fail, from_to, kept, name_of, not_found, not_too_often, note, note_refused, same_origin, ApiError, App, Me, Who, NAME_AT_MOST, R};
 use crate::forums::{self as model, Block, Entity, Forum, Known, Listed, Page, Post, Tag, Thread, Told, Written, KINDS};
 use crate::live::{Ask, Browser, Recheck, GOING_AWAY, STOPPING};
 use crate::metadata::Seat;
@@ -101,11 +101,11 @@ struct Seer {
 
 impl Seer {
     fn writes(&self, f: &Forum) -> bool {
-        self.roles.as_ref().is_none_or(|mine| f.write.iter().any(|r| mine.contains(r)))
+        shares(&self.roles, &f.write)
     }
 
     fn reads(&self, f: &Forum) -> bool {
-        self.writes(f) || self.roles.as_ref().is_some_and(|mine| f.read.iter().any(|r| mine.contains(r)))
+        self.writes(f) || shares(&self.roles, &f.read)
     }
 }
 
@@ -456,11 +456,10 @@ fn words(f: &Forum, names: &HashMap<String, String>) -> String {
 }
 
 fn changes(before: &Forum, after: &Forum, names: &HashMap<String, String>) -> Vec<String> {
-    let quoted = |v: &str| json!(cut(v, 200)).to_string();
     let mut parts = vec![];
     let mut said = |what: &str, old: String, new: String| {
         if old != new {
-            parts.push(format!("{what}: {} -> {}", quoted(&old), quoted(&new)));
+            parts.push(from_to(what, &old, &new));
         }
     };
     said("name", before.name.clone(), after.name.clone());
@@ -477,10 +476,6 @@ fn name_taken(all: &[Forum], f: &Forum) -> Result<(), ApiError> {
         return Err(conflict(format!("A forum named “{}” exists already.", f.name)));
     }
     Ok(())
-}
-
-fn changed_meanwhile() -> ApiError {
-    conflict(format!("{FORUM} was changed by somebody else meanwhile. {OPEN_AGAIN}"))
 }
 
 /// `GET /api/viewitems/forums`.
@@ -544,7 +539,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let before = app.store.forum(id).ok_or_else(|| not_found(FORUM))?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Forum changed", &before.name, &e); e };
     if asked.modified.is_some_and(|seen| seen != before.modified) {
-        return Err(refused(changed_meanwhile()));
+        return Err(refused(changed_meanwhile(FORUM)));
     }
     let names = role_names(&app, &me).await.map_err(refused)?;
     let mut f = shaped(asked, &before, &names).map_err(refused)?;
@@ -557,7 +552,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         let all = app.store.forums();
         match all.iter().find(|x| x.id == id) {
             None => Err(not_found(FORUM)),
-            Some(now) if now.modified != before.modified => Err(changed_meanwhile()),
+            Some(now) if now.modified != before.modified => Err(changed_meanwhile(FORUM)),
             _ => name_taken(&all, &f).and_then(|()| kept(app.store.try_save_forum(&mut f))),
         }
     };
@@ -877,7 +872,7 @@ pub struct Edit {
 }
 
 fn post_changed() -> ApiError {
-    conflict(format!("This post was changed by somebody else meanwhile. {OPEN_AGAIN}"))
+    changed_meanwhile("This post")
 }
 
 /// `PUT /api/viewing/forums/posts/{id}`: the author alone, also an administrator changes nobody else's words.
@@ -1024,7 +1019,7 @@ pub async fn head(State(app): State<App>, Extension(Who(who)): Extension<Who>, E
         let _editing = s.editing();
         let (before, from) = still_writes(s, &writer, id)?;
         if before.rev != asked.rev {
-            return Err(conflict(format!("This thread was changed by somebody else meanwhile. {OPEN_AGAIN}")));
+            return Err(changed_meanwhile("This thread"));
         }
         let mut t = before.clone();
         if let Some(title) = &asked.title {

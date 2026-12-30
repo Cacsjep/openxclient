@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use super::points::{values_of, VALUES_A_MINUTE};
-use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
+use super::{bad, changed_meanwhile, conflict, fail, from_to, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::models::{counted, cut, Dashboard};
 use crate::points::{valid, VALUE_BOUNDS};
 
@@ -362,8 +362,9 @@ pub(super) async fn roles_of(app: &App, me: &Me) -> Result<Option<HashSet<String
     Ok(Some(all.into_iter().filter(|m| m.sid == sid).map(|m| m.role_id.to_lowercase()).collect()))
 }
 
-fn sees(d: &Dashboard, roles: &Option<HashSet<String>>) -> bool {
-    roles.as_ref().is_none_or(|mine| d.roles.iter().any(|r| mine.contains(r)))
+/// Whether a user of the roles `mine` (`roles_of`; None for an administrator) sees what is shared with the roles `with`.
+pub(super) fn shares(mine: &Option<HashSet<String>>, with: &[String]) -> bool {
+    mine.as_ref().is_none_or(|mine| with.iter().any(|r| mine.contains(r)))
 }
 
 /// `GET /api/viewing/dashboards`: the dashboards this user sees, without their widgets.
@@ -372,7 +373,7 @@ pub async fn seen(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     let roles = roles_of(&app, &me).await?;
     let store = app.store.clone();
     let heads = tokio::task::spawn_blocking(move || store.dashboard_heads()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The dashboards could not be read"))?;
-    let items: Vec<Value> = heads.into_iter().filter(|(_, _, of)| roles.as_ref().is_none_or(|mine| of.iter().any(|r| mine.contains(r)))).map(|(id, name, _)| json!({ "id": id, "name": name })).collect();
+    let items: Vec<Value> = heads.into_iter().filter(|(_, _, of)| shares(&roles, of)).map(|(id, name, _)| json!({ "id": id, "name": name })).collect();
     Ok(Json(json!({ "items": items })))
 }
 
@@ -380,7 +381,7 @@ pub async fn seen(State(app): State<App>, Extension(me): Extension<Me>) -> R {
 async fn shared_to(app: &App, me: &Me, id: Uuid) -> Result<Dashboard, ApiError> {
     let store = app.store.clone();
     let d = tokio::task::spawn_blocking(move || store.dashboard(id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The dashboard could not be read"))?.ok_or_else(|| not_found(WHAT))?;
-    if !sees(&d, &roles_of(app, me).await?) {
+    if !shares(&roles_of(app, me).await?, &d.roles) {
         return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
     }
     Ok(d)
@@ -434,7 +435,7 @@ pub(super) async fn put_in(app: &App, me: &Me, ids: &[Uuid]) -> Result<Vec<Strin
     let roles = roles_of(app, me).await?;
     ids.iter().map(|id| {
         let d = app.store.dashboard(*id).ok_or_else(|| not_found(WHAT))?;
-        if sees(&d, &roles) { Ok(d.name) } else { Err(fail(StatusCode::FORBIDDEN, NOT_SHARED)) }
+        if shares(&roles, &d.roles) { Ok(d.name) } else { Err(fail(StatusCode::FORBIDDEN, NOT_SHARED)) }
     }).collect()
 }
 
@@ -518,18 +519,17 @@ fn words(d: &Dashboard, names: &HashMap<String, String>) -> String {
 
 /// What a change changed, in words.
 fn changes(before: &Dashboard, after: &Dashboard, names: &HashMap<String, String>) -> Vec<String> {
-    let quoted = |v: &str| json!(cut(v, 200)).to_string();
     let mut parts = vec![];
     if before.name != after.name {
-        parts.push(format!("name: {} -> {}", quoted(&before.name), quoted(&after.name)));
+        parts.push(from_to("name", &before.name, &after.name));
     }
     if before.roles != after.roles {
-        parts.push(format!("seen by: {} -> {}", quoted(&seen_by(&before.roles, names)), quoted(&seen_by(&after.roles, names))));
+        parts.push(from_to("seen by", &seen_by(&before.roles, names), &seen_by(&after.roles, names)));
     }
     if before.widgets != after.widgets {
         let list = |d: &Dashboard| d.widgets.iter().map(widget_words).collect::<Vec<_>>().join(", ");
         let (old, new) = (list(before), list(after));
-        parts.push(if old == new { "widgets: placed or set anew".to_string() } else { format!("widgets: {} -> {}", quoted(&old), quoted(&new)) });
+        parts.push(if old == new { "widgets: placed or set anew".to_string() } else { from_to("widgets", &old, &new) });
     }
     parts
 }
@@ -591,7 +591,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         let all = app.store.dashboards();
         match all.iter().find(|x| x.id == id) {
             None => Err(not_found(WHAT)),
-            Some(now) if now.modified != before.modified => Err(conflict(format!("{WHAT} was changed by somebody else meanwhile. {OPEN_AGAIN}"))),
+            Some(now) if now.modified != before.modified => Err(changed_meanwhile(WHAT)),
             _ if all.iter().any(|x| x.id != id && x.name.eq_ignore_ascii_case(&d.name)) => Err(conflict(format!("A dashboard named “{}” exists already.", d.name))),
             _ => kept(app.store.try_save_dashboard(&mut d)),
         }
@@ -621,8 +621,12 @@ pub async fn copy(State(app): State<App>, Extension(Who(who)): Extension<Who>, E
 /// `DELETE /api/viewitems/dashboards/{id}`. Cells of views that name it say it is gone.
 pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "dashboard changes", CHANGES_A_MINUTE)?;
-    let d = app.store.dashboard(id).ok_or_else(|| not_found(WHAT))?;
-    let written = kept(app.store.try_delete_dashboard(id));
+    // Under the lock of a change: one that read it before would write it back.
+    let (d, written) = {
+        let _editing = app.store.editing();
+        let d = app.store.dashboard(id).ok_or_else(|| not_found(WHAT))?;
+        (d, kept(app.store.try_delete_dashboard(id)))
+    };
     note(&app, &who, "Dashboard deleted", &d.name, &written);
     written?;
     super::done()

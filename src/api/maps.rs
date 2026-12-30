@@ -15,9 +15,9 @@ use serde::Deserialize;
 use serde_json::{json, Map as Object, Value};
 use uuid::Uuid;
 
-use super::dashboards::{point_colour, point_icon, role_names, roles_of, PLATFORM_ITEM};
+use super::dashboards::{point_colour, point_icon, role_names, roles_of, seen_by, shared_with, shares, PLATFORM_ITEM};
 use super::points::{values_of, VALUES_A_MINUTE};
-use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
+use super::{bad, changed_meanwhile, conflict, fail, from_to, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::dxf;
 use crate::models::{counted, cut, Map};
 
@@ -69,7 +69,6 @@ const AREA_COLOURS: [&str; 6] = ["#4aa3ff", "#2ec4b6", "#b07cff", "#ff7ab8", "#f
 /// The radius of a circle area: a fraction of the width of the picture on a floor plan, metres on a geographic map.
 const RADIUS_AT_MOST_PLAN: f64 = 1.0;
 const RADIUS_AT_MOST_GEO: f64 = 100_000.0;
-const ROLES_AT_MOST: usize = 500;
 /// What one map may take of the database: 5000 cameras with their cones are about 1.2 MiB. Below the 2 MiB axum takes of a request.
 const BYTES_AT_MOST: usize = 1536 * 1024;
 /// The longest view cone of a camera: a fraction of the width of the picture on a floor plan, metres on a geographic map.
@@ -482,15 +481,11 @@ pub(super) async fn put_in(app: &App, me: &Me, ids: &[Uuid]) -> Result<(), ApiEr
     let heads = tokio::task::spawn_blocking(move || store.map_heads()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The maps could not be read"))?;
     for id in ids {
         let (_, _, _, of) = heads.iter().find(|(known, ..)| known == id).ok_or_else(|| not_found(WHAT))?;
-        if !sees(of, &roles) {
+        if !shares(&roles, of) {
             return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
         }
     }
     Ok(())
-}
-
-fn sees(roles: &[String], mine: &Option<HashSet<String>>) -> bool {
-    mine.as_ref().is_none_or(|mine| roles.iter().any(|r| mine.contains(r)))
 }
 
 /// `GET /api/viewing/maps`: the maps this user sees, without their items.
@@ -499,7 +494,7 @@ pub async fn seen(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     let roles = roles_of(&app, &me).await?;
     let store = app.store.clone();
     let heads = tokio::task::spawn_blocking(move || store.map_heads()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The maps could not be read"))?;
-    let items: Vec<Value> = heads.into_iter().filter(|(_, _, _, of)| sees(of, &roles)).map(|(id, name, kind, _)| json!({ "id": id, "name": name, "kind": kind })).collect();
+    let items: Vec<Value> = heads.into_iter().filter(|(_, _, _, of)| shares(&roles, of)).map(|(id, name, kind, _)| json!({ "id": id, "name": name, "kind": kind })).collect();
     Ok(Json(json!({ "items": items })))
 }
 
@@ -508,7 +503,7 @@ async fn shared_to(app: &App, me: &Me, id: Uuid) -> Result<(Map, Option<HashSet<
     let store = app.store.clone();
     let m = tokio::task::spawn_blocking(move || store.map(id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The map could not be read"))?.ok_or_else(|| not_found(WHAT))?;
     let roles = roles_of(app, me).await?;
-    if !sees(&m.roles, &roles) {
+    if !shares(&roles, &m.roles) {
         return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
     }
     Ok((m, roles))
@@ -575,7 +570,7 @@ fn for_viewer(mut items: Value, seen: Option<&crate::milestone::Visible>, roles:
             let target = l["target"].as_str().unwrap_or("").to_lowercase();
             let (gone, open) = match maps.get(&target) {
                 None => (true, false),
-                Some(of) => (false, sees(of, roles)),
+                Some(of) => (false, shares(roles, of)),
             };
             if let Some(named) = l["start"]["place"].as_str().map(str::to_string) {
                 let at = places.get(&target).and_then(Value::as_array).and_then(|all| all.iter().find(|p| p["id"] == json!(named)));
@@ -634,31 +629,12 @@ fn shaped(asked: Asked, before: &Map, names: &HashMap<String, String>, making: b
         Some(k) if KINDS.contains(&k) => return Err(bad("The kind of a map cannot be changed.")),
         _ => return Err(bad("A map is a floor plan or a geographic map.")),
     };
-    let mut roles: Vec<String> = vec![];
-    for r in asked.roles.unwrap_or_else(|| before.roles.clone()) {
-        if roles.len() >= ROLES_AT_MOST {
-            return Err(bad(format!("A map names at most {ROLES_AT_MOST} roles.")));
-        }
-        let id = Uuid::parse_str(r.trim()).map(|u| u.to_string()).map_err(|_| bad("A role is named by its id."))?;
-        if !names.contains_key(&id) && !before.roles.contains(&id) {
-            return Err(bad("A role of this map is not known to Milestone. Choose it again."));
-        }
-        if names.contains_key(&id) && !roles.contains(&id) {
-            roles.push(id);
-        }
-    }
+    let roles = shared_with(asked.roles, &before.roles, names, "A map", "map")?;
     let items = match asked.items {
         None => before.items.clone(),
         Some(v) => checked(&v, &kind).map_err(bad)?,
     };
     Ok(Map { id: before.id, name, kind, roles, items, picture: before.picture.clone(), drawing: before.drawing, modified: before.modified })
-}
-
-fn seen_by(m: &Map, names: &HashMap<String, String>) -> String {
-    if m.roles.is_empty() {
-        return "administrators only".into();
-    }
-    m.roles.iter().map(|r| names.get(r).cloned().unwrap_or_else(|| r.clone())).collect::<Vec<_>>().join(", ")
 }
 
 fn kind_words(kind: &str) -> &'static str {
@@ -667,7 +643,7 @@ fn kind_words(kind: &str) -> &'static str {
 
 /// A map in words, for Activity: "floor plan, seen by Guards; 3 cameras, 1 link".
 fn words(m: &Map, names: &HashMap<String, String>) -> String {
-    let mut said = format!("{}, seen by {}; {}, {}, {}", kind_words(&m.kind), seen_by(m, names), counted(count_of(m, "cameras"), "camera"), counted(count_of(m, "links"), "link"), counted(count_of(m, "areas"), "area"));
+    let mut said = format!("{}, seen by {}; {}, {}, {}", kind_words(&m.kind), seen_by(&m.roles, names), counted(count_of(m, "cameras"), "camera"), counted(count_of(m, "links"), "link"), counted(count_of(m, "areas"), "area"));
     for (key, word) in [("things", "other item"), ("points", "data point")] {
         if count_of(m, key) > 0 {
             said += &format!(", {}", counted(count_of(m, key), word));
@@ -678,13 +654,12 @@ fn words(m: &Map, names: &HashMap<String, String>) -> String {
 
 /// What a change changed, in words.
 fn changes(before: &Map, after: &Map, names: &HashMap<String, String>) -> Vec<String> {
-    let quoted = |v: &str| json!(cut(v, 200)).to_string();
     let mut parts = vec![];
     if before.name != after.name {
-        parts.push(format!("name: {} -> {}", quoted(&before.name), quoted(&after.name)));
+        parts.push(from_to("name", &before.name, &after.name));
     }
     if before.roles != after.roles {
-        parts.push(format!("seen by: {} -> {}", quoted(&seen_by(before, names)), quoted(&seen_by(after, names))));
+        parts.push(from_to("seen by", &seen_by(&before.roles, names), &seen_by(&after.roles, names)));
     }
     if before.items != after.items {
         let n = |k: &str| (count_of(before, k), count_of(after, k));
@@ -768,10 +743,6 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     Ok(Json(json!(m)))
 }
 
-fn changed_meanwhile() -> ApiError {
-    conflict(format!("{WHAT} was changed by somebody else meanwhile. {OPEN_AGAIN}"))
-}
-
 /// `PUT /api/viewitems/maps/{id}`: a map changed.
 pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(mut asked): Json<Asked>) -> R {
     not_too_often(&me.user, "map changes", CHANGES_A_MINUTE)?;
@@ -793,7 +764,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         let _editing = app.store.editing();
         match app.store.map(id) {
             None => Err(not_found(WHAT)),
-            Some(now) if now.modified != before.modified => Err(changed_meanwhile()),
+            Some(now) if now.modified != before.modified => Err(changed_meanwhile(WHAT)),
             _ if app.store.map_heads().iter().any(|x| x.0 != id && x.1.eq_ignore_ascii_case(&m.name)) => Err(conflict(format!("A map named “{}” exists already.", m.name))),
             _ => kept(app.store.try_save_map(&mut m)).and_then(|()| {
                 for other in app.store.map_heads().into_iter().map(|h| h.0).filter(|x| !renamed.is_empty() && *x != id) {
@@ -1023,7 +994,7 @@ pub async fn picture_put(State(app): State<App>, Extension(Who(who)): Extension<
         let has = old > 0;
         match store.map(id) {
             None => Err(not_found(WHAT)),
-            Some(m) if m.modified != seen => Err(changed_meanwhile()),
+            Some(m) if m.modified != seen => Err(changed_meanwhile(WHAT)),
             Some(_) if !has && count >= PICTURES_COUNT_AT_MOST => Err(conflict(format!("There are {PICTURES_COUNT_AT_MOST} pictures already, the most there may be."))),
             Some(_) if size - old + i64::try_from(bytes.len()).unwrap_or(i64::MAX) > PICTURES_AT_MOST => Err(conflict("The pictures of the floor plans take as much room as they may. Remove one first.")),
             Some(mut m) => {
@@ -1047,7 +1018,7 @@ pub async fn picture_remove(State(app): State<App>, Extension(Who(who)): Extensi
         let _editing = app.store.editing();
         match app.store.map(id) {
             None => Err(not_found(WHAT)),
-            Some(m) if m.modified != seen => Err(changed_meanwhile()),
+            Some(m) if m.modified != seen => Err(changed_meanwhile(WHAT)),
             Some(mut m) => {
                 (m.picture, m.drawing) = (String::new(), false);
                 kept(app.store.try_save_map_with_picture(&mut m, None)).map(|()| m)
@@ -1065,7 +1036,7 @@ pub async fn picture_seen(State(app): State<App>, Extension(me): Extension<Me>, 
     not_too_often(&me.user, "map pictures", PICTURES_A_MINUTE)?;
     let m = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
     let roles = roles_of(&app, &me).await?;
-    if !sees(&m.roles, &roles) {
+    if !shares(&roles, &m.roles) {
         return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
     }
     let tag = format!("\"{}\"", m.picture);

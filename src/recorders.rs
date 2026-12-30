@@ -396,6 +396,37 @@ impl OwnToken {
     }
 }
 
+/// Why a connection for recordings was not made.
+pub enum NotOpened {
+    /// No socket to the recording server: the sentence.
+    Unreached(String),
+    /// It said no: the sentence.
+    Refused(String),
+    /// It closed the connection, as it does for a device that is disabled or that it does not know.
+    Closed,
+    /// It did not answer `connect` in time: the sentence.
+    Silent(String),
+}
+
+/// A connection to a recording server for what it recorded of a device: the socket, `connect` with the user's token
+/// and what it answered, each within `within`. A refusal of the token gets another one for the next connection.
+/// `what` names the device in the sentence of a refusal.
+pub async fn open_recordings(r: &Recorder, addresses: &[SocketAddr], trust: Trust, within: Duration, own: &OwnToken, what: &str, client: impl FnOnce(Box<dyn crate::imageserver::Io>) -> crate::imageserver::Client) -> Result<crate::imageserver::Client, NotOpened> {
+    let io = crate::imageserver::dial(addresses, &r.host, r.tls, trust, within).await.map_err(|e| NotOpened::Unreached(unreachable(&r.name, &r.uri, e.timed_out, &e.why)))?;
+    let mut client = client(io);
+    match tokio::time::timeout(within, client.connect(&own.token)).await {
+        Ok(Ok(Ok(()))) => Ok(client),
+        Ok(Ok(Err(reason))) => {
+            if crate::live::token_trouble(&reason) {
+                own.refused().await;
+            }
+            Err(NotOpened::Refused(format!("{} refused the {what}: {}.", r.name, reason.replace(&own.token, "<token>").trim_end_matches('.'))))
+        }
+        Ok(Err(_)) => Err(NotOpened::Closed),
+        Err(_) => Err(NotOpened::Silent(format!("{} did not answer the request for recordings.", r.name))),
+    }
+}
+
 /// A place among the six requests the management server gets at once (`MAX_PARALLEL` of
 /// milestone.rs), held until it is dropped: the sign-in for the recording servers counts
 /// among them like every other request.

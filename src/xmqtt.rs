@@ -5,13 +5,11 @@
 //! length checked. The connection that is held open is in xengine/mqtt.rs.
 
 use std::collections::{BTreeMap, HashSet};
-use std::net::SocketAddr;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 use uuid::Uuid;
 
 use crate::imageserver::Io;
@@ -811,10 +809,8 @@ async fn socket(broker: &Broker) -> Result<Box<dyn Io>, Failed> {
     if broker.host.is_empty() {
         return Err(UNREACHABLE.into());
     }
-    let found = tokio::net::lookup_host((broker.host.as_str(), port)).await.map_err(|_| UNREACHABLE)?;
-    // A name cannot lead where its address could not be written.
-    let found: Vec<SocketAddr> = found.filter(|a| xhttp::reachable(a.ip())).collect();
-    let tcp = TcpStream::connect(found.as_slice()).await.map_err(|_| UNREACHABLE)?;
+    let found = xhttp::resolve(&broker.host, port).await.map_err(|_| UNREACHABLE)?;
+    let tcp = xhttp::dial(&found, WITHIN).await.ok_or(UNREACHABLE)?;
     let _ = tcp.set_nodelay(true);
     if !broker.tls {
         return Ok(Box::new(tcp));

@@ -653,6 +653,12 @@ impl Why for String {
     }
 }
 
+/// One changed text in words for Activity, each cut and quoted: `name: "Gate" -> "Gates"`.
+fn from_to(what: &str, old: &str, new: &str) -> String {
+	let quoted = |v: &str| json!(cut(v, 200)).to_string();
+	format!("{what}: {} -> {}", quoted(old), quoted(new))
+}
+
 /// The longest reason in an entry of Activity.
 const WHY_AT_MOST: usize = 600;
 
@@ -2990,6 +2996,11 @@ struct Saved<T> {
 }
 
 pub(crate) const OPEN_AGAIN: &str = "Open it again to see it as it is now, and make the change there.";
+
+/// A write from something that was written again since it was read.
+fn changed_meanwhile(what: &str) -> ApiError {
+	conflict(format!("{what} was changed by somebody else meanwhile. {OPEN_AGAIN}"))
+}
 
 /// The `modified` a change must name: what the page read. Without it the check of `unchanged_since` would not run.
 pub(crate) fn must_name_modified(seen: Option<DateTime<Utc>>) -> Result<DateTime<Utc>, ApiError> {

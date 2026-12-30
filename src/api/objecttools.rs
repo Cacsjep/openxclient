@@ -19,10 +19,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::io::AsyncReadExt;
 
-use super::localtiles::{receive, Broke};
+use super::localtiles::receive_upload;
 use super::viewing::{camera_id, may, still_played};
 use super::{bad, conflict, cookie, fail, kept, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NO_PLAYBACK, R};
-use crate::export::{free_space, size_text};
+use crate::export::size_text;
 use crate::objectsearch::{Asked, Note, Refused};
 
 /// The address of the upload, whose body the guard does not read into memory (`to_the_end`).
@@ -264,31 +264,9 @@ pub async fn upload(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         return Err(refused(conflict("Another model is being uploaded. Wait until it is in.")));
     }
     let _upload = Uploading(app.clone());
-    let reserve = crate::export::Limits::default().free_bytes;
-    let room = free_space(&app.object_model.folder).map_or(u64::MAX, |free| free.saturating_sub(reserve));
-    let too_large = || fail(StatusCode::PAYLOAD_TOO_LARGE, format!("The file is larger than {}, the most a model may be.", size_text(MODEL_AT_MOST)));
-    let no_room = || conflict(format!("The disk of the service has not enough room for this file: {} stay free.", size_text(reserve)));
-    // What is said to be too large is refused before a byte of it is read.
-    let said = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-    if said > MODEL_AT_MOST {
-        return Err(refused(too_large()));
-    }
-    if said > room {
-        return Err(refused(no_room()));
-    }
     let part = app.object_model.folder.join(PART);
-    let got = tokio::time::timeout(UPLOAD_WITHIN, receive(body, &part, MODEL_AT_MOST, room)).await.unwrap_or(Err(Broke::Silent));
-    if let Err(why) = got {
-        return Err(refused(match why {
-            Broke::TooLarge => too_large(),
-            Broke::NoRoom => no_room(),
-            Broke::Cut => bad("The upload did not arrive complete."),
-            Broke::Silent => fail(StatusCode::REQUEST_TIMEOUT, "The upload did not arrive in time."),
-            Broke::Stopping => fail(StatusCode::SERVICE_UNAVAILABLE, "The service is stopping. Upload the file again after it has started."),
-            Broke::Disk(e) if e.kind() == std::io::ErrorKind::StorageFull => no_room(),
-            Broke::Disk(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be written: {e}")),
-        }));
-    }
+    let larger = format!("The file is larger than {}, the most a model may be.", size_text(MODEL_AT_MOST));
+    receive_upload(&headers, body, &part, &app.object_model.folder, MODEL_AT_MOST, UPLOAD_WITHIN, &larger).await.map_err(refused)?;
     let bytes = tokio::fs::metadata(&part).await.map_or(0, |m| m.len());
     if bytes == 0 {
         return Err(refused(bad("The file is empty.")));

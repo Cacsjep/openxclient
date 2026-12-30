@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::{bad, conflict, host_port, kept, name_of, not_found, not_too_often, note, note_refused, opened_at, ApiError, App, Who, NAME_AT_MOST, OPEN_AGAIN, R};
+use super::{bad, changed_meanwhile, conflict, from_to, host_port, kept, name_of, not_found, not_too_often, note, note_refused, opened_at, ApiError, App, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::models::{cut, TileServer};
 use crate::store::KeyChange;
 
@@ -280,17 +280,16 @@ fn words(t: &TileServer) -> String {
 }
 
 fn changes(before: &TileServer, after: &TileServer, key: &KeyChange) -> Vec<String> {
-    let quoted = |v: &str| json!(cut(v, 200)).to_string();
     let mut parts = vec![];
     if before.name != after.name {
-        parts.push(format!("name: {} -> {}", quoted(&before.name), quoted(&after.name)));
+        parts.push(from_to("name", &before.name, &after.name));
     }
     if before.kind != after.kind {
         parts.push(format!("kind: {} -> {}", before.kind, after.kind));
     }
     if (&before.url, &before.style_url, &before.glyphs_url, &before.sprite_url) != (&after.url, &after.style_url, &after.glyphs_url, &after.sprite_url) {
         let (old, new) = (host_of(&before.url), host_of(&after.url));
-        parts.push(if old == new { "address changed".to_string() } else { format!("address: {} -> {}", quoted(&old), quoted(&new)) });
+        parts.push(if old == new { "address changed".to_string() } else { from_to("address", &old, &new) });
     }
     if before.attribution != after.attribution {
         parts.push("attribution changed".into());
@@ -307,7 +306,7 @@ fn changes(before: &TileServer, after: &TileServer, key: &KeyChange) -> Vec<Stri
         parts.push(format!("users can choose it: {}", if after.offered { "yes" } else { "no" }));
     }
     if before.geocoder != after.geocoder {
-        parts.push(format!("search address: {} -> {}", quoted(&host_of(&before.geocoder)), quoted(&host_of(&after.geocoder))));
+        parts.push(from_to("search address", &host_of(&before.geocoder), &host_of(&after.geocoder)));
     }
     if before.active != after.active {
         parts.push(format!("active: {}", if after.active { "yes" } else { "no" }));
@@ -328,7 +327,7 @@ fn write(app: &App, t: &mut TileServer, key: KeyChange, new: bool, seen: DateTim
     if !new {
         match all.iter().find(|x| x.id == t.id) {
             None => return Err(not_found(WHAT)),
-            Some(now) if now.modified != seen => return Err(conflict(format!("{WHAT} was changed by somebody else meanwhile. {OPEN_AGAIN}"))),
+            Some(now) if now.modified != seen => return Err(changed_meanwhile(WHAT)),
             _ => {}
         }
     }

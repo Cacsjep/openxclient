@@ -13,10 +13,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::dashboards::{role_names, roles_of, seen_by, shared_with};
+use super::dashboards::{role_names, roles_of, seen_by, shared_with, shares};
 use super::maps::point_look;
 use super::points::{values_of, VALUES_A_MINUTE};
-use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
+use super::{bad, changed_meanwhile, conflict, fail, from_to, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::models::{counted, cut, Overlay};
 
 const OVERLAYS_AT_MOST: usize = 200;
@@ -39,7 +39,7 @@ pub async fn seen(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     all.retain(|o| !o.cameras.is_empty() && o.point.is_some_and(|p| app.points.get(p).is_some()));
     if !all.is_empty() {
         let roles = roles_of(&app, &me).await?;
-        all.retain(|o| roles.as_ref().is_none_or(|mine| o.roles.iter().any(|r| mine.contains(r))));
+        all.retain(|o| shares(&roles, &o.roles));
     }
     if !all.is_empty() {
         if let Some(seen) = me.sees(&app, false).await {
@@ -158,9 +158,8 @@ fn words(app: &App, o: &Overlay, names: &HashMap<String, String>) -> String {
 
 /// What a change changed, in words.
 fn changes(app: &App, before: &Overlay, after: &Overlay, names: &HashMap<String, String>) -> Vec<String> {
-    let quoted = |v: &str| json!(cut(v, 200)).to_string();
     let mut parts = vec![];
-    let mut said = |what: &str, old: &str, new: &str| parts.push(format!("{what}: {} -> {}", quoted(old), quoted(new)));
+    let mut said = |what: &str, old: &str, new: &str| parts.push(from_to(what, old, new));
     if before.name != after.name {
         said("name", &before.name, &after.name);
     }
@@ -175,7 +174,7 @@ fn changes(app: &App, before: &Overlay, after: &Overlay, names: &HashMap<String,
     } else if before.cameras != after.cameras {
         parts.push("cameras: chosen anew".into());
     }
-    let mut said = |what: &str, old: &str, new: &str| parts.push(format!("{what}: {} -> {}", quoted(old), quoted(new)));
+    let mut said = |what: &str, old: &str, new: &str| parts.push(from_to(what, old, new));
     if before.place != after.place {
         said("place", &place_words(before), &place_words(after));
     }
@@ -247,7 +246,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         let all = app.store.overlays();
         match all.iter().find(|x| x.id == id) {
             None => Err(not_found(WHAT)),
-            Some(now) if now.modified != before.modified => Err(conflict(format!("{WHAT} was changed by somebody else meanwhile. {OPEN_AGAIN}"))),
+            Some(now) if now.modified != before.modified => Err(changed_meanwhile(WHAT)),
             _ => name_taken(&all, &o).and_then(|()| kept(app.store.try_save_overlay(&mut o))),
         }
     };

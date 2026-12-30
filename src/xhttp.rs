@@ -152,8 +152,7 @@ impl Secret {
         if self.value.is_empty() {
             return Ok(());
         }
-        let sealed = crate::win::protect(self.value.as_bytes()).ok_or("Windows could not encrypt the secret for the account the service runs as.")?;
-        self.sealed = B64.encode(sealed);
+        self.sealed = crate::store::seal(&self.value).ok_or("Windows could not encrypt the secret for the account the service runs as.")?;
         self.value.clear();
         self.set = true;
         Ok(())
@@ -161,8 +160,7 @@ impl Secret {
 
     /// What was sealed; none when this account cannot read it.
     pub fn open(&self) -> Option<String> {
-        let bytes = B64.decode(&self.sealed).ok()?;
-        String::from_utf8(crate::win::unprotect(&bytes)?).ok().filter(|s| !s.is_empty())
+        crate::store::unseal(&self.sealed)
     }
 
     /// As a page is told of it.
@@ -170,6 +168,26 @@ impl Secret {
         self.set = self.there();
         self.value.clear();
         self.sealed.clear();
+    }
+}
+
+/// The server of a "Send HTTP request" node as `KeptFor` compares it: how it signs in, and where.
+type Asked = (Scheme, Option<(String, String, u16)>);
+
+/// What a stored password, token or key was typed for, of a connector or a node.
+pub struct KeptFor<'a, S> {
+    /// Where it is sent, and how it signs in there.
+    pub server: S,
+    pub user: &'a str,
+    pub encrypted: bool,
+    pub any_certificate: bool,
+}
+
+impl<S: PartialEq> KeptFor<'_, S> {
+    /// Whether it may go where `next` says without being typed again: the same server and user, not less
+    /// encrypted, and not newly to whoever stands in for the server with a certificate of its own.
+    pub fn allows(&self, next: &Self) -> bool {
+        self.server == next.server && self.user == next.user && (next.encrypted || !self.encrypted) && (self.any_certificate || !next.any_certificate)
     }
 }
 
@@ -499,13 +517,16 @@ impl Request {
         sign_in_lacks(self.auth, &self.user, &self.name, &self.secret)
     }
 
-    /// A kept secret belongs to the server, the way to sign in and the check of the certificate it
-    /// was typed for: another server, or whoever stands in for one once any certificate is
-    /// accepted, must not receive it.
+    /// The scheme is part of the server here, so no change of the encryption is allowed at all.
+    fn kept_for(&self) -> KeptFor<'_, Asked> {
+        KeptFor { server: (self.auth, origin(&self.url)), user: &self.user, encrypted: true, any_certificate: self.any_certificate }
+    }
+
+    /// A kept secret does not follow the node where `KeptFor` does not allow it.
     pub fn keep(&mut self, old: Option<&Request>, node: &str) -> Result<(), String> {
         let wanted = self.auth != Scheme::None && self.secret.value.is_empty();
         let old = old.filter(|o| !o.secret.sealed.is_empty());
-        if wanted && old.is_some_and(|o| o.auth != self.auth || origin(&o.url) != origin(&self.url) || (self.any_certificate && !o.any_certificate)) {
+        if wanted && old.is_some_and(|o| !o.kept_for().allows(&self.kept_for())) {
             return Err(format!("Type the password, token or key of \"{node}\" again: it is kept for the server, the sign-in and the certificate check it was typed for."));
         }
         self.secret.keep(old.map(|o| &o.secret));
@@ -719,6 +740,38 @@ pub fn fill(template: &str, values: &Values, how: Escape) -> String {
     out
 }
 
+// ---------- connecting
+
+/// What `host` resolves to and may be called: a name cannot lead where its address could not be written. An empty
+/// host is for the caller to refuse: it would be looked up as this computer.
+pub async fn resolve(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    Ok(tokio::net::lookup_host((host, port)).await?.filter(|a| reachable(a.ip())).collect())
+}
+
+/// Tries the addresses one after another until one takes, each with its share of the time left until `until`: one
+/// that does not answer leaves the others theirs. The error is that of the last one; none when it was silent, or
+/// there was no address.
+pub async fn in_turn<T, E, F>(addresses: &[SocketAddr], until: tokio::time::Instant, mut attempt: impl FnMut(SocketAddr) -> F) -> Result<T, Option<E>>
+where
+    F: std::future::Future<Output = Result<T, E>>,
+{
+    let mut last = None;
+    for (at, address) in addresses.iter().enumerate() {
+        let share = until.saturating_duration_since(tokio::time::Instant::now()) / u32::try_from(addresses.len() - at).unwrap_or(1);
+        match tokio::time::timeout(share, attempt(*address)).await {
+            Ok(Ok(made)) => return Ok(made),
+            Ok(Err(why)) => last = Some(why),
+            Err(_) => last = None,
+        }
+    }
+    Err(last)
+}
+
+/// A TCP connection to the first of `addresses` that takes one, all within `within`.
+pub async fn dial(addresses: &[SocketAddr], within: Duration) -> Option<tokio::net::TcpStream> {
+    in_turn(addresses, tokio::time::Instant::now() + within, tokio::net::TcpStream::connect).await.ok()
+}
+
 // ---------- sending
 
 /// Resolves a name and leaves out what may not be called, so a name cannot lead there either.
@@ -728,8 +781,7 @@ impl reqwest::dns::Resolve for Callable {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_string();
         Box::pin(async move {
-            let mut found: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
-            found.retain(|a| reachable(a.ip()));
+            let found = resolve(&host, 0).await?;
             if found.is_empty() {
                 return Err("the name leads to no address that may be called".into());
             }
@@ -1216,6 +1268,23 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn an_address_that_does_not_answer_leaves_the_next_one_its_share_of_the_time() {
+        let [silent, good]: [SocketAddr; 2] = ["192.0.2.1:9", "192.0.2.2:9"].map(|a| a.parse().unwrap());
+        let within = Duration::from_millis(800);
+        let until = tokio::time::Instant::now() + within;
+        let both = [silent, good];
+        let taken = in_turn(&both, until, |address| async move {
+            if address == silent {
+                std::future::pending::<()>().await;
+            }
+            Ok::<_, ()>(address)
+        });
+        assert_eq!(tokio::time::timeout(within, taken).await.ok(), Some(Ok(good)));
+        let none = in_turn(&[silent], tokio::time::Instant::now(), |_| std::future::pending::<Result<(), ()>>()).await;
+        assert_eq!(none, Err(None));
+    }
+
     #[test]
     fn a_secret_is_sealed_kept_for_its_server_and_never_shown() {
         let mut old = Request { auth: Scheme::Basic, user: "u".into(), secret: Secret { value: "Hook-Test-1".into(), ..Secret::default() }, ..request("https://vms.example/a") };
@@ -1241,6 +1310,7 @@ mod tests {
             assert!(told(url, keeps.clone()).keep(Some(&old), "Call").is_err(), "{url}");
         }
         assert!(Request { auth: Scheme::Digest, ..told("https://vms.example/a", keeps.clone()) }.keep(Some(&old), "Call").is_err());
+        assert!(Request { user: "other".into(), ..told("https://vms.example/a", keeps.clone()) }.keep(Some(&old), "Call").is_err());
         let mut shown = old.secret.clone();
         shown.hide();
         assert_eq!(serde_json::to_value(&shown).unwrap(), serde_json::json!({ "set": true }));

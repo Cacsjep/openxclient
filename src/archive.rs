@@ -31,7 +31,7 @@ use crate::imageserver::{self, Client, Event, Picture};
 use crate::live::{self, Allowed, Browser, Config, Draft, Feed, Live, Noted, Out, Sink};
 use crate::privacy::{self, Mask};
 use crate::ptz::UserToken;
-use crate::recorders::OwnToken;
+use crate::recorders::{self, NotOpened, OwnToken};
 
 // ---------- limits and timing
 
@@ -546,26 +546,17 @@ impl Cell {
                 return Ended::Problem("error", text, recheck);
             }
         };
-        let io = match imageserver::dial(&addresses, &r.host, r.tls, live.recorders.trust(), live.pace.dial).await {
-            Ok(io) => io,
-            Err(e) => {
+        let picture = if jpeg { Picture::Jpeg { width: 1280, height: 1280 } } else { Picture::Raw };
+        let mut client = match recorders::open_recordings(r, &addresses, live.recorders.trust(), live.pace.dial, &own, "camera", |io| Client::playback(io, &self.camera, picture)).await {
+            Ok(client) => client,
+            Err(NotOpened::Unreached(text)) => {
                 live.forget(&self.camera);
-                return Ended::Problem("error", crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why), recheck);
+                return Ended::Problem("error", text, recheck);
             }
-        };
-        let mut client = Client::playback(io, &self.camera, if jpeg { Picture::Jpeg { width: 1280, height: 1280 } } else { Picture::Raw });
-        match tokio::time::timeout(live.pace.dial, client.connect(&own.token)).await {
-            Ok(Ok(Ok(()))) => {}
-            Ok(Ok(Err(reason))) => {
-                if live::token_trouble(&reason) {
-                    own.refused().await;
-                }
-                return Ended::Problem("error", format!("{} refused the camera: {}.", r.name, reason.replace(&own.token, "<token>").trim_end_matches('.')), recheck);
-            }
+            Err(NotOpened::Refused(text) | NotOpened::Silent(text)) => return Ended::Problem("error", text, recheck),
             // What a recording server does for a camera that is disabled or that it does not know.
-            Ok(Err(_)) => return Ended::Problem("empty", "The recording server has no recordings of this camera to show: the camera is disabled, or it closed the connection.".into(), recheck),
-            Err(_) => return Ended::Problem("error", format!("{} did not answer the request for recordings.", r.name), recheck),
-        }
+            Err(NotOpened::Closed) => return Ended::Problem("empty", "The recording server has no recordings of this camera to show: the camera is disabled, or it closed the connection.".into(), recheck),
+        };
 
         let mut feed = Feed::default();
         let mut group: Option<Group> = None;

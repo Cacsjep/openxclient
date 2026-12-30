@@ -13,8 +13,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::dashboards::{role_names, roles_of, seen_by, shared_with};
-use super::{bad, conflict, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
+use super::dashboards::{role_names, roles_of, seen_by, shared_with, shares};
+use super::{bad, changed_meanwhile, conflict, from_to, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::models::{counted, cut, AlarmView};
 
 const VIEWS_AT_MOST: usize = 200;
@@ -35,7 +35,7 @@ pub async fn seen(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     not_too_often(&me.user, "alarm views shown", SHOWN_A_MINUTE)?;
     let roles = roles_of(&app, &me).await?;
     let items: Vec<Value> = app.store.alarm_views().into_iter()
-        .filter(|v| roles.as_ref().is_none_or(|mine| v.roles.iter().any(|r| mine.contains(r))))
+        .filter(|v| shares(&roles, &v.roles))
         .map(|v| json!({ "id": v.id, "name": v.name, "order": v.order, "placing": v.placing, "allDefinitions": v.all_definitions, "definitions": v.definitions, "grid": v.grid }))
         .collect();
     Ok(Json(json!({ "items": items })))
@@ -116,9 +116,8 @@ fn words(v: &AlarmView, names: &HashMap<String, String>) -> String {
 
 /// What a change changed, in words.
 fn changes(before: &AlarmView, after: &AlarmView, names: &HashMap<String, String>) -> Vec<String> {
-    let quoted = |v: &str| json!(cut(v, 200)).to_string();
     let mut parts = vec![];
-    let mut said = |what: &str, old: &str, new: &str| parts.push(format!("{what}: {} -> {}", quoted(old), quoted(new)));
+    let mut said = |what: &str, old: &str, new: &str| parts.push(from_to(what, old, new));
     if before.name != after.name {
         said("name", &before.name, &after.name);
     }
@@ -204,7 +203,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         let all = app.store.alarm_views();
         match all.iter().find(|x| x.id == id) {
             None => Err(not_found(WHAT)),
-            Some(now) if now.modified != before.modified => Err(conflict(format!("{WHAT} was changed by somebody else meanwhile. {OPEN_AGAIN}"))),
+            Some(now) if now.modified != before.modified => Err(changed_meanwhile(WHAT)),
             _ => name_taken(&all, &v).and_then(|()| kept(app.store.try_save_alarm_view(&mut v))),
         }
     };

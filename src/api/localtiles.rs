@@ -506,7 +506,7 @@ pub async fn show(State(app): State<App>) -> R {
 }
 
 /// Why an upload did not arrive on the disk.
-pub(super) enum Broke {
+enum Broke {
     TooLarge,
     NoRoom,
     Cut,
@@ -516,7 +516,7 @@ pub(super) enum Broke {
 }
 
 /// Writes the body to `to` as it comes: at most `cap` bytes, and no more than the disk has `room` for.
-pub(super) async fn receive(body: Body, to: &Path, cap: u64, room: u64) -> Result<(), Broke> {
+async fn receive(body: Body, to: &Path, cap: u64, room: u64) -> Result<(), Broke> {
     let mut file = tokio::fs::File::create(to).await.map_err(Broke::Disk)?;
     let mut pieces = body.into_data_stream();
     let mut got = 0u64;
@@ -539,6 +539,34 @@ pub(super) async fn receive(body: Body, to: &Path, cap: u64, room: u64) -> Resul
     // Closed here and not some time later: the file is renamed next.
     drop(file.into_std().await);
     Ok(())
+}
+
+/// The upload of a file (the map file, the object model, a backup): refused when the length it says is over `cap` or
+/// more than the disk of `folder` may still take, else written to `to` as `receive` does, the whole of it `within`.
+/// `too_large`: the sentence of a file over `cap`.
+pub(super) async fn receive_upload(headers: &HeaderMap, body: Body, to: &Path, folder: &Path, cap: u64, within: Duration, too_large: &str) -> Result<(), ApiError> {
+    let reserve = crate::export::Limits::default().free_bytes;
+    let room = free_space(folder).map_or(u64::MAX, |free| free.saturating_sub(reserve));
+    let too_large = || fail(StatusCode::PAYLOAD_TOO_LARGE, too_large);
+    let no_room = || conflict(format!("The disk of the service has not enough room for this file: {} stay free.", size_text(reserve)));
+    // What is said to be too large is refused before a byte of it is read.
+    let said = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    if said > cap {
+        return Err(too_large());
+    }
+    if said > room {
+        return Err(no_room());
+    }
+    let got = tokio::time::timeout(within, receive(body, to, cap, room)).await.unwrap_or(Err(Broke::Silent));
+    got.map_err(|why| match why {
+        Broke::TooLarge => too_large(),
+        Broke::NoRoom => no_room(),
+        Broke::Cut => bad("The upload did not arrive complete."),
+        Broke::Silent => fail(StatusCode::REQUEST_TIMEOUT, "The upload did not arrive in time."),
+        Broke::Stopping => fail(StatusCode::SERVICE_UNAVAILABLE, "The service is stopping. Upload the file again after it has started."),
+        Broke::Disk(e) if e.kind() == std::io::ErrorKind::StorageFull => no_room(),
+        Broke::Disk(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be written: {e}")),
+    })
 }
 
 /// The one upload: dropped, however it ends, the part that is left goes and the next one may begin.
@@ -568,32 +596,9 @@ pub async fn upload(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     }
     let upload = Uploading(app.clone());
     let gb = max_gb(&app);
-    let cap = gb << 30;
-    let reserve = crate::export::Limits::default().free_bytes;
-    let room = free_space(&app.local_tiles.folder).map_or(u64::MAX, |free| free.saturating_sub(reserve));
-    let too_large = || fail(StatusCode::PAYLOAD_TOO_LARGE, format!("The file is larger than {gb} GB, the most the map file may be."));
-    let no_room = || conflict(format!("The disk of the service has not enough room for this file: {} stay free.", size_text(reserve)));
-    // What is said to be too large is refused before a byte of it is read.
-    let said = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-    if said > cap {
-        return Err(refused(too_large()));
-    }
-    if said > room {
-        return Err(refused(no_room()));
-    }
     let part = app.local_tiles.folder.join(PART);
-    let got = tokio::time::timeout(UPLOAD_WITHIN, receive(body, &part, cap, room)).await.unwrap_or(Err(Broke::Silent));
-    if let Err(why) = got {
-        return Err(refused(match why {
-            Broke::TooLarge => too_large(),
-            Broke::NoRoom => no_room(),
-            Broke::Cut => bad("The upload did not arrive complete."),
-            Broke::Silent => fail(StatusCode::REQUEST_TIMEOUT, "The upload did not arrive in time."),
-            Broke::Stopping => fail(StatusCode::SERVICE_UNAVAILABLE, "The service is stopping. Upload the file again after it has started."),
-            Broke::Disk(e) if e.kind() == std::io::ErrorKind::StorageFull => no_room(),
-            Broke::Disk(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be written: {e}")),
-        }));
-    }
+    let larger = format!("The file is larger than {gb} GB, the most the map file may be.");
+    receive_upload(&headers, body, &part, &app.local_tiles.folder, gb << 30, UPLOAD_WITHIN, &larger).await.map_err(refused)?;
     let (to, by) = (app.clone(), who.clone());
     blocking(move || {
         let _upload = upload; // until the file is in place, also when the one who asked has gone
