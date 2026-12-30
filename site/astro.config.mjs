@@ -90,6 +90,7 @@ export default defineConfig({
 						{ label: 'Overview and system status', slug: 'guide/overview' },
 						{ label: 'Servers', slug: 'guide/servers' },
 						{ label: 'Licences', slug: 'guide/licences' },
+						{ label: 'Backup and restore', slug: 'guide/backup' },
 					],
 				},
 				{

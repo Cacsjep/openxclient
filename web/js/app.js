@@ -38,6 +38,7 @@ import { alarmViewsPage, alarmViewPage, whenAlarmViewsChange } from './alarmview
 import { tileServersPage } from './tileservers.js';
 import { assistantsPage } from './assistants.js';
 import { objectToolsPage } from './objecttools.js';
+import { backupPage } from './backup.js';
 import { recorderFrame, serverFolderPage, failoverGroupPage, failoverServerPage, mobilePage, whenServersChange, watchServers, stopServers } from './servers.js';
 import { areaOf, mapsFolderPage } from './areas.js';
 import { xrulesPage } from './xrules.js';
@@ -411,7 +412,7 @@ function route(key) {
   if (key.startsWith('map:')) return S.admin ? [mapPage, key.slice(4)] : [overview, ''];
   if (key.startsWith('mslog:')) return [pages.milestoneLogPage, key.slice(6)];
   // A Map, not an object: a key that came from the address or the browser's storage never reaches a property of Object ("constructor").
-  const plain = new Map([['overview', overview], ['status', overview], ['roles', rolesPage], ['licenses', licensePage], ...(S.admin ? [['groups', pages.groupsPage], ['activity', pages.activityPage], ['reports', pages.reportsPage], ['works', workList], ['log', pages.logPage], ['connection', pages.settingsPage], ['assistants', assistantsPage], ['objecttools', objectToolsPage], ['statistics', statisticsPage], ['idp', idp.mount], ['xrules', xrulesPage]] : [])]);
+  const plain = new Map([['overview', overview], ['status', overview], ['roles', rolesPage], ['licenses', licensePage], ...(S.admin ? [['groups', pages.groupsPage], ['activity', pages.activityPage], ['reports', pages.reportsPage], ['works', workList], ['log', pages.logPage], ['connection', pages.settingsPage], ['assistants', assistantsPage], ['objecttools', objectToolsPage], ['backup', backupPage], ['statistics', statisticsPage], ['idp', idp.mount], ['xrules', xrulesPage]] : [])]);
   return [plain.get(key) || overview, ''];
 }
 

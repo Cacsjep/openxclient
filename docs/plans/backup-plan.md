@@ -76,7 +76,7 @@ A backup of a **newer** version is refused with a sentence; an older one is take
 
 | State | On the same installation | On a new one |
 | --- | --- | --- |
-| `shiftLocked`, `shiftMissed` (users we locked) | **the current one stays**: an old list would unlock somebody an administrator has locked by hand since, or forget a lock of ours for good | from the backup, and the names are shown before |
+| `shiftLocked`, `shiftMissed` (users we locked) | **the current one stays**: an old list would unlock somebody an administrator has locked by hand since, or forget a lock of ours for good | from the backup, and how many is shown before |
 | Activity | the current one stays, so that a restore cannot wipe a trail | from the backup |
 | `connection`, `port`, `vmsInstanceId`, certificate, folder settings, `takenOver` | stays | stays (as set at the first setup) |
 | `open_tasks`, `xrulesRecordings`, `rules.unreadable` | stays | from the backup |
@@ -211,7 +211,7 @@ data.")`, which under the service manager is `End::Died`: Windows starts it afte
 
 - `GET settings/backup`: `{ service: bool, sizes: {statistics, tiles}, auto: {on, time, folder, passwordSet}, defaultFolder, last: {at, ok, said} | null,
   folderError: string | null, files: [{name, size, at}], job: null | {what: "backup" | "check", done, total}, ready: null | {id, name, size}, failed: null | string,
-  staged: null | {name, created, version, same, server, sameServer, site, counts: {table: n}, now: {table: n}, parts, secretsMissing} }`
+  staged: null | {name, created, version, same, server, sameServer, site, counts: {table: n}, now: {table: n}, parts, secretsMissing, locked} }`
   `sizes` are 0 when there is nothing. `failed` is why the last job by hand failed, until the next one begins.
 - `PUT settings/backup` `{on, time, folder, password?}`: password at least 12 characters; on without one stored is refused; the folder through the rule
   of `report::local_folder` with a sentence about backups, and tried by writing. Empty folder: `<data>\backups`.

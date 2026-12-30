@@ -79,6 +79,7 @@ const PAGES: &[(&str, &str, &str, bool)] = &[
     ("connection", "General", "System › OpenXClient", true),
     ("assistants", "AI Assistant", "System › OpenXClient", true),
     ("objecttools", "Object Tools", "System › OpenXClient", true),
+    ("backup", "Backup", "System › OpenXClient", true),
     ("mslog:audit", "Audit log", "System › Milestone", false),
     ("mslog:system", "System log", "System › Milestone", false),
     ("mslog:rule", "Rule log", "System › Milestone", false),
@@ -537,7 +538,7 @@ mod tests {
     #[test]
     fn pages_of_our_own_are_for_administrators() {
         let of = |admin: bool| pages(admin).into_iter().map(|t| t.id).collect::<Vec<_>>();
-        for own in ["groups", "activity", "connection", "xrules", "xrules/points", "xrules/connectors", "dashboards", "alarmviews", "mslog:events", "assistants", "objecttools"] {
+        for own in ["groups", "activity", "connection", "xrules", "xrules/points", "xrules/connectors", "dashboards", "alarmviews", "mslog:events", "assistants", "objecttools", "backup"] {
             assert!(of(true).iter().any(|k| k == own), "{own}");
             assert!(!of(false).iter().any(|k| k == own), "{own}");
         }

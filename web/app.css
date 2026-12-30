@@ -320,6 +320,9 @@
   .form-cols .cam-ctl:has(ak-field[rows]) { flex: 1; max-width: 68%; margin-left: auto; }
   .form-cols .set-rows > .row > .pill:last-child { box-shadow: none; margin-right: 0; }
   .form-cols .set-head > .pill { flex: none; }
+  /* Backup (backup.js): a password fills its row; the counts of a checked backup beside those of now. */
+  .set-rows > .row > ak-field.bk-pass:last-child { flex: 1; max-width: none; } .said.bk-said { white-space: normal; }
+  .bk-counts { width: 100%; border-collapse: collapse; margin: 8px 0; font-variant-numeric: tabular-nums; } .bk-counts th, .bk-counts td { padding: 3px 0; text-align: right; font-weight: 400; } .bk-counts thead th { color: var(--sec); } .bk-counts th:first-child { text-align: left; }
   .cert-key { flex: none; width: 150px; font-size: 13px; } .cert-value { overflow-wrap: anywhere; } .cert-print { font-family: var(--mono, monospace); font-size: 11px; }
   .cert-part { display: flex; flex-direction: column; gap: 12px; } .cert-pick { display: flex; flex-direction: column; gap: 6px; font-size: 13px; } .cert-pick .sub { display: block; color: var(--sec); font-size: 12px; }
   .cert-file { font: inherit; color: inherit; max-width: 100%; }

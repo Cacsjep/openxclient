@@ -396,6 +396,7 @@ const ACTION: &str = "an action: stage 3";
 const DANGEROUS: &str = "dangerous: the product's own dialog";
 const SECRET: &str = "a secret";
 const FILE: &str = "a file";
+const BACKUP: &str = "backups hold every secret of the service: a person alone handles them";
 const ITSELF: &str = "the assistant itself";
 
 pub static NOT_TOOLS: &[NotTool] = &[
@@ -439,6 +440,16 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("PUT", "/api/settings/objecttools", CHANGE),
     ("PUT", "/api/settings/objecttools/model", FILE),
     ("DELETE", "/api/settings/objecttools/model", CHANGE),
+    ("GET", "/api/settings/backup", BACKUP),
+    ("PUT", "/api/settings/backup", BACKUP),
+    ("POST", "/api/settings/backup/make", BACKUP),
+    ("GET", "/api/settings/backup/made/{id}", FILE),
+    ("GET", "/api/settings/backup/files/{name}", FILE),
+    ("DELETE", "/api/settings/backup/files/{name}", BACKUP),
+    ("PUT", "/api/settings/backup/upload", FILE),
+    ("POST", "/api/settings/backup/check", BACKUP),
+    ("POST", "/api/settings/backup/restore", BACKUP),
+    ("DELETE", "/api/settings/backup/restore", BACKUP),
     ("GET", "/api/settings/exports", "a folder of the computer of the service"),
     ("PUT", "/api/settings/exports", CHANGE),
     ("POST", "/api/settings/updates/check", ACTION),

@@ -292,25 +292,31 @@ Everything OpenXClient keeps is in `C:\ProgramData\OpenXClient`:
 
 | | |
 | --- | --- |
-| `openxclient.db` (and files beside it) | User groups, work schedules, views, settings, Activity, the stored service account |
+| `openxclient.db` (and files beside it) | User groups, work schedules, XRules, views, maps, dashboards, settings, Activity, the stored service account |
+| `openxclient.db.before-restore` | The database as it was before a [restore](../../guide/backup/), for 30 days |
+| `statistics.db` | The [statistics](../../guide/statistics/) |
+| `tiles\` | The uploaded map file of the [Local tile server](../../guide/tile-servers/) |
+| `objecttools\` | The model of [Object Tools](../../viewing/object-tools/) |
 | `tls\` | The certificate and its key |
 | `openxclient.log`, `openxclient-<day>-<time>.log` | The [log](../../guide/activity-log/#log) of the service |
 | `reports\` | The reports, unless you chose another folder |
+| `backups\` | The automatic [backups](../../guide/backup/), unless you chose another folder |
 | `exports\` | [Exports](../../viewing/export/) of recordings, each until it is downloaded, 24 hours at most |
 | `support\` | A [server report](../../guide/activity-log/#server-report) that waits for its download, for ten minutes at most |
 
-For a backup stop the service and copy the folder. To bring it back, or to move to another computer, install
-OpenXClient first, stop the service, copy the content into the data folder the installer made, and start the
-service. A folder you copy there before the installation is
+To back up or to move to another computer, use [Backup and restore](../../guide/backup/). It works while the
+service runs and takes the passwords and keys along.
+
+You can also stop the service and copy the folder, and copy it back into the data folder of an installed OpenXClient
+while the service is stopped. A folder you copy there before the installation is
 [set aside](#a-data-folder-that-is-there-already).
 
 Give no other account the right to write to the data folder: the next update would set it aside.
 
 :::note
-The password of the service account is stored sealed for the Windows account the service runs as, on this
-computer. On another computer, or under another account, it cannot be read: the service then writes one error
-line to its log and asks for the first setup again. User groups, work schedules and everything else move with
-the folder.
+Passwords and keys (the service account, connectors, HTTP nodes, tile servers, AI assistants) are stored sealed for
+the Windows account the service runs as, on this computer. A copied folder cannot use them on another computer or
+under another account: the service then asks for the first setup again, and the others have to be entered again.
 :::
 
 A report folder outside the data folder must be writable for `NT SERVICE\OpenXClient`; see

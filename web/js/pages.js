@@ -455,7 +455,7 @@ export function groupsPage(main, { chrome }) {
 // ---------- reports
 
 /** Lets the user walk the folders of the service's computer. Resolves to the chosen path, or null. */
-function pickFolder(start, standard) {
+export function pickFolder(start, standard, title = 'Folder for the reports') {
   return new Promise((resolve) => {
     let here = start;
     let chosen = null;
@@ -476,7 +476,7 @@ function pickFolder(start, standard) {
     };
     list.addEventListener('click', (e) => { const b = e.target.closest('button.folder'); if (b) show(b.dataset.path); });
     formDialog({
-      title: 'Folder for the reports',
+      title,
       body: [where, list, h('div', { class: 'picker-bar' }, h('button', { class: 'pill tiny', type: 'button', onclick: () => show(standard) }, 'Standard folder'))],
       primary: { label: 'Use this folder', run() { if (!here) throw new Error('Open a drive and a folder first.'); chosen = here; } },
     }).then(() => resolve(chosen));

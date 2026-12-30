@@ -197,7 +197,7 @@ pub fn renew_after(ttl: Option<Duration>, login_left: Duration) -> Duration {
 }
 
 /// The id this installation signs in with, made once and kept in the settings.
-fn instance_id(store: &Store) -> String {
+pub(crate) fn instance_id(store: &Store) -> String {
     if let Some(id) = store.setting("vmsInstanceId").and_then(|id| uuid::Uuid::parse_str(id.trim()).ok()) {
         return id.to_string();
     }

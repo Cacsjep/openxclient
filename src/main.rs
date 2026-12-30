@@ -5,6 +5,7 @@ mod api;
 mod archive;
 mod assistant;
 mod av1;
+mod backup;
 mod catalog;
 mod changes;
 mod command;
@@ -288,6 +289,8 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
             crate::warn!("the environment variable MC_{name} has the name of before the product was renamed: it is still read, set OXC_{name} instead");
         }
     }
+    // A restore that was confirmed: put in place before anything reads the database.
+    let restored = backup::finish_restore(&data);
     // An installation under the earlier name: a database of that name in this data folder gets
     // its new name where it is; and the folder the earlier service had by itself is copied into
     // the one this service has by itself (never into a folder that was chosen).
@@ -314,6 +317,14 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     // The level and the bounds of the log as the settings have them, from the first line on.
     let limits = api::apply_log_settings(&store);
     log::set_limits(limits);
+    if let Some(done) = restored {
+        if done.ok {
+            crate::info!("backup restored {}", log::kv("said", &done.said));
+        } else {
+            crate::error!("a backup could not be restored, the earlier database goes on {}", log::kv("said", &done.said));
+        }
+        store.audit(&done.who, "Backup restored", &done.said, done.ok);
+    }
     if matches!(taken, Some(migrate::Taken::Done(_))) {
         if let Some(said) = migrate::first_setup_is_open(&store) {
             crate::error!("{said}");
@@ -414,6 +425,8 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         statistics: Arc::new(statistics::Statistics::new(data.join("statistics.db"))),
         local_tiles: api::LocalTiles::new(&data),
         object_model: api::ObjectModel::new(&data),
+        backups: Arc::new(backup::Backups::new(&data)),
+        restart: Default::default(),
     });
     {
         let number = |key: &str, default: u64| store.setting(key).and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(default);
@@ -473,7 +486,11 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     log::background("mobile servers", move || mobilestatus::run(app.clone()));
     let app = state.clone();
     log::background("sub service", move || mip::run(app.clone()));
+    let app = state.clone();
+    log::background("automatic backup", move || backup::run(app.clone()));
 
+    // A restore ends the service, orderly, so that it is started again with the restored data.
+    let (restarting, ending) = (state.clone(), state.clone());
     // The router the assistant's tools are sent through: the same guard before the same routes, without the page. It
     // is handed to the requests of the served one only, so that no tool reaches the assistant again.
     let inside = api::guarded(api::routes(), &state).with_state(state.clone());
@@ -482,7 +499,10 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     let (close, closing) = tokio::sync::oneshot::channel::<()>();
     let (sockets_ended, sockets_end) = tokio::sync::oneshot::channel::<std::time::Instant>();
     tokio::spawn(async move {
-        stop.await;
+        tokio::select! {
+            _ = stop => {}
+            _ = restarting.restart.now.notified() => {}
+        }
         let sessions = running.sessions.lock().map(|s| s.len()).unwrap_or(0);
         crate::info!("stopping: asked to stop sessions={sessions} live={} archive_sessions={} exports={} wall={} {}", running.live.figures(), running.archive.open(), running.exports.figures(), running.wall.figures(), log::kv("requests_changing_something", &api::jobs_running().join(" | ")));
         let _ = close.send(());
@@ -508,6 +528,10 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     points.persist();
     xrules.flush();
     crate::info!("stopped {} uptime_s={}", log::kv("clean", &served.is_ok().to_string()), started.elapsed().as_secs());
+    // An error without "stopped": under the service manager Windows starts the service again (`service::end`).
+    if served.is_ok() && ending.restart.asked.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("The service ends to be started again with the restored data.".to_string());
+    }
     served
 }
 

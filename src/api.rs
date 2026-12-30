@@ -32,6 +32,7 @@ use crate::win;
 use crate::windows_login;
 
 mod alarms;
+mod backup;
 mod alarmviews;
 mod alarmstats;
 mod assignees;
@@ -504,6 +505,10 @@ pub struct AppState {
     pub local_tiles: LocalTiles,
     /// The uploaded model of Object Tools.
     pub object_model: ObjectModel,
+    /// Backups that are made, checked or wait for their download.
+    pub backups: Arc<crate::backup::Backups>,
+    /// A restore asks the service to end so that it is started again.
+    pub restart: crate::backup::Restart,
 }
 
 impl AppState {
@@ -1248,8 +1253,8 @@ pub async fn to_the_end(State(app): State<App>, request: Request, next: Next) ->
     let (parts, body) = request.into_parts();
     let picture = parts.method == Method::PUT && parts.uri.path().starts_with("/api/viewitems/maps/") && parts.uri.path().ends_with("/picture") || parts.method == Method::POST && parts.uri.path() == "/api/viewitems/maps/drawing";
     let (at_most, within) = if who.is_empty() { (UNKNOWN_BODY_AT_MOST, UNKNOWN_BODY_WITHIN) } else if picture { (maps::DRAWING_AT_MOST, BODY_WITHIN) } else { (BODY_AT_MOST, BODY_WITHIN) };
-    // A map file and a model are not read into memory: their routes stream them to disk, with limits of their own (`localtiles`, `objecttools`).
-    let streamed = !who.is_empty() && parts.method == Method::PUT && [localtiles::UPLOAD, objecttools::UPLOAD].contains(&parts.uri.path());
+    // A map file, a model and a backup are not read into memory: their routes stream them to disk, with limits of their own.
+    let streamed = !who.is_empty() && parts.method == Method::PUT && [localtiles::UPLOAD, objecttools::UPLOAD, backup::UPLOAD].contains(&parts.uri.path());
     let body = if streamed {
         body
     } else {
@@ -4028,6 +4033,13 @@ pub fn routes() -> Router<App> {
         .route("/api/clientlog", post(client_log))
         .route("/api/tour/shown", post(tour_shown))
         .route("/api/settings/port", get(port::get).put(port::put))
+        .route("/api/settings/backup", get(backup::get).put(backup::put))
+        .route("/api/settings/backup/make", post(backup::make))
+        .route("/api/settings/backup/made/{id}", get(backup::made))
+        .route("/api/settings/backup/files/{name}", get(backup::file).delete(backup::delete_file))
+        .route("/api/settings/backup/upload", put(backup::upload))
+        .route("/api/settings/backup/check", post(backup::check))
+        .route("/api/settings/backup/restore", post(backup::restore).delete(backup::forget))
         .route("/api/settings/terms", get(terms::get).post(terms::put))
         .route("/api/settings/exports", get(viewing::export_settings).put(viewing::put_export_settings))
         .route("/api/settings/updates", get(updates::get).put(updates::put))
@@ -4337,6 +4349,8 @@ mod tests {
             statistics: Arc::new(crate::statistics::Statistics::new(std::env::temp_dir().join(format!("oxc-test-statistics-{name}.db")))),
             local_tiles: LocalTiles::new(&std::env::temp_dir().join(format!("oxc-test-data-{name}"))),
             object_model: ObjectModel::new(&std::env::temp_dir().join(format!("oxc-test-data-{name}"))),
+            backups: Arc::new(crate::backup::Backups::new(&std::env::temp_dir().join(format!("oxc-test-data-{name}")))),
+            restart: Default::default(),
         });
         if let Some(base) = milestone {
             let service = ConnectionSettings { server_url: base.into(), username: "service".into(), password: Some("x".into()), ..Default::default() };
@@ -4391,7 +4405,7 @@ mod tests {
     async fn a_password_sent_as_a_number_is_not_said_back_or_logged() {
         let (app, at) = served("number-password", None, true).await;
         let headers = [("Content-Type", "application/json"), ("Cookie", "oxc_session=tok")];
-        for (method, path) in [("POST", "/api/login"), ("POST", "/api/basicusers"), ("PUT", "/api/hardware/0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10/password")] {
+        for (method, path) in [("POST", "/api/login"), ("POST", "/api/basicusers"), ("PUT", "/api/hardware/0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10/password"), ("PUT", "/api/settings/backup"), ("POST", "/api/settings/backup/make"), ("POST", "/api/settings/backup/check")] {
             let (status, said) = ask(at, method, path, &headers, r#"{"name":"x","username":"x","onDevice":false,"password":7731882046}"#).await;
             assert_eq!(status, 422, "{path}: {said}");
             assert!(said.contains("expected a string") && !said.contains("7731882046"), "{path}: {said}");
@@ -14730,5 +14744,72 @@ mod tests {
         let all = futures::future::join_all((0..40).map(|_| ask(at, "GET", "/api/viewing/mapsearch?q=Empty", &anna, ""))).await;
         assert!(all.iter().any(|a| a.0 == 429), "{:?}", all.iter().map(|a| a.0).collect::<Vec<_>>());
         assert!(!crate::log::seen().iter().any(|l| l.contains(TILE_KEY) || l.contains("Wien")), "the log has the key or the text");
+    }
+
+    /// The answer of the backup page once no job runs.
+    async fn backup_done(at: std::net::SocketAddr) -> Value {
+        for _ in 0..600 {
+            let (status, told) = ask_json(at, "GET", "/api/settings/backup", &[("Cookie", "oxc_session=tok")], "").await;
+            assert_eq!(status, 200, "{told}");
+            if told["job"].is_null() {
+                return told;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the job does not end");
+    }
+
+    #[tokio::test]
+    async fn a_backup_is_made_fetched_uploaded_checked_and_restored_by_an_administrator_only() {
+        let data = std::env::temp_dir().join("oxc-test-data-backup-routes");
+        let _ = std::fs::remove_dir_all(&data); // a restore an earlier run left waiting
+        let (app, at) = served("backup-routes", None, true).await;
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
+        let (json, admin) = (("Content-Type", "application/json"), ("Cookie", "oxc_session=tok"));
+        let plain = [("Content-Type", "application/json"), ("Cookie", "oxc_session=plain")];
+        for (method, path) in [("GET", "/api/settings/backup"), ("POST", "/api/settings/backup/make"), ("POST", "/api/settings/backup/restore"), ("GET", "/api/settings/backup/files/x")] {
+            assert_eq!(ask(at, method, path, &plain, "{}").await.0, 403, "{path}");
+        }
+        assert_eq!(ask(at, "POST", "/api/settings/backup/make", &[json, admin], "{\"password\":\"short\"}").await.0, 400);
+        assert_eq!(ask(at, "POST", "/api/settings/backup/make", &[json, admin], "{\"password\":\"Route-Backup-Pw-6614\"}").await.0, 200);
+        let told = backup_done(at).await;
+        let id = told["ready"]["id"].as_str().unwrap_or_else(|| panic!("{told}")).to_string();
+        let (status, head, file) = ask_bytes(at, "GET", &format!("/api/settings/backup/made/{id}"), &[admin], b"").await;
+        assert!(status == 200 && header(&head, "content-disposition").is_some_and(|d| d.starts_with("attachment; filename=\"OpenXClient-") && d.ends_with(".oxcbackup\"")), "{head}");
+        assert_eq!(ask_bytes(at, "PUT", "/api/settings/backup/upload?name=a", &[admin], b"not a backup").await.0, 400);
+        assert_eq!(ask_bytes(at, "PUT", "/api/settings/backup/upload?name=mine.oxcbackup", &[admin], &file).await.0, 200);
+        assert_eq!(ask(at, "POST", "/api/settings/backup/check", &[json, admin], "{\"file\":null,\"password\":\"Route-Wrong-Pw-6615\"}").await.0, 200);
+        let told = backup_done(at).await;
+        assert_eq!((&told["failed"], &told["staged"]), (&json!(crate::backup::file::WRONG), &Value::Null), "{told}");
+        assert_eq!(ask(at, "POST", "/api/settings/backup/check", &[json, admin], "{\"file\":null,\"password\":\"Route-Backup-Pw-6614\"}").await.0, 200);
+        let told = backup_done(at).await;
+        assert_eq!((&told["failed"], &told["staged"]["same"], &told["staged"]["name"]), (&Value::Null, &json!(true), &json!("mine.oxcbackup")), "{told}");
+        assert!(!told.to_string().contains("Route-Backup-Pw"), "{told}");
+
+        // The files of the automatic backup: only a name out of the list.
+        let folder = app.backups.data.join("backups");
+        std::fs::create_dir_all(&folder).unwrap();
+        let name = "OpenXClient-20261230-000000.oxcbackup";
+        std::fs::write(folder.join(name), "x").unwrap();
+        let of = |name: &str| format!("/api/settings/backup/files/{name}");
+        assert_eq!(ask_bytes(at, "GET", &of(name), &[admin], b"").await.2, b"x");
+        // The guard refuses a way out of the folder before the route sees it.
+        assert_eq!(ask(at, "GET", &of("..%2Fopenxclient.db"), &[admin], "").await.0, 400);
+        for wrong in ["openxclient.db", "OpenXClient-gone.oxcbackup"] {
+            assert_eq!(ask(at, "GET", &of(wrong), &[admin], "").await.0, 404, "{wrong}");
+            assert_eq!(ask(at, "DELETE", &of(wrong), &[admin], "").await.0, 404, "{wrong}");
+        }
+        assert_eq!(ask(at, "DELETE", &of(name), &[admin], "").await.0, 200);
+        assert!(!folder.join(name).exists());
+
+        assert_eq!(ask_json(at, "POST", "/api/settings/backup/restore", &[json, admin], "{\"switchOn\":false}").await, (200, json!({ "restart": true })));
+        assert!(app.restart.asked.load(std::sync::atomic::Ordering::SeqCst) && crate::backup::waiting(&app.backups.data));
+        assert_eq!(ask(at, "DELETE", "/api/settings/backup/restore", &[admin], "").await.0, 409);
+        let activity = app.store.audit_since("2000");
+        for action in ["Backup downloaded", "Backup deleted", "Restore begun"] {
+            assert!(activity.iter().any(|a| a.action == action && a.success), "{action}");
+        }
+        assert!(activity.iter().all(|a| !a.detail.contains("Route-")));
+        let _ = std::fs::remove_dir_all(&app.backups.data);
     }
 }

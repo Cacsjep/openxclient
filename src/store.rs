@@ -53,7 +53,7 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STA
 
 /// Stands before a password sealed for the account the service runs as. One without it was
 /// sealed by an earlier version for the whole computer, and is sealed anew when it is read.
-const FOR_ACCOUNT: &str = "u1:";
+pub(crate) const FOR_ACCOUNT: &str = "u1:";
 
 /// What a write of a tile server or an assistant does with its key.
 pub enum KeyChange {
@@ -147,6 +147,17 @@ impl Store {
     #[cfg(test)]
     pub(crate) fn run_sql(&self, sql: &str) {
         self.db().execute_batch(sql).unwrap();
+    }
+
+    /// One consistent copy of the whole database into the new file `to`, for a backup. Takes time: through the
+    /// connection of the long readings, so that no write waits for it.
+    pub fn vacuum_into(&self, to: &Path) -> Result<(), String> {
+        self.long().execute("VACUUM INTO ?1", params![to.to_string_lossy()]).map(|_| ()).map_err(|e| format!("The database of the service could not be copied: {e}"))
+    }
+
+    /// How many rows a table has; `table` is one of our own names.
+    pub fn rows(&self, table: &'static str) -> u64 {
+        self.long().query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as u64)
     }
 
     /// Held from the reading of something of our own to the write of what was made of it: requests

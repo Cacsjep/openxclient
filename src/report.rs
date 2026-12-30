@@ -106,7 +106,7 @@ pub struct Reports {
 
 /// Whether the service can write into `dir`, by doing it: else the sentence. It runs as an
 /// account of its own, not as who chose the folder, and after an upgrade as another one than before.
-fn writable(dir: &std::path::Path) -> Result<(), String> {
+pub(crate) fn writable(dir: &std::path::Path) -> Result<(), String> {
     let needs = |e: std::io::Error| format!("{e}. The account the service runs as ({}) needs the right to write there", crate::win::process_account());
     std::fs::create_dir_all(dir).map_err(|e| format!("The service cannot create {}: {}", dir.display(), needs(e)))?;
     let probe = dir.join(".openxclient-write-test");
@@ -142,7 +142,7 @@ pub fn local_folder(path: &str) -> Result<PathBuf, String> {
 }
 
 /// Whether the daily report is to be written now: its time has come and this day has none yet.
-fn due(now: NaiveDateTime, time: NaiveTime, written: Option<&str>) -> bool {
+pub(crate) fn due(now: NaiveDateTime, time: NaiveTime, written: Option<&str>) -> bool {
     now.time() >= time && written != Some(now.date().to_string().as_str())
 }
 

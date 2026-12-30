@@ -40,7 +40,7 @@ static CLIENT: LazyLock<reqwest::Client> =
 type Version = (u32, u32, u32);
 
 /// `1.2.3` or `v1.2.3` and nothing else: a pre-release (`1.2.3-rc1`) is none of ours to offer.
-fn version_of(text: &str) -> Option<Version> {
+pub(crate) fn version_of(text: &str) -> Option<Version> {
     let mut parts = text.strip_prefix('v').unwrap_or(text).split('.').map(|p| p.parse::<u32>().ok().filter(|n| n.to_string() == p));
     let version = (parts.next()??, parts.next()??, parts.next()??);
     parts.next().is_none().then_some(version)
