@@ -6,6 +6,8 @@
 //! at the stop. It gets the access token of the service account, never the login, and a new one before the old one ends. While
 //! somebody looks (a request in the last 90 s) the list is read every minute, and soon after Milestone says that it changed.
 //!
+//! Milestone does not know who uses OpenXClient: those rows come from the sessions of the service (`AppState::here`).
+//!
 //! What is kept: the last list, for everybody, while it is looked at. Names never go into the log.
 
 use std::path::PathBuf;
@@ -81,9 +83,26 @@ fn clients_of(list: &Value) -> Vec<Client> {
             None => all.push(Client { name, kind: kind.to_string(), address, count: 1 }),
         }
     }
+    sort(&mut all);
+    all
+}
+
+/// The rows of who uses OpenXClient now, out of a name and an address for each session.
+fn ours_of(here: Vec<(String, Option<String>)>) -> Vec<Client> {
+    let mut all: Vec<Client> = vec![];
+    for (name, address) in here {
+        match all.iter_mut().find(|c| c.name.as_ref() == Some(&name) && c.address == address) {
+            Some(same) => same.count += 1,
+            None => all.push(Client { name: Some(name), kind: "OpenXClient".to_string(), address, count: 1 }),
+        }
+    }
+    all
+}
+
+/// By name, who has none last.
+fn sort(all: &mut [Client]) {
     let low = |c: &Client| c.name.as_ref().map(|n| n.to_lowercase());
     all.sort_by(|a, b| low(a).is_none().cmp(&low(b).is_none()).then_with(|| low(a).cmp(&low(b))).then_with(|| (&a.kind, &a.address).cmp(&(&b.kind, &b.address))));
-    all
 }
 
 /// What the library says, as a sentence for the page. Its exceptions often have a name only.
@@ -190,13 +209,22 @@ impl Mip {
         *self.reading.lock().unwrap_or_else(|e| e.into_inner()) = reading;
     }
 
-    /// What `GET /api/status/online` answers for the connection `key`.
-    fn answer(&self, key: Option<&str>, now: Instant) -> Value {
+    /// What `GET /api/status/online` answers for the connection `key`. `ours`, who uses OpenXClient, is in it whatever
+    /// Milestone says; `ready` and `error` are about Milestone's list.
+    fn answer(&self, key: Option<&str>, now: Instant, ours: Vec<Client>) -> Value {
         let r = self.reading.lock().unwrap_or_else(|e| e.into_inner());
-        if key != Some(r.key.as_str()) || !r.holds(now) {
-            return json!({ "ready": false, "error": null, "at": null, "clients": [], "more": 0 });
+        let current = key == Some(r.key.as_str()) && r.holds(now);
+        let mut all = ours;
+        if current {
+            all.extend(r.clients.iter().cloned());
         }
-        json!({ "ready": r.ready, "error": r.error, "at": r.at, "clients": &r.clients[..r.clients.len().min(ROWS_AT_MOST)], "more": r.clients.len().saturating_sub(ROWS_AT_MOST) })
+        sort(&mut all);
+        let more = all.len().saturating_sub(ROWS_AT_MOST);
+        all.truncate(ROWS_AT_MOST);
+        if !current {
+            return json!({ "ready": false, "error": null, "at": null, "clients": all, "more": more });
+        }
+        json!({ "ready": r.ready, "error": r.error, "at": r.at, "clients": all, "more": more })
     }
 
     fn keeps_a_reading(&self) -> bool {
@@ -409,10 +437,11 @@ pub async fn run(app: std::sync::Arc<AppState>) {
     }
 }
 
-/// `GET /api/status/online`: who is connected; asking counts as looking for 90 seconds.
+/// `GET /api/status/online`: who is connected to Milestone or uses OpenXClient; asking counts as looking for 90 seconds.
 pub async fn get_online(State(app): State<std::sync::Arc<AppState>>, Extension(_me): Extension<Me>) -> Json<Value> {
     app.mip.touch();
-    Json(app.mip.answer(key_of(&app).as_deref(), Instant::now()))
+    let ours = ours_of(app.here(std::time::Instant::now()));
+    Json(app.mip.answer(key_of(&app).as_deref(), Instant::now(), ours))
 }
 
 #[cfg(test)]
@@ -479,13 +508,29 @@ mod tests {
     fn an_old_list_is_not_the_one_of_now() {
         let mip = Mip::default();
         let at = Instant::now();
-        let ready = |s: u64| mip.answer(Some("one"), at + Duration::from_secs(s))["ready"].clone();
+        let ready = |s: u64| mip.answer(Some("one"), at + Duration::from_secs(s), vec![])["ready"].clone();
         let clients = clients_of(&json!({ "clients": [entry("anna", "SmartClient", "a")] }));
         mip.set(Reading { key: "one".into(), ready: true, since: Some(at), clients, ..Default::default() });
         assert_eq!((ready(100), ready(151)), (json!(true), json!(false)));
-        assert_eq!(mip.answer(Some("one"), at + Duration::from_secs(151))["clients"], json!([]));
+        assert_eq!(mip.answer(Some("one"), at + Duration::from_secs(151), vec![])["clients"], json!([]));
         mip.set(Reading { key: "one".into(), ready: true, error: Some("no".into()), since: Some(at), ..Default::default() });
         assert_eq!((ready(300), ready(400)), (json!(true), json!(false))); // an error is there until the next try
+    }
+
+    #[test]
+    fn who_uses_openxclient_is_in_the_list_whatever_milestone_says() {
+        let ours = || ours_of(vec![("Bert".into(), Some("192.0.2.7".into())), ("anna".into(), None), ("Bert".into(), Some("192.0.2.7".into())), ("Bert".into(), Some("192.0.2.8".into()))]);
+        let rows = |said: &Value| said["clients"].as_array().unwrap().iter().map(|c| format!("{}|{}|{}|{}", c["name"].as_str().unwrap_or("-"), c["kind"].as_str().unwrap(), c["address"].as_str().unwrap_or("-"), c["count"])).collect::<Vec<_>>();
+        let mip = Mip::default();
+        let now = Instant::now();
+        let alone = mip.answer(Some("one"), now, ours());
+        assert_eq!((alone["ready"].clone(), rows(&alone)), (json!(false), vec!["anna|OpenXClient|-|1".to_string(), "Bert|OpenXClient|192.0.2.7|2".into(), "Bert|OpenXClient|192.0.2.8|1".into()]));
+        let clients = clients_of(&json!({ "clients": [entry("bert  (192.0.2.7)", "SmartClient", "a"), entry("Unknown OAuth user", "SmartClient", "b")] }));
+        mip.set(Reading { key: "one".into(), ready: true, since: Some(now), clients, ..Default::default() });
+        assert_eq!(rows(&mip.answer(Some("one"), now, ours())), ["anna|OpenXClient|-|1", "Bert|OpenXClient|192.0.2.7|2", "Bert|OpenXClient|192.0.2.8|1", "bert|Smart Client|192.0.2.7|1", "-|Smart Client|-|1"]);
+        mip.set(Reading { key: "one".into(), ready: true, error: Some("no".into()), since: Some(now), ..Default::default() });
+        let failed = mip.answer(Some("one"), now, ours());
+        assert_eq!((failed["error"].clone(), rows(&failed).len()), (json!("no"), 3));
     }
 
     #[test]
@@ -494,6 +539,6 @@ mod tests {
         let clients = clients_of(&json!({ "clients": [entry("anna", "SmartClient", "a")] }));
         mip.set(Reading { key: "one".into(), ready: true, error: None, at: None, since: Some(Instant::now()), clients });
         let now = Instant::now();
-        assert_eq!((mip.answer(Some("one"), now)["clients"][0]["name"].clone(), mip.answer(Some("two"), now)["ready"].clone(), mip.answer(None, now)["clients"].clone()), (json!("anna"), json!(false), json!([])));
+        assert_eq!((mip.answer(Some("one"), now, vec![])["clients"][0]["name"].clone(), mip.answer(Some("two"), now, vec![])["ready"].clone(), mip.answer(None, now, vec![])["clients"].clone()), (json!("anna"), json!(false), json!([])));
     }
 }

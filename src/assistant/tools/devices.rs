@@ -271,7 +271,7 @@ pub static TOOLS: &[Tool] = &[
     read(
         "online_users_list", "system", "Connected clients counted", "/api/status/online",
         &[], &["name", "address"],
-        "Who is connected to Milestone, as counts per kind of client (names and addresses are taken out). `ready: false`: not read yet, ask again later.",
+        "Who is connected to Milestone or uses OpenXClient now, as counts per kind of client (names and addresses are taken out). `ready: false`: Milestone's part is not read yet, ask again later.",
     ),
     read(
         "license_get", "system", "Licence read", "/api/licenses",

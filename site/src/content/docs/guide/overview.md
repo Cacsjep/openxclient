@@ -46,20 +46,22 @@ open the server. In a narrow window the bit rates are left out.
 Shown when Milestone has failover or mobile servers: one row per server with its group or kind and how it is:
 **Answers**, **Does not answer**, **Stands in for …** (a failover server at work, in blue) or **Disabled**. Press a row to open the server.
 
-## Smart and Management Client users
+## Smart/Management/OXC Client users
 
-For administrators only: who uses the **Smart Client** or the **Management Client** now, each with the address they come from,
-read every minute and when somebody connects. Several connections of the same name from the same address are one row with their number.
+For administrators only: who uses the **Smart Client**, the **Management Client** or **OpenXClient** now, each with the address they come from.
+Milestone's clients are read every minute and when somebody connects. Several connections of the same name from the same address are one row with their number.
 
 Limits:
 
-- Somebody who left may stay in Milestone's list for some minutes.
+- Somebody who left may stay in Milestone's list for some minutes. Who closes OpenXClient without signing out stays for up to
+  two and a half minutes.
+- Behind a proxy, users of OpenXClient have the address of the proxy.
 - Services and integrations are left out.
 - The IPv4 address is looked up by the computer's name. Without an answer the IPv6 address is shown, and of a computer with several
   addresses it may be another one than the one it connected with.
 - Milestone lists clients that use its messaging. A Smart Client may be missing when none of its plug-ins does.
 - In a federated system only the site OpenXClient is connected to.
-- The computer of OpenXClient needs .NET Framework 4.7.2 or newer (part of Windows Server 2019 and newer).
+- For Milestone's clients the computer of OpenXClient needs .NET Framework 4.7.2 or newer (part of Windows Server 2019 and newer).
 
 ## Mobile users
 

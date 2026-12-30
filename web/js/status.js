@@ -499,18 +499,19 @@ export function mobileUsersCard() {
     h('span', { class: 'ov-two' }, h('strong', {}, u.name), several ? h('small', {}, m.name) : null), `${bitrate(u.bytesOut)} @ ${plural((u.connections || []).length, 'connection')}`)))); // what goes out to the app; the mobile server's own figure
 }
 
-/** Who is connected to the Event Server, for administrators: who uses the Smart Client or the
- * Management Client, the same name, kind and address in one row. Read with the Overview (`status/online`); nothing read: no card. */
+/** Who is connected, for administrators: who uses the Smart Client, the Management Client (both of Milestone's Event Server)
+ * or OpenXClient (its own sessions, there also when Milestone's list is not), the same name, kind and address in one row. Read with the Overview (`status/online`); nothing read: no card. */
 let onlineNow = null;
 onReset(() => { onlineNow = null; });
 export function connectedCard() {
   if (!onlineNow) return null;
   const { ready, error, clients, more } = onlineNow;
-  const title = h('span', { 'data-tip': 'Who is connected to the Event Server now. Milestone may list somebody who left for some minutes.' }, 'Smart and Management Client users');
-  if (error || !ready || !clients.length) return card(title, null, h('div', { class: 'ov-calm' }, error ? mark('warn', 'warn') : mark('info', 'idle'), error || (ready ? 'Nobody is connected now.' : 'Asking who is connected…')));
+  const title = h('span', { 'data-tip': 'Who uses the Smart Client, the Management Client or OpenXClient now. Somebody who left may be listed for some minutes.' }, 'Smart/Management/OXC Client users');
+  const calm = error || !ready || !clients.length ? h('div', { class: 'ov-calm' }, error ? mark('warn', 'warn') : mark('info', 'idle'), error || (ready ? 'Nobody is connected now.' : 'Asking Milestone who is connected…')) : null;
+  if (!clients.length) return card(title, null, calm);
   return card(title, null, h('div', { class: 'ov-rows ov-many' }, clients.map((c) => line(null, null,
     h('span', { class: 'ov-two' }, h('strong', {}, c.name || 'Unknown user')),
-    [c.count > 1 ? `${n(c.count)} connections` : null, c.kind, c.address].filter(Boolean).join(' · '), 'ov-plain')), more ? h('div', { class: 'ov-calm' }, `${n(more)} more`) : null));
+    [c.count > 1 ? `${n(c.count)} connections` : null, c.kind, c.address].filter(Boolean).join(' · '), 'ov-plain')), more ? h('div', { class: 'ov-calm' }, `${n(more)} more`) : null), calm);
 }
 
 const CONNECTORS_SHOWN = 8;

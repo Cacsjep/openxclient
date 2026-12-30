@@ -147,12 +147,18 @@ pub struct Session {
     born: Instant,
     /// "Remember me": the cookie stays over a restart of the browser and the session lasts longer.
     remember: bool,
+    /// When a request last came with it, and from which address (empty until the first after the sign-in).
+    seen: Instant,
+    from: String,
     me: Me,
 }
 
+/// Who sent a request this recently uses OpenXClient now: every open page asks once a minute (`rights` in app.js).
+const HERE_FOR: Duration = Duration::from_secs(150);
+
 impl Session {
     fn new(me: Me, remember: bool) -> Session {
-        Session { until: Instant::now() + if remember { REMEMBERED_FOR } else { SESSION_FOR }, born: Instant::now(), remember, me }
+        Session { until: Instant::now() + if remember { REMEMBERED_FOR } else { SESSION_FOR }, born: Instant::now(), remember, seen: Instant::now(), from: String::new(), me }
     }
 
     /// Over: not used for too long, too old, or Milestone refused the login it holds.
@@ -521,6 +527,12 @@ impl AppState {
         let now = Instant::now();
         self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().filter(|s| !s.over(now)).map(|s| s.me.user.to_lowercase()).collect::<std::collections::HashSet<_>>().len()
     }
+
+    /// Who uses OpenXClient now, a name and an address for each session: one that is only remembered is not in it.
+    pub fn here(&self, now: Instant) -> Vec<(String, Option<String>)> {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.values().filter(|s| !s.over(now) && now.saturating_duration_since(s.seen) <= HERE_FOR).map(|s| (s.me.user.clone(), Some(s.from.clone()).filter(|f| !f.is_empty()))).collect()
+    }
 }
 
 /// The data folder, the port the page is served at, and when the service started.
@@ -814,6 +826,17 @@ fn session_me(app: &AppState, headers: &HeaderMap) -> Option<Me> {
     })
 }
 
+/// Notes when and from where a session was used, for who is here now (`AppState::here`).
+fn note_seen(app: &AppState, headers: &HeaderMap, peer: &str) {
+    let Some(token) = cookie(headers) else { return };
+    if let Some(session) = app.sessions.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&token) {
+        session.seen = Instant::now();
+        if session.from != peer {
+            session.from = peer.to_string();
+        }
+    }
+}
+
 /// Ends the session of a request whose user Milestone no longer lets in.
 fn end_session(app: &AppState, headers: &HeaderMap, me: &Me) {
     let gone = cookie(headers).and_then(|token| app.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&token)).is_some();
@@ -993,6 +1016,9 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     let started = Instant::now();
     // A request of the service's own for the assistant: what Activity writes for it says so.
     let through = request.extensions().get::<crate::assistant::Through>().is_some();
+    if !through {
+        note_seen(&app, request.headers(), &peer);
+    }
     let (response, me) = crate::log::with_mark(rid.clone(), through, admit(&app, request, next, &path, &method)).await;
     let ms = started.elapsed().as_millis();
     let status = response.status().as_u16();
@@ -4999,6 +5025,22 @@ mod tests {
         assert!(held.upgrade().is_some());
         drop_expired(&app);
         assert!(!app.sessions.lock().unwrap().contains_key("left-tok") && held.upgrade().is_none());
+    }
+
+    #[tokio::test]
+    async fn who_sent_a_request_lately_is_here_with_the_address_and_who_is_only_remembered_is_not() {
+        let (app, at) = served("here", None, true).await;
+        app.sessions.lock().unwrap().clear(); // the ones `served` signs in
+        sign_in(&app, "anna-tok", "anna", true, "http://127.0.0.1:9");
+        sign_in(&app, "ben-tok", "ben", false, "http://127.0.0.1:9");
+        let long_ago = |token: &str| app.sessions.lock().unwrap().get_mut(token).unwrap().seen = Instant::now() - HERE_FOR - Duration::from_secs(1);
+        long_ago("anna-tok");
+        long_ago("ben-tok");
+        assert!(app.here(Instant::now()).is_empty());
+        let (status, said) = ask(at, "GET", "/api/status/online", &[("Cookie", "oxc_session=anna-tok")], "").await;
+        let said = said.to_string();
+        assert!(status == 200 && said.contains("anna") && said.contains("OpenXClient") && said.contains("127.0.0.1") && !said.contains("ben"), "{said}");
+        assert_eq!(app.here(Instant::now()), [("anna".to_string(), Some("127.0.0.1".to_string()))]);
     }
 
     #[test]

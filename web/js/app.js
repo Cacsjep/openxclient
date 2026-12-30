@@ -719,12 +719,14 @@ async function shell({ fresh = false } = {}) {
   // Before it, an administrator accepts the terms of use where nobody did yet; after it comes what there is to tell of a new release.
   if (fresh) termsAccepted().then(async (yes) => { if (!yes) return signOut(); if (!linked) await offerTour(); return tellUpdate(); });
   clearInterval(timer);
-  let ticks = 0;
+  let asked = performance.now(); // when the rights were last asked for
   let quiet = 0; // rounds since the data was read
   let seen = S.status.changes; // the count of changes the data that shows was read at
   timer = setInterval(async () => {
     if (!S.user) return;
-    if (++ticks % 6 === 0) rights(); // once a minute, in both modes: whether the user is still, or now, an administrator
+    // Once a minute, in both modes: whether the user is still, or now, an administrator. It also tells the service that somebody is
+    // here (`HERE_FOR`). By the clock, not by rounds: a browser runs the timers of a hidden page once a minute only.
+    if (performance.now() - asked > 55000) { asked = performance.now(); rights(); }
     if (viewing) return; // the Configuration rests while the Viewing mode is on the screen
     await refreshStatus();
     // Something was changed (a shift started or ended, somebody else works in OpenXClient, Milestone announced it): show
