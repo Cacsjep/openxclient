@@ -23,7 +23,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Without its build part, which would copy the language folders too; MipParts takes the libraries. -->
-    <PackageReference Include="MilestoneSystems.VideoOS.Platform.SDK" Version="[26.2.1]" ExcludeAssets="build" GeneratePathProperty="true" />
+    <PackageReference Include="MilestoneSystems.VideoOS.Platform.SDK" Version="[26.2.2]" ExcludeAssets="build" GeneratePathProperty="true" />
     <!-- Milestone's package asks for 9.0.0 and, through another one, for 10.0.0. -->
     <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="[10.0.16]" />
   </ItemGroup>
