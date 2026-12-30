@@ -11,13 +11,14 @@ import { editConnectorPoint } from './xconnpoint.js';
 import { isValue, editorOf, cellWords, cellChange, newRows, TABLES, TYPES } from './xrows.js';
 import { QOS } from './xwords.js';
 
-const col = (key, label, cls = '') => ({ key, label, cls });
-const NAME = [col('name', 'Name', 'xr-name'), col('value', 'Value', 'xr-value'), col('unit', 'Unit')];
-const CHANGED = col('changed', 'Last changed');
+// The width is fixed, so that nothing moves when a value changes or a cell is opened; wider than their sum they share the rest.
+const col = (key, label, width, cls = '') => ({ key, label, width, cls });
+const NAME = [col('name', 'Name', 180, 'xr-name'), col('value', 'Value', 130, 'xr-value'), col('unit', 'Unit', 70)];
+const CHANGED = col('changed', 'Last changed', 135);
 const COLUMNS = {
-  modbus: [...NAME, col('device', 'Device'), col('table', 'Table'), col('address', 'Address'), col('type', 'Type'), col('order', 'Word order'),
-    col('factor', 'Factor'), col('every', 'Every (s)'), col('writable', 'Write'), CHANGED],
-  mqtt: [...NAME, col('holds', 'Holds'), col('topic', 'Topic'), col('path', 'JSON path'), col('qos', 'QoS'), col('stale', 'Old after (min)'), CHANGED],
+  modbus: [...NAME, col('device', 'Device', 70), col('table', 'Table', 130), col('address', 'Address', 85), col('type', 'Type', 85), col('order', 'Word order', 130),
+    col('factor', 'Factor', 75), col('every', 'Every (s)', 80), col('writable', 'Write', 65), CHANGED],
+  mqtt: [...NAME, col('holds', 'Holds', 85), col('topic', 'Topic', 240), col('path', 'JSON path', 150), col('qos', 'QoS', 65), col('stale', 'Old after (min)', 120), CHANGED],
 };
 const READ_ONLY = new Set(['value', 'changed', 'holds']);
 
@@ -64,8 +65,8 @@ export function pointTable() {
       markRows();
     });
     body = h('tbody');
-    table = h('table', { role: 'grid', 'aria-label': 'Data points', 'aria-multiselectable': 'true' },
-      h('thead', {}, h('tr', {}, h('th', { class: 'xr-tick', 'data-nosort': '' }, all), columns().map((c) => h('th', { scope: 'col' }, c.label)))), body);
+    table = h('table', { style: `min-width:${columns().reduce((sum, c) => sum + c.width, 38)}px`, role: 'grid', 'aria-label': 'Data points', 'aria-multiselectable': 'true' },
+      h('thead', {}, h('tr', {}, h('th', { class: 'xr-tick', 'data-nosort': '' }, all), columns().map((c) => h('th', { scope: 'col', style: `width:${c.width}px` }, c.label)))), body);
     table.addEventListener('click', clickModified, true);
     table.addEventListener('click', click);
     table.addEventListener('mousedown', (e) => { if (e.shiftKey) e.preventDefault(); }); // no text is marked by a choice of rows
@@ -100,7 +101,7 @@ export function pointTable() {
       td.classList.toggle('xr-can', !!ed);
       delete td.dataset.value;
       let content;
-      if (c.key === 'name') content = h('span', { class: pid === marked ? 'xr-marked' : null }, typed ?? p.name);
+      if (c.key === 'name') content = h('span', { class: pid === marked ? 'xr-marked' : null, 'data-tip': p.name.length > 20 ? p.name : null }, typed ?? p.name);
       else if (c.key === 'holds') content = isValue(p) ? h('span', {}, KIND_WORDS[kindOf(p)]) : null;
       else if (ed?.type === 'switch') {
         const on = typed === undefined ? ed.value : typed;
@@ -125,11 +126,12 @@ export function pointTable() {
       row.tr.dataset.tone = p.source?.what === 'error' ? (p.text ? 'bad' : '') : connectorTone(c);
     }
     const value = row.tds.value;
-    const words = [valueWords({ ...p, unit: '' }), oldSays(p)].filter(Boolean).join(' · ');
+    const words = valueWords({ ...p, unit: '' });
     let span = value.firstChild;
     if (!span) value.append((span = h('span', { class: 'xr-ptv' })));
     if (span.textContent !== words) span.textContent = words;
-    markOld(span, p);
+    markOld(span, p); // dimmed, the reason as its tip
+    if (words.length > 15 && !oldSays(p)) span.dataset.tip = words; // it may be cut
     value.dataset.value = String(kindOf(p) === 'text' ? p.text || '' : p.value ?? '');
     const stamp = p.changed ? when(p.changed, 'stamp') : '';
     const changed = row.tds.changed;
