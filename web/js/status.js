@@ -9,6 +9,8 @@ import { pager, menuAt, shareBar, sortable } from './ui.js';
 import { go } from './nav.js';
 import { deviceLicences } from './licenses.js';
 import { liveTiles, stateWord, asShown, setStarting } from './live.js';
+import { xconnectorsList, connectorTone } from './xstore.js';
+import { stateOf } from './xconnectors.js';
 import { serversData, reachOf, standInFor } from './servers.js';
 
 export const EVERY = 5000;
@@ -511,6 +513,19 @@ export function connectedCard() {
     [c.count > 1 ? `${n(c.count)} connections` : null, c.kind, c.address].filter(Boolean).join(' · '), 'ov-plain')), more ? h('div', { class: 'ov-calm' }, `${n(more)} more`) : null));
 }
 
+const CONNECTORS_SHOWN = 8;
+/** The connectors of XRules with their state, those in trouble first; none where there are none. The tree keeps the list current. */
+function connectorsCard() {
+  const all = xconnectorsList();
+  if (!all?.length) return null;
+  const rank = { bad: 0, '': 1, ok: 2, off: 3 };
+  const list = [...all].sort((a, b) => rank[connectorTone(a)] - rank[connectorTone(b)]); // by name within each
+  const icons = { bad: ['error', 'bad'], '': ['clock', 'idle'], ok: ['check', 'ok'], off: ['pause', 'off'] };
+  return card('Connectors', ['go:xrules/connectors', 'All connectors'], h('div', { class: 'ov-rows' },
+    list.slice(0, CONNECTORS_SHOWN).map((c) => { const { word } = stateOf(c); return line(`go:xrules/connectors/${c.id}`, mark(...icons[connectorTone(c)]), c.name, h('span', { 'data-tip': word }, word), 'ov-state'); }),
+    list.length > CONNECTORS_SHOWN ? line('go:xrules/connectors', null, `${n(list.length - CONNECTORS_SHOWN)} more`, null, 'quiet') : null));
+}
+
 /** The cameras by state: a bar, and a key per state that opens the list of the cameras in it (`cams:<state>`). */
 export function camerasCard(c) {
   const parts = [['online', 'Online', 'ok', 'check'], ['offline', 'Offline', 'bad', 'cameraoff'], ['unlicensed', 'Not licensed', 'warn', 'lock'], ['disabled', 'Disabled', 'off', 'pause'], ['unknown', 'Unknown', 'off', 'info']]
@@ -601,7 +616,8 @@ export function statusPage(main, { chrome, options }) {
             line('go:users:warnings', mark(people.warnings ? 'warn' : 'check', people.warnings ? 'warn' : 'ok'), people.warnings ? (people.warnings === 1 ? 'One user has a warning' : `${n(people.warnings)} users have a warning`) : 'No warnings'))),
           card('Work schedules', null, h('div', { class: 'ov-rows' },
             line('go:works', null, 'Schedules', n(people.schedules)), line('go:works', null, 'On shift now', n(people.onShift)), line('go:works', null, 'Deactivated by a schedule', n(people.deactivated)),
-            line('go:works', mark('clock', 'idle'), people.next ? `Next change ${people.next}` : people.schedules ? 'No change ahead' : 'No work schedules yet', null, 'quiet')))) : null));
+            line('go:works', mark('clock', 'idle'), people.next ? `Next change ${people.next}` : people.schedules ? 'No change ahead' : 'No work schedules yet', null, 'quiet'))),
+          connectorsCard()) : null));
     const sorted = next.querySelector('.ov-table');
     if (sorted) sortable(sorted, 'overview.recorders');
     const had = body.firstElementChild;
