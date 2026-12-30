@@ -2,7 +2,7 @@
 // and the node on the canvas warns with it (`nodeWords`). The service is the judge and checks everything again; this is
 // only a help, so where a rule changes in Rust, change it here: xrules.rs (`tidy_node`, `check_own_trigger`,
 // `completeness`), xhttp.rs (`Request`, `Hook`, `tidy_sign_in`), xmodbus.rs (`Register`), xmqtt.rs
-// (`Waiting`, `Sending`, `Topic`), connectors.rs,
+// (`Waiting`, `Sending`, `Topic`), connectors.rs, xmail.rs (`Sending`),
 // wall.rs, xmeta.rs (`Watch::tidy_and_check`). What is still to be chosen or written is not here: `nodeWords` says that. `node tools\xrules-check.mjs` runs it.
 import { pickNames, lower, onBits } from './xwords.js';
 
@@ -64,6 +64,15 @@ function origin(url) {
 /** The limits of the MQTT nodes, connectors and data points (xmqtt.rs). */
 export const MQTT = { topic: 300, stale: 10080, word: 40 };
 const PLACE = /\{(?:[A-Za-z][A-Za-z0-9_]{0,23}|point:[^{}]*)\}/g;
+
+/** The limits of "Send an email" and of its connector. */
+export const MAIL = { to: 20, subject: 200, pictures: 4, address: 254, fromName: 100, perHour: 1000 };
+
+/** Whether a text is an address, as far as the page says it: something, one @, a domain. No places in braces; the service checks again. */
+export const addressOk = (a) => a.length <= MAIL.address && /^[!-~]+$/.test(a) && /^[^@{}]+@[^@{}]+$/.test(a);
+
+/** A text of several lines that is sent: at most 8 KB, no control character but a tab and a line end. */
+const sendable = (t) => new TextEncoder().encode(t).length <= 8192 && !/[^\P{Cc}\n\r\t]/u.test(t);
 
 /**
  * What is wrong with the topic of the node called `name`, or ''. One that `listens` may have wildcards; one that is
@@ -183,8 +192,11 @@ export function topicProblems(m, name = '') {
   return out;
 }
 
-/** What is wrong with a connector, in the service's words: [{ field: 'host', 'port' or 'statusTopic', said }]. */
-export function connectorProblems(host, port, statusTopic = '') {
+/**
+ * What is wrong with a connector, in the service's words: [{ field: 'host', 'port', 'statusTopic', 'from', 'fromName' or
+ * 'perHour', said }]. `mail` ({ from, fromName, perHour }) is given of an email connector.
+ */
+export function connectorProblems(host, port, statusTopic = '', mail = null) {
   const out = [];
   const name = trim(host);
   const bare = name.replace(/^\[(.*)\]$/, '$1');
@@ -195,11 +207,16 @@ export function connectorProblems(host, port, statusTopic = '') {
   if (!(Number.isInteger(port) && port >= 1 && port <= 65535)) out.push({ field: 'port', said: 'The port of a connector is from 1 to 65535.' });
   const status = trim(statusTopic);
   if (status && (!line(status, MQTT.topic) || /[+#]/.test(status))) out.push({ field: 'statusTopic', said: `The status topic of a connector is one topic, without + and #, at most ${MQTT.topic} characters.` });
+  if (mail) {
+    if (!addressOk(trim(mail.from))) out.push({ field: 'from', said: 'The sender of a connector is an email address.' });
+    if (!line(trim(mail.fromName), MAIL.fromName)) out.push({ field: 'fromName', said: `The sender name of a connector is at most ${MAIL.fromName} characters, on one line.` });
+    if (!(Number.isInteger(mail.perHour) && mail.perHour >= 1 && mail.perHour <= MAIL.perHour)) out.push({ field: 'perHour', said: `A connector sends 1 to ${MAIL.perHour} emails an hour.` });
+  }
   return out;
 }
 
 // The kinds by what Save asks of their wires (xrules.rs `completeness`).
-const ACTIONS = ['wall', 'bookmark', 'trigger', 'output', 'record', 'point', 'mqttSend', 'http'];
+const ACTIONS = ['wall', 'bookmark', 'trigger', 'output', 'record', 'point', 'mqttSend', 'email', 'http'];
 const ONE_EVENT = [...ACTIONS, 'once', 'wait', 'quiet'];
 const JOINS = ['all', 'any', 'order'];
 
@@ -344,7 +361,19 @@ export function problems(node, nodes = [], stored) {
         bad('topic', topicSays(topic, title, false) || (waits ? `"${title}" sends a message this rule waits for, so it would never end.` : unknownPlace(topic, names)));
       }
       const body = node.body || '';
-      bad('body', new TextEncoder().encode(body).length <= 8192 && !/[^\P{Cc}\n\r\t]/u.test(body) ? unknownPlace(body, names) : 'The body is at most 8 KB of text.');
+      bad('body', sendable(body) ? unknownPlace(body, names) : 'The body is at most 8 KB of text.');
+      break;
+    }
+    case 'email': {
+      const title = titled('Send an email');
+      const to = node.to || [];
+      const wrong = to.find((a) => !addressOk(a));
+      bad('to', to.length > MAIL.to ? `"${title}" sends to at most ${MAIL.to} recipients.` : wrong ? `In "${title}": "${wrong}" is not an email address.` : '');
+      const subject = trim(node.subject);
+      bad('subject', line(subject, MAIL.subject) ? unknownPlace(subject, names) : `The subject of "${title}" is at most ${MAIL.subject} characters, on one line.`);
+      const body = node.body || '';
+      bad('body', sendable(body) ? unknownPlace(body, names) : `The text of "${title}" is at most 8 KB of text.`);
+      bad('cameras', (node.cameras || []).length > MAIL.pictures ? `At most ${MAIL.pictures} pictures are attached.` : '');
       break;
     }
     case 'metadata': {
@@ -379,7 +408,7 @@ export function problems(node, nodes = [], stored) {
       });
       if (node.method === 'POST') {
         const body = node.body || '';
-        bad('body', new TextEncoder().encode(body).length <= 8192 && !/[^\P{Cc}\n\r\t]/u.test(body) ? unknownPlace(body, names) : 'The body is at most 8 KB of text.');
+        bad('body', sendable(body) ? unknownPlace(body, names) : 'The body is at most 8 KB of text.');
       }
       // A kept secret is for the server it was typed for (`Request::keep`).
       if (auth !== 'none' && node.secret?.set && !node.secret.value && stored?.url && url && origin(url) !== origin(trim(stored.url))) {

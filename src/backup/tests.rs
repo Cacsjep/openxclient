@@ -1,5 +1,5 @@
 use super::*;
-use crate::connectors::{Connector, Kind, Mqtt};
+use crate::connectors::{Connector, Email, Kind, Mqtt};
 use crate::models::{Assistant, ConnectionSettings, TileServer, UserGroup};
 use crate::store::KeyChange;
 use crate::xhttp::Secret;
@@ -45,6 +45,10 @@ fn fill(store: &Store) -> Ids {
     secret.seal().unwrap();
     let mqtt = Mqtt { host: "vms.example".into(), port: 1883, user: "device".into(), secret, ..Default::default() };
     store.try_save_connector(&Connector { id: Uuid::new_v4(), name: "Broker".into(), enabled: true, modified: Utc::now(), kind: Kind::Mqtt(Box::new(mqtt)) }).unwrap();
+    let mut secret = Secret { value: "Mail-Pw-6".into(), ..Default::default() };
+    secret.seal().unwrap();
+    let mail = Email { host: "vms.example".into(), port: 587, user: "device".into(), secret, from: "openxclient@vms.example".into(), per_hour: 60, ..Default::default() };
+    store.try_save_connector(&Connector { id: Uuid::new_v4(), name: "Mail".into(), enabled: true, modified: Utc::now(), kind: Kind::Email(Box::new(mail)) }).unwrap();
     let mut rule: crate::xrules::Rule = serde_json::from_value(serde_json::json!({ "name": "R", "enabled": true, "nodes": [
         { "id": "a", "x": 0, "y": 0, "kind": "hook", "auth": "basic", "user": "device", "secret": { "value": "Hook-Pw-4" } },
         { "id": "b", "x": 0, "y": 0, "kind": "http", "method": "POST", "url": "https://vms.example/a", "auth": "bearer", "secret": { "value": "Http-Token-5" } } ], "wires": [] })).unwrap();
@@ -77,8 +81,10 @@ fn rows(store: &Store) -> Vec<(&'static str, u64)> {
 fn secrets_of(store: &Store, ids: &Ids) -> Vec<String> {
     let mut all = vec![store.tile_key(ids.tile).unwrap(), store.assistant_key(ids.assistant).unwrap()];
     for connector in store.connectors() {
-        if let Kind::Mqtt(m) = connector.kind {
-            all.push(m.secret.open().unwrap());
+        match connector.kind {
+            Kind::Mqtt(m) => all.push(m.secret.open().unwrap()),
+            Kind::Email(e) => all.push(e.secret.open().unwrap()),
+            Kind::Modbus { .. } => {}
         }
     }
     for node in store.xrules().into_iter().flat_map(|r| r.nodes) {
@@ -91,7 +97,7 @@ fn secrets_of(store: &Store, ids: &Ids) -> Vec<String> {
     all
 }
 
-const SECRETS: [&str; 5] = ["Tile-Key-1", "Assistant-Key-2", "Mqtt-Pw-3", "Hook-Pw-4", "Http-Token-5"];
+const SECRETS: [&str; 6] = ["Tile-Key-1", "Assistant-Key-2", "Mqtt-Pw-3", "Mail-Pw-6", "Hook-Pw-4", "Http-Token-5"];
 
 fn holds(bytes: &[u8], text: &str) -> bool {
     bytes.windows(text.len()).any(|w| w == text.as_bytes())

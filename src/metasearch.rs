@@ -570,7 +570,7 @@ impl Searches {
         let related = match known(&self.related, camera, changes) {
             Some(related) => related,
             None => {
-                let read = self.live.conn.need()?.related_devices(camera, "metadata").await?;
+                let read = self.live.conn.need()?.related_devices("cameras", camera, "metadata").await?;
                 know(&self.related, camera.to_string(), read.clone(), changes);
                 read
             }

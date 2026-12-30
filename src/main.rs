@@ -55,6 +55,7 @@ mod win;
 mod windows_login;
 mod xengine;
 mod xhttp;
+mod xmail;
 mod xmeta;
 mod xmodbus;
 mod xmqtt;

@@ -11,11 +11,12 @@ use uuid::Uuid;
 
 use super::points::{kind_of, showing, told, unit_of};
 use super::{bad, conflict, fail, kept, must_name_modified, name_of, not_found, not_too_often, note, note_refused, unchanged_since, ApiError, App, Me, Who, OPEN_AGAIN, R};
-use crate::connectors::{Connector, Kind, Mqtt, Refused, AT_MOST_OF_A_KIND, MODBUS_PORT, MQTTS_PORT, MQTT_PORT, NAME_MOST};
+use crate::connectors::{Connector, Doing, Email, Kind, Mqtt, Refused, AT_MOST_OF_A_KIND, MODBUS_PORT, MQTTS_PORT, MQTT_PORT, NAME_MOST, SMTPS_PORT, SMTP_PORT, SUBMISSION_PORT};
 use crate::models::cut;
 use crate::points::{Point, PointKind, Reads, Refused as PointRefused, Source, Takes, What, CONNECTOR_POINTS_AT_MOST, NAME_MOST as POINT_NAME_MOST};
 use crate::xhttp::Secret;
 use crate::xengine::text_of;
+use crate::xmail::{self, Security};
 use crate::xmodbus::Register;
 use crate::xmqtt::{Arrived, Topic};
 use crate::{xmodbus, xmqtt};
@@ -30,6 +31,7 @@ const READINGS_A_MINUTE: u32 = 30;
 const WHAT: &str = "This connector";
 /// The characters of a message that was read by hand which the page gets, so that a path can be written from it.
 const MESSAGE_SHOWN: usize = 2000;
+const NO_POINTS: &str = "An email connector has no data points of its own.";
 
 /// What a page sends to make or change a connector.
 #[derive(Deserialize)]
@@ -47,6 +49,10 @@ pub struct Asked {
     /// A new password; none keeps the one there is.
     secret: Option<Secret>,
     status_topic: Option<String>,
+    security: Option<Security>,
+    from: Option<String>,
+    from_name: Option<String>,
+    per_hour: Option<u32>,
 }
 
 /// The fields of `before` with what was asked for in their place.
@@ -69,6 +75,24 @@ fn asked_kind(asked: &Asked, before: &Kind) -> Kind {
             m.secret = asked.secret.clone().unwrap_or_default();
             Kind::Mqtt(Box::new(m))
         }
+        Kind::Email(old) => {
+            let mut e = Email::clone(old);
+            e.security = asked.security.unwrap_or(e.security);
+            e.any_certificate = asked.any_certificate.unwrap_or(e.any_certificate);
+            e.host = asked.host.clone().unwrap_or(e.host);
+            e.user = asked.user.clone().unwrap_or(e.user);
+            e.from = asked.from.clone().unwrap_or(e.from);
+            e.from_name = asked.from_name.clone().unwrap_or(e.from_name);
+            e.per_hour = asked.per_hour.unwrap_or(e.per_hour);
+            e.port = asked.port.unwrap_or(match (e.port, e.security) {
+                (0, Security::Starttls) => SUBMISSION_PORT,
+                (0, Security::Tls) => SMTPS_PORT,
+                (0, Security::None) => SMTP_PORT,
+                (port, _) => port,
+            });
+            e.secret = asked.secret.clone().unwrap_or_default();
+            Kind::Email(Box::new(e))
+        }
     }
 }
 
@@ -78,6 +102,11 @@ fn same_fields(old: &Kind, new: &Kind) -> bool {
         (Kind::Modbus { host, port }, Kind::Modbus { host: asked, port: to }) => asked.trim() == host && to == port,
         (Kind::Mqtt(old), Kind::Mqtt(new)) => {
             let tidied = Mqtt { host: new.host.trim().to_string(), user: new.user.trim().to_string(), status_topic: new.status_topic.trim().to_string(), any_certificate: new.any_certificate && new.tls, secret: old.secret.clone(), ..(**new).clone() };
+            new.secret.value.is_empty() && tidied == **old
+        }
+        (Kind::Email(old), Kind::Email(new)) => {
+            let trimmed = |text: &str| text.trim().to_string();
+            let tidied = Email { host: trimmed(&new.host), user: trimmed(&new.user), from: trimmed(&new.from), from_name: trimmed(&new.from_name), any_certificate: new.any_certificate && new.security != Security::None, secret: old.secret.clone(), ..(**new).clone() };
             new.secret.value.is_empty() && tidied == **old
         }
         _ => false,
@@ -97,8 +126,10 @@ fn refusal(why: Refused, name: &str, word: &str) -> ApiError {
 /// A connector as the page has it: with the rules that name it and how it is.
 fn shown(app: &App, c: &Connector) -> Value {
     let mut hidden = c.clone();
-    if let Kind::Mqtt(m) = &mut hidden.kind {
-        m.secret.hide();
+    match &mut hidden.kind {
+        Kind::Mqtt(m) => m.secret.hide(),
+        Kind::Email(e) => e.secret.hide(),
+        Kind::Modbus { .. } => {}
     }
     let mut out = json!(hidden);
     out["rules"] = json!(app.xrules.uses_connector(c.id));
@@ -121,7 +152,8 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let blank = match asked.kind.as_deref() {
         Some("modbus") => Kind::Modbus { host: String::new(), port: MODBUS_PORT },
         Some("mqtt") => Kind::Mqtt(Default::default()),
-        _ => return Err(refused(bad("A connector is of the kind Modbus or MQTT."))),
+        Some("email") => Kind::Email(Default::default()),
+        _ => return Err(refused(bad("A connector is of the kind Modbus, MQTT or email."))),
     };
     let kind = asked_kind(&asked, &blank);
     let word = kind.word();
@@ -201,6 +233,19 @@ fn changed_fields(before: &Kind, after: &Kind, parts: &mut Vec<String>) {
             }
             said(parts, "status topic", json!(old.status_topic), json!(new.status_topic));
         }
+        (Kind::Email(old), Kind::Email(new)) => {
+            said(parts, "host", json!(old.host), json!(new.host));
+            said(parts, "port", json!(old.port), json!(new.port));
+            said(parts, "encryption", json!(old.security), json!(new.security));
+            switched(parts, "untrusted certificate", old.any_certificate, new.any_certificate);
+            said(parts, "user", json!(old.user), json!(new.user));
+            if old.secret != new.secret {
+                parts.push("password changed".to_string());
+            }
+            said(parts, "sender", json!(old.from), json!(new.from));
+            said(parts, "sender name", json!(old.from_name), json!(new.from_name));
+            said(parts, "emails per hour", json!(old.per_hour), json!(new.per_hour));
+        }
         _ => {}
     }
 }
@@ -230,8 +275,8 @@ pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     Ok(Json(json!({ "ok": true, "shown": on })))
 }
 
-/// `POST /api/connectors/{id}/test`: connects to the device or signs in at the broker and closes
-/// again; nothing is read, written or published there. `{ok, said}`.
+/// `POST /api/connectors/{id}/test`: connects to the device or signs in at the broker or the mail
+/// server and closes again; nothing is read, written, published or sent there. `{ok, said}`.
 pub async fn test(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "connector tests", TESTS_A_MINUTE)?;
     let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
@@ -239,12 +284,61 @@ pub async fn test(State(app): State<App>, Extension(me): Extension<Me>, Path(id)
     let tried = match &c.kind {
         Kind::Modbus { .. } => xmodbus::reach(&c.modbus().ok_or_else(gone)?).await.map(|()| "The device can be reached"),
         Kind::Mqtt(m) => xmqtt::once(&c.mqtt().ok_or_else(gone)?, None).await.map(|()| if m.user.is_empty() { "The broker can be reached" } else { "The broker can be reached and took the sign-in" }),
+        Kind::Email(e) => {
+            let tried = xmail::check(&c.email().ok_or_else(gone)?).await;
+            // A mail connector may not be used for days: what a try finds is how it is.
+            app.connectors.said(c.id, c.modified, 0, tried.as_ref().err().and_then(|f| f.miss.map(|miss| (miss, f.said.as_str()))));
+            tried.map(|()| if e.user.is_empty() { "The mail server can be reached" } else { "The mail server can be reached and took the sign-in" }).map_err(|f| f.said)
+        }
     };
     let (ok, said) = match tried {
         Ok(said) => (true, said.to_string()),
         Err(said) => (false, said),
     };
     Ok(Json(json!({ "ok": ok, "said": said })))
+}
+
+#[derive(Deserialize)]
+pub struct Mailed {
+    to: Option<String>,
+}
+
+/// `POST /api/connectors/{id}/mail` `{to}`: sends a test email, which counts for the hourly limit
+/// of the connector. `{ok, said}`.
+pub async fn send_mail(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Mailed>) -> R {
+    not_too_often(&me.user, "connector tests", TESTS_A_MINUTE)?;
+    let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
+    let server = c.email().ok_or_else(|| conflict("Only an email connector sends a test email."))?;
+    if !c.enabled {
+        return Err(conflict("This connector is switched off. Switch it on to send with it."));
+    }
+    let to = asked.to.as_deref().unwrap_or("").trim().to_string();
+    if !xmail::is_address(&to) {
+        return Err(bad("A test email is sent to one email address."));
+    }
+    let detail = format!("{}: to {to}", c.name);
+    if let Err(why) = app.connectors.take_a_send(c.id) {
+        note_refused(&app, &who, "Test email sent", &detail, &why);
+        app.connectors.trouble(c.id, c.modified, Doing::Send, "test", "Test email", &why);
+        return Ok(Json(json!({ "ok": false, "said": why })));
+    }
+    let letter = xmail::Letter { to: vec![to], subject: "Test email of OpenXClient".to_string(), text: format!("This is a test email of OpenXClient, sent by the connector “{}”.", c.name), pictures: vec![] };
+    // On a task of its own: what was sent has its entry also when the page no longer waits.
+    let sending = crate::log::spawn(async move {
+        let sent = xmail::send(&server, &letter).await;
+        app.connectors.said(c.id, c.modified, 0, sent.as_ref().err().and_then(|f| f.miss.map(|miss| (miss, f.said.as_str()))));
+        let sent = sent.map_err(|failed| failed.said);
+        match &sent {
+            Ok(()) => app.connectors.went_well(c.id, c.modified, Doing::Send, "test"),
+            Err(why) => app.connectors.trouble(c.id, c.modified, Doing::Send, "test", "Test email", why),
+        }
+        note(&app, &who, "Test email sent", &detail, &sent);
+        match sent {
+            Ok(()) => json!({ "ok": true, "said": "The test email was sent" }),
+            Err(why) => json!({ "ok": false, "said": why }),
+        }
+    });
+    Ok(Json(sending.await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The test email could not be sent"))?))
 }
 
 // ---------- data points that read a value
@@ -262,10 +356,18 @@ pub struct PointAsked {
     modified: Option<DateTime<Utc>>,
 }
 
+fn has_points(c: &Connector) -> Result<(), ApiError> {
+    if c.email().is_some() {
+        return Err(bad(NO_POINTS));
+    }
+    Ok(())
+}
+
 /// What the point is to be, checked: the block of the kind of its connector and no other. `name` is in the sentences.
 fn takes_of(c: &Connector, modbus: Option<Value>, mqtt: Option<Value>, kind: PointKind, name: &str) -> Result<Takes, ApiError> {
     let unfilled = || bad("What this data point reads is not filled in as it must be.");
     match &c.kind {
+        Kind::Email(_) => Err(bad(NO_POINTS)),
         Kind::Modbus { .. } if mqtt.is_some() => Err(bad("A data point of a Modbus connector reads a register, it hears no topic.")),
         Kind::Modbus { .. } => {
             let mut register: Register = modbus.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
@@ -393,8 +495,9 @@ pub async fn add_point(State(app): State<App>, Extension(Who(who)): Extension<Wh
 pub async fn change_point(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path((id, point)): Path<(Uuid, Uuid)>, Json(asked): Json<PointAsked>) -> R {
     not_too_often(&me.user, "data point changes", POINT_CHANGES_A_MINUTE)?;
     let _editing = app.store.editing();
-    let before = value_point(&app, id, point)?;
     let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
+    has_points(&c)?;
+    let before = value_point(&app, id, point)?;
     let shown = format!("{} / {}", c.name, asked.name.as_deref().unwrap_or("").trim());
     let changed = changed_point(&app, &c, &before, asked).and_then(|new| app.points.edit_read_points(vec![new]).map_err(|(_, why)| point_refusal(why, &shown)));
     let changed = changed.inspect_err(|e| note_refused(&app, &who, "Data point changed", &before.shown, e))?;
@@ -448,6 +551,7 @@ pub async fn many_points(State(app): State<App>, Extension(Who(who)): Extension<
     };
     let _editing = app.store.editing();
     let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
+    has_points(&c)?;
     let done = match asked {
         Many::Add(all) => add_many(&app, &c, all),
         Many::Change(all) => change_many(&app, &c, all),
@@ -548,6 +652,7 @@ pub struct Looked {
 pub async fn find_topics(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Looked>) -> R {
     not_too_often(&me.user, "XRules value readings", READINGS_A_MINUTE)?;
     let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
+    has_points(&c)?;
     if c.mqtt().is_none() {
         return Err(bad("Only an MQTT connector has topics."));
     }

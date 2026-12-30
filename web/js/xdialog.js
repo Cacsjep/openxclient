@@ -140,7 +140,7 @@ export function nodeDialog(id, page) {
     /** The data points or connectors arrived: the lists of the form are made anew. */
     redraw: () => {
       // Not made anew where a connector is chosen: one made from its list is chosen by the form that asked.
-      if (!done && ['mqtt', 'mqttSend'].includes(kind)) return form.redraw();
+      if (!done && ['mqtt', 'mqttSend', 'email'].includes(kind)) return form.redraw();
       // Its picker asks the service itself: the form is only drawn again, so that what the picker answers is taken.
       if (!done && kind === 'changed') return form.redraw();
       if (done || !['compare', 'point'].includes(kind)) return;

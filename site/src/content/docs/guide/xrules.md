@@ -111,6 +111,7 @@ Actions:
   [from metadata](#metadata-arrives). One of a [Modbus](#modbus) device is written to the device.
 - **Send an HTTP request**: a GET or POST to an address, see [HTTP requests](#http-requests).
 - **Send MQTT message**: sends a message to a broker, see [MQTT](#mqtt).
+- **Send an email**: an email, with pictures of cameras if you like, see [Email](#email).
 
 The actions at Milestone are carried out with the service account.
 
@@ -202,15 +203,15 @@ for secrets: every administrator can read them.
 
 ## Connectors
 
-A **connector** is a connection to a device or an MQTT broker that rules use: it is set up once, and the nodes choose it from a list.
+A **connector** is a connection to a device, an MQTT broker or a mail server that rules use: it is set up once, and the nodes choose it from a list.
 **Connectors** in the folder lists them; **New connector** makes one, and so does **New connector…** in the list of a node.
 It has a name, the **Host** (a name or an IP address) and the **Port**: for [Modbus](#modbus) usually 502, for
-[MQTT](#connect-to-a-broker) 1883, or 8883 with encryption. A change of a connector holds for all rules at once.
+[MQTT](#connect-to-a-broker) 1883, or 8883 with encryption, for [Email](#connect-to-a-mail-server) 587, 465 or 25. A change of a connector holds for all rules at once.
 A number above 1,000,000,000,000 that comes from a connector is refused with an error.
 
 - **State** says whether the last exchange worked, or why not, and since when. In the tree its icon is
   green while it is connected and red while it is not. A Modbus device nothing is read from is tried every 30 seconds.
-- **Test** connects, for MQTT with the sign-in, and closes the connection again. Nothing is read or written.
+- **Test** connects, for MQTT and email with the sign-in, and closes the connection again. Nothing is read, written or sent.
 - The switch in the list, or **Enabled** under **Edit**, turns a connector off: nothing is read or arrives, its actions fail, and the nodes say so. The rules stay on.
 - **Used by** says how many rules use it or one of its data points. Such a connector cannot be deleted.
 
@@ -456,6 +457,43 @@ sure that it arrived, so a rule may then run twice.
 A message is sent once and not kept for later: without a connection the action fails, and the run log says why. A rule
 that sends what it waits for itself cannot be saved at all.
 
+## Email
+
+XRules sends emails through a mail server you have, such as the one of your company or of your provider.
+
+### Connect to a mail server
+
+An email [connector](#connectors) names the server:
+
+- **Host**, **Encryption** (STARTTLS, TLS or none) and **Port**: 587 with STARTTLS, 465 with TLS, 25 without encryption. Without encryption
+  the password and every email can be read on the way.
+- **Allow untrusted certificate** is for a server with a certificate of its own.
+- **User** and **Password**, if the server asks for them. The password is stored encrypted and never shown again; type it
+  again when you change the host, the port or the user, switch the encryption off or allow an untrusted certificate.
+- **Sender**, the email address the emails come from, and **Sender name**, if you like.
+- **Emails per hour at most**: 60 unless you set another number, up to 1000.
+
+Microsoft 365 switches the password sign-in for SMTP off by default at the end of December 2026, and its own sign-in is
+not supported yet: there a relay, or an exception set by your administrator, is needed. Gmail and similar services need an
+app password, not the password of the account.
+
+**Send test email…**, in the menu of the connector and on its page, sends one to the address you type; it counts towards the emails per hour. An email connector
+says "Not used yet" until it is tested or has sent.
+
+### A rule sends an email
+
+"Send an email" names the connector, the recipients (**To**, separated by commas or semicolons), a **Subject** and a
+**Text**. In the subject and the text [places in braces](#a-rule-sends-a-request) are filled in, such as `{source}` or a
+picked value.
+
+**Attach image** adds the live picture of up to 4 cameras, and **Camera of the event** that of the camera the event came from, also
+for a metadata device by the camera it is related to. The pictures are taken when the action runs, so a **Wait** before it
+delays them. A camera with a privacy mask gives no picture. The email is sent without a picture that could not be had, and says why.
+
+Put **Once in** before the action, so that a busy event does not fill a mailbox. An email is never sent twice by itself.
+
+The pictures leave your system by email: whoever gets or forwards it sees them, whatever their permissions in XProtect.
+
 ## Data points
 
 **Data points** are values the service keeps. Its page lists them, with a search by name and
@@ -473,6 +511,7 @@ deleting it says where it was shown.
 - 200 rules, 40 nodes in a rule, 500 data points of your own and 500 values of connectors.
 - 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus and 32 MQTT connectors.
 - MQTT: a topic of 300 characters, a sent message of 8 KB, an arriving one of 128 KB.
+- Email: 20 recipients, 4 pictures, a subject of 200 characters and a text of 8 KB; each connector sends at most the emails an hour set on it; 32 email connectors.
 - 32 different metadata devices named by rules that are on.
 - A rule that reaches its actions more than 60 times in a minute pauses for a minute. It stays switched on; beside the switch stands until when it is paused, and
   the log has one line for it.

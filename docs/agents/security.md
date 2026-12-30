@@ -96,6 +96,7 @@
 | XRules and XVideo-Wall: the events socket of the management server (6.18) | service account; what the pages then show is read with each user's own login |
 | XRules "Metadata arrives": the live metadata of the devices that rules that are on name (6.12); what the page shows to pick from is read with the user's own login and their right to play it | service account |
 | What a rule of XRules does at Milestone (user-defined event, output, bookmark, manual recording; only administrators make rules) | service account; each in Activity as "XRules: <rule>" (4.4) |
+| The pictures of a "Send email" action of XRules: they leave the house by email, to whom the rule says (only administrators make rules; 5.16) | service account; none of a camera with a privacy mask |
 | Configuration changes on the events socket (`changes.rs`, 6.18) | service account |
 | Names of plug-in items and kinds (`plugin_things`, 6.17) | the user's own, kept per login |
 | Smart Map for our maps (`viewitems/smartmap`, 6.19): the placed cameras, microphones, speakers, inputs and outputs, the tile servers of the Smart Client profiles, making, changing and deleting locations; administrators only. Where the cameras and devices of a geographic map stand now, and the locations of Smart Map (`maps.rs`), for everyone who sees the map | the user's own login; cameras, inputs and outputs filtered by `Me::sees` |
@@ -236,7 +237,7 @@ as text. The service downloads and runs nothing.
   `{"set":true}`); the address of a hook goes to administrators only, and not to the assistant's model (its
   `xrules_list` holds the kinds of the nodes only, and `xrules_log` not the picked values of a run, while its `cause`,
   ids and a node's label (4.5.15), passes; its `points_list` holds no topic and not the text of "Last error", and
-  `connectors_list` no host, port, user, password, status topic or the node or topic an error is of). Picked text can
+  `connectors_list` no host, port, user, password, sender or sender name, status topic or the node or topic an error is of). Picked text can
   still reach a model through what an action said (`xrules_log`) and through the text of a text data point
   (`points_list`): it is outside text, like a name from Milestone (0.3). A kept secret of a request is not sent to another server: a
   changed server or way to sign in, and switching "Allow untrusted certificate" on, asks for it again. In the page a
@@ -339,7 +340,7 @@ certificate (it sends nothing and follows no redirect).
 
 ### 5.9 Outbound calls to tile providers
 
-- **The only outbound calls that are not to Milestone** (beside the checks of a device, 5.11, and the requests and the Modbus and MQTT connections of XRules, 5.12, 5.13, 5.14) are those of `tiles.rs`, the geocoder among them, the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit), and the calls to the address of an assistant (5.10). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
+- **The only outbound calls that are not to Milestone** (beside the checks of a device, 5.11, and the requests, the Modbus and MQTT connections and the emails of XRules, 5.12, 5.13, 5.14, 5.16) are those of `tiles.rs`, the geocoder among them, the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit), and the calls to the address of an assistant (5.10). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
 - **Every address is checked twice**, when it is saved and again before each call (`tileservers::may_be_called`): http or https, no user name or password, never the service itself (`Own`: the name the page was opened with, and `localhost` or any loopback address, on the port it was opened with or the port the service listens on), never an address that is link-local (169.254/16, fe80::/10: where clouds answer with their secrets), multicast, reserved or names no single computer, also inside an IPv6 form that carries an IPv4 address (mapped, IPv4-compatible, NAT64, 6to4) and in any spelling of an IPv4 address. **A server of the customer's own network or of this computer, `localhost` with another port, may be named** (owner's decision, 2026-12-19: an administrator sets it). A **name** is resolved by the service's own resolver (`tiles::Reachable`), which leaves out the addresses that may not be called (loopback too, unless the name is `localhost`: its port was checked), and the call goes to what it answered. What keeps a provider's name that begins to answer with an address of the own network harmless: nothing but a tile, a glyph, a sprite or parsed JSON is passed on, and over https the certificate must be valid for that name. Over http, or with "Allow untrusted certificate", only the first holds, and over http the key of the entry crosses the network readable: the administrator's choice.
 - **The test of an entry** (`viewitems/tileservers/test`, administrators only, 30 a minute) calls an address of the request, as `settings/assistant/test` does (5.10): it passes the same checks as a save (`shaped`, `may_be_called`, `Reachable`) and the same client, keeps nothing, and answers a sentence of ours for each part and, for a raster tile, the picture as a `data:` address (PNG, JPEG, WebP or AVIF by its declared type, at most 2 MiB), never the key, a text of the provider or a part of a style. The page shows it in an `img` only. A save does not trust it and tests again.
 - **Two shared clients** (`CLIENTS`), no redirect followed (a 3xx is an error), one that checks the certificate and one that takes any: the second only for an entry with "Allow untrusted certificate" (`allow_untrusted`, off by default, in Activity; the setting "Accept untrusted certificates" belongs to Milestone alone), 10 s for a call and 5 s to connect, an answer of at most 2 MiB (refused while it is read, not after; a gzip answer is unpacked here and counts unpacked too, another `Content-Encoding` is refused), no system proxy (`no_proxy`, which would resolve the name itself and go past `Reachable`), a generic client name (`OpenXClient`) and nothing of the user in the call but an `If-None-Match` the browser sent.
@@ -580,5 +581,22 @@ The two MQTT nodes of XRules (`xmqtt.rs`, 4.5.15) and their connector.
   taken over in one transaction, the current file becomes `openxclient.db.before-restore`, the new one takes its place. Each point where it can be
   cut off is taken up by the next start; an error leaves the earlier database in use, with an ERROR line and an Activity entry.
 - Nothing of it is a tool of the assistant (`NOT_TOOLS`).
+
+### 5.16 Mail servers
+
+The "Send email" action of XRules (`xmail.rs`, 4.5.15) and its connector.
+
+- The server is a connector an administrator made; the host is resolved by the service and only addresses as those of a Modbus device
+  (5.13) are connected to. Recipients are written into the rule by an administrator (a test email: typed by one), never filled from a
+  value of an event.
+- **Encryption is never left out silently**: with STARTTLS a server that does not offer it is refused, and nothing, above all no password,
+  goes before it. The certificate is checked unless the connector says "Allow untrusted certificate" (off by default). Without
+  encryption the password and the email can be read on the way; the docs say so.
+- The password is sealed for the account of the service (`xhttp::Secret`), never in an answer, the log, Activity or an error, and not
+  taken along to another server, user or a weaker check (4.5.15). The computer's name is not told to the server.
+- Text and names are escaped for HTML after they are filled; the subject and the names have no line breaks. The log has no recipient, subject
+  or text; what a server says about a refusal is cut to 150 characters, scrubbed, and without the addresses of the envelope.
+- **Pictures leave the system**: a camera with a privacy mask, and one of which it is not known whether it has one, gives none.
+- Upper ends: 20 recipients, 4 pictures, the hourly limit of the connector; a sending is never retried.
 
 End of the guide.

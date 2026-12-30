@@ -488,14 +488,14 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "connectors_list",
         area: "rules",
-        about: "The connectors of XRules (Modbus TCP devices, MQTT brokers): name, kind, whether on, the rules that use it, `state` (`ok`, what it `said`, since when; null: off or nothing exchanged yet) and `errors`, the newest first since the start (`doing`: connect, read, write, listen or send; `said`; `time`, `last` in ms, `times`). Addresses and sign-ins are not given. Administrators only.",
+        about: "The connectors of XRules (Modbus TCP devices, MQTT brokers, mail servers): name, kind, whether on, the rules that use it, `state` (`ok`, what it `said`, since when; null: off or nothing exchanged yet) and `errors`, the newest first since the start (`doing`: connect, read, write, listen or send; `said`; `time`, `last` in ms, `times`). Addresses (a mail server's sender included) and sign-ins are not given. Administrators only.",
         says: "Connectors read",
         class: Read,
         method: "GET",
         path: "/api/connectors",
         takes: &[],
         // `of` may be a topic.
-        hide: &["host", "port", "user", "secret", "statusTopic", "of"],
+        hide: &["host", "port", "user", "secret", "statusTopic", "of", "from", "fromName"],
         core: false,
     },
 ];
@@ -580,6 +580,7 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("PUT", "/api/connectors/{id}", "a change: stage 3"),
     ("DELETE", "/api/connectors/{id}", "a change: stage 3"),
     ("POST", "/api/connectors/{id}/test", "reaches a device"),
+    ("POST", "/api/connectors/{id}/mail", "sends an email"),
     ("POST", "/api/connectors/{id}/points", "a change: stage 3"),
     ("POST", "/api/connectors/{id}/points/many", "a change: stage 3"),
     ("PUT", "/api/connectors/{id}/points/{point}", "a change: stage 3"),

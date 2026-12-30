@@ -101,7 +101,7 @@ impl Sounds {
         let related = match known(&self.related, camera, changes) {
             Some(related) => related,
             None => {
-                let read = self.live.conn.need()?.related_devices(camera, "microphones").await?;
+                let read = self.live.conn.need()?.related_devices("cameras", camera, "microphones").await?;
                 know(&self.related, camera.to_string(), read.clone(), changes);
                 read
             }

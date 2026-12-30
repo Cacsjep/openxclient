@@ -8,7 +8,8 @@ import { bare, isStep, restored, keeps, draftOf, retype, connectorFields, unstor
 import { differs, switched } from '../web/js/xwords.js';
 import { wiringLacks, unfinished, rangeSays, nextRange } from '../web/js/xcheck.js';
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
-import { problems, connectorProblems, registerProblems, REGISTER, topicProblems, TOPIC, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches } from '../web/js/xcheck.js';
+import { nodeWords } from '../web/js/xcanvas.js';
+import { problems, connectorProblems, addressOk, MAIL, registerProblems, REGISTER, topicProblems, TOPIC, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches } from '../web/js/xcheck.js';
 import { newRows, nextName, cellChange, editorOf, foundItems, foundRows, sendTopics } from '../web/js/xrows.js';
 import { pickNames, liveStatus, runStatus, changeWords, CHANGES } from '../web/js/xwords.js';
 import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
@@ -327,6 +328,36 @@ assert.equal(topicProblems(TOPIC, 'Door')[0].said, 'The topic of "Door" is one t
 
 console.log('XRules MQTT: in order.');
 
+// ---------- email: the node, its connector
+
+const mail = (patch) => ({ kind: 'email', connector: 'c1', to: ['ops@vms.example'], subject: 'Door', body: '', cameras: [], ...patch });
+for (const good of ['ops@vms.example', 'a.b+c@mail', 'x'.repeat(242) + '@vms.example']) assert.ok(addressOk(good), good);
+for (const bad of ['', 'ops', '@vms.example', 'ops@', 'a@b@c', 'o ps@vms.example', 'a\nb@vms.example', '{source}@vms.example', 'x'.repeat(243) + '@vms.example', 'ä@vms.example']) assert.ok(!addressOk(bad), bad);
+assert.deepEqual(bad(mail({})), []);
+assert.deepEqual(bad(mail({ to: [], subject: '' })), []); // what is still to be chosen is not wrong
+assert.deepEqual(bad(mail({ to: ['ops@vms.example', 'ops'] })), ['to']);
+assert.deepEqual(bad(mail({ to: Array(21).fill('ops@vms.example') })), ['to']);
+assert.deepEqual(problems({ id: 'n1', ...mail({ to: ['{source}'], label: 'Night' }) }), [{ field: 'to', said: 'In "Night": "{source}" is not an email address.' }]);
+assert.deepEqual(bad(mail({ subject: 'x'.repeat(201), body: 'é'.repeat(4097) })), ['subject', 'body']);
+assert.deepEqual(bad(mail({ subject: '{nothing}', body: '{rule}' })), ['subject']);
+assert.deepEqual(bad(mail({ cameras: ['a', 'b', 'c', 'event'] })), []);
+assert.deepEqual(problems({ id: 'n1', ...mail({ cameras: ['a', 'b', 'c', 'd', 'event'] }) }), [{ field: 'cameras', said: 'At most 4 pictures are attached.' }]);
+assert.deepEqual(wiringLacks({ id: 'n1', ...mail({}) }, []), 'Wire an event into it');
+assert.deepEqual(nodeWords({ id: 'n1', ...mail({ connector: '', to: [], subject: ' ' }) }).lines, ['Choose the connector', 'Type a recipient', 'Write a subject']);
+assert.deepEqual(nodeWords({ id: 'n1', ...mail({ to: ['ops@vms.example', 'a@vms.example', 'b@vms.example'], cameras: ['a', 'event'] }) }), { title: 'Send an email', lines: ['ops@vms.example and 2 more', '2 pictures'], missing: false });
+
+assert.deepEqual(connectorProblems('192.0.2.30', 587, '', { from: 'openxclient@vms.example', fromName: '', perHour: 60 }), []);
+assert.deepEqual(connectorProblems('192.0.2.30', 587, '', { from: '', fromName: 'x'.repeat(101), perHour: 1001 }).map((p) => p.field), ['from', 'fromName', 'perHour']);
+for (const perHour of [0, 1.5, NaN]) assert.deepEqual(connectorProblems('192.0.2.30', 587, '', { from: 'a@vms.example', fromName: '', perHour }), [{ field: 'perHour', said: `A connector sends 1 to ${MAIL.perHour} emails an hour.` }]);
+
+const server = { kind: 'email', host: '192.0.2.30', port: 587, security: 'starttls', anyCertificate: false, user: 'ops', secret: { set: true }, from: 'openxclient@vms.example', fromName: 'Site', perHour: 60 };
+assert.deepEqual(connectorFields({ ...server, id: 'c', name: 'n', tls: true, statusTopic: 'a', state: {} }), { host: '192.0.2.30', port: 587, security: 'starttls', anyCertificate: false, user: 'ops', secret: { set: true }, from: 'openxclient@vms.example', fromName: 'Site', perHour: 60 });
+assert.equal(connectorFields({ ...server, security: 'none', anyCertificate: true }).anyCertificate, false);
+assert.equal(retype(server, server), false);
+assert.equal(retype(server, { ...server, security: 'tls' }), false);
+assert.equal(retype(server, { ...server, from: 'a@vms.example', perHour: 5 }), false);
+for (const patch of [{ host: '192.0.2.31' }, { port: 465 }, { user: 'other' }, { security: 'none' }, { anyCertificate: true }]) assert.equal(retype(server, { ...server, ...patch }), true, JSON.stringify(patch));
+
 // ---------- "Metadata arrives": paths, checks and what "Pick from recordings" makes of a packet
 
 for (const path of ['@ObjectId', 'Appearance/Class/Type', 'Message/Message/Data/SimpleItem[Name="text"]/@Value', 'A[Name="a/b]c"]/B', 'x.y-z_1', 'a/'.repeat(15) + 'b']) assert.ok(metaPathOk(path), path);
@@ -397,7 +428,7 @@ console.log('XRules metadata: in order.');
 // ---------- the help
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-const sources = Object.fromEntries(['src/xhttp.rs', 'src/api.rs', 'src/api/xrules.rs', 'src/xrules.rs', 'src/xmodbus.rs', 'src/xengine.rs', 'src/wall.rs', 'src/points.rs', 'src/xmeta.rs', 'src/connectors.rs', 'src/xmqtt.rs'].map((f) => [f, read(f)]));
+const sources = Object.fromEntries(['src/xhttp.rs', 'src/api.rs', 'src/api/xrules.rs', 'src/xrules.rs', 'src/xmodbus.rs', 'src/xengine.rs', 'src/wall.rs', 'src/points.rs', 'src/xmeta.rs', 'src/connectors.rs', 'src/xmqtt.rs', 'src/xmail.rs'].map((f) => [f, read(f)]));
 // The register of a Modbus data point and the most of them, in whichever of these files the service has them.
 sources.register = sources['src/xmodbus.rs'] + sources['src/points.rs'] + sources['src/connectors.rs'];
 /** The number a pattern finds in a Rust file; `8 * 1024` and `86_400` are read as written. */
@@ -434,6 +465,8 @@ const service = {
   metaWhere: constant('src/xmeta.rs', 'WHERE_AT_MOST'), metaPath: constant('src/xmeta.rs', 'PATH_AT_MOST'), metaSteps: constant('src/xmeta.rs', 'STEPS_AT_MOST'),
   metaValue: constant('src/xmeta.rs', 'VALUE_AT_MOST'), metaGapMs: constant('src/xmeta.rs', 'GAP_MS'), metaTopic: constant('src/xmeta.rs', 'TOPIC_AT_MOST'), metaDevices: constant('src/xengine.rs', 'FOLLOWED_AT_MOST'),
   points: constant('src/points.rs', 'POINTS_AT_MOST'), text: constant('src/points.rs', 'TEXT_MOST'),
+  recipients: constant('src/xmail.rs', 'TO_AT_MOST'), subject: constant('src/xmail.rs', 'SUBJECT_AT_MOST'), pictures: constant('src/xmail.rs', 'CAMERAS_AT_MOST'),
+  mailsAnHour: constant('src/connectors.rs', 'PER_HOUR_AT_MOST'),
 };
 assert.deepEqual(N, service);
 // A new register of the page is one of the service: the same fields, the same seconds.
@@ -442,6 +475,7 @@ assert.ok(struct, 'no struct Register');
 assert.deepEqual([...struct[1].matchAll(/^\s*pub (\w+):/gm)].map((m) => (m[1] === 'value_type' ? 'type' : m[1])).sort(), Object.keys(REGISTER).sort());
 assert.equal(rust('register', /impl Default for Register \{[\s\S]*?\bevery: (\d+)/), REGISTER.every);
 assert.deepEqual(MQTT, { topic: N.mqttTopic, stale: N.mqttStale, word: constant('src/xmqtt.rs', 'WORD_AT_MOST') });
+assert.deepEqual(MAIL, { to: N.recipients, subject: N.subject, pictures: N.pictures, address: constant('src/xmail.rs', 'ADDRESS_AT_MOST'), fromName: constant('src/connectors.rs', 'FROM_NAME_AT_MOST'), perHour: N.mailsAnHour });
 // And a new topic of a data point: the same fields.
 const topicStruct = /struct Topic \{([\s\S]*?)\n\}/.exec(sources['src/xmqtt.rs']);
 assert.ok(topicStruct, 'no struct Topic');

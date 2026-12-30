@@ -4015,6 +4015,7 @@ pub fn routes() -> Router<App> {
         .route("/api/connectors", get(connectors::list).post(connectors::create))
         .route("/api/connectors/{id}", put(connectors::change).delete(connectors::remove))
         .route("/api/connectors/{id}/test", post(connectors::test))
+        .route("/api/connectors/{id}/mail", post(connectors::send_mail))
         .route("/api/connectors/{id}/points", post(connectors::add_point))
         .route("/api/connectors/{id}/points/{point}", put(connectors::change_point).delete(connectors::remove_point))
         .route("/api/connectors/{id}/points/many", post(connectors::many_points))
@@ -6834,7 +6835,7 @@ mod tests {
         const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
         const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
         const DRIVER: &str = "9b7c3a52-4b1e-4c57-9a35-2f6f3c1f7a11";
-        let secrets = ["Disk-Secret-8824", "Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823", "Assistant-Secret-8825", "Check-Secret-8826", "Export-Secret-8827", "Hook-Secret-8828", "Call-Secret-8829", "Mqtt-Secret-8830"];
+        let secrets = ["Disk-Secret-8824", "Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823", "Assistant-Secret-8825", "Check-Secret-8826", "Export-Secret-8827", "Hook-Secret-8828", "Call-Secret-8829", "Mqtt-Secret-8830", "Mail-Secret-8831"];
         // A device that asks for a login and says back whatever it is sent, the login included.
         let echoing = crate::rtspcheck::fake::device(|request| {
             let said = if request.starts_with("POST ") {
@@ -6891,6 +6892,8 @@ mod tests {
             ("POST", "/api/xrules".into(), json!({ "name": "Gate 2", "enabled": false, "nodes": [{ "id": "c", "x": 0, "y": 0, "kind": "http", "url": "ftp://vms.example", "auth": "bearer", "secret": { "value": "Call-Secret-8829" } }] }).to_string()),
             ("POST", "/api/connectors".into(), json!({ "name": "Broker", "kind": "mqtt", "host": "127.0.0.1", "port": 9, "user": "u", "secret": { "value": "Mqtt-Secret-8830" } }).to_string()),
             ("POST", "/api/connectors".into(), json!({ "name": "Broker", "kind": "mqtt", "host": "127.0.0.1", "port": 9, "user": "u", "secret": { "value": "Mqtt-Secret-8830" } }).to_string()),
+            ("POST", "/api/connectors".into(), json!({ "name": "Mail", "kind": "email", "host": "127.0.0.1", "port": 9, "security": "none", "user": "u", "secret": { "value": "Mail-Secret-8831" }, "from": "vms@vms.example" }).to_string()),
+            ("POST", "/api/connectors".into(), json!({ "name": "Mail", "kind": "email", "host": "127.0.0.1", "port": 9, "security": "none", "user": "u", "secret": { "value": "Mail-Secret-8831" }, "from": "vms@vms.example" }).to_string()),
             ("POST", "/api/privacy/approve".into(), json!({ "camera": "cccccccc-0000-4000-8000-000000000001", "username": "approver", "password": "Approve-Secret-8823" }).to_string()),
             ("POST", format!("/api/storages/{HW}/encryption"), json!({ "do": "encrypt", "method": "Light", "password": "Disk-Secret-8824", "confirm": true }).to_string()),
             ("POST", "/api/licenses/activate".into(), json!({ "userName": "owner@mail.example", "password": "Licence-Secret-8822", "automatic": true }).to_string()),
@@ -12310,7 +12313,7 @@ mod tests {
         let path = format!("/api/connectors/{}", made["id"].as_str().unwrap());
         assert_eq!(ask_json(at, "POST", &format!("{path}/test"), &me, "").await, (200, json!({ "ok": true, "said": "The broker can be reached and took the sign-in" })));
         let change = |host: &str, secret: Value| json!({ "host": host, "secret": secret, "modified": made["modified"] }).to_string();
-        let again = "Type the password again: it is kept for the broker, the user and the certificate check it was typed for.";
+        let again = "Type the password again: it is kept for the server, the user and the certificate check it was typed for.";
         assert_eq!(ask(at, "PUT", &path, &me, &change("192.0.2.20", json!({ "set": true }))).await, (400, again.into()));
         // Saved as it is: nothing is written.
         let (status, same) = ask_json(at, "PUT", &path, &me, &change("127.0.0.1", json!({ "set": true }))).await;
@@ -12320,6 +12323,50 @@ mod tests {
         let activity: String = app.store.audit_page("Connector ", 0, 20).0.into_iter().map(|a| a.detail).collect();
         let (_, listed) = ask_json(at, "GET", "/api/connectors", &me[..1], "").await;
         assert!(activity.contains("host: \"127.0.0.1\" -> \"192.0.2.20\"; password changed"), "{activity}");
+        assert!(!activity.contains("Invented") && !listed.to_string().contains("Invented") && !listed.to_string().contains("sealed"), "{activity} {listed}");
+    }
+
+    #[tokio::test]
+    async fn a_mail_connector_is_tried_sends_a_test_email_and_has_no_data_points() {
+        let (app, at) = served("connectors-mail-routes", None, true).await;
+        // An administrator of its own: the tries a minute are counted by the user's name, over all tests.
+        sign_in(&app, "mail", "mail owner", true, "http://127.0.0.1:9");
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
+        let me = [("Cookie", "oxc_session=mail"), ("Content-Type", "application/json")];
+        let stand = crate::xmail::tests::smtp::stand_in().await;
+        let asked = json!({ "name": "Mail", "kind": "email", "host": "127.0.0.1", "port": stand.port, "security": "none", "user": "mailer", "secret": { "value": "Invented-Pw-1" }, "from": "vms@vms.example", "perHour": 1 });
+        let (status, made) = ask_json(at, "POST", "/api/connectors", &me, &asked.to_string()).await;
+        assert_eq!((status, &made["kind"], &made["security"], &made["secret"], &made["fromName"]), (200, &json!("email"), &json!("none"), &json!({ "set": true }), &json!("")), "{made}");
+        let path = format!("/api/connectors/{}", made["id"].as_str().unwrap());
+        assert_eq!(ask_json(at, "POST", &format!("{path}/test"), &me, "").await, (200, json!({ "ok": true, "said": "The mail server can be reached and took the sign-in" })));
+        let mail = format!("{path}/mail");
+        let to = json!({ "to": "ops@vms.example" }).to_string();
+        assert_eq!(ask(at, "POST", &mail, &[("Cookie", "oxc_session=plain"), me[1]], &to).await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask(at, "POST", &mail, &me, "{\"to\":\"x\"}").await, (400, "A test email is sent to one email address.".into()));
+        assert_eq!(ask_json(at, "POST", &mail, &me, &to).await, (200, json!({ "ok": true, "said": "The test email was sent" })));
+        let (status, over) = ask_json(at, "POST", &mail, &me, &to).await;
+        assert!(status == 200 && over["ok"] == false && over["said"].as_str().is_some_and(|said| said.starts_with("At most 1 emails an hour")), "{over}");
+        assert!(stand.messages().len() == 1 && stand.messages()[0].contains("Subject: Test email of OpenXClient"));
+        let entries: Vec<(String, bool)> = app.store.audit_page("Test email sent", 0, 5).0.into_iter().rev().map(|a| (a.detail, a.success)).collect();
+        assert!(entries.len() == 2 && entries[0] == ("Mail: to ops@vms.example".to_string(), true) && entries[1].0.starts_with("Mail: to ops@vms.example (At most 1 ") && !entries[1].1, "{entries:?}");
+
+        for (route, body) in [("points", json!({ "name": "X", "modbus": { "table": "coil" } })), ("points/read", json!({ "modbus": { "table": "coil" } })), ("points/many", json!({ "add": [{ "name": "X" }] })), ("topics", json!({}))] {
+            assert_eq!(ask(at, "POST", &format!("{path}/{route}"), &me, &body.to_string()).await, (400, "An email connector has no data points of its own.".into()), "{route}");
+        }
+
+        let change = |changed: Value| {
+            let mut body = json!({ "secret": { "set": true }, "modified": made["modified"] });
+            body.as_object_mut().unwrap().extend(changed.as_object().unwrap().clone());
+            body.to_string()
+        };
+        let again = "Type the password again: it is kept for the server, the user and the certificate check it was typed for.";
+        assert_eq!(ask(at, "PUT", &path, &me, &change(json!({ "user": "other" }))).await, (400, again.into()));
+        let (status, off) = ask_json(at, "PUT", &path, &me, &change(json!({ "enabled": false, "fromName": "Gate", "perHour": 5 }))).await;
+        assert_eq!((status, &off["enabled"]), (200, &json!(false)), "{off}");
+        assert_eq!(ask(at, "POST", &mail, &me, &to).await, (409, "This connector is switched off. Switch it on to send with it.".into()));
+        let activity: String = app.store.audit_page("Connector ", 0, 20).0.into_iter().map(|a| a.detail).collect();
+        assert!(activity.contains("sender name: \"\" -> \"Gate\"; emails per hour: 1 -> 5"), "{activity}");
+        let (_, listed) = ask_json(at, "GET", "/api/connectors", &me[..1], "").await;
         assert!(!activity.contains("Invented") && !listed.to_string().contains("Invented") && !listed.to_string().contains("sealed"), "{activity} {listed}");
     }
 

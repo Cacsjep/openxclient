@@ -1,19 +1,22 @@
 //! Connectors: a connection to a device that is set up once and that the nodes of XRules choose
-//! from a list: Modbus TCP (xmodbus.rs) and MQTT brokers (xmqtt.rs). How a connector is comes from real use only (`said`,
+//! from a list: Modbus TCP (xmodbus.rs), MQTT brokers (xmqtt.rs) and mail servers (xmail.rs). How a connector is comes from real use only (`said`,
 //! `state`); nothing of that is kept in the database, but for its two data points (points.rs): "Connected" and "Last
 //! error". The values of a Modbus device and of a broker's topics are data points of its connector too. The troubles of the last hours are in memory.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::points::{Now, Points, What};
 use crate::store::Store;
 use crate::xhttp;
+use crate::xmail;
 use crate::xmodbus::{device_of, Target};
 use crate::xmqtt;
 
@@ -23,13 +26,22 @@ const HOST_AT_MOST: usize = 253;
 pub const MODBUS_PORT: u32 = 502;
 pub const MQTT_PORT: u32 = 1883;
 pub const MQTTS_PORT: u32 = 8883;
+pub const SMTP_PORT: u32 = 25;
+pub const SUBMISSION_PORT: u32 = 587;
+pub const SMTPS_PORT: u32 = 465;
+/// The hour of the limit of an email connector.
+const HOUR: Duration = Duration::from_secs(3600);
+/// Emails an hour a new email connector sends at most, and the most it may be set to.
+const PER_HOUR_USUAL: u32 = 60;
+const PER_HOUR_AT_MOST: u32 = 1000;
+const FROM_NAME_AT_MOST: usize = 100;
 /// "Connected" goes off after this many failures in a row of the whole connector, and a value of a device or a
 /// unit of it waits after as many.
 pub const FAILED_TIMES: u32 = 3;
 /// Errors kept of one connector, and troubles that go on which are remembered, of all.
 const ERRORS_AT_MOST: usize = 20;
 const GOING_AT_MOST: usize = 2_000;
-const PASSWORD_AGAIN: &str = "Type the password again: it is kept for the broker, the user and the certificate check it was typed for.";
+const PASSWORD_AGAIN: &str = "Type the password again: it is kept for the server, the user and the certificate check it was typed for.";
 
 /// What a connector is of, with the fields of that kind.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -37,6 +49,7 @@ const PASSWORD_AGAIN: &str = "Type the password again: it is kept for the broker
 pub enum Kind {
     Modbus { host: String, port: u32 },
     Mqtt(Box<Mqtt>),
+    Email(Box<Email>),
 }
 
 /// An MQTT broker.
@@ -71,12 +84,55 @@ impl Mqtt {
     }
 }
 
+/// A mail server that emails are sent over.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Email {
+    pub host: String,
+    pub port: u32,
+    pub security: xmail::Security,
+    pub any_certificate: bool,
+    /// Empty: no sign-in.
+    pub user: String,
+    pub secret: xhttp::Secret,
+    /// The address the emails come from, and the name shown with it (empty: none).
+    pub from: String,
+    pub from_name: String,
+    /// Emails sent in an hour at most.
+    pub per_hour: u32,
+}
+
+impl Default for Email {
+    fn default() -> Email {
+        Email { host: String::new(), port: 0, security: xmail::Security::default(), any_certificate: false, user: String::new(), secret: xhttp::Secret::default(), from: String::new(), from_name: String::new(), per_hour: PER_HOUR_USUAL }
+    }
+}
+
+impl Email {
+    /// As `Mqtt::keep`: the password belongs to the server, the user, the encryption and the check
+    /// of the certificate it was typed for.
+    fn keep(&mut self, old: Option<&Email>) -> Result<(), &'static str> {
+        if self.user.is_empty() {
+            return Ok(());
+        }
+        let old = old.filter(|o| !o.secret.sealed.is_empty());
+        let plain = |e: &Email| e.security == xmail::Security::None;
+        let other = |o: &Email| device_of(&o.host, o.port) != device_of(&self.host, self.port) || o.user != self.user || (!plain(o) && plain(self)) || (self.any_certificate && !o.any_certificate);
+        if self.secret.value.is_empty() && old.is_some_and(other) {
+            return Err(PASSWORD_AGAIN);
+        }
+        self.secret.keep(old.map(|o| &o.secret));
+        Ok(())
+    }
+}
+
 impl Kind {
     /// As a page names it.
     pub fn tag(&self) -> &'static str {
         match self {
             Kind::Modbus { .. } => "modbus",
             Kind::Mqtt(_) => "mqtt",
+            Kind::Email(_) => "email",
         }
     }
 
@@ -85,6 +141,7 @@ impl Kind {
         match self {
             Kind::Modbus { .. } => "Modbus",
             Kind::Mqtt(_) => "MQTT",
+            Kind::Email(_) => "email",
         }
     }
 
@@ -93,7 +150,8 @@ impl Kind {
     fn held_open(&self) -> bool {
         match self {
             Kind::Modbus { .. } => false,
-            Kind::Mqtt(_) => true,
+            // A mail server gives no values; its one connection answers or it does not.
+            Kind::Mqtt(_) | Kind::Email(_) => true,
         }
     }
 }
@@ -115,7 +173,7 @@ impl Connector {
     pub fn modbus(&self) -> Option<Target> {
         match &self.kind {
             Kind::Modbus { host, port } => Some(Target { host: host.clone(), port: *port }),
-            Kind::Mqtt(_) => None,
+            Kind::Mqtt(_) | Kind::Email(_) => None,
         }
     }
 
@@ -125,11 +183,18 @@ impl Connector {
         Some(xmqtt::Broker { host: m.host.clone(), port: m.port, tls: m.tls, any_certificate: m.any_certificate, user: m.user.clone(), password: m.secret.clone(), status_topic: m.status_topic.clone(), client_id: xmqtt::client_id(self.id) })
     }
 
+    /// The mail server of an email connector.
+    pub fn email(&self) -> Option<xmail::Server> {
+        let Kind::Email(e) = &self.kind else { return None };
+        Some(xmail::Server { host: e.host.clone(), port: e.port, security: e.security, any_certificate: e.any_certificate, user: e.user.clone(), password: e.secret.clone(), from: e.from.clone(), from_name: e.from_name.clone(), per_hour: e.per_hour })
+    }
+
     /// `host:port`, for Activity and the log.
     pub fn address(&self) -> String {
         match &self.kind {
             Kind::Modbus { host, port } => device_of(host, *port),
             Kind::Mqtt(m) => device_of(&m.host, m.port),
+            Kind::Email(e) => device_of(&e.host, e.port),
         }
     }
 }
@@ -228,6 +293,8 @@ struct Held {
     going: HashMap<(Uuid, Doing, String), Going>,
     /// Tells every entry of `errors` from the others.
     serial: u64,
+    /// By email connector, when each email of the last hour was begun: at most its limit.
+    sends: HashMap<Uuid, VecDeque<Instant>>,
 }
 
 impl Held {
@@ -275,23 +342,46 @@ fn tidy(kind: &mut Kind) -> Result<(), &'static str> {
         Kind::Mqtt(m) => {
             tidy_host(&mut m.host, m.port)?;
             m.any_certificate &= m.tls;
-            m.user = m.user.trim().to_string();
-            if !xhttp::line(&m.user, xhttp::USER_AT_MOST) {
-                return Err("The user name of a connector is at most 100 characters, on one line.");
-            }
-            if m.user.is_empty() {
-                m.secret = xhttp::Secret::default();
-            }
-            if !xhttp::line(&m.secret.value, xhttp::SECRET_AT_MOST) {
-                return Err("The password of a connector is at most 500 characters, on one line.");
-            }
+            tidy_login(&mut m.user, &mut m.secret)?;
             m.status_topic = m.status_topic.trim().to_string();
             if !m.status_topic.is_empty() && !xmqtt::topic_ok(&m.status_topic) {
                 return Err("The status topic of a connector is one topic, without + and #, at most 300 characters.");
             }
             Ok(())
         }
+        Kind::Email(e) => {
+            tidy_host(&mut e.host, e.port)?;
+            e.any_certificate &= e.security != xmail::Security::None;
+            tidy_login(&mut e.user, &mut e.secret)?;
+            e.from = e.from.trim().to_string();
+            if !xmail::is_address(&e.from) {
+                return Err("The sender of a connector is an email address.");
+            }
+            e.from_name = e.from_name.trim().to_string();
+            if !xhttp::line(&e.from_name, FROM_NAME_AT_MOST) {
+                return Err("The sender name of a connector is at most 100 characters, on one line.");
+            }
+            if !(1..=PER_HOUR_AT_MOST).contains(&e.per_hour) {
+                return Err("A connector sends 1 to 1000 emails an hour.");
+            }
+            Ok(())
+        }
     }
+}
+
+/// The user name and the password of a sign-in; without a user there is none.
+fn tidy_login(user: &mut String, secret: &mut xhttp::Secret) -> Result<(), &'static str> {
+    *user = user.trim().to_string();
+    if !xhttp::line(user, xhttp::USER_AT_MOST) {
+        return Err("The user name of a connector is at most 100 characters, on one line.");
+    }
+    if user.is_empty() {
+        *secret = xhttp::Secret::default();
+    }
+    if !xhttp::line(&secret.value, xhttp::SECRET_AT_MOST) {
+        return Err("The password of a connector is at most 500 characters, on one line.");
+    }
+    Ok(())
 }
 
 fn tidy_host(host: &mut String, port: u32) -> Result<(), &'static str> {
@@ -316,15 +406,28 @@ fn tidy_host(host: &mut String, port: u32) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The password of a broker: kept where none was typed, and sealed.
+/// The password of a broker or a mail server: kept where none was typed, and sealed.
 fn settle(kind: &mut Kind, old: Option<&Kind>) -> Result<(), Refused> {
-    let Kind::Mqtt(mqtt) = kind else { return Ok(()) };
-    let old = match old {
-        Some(Kind::Mqtt(old)) => Some(old.as_ref()),
-        _ => None,
+    let secret = match kind {
+        Kind::Modbus { .. } => return Ok(()),
+        Kind::Mqtt(mqtt) => {
+            let old = match old {
+                Some(Kind::Mqtt(old)) => Some(old.as_ref()),
+                _ => None,
+            };
+            mqtt.keep(old).map_err(Refused::Invalid)?;
+            &mut mqtt.secret
+        }
+        Kind::Email(email) => {
+            let old = match old {
+                Some(Kind::Email(old)) => Some(old.as_ref()),
+                _ => None,
+            };
+            email.keep(old).map_err(Refused::Invalid)?;
+            &mut email.secret
+        }
     };
-    mqtt.keep(old).map_err(Refused::Invalid)?;
-    mqtt.secret.seal().map_err(Refused::Store)
+    secret.seal().map_err(Refused::Store)
 }
 
 /// The hub. `add`, `edit` and `remove` are called with `store.editing()` held. Its own lock is
@@ -449,6 +552,24 @@ impl Connectors {
         held.restarts.remove(&id);
         held.errors.remove(&id);
         held.going.retain(|(connector, ..), _| *connector != id);
+        held.sends.remove(&id);
+        Ok(())
+    }
+
+    /// One more email of the connector begins now, over all rules; no, once its limit of a sliding
+    /// hour is reached. Kept in memory: a restart counts anew.
+    pub fn take_a_send(&self, id: Uuid) -> Result<(), String> {
+        let mut held = self.held();
+        let most = held.all.get(&id).and_then(Connector::email).ok_or("The connector no longer exists")?.per_hour;
+        let sends = held.sends.entry(id).or_default();
+        let now = Instant::now();
+        while sends.front().is_some_and(|at| now.duration_since(*at) >= HOUR) {
+            sends.pop_front();
+        }
+        if sends.len() >= most as usize {
+            return Err(format!("At most {most} emails an hour are sent by this connector (its setting), and that many were. This one was not sent"));
+        }
+        sends.push_back(now);
         Ok(())
     }
 
@@ -627,6 +748,42 @@ mod tests {
 
     fn mqtt(host: &str, user: &str, password: &str) -> Kind {
         Kind::Mqtt(Box::new(Mqtt { host: host.into(), port: 1883, user: user.into(), secret: xhttp::Secret { value: password.into(), ..Default::default() }, ..Default::default() }))
+    }
+
+    fn mail(host: &str, user: &str, password: &str) -> Email {
+        Email { host: host.into(), port: 587, user: user.into(), secret: xhttp::Secret { value: password.into(), ..Default::default() }, from: "vms@vms.example".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn the_password_of_a_mail_server_is_typed_again_when_it_would_go_elsewhere_or_unencrypted() {
+        let store = temp_store("connectors-email");
+        let (_, hub) = hub_on(store.clone());
+        let kind = |e: Email| Kind::Email(Box::new(e));
+        let made = hub.add("Mail".into(), true, kind(mail("192.0.2.30", "u", "Invented-Pw-3"))).unwrap();
+        assert_eq!(made.email().unwrap().password.open().as_deref(), Some("Invented-Pw-3"));
+        assert!(!serde_json::to_string(&store.connectors()).unwrap().contains("Invented"));
+        let same = mail("192.0.2.30", "u", "");
+        for other in [mail("192.0.2.31", "u", ""), mail("192.0.2.30", "v", ""), Email { port: 25, ..same.clone() }, Email { security: xmail::Security::None, ..same.clone() }, Email { any_certificate: true, ..same.clone() }] {
+            assert_eq!(hub.edit(made.id, "Mail".into(), true, kind(other)), Err(Refused::Invalid(PASSWORD_AGAIN)));
+        }
+        let tls = hub.edit(made.id, "Mail".into(), true, kind(Email { security: xmail::Security::Tls, from_name: "Gate".into(), ..same })).unwrap();
+        assert_eq!(tls.email().unwrap().password.open().as_deref(), Some("Invented-Pw-3"));
+        for (wrong, said) in [(Email { from: "vms".into(), ..mail("192.0.2.30", "", "") }, "The sender of a connector is an email address."), (Email { per_hour: 1001, ..mail("192.0.2.30", "", "") }, "A connector sends 1 to 1000 emails an hour.")] {
+            assert_eq!(hub.add("Other".into(), true, kind(wrong)), Err(Refused::Invalid(said)));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_email_connector_sends_so_many_in_a_sliding_hour() {
+        let (_, hub) = hub_on(temp_store("connectors-hour"));
+        let c = hub.add("Mail".into(), true, Kind::Email(Box::new(Email { per_hour: 2, ..mail("192.0.2.30", "", "") }))).unwrap();
+        assert_eq!(hub.take_a_send(c.id), Ok(()));
+        tokio::time::advance(Duration::from_secs(1800)).await;
+        assert_eq!(hub.take_a_send(c.id), Ok(()));
+        assert_eq!(hub.take_a_send(c.id), Err("At most 2 emails an hour are sent by this connector (its setting), and that many were. This one was not sent".to_string()));
+        tokio::time::advance(Duration::from_secs(1800)).await;
+        assert_eq!(hub.take_a_send(c.id), Ok(()), "the first is an hour old");
+        assert!(hub.take_a_send(c.id).is_err());
     }
 
     #[test]

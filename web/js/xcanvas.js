@@ -63,9 +63,10 @@ const KINDS = {
   record: { name: 'Record a camera', help: 'Starts or stops the recording of a camera, or records for a while.', family: 'action', in: 'one', out: null, make: () => ({ camera: '', on: true, for: 30 }) },
   point: { name: 'Change a data point', help: 'Counts, switches or sets a data point.', family: 'action', in: 'one', out: null, make: () => ({ point: '', op: 'up', value: 1 }) },
   mqttSend: { name: 'Send MQTT message', help: 'Sends a message to a topic of an MQTT broker.', family: 'action', in: 'one', out: null, make: () => ({ connector: '', topic: '', qos: 0, retain: false, content: 'text', body: '' }) },
+  email: { name: 'Send an email', help: 'Sends an email, with pictures of cameras if you like.', family: 'action', in: 'one', out: null, make: () => ({ connector: '', to: [], subject: '', body: '', cameras: [] }) },
   http: { name: 'Send an HTTP request', help: 'Sends a GET or POST to an address.', family: 'action', in: 'one', out: null, make: () => ({ method: 'GET', url: '', content: 'json', auth: 'none', anyCertificate: false, secret: {} }) },
 };
-export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', record: 'radioon', point: 'database', changed: 'sync', hook: 'inbound', http: 'send', mqtt: 'server', mqttSend: 'server', button: 'play', metadata: 'shapes' };
+export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', record: 'radioon', point: 'database', changed: 'sync', hook: 'inbound', http: 'send', mqtt: 'server', mqttSend: 'server', email: 'mail', button: 'play', metadata: 'shapes' };
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
@@ -128,6 +129,14 @@ export function nodeWords(node, nodes = []) {
       chosen(node.connector, 'Choose the connector');
       chosen(node.topic, 'Type a topic');
       return say(label || 'Send MQTT message', node.topic, node.connectorName);
+    }
+    case 'email': {
+      const [first, ...more] = node.to || [];
+      const pictures = node.cameras?.length || 0;
+      chosen(node.connector, 'Choose the connector');
+      chosen(first, 'Type a recipient');
+      chosen(node.subject?.trim(), 'Write a subject');
+      return say(label || 'Send an email', first && (more.length ? `${first} and ${more.length} more` : first), pictures ? `${pictures} ${pictures === 1 ? 'picture' : 'pictures'}` : '');
     }
     case 'metadata': {
       chosen(node.device, 'Choose the device');

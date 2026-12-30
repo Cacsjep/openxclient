@@ -92,7 +92,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   started, stopped or made for some seconds; values of Modbus TCP devices are data points, read
   as long as their connector is on and written by rules where that is allowed; a device is set up once as a connector (name, host, port, switch, state, test);
   values of MQTT topics are data points too; messages of an MQTT broker start rules and are sent by them, over one connection held open for each connector;
-  a connector says whether it is connected and what went wrong last, as data points and on a page of its own; a data point that changes starts a rule.
+  a connector says whether it is connected and what went wrong last, as data points and on a page of its own; a data point that changes starts a rule; an action sends an email through a mail server set up as a connector, with live pictures of cameras.
   Built, not yet seen working against a real system; no request was sent to or from a real device, and no real
   Modbus device was read or written.
 - XRules "Metadata arrives" (4.5.15, 4.5.16): a metadata device is followed live and starts a rule at a matching object

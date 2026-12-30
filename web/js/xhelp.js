@@ -57,6 +57,10 @@ export const N = {
   metaDevices: 32, // xengine.rs FOLLOWED_AT_MOST
   points: 500, // points.rs POINTS_AT_MOST
   text: 200, // points.rs TEXT_MOST
+  recipients: 20, // xmail.rs TO_AT_MOST
+  subject: 200, // xmail.rs SUBJECT_AT_MOST
+  pictures: 4, // xmail.rs CAMERAS_AT_MOST
+  mailsAnHour: 1000, // connectors.rs PER_HOUR_AT_MOST
 };
 
 const SIGN_SAYS = {
@@ -287,6 +291,19 @@ export const HELP = {
       { quiet: 'With QoS 1 the other side may get a message twice. A rule that sends to a topic it listens for would never end: it is not saved.' },
     ],
     limits: () => [{ lim: `A topic up to ${N.mqttTopic} characters · a message up to ${N.sentKb} KB · ${N.connectors} MQTT connectors · a rule acts ${N.acts} times a minute.` }],
+  },
+  email: {
+    doc: 'email',
+    does: () => [{ p: 'Sends an **email** when the rule reaches it. The mail server is set up once as a connector under XRules, Connectors.' }],
+    use: () => [
+      { h: 'What it sends' },
+      { p: 'In the subject and the text these are filled in: `{rule}`, `{time}`, `{event}`, `{source}`, `{eventId}`, `{sourceId}`, `{sourceType}`, the names of picked values and `{point:Name}` for a data point. A recipient takes none.' },
+      { p: '**Pictures** are the live pictures of the cameras, taken when the action runs: a “Wait” before it delays them. A camera with a privacy mask gives none. The email is sent without a picture that could not be had, and says why.' },
+      { quiet: '**Camera of the event** also works for a metadata device, by the camera it is related to.' },
+      { quiet: 'An email is never sent twice by itself.' },
+    ],
+    wiring: () => [{ h: 'Good to know' }, { ul: ['Put **Once in** before it, so that a busy event does not fill a mailbox.'] }],
+    limits: () => [{ lim: `Up to ${N.recipients} recipients and ${N.pictures} pictures · a subject up to ${N.subject} characters · a text up to ${N.sentKb} KB · a connector sends at most the emails an hour set on it, up to ${N.mailsAnHour} · a rule acts ${N.acts} times a minute.` }],
   },
   metadata: {
     doc: 'metadata-arrives',

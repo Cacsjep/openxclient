@@ -1973,9 +1973,14 @@ impl Milestone {
         Ok(out)
     }
 
-    /// The devices of one kind ("microphones", "metadata") a camera is related to (its client settings, where the Management Client keeps them), in their order.
-    pub async fn related_devices(&self, camera: &str, kind: &str) -> Res<Vec<String>> {
-        let read = self.look_up(&format!("cameras/{camera}/clientSettings")).await?;
+    /// The devices of one kind ("cameras", "microphones", "metadata") that a device is related to
+    /// (its client settings, where the Management Client keeps them), in their order. `resource` is
+    /// the kind of the device that is asked.
+    pub async fn related_devices(&self, resource: &str, id: &str, kind: &str) -> Res<Vec<String>> {
+        if !HARDWARE_DEVICES.contains(&resource) {
+            return Ok(vec![]);
+        }
+        let read = self.look_up(&format!("{resource}/{id}/clientSettings")).await?;
         let related = list(&read).first().and_then(|c| c["related"].as_array()).cloned().unwrap_or_default();
         Ok(related.iter().filter(|d| d["type"] == kind).filter_map(|d| uuid::Uuid::parse_str(d["id"].as_str()?).ok()).map(|id| id.to_string()).take(10).collect())
     }

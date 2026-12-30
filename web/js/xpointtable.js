@@ -19,7 +19,7 @@ const CHANGED = col('changed', 'Last changed', 135);
 const setNumber = (label, more) => () => h('ak-field', { label, inputmode: 'decimal', ...more });
 const setWords = (label) => () => h('ak-field', { label, maxlength: '40' });
 const setChoice = (label, options) => () => h('ak-select', { label, value: String(options[0][0]) }, options.map(([v, says]) => h('option', { value: v }, says)));
-/** By kind of connector: the columns, what can be set for several rows ([column, label, the field that asks]), whether "Find topics" makes the first rows. */
+/** By kind of connector: the columns, what can be set for several rows ([column, label, the field that asks]), whether "Find topics" makes the first rows, whether the rows are given. */
 const TABLES_OF = {
   modbus: {
     columns: [...NAME, col('device', 'Device', 70), col('table', 'Table', 130), col('address', 'Address', 85), col('type', 'Type', 85), col('order', 'Word order', 130),
@@ -32,6 +32,7 @@ const TABLES_OF = {
     many: [['holds', 'Set holds…', setChoice('Holds', HOLDS)], ['factor', 'Set factor…', setNumber('Factor')], ['on', 'Set word for on…', setWords('Word for on')], ['off', 'Set word for off…', setWords('Word for off')], ['qos', 'Set QoS…', setChoice('QoS', QOS)], ['stale', 'Set old after…', setNumber('Old after', { unit: 'min', hint: '0: never' })]],
     finds: true,
   },
+  email: { columns: [...NAME, CHANGED], many: [], fixed: true }, // "Connected" and "Last error" alone: no row is added
 };
 const READ_ONLY = new Set(['value', 'changed']);
 
@@ -159,7 +160,7 @@ export function pointTable() {
 
   function paint() {
     if (!id || !kind) return;
-    addBar.hidden = !xpointsList();
+    addBar.hidden = !xpointsList() || !!TABLES_OF[kind].fixed;
     if (!xpointsList()) {
       fill(host, xpointsError() ? h('ak-empty', { heading: xpointsError() }) : h('ak-empty', { kind: 'loading', heading: 'Reading' }));
       return;

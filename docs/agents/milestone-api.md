@@ -886,6 +886,8 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   forum reports that `next` fails on a microphone.
 - Where a microphone recorded: `TimeLineInformationGet` with its id in place of the camera's (6.13) [U]. [U] how long a piece is, and what comes outside the time limit of a role.
 - Which microphone belongs to a camera: `related` of `cameras/<id>/clientSettings`, entries of the type `microphones`.
+- Which cameras another device belongs to: `related` of `<kind>/<id>/clientSettings`, entries of the type `cameras`; read so of
+  microphones, speakers and metadata devices [C]; of inputs and outputs, and whether they name any, [U].
 - Talking to a speaker is documented too (the page `audiospeakdevice_support`: connect, initialize, beginspeak, speak, endspeak);
   not built.
 
