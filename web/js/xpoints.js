@@ -112,12 +112,12 @@ const sent = (p, more) => ({ name: p.name, ...(kindOf(p) === 'number' ? { unit: 
 
 /** The dialog of a new point (`p` null) or of the name and unit of one. */
 export async function editPoint(p) {
-  const text = (label, value, more = {}) => h('ak-field', { 'aria-label': label, value: String(value ?? ''), maxlength: '60', ...more });
+  const text = (label, value, more = {}) => h('ak-field', { label, value: String(value ?? ''), maxlength: '60', ...more });
   const name = text('Name', p?.name || '');
   const unit = text('Unit', p?.unit || '', { maxlength: '16' }); // the service's UNIT_MOST
   let kind = kindOf(p);
   // What a new point begins with, one field by its kind.
-  const first = p ? {} : { number: text('Value', '0'), switch: onOff(false, { 'aria-label': 'Value' }), text: text('Text', '', { maxlength: '200' }) };
+  const first = p ? {} : { number: text('Value', '0'), switch: onOff(false, { label: 'Value' }), text: text('Text', '', { maxlength: '200' }) };
   const unitRow = row('Unit', unit);
   const valueRows = Object.entries(first).map(([of, el]) => [of, row(of === 'text' ? 'Text' : 'Value', el)]);
   const seg = p ? null : h('ak-seg', { label: 'Kind', value: kind }, Object.entries(KIND_WORDS).map(([v, t]) => h('option', { value: v }, t)));

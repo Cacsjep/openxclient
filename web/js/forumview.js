@@ -145,8 +145,8 @@ function inDialog(options, open) {
 function newThread(at, started) {
   const writable = forumList().filter((f) => f.write);
   if (!writable.length) return;
-  const into = h('ak-select', { 'aria-label': 'Forum', value: writable.some((f) => sameId(f.id, at)) ? at : writable[0].id }, writable.map((f) => h('option', { value: f.id }, f.name)));
-  const title = h('ak-field', { class: 'cam-in text', 'aria-label': 'Title', maxlength: '200' });
+  const into = h('ak-select', { label: 'Forum', value: writable.some((f) => sameId(f.id, at)) ? at : writable[0].id }, writable.map((f) => h('option', { value: f.id }, f.name)));
+  const title = h('ak-field', { class: 'cam-in text', label: 'Title', maxlength: '200' });
   let picked = [];
   const tagBox = h('div', { class: 'dash-who' });
   const tagRow = formRow('Tags', tagBox);

@@ -1,7 +1,7 @@
 // XRules, the form of one node, which its dialog shows (xdialog.js): its parameters, in parts where a kind has several,
 // and the names it is labelled with (the service looks no names up). The events and their sources are read by rule
 // look-aheads, which make nothing; who sees it and what is shown go by the one picker.
-import { h, icon, fill, when, toast, choiceChips, byName, debounce, copyText } from './util.js';
+import { h, icon, fill, when, toast, choiceChips, byName, debounce, copyText, labelled } from './util.js';
 import { unfilled } from './ui.js';
 import { get, post } from './api.js';
 import { S, onReset } from './state.js';
@@ -180,7 +180,8 @@ const table = (heads, rows) => (rows.length ? h('table', { class: 'xr-table' },
 
 /** A line of text; `set` is told every change. */
 export function field(label, value, set, more = {}) {
-  const el = h('ak-field', { 'aria-label': label, value: value || '', ...more });
+  // Named on its input and not by `label:`, which would draw a caption in a table. The attribute is read by `filled`.
+  const el = labelled(h('ak-field', { 'aria-label': label, value: value || '', ...more }), label);
   el.addEventListener('input', () => set(String(el.value || '')));
   return el;
 }
@@ -196,7 +197,7 @@ function number(ui, label, key, value, set, { min, max, unit = null, empty = fal
 
 /** A choice of a few, as a select; `more` stands below it. */
 export function choice(label, options, value, set, ...more) {
-  const select = h('ak-select', { value: String(value ?? ''), 'aria-label': label }, options.map(([v, text]) => h('option', { value: v }, text)));
+  const select = h('ak-select', { value: String(value ?? ''), label }, options.map(([v, text]) => h('option', { value: v }, text)));
   select.addEventListener('change', (e) => { if (e.target === select) set(String(e.detail ?? select.value)); });
   return row(label, select, ...more);
 }
@@ -389,7 +390,7 @@ const MQTT_BODIES = [['text', 'Text'], ['json', 'JSON']];
 
 /** A switch in a row of the form. */
 export function toggle(label, on, set) {
-  const el = h('ak-switch', { checked: on ? true : null, 'aria-label': label });
+  const el = h('ak-switch', { checked: on ? true : null, label });
   el.addEventListener('change', () => set(!!el.checked));
   return row(label, el);
 }
@@ -453,7 +454,7 @@ const firesOf = (what) => (what === 'event' ? 'always' : 'begins');
 
 /** A select in a table, with no caption. */
 function tableSelect(label, options, value, set) {
-  const select = h('ak-select', { value, 'aria-label': label }, options.map(([v, text]) => h('option', { value: v }, text)));
+  const select = h('ak-select', { value, label }, options.map(([v, text]) => h('option', { value: v }, text)));
   select.addEventListener('change', (e) => { if (e.target === select) set(String(e.detail ?? select.value)); });
   return select;
 }
@@ -637,7 +638,7 @@ function hookRows(now, set, put, stored, ui) {
     const change = (list) => set({ picks: list.length ? list : undefined });
     const alter = (i, patch) => change((now().picks || []).map((x, at) => (at === i ? { ...x, ...patch } : x)));
     const source = (x, i) => {
-      const select = h('ak-select', { value: x.from, 'aria-label': `Where value ${i + 1} is taken from` }, PICKED_FROM.map(([v, text]) => h('option', { value: v }, text)));
+      const select = h('ak-select', { value: x.from, label: `Where value ${i + 1} is taken from` }, PICKED_FROM.map(([v, text]) => h('option', { value: v }, text)));
       select.addEventListener('change', (e) => {
         if (e.target !== select) return;
         const from = String(e.detail ?? select.value);
@@ -670,7 +671,7 @@ function httpRows(now, set, put, stored, names, ui) {
     const headers = node.headers || [];
     const change = (list) => set({ headers: list.length ? list : undefined });
     const alter = (i, patch) => change((now().headers || []).map((x, at) => (at === i ? { ...x, ...patch } : x)));
-    const secure = h('ak-switch', { checked: !!node.anyCertificate || null, 'aria-label': 'Allow untrusted certificate' });
+    const secure = h('ak-switch', { checked: !!node.anyCertificate || null, label: 'Allow untrusted certificate' });
     secure.addEventListener('change', () => {
       const anyCertificate = !!secure.checked;
       const is = now();

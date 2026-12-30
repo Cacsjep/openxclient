@@ -44,15 +44,15 @@ export function stateOf(c) {
  */
 export async function editConnector(c, kind) {
   let of = c?.kind || kind || 'modbus';
-  const text = (label, value, more = {}) => h('ak-field', { 'aria-label': label, value: value || '', ...more });
-  const toggle = (label, on) => h('ak-switch', { checked: on ? true : null, 'aria-label': label });
+  const text = (label, value, more = {}) => h('ak-field', { label, value: value || '', ...more });
+  const toggle = (label, on) => h('ak-switch', { checked: on ? true : null, label });
   const enabled = c ? toggle('Enabled', c.enabled) : null; // a new one is on
   const name = text('Name', c?.name, { maxlength: String(NAME_AT_MOST) });
   const host = text('Host', c?.host, { maxlength: '253' });
   const modbusPort = text('Port', String((c?.kind === 'modbus' && c.port) || 502), { type: 'number' });
   const tls = toggle('Encryption (TLS)', c?.tls);
   const mqttPort = text('Port', String((c?.kind === 'mqtt' && c.port) || MQTT_PORTS[!!c?.tls]), { type: 'number' });
-  const security = h('ak-select', { 'aria-label': 'Encryption', value: c?.security || 'starttls' }, h('option', { value: 'starttls' }, 'STARTTLS'), h('option', { value: 'tls' }, 'TLS'), h('option', { value: 'none' }, 'None'));
+  const security = h('ak-select', { label: 'Encryption', value: c?.security || 'starttls' }, h('option', { value: 'starttls' }, 'STARTTLS'), h('option', { value: 'tls' }, 'TLS'), h('option', { value: 'none' }, 'None'));
   const mailPort = text('Port', String((c?.kind === 'email' && c.port) || MAIL_PORTS[c?.security || 'starttls']), { type: 'number' });
   const from = text('Sender', c?.from, { maxlength: '254', placeholder: 'openxclient@vms.example' });
   const fromName = text('Sender name', c?.fromName, { maxlength: '100' });
@@ -103,7 +103,7 @@ export async function editConnector(c, kind) {
   const draw = () => {
     const words = KIND_PARTS[of].hostLabel || 'Host';
     hostRow.firstChild.textContent = words;
-    host.setAttribute('aria-label', words);
+    host.setAttribute('label', words);
     host.setAttribute('placeholder', KIND_PARTS[of].example);
     trusting.textContent = `Self-signed, expired and wrong certificates are accepted: whoever is on the way can read and change the ${KIND_PARTS[of].sent} and the password.`;
     fill(rest, KIND_PARTS[of].rest.map(([caption, ...rows]) => sect(caption, ...rows)));
@@ -126,7 +126,7 @@ export async function editConnector(c, kind) {
     markPassword();
   });
   anyCertificate.addEventListener('change', showTrust);
-  const chooser = c || kind ? null : h('ak-select', { 'aria-label': 'Kind', value: of }, Object.entries(KINDS).map(([v, words]) => h('option', { value: v }, words)));
+  const chooser = c || kind ? null : h('ak-select', { label: 'Kind', value: of }, Object.entries(KINDS).map(([v, words]) => h('option', { value: v }, words)));
   chooser?.addEventListener('change', (e) => { if (e.target !== chooser) return; of = String(e.detail ?? chooser.value); draw(); });
   draw();
 
