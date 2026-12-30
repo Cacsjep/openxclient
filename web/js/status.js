@@ -2,10 +2,10 @@
 // The pages of one camera and of one hardware are in device.js.
 // The service collects these figures only while somebody asks, so both pages ask every 5 seconds
 // while they are on screen and stop when the tab is hidden or the page is left.
-import { h, fill, icon, bytes, bitrate, byName, byNameOf, debounce, kept, keep, morph, plural, pool, toast, when, findToggle, moreWords } from './util.js';
+import { h, fill, icon, bytes, bitrate, byName, byNameOf, debounce, kept, keep, morph, plural, pool, toast, when, findToggle, moreWords, moreLine } from './util.js';
 import { get, post } from './api.js';
 import { S, onReset, can } from './state.js';
-import { pager, menuAt, shareBar, sortable } from './ui.js';
+import { pager, menuAt, shareBar, sortable, formDialog } from './ui.js';
 import { go } from './nav.js';
 import { deviceLicences } from './licenses.js';
 import { liveTiles, stateWord, asShown, setStarting } from './live.js';
@@ -514,6 +514,35 @@ export function connectedCard() {
     [c.count > 1 ? `${n(c.count)} connections` : null, c.kind, c.address].filter(Boolean).join(' · '), 'ov-plain')), more ? h('div', { class: 'ov-calm' }, `${n(more)} more`) : null), calm);
 }
 
+/** How a certificate is, for its row: rank (worst first), tone, icon, word. */
+function certState(r) {
+  if (!r.encrypted) return [5, 'idle', 'info', 'Not encrypted'];
+  if (!r.certificate) return [1, 'warn', 'warn', r.error];
+  const left = Math.floor((new Date(r.certificate.notAfter) - Date.now()) / 86400000);
+  if (left < 0) return [0, 'bad', 'error', 'Expired'];
+  if (new Date(r.certificate.notBefore) > Date.now()) return [0, 'bad', 'error', 'Not valid yet'];
+  return left < 30 ? [2, 'warn', 'warn', `${plural(left, 'day')} left`] : [3, 'ok', 'check', `${plural(left, 'day')} left`];
+}
+
+/** Until when the certificates of Milestone's servers and services are valid: only to look at, nothing is changed here. */
+function certificateStatus() {
+  const box = h('div', { class: 'cert-status' });
+  const until = (r) => (r.certificate ? new Date(r.certificate.notAfter).getTime() : 0);
+  const load = async () => {
+    const { rows, unread, more } = await get('status/certificates');
+    const list = rows.map((r) => [r, certState(r)]).sort(([a, x], [b, y]) => x[0] - y[0] || until(a) - until(b));
+    fill(box, unread.length ? h('ak-banner', { kind: 'warn' }, `Milestone did not list these: ${unread.join(', ')}.`) : null,
+      h('div', { class: 'ov-rows' }, list.map(([r, [, tone, sign, word]]) => {
+        const issuer = r.certificate?.issuer.match(/CN=([^,]+)/)?.[1] || r.certificate?.issuer;
+        return line(null, mark(sign, tone), h('span', { class: 'ov-two' }, h('strong', {}, r.names.join(', ')), h('small', {}, [r.address, issuer ? `issued by ${issuer}` : null].filter(Boolean).join(' · '))),
+          h('span', { class: 'ov-two' }, h('span', {}, word), r.certificate ? h('small', {}, `until ${when(r.certificate.notAfter, 'date')}`) : null), 'ov-plain');
+      })), moreLine(more, ''));
+  };
+  fill(box, h('ak-empty', { kind: 'loading', heading: 'Asking the servers for their certificates' }));
+  load().catch((e) => fill(box, h('ak-banner', { kind: 'bad' }, e.message)));
+  return formDialog({ title: 'Certificate Status', wide: true, body: box, enter: false, cancel: 'Close', primary: { label: 'Check again', run: async () => { await load(); return false; } } });
+}
+
 const CONNECTORS_SHOWN = 8;
 /** The connectors of XRules with their state, those in trouble first; none where there are none. The tree keeps the list current. */
 function connectorsCard() {
@@ -629,7 +658,7 @@ export function statusPage(main, { chrome, options }) {
   const failed = h('ak-banner', { kind: 'bad', class: 'status-box', hidden: true });
 
   // The page keeps itself current: it is read again every few seconds while it is shown (see poll).
-  chrome({ title: 'Overview', icon: 'dashboard', actions: S.admin ? [h('button', { class: 'pill primary', type: 'button', onclick: () => go('statistics') }, 'Statistics')] : [] });
+  chrome({ title: 'Overview', icon: 'dashboard', actions: S.admin ? [h('button', { class: 'pill', type: 'button', onclick: certificateStatus }, 'Certificate Status'), h('button', { class: 'pill primary', type: 'button', onclick: () => go('statistics') }, 'Statistics')] : [] });
   main.classList.add('ov-page');
   fill(main, failed, notes, body, cams);
   fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading the status' }));

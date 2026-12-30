@@ -11,6 +11,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 - **Forums**: Write to each other in forums for the roles you choose, with threads, to-dos, pictures, links to cameras and other things, and mentions that tell people at once; see the docs for the limits.
 - **OpenXClient users**: The Overview also shows administrators who uses OpenXClient now, beside the users of the Smart Client and the Management Client.
+- **Certificate Status**: See on the Overview until when the certificates of Milestone's servers and services are valid; see the docs for the limits.
 
 ## [1.6.0] - 2026-12-30
 

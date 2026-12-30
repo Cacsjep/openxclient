@@ -358,7 +358,7 @@ fn pem(label: &str, der: &[u8]) -> String {
 }
 
 /// What one certificate says about itself.
-fn info(der: &[u8], chain: usize) -> Result<Info, String> {
+pub(crate) fn info(der: &[u8], chain: usize) -> Result<Info, String> {
     use x509_parser::prelude::{FromDer, GeneralName, X509Certificate};
     let (_, cert) = X509Certificate::from_der(der).map_err(|_| "The certificate cannot be read: it is not an X.509 certificate.".to_string())?;
     let mut names = vec![];

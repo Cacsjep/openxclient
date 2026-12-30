@@ -87,6 +87,22 @@ now, who is deactivated by a schedule, and when the next change comes. Each row 
 For administrators only, and only where there are some: the [connectors](../xrules/#connectors) of XRules, each connected, switched off or
 with what is wrong. Those in trouble come first. A row opens the page of the connector.
 
+## Certificate Status
+
+For administrators only: the button **Certificate Status** beside **Statistics** shows until when the certificates of your
+servers are valid, the worst first, each with the address and who issued it. It covers the management server, the services
+registered in Milestone, the recording and mobile servers and OpenXClient itself. **Check again** asks all of them anew, for example
+after you replaced a certificate. Certificates cannot be changed here.
+
+Below 30 days a row is marked as a warning, and an expired certificate as critical. **Not encrypted** means that the address is
+plain HTTP and has no certificate.
+
+Limits:
+
+- The computer of OpenXClient asks the servers, so it must be able to reach them. A server that does not answer within 5 seconds says so.
+- Devices and failover servers are left out.
+- Whether a certificate is trusted by your computers is not checked, only when it ends.
+
 ## The rail and the tree
 
 The left side of the Configuration is a narrow rail of the areas and, beside it, the tree of the area you chose.

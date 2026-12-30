@@ -274,6 +274,11 @@ pub static TOOLS: &[Tool] = &[
         "Who is connected to Milestone or uses OpenXClient now, as counts per kind of client (names and addresses are taken out). `ready: false`: Milestone's part is not read yet, ask again later.",
     ),
     read(
+        "certificates_status_get", "system", "Certificates checked", "/api/status/certificates",
+        &[], &["address", "subject", "issuer", "names", "fingerprint"],
+        "Until when the certificates of Milestone's servers and services and of OpenXClient are valid (names and addresses are taken out). `encrypted: false`: plain HTTP, no certificate. Asks every server: slow.",
+    ),
+    read(
         "license_get", "system", "Licence read", "/api/licenses",
         &[], &["slc", "slcMasked", "careId", "activatedAs"],
         "The licence: product, overview of what is used and left, expiry and warnings. Licence codes are never given. Slow.",

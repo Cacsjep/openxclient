@@ -506,6 +506,10 @@ down is a banner above). Status colour never stands alone (icon and words); numb
 colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<state>`) for one listener;
 **new figures are written into the elements that are there** (`morph`).
 
+**Certificate Status** (owner, 2026-12-30): a button of the Overview left of "Statistics", for administrators, no page and no
+figure. Its dialog (`certificateStatus`) only shows, and its name says so: a row for each address, the worst first, the days left
+and the end, orange below 30 days, red when over; plain HTTP is "Not encrypted" in grey. No devices.
+
 **The pages of the areas** (`areas.js`, owner's decision 2026-12-18): each area but the Overview has a page in the
 anatomy of the Overview (`.ov-*`, 1280 px), with no head line of counts: a band of up to four figures (as many columns as figures,
 `--n`), then cards of rows. What is pressed opens the page it names (`data-act`; `cams:<state>` opens the Cameras page,

@@ -658,6 +658,10 @@ devices of an own simulated hardware, each read back):
   - [D] The retention time counts from the recording; what passes the size goes to the next archive or is deleted.
   - [U] A run of the schedule, a reduced frame rate and what Milestone does with recordings (evidence locks too) in a
     deleted archive: no recordings were ever in the test archives.
+- [M] 2026 R2: `GET registeredServices` answers `array` of `name`, `description`, `id`, `enabled`, `trusted`, `serviceType`,
+  `customData`, `dataCollectorId`, `endpoints`, `uris`: API Gateway, Alarms Service, Incident Manager, Open Network Bridge (its
+  `name` is only that of the computer). The management server, recording servers and mobile servers were not in it: Certificate
+  Status (`api\certstatus.rs`) takes them from the settings, `recordingServers` and `mipItems`. A failover server is not asked.
 - [M] Failover: `failoverGroups` with child `failoverRecorders`; ungrouped servers in top-level
   `failoverRecorders` (use `?disabled`). A failover server does not name its group. [D] Order and
   membership through `MoveFailoverGroup {failoverGroup, failoverServer, position}`.

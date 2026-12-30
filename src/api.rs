@@ -41,6 +41,7 @@ mod archives;
 pub mod assistant;
 pub mod assistants;
 mod certificate;
+mod certstatus;
 mod devadmin;
 mod alarmdefs;
 pub(crate) mod external;
@@ -860,7 +861,7 @@ pub(crate) fn admin_only(_method: &Method, path: &str) -> bool {
     let under = |top: &str| path == top || path.strip_prefix(top).is_some_and(|rest| rest.starts_with('/'));
     // Removing a rule Milestone cannot read goes past Milestone's own checks (its configuration interface): administrators only.
     let unreadable_rule = path.starts_with("rules/") && path.ends_with("/remove-unreadable");
-    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "xrules", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events", "viewitems", "status/mobile", "status/online", "points", "connectors"].into_iter().any(under)
+    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "xrules", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events", "viewitems", "status/mobile", "status/online", "status/certificates", "points", "connectors"].into_iter().any(under)
 }
 
 const ADMIN_ONLY: &str = "Only members of the Administrators role in Milestone may do this";
@@ -4050,6 +4051,7 @@ pub fn routes() -> Router<App> {
         .route("/api/status/io", get(crate::iostatus::get_io))
         .route("/api/status/mobile", get(crate::mobilestatus::get_mobile))
         .route("/api/status/online", get(crate::mip::get_online))
+        .route("/api/status/certificates", get(certstatus::get))
         .route("/api/status/refresh", post(crate::sysstatus::post_refresh))
         .route("/api/live/{camera}", get(live_view))
         .route("/api/wall", get(walls::socket))
@@ -4651,7 +4653,7 @@ mod tests {
             // Without a session: nothing, whatever the route.
             assert_eq!(ask(at, method, path, &[json], "{}").await, (401, "Sign in first".into()), "{method} {path} without a session");
             // What is OpenXClient's own: not for who is no administrator, reading included.
-            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/xrules", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events", "/api/viewitems", "/api/status/mobile", "/api/status/online", "/api/points", "/api/connectors"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
+            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/xrules", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events", "/api/viewitems", "/api/status/mobile", "/api/status/online", "/api/status/certificates", "/api/points", "/api/connectors"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
             let (status, said) = ask(at, method, path, &[("Cookie", "oxc_session=plain"), json], "{}").await;
             assert_eq!(status == 403 && said == ADMIN_ONLY, own, "{method} {path} for who is no administrator: {status} {said}");
         }
