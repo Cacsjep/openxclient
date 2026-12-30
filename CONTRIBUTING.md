@@ -126,7 +126,8 @@ the topic files of [docs/agents/](docs/agents/), which its first table names.
   [docs/assistant-models.md](docs/assistant-models.md#a-local-assistant-is-its-own-project) says.
 - [Conventional commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `chore:`),
   small, focused and in English. One thing per pull request; for anything large, open an issue first.
-- `cargo test --locked`, `cargo clippy --locked --all-targets` (no warning) and `tools\check-agents.ps1` pass, you have seen
+- `cargo test --locked`, `cargo clippy --locked --all-targets` (no warning) and `tools\check-agents.ps1` pass, so do the
+  checks of the page (`node tools\<name>-check.mjs` for `saytext`, `examples`, `objects`, `xrules` and `editor`), you have seen
   the change working, and CI is green (the check **ci-success**): the service on Windows, the syntax of the UI
   scripts, both builds of the website and the installer, each when the change feeds it; `cargo audit` and
   `npm audit` when it changes the dependencies.

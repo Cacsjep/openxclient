@@ -21,7 +21,7 @@ Labels used for facts in the guide:
 | 2 Repository map and architecture (2.1 to 2.10), 3.1 CI, 3.2 Documentation in the product | `docs\agents\architecture.md` |
 | 4 Conventions (4.1 code, 4.2 sentences, 4.3 errors, 4.4 Activity, 4.5 the page, 4.6 tests), 0.6 the table | `docs\agents\conventions.md` |
 | 5 Security model (5.1 to 5.17) | `docs\agents\security.md` |
-| 6 Milestone API knowledge base (6.1 to 6.18) | `docs\agents\milestone-api.md` |
+| 6 Milestone API knowledge base (6.1 to 6.20) | `docs\agents\milestone-api.md` |
 | 8 Feature status | `docs\agents\features.md` (and `site\src\data\features.json`) |
 | 9 Decisions log | `docs\agents\decisions.md` |
 
@@ -42,7 +42,7 @@ They hold for people and for coding agents alike. An agent that cannot keep one 
   | `web\` | the rows of the modules you touch (2.3); 4.5.1, 4.5.2 and the part of 4.5 of that page; 2.9 when something is kept |
   | what is sent to Milestone, `tools\` | 6 (the part of that kind of item), 7 |
   | data folder, installer, release | 2.4, 10, `RELEASING.md` |
-| `services\` (what is done in .NET) | 2.10, 6.20, 5.6 |
+  | `services\` (what is done in .NET) | 2.10, 6.20, 5.6 |
   | `site\` | 2.1 (its row), 8 |
 
 - Search before you write: the code, the table of 0.6, the decisions of section 9. A decision is not reopened by a change; ask.
@@ -260,7 +260,7 @@ A test system is somebody's working video system. These rules are not optional.
     SOAP `Login`, GETs and two ImageServer `connect` / `live`, with the capability `privacymask` only when asked, 6.12) and saves the
     pictures and their headers in a folder under `%TEMP%`, never in the tree. `tools\userrolesadd.ps1` writes.
     `tools\shifttest.ps1` writes through the product. `tools\loadramp.ps1`: see rule 5, and so is
-    `tools\mprod.ps1` (the same failure in as few lines as possible, for Milestone).
+    `tools\mprod.ps1` (the same failure in as few lines as possible, for Milestone). `tools\modbus_sim.py` is a Modbus TCP test device on loopback and touches no Milestone.
 
 ---
 

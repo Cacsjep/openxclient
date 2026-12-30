@@ -1,7 +1,7 @@
 # A model for the OpenXClient assistant
 
 For whoever builds or runs a model for it. Hand this file to your coding assistant. The code that decides:
-`src/assistant/model.rs` (what is sent and read) and `src/assistant.rs` (the tools).
+`src/assistant/model.rs` (what is sent and read) and `src/assistant/tools/` (the tools).
 
 **If you are a coding agent** that was given this file: it is the whole brief. The person you work for wants a
 local assistant that OpenXClient can use. Build it as [a project of its own](#a-local-assistant-is-its-own-project),

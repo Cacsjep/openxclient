@@ -3,7 +3,7 @@
 ## 8. Feature status
 
 The public sheet is **`site\src\data\features.json`**: update it in the same change as the feature. It
-is kept in line with the code (last checked row by row 2026-12-18); keep it there.
+is kept in line with the code; keep it there.
 
 - **Rows** (`areas`): one per thing Milestone's Management Client, Smart Client or Web and Mobile Client offers, each
   with one status: `built`, `differ` (the need met in OpenXClient's own way) or `missing`. Built is built: the public texts
@@ -143,7 +143,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Backup and restore (5.15): by hand and daily, encrypted, full restore at the next start. Tried on 2026-12-30 with two data folders by hand
   against a real Milestone, through the page too. Not tried: the restart of the installed service, a restore under another Windows account,
   a backup with a large map file, a backup of another Milestone system.
-- Object Tools (`docs/plans/object-tools-plan.md`, `object-watch-plan.md`): a model an administrator uploads (YOLOX or
+- Object Tools: a model an administrator uploads (YOLOX or
   DETR, ONNX) runs in the browser. Object search in the Archive over the key frames of one camera (4.5.5); Object watch on
   live cells (area alert, line counter, count in an area) with our own alerts in the alarm panel (4.5.5, 4.5.11). Seen in
   the page. **Not** tried: a watch in a hidden or minimised tab, H.265 and 4K key frames, an integrated graphics chip.

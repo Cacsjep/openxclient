@@ -81,6 +81,7 @@ export default defineConfig({
 						{ label: 'Overlays', slug: 'viewing/overlays' },
 						{ label: 'Forums', slug: 'viewing/forums' },
 						{ label: 'Maps', slug: 'viewing/maps' },
+						{ label: 'Tile servers', slug: 'guide/tile-servers' },
 						{ label: 'Object Tools', slug: 'viewing/object-tools' },
 					],
 				},
@@ -101,7 +102,6 @@ export default defineConfig({
 						{ label: 'Rules and events', slug: 'guide/rules-events' },
 						{ label: 'XRules', slug: 'guide/xrules' },
 						{ label: 'XVideo-Wall', slug: 'guide/video-wall' },
-						{ label: 'Tile servers', slug: 'guide/tile-servers' },
 					],
 				},
 				{

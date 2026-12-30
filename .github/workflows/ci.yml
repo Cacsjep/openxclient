@@ -63,7 +63,7 @@ jobs:
             want() { if grep -qE "$1" <<< "$files"; then echo true; else echo false; fi; }
             # web/ is in the program (rust-embed) and installer/openxclient.ico in its resources (build.rs).
             echo "service=$(want "^(src/|web/|installer/|\.cargo/|build\.rs$|Cargo\.(toml|lock)\$$ci)")" >> "$GITHUB_OUTPUT"
-            echo "web=$(want "^(web/|tools/saytext-check\.mjs\$$ci)")" >> "$GITHUB_OUTPUT"
+            echo "web=$(want "^(web/|tools/[a-z]+-check\.mjs\$$ci)")" >> "$GITHUB_OUTPUT"
             # The website builds its Changelog page from CHANGELOG.md.
             echo "site=$(want "^(site/|CHANGELOG\.md\$$ci)")" >> "$GITHUB_OUTPUT"
             echo "installer=$(want "^(installer/|services/|tools/build-services\.ps1$|build\.rs$|Cargo\.(toml|lock)\$$ci)")" >> "$GITHUB_OUTPUT"
@@ -152,6 +152,14 @@ jobs:
           exit $fail
       - name: The reader of a model's words
         run: node tools/saytext-check.mjs
+      - name: What the assistant offers to be asked
+        run: node tools/examples-check.mjs
+      - name: What is reckoned about an object model's output
+        run: node tools/objects-check.mjs
+      - name: XRules nodes in the page
+        run: node tools/xrules-check.mjs
+      - name: The text of a forum post
+        run: node tools/editor-check.mjs
 
   site:
     name: website (both builds)
