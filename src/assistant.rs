@@ -869,6 +869,9 @@ mod tests {
         hide(&mut value, super::tools::tool("connectors_list").unwrap().hide);
         assert_eq!(value, json!({ "connectors": [{ "name": "Broker", "kind": "mqtt", "tls": true, "rules": ["Gate"], "state": { "ok": false, "said": "The broker could not be reached", "time": 1 },
             "errors": [{ "doing": "listen", "said": "The broker refused the topic", "times": 2 }] }] }));
+        let mut mail = json!({ "connectors": [{ "name": "Mail", "kind": "email", "host": "192.0.2.9", "port": 587, "security": "starttls", "user": "u", "secret": { "set": true }, "from": "vms@vms.example", "fromName": "Gate", "perHour": 60 }] });
+        hide(&mut mail, super::tools::tool("connectors_list").unwrap().hide);
+        assert_eq!(mail, json!({ "connectors": [{ "name": "Mail", "kind": "email", "security": "starttls", "perHour": 60 }] }));
         let mut value = json!({ "points": [{ "name": "Door", "mqtt": { "topic": "site/door", "path": "open" } }, { "name": "Last error", "source": { "what": "error" }, "text": "Listen “site/door”: refused" }, { "name": "Note", "text": "shut" }] });
         hide(&mut value, super::tools::tool("points_list").unwrap().hide);
         without_error_texts(&mut value);

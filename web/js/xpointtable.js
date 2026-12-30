@@ -21,6 +21,7 @@ const COLUMNS = {
     col('factor', 'Factor', 75), col('every', 'Every (s)', 80), col('writable', 'Write', 65), CHANGED],
   mqtt: [...NAME, col('holds', 'Holds', 95), col('factor', 'Factor', 70), col('on', 'Word for on', 90), col('off', 'Word for off', 90),
     col('topic', 'Topic', 150), col('path', 'JSON path', 100), col('to', 'Send to', 130), col('qos', 'QoS', 60), col('stale', 'Old after (min)', 105), CHANGED],
+  email: [...NAME, CHANGED], // "Connected" and "Last error" alone
 };
 const READ_ONLY = new Set(['value', 'changed']);
 
@@ -148,7 +149,7 @@ export function pointTable() {
 
   function paint() {
     if (!id || !kind) return;
-    addBar.hidden = !xpointsList();
+    addBar.hidden = !xpointsList() || kind === 'email';
     if (!xpointsList()) {
       fill(host, xpointsError() ? h('ak-empty', { heading: xpointsError() }) : h('ak-empty', { kind: 'loading', heading: 'Reading' }));
       return;

@@ -13,7 +13,7 @@ export const NAME_AT_MOST = 60;
 const POINTS_AT_MOST = 500; // of the internal ones: the service keeps no more
 /** How a data point is called everywhere: one of a connector with the connector's name. */
 export const shownName = (p) => p?.shown || p?.name || '';
-const KIND = { modbus: 'Modbus', mqtt: 'MQTT' };
+const KIND = { modbus: 'Modbus', mqtt: 'MQTT', email: 'Email' };
 /** The connector of a data point with its kind: "Meter (Modbus)"; '' of an internal one, the name alone while the list is not read. */
 export function connectorWords(p) {
   if (!p?.source) return '';

@@ -32,6 +32,7 @@ use crate::store::Store;
 use crate::sync::Conn;
 use crate::wall::{Link, Show, Shown, Wall, When, Who};
 use crate::xhttp::{self, Picked};
+use crate::xmail;
 use crate::xmeta;
 use crate::xmodbus::{self, Fault, Register};
 use crate::xmqtt::{self, REFUSED_TOPIC};
@@ -110,6 +111,8 @@ const NOT_CONNECTED: &str = "Not connected to Milestone";
 const NOT_IN_TIME: &str = "Milestone did not answer in time. It may have been done all the same";
 const NOTHING_SENT: &str = "Milestone did not answer in time. Nothing was sent";
 const NO_CONNECTOR: &str = "The connector no longer exists";
+/// The camera of an email whose event came from none.
+const NO_CAMERA: &str = "The event came from no camera";
 const CHANGED_MEANWHILE: &str = "Not carried out: the rule was changed meanwhile";
 const OFF_MEANWHILE: &str = "Not carried out: the rule was switched off meanwhile";
 const BY_HAND: &str = "A manual recording was on already: it goes on and is not stopped";
@@ -387,11 +390,12 @@ struct Knocked {
     due: Option<tokio::time::Instant>,
 }
 
-/// The connector an MQTT node names.
+/// The connector an MQTT or email node names.
 fn connector_of(node: &Node) -> Option<Uuid> {
     let connector = match &node.kind {
         Kind::Mqtt(waiting) => &waiting.connector,
         Kind::MqttSend(sending) => &sending.connector,
+        Kind::Email(sending) => &sending.connector,
         _ => return None,
     };
     Uuid::parse_str(connector).ok()
@@ -921,7 +925,10 @@ impl XRules {
                 if listens_of(&rule) > 0 && others_listened + listens_of(&rule) > LISTENED_AT_MOST {
                     return Err(Refused::Invalid(format!("At most {LISTENED_AT_MOST} \"MQTT message arrives\" nodes of rules that are on are listened for. Switch a rule that has some off.")));
                 }
-                let gone = rule.nodes.iter().find(|n| connector_of(n).is_some_and(|id| self.connectors.get(id).is_none_or(|c| c.mqtt().is_none())));
+                // Each of the kind the node is for.
+                let gone = rule.nodes.iter().find(|n| {
+                    connector_of(n).is_some_and(|id| self.connectors.get(id).is_none_or(|c| if matches!(n.kind, Kind::Email(_)) { c.email().is_none() } else { c.mqtt().is_none() }))
+                });
                 if let Some(node) = gone {
                     return Err(Refused::Invalid(format!("The connector of \"{}\" no longer exists. Choose another.", title(node))));
                 }
@@ -2135,7 +2142,7 @@ impl XRules {
                     continue;
                 }
                 let label = [&node.label, &watch.device_name].into_iter().find(|l| !l.is_empty()).unwrap_or(&rule.name).clone();
-                let by = Came { kind: "metadata", id: String::new(), event: String::new(), source: String::new(), said: Some(("Metadata".to_string(), label)) };
+                let by = Came { kind: "metadata", id: String::new(), event: String::new(), source: format!("metadata/{device}"), said: Some(("Metadata".to_string(), label)) };
                 let Some(run) = live.memory.fire(&rule, &node.id, Moment { picks: &found.values, ..now }) else { continue };
                 due.push((node.id.clone(), live.settle(run, How { at: now.at, test: false, act: true, came: Some(Arc::new(by)) }, now.at)));
             }
@@ -2665,8 +2672,96 @@ impl XRules {
                 }
                 result
             }
+            // Nothing at Milestone is changed: the run log says what came of it, Activity nothing.
+            // No line of the log has the text, the recipients or the subject.
+            Kind::Email(sending) => {
+                if let Some(what) = sending.lacks() {
+                    return Err(format!("\"{}\" needs {what}.", title(node)));
+                }
+                let connector = self.usable(&sending.connector)?;
+                let server = connector.email().ok_or(NO_CONNECTOR)?;
+                let values = self.values_of(rule, how, picks, |place| sending.uses(place)).await;
+                all_there(&values, |place| sending.uses(place))?;
+                let (subject, text) = sending.filled(&values)?;
+                let at = format!("{}/{}", rule.id, node.id);
+                // Counted before the pictures are fetched: what is not sent costs no camera anything.
+                if let Err(why) = self.connectors.take_a_send(connector.id) {
+                    self.connectors.trouble(connector.id, connector.modified, Doing::Send, &at, title(node), &why);
+                    return Err(why);
+                }
+                let pictures = self.pictures(sending, how).await;
+                let of = pictures.len();
+                let there = pictures.iter().filter(|p| p.data.is_ok()).count();
+                let first_why = pictures.iter().find_map(|p| p.data.as_ref().err().cloned());
+                let letter = xmail::Letter { to: sending.to.clone(), subject, text, pictures };
+                match xmail::send(&server, &letter).await {
+                    Ok(()) => {
+                        self.connectors.said(connector.id, connector.modified, 0, None);
+                        self.connectors.went_well(connector.id, connector.modified, Doing::Send, &at);
+                        let to = sending.to.len();
+                        let sent = format!("Sent to {to} {}", if to == 1 { "recipient" } else { "recipients" });
+                        Ok(match first_why {
+                            Some(why) => format!("{sent}, {there} of {of} pictures: {why}"),
+                            None if of == 0 => sent,
+                            None => format!("{sent}, {of} {}", if of == 1 { "picture" } else { "pictures" }),
+                        })
+                    }
+                    Err(failed) => {
+                        self.connectors.said(connector.id, connector.modified, 0, failed.miss.map(|miss| (miss, failed.said.as_str())));
+                        self.connectors.trouble(connector.id, connector.modified, Doing::Send, &at, title(node), &failed.said);
+                        Err(failed.said)
+                    }
+                }
+            }
             // Only actions are in a run's actions.
             _ => Err("This node is no action".to_string()),
+        }
+    }
+
+    /// The pictures of an email, all fetched at the same time. One that cannot be had says why, and
+    /// the email goes out all the same.
+    async fn pictures(&self, sending: &xmail::Sending, how: &How) -> Vec<xmail::Picture> {
+        let mut cameras: Vec<Result<String, String>> = vec![];
+        for camera in &sending.cameras {
+            let camera = if camera == xmail::EVENT_CAMERA { self.camera_of(how).await } else { Ok(camera.clone()) };
+            // The camera of the event may be chosen by name as well.
+            if !cameras.contains(&camera) {
+                cameras.push(camera);
+            }
+        }
+        futures::future::join_all(cameras.into_iter().map(|camera| self.picture(camera, how.at))).await
+    }
+
+    /// The camera of the event: its source, or the first camera its source is related to.
+    async fn camera_of(&self, how: &How) -> Result<String, String> {
+        let Some(came) = &how.came else { return Err(if how.test { "This was a test, no event came" } else { NO_CAMERA }.to_string()) };
+        let (kind, id) = came.source.split_once('/').unwrap_or((came.source.as_str(), ""));
+        let id = Uuid::parse_str(id).map_err(|_| NO_CAMERA)?.to_string();
+        if kind == "cameras" {
+            return Ok(id);
+        }
+        let client = self.conn.client().ok_or(NOT_CONNECTED)?;
+        let related = async { client.related_devices(kind, &id, "cameras").await.map_err(|e| e.why()) };
+        let related = within(tokio::time::Instant::now() + NAME_WITHIN, "Milestone did not answer in time", related).await?;
+        Ok(related.into_iter().next().ok_or(NO_CAMERA)?)
+    }
+
+    async fn picture(&self, camera: Result<String, String>, at: i64) -> xmail::Picture {
+        let id = match camera {
+            Ok(id) => id,
+            Err(why) => return xmail::Picture { name: "Camera of the event".to_string(), time: at, data: Err(why) },
+        };
+        let found = read(self.conn.client().as_ref(), "cameras", &id).await;
+        let name = name_of(&found, &id);
+        let still = match found {
+            // Nothing is sent by this read, so the words of a write do not fit.
+            Err(why) => Err(if why == NOTHING_SENT { "Milestone did not answer in time".to_string() } else { why }),
+            Ok(camera) if camera["enabled"] != true => Err("This camera is disabled".to_string()),
+            Ok(_) => self.live.still(&id).await,
+        };
+        match still {
+            Ok(still) => xmail::Picture { name, time: still.at, data: Ok(still.data) },
+            Err(why) => xmail::Picture { name, time: at, data: Err(why) },
         }
     }
 
@@ -4236,6 +4331,51 @@ mod tests {
         let Kind::Hook(new) = &renewed.nodes[0].kind else { panic!() };
         assert!(hub.hook(&new.key).is_none());
         hub.arrived(&at, &xhttp::Arrived::default());
+    }
+
+    /// A connector to a stand-in mail server: its id as a node names it.
+    fn to_mail(hub: &XRules, port: u16, per_hour: u32) -> String {
+        let mail = crate::connectors::Email { host: "127.0.0.1".into(), port: port.into(), security: xmail::Security::None, from: "vms@vms.example".into(), per_hour, ..Default::default() };
+        let _editing = hub.store.editing();
+        hub.connectors.add("Mail".into(), true, crate::connectors::Kind::Email(Box::new(mail))).unwrap().id.to_string()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_email_is_sent_with_its_places_filled_and_the_pictures_it_could_get() {
+        let (_b, _, hub) = following().await;
+        let mail = crate::xmail::tests::smtp::stand_in().await;
+        let connector = to_mail(&hub, mail.port, 3);
+        let rule = counting(Uuid::new_v4(), motion(), None);
+        let node = |cameras: Value| -> Node { serde_json::from_value(json!({ "id": "m", "x": 0, "y": 0, "kind": "email", "connector": connector, "to": ["ops@vms.example"], "subject": "{rule} {event}", "body": "At {time}", "cameras": cameras })).unwrap() };
+        let came = Came { kind: "event", id: String::new(), event: "e".into(), source: format!("cameras/{}", crate::live::tests::CAMERA), said: None };
+        let how = How { at: 0, test: false, act: true, came: Some(Arc::new(came)) };
+        // The camera of the event, chosen by name as well, is there once.
+        let done = hub.action(&rule, &node(json!(["event", crate::live::tests::CAMERA])), &how, &[]).await;
+        assert_eq!(done, Ok("Sent to 1 recipient, 1 picture".into()));
+        let message = mail.messages().remove(0);
+        assert!(message.contains(&format!("Subject: {} e", rule.name)) && message.contains("picture1@openxclient") && message.contains("Front door"), "{message}");
+
+        let test = How { at: 0, test: true, act: true, came: None };
+        let done = hub.action(&rule, &node(json!(["event"])), &test, &[]).await;
+        assert_eq!(done, Ok("Sent to 1 recipient, 0 of 1 pictures: This was a test, no event came".into()));
+        assert!(mail.messages()[1].contains("Camera of the event: no picture. This was a test, no event came"));
+
+        assert_eq!(hub.action(&rule, &node(json!([])), &test, &[]).await, Ok("Sent to 1 recipient".into()));
+        let done = hub.action(&rule, &node(json!([])), &test, &[]).await;
+        assert!(done.as_ref().is_err_and(|why| why.starts_with("At most 3 emails an hour")), "{done:?}");
+        assert_eq!(mail.messages().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_rule_that_is_on_names_a_connector_of_the_kind_of_its_node() {
+        let (_, _, _, hub) = hub_on(temp_store("xrules-mail-kind"));
+        let broker = to_broker(&hub, 1883);
+        let mail = to_mail(&hub, 25, 60);
+        let email = |connector: &str| then(json!({ "kind": "email", "connector": connector, "to": ["ops@vms.example"], "subject": "Alarm" }));
+        assert!(matches!(hub.save(email(&broker)), Err(Refused::Invalid(why)) if why.starts_with("The connector of ")));
+        assert!(hub.save(email(&mail)).is_ok());
+        let sends = then(json!({ "kind": "mqttSend", "connector": mail, "topic": "site/door" }));
+        assert!(matches!(hub.save(sends), Err(Refused::Invalid(why)) if why.starts_with("The connector of ")));
     }
 
     use crate::xmqtt::tests::broker::{stand_in as broker_stand_in, Mood as BrokerMood, Stand};

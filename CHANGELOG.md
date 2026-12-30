@@ -9,7 +9,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
-- **XRules**: Build your own rules from events, HTTP requests in and out, metadata, Modbus, MQTT, time, logic and actions on a canvas, with data points you can show on maps and dashboards; XVideo-Wall entries are rules now. See the docs for the limits.
+- **XRules**: Build your own rules from events, HTTP requests in and out, metadata, Modbus, MQTT, emails with camera pictures, time, logic and actions on a canvas, with data points you can show on maps and dashboards; XVideo-Wall entries are rules now. See the docs for the limits.
 - **Map in Smart Client**: Smart Map in Milestone's Smart Client can draw its background from the map file you uploaded; see the docs for the limits - Use OpenXClient as offline tile server.
 - **Jump to bookmarks**: The jump buttons beside Play in the Archive can go to the next or previous bookmark of the camera or of the whole view.
 - **Examples for the assistant**: Ask the assistant "help" or "what can you do" and it shows questions to press, some with the names of your cameras, groups and roles.

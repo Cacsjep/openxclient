@@ -218,10 +218,25 @@ pub(crate) fn next_generation() -> u32 {
 pub(crate) const VIDEO: u8 = 1;
 pub(crate) const JPEG: u8 = 2;
 
+/// The bytes of `wire` before the picture.
+const WIRE_HEADER: usize = 16;
+/// How long one still picture may take, the wait for its turn included.
+const STILL_WITHIN: Duration = Duration::from_secs(8);
+/// Still pictures that are fetched at once, over the whole service.
+const STILLS_AT_ONCE: usize = 8;
+const NO_STILL_IN_TIME: &str = "The camera sent no picture in time";
+
+/// A still picture: the JPEG and its time in milliseconds.
+#[derive(Debug)]
+pub struct Still {
+    pub data: Bytes,
+    pub at: i64,
+}
+
 /// A picture as it goes to the browser: 16 bytes (kind, flags, two reserved, the generation,
 /// the time in milliseconds; big-endian), then the picture.
 pub fn wire(kind: u8, key: bool, generation: u32, timestamp_ms: u64, parts: &[&[u8]]) -> Bytes {
-    let mut out = BytesMut::with_capacity(16 + parts.iter().map(|p| p.len()).sum::<usize>());
+    let mut out = BytesMut::with_capacity(WIRE_HEADER + parts.iter().map(|p| p.len()).sum::<usize>());
     out.put_u8(kind);
     out.put_u8(key as u8);
     out.put_u16(0);
@@ -991,6 +1006,8 @@ pub struct Live {
     pub(crate) masks: privacy::Masks,
     /// Lifts approved by another user (`privacy::Approvals`).
     pub(crate) approvals: privacy::Approvals,
+    /// The turns of `still`.
+    stills: tokio::sync::Semaphore,
 }
 
 /// One person watching one stream. Dropping it is leaving.
@@ -1040,7 +1057,7 @@ impl Live {
     }
 
     pub(crate) fn with(conn: Arc<Conn>, recorders: Arc<Recorders>, store: Arc<Store>, limits: Limits, pace: Pace) -> Arc<Live> {
-        Arc::new(Live { conn, recorders, store, limits, pace, streams: Mutex::new(HashMap::new()), places: Mutex::new(HashMap::new()), pictures: Mutex::new(HashMap::new()), noted: Mutex::new(HashMap::new()), sockets: Sockets::default(), masks: privacy::Masks::default(), approvals: privacy::Approvals::default() })
+        Arc::new(Live { conn, recorders, store, limits, pace, streams: Mutex::new(HashMap::new()), places: Mutex::new(HashMap::new()), pictures: Mutex::new(HashMap::new()), noted: Mutex::new(HashMap::new()), sockets: Sockets::default(), masks: privacy::Masks::default(), approvals: privacy::Approvals::default(), stills: tokio::sync::Semaphore::new(STILLS_AT_ONCE) })
     }
 
     /// How many streams are open and how many viewers they have together, with the limits.
@@ -1083,6 +1100,47 @@ impl Live {
         drop(streams);
         let (first, rx) = stream.subscribe();
         Ok(Viewer { live: self.clone(), who: who.to_string(), stream, first, rx })
+    }
+
+    /// One picture of a camera as it is now, for an email of XRules: a JPEG of a connection of
+    /// the picture mode, shared with who watches like that. Nothing is handed out of a camera that
+    /// has a privacy mask, nor before it is known whether it has one.
+    pub async fn still(self: &Arc<Self>, camera: &str) -> Result<Still, String> {
+        tokio::time::timeout(STILL_WITHIN, self.first_picture(camera)).await.unwrap_or_else(|_| Err(NO_STILL_IN_TIME.to_string()))
+    }
+
+    async fn first_picture(self: &Arc<Self>, camera: &str) -> Result<Still, String> {
+        let _turn = self.stills.acquire().await.map_err(|_| NO_STILL_IN_TIME.to_string())?;
+        let mut viewer = self.join(&Key { camera: camera.to_string(), mode: Mode::Jpeg, size: Size::Full }, "XRules")?;
+        let mut items: VecDeque<Item> = std::mem::take(&mut viewer.first).into();
+        let mut unmasked = false;
+        loop {
+            let item = match items.pop_front() {
+                Some(item) => item,
+                None => match viewer.rx.recv().await {
+                    Ok(item) => item,
+                    // What was missed may have been the word of a mask: asked again.
+                    Err(RecvError::Lagged(_)) => {
+                        unmasked = false;
+                        items = viewer.stream.now().into();
+                        continue;
+                    }
+                    Err(RecvError::Closed) => return Err(NO_STILL_IN_TIME.to_string()),
+                },
+            };
+            match item {
+                Item::Mask(mask) if mask.is_some() => return Err("This camera has a privacy mask, so no picture is sent".to_string()),
+                Item::Mask(_) => unmasked = true,
+                Item::Frame(_) if !unmasked => return Err("Milestone did not say whether this camera has a privacy mask, so no picture is sent".to_string()),
+                Item::Frame(frame) => {
+                    let (Some(at), true) = (frame.wire.get(8..WIRE_HEADER).and_then(|b| <[u8; 8]>::try_from(b).ok()), frame.wire.len() > WIRE_HEADER) else { continue };
+                    return Ok(Still { data: frame.wire.slice(WIRE_HEADER..), at: i64::try_from(u64::from_be_bytes(at)).unwrap_or_default() });
+                }
+                Item::State(state) if !matches!(state.kind, Kind::Connecting | Kind::Live) => return Err(state.text),
+                Item::Fallback(why) => return Err(why),
+                _ => {}
+            }
+        }
     }
 
     /// Why this camera is served as pictures only, when it is.
@@ -3128,6 +3186,22 @@ pub(crate) mod tests {
     }
 
     pub(crate) const STORED: &str = "<mask><methods><solid id=\"0\" removable=\"false\" /><blur id=\"1\" level=\"7\" removable=\"true\" /></methods><grid size=\"16x16\"><cells><cell x=\"0\" y=\"0\" methodId=\"1\" /></cells></grid></mask>";
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_still_picture_is_the_jpeg_and_a_masked_or_lost_camera_gives_none() {
+        let b = bench(Limits::default()).await;
+        let still = b.live.still(CAMERA).await.unwrap();
+        assert_eq!(&still.data[..], &jpeg(640, 360, 300)[..]);
+        assert!(still.at > 0);
+
+        let masked = bench(Limits::default()).await;
+        masked.fake.set(|s| s.stored = Some(STORED.into()));
+        assert_eq!(masked.live.still(CAMERA).await.unwrap_err(), "This camera has a privacy mask, so no picture is sent");
+
+        let lost = bench(Limits::default()).await;
+        lost.fake.set(|s| s.device = (true, false, true));
+        assert_eq!(lost.live.still(CAMERA).await.unwrap_err(), "The recording server has no connection to this camera.");
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn without_a_header_the_stored_mask_is_told_and_without_either_nothing_is_shown() {

@@ -11,7 +11,7 @@ import { nodeWords, SIGN_INS, ICONS } from './xcanvas.js';
 import { lower, ruleDay, nodeKind, pickNames, RELATIONS, QOS } from './xwords.js';
 import { connectorName, kindOf, pickPlace, pickPoint, shownName, writable } from './xpoints.js';
 import { keeps } from './xsecret.js';
-import { problems, META, MQTT } from './xcheck.js';
+import { problems, META, MQTT, MAIL } from './xcheck.js';
 import { pickFromRecordings } from './xmeta.js';
 import { xconnectorsList, xconnectorsError, pointWords } from './xstore.js';
 import { addressOf, editConnector } from './xconnectors.js';
@@ -86,6 +86,7 @@ export function learnNames(nodes, arrived) {
   if (has((n) => n.kind === 'event' && n.event && !eventNames.has(lower(n.event)))) say(events().names());
   const unknown = (id) => id && !nameById(id);
   if (has((n) => ((n.kind === 'bookmark' || n.kind === 'record') && unknown(n.camera)) || (n.kind === 'wall' && (n.show?.cameras || []).some(unknown)))) say(thingsOf('cameras'));
+  if (has((n) => n.kind === 'email' && (n.cameras || []).some((c) => c !== 'event' && unknown(c)))) say(thingsOf('cameras'));
   if (has((n) => n.kind === 'trigger' && unknown(n.event))) say(thingsOf('userDefinedEvents'));
   if (has((n) => n.kind === 'output' && unknown(n.output))) say(thingsOf('outputs'));
   if (has((n) => n.kind === 'metadata' && unknown(n.device))) say(thingsOf('metadata'));
@@ -295,6 +296,9 @@ function eventRows(now, set, put, alive, ui) {
   if (now().event) sourcesOf().then(draw, (e) => { failed = e.message; draw(); });
 }
 
+/** The ids of the cameras among what a picker of cameras answered. */
+const cameraIds = (x) => (Array.isArray(x) ? x : x ? [x] : []).filter((l) => l.id && !Object.values(ALL_GROUPS).some(([g]) => g === l.id)).map((l) => lower(l.id));
+
 function wallRows(now, set, put, alive, ui) {
   const users = S.data.users || [];
   const userGroups = S.data.groups || [];
@@ -318,7 +322,7 @@ function wallRows(now, set, put, alive, ui) {
     let more = null;
     if (s.kind === 'cameras') {
       more = [row('Cameras', control('cameras', { valueType: 'pathList', type: ['cameras'], canSet: true }, s.cameras.map((id) => ({ type: 'cameras', id })), (x) => {
-        show({ cameras: (Array.isArray(x) ? x : x ? [x] : []).filter((l) => l.id && !Object.values(ALL_GROUPS).some(([g]) => g === l.id)).map((l) => lower(l.id)) });
+        show({ cameras: cameraIds(x) });
       }, { label: 'Cameras' }), ui.noted('cameras')),
       number(ui, 'Into cell', 'cell', s.cell, (n) => show({ cell: n }), { min: 1, max: 64, empty: true })];
     } else if (s.kind === 'xview') {
@@ -568,6 +572,36 @@ function filled(el, names) {
   return h('div', { class: 'xr-filled' }, el, h('button', { class: 'ak-in', type: 'button', 'data-tip': 'Insert a value', 'aria-label': `Insert a value into ${el.getAttribute('aria-label')}`, onclick: insert }, icon('braces')));
 }
 
+// ---------- "Send an email"
+
+/** "Send an email": `cameras` of the node holds camera ids and "event", the camera of the event. */
+function emailRows(now, set, put, names, ui, connectors, alive) {
+  let to = (now().to || []).join(', '); // what is typed stays as typed, also when the form is drawn anew
+  const cameras = () => now().cameras || [];
+  const draw = () => {
+    const node = now();
+    const own = cameras().filter((c) => c !== 'event');
+    const event = cameras().includes('event');
+    put(
+      sect('Node', nameRow(ui, now, set)),
+      sect('Mail server', connectorRows('email', now, set, connectors, alive, draw)),
+      sect('Email',
+        row('To', ui.mark('to', field('To', to, (v) => { to = v; set({ to: v.split(/[,;]/).map((a) => a.trim()).filter(Boolean) }); }, { placeholder: 'ops@vms.example' }))),
+        row('Subject', filled(ui.mark('subject', field('Subject', node.subject, (v) => set({ subject: v }), { maxlength: String(MAIL.subject) })), names)),
+        row('Text', filled(ui.mark('body', field('Text', node.body, (v) => set({ body: v }), { rows: '5', maxlength: '8192' })), names))),
+      sect('Pictures',
+        row('Attach image', control('cameras', { valueType: 'pathList', type: ['cameras'], canSet: true }, own.map((id) => ({ type: 'cameras', id })), (x) => {
+          set({ cameras: [...cameraIds(x), ...(cameras().includes('event') ? ['event'] : [])] });
+          draw();
+        }, { label: 'Cameras' }), ui.noted('cameras')),
+        toggle('Camera of the event', event, (on) => { set({ cameras: [...cameras().filter((c) => c !== 'event'), ...(on ? ['event'] : [])] }); draw(); }),
+        cameras().length ? h('p', { class: 'xr-note sec' }, 'A camera with a privacy mask gives no picture.') : null));
+  };
+  draw();
+  if ((now().cameras || []).some((c) => c !== 'event' && !nameById(c))) thingsOf('cameras').then(draw, () => {});
+  return { redraw: draw };
+}
+
 /** How somebody signs in, with what that way asks for. A secret is never shown: only whether one is set. */
 function signRows(kind, now, set, schemes, draw, stored, ui) {
   const node = now();
@@ -672,6 +706,7 @@ function wiredRows(nodes, wires, id, pick, empty) {
 /** The rows of one kind; `put(...rows)` fills the card, keeping the focus where it was. */
 function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, stored, ui }) {
   if (kind === 'mqtt' || kind === 'mqttSend') return mqttRows(kind, now, set, put, pickNames(nodes()), ui, connectors, alive);
+  if (kind === 'email') return emailRows(now, set, put, pickNames(nodes()), ui, connectors, alive);
   if (kind === 'metadata') return metadataRows(now, set, put, alive, ui);
   if (kind === 'hook') return hookRows(now, set, put, stored, ui);
   if (kind === 'http') return httpRows(now, set, put, stored, pickNames(nodes()), ui);

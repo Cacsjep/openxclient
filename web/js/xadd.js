@@ -26,6 +26,7 @@ const WORDS = {
   record: 'recording start stop video manual rec',
   point: 'counter count increment variable set write modbus plc register coil relay connector',
   http: 'webhook api rest call notify outgoing url',
+  email: 'mail smtp message notify picture image snapshot attach',
   mqttSend: 'mqtt broker publish send topic message zigbee sensor iot',
 };
 const FAMILY_WORDS = { event: 'starts a rule', state: 'true or false', logic: 'between', action: 'does something' };

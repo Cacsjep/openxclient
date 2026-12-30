@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::points::{Happened, Now, PointKind, Shape, Topics, TEXT_MOST, VALUE_MOST};
 use crate::xhttp::{self, Picked};
+use crate::xmail;
 use crate::xmeta;
 use crate::xmodbus;
 use crate::xmqtt;
@@ -190,6 +191,8 @@ pub enum Kind {
     /// Sends a message to an MQTT broker.
     #[serde(rename = "mqttSend")]
     MqttSend(Box<xmqtt::Sending>),
+    /// Sends an email, with pictures of cameras (xmail.rs).
+    Email(Box<xmail::Sending>),
     /// Starts when a metadata device sends what is chosen (xmeta.rs).
     Metadata(Box<xmeta::Watch>),
     /// Starts when somebody presses it on the page of the rule.
@@ -386,6 +389,7 @@ fn kind_name(kind: &Kind) -> &'static str {
         Kind::Hook(_) => "HTTP request arrives",
         Kind::Mqtt(_) => "MQTT message arrives",
         Kind::MqttSend(_) => "Send MQTT message",
+        Kind::Email(_) => "Send email",
         Kind::Metadata(_) => "Metadata arrives",
         Kind::Button {} => "Button",
         Kind::Changed { .. } => "Data point changes",
@@ -443,7 +447,7 @@ pub(crate) fn words(node: &Node) -> String {
 }
 
 pub(crate) fn is_action(kind: &Kind) -> bool {
-    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::MqttSend(_))
+    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::MqttSend(_) | Kind::Email(_))
 }
 
 fn is_state(kind: &Kind) -> bool {
@@ -598,6 +602,7 @@ fn lacks(kind: &Kind) -> Option<&'static str> {
         Kind::Hook(hook) => return hook.lacks(),
         Kind::Mqtt(waiting) => return waiting.lacks(),
         Kind::MqttSend(sending) => return sending.lacks(),
+        Kind::Email(sending) => return sending.lacks(),
         Kind::Metadata(watch) => return watch.lacks(),
         _ => {}
     }
@@ -758,6 +763,7 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
         Kind::Hook(hook) => hook.tidy_and_check(name),
         Kind::Mqtt(waiting) => waiting.tidy_and_check(name),
         Kind::MqttSend(sending) => sending.tidy_and_check(name),
+        Kind::Email(sending) => sending.tidy_and_check(name),
         Kind::Metadata(watch) => watch.tidy_and_check(name),
     }
 }
@@ -1624,7 +1630,7 @@ impl Memory {
                     None => send(rule, node, run, line),
                 }
             }
-            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::MqttSend(_) => {
+            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::MqttSend(_) | Kind::Email(_) => {
                 if !run.actions.contains(&node.id) {
                     run.passed.push(node.id.clone());
                     run.actions.push(node.id.clone());

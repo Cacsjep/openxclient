@@ -4,7 +4,7 @@
 import { h, fill, icon, when } from './util.js';
 import { go } from './nav.js';
 import { xconnectorsList, xconnectorsError, whenXConnectorsChange, whenXPointsChange } from './xstore.js';
-import { KINDS, addressOf, testing, testConnector, editConnector, removeConnector } from './xconnectors.js';
+import { KINDS, addressOf, testing, testConnector, sendTestEmail, editConnector, removeConnector } from './xconnectors.js';
 import { pointTable } from './xpointtable.js';
 
 const WHAT = { read: 'Read', write: 'Write', listen: 'Listen', send: 'Send' };
@@ -52,6 +52,7 @@ export function connectorView() {
     fill(who, h('h2', {}, c.name), h('span', { class: 'sec' }, `${KINDS[c.kind] || c.kind} · ${addressOf(c)}`));
     return fill(acts,
       h('button', { class: 'pill small', type: 'button', disabled: testing.has(c.id), onclick: async (e) => { e.currentTarget.disabled = true; await testConnector(c); delete shown.head; paint(); } }, 'Test'),
+      c.kind === 'email' ? glyph('mail', 'Send test email', () => sendTestEmail(c)) : null,
       glyph('edit', 'Edit', () => editConnector(c)),
       glyph('trash', 'Delete', () => removeConnector(c)));
   }

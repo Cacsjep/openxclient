@@ -1323,7 +1323,13 @@ and named by the nodes with its id (`connector`, `""` while none is chosen).
 - A rule that is on is refused at save when it names one that is gone or of another kind; one that is off is allowed
   (the node says so). One that any rule names, or whose data point any rule uses, on or off, is not deleted; its data points go with it, and the
   answer and Activity name the dashboards and maps that showed them.
-- The password of a broker is asked for again (400) when host, port or user change, `tls` goes off or `anyCertificate` on.
+- The password of a broker is asked for again (400) when host, port or user change, `tls` goes off or `anyCertificate` on;
+  that of a mail server when host, port or user change, encryption is taken away (`security` to `none`) or `anyCertificate` goes on.
+- `email` (a mail server, `xmail.rs`, 5.15) has `host`, `port` (587 with `security` `starttls`, 465 with `tls`, 25 with `none`; `starttls` when none
+  is said), `anyCertificate` (not with `none`), `user`, `secret`, `from` (an email address), `fromName` (100 characters on one line) and
+  `perHour` (1 to 1000, 60). It has no data points but "Connected" and "Last error" (400 elsewhere). Its `test` connects, signs in and quits,
+  and unlike the others counts for its state (a mail server may otherwise not be used for days). `POST /api/connectors/{id}/mail` `{to}` sends a
+  test email: it counts for the hourly limit, Activity says "Test email sent", also when it failed; 409 for another kind or one that is off.
 - **Off**: its nodes are not read, an action fails before anything is sent, both with "The connector “<name>” is off".
   A change of host or port, or a switch, makes its nodes forget what they read; a new name alone does not. An MQTT connection stays unless its broker or sign-in changed.
 - **State** is what the last real exchange said, by unit, for the units its data points read (a Modbus device nothing is read from: whether it takes a connection, as unit 0; so has a broker) (one that fails goes before
@@ -1403,6 +1409,23 @@ Two kinds speak MQTT 3.1.1 (`xmqtt.rs`, 5.14):
   a byte (sending does not prolong that).
 - A `mqttSend` with a topic without places that an `mqtt` node of the same connector hears counts in the check for rules
   that trigger each other, as an event does.
+
+One kind sends email (`xmail.rs`, 5.15):
+
+- **`email`, "Send email"** (an action): `connector`, `to` (at most 20 addresses, dropped twice without regard to case), `subject` (200 characters,
+  one line), `body` (8 KB), `cameras` (at most 4: camera ids, or `event` for the camera of the event). A rule that is on needs a connector of kind
+  `email`; it lacks something without connector, recipient or subject. Places are filled in subject and body only, never in a recipient, as
+  written (`Escape::Plain`); a filled subject has no control characters, is cut to 200 and refused when empty.
+- **The camera of the event** is the source of the event when it is a camera; of a microphone, speaker, metadata device, input or output, and of
+  "Metadata arrives", the first camera it is related to (6.12). Where there is none the email says so in place of the picture ("The event
+  came from no camera", by hand "This was a test, no event came"). One that is also chosen by name is there once.
+- **Pictures** are one live JPEG each, fetched at the same time within 8 s (`live.rs` `still`). A camera with a privacy mask, a disabled one and one
+  without a picture have the sentence in place of the picture; the email goes out all the same.
+- **The limit** is the connector's `perHour` over a sliding hour and all rules, in memory, counted when a sending begins and before the pictures
+  are fetched; over it the action fails and the connector's errors say so.
+- Sent once, never a second time by itself. The row says "Sent to 2 recipients, 3 pictures" or "Sent to 1 recipient, 1 of 2 pictures: <first why>",
+  else why not; "The mail server did not confirm in time. It may have been sent all the same" once the message was on its way. No Activity
+  entry. "Connected" and "Last error" follow each sending.
 
 **A value of a Modbus TCP device is a data point of its connector** (`source.what` `value`, `points.rs` `add_read_point`; `xmodbus.rs`, 5.13), with
 `modbus` (`Register`): `unit` (0 to 255, 1), `table` (`coil`, `input` (discrete input), `holding`, `inputRegister`), `address`
@@ -1687,8 +1710,11 @@ and watched.
   open cell. The columns have fixed widths (`COLUMNS`): nothing moves when a value changes or a cell is opened. What can be edited (`xr-can`) is bright, the rest quiet, the value bold; the row under the pointer or with the focus shows the outlines of its fields (owner: never all of them); what is too long is cut, with the whole as its tip. "Add row" and "Add 10 rows" copy the last row shown (name and topic counted up, the next free address) and are stored at once; for the first point of a broker it opens "Find topics", which has a button of its own beside it: 5 s at the broker (`#`, or what is typed), every value
   that came with its path, several rounds add up, what is there already is locked, the ticked ones become points with the kind their value had. "Holds" is a cell as others are. Menu of a row: Edit… (the form), Duplicate, Delete…; of several: Set table, type, factor and interval, or holds, factor, the words for on and off, QoS and old after, and Delete…; while rows are ticked the same stand as buttons in place of "Add row", at the lower edge whatever is scrolled. No paste from a spreadsheet (owner).
 - A value that is not current is dimmed (`markOld`) with "No current value since …", on a widget "since …" beside the name; one never read is "Not read yet".
-- A new connector asks for its kind (Modbus TCP, MQTT); from a node it is that of the node. The port of a broker follows the
-  switch "Encryption (TLS)" while it is the usual one.
+- **Email**: a connector of this kind has only "Connected" and "Last error" as data points (no new, found or copied rows), says "Not used yet" until
+  there is a result, and has "Send test email…" in its menu and on its page. "Send an email" takes at most 4 pictures; a camera of the node is an id or
+  "event" (the switch "Camera of the event"); the note about privacy masks shows only while a picture is chosen.
+- A new connector asks for its kind (Modbus TCP, MQTT, Email); from a node it is that of the node. The port of a broker follows the
+  switch "Encryption (TLS)", that of a mail server the choice "Encryption", while it is a usual one.
 - **A value of a connector** (`xconnpoint.js`; of a broker: what it holds, topic, JSON path, QoS, "Old after", and "Read now" shows the message that came): "New data point…" in the menu of the connector and "Edit…" in that of a row; the
   form shows type, word order (32-bit types only) and factor for registers only, "Rules may write it" for a coil and a holding register;
   "Read now" reads what the form says and writes the value or the sentence at the buttons. In an action such a point stands with its name ("Set Power to 20").
