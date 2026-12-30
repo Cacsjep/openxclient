@@ -1,0 +1,43 @@
+---
+title: Overlays
+description: The value of a data point over the live picture of cameras in OpenXClient. Who makes one and who sees it, its place, when it shows, and the limits.
+---
+
+An **overlay** shows the value of a [data point](../../guide/xrules/#data-points) on the live picture of one or more
+cameras: the pressure on the camera of the boiler room, the state of a door on the camera beside it.
+
+## Making one
+
+Members of the Administrators role in Milestone make overlays.
+
+1. In the Configuration, choose **Visuals** on the rail and open **Overlays**.
+2. Press **New overlay** and give it a name. Its page opens.
+3. Under **Who sees it** press **Choose roles…** to tick the roles whose members see it. With no role ticked, only
+   administrators see it.
+4. Choose the **Data point** and the **Cameras**.
+5. Press a place on the picture under **Position**, set the settings below and press **Save**.
+
+| Setting | What it does |
+| --- | --- |
+| **Look** | For an on/off value: a **Badge**, a **Lamp** or an **Icon**, with a word and a colour for on and for off. |
+| **Icon** | A small drawing before the value. |
+| **Show the name** | The name of the data point after its value. |
+| **Shown** | **Always**, or **On hover**: only while the pointer is on the picture. On a touch screen, on the picture you pressed last. |
+| **Position** | One of the four corners or four edges of the picture. |
+
+## On the live picture
+
+Each value is a small dark label. Several in one place stand under each other. A value that is not current any more,
+because its connector lost the connection, is muted, and where there is room it says since when.
+
+The labels keep clear of the camera's name, its buttons and the count of [Object Tools](../object-tools/). They are
+away while you steer a camera, play back in its picture or draw an area. On a small picture they move together at
+the left or right; **+2** says that two more find no room, so open the camera larger to see them.
+
+## Limits
+
+- 200 overlays, up to 200 cameras in one.
+- The values are read every 5 seconds.
+- Somebody sees an overlay only on cameras they may watch live.
+- Overlays are on live pictures of the Viewing mode only: not in the Archive, on alarm views, in snapshots or in
+  exports.

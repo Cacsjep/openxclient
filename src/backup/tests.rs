@@ -29,7 +29,7 @@ struct Ids {
 /// Something in every table that comes back, and every kind of secret.
 fn fill(store: &Store) -> Ids {
     store.try_save_group(&mut UserGroup { name: "Night".into(), ..Default::default() }).unwrap();
-    for table in ["work_schedules", "points", "walls", "dashboards", "alarm_views", "maps", "open_tasks", "xrule_log"] {
+    for table in ["work_schedules", "points", "walls", "dashboards", "alarm_views", "overlays", "maps", "open_tasks", "xrule_log"] {
         match table {
             "open_tasks" => store.task_opened("t-1", "Adding the hardware", "https://vms.example", "anna", "x"),
             "xrule_log" => store.run_sql("INSERT INTO xrule_log(time, rule, name, test, outcome, detail) VALUES(1, 'r', 'n', 0, 'ok', '{}')"),

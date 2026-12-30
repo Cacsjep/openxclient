@@ -3,7 +3,7 @@ title: Backup and restore
 description: One file with everything OpenXClient keeps, made by hand or every day, and restored on the same computer or a new one.
 ---
 
-XRules, data points, connectors, dashboards, maps, alarm views, user groups and work schedules exist only in
+XRules, data points, connectors, dashboards, maps, alarm views, overlays, user groups and work schedules exist only in
 OpenXClient. A backup of Milestone does not have them. The page **System > OpenXClient > Backup** makes a backup of
 them and puts it back. It is for members of the Administrators role only.
 
@@ -63,7 +63,7 @@ nothing is translated.
 | In it | Not in it |
 | --- | --- |
 | User groups, work schedules, XRules, data points and their values, connectors | Milestone's own configuration and recordings |
-| Dashboards, alarm views, maps with their pictures, tile servers, AI assistants | The password of the Milestone service account |
+| Dashboards, alarm views, overlays, maps with their pictures, tile servers, AI assistants | The password of the Milestone service account |
 | Passwords and keys of connectors, HTTP nodes, tile servers and assistants | The certificate and its key |
 | Settings, the model of Object Tools | Statistics, Activity, logs, the run log of XRules, exports, reports |
 | The local map file, if switched on | What each browser keeps (object watches, layout, client settings) |

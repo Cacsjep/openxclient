@@ -163,6 +163,8 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Every evidence lock of the cameras played (the button with their number) | 20 |
 | Dashboards shown: the list and each one opened, together | 120 |
 | Dashboards made, changed, copied and deleted, together | 30 |
+| Values of overlays over live pictures (the page asks every 5 seconds) | 120 |
+| Overlays made, changed and deleted, together | 30 |
 | Alarm views shown (an open one reads its settings every 30 seconds) | 120 |
 | Alarm views made, changed and deleted, together | 30 |
 | States of inputs and outputs (a widget asks every 15 seconds) | 240 |

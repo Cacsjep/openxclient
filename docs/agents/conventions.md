@@ -119,6 +119,7 @@ some failed; the page must show them.
 | Object Tools | "Objects searched" (`<camera>, <from> to <to>`, with `; reason: "…"`, written when a connection begins, one by each with its own times, so one search is up to 2 entries, and one more refused when the second connection is one too many; refused: `ok=false` with why; a search refused for too many starts a minute or a missing reason writes none), "Object Tools changed" (`on: off -> on, model: yolox, 416 px, 80 kinds`; refused `switch on (why)` or `model (why)`), "Object model uploaded" (`<name>, <size>`, with `; on: on -> off`; refused: `<name> (why)`), "Object model removed" (`<name>`, the same). |
 | Backup | "Backup made" (only when it failed, was refused or a secret could not be read), "Backup downloaded" (name and size), "Automatic backup failed" (once a day), "Automatic backup" (a secret could not be read), "Backup settings changed" (`on`, `time`, `folder`, `password set`), "Backup deleted", "Restore begun" (refused uploads and checks too), "Backup restored" (written by the next start, ok or not, by who began it). Never a password. |
 | Export | One entry per outcome. "Export created" ("<cameras>: <format>, recordings from <span>, <size>"; format "MP4", "Matroska", both with " with sound" behind when a file has some, "still images (JPEG), one every 10 s", or "XProtect format" with ", signed", ", with a password", ", re-export prevented", ", with the Smart Client Player" as they apply (no SHA-256 list, as for still images); the folder of that Player: "Settings", "Smart Client folder: the usual place -> <folder>"; of a time-lapse with what behind, "MP4, time-lapse: a picture every 10 minutes, 10 pictures a second, only between 08:00 and 17:00" or "…, time-lapse: up to 10 pictures of each event, one every 5 seconds, …", also in "Export failed"; `<cameras>` those exported, the others after the size as "; not exported: <camera> (<why>), …"; then of video "; SHA-256: <sum>, …", one per file in the order of `export.txt`, without the names of the files: the server report does not know a camera's name in the form a file gets; then the reason), "Export failed" (the same with the reason, also of each camera that could not be read), "Export cancelled", "Export deleted" (by its owner, without a download), "Export downloaded" (written when the download ends, with its request id; `<name>` is the export's name): "<name>: <size>; the export is deleted 10 minutes after its first download" (one entry for every download that took all of it), "<name>: <size>; the export was deleted by its owner meanwhile", not ok "<name>: the download stopped after <n> of <size>; the export is kept", or "… the export was deleted by its owner meanwhile". An export that goes by itself, ten minutes after its download or after its 24 hours, is no entry. |
+| Overlays | "Overlay created" (`<name>: seen by <roles>; data point “<name>”, 3 cameras, top left, always`), "Overlay changed" (`<name before>: <what>: "<old>" -> "<new>"; …`, `look: changed`), "Overlay deleted" (`<name>`). |
 | Alarm views | "Alarm view created" (`<name>: seen by <roles>; <order>, <new alarms>, <definitions>, grid up to 4×4`), "Alarm view changed" (`<name>: <what>: "<old>" -> "<new>"; …`), "Alarm view deleted" (`<name>`). |
 | Alarms | "Alarm statistics downloaded" (`<from> to <to>; 280 alarms as PDF`), "Alarm acknowledged", "Alarm put on hold", "Alarm closed" (with `: reason “…”`), "Alarm assigned" (`to <who>`, `to nobody`), "Alarm priority changed" (`: High -> Medium`; the priority it has already: nothing is sent and no entry, unless a comment goes along), "Alarm commented", "Alarm accepted" (` from <who>` when somebody else had it) and "Alarm given back" (so already and no comment: no entry; a refusal too: taken by somebody else, not theirs to give back, closed, being changed, the last with `alarm <id>` as the object; not all of it taken by Milestone: `ok=false` with what did); one per alarm and outcome, `; comment “…”` when one went along. Object "<number> <name>" as Milestone said them; an alarm that is gone gets no entry. |
 | Rules | "Rule created", "Rule changed", "Rule renamed", "Rule copied" (`from → to`), "Rule deleted", "Rule made anew", "Rule unreadable at Milestone" (always `ok=false`, with an ERROR line), "Unreadable rule removed" (one entry with its outcome, after `rules?disabled` was read again), "Rules exported" (`3 rules as JSON`); an import writes the entries of the routes above, each detail ending `; imported` (with what took the place of what: `; imported, Gate → Gate west`, cut to 600 characters), and "Rules import stopped" (`ok=false`) when it ended before its last rule. Details below. |
@@ -1733,6 +1734,27 @@ and watched.
 - Names of events are read once per sign-in with the look-ahead `rules/draft`, group by group (there is no list of
   event types); names of sources with `rules/things`. An id without a name is never shown as the main words. The
   picker of the sources keeps to the plug-in kinds of the event, as on the rules page (`pluginKinds`).
+
+#### 4.5.17 Data point overlays
+
+**The value of a data point over the live picture of cameras** (`overlays.js`, `overlaylive.js`, `api\overlays.rs`; contract in
+2.5; owner's decisions in 9):
+
+- **Configuration**: under Visuals, administrators only, made as an alarm view is (cards, a page that is a form, the save bar,
+  New, Rename, Delete). One overlay is one data point, one or more cameras, one of the eight corners and edges (pressed on a
+  drawn picture, which shows the pill with its value now), "Always" or "On hover", and the look: that of a map
+  (`mapLookFields`), a lamp or an icon with words of its own for on and off.
+- **Viewing**: a dark pill for each value: the sign, the value, the data point's own name without its connector. Only over live
+  pictures of the Viewing mode: not in the Archive, on an alarm view, in snapshots and exports. An old value is muted and says
+  "since"; every press goes through to the picture.
+- **Nothing of a cell is covered** (owner's wish). The pills stand under the marks and tools at the top (`TOP`), over the camera
+  name (`FOOT`), over the button of the zoom and the chip of the object watch, and are away while the picture is drawn on
+  (the bar of the object watch), steered (PTZ) or replayed; those left and right in the middle also while words stand in place
+  of the picture. The heights in `overlaylive.js` and `app.css` (`.dpo`) are one set: change both. **A new thing on a cell looks
+  after the pills**, or they after it.
+- **Room**: several in one place stand under each other, those that always show nearest the edge, so that what comes with the
+  pointer moves nothing. In a narrow cell (`NARROW`) the stacks of a band join at the side; what finds no room is counted ("+2")
+  on the last pill, and the name is cut before the value.
 
 ### 4.6 Tests
 

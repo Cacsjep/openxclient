@@ -18,7 +18,7 @@ const OPEN: &[(&str, &str)] = &[
     ("GET", "/api/status/io"),
     ("POST", "/api/tour/shown"),
     ("POST", "/api/privacy/approve"),
-    // Cameras, views, dashboards, alarm views and maps.
+    // Cameras, views, dashboards, alarm views, overlays and maps.
     ("GET", "/api/viewing/cameras"),
     ("GET", "/api/viewing/xprotect"),
     ("PUT DELETE", "/api/viewing/xprotect/groups/{id}"),
@@ -27,6 +27,7 @@ const OPEN: &[(&str, &str)] = &[
     ("PUT DELETE", "/api/viewing/xprotect/views/{id}"),
     ("POST", "/api/viewing/xprotect/views/{id}/move"),
     ("GET", "/api/viewing/alarmviews"),
+    ("GET", "/api/viewing/overlays"),
     ("GET", "/api/viewing/dashboards"),
     ("GET", "/api/viewing/dashboards/{id}"),
     ("GET", "/api/viewing/dashboards/{id}/points"),

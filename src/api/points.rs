@@ -116,12 +116,13 @@ pub(super) fn values_of<'a>(app: &App, ids: impl Iterator<Item = &'a str>) -> Js
     Json(json!({ "points": found }))
 }
 
-/// The dashboards and maps that show one of the data points, at most `SHOWING_AT_MOST`, as the page and Activity name them.
+/// The dashboards, maps and overlays that show one of the data points, at most `SHOWING_AT_MOST`, as the page and Activity name them.
 pub(super) fn showing(store: &Store, ids: &[Uuid]) -> Vec<String> {
     let ids: Vec<Value> = ids.iter().map(|id| json!(id.to_string())).collect();
     let dashboards = store.dashboards().into_iter().filter(|d| d.widgets.iter().any(|w| ids.contains(&w["point"]))).map(|d| format!("Dashboard “{}”", d.name));
     let maps = store.map_heads().into_iter().filter(|(map, ..)| store.map(*map).is_some_and(|m| m.items["points"].as_array().is_some_and(|all| all.iter().any(|p| ids.contains(&p["point"]))))).map(|(_, name, ..)| format!("Map “{name}”"));
-    dashboards.chain(maps).take(SHOWING_AT_MOST).collect()
+    let overlays = store.overlays().into_iter().filter(|o| o.point.is_some_and(|p| ids.contains(&json!(p.to_string())))).map(|o| format!("Overlay “{}”", o.name));
+    dashboards.chain(maps).chain(overlays).take(SHOWING_AT_MOST).collect()
 }
 
 /// A point as the page of the rules has it: with the name it is shown by, and of one of a connector

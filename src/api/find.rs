@@ -61,6 +61,7 @@ const PAGES: &[(&str, &str, &str, bool)] = &[
     ("viewitems", "Visuals", "", true),
     ("dashboards", "Dashboards", "Visuals", true),
     ("alarmviews", "Alarm views", "Visuals", true),
+    ("overlays", "Overlays", "Visuals", true),
     ("maps", "Maps", "Visuals", true),
     ("tiles", "Tile Servers", "Visuals › Maps", true),
     ("maplist", "Maps", "Visuals › Maps", true),
@@ -538,7 +539,7 @@ mod tests {
     #[test]
     fn pages_of_our_own_are_for_administrators() {
         let of = |admin: bool| pages(admin).into_iter().map(|t| t.id).collect::<Vec<_>>();
-        for own in ["groups", "activity", "connection", "xrules", "xrules/points", "xrules/connectors", "dashboards", "alarmviews", "mslog:events", "assistants", "objecttools", "backup"] {
+        for own in ["groups", "activity", "connection", "xrules", "xrules/points", "xrules/connectors", "dashboards", "alarmviews", "overlays", "mslog:events", "assistants", "objecttools", "backup"] {
             assert!(of(true).iter().any(|k| k == own), "{own}");
             assert!(!of(false).iter().any(|k| k == own), "{own}");
         }

@@ -34,6 +34,7 @@ use crate::windows_login;
 mod alarms;
 mod backup;
 mod alarmviews;
+mod overlays;
 mod alarmstats;
 mod assignees;
 mod archives;
@@ -3884,6 +3885,9 @@ pub fn routes() -> Router<App> {
         .route("/api/viewing/viewgroups", get(viewing::view_groups))
         .route("/api/viewing/viewgroups/{id}", delete(viewing::delete_view_group))
         .route("/api/viewing/alarmviews", get(alarmviews::seen))
+        .route("/api/viewing/overlays", get(overlays::seen))
+        .route("/api/viewitems/overlays", get(overlays::list).post(overlays::create))
+        .route("/api/viewitems/overlays/{id}", get(overlays::one).put(overlays::change).delete(overlays::remove))
         .route("/api/viewitems/alarmviews", get(alarmviews::list).post(alarmviews::create))
         .route("/api/viewitems/alarmviews/{id}", get(alarmviews::one).put(alarmviews::change).delete(alarmviews::remove))
         .route("/api/viewing/dashboards", get(dashboards::seen))
@@ -10219,6 +10223,51 @@ mod tests {
         assert_eq!(audit.iter().map(|(a, _, ok)| (a.as_str(), *ok)).collect::<Vec<_>>(), [("Alarm view created", true), ("Alarm view created", false), ("Alarm view created", true), ("Alarm view changed", true), ("Alarm view changed", false), ("Alarm view changed", false), ("Alarm view deleted", true)], "{audit:?}");
         assert_eq!(audit[0].1, "Gates: seen by Guards; newest first, new alarms wait while I work, 1 alarm definition, grid up to 4×4");
         assert_eq!(audit[3].1, "Gates: new alarms: \"new alarms wait while I work\" -> \"new alarms come in at once\"; largest grid: \"4\" -> \"2\"; alarm definitions: \"1 alarm definition\" -> \"all alarm definitions\"");
+    }
+
+    #[tokio::test]
+    async fn overlays_are_made_by_administrators_and_give_their_roles_the_value_on_cameras_they_watch() {
+        let (base, milestone) = views_milestone();
+        let (app, at) = served("overlays", Some(&base), true).await;
+        let live = XV_CAM.to_lowercase();
+        let guard = sign_in(&app, "anna", "anna", false, &base);
+        *guard.own.sight.lock().await = Some(Sight { seen: Arc::new(crate::milestone::Visible { live: [live.clone()].into(), ..Default::default() }), at: Instant::now(), of: app.conn.changes(), ok: true });
+        let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let anna = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+        let all = "/api/viewitems/overlays";
+        let one = |id: &Value| format!("/api/viewitems/overlays/{}", id.as_str().unwrap());
+        let point = app.points.add("Pressure".into(), "bar".into(), 3.5).unwrap().id;
+        assert_eq!(ask(at, "GET", all, &anna, "").await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask(at, "POST", all, &anna, "{\"name\":\"x\"}").await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask_json(at, "GET", "/api/viewing/overlays", &anna, "").await, (200, json!({ "items": [], "points": {} })));
+        let foreign = "cccccccc-0000-4000-8000-0000000000ff";
+        let boiler = json!({ "name": "Boiler", "roles": [XV_GUARDS.to_uppercase()], "point": point, "cameras": [live.to_uppercase(), foreign], "place": "right" });
+        let (status, made) = ask_json(at, "POST", all, &admin, &boiler.to_string()).await;
+        assert_eq!((status, &made["roles"], &made["cameras"], &made["hover"]), (200, &json!([XV_GUARDS]), &json!([live, foreign]), &json!(false)), "{made}");
+        assert_eq!(ask(at, "POST", all, &admin, "{\"name\":\"boiler\"}").await, (409, "An overlay named “boiler” exists already.".into()));
+        // One of administrators only, and one that is not finished.
+        let (_, hidden) = ask_json(at, "POST", all, &admin, &json!({ "name": "Hidden", "point": point, "cameras": [live] }).to_string()).await;
+        assert_eq!(ask(at, "POST", all, &admin, "{\"name\":\"Empty\"}").await.0, 200);
+        let (_, seen) = ask_json(at, "GET", "/api/viewing/overlays", &anna, "").await;
+        assert_eq!(seen["items"], json!([{ "id": made["id"], "point": point, "cameras": [live], "place": "right", "hover": false, "style": {} }]), "no camera anna may not watch");
+        assert_eq!(seen["points"][point.to_string()], json!({ "name": "Pressure", "unit": "bar", "kind": "number", "value": 3.5, "text": "" }));
+        let (_, seen) = ask_json(at, "GET", "/api/viewing/overlays", &admin, "").await;
+        assert_eq!(seen["items"].as_array().unwrap().len(), 2, "{seen}");
+        // Changed: by what the page read, never over somebody else's change.
+        let (status, changed) = ask_json(at, "PUT", &one(&made["id"]), &admin, &json!({ "place": "top", "hover": true, "style": { "hideName": true }, "modified": made["modified"] }).to_string()).await;
+        assert_eq!((status, &changed["style"], &changed["cameras"]), (200, &json!({ "hideName": true }), &made["cameras"]), "{changed}");
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "Back", "modified": made["modified"] }).to_string()).await.0, 409);
+        assert_eq!(ask_json(at, "GET", &one(&made["id"]), &admin, "").await.1["overlay"], changed);
+        // A data point that goes names what showed it, and nothing is shown any more.
+        let (status, gone) = ask_json(at, "DELETE", &format!("/api/points/{point}"), &admin, "").await;
+        assert_eq!((status, &gone["shown"]), (200, &json!(["Overlay “Boiler”", "Overlay “Hidden”"])), "{gone}");
+        assert_eq!(ask_json(at, "GET", "/api/viewing/overlays", &anna, "").await.1, json!({ "items": [], "points": {} }));
+        assert_eq!(ask(at, "DELETE", &one(&hidden["id"]), &admin, "").await.0, 200);
+        assert_eq!(ask(at, "DELETE", &one(&hidden["id"]), &admin, "").await.0, 404);
+        assert!(milestone.lock().unwrap().sent.is_empty(), "nothing of an overlay is written to Milestone");
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("Overlay ", 0, 20).0.into_iter().filter(|a| a.action.starts_with("Overlay")).map(|a| (a.action, a.detail, a.success)).rev().collect();
+        assert_eq!(audit[0], ("Overlay created".into(), "Boiler: seen by Guards; data point “Pressure”, 2 cameras, right, always".into(), true));
+        assert!(audit.iter().any(|(a, d, ok)| a == "Overlay changed" && *ok && d == "Boiler: place: \"right\" -> \"top\"; shown: \"always\" -> \"on hover\"; look: changed"), "{audit:?}");
     }
 
     #[tokio::test]

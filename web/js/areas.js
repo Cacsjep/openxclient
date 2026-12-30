@@ -17,6 +17,7 @@ import { KINDS, kindOf, itemsOf, errorOf, needKind, unreadableOf, eventsOf, whyO
 import { usersOf } from './rxlists.js';
 import { dashboardList, dashboardsError, loadDashboards, whenDashboardsChange, roleName, newDashboard } from './viewitems.js';
 import { overviewFigures } from './pages.js';
+import { overlayList, loadOverlays, whenOverlaysChange, overlayWords } from './overlays.js';
 import { alarmViewList, loadAlarmViews, whenAlarmViewsChange, newAlarmView, alarmViewWords } from './alarmviews.js';
 import { mapList, mapsError, loadMaps, whenMapsChange, newFloorPlan, newGeoMap, roleName as mapRoleName, kindWord } from './maps.js';
 import { tileServers, tileServersError, loadTileServers, whenTileServersChange } from './tileservers.js';
@@ -223,6 +224,7 @@ export function visualsArea(main, { chrome }) {
         : figure('go:dashboards', 'eye', 'In views', '–', '', shareBar([]), viewsError ? 'bad' : 'idle', viewsError || 'Reading the views', viewsError);
       const byId = new Map(named);
       const walls = alarmViewList();
+      const overlays = overlayList();
       return h('div', { class: 'ov' },
         band(figure('go:dashboards', 'widgets', 'Dashboards', n(list.length), 'of 200', shareBar([[list.length, 'fill', 'Dashboards'], [200 - list.length, '', 'Free']]), 'idle',
           list.length ? `${plural(widgets, 'widget')} · largest ${largest.name}, ${largest.widgets.length}` : 'None yet'),
@@ -238,6 +240,9 @@ export function visualsArea(main, { chrome }) {
         walls ? card('Alarm views', ['go:alarmviews', 'All alarm views'], walls.length ? h('div', { class: 'lc-cards ov-cards' }, walls.map((v) => h('button', { class: 'lc-card', type: 'button', dataset: { act: `go:alarmview:${v.id}` } },
           h('span', { class: 'lc-head' }, mark('siren', 'idle'), h('span', { class: 'grow' }, h('span', { class: 'title' }, v.name), h('span', { class: 'sub' }, alarmViewWords(v)))),
           v.roles.length ? tags(...v.roles.map((r) => tag('shield', roleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off'))))) : calm('No alarm views yet.')) : null,
+        overlays ? card('Overlays', ['go:overlays', 'All overlays'], overlays.length ? h('div', { class: 'lc-cards ov-cards' }, overlays.map((o) => h('button', { class: 'lc-card', type: 'button', dataset: { act: `go:overlay:${o.id}` } },
+          h('span', { class: 'lc-head' }, mark('database', 'idle'), h('span', { class: 'grow' }, h('span', { class: 'title' }, o.name), h('span', { class: 'sub' }, overlayWords(o)))),
+          o.roles.length ? tags(...o.roles.map((r) => tag('shield', roleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off'))))) : calm('No overlays yet.')) : null,
         cells && cells.size ? card('Cells of views that name a dashboard', null, rows(
           named.map(([id, x]) => line(`go:dash:${list.find((d) => String(d.id).toLowerCase() === id).id}`, mark('widgets', 'idle'), two(list.find((d) => String(d.id).toLowerCase() === id).name, [...x.views].join(' · ')), plural(x.cells, 'cell'), 'ov-plain')),
           gone.length ? line(null, mark('warn', 'warn'), two('A dashboard that is gone', gone.flatMap(([, x]) => [...x.views]).join(' · ')), plural(goneCells, 'cell'), 'ov-plain') : null)) : null);
@@ -245,8 +250,9 @@ export function visualsArea(main, { chrome }) {
     start: (paint) => {
       loadDashboards(); // whoever opens the page sees them as they are now
       loadAlarmViews();
+      loadOverlays();
       get('viewing/xprotect').then((r) => { cells = cellsOf(r.groups); paint(); }, (e) => { viewsError = e.message; paint(); });
-      const offs = [whenDashboardsChange(paint), whenAlarmViewsChange(paint)];
+      const offs = [whenDashboardsChange(paint), whenAlarmViewsChange(paint), whenOverlaysChange(paint)];
       return () => offs.forEach((off) => off());
     },
   });

@@ -111,7 +111,7 @@ function configItems() {
         : n.kind === 'devgroup' ? 'devgroup' : n.kind === 'server' ? 'server' : n.kind === 'group' ? 'usergroup'
           : n.kind === 'status' ? (n.key === 'overview' ? 'page' : 'recorder') : n.kind === 'rxitem' ? n.rxKind
             : n.kind === 'xrule' || n.kind === 'xpoint' || n.kind === 'xconnector' ? n.kind
-            : ['page', 'roles', 'groups', 'works', 'devkind', 'rxkind', 'serverfolder', 'fogroup', 'xrfolder', 'xpoints', 'xconnectors', 'dashboards', 'dash', 'alarmviews', 'alarmview', 'mapsroot', 'maplist', 'tiles'].includes(n.kind) || (n.kind === 'category' && n.key.startsWith('users:'))
+            : ['page', 'roles', 'groups', 'works', 'devkind', 'rxkind', 'serverfolder', 'fogroup', 'xrfolder', 'xpoints', 'xconnectors', 'dashboards', 'dash', 'alarmviews', 'alarmview', 'overlays', 'overlay', 'mapsroot', 'maplist', 'tiles'].includes(n.kind) || (n.kind === 'category' && n.key.startsWith('users:'))
               || (n.kind === 'category' && !path.length && (n.key !== 'system' || S.admin)) ? 'page' : null; // an area's own page (areas.js)
       if (kind) {
         const id = kind === 'cam' ? n.camera?.id : kind === 'user' ? n.user?.sid : n.key;

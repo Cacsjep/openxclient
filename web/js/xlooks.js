@@ -186,13 +186,13 @@ export function lookFields(w, kind, changed) {
 
 /**
  * The fields of the look of a data point on a map item: for on/off the look badge (left out), lamp or icon and its colours;
- * the icon of a badge (or none) or of the look icon; whether the name is shown. No words on a map. `changed()` after every
- * change.
+ * the icon of a badge (or none) or of the look icon; whether the name is shown. `words`: a lamp or an icon has words of its own for
+ * on and off, over a live picture (overlays.js) and not on a map. `changed()` after every change.
  */
-export function mapLookFields(item, kind, changed) {
+export function mapLookFields(item, kind, changed, { words = false } = {}) {
   const box = h('div', { class: 'mp-looks' });
   // A number or a text is always a badge.
-  if (kind !== 'switch') for (const k of ['look', 'onColour', 'offColour']) delete item[k];
+  if (kind !== 'switch') for (const k of ['look', 'onColour', 'offColour', 'onWord', 'offWord']) delete item[k];
   const draw = () => {
     const look = item.look || 'badge';
     const rows = [];
@@ -200,11 +200,12 @@ export function mapLookFields(item, kind, changed) {
       const seg = h('ak-seg', { value: look, label: 'Look' }, [['badge', 'Badge'], ['lamp', 'Lamp'], ['icon', 'Icon']].map(([v, t]) => h('option', { value: v }, t)));
       seg.addEventListener('change', (e) => {
         const next = String(e.detail ?? seg.value);
-        if (next === 'badge') for (const k of ['look', 'onColour', 'offColour']) delete item[k];
+        if (next === 'badge') for (const k of ['look', 'onColour', 'offColour', 'onWord', 'offWord']) delete item[k];
         else {
           item.look = next;
           item.onColour ||= 'green';
           item.offColour ||= 'grey';
+          if (words) { item.onWord ||= 'On'; item.offWord ||= 'Off'; }
           if (next === 'icon') item.icon ||= 'lamp'; else delete item.icon;
         }
         changed();
@@ -212,7 +213,11 @@ export function mapLookFields(item, kind, changed) {
       });
       rows.push(h('div', { class: 'mp-f' }, h('span', {}, 'Look'), seg));
     }
-    if (look !== 'badge') {
+    if (look !== 'badge' && words) {
+      for (const [key, colour, word, label, first] of [['on', 'onColour', 'onWord', 'On', 'green'], ['off', 'offColour', 'offWord', 'Off', 'grey']]) {
+        rows.push(line(h('span', {}, label), input(`Word while ${key}`, item[word] || label, (v) => { item[word] = v.trim() || label; changed(); }), colourSelect(`Colour while ${key}`, item[colour] || first, (c) => { item[colour] = c; changed(); })));
+      }
+    } else if (look !== 'badge') {
       rows.push(line(h('span', {}, 'On'), colourSelect('Colour while on', item.onColour || 'green', (c) => { item.onColour = c; changed(); }),
         h('span', {}, 'Off'), colourSelect('Colour while off', item.offColour || 'grey', (c) => { item.offColour = c; changed(); })));
     }

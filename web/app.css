@@ -1149,6 +1149,36 @@
   .sb-who > ak-select { flex: 1; min-width: 0; font-size: 12px; } .sb-who .ak-fl { display: none; }
   .cl-keys { min-width: 96px; font-variant-numeric: tabular-nums; } .cl-keys[data-recording] { box-shadow: inset 0 0 0 2px var(--accent); }
   .cl-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; font-size: 13px; } .cl-row > :last-child { flex: none; }
+  /* Data point overlays (overlaylive.js): over a live picture, so in fixed colours; every press goes through. Beside the tools, marks, name, zoom and chip of
+     the cell, and away while it is drawn on, steered or replayed. The heights are those `roomOf` counts with. */
+  .dpo { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
+  .vw-cell:is(.replays, :has(> .ow-bar:not([hidden])), :has(.ptz)) > .dpo { display: none; }
+  .dpo-stack { position: absolute; display: flex; flex-direction: column; gap: 5px; }
+  .dpo-stack[data-place$='left'] { left: 8px; align-items: flex-start; } .dpo-stack[data-place$='right'] { right: 8px; align-items: flex-end; }
+  .dpo-stack:is([data-place='top'], [data-place='bottom']) { left: 50%; width: max-content; transform: translateX(-50%); align-items: center; }
+  .dpo-stack[data-place^='top'] { top: 46px; } .dpo:not(.tight) > [data-place='top-left'] { top: 30px; } .dpo:not(.tight) > [data-place='top'] { top: 10px; }
+  .vw-cell:is(.at-corner, .big) .dpo-stack[data-place='top-right'] { top: calc(var(--ctl) + var(--inset) + 12px); }
+  .dpo-stack:is([data-place='left'], [data-place='right']) { top: 50%; transform: translateY(-50%); }
+  .vw-cell:has(> .live[data-shows='card']) .dpo-stack:is([data-place='left'], [data-place='right']) { visibility: hidden; } /* there the picture says why it is not there */
+  .dpo-stack[data-place^='bottom'] { bottom: 30px; flex-direction: column-reverse; }
+  .vw-cell.zoomed .dpo-stack[data-place='bottom-right'] { bottom: 46px; } .vw-cell:has(> .ow-chip:not([hidden])) .dpo-stack[data-place='bottom-left'] { bottom: 54px; }
+  .dpo-pill { display: flex; align-items: center; gap: 7px; box-sizing: border-box; min-width: 0; max-width: 100%; height: 24px; padding: 0 11px; border-radius: 999px; background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 13px; line-height: 24px; white-space: nowrap; }
+  .dpo-pill > b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-variant-numeric: tabular-nums; } .dpo-pill > span:not(.mic) { flex: 0 9999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #d3d3d8; }
+  .dpo-pill > em.since { flex: 0 9999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .dpo-stack.slim em.since { display: none; } /* it is muted all the same */
+  .dpo-pill > em:not(.since) { flex: none; }
+  .dpo-pill > em { font-style: normal; font-size: 11px; color: #ffb44d; } .dpo-pill.old > :not(em) { opacity: 0.55; }
+  .dpo-lamp { flex: none; width: 11px; height: 11px; border-radius: 50%; background: var(--lc); } .dpo-pill > .mic { flex: none; display: flex; color: var(--lc, #fff); } .dpo-pill svg.dpo-ic { width: 15px; height: 15px; }
+  .dpo-pill.hover { opacity: 0; transition: opacity var(--t1) var(--ease); } .vw-cell:is(:hover, :focus-visible) .dpo-pill.hover { opacity: 1; }
+  @media (hover: none) { .vw-cell.sel .dpo-pill.hover { opacity: 1; } }
+  /* The page of one: the settings and the picture whose corners and edges are pressed. */
+  .ovl-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; align-items: start; max-width: 1240px; } .ovl-key { width: 90px; }
+  .ovl-looks:not(:empty) { padding: 10px 0; } .ovl-cards .dash-who { flex: 1; } .ovl-cards .dash-who + .pill { flex: none; }
+  .ovl-places { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; margin: 8px 0; border-radius: 10px; overflow: hidden; background: linear-gradient(#5d7080 46%, #4b4f4b 46%); color: rgba(255, 255, 255, 0.35); }
+  .ovl-spot { position: absolute; display: flex; align-items: center; min-width: 64px; max-width: 32%; height: 28px; box-sizing: border-box; padding: 0; border: 1.5px dashed rgba(255, 255, 255, 0.55); border-radius: 999px; background: rgba(0, 0, 0, 0.35); cursor: pointer; }
+  .ovl-spot:hover, .ovl-spot:focus-visible { border-color: var(--accent); outline: 0; } .ovl-spot[aria-checked='true'] { border-color: transparent; background: none; box-shadow: 0 0 0 2px var(--accent); }
+  .ovl-spot > .dpo-pill { pointer-events: none; }
+  .ovl-spot[data-place^='top'] { top: 12px; } .ovl-spot[data-place^='bottom'] { bottom: 12px; } .ovl-spot[data-place$='left'] { left: 12px; } .ovl-spot[data-place$='right'] { right: 12px; }
+  .ovl-spot:is([data-place='left'], [data-place='right']) { top: 50%; translate: 0 -50%; } .ovl-spot:is([data-place='top'], [data-place='bottom']) { left: 50%; translate: -50% 0; }
   /* A picture that is zoomed (zoom.js): only the picture is larger. The way back lies over the picture, in the colours of the tools. */
   .vw-cell { touch-action: none; }
   .vw-cell.zoomed > .live { cursor: grab; user-select: none; } .vw-cell.panning > .live { cursor: grabbing; }

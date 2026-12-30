@@ -138,6 +138,34 @@ impl Default for AlarmView {
     }
 }
 
+/// A data point overlay (`api\overlays.rs`): the value of one data point over the live picture of cameras, shared with
+/// Milestone roles as a dashboard is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Overlay {
+    pub id: Uuid,
+    pub name: String,
+    /// Ids of Milestone roles, in small letters.
+    pub roles: Vec<String>,
+    /// The id of the data point; none until one is chosen.
+    pub point: Option<Uuid>,
+    /// Ids of cameras, in small letters.
+    pub cameras: Vec<String>,
+    /// The corner or edge of the picture, of `overlays::PLACES`.
+    pub place: String,
+    /// Shown only while the pointer is on the picture.
+    pub hover: bool,
+    /// How it is drawn, as `overlays::styled` leaves it.
+    pub style: serde_json::Value,
+    pub modified: DateTime<Utc>,
+}
+
+impl Default for Overlay {
+    fn default() -> Self {
+        Overlay { id: Uuid::new_v4(), name: String::new(), roles: vec![], point: None, cameras: vec![], place: "top-left".into(), hover: false, style: serde_json::json!({}), modified: Utc::now() }
+    }
+}
+
 /// A map (`api\maps.rs`): a floor plan or a geographic map, OpenXClient's own, seen by the members of the Milestone
 /// roles it names and by every administrator. `items` is kept as `maps::checked` leaves it: `{v: 1, cameras, links, areas}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

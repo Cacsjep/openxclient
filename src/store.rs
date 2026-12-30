@@ -112,6 +112,7 @@ impl Store {
              CREATE TABLE IF NOT EXISTS xrule_log(id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, rule TEXT NOT NULL, name TEXT NOT NULL, test INTEGER NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS dashboards(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS alarm_views(id TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS overlays(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS maps(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS tile_servers(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS assistants(id TEXT PRIMARY KEY, json TEXT NOT NULL);
@@ -615,6 +616,27 @@ impl Store {
 
     pub fn try_delete_alarm_view(&self, id: Uuid) -> Result<(), String> {
         self.delete("alarm_views", "the removal of the alarm view", id)
+    }
+
+    // ---------- data point overlays
+
+    pub fn overlays(&self) -> Vec<crate::models::Overlay> {
+        let mut all: Vec<crate::models::Overlay> = self.read("overlays");
+        all.sort_by_key(|v| v.name.to_lowercase());
+        all
+    }
+
+    pub fn overlay(&self, id: Uuid) -> Option<crate::models::Overlay> {
+        self.overlays().into_iter().find(|v| v.id == id)
+    }
+
+    pub fn try_save_overlay(&self, v: &mut crate::models::Overlay) -> Result<(), String> {
+        v.modified = Utc::now();
+        self.upsert("overlays", "the overlay", v.id, v)
+    }
+
+    pub fn try_delete_overlay(&self, id: Uuid) -> Result<(), String> {
+        self.delete("overlays", "the removal of the overlay", id)
     }
 
     // ---------- maps

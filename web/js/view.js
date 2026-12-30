@@ -15,6 +15,7 @@ import { metadataSearch } from './metasearch.js';
 import { objectSearch } from './objectsearch.js';
 import { watchCell } from './objectwatch.js';
 import { metadataBoxes } from './metaboxes.js';
+import { liveOverlays } from './overlaylive.js';
 import { mayRetrieve, retrieveDialog } from './retrieve.js';
 import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
 import { ptzLayer, PRESET, MOVE } from './ptz.js';
@@ -1199,7 +1200,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
 
   const selected = () => cells[sel] || null;
 
+  const overlays = liveOverlays(el); // the values of data points over the live pictures
   function endCells() {
+    overlays.of([]);
     cancelAnimationFrame(frame);
     clearInterval(figuresTimer);
     resized.disconnect();
@@ -1639,6 +1642,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         shown.kind === 'xview' && shown.canEdit && !c.hot ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; shown.unseen[c.index] = null; shown.other[c.index] = null; shown.from[c.index] = null; xautosave(); render(); }) : null));
     }
     for (const c of withCam) if (c.live && !c.ptz && steered.includes(`${c.index}:${c.cam.id}`)) { const b = c.box.querySelector('.vw-tool.steer'); if (b) togglePtz(c, b); }
+    if (mode === 'live') overlays.of(withCam.filter((c) => c.cam.live).map((c) => ({ id: c.cam.id, box: c.box })));
     // All are known before the first is put in its cell: the sound of one goes on with its own recordings.
     for (const c of withCam) { const p = mode === 'live' && c.cam.playback ? plays.get(c.cam.id) : null; if (p) { plays.delete(c.cam.id); c.own = p; } }
     for (const c of withCam) if (c.own) putPlay(c, c.own);

@@ -185,9 +185,15 @@ fn data_point(v: &Value, kind: &str) -> Result<Value, String> {
     if let Some(l) = label(o)? {
         out["label"] = json!(l);
     }
+    point_look(o, &mut out)?;
+    Ok(out)
+}
+
+/// How a data point is drawn on a map and over a live picture, from `o` into `out`.
+pub(super) fn point_look(o: &serde_json::Map<String, Value>, out: &mut Value) -> Result<(), String> {
     let look = match o.get("look") {
         None | Some(Value::Null) => "badge",
-        Some(v) => v.as_str().filter(|l| ["badge", "lamp", "icon"].contains(l)).ok_or("A data point on a map is a badge, a lamp or an icon.")?,
+        Some(v) => v.as_str().filter(|l| ["badge", "lamp", "icon"].contains(l)).ok_or("A data point is drawn as a badge, a lamp or an icon.")?,
     };
     if look != "badge" {
         out["look"] = json!(look);
@@ -200,9 +206,9 @@ fn data_point(v: &Value, kind: &str) -> Result<Value, String> {
     match o.get("hideName") {
         None | Some(Value::Null | Value::Bool(false)) => {}
         Some(Value::Bool(true)) => out["hideName"] = json!(true),
-        Some(_) => return Err("The name of a data point on a map is shown or hidden.".into()),
+        Some(_) => return Err("The name of a data point is shown or hidden.".into()),
     }
-    Ok(out)
+    Ok(())
 }
 
 /// A saved position: a name for a place and a zoom of this map.
