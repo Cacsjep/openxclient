@@ -196,7 +196,7 @@ export function forumPage(main, { chrome, param: id }) {
       if (nameField && !('name' in edits.changes)) nameField.value = item.name;
     } catch { /* read again at the next save or open */ }
   };
-  const head = () => chrome({ title: item.name, icon: 'forum', actions: [h('button', { class: 'pill', type: 'button', onclick: () => deleteForum(item) }, 'Delete')] });
+  const head = () => chrome({ title: item.name, icon: 'forum', actions: [h('button', { class: 'pill danger', type: 'button', onclick: () => deleteForum(item) }, icon('trash'), 'Delete…')] });
   const now = () => ({ ...item, ...edits.changes });
 
   /** The tags as chips, each with its menu. A tag keeps its id through a new name; a new one has none until it is saved. */

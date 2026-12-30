@@ -36,25 +36,29 @@ export function connectorView() {
   const who = h('div', { class: 'xr-cwho' });
   const acts = h('span', { class: 'xr-acts' });
   head.append(who, seg, points.search, acts);
-  const el = h('div', { class: 'xr-points xr-connector' }, head, points.el, errors);
+  const state = h('div', {}); // in place of all of the page while there is no connector to show
+  const el = h('div', { class: 'xr-points xr-connector' }, state, head, points.el, errors);
 
   function paintTab() {
+    const c = connector();
     seg.value = tab;
-    points.el.hidden = points.search.hidden = tab !== 'points';
-    errors.hidden = tab !== 'errors';
+    state.hidden = !!c;
+    head.hidden = !c;
+    points.el.hidden = !c || tab !== 'points';
+    points.search.hidden = points.el.hidden || c.kind === 'email'; // two fixed rows are not searched
+    errors.hidden = !c || tab !== 'errors';
   }
 
   function paintHead(c) {
     if (!moved('head', [c && [c.id, c.name, c.kind, c.host, c.port, c.modified], testing.has(id), xconnectorsError()])) return undefined;
-    seg.hidden = !c;
-    if (!c) { fill(acts); return fill(who, h('span', { class: 'sec' }, xconnectorsError() || 'Reading')); }
+    if (!c) { fill(acts); return fill(who); }
     const glyph = (name, label, run) => h('button', { class: 'pill small icon', type: 'button', 'data-tip': label, 'aria-label': `${label} ${c.name}`, onclick: run }, icon(name));
     fill(who, h('h2', {}, c.name), h('span', { class: 'sec' }, `${KINDS[c.kind] || c.kind} · ${addressOf(c)}`));
     return fill(acts,
       h('button', { class: 'pill small', type: 'button', disabled: testing.has(c.id), onclick: async (e) => { e.currentTarget.disabled = true; await testConnector(c); delete shown.head; paint(); } }, 'Test'),
       c.kind === 'email' ? glyph('mail', 'Send test email', () => sendTestEmail(c)) : null,
       glyph('edit', 'Edit', () => editConnector(c)),
-      glyph('trash', 'Delete', () => removeConnector(c)));
+      h('button', { class: 'pill small danger', type: 'button', onclick: () => removeConnector(c) }, icon('trash'), 'Delete…'));
   }
 
   function paint() {
@@ -63,6 +67,8 @@ export function connectorView() {
     // Deleted here or elsewhere: the list is read and has it no more.
     if (!c && xconnectorsList() && !xconnectorsError()) { id = ''; points.show('', ''); queueMicrotask(() => go('xrules/connectors')); return; } // not while the page is being made
     paintHead(c);
+    if (!c && moved('state', xconnectorsError())) fill(state, xconnectorsError() ? h('ak-empty', { heading: xconnectorsError() }) : h('ak-empty', { kind: 'loading', heading: 'Reading' }));
+    paintTab();
     if (c && fresh) { fresh = false; points.show(id, c.kind, marked); } else points.paint();
     const list = c?.errors || [];
     if (moved('errors', list)) errors.rows = list.map((e) => ({ e, what: whatWords(e), said: e.said, times: e.times }));

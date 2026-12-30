@@ -1,6 +1,6 @@
 // XRules, the page of the rule engine, for administrators: the canvas of the rule chosen in the tree (xcanvas.js),
 // whose nodes are set in a dialog (xdialog.js, xnode.js), below it the log of the events that come in and the runs of the
-// rules (xbottom.js). The keys: `xrules` the start, `xrules/<id>` a rule, `xrules/new` one not stored yet (`xrules/add` and
+// rules (xbottom.js; only while a rule is shown). The keys: `xrules` the start, `xrules/<id>` a rule, `xrules/new` one not stored yet (`xrules/add` and
 // `xrules/copy/<id>`, a copy of a rule, become it), `xrules/points` the data points (xpoints.js), `xrules/points/<id>` the same
 // with one marked, `xrules/connectors` the connectors (xconnectors.js), `xrules/connectors/<id>` the page of one (xconnector.js), with
 // `/<point>` behind it one of its data points marked; the page stays from one to the other (`move`). A socket (`/api/xrules/live`) says what
@@ -92,7 +92,8 @@ export function xrulesPage(main, { chrome, param }) {
   });
   const stage = h('div', { class: 'xr-stage' }, canvas.el, replayBar, tools);
   const editor = h('div', { class: 'xr-editor' }, toolbar, bannerBox);
-  const empty = h('div', { class: 'xr-empty' }, h('p', {}, 'A rule does something when events come.'));
+  const noRules = h('ak-empty', { heading: 'No rules yet' }, h('button', { class: 'pill small', type: 'button', onclick: () => newRule() }, 'New rule'));
+  const noRule = h('ak-empty', { heading: 'No rule chosen' });
   editor.append(stage);
 
   const pointList = pointsView({ told: (list) => { points = list; usePoints(list); renamed(); dialog?.redraw(); } });
@@ -235,19 +236,19 @@ export function xrulesPage(main, { chrome, param }) {
     return true;
   }
 
-  /** A rule that is not stored yet, empty or with the "Event" node `node` (of the log), switched on (owner's rule: a rule that is made is meant to run). */
-  function start(node) {
+  /** A rule that is not stored yet, empty and switched on (owner's rule: a rule that is made is meant to run). */
+  function start() {
     fresh += 1;
     section = 'rules';
     wanted = null;
-    take({ id: `new-${fresh}`, name: freeName('New rule', rules), enabled: true, nodes: node ? [{ id: 'n1', kind: 'event', x: 260, y: 80, group: '', event: '', sources: [], ...node }] : [], wires: [] }, true);
-    if (!node) blank = canonical(draft);
+    take({ id: `new-${fresh}`, name: freeName('New rule', rules), enabled: true, nodes: [], wires: [] }, true);
+    blank = canonical(draft);
     nameField.querySelector('input')?.select();
   }
 
-  async function newRule(node) {
+  async function newRule() {
     if (!(await leave()) || gone) return;
-    start(node);
+    start();
     rekey('xrules/new');
   }
 
@@ -466,7 +467,6 @@ export function xrulesPage(main, { chrome, param }) {
     const what = section === 'points' ? 'point' : section === 'connectors' ? 'connector' : section === 'rules' && !draft && !wanted && xrulesList() ? 'rule' : '';
     if (what === offered) return;
     offered = what;
-    page.classList.toggle('xr-offer', what === 'rule'); // the button lies over the end of the log
     const add = (label, run) => h('button', { class: 'pill primary', type: 'button', onclick: run }, label);
     const actions = what === 'point' ? [pointList.finder(), add('New data point', () => editPoint(null))]
       : what === 'connector' ? [connectorList.finder(), add('New connector', () => editConnector(null))]
@@ -476,9 +476,9 @@ export function xrulesPage(main, { chrome, param }) {
 
   function paintWork() {
     offer();
-    page.classList.toggle('xr-alone', section !== 'rules'); // the table has the whole height
+    page.classList.toggle('xr-alone', section !== 'rules' || !draft); // the log shows only inside a rule
     // The start shows only where the key names no rule.
-    const what = section === 'points' ? pointList.el : section === 'connectors' ? connectorList.el : section === 'connector' ? connectorPage.el : draft ? editor : !wanted && xrulesList() ? empty : xrulesError() ? h('p', { class: 'bad xr-none' }, xrulesError()) : h('p', { class: 'sec xr-none' }, 'Reading');
+    const what = section === 'points' ? pointList.el : section === 'connectors' ? connectorList.el : section === 'connector' ? connectorPage.el : draft ? editor : !wanted && xrulesList() ? (rules.length ? noRule : noRules) : xrulesError() ? h('ak-empty', { heading: xrulesError() }) : h('ak-empty', { kind: 'loading', heading: 'Reading' });
     if (top.firstChild !== what || top.childElementCount !== 1) fill(top, what);
   }
 
@@ -563,11 +563,9 @@ export function xrulesPage(main, { chrome, param }) {
     return confirmDialog(what, { title: `Run “${titleOf(n)}” now?`, ok: 'Run now', run: async () => { if (!gone && draft?.id === id) await post(`xrules/${id}/run`, { node }); } });
   }
 
-  /** An event of the feed becomes an "Event" node of the open rule, or of a new one. */
-  async function useEvent({ group, event, label, source }) {
-    const params = { group, event, sources: [source], label: label.slice(0, NAME_AT_MOST) };
-    if (draft) canvas.add('event', undefined, params);
-    else await newRule(params);
+  /** An event of the feed becomes an "Event" node of the open rule. */
+  function useEvent({ group, event, label, source }) {
+    if (draft) canvas.add('event', undefined, { group, event, sources: [source], label: label.slice(0, NAME_AT_MOST) });
   }
 
   // ---------- the runs on the canvas

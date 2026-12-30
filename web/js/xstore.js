@@ -184,6 +184,8 @@ export function ruleActions(rule) {
 }
 
 const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
+/** A failed read in a line of the tree, short enough to fit; why, and what to do, is its tip. */
+const failed = (key, why) => note(key, 'Could not read them', `${why}\nPress F5 to try again.`);
 
 /** Why the state of the connectors that is shown is not current: they could not be read again. '' while they can. */
 export const connectorsStale = () => (connectorsError ? `Not current: ${connectorsError}` : '');
@@ -196,14 +198,14 @@ export function xrulesNode() {
   const rules = list
     ? (list.length ? list.map((r) => ({ key: `xrules/${r.id}`, kind: 'xrule', title: r.name, icon: 'flow', tone: r.enabled ? '' : 'off', tip: [r.name, r.enabled ? null : 'Switched off'].filter(Boolean).join('\n'), rule: r }))
       : [note('xrules/none', 'No rules')])
-    : [error ? note('xrules/failed', 'Could not read them. Press F5 to try again.', error) : note('xrules/wait', 'Reading…')];
+    : [error ? failed('xrules/failed', error) : note('xrules/wait', 'Reading…')];
   const data = points ? points.filter((p) => !p.source).map((p) => ({ key: `xrules/points/${p.id}`, kind: 'xpoint', title: p.name, icon: p.kind === 'switch' ? 'toggleon' : 'database', tip: p.name, point: p }))
-    : pointsError ? [note('xrules/nopoints', 'Could not read them. Press F5 to try again.', pointsError)] : [];
+    : pointsError ? [failed('xrules/nopoints', pointsError)] : [];
   // A point of a connector opens the page of its connector, where it is marked.
   const pointsOf = (c) => (points || []).filter((p) => String(p.source?.connector).toLowerCase() === String(c.id).toLowerCase())
     .map((p) => ({ key: `xrules/connectors/${c.id}/${p.id}`, kind: 'xpoint', title: p.name, icon: p.kind === 'switch' ? 'toggleon' : 'database', tip: shownName(p) }));
   const links = connectors ? connectors.map((c) => ({ key: `xrules/connectors/${c.id}`, kind: 'xconnector', title: c.name, icon: 'link', tone: connectorTone(c), why: c.state?.said, tip: [c.name, c.enabled ? connectorsStale() || c.state?.said : 'Switched off'].filter(Boolean).join('\n'), connector: c, ...(pointsOf(c).length ? { kids: pointsOf(c) } : {}) }))
-    : connectorsError ? [note('xrules/noconnectors', 'Could not read them. Press F5 to try again.', connectorsError)] : [];
+    : connectorsError ? [failed('xrules/noconnectors', connectorsError)] : [];
   return { key: 'xrules', kind: 'xrfolder', title: 'XRules', icon: 'flow', kids: [{ key: 'xrules/points', kind: 'xpoints', title: 'Data points', icon: 'database', kids: data },
     { key: 'xrules/connectors', kind: 'xconnectors', title: 'Connectors', icon: 'link', kids: links }, ...rules] };
 }

@@ -16,8 +16,8 @@ const BY_NODE = { hook: 'HTTP request', button: 'Button', point: 'Data point', m
 const AT_NODE = { hook: 'HTTP request', mqtt: 'MQTT message' };
 
 /**
- * `use({ group, event, label, source: { type, id } })` puts an incoming event into a rule. `onRulePage()` is whether a
- * rule is open, `rule()` the open rule as stored (`{id}` or null), `rules()` all of them, `open(row)` shows a run on the
+ * `use({ group, event, label, source: { type, id } })` puts an incoming event into the open rule; the log shows
+ * only while one is. `onRulePage()` is whether a rule is open, `rule()` the open rule as stored (`{id}` or null), `rules()` all of them, `open(row)` shows a run on the
  * canvas of its rule, which is opened first where it is another. `told(rows)` hears the runs that were read, `emptied()`
  * that the run log was cleared, here or elsewhere.
  */
@@ -69,8 +69,8 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
     else { events = [...held, ...events].slice(0, KEPT); held = []; }
     draw();
   });
-  const wipe = h('button', { class: 'pill icon', type: 'button', onclick: () => clear() }, icon('trash'));
-  // Icons alone at the right end (owner's choice for this bar): the shared button of the columns keeps its work.
+  const wipe = h('button', { class: 'pill danger', type: 'button', onclick: () => clear() }, icon('trash'), 'Delete…');
+  // The shared button of the columns, as an icon alone, keeps its work.
   comfort.button.classList.add('icon');
   comfort.button.dataset.tip = 'Columns';
   comfort.button.setAttribute('aria-label', 'Columns');
@@ -187,9 +187,8 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
 
   /** The bar and the lines above the table. */
   function paint() {
-    onlyChip.hidden = !onRulePage();
-    const tip = chosen === 'events' ? 'Clear the events' : chosen === 'runs' ? 'Clear the run log…' : 'Clear the events and the run log…';
-    if (wipe.dataset.tip !== tip) { wipe.dataset.tip = tip; wipe.setAttribute('aria-label', tip); }
+    const tip = chosen === 'events' ? 'Delete the events' : chosen === 'runs' ? 'Delete the run log…' : 'Delete the events and the run log…';
+    if (wipe.dataset.tip !== tip) { wipe.dataset.tip = tip; wipe.setAttribute('aria-label', tip); wipe.lastChild.textContent = chosen === 'events' ? 'Delete' : 'Delete…'; }
     const someEvents = events.length > 0 || held.length > 0 || leftOut > 0;
     // With "Only this rule" others may have runs though this list is empty.
     const someRuns = runs.length > 0 || isOnly();
@@ -295,12 +294,12 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
     if (chosen === 'events') { clearEvents(); return; }
     const all = chosen === 'all';
     const words = all ? 'The events shown on this page are removed, and the runs of all rules are deleted for everybody and cannot be brought back.' : 'The runs of all rules are deleted for everybody and cannot be brought back.';
-    await confirmDialog(words, { title: all ? 'Clear the log?' : 'Clear the run log?', ok: 'Clear', danger: true, run: async () => {
+    await confirmDialog(words, { title: all ? 'Delete the log?' : 'Delete the run log?', ok: 'Delete', danger: true, run: async () => {
       await del('xrules/log');
       if (gone) return;
       if (all) clearEvents();
       cleared();
-      toast(all ? 'Cleared the log' : 'Cleared the run log', { kind: 'ok' });
+      toast(all ? 'Deleted the log' : 'Deleted the run log', { kind: 'ok' });
     } });
   }
 

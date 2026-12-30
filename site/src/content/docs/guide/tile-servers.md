@@ -57,7 +57,7 @@ geographic maps work without any way to the internet.
    provider in the same layout works the same way.
 2. Press **Upload…** on the row Local and choose the file. The page shows how far the upload is. OpenXClient then
    checks the file and says why if it cannot use it.
-3. Switch Local on to make it the base map of everybody, or press **Users can choose it** to offer it under **Base map**.
+3. Switch Local on to make it the base map of everybody, or switch **Users can choose it** on to offer it under **Base map**.
 
 | | |
 | --- | --- |

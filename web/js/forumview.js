@@ -12,6 +12,7 @@ import { get, post, put, del } from './api.js';
 import { S, onReset, sameId } from './state.js';
 import { tag, tags, said, initials, menuAt, formDialog, confirmDialog, rowKeys } from './ui.js';
 import { pickDialog } from './picker.js';
+import { formRow } from './fields.js';
 import { view, go } from './nav.js';
 import { editor, drawBlocks, quoteRuns, hasKept, PICTURE, PICTURE_WAIT } from './editor.js';
 import { forumList, forumsReady, readForums, onForums, watching, notesSeen } from './forumnews.js';
@@ -144,15 +145,19 @@ function inDialog(options, open) {
 function newThread(at, started) {
   const writable = forumList().filter((f) => f.write);
   if (!writable.length) return;
-  const into = h('ak-select', { label: 'Forum', value: writable.some((f) => sameId(f.id, at)) ? at : writable[0].id }, writable.map((f) => h('option', { value: f.id }, f.name)));
-  const title = h('ak-field', { label: 'Title', maxlength: '200' });
+  const into = h('ak-select', { 'aria-label': 'Forum', value: writable.some((f) => sameId(f.id, at)) ? at : writable[0].id }, writable.map((f) => h('option', { value: f.id }, f.name)));
+  const title = h('ak-field', { class: 'cam-in text', 'aria-label': 'Title', maxlength: '200' });
   let picked = [];
   const tagBox = h('div', { class: 'dash-who' });
-  const paintTags = () => fill(tagBox, tagChips(forumOf(into.value), picked), forumOf(into.value)?.tags.length ? h('button', { class: 'pill', type: 'button', onclick: async () => { const got = await chooseTags(forumOf(into.value), picked, 'Tags'); if (got) { picked = got; paintTags(); } } }, 'Choose tags…') : null);
+  const tagRow = formRow('Tags', tagBox);
+  const paintTags = () => {
+    tagRow.hidden = !forumOf(into.value)?.tags.length;
+    fill(tagBox, tagChips(forumOf(into.value), picked), h('button', { class: 'pill small', type: 'button', 'aria-label': 'Choose tags', onclick: async () => { const got = await chooseTags(forumOf(into.value), picked, 'Tags'); if (got) { picked = got; paintTags(); } } }, 'Choose…'));
+  };
   into.addEventListener('change', (e) => { if (e.target === into) { picked = []; paintTags(); } });
   paintTags();
   let id = null;
-  inDialog({ placeholder: 'Text', least: 220, forum: () => into.value }, (own, ready) => formDialog({ title: 'New thread', wide: true, enter: false, body: [h('div', { class: 'fm-two' }, title, into), tagBox, own.el], ready: ({ save }) => ready(save),
+  inDialog({ placeholder: 'Text', least: 220, forum: () => into.value }, (own, ready) => formDialog({ title: 'New thread', wide: true, enter: false, body: [h('div', { class: 'set-rows' }, formRow('Title', title), formRow('Forum', into), tagRow), own.el], ready: ({ save }) => ready(save),
     discard: { title: 'Discard the new thread?', changed: () => !!String(title.value || '').trim() || own.value().length > 0 || own.busy() },
     primary: { label: 'Start thread', run: async () => {
       const name = String(title.value || '').trim();
@@ -539,7 +544,7 @@ function threadPage(shown, host) {
     ].filter(Boolean);
     const node = h('section', { class: 'fm-post' },
       h('div', { class: 'fm-who' }, h('span', { class: 'face' }, initials(p.name)), h('b', {}, p.name), h('span', { class: 'sec small' }, when(p.created, 'short')), p.edited ? h('span', { class: 'sec small', 'data-tip': when(p.edited) }, 'edited') : null, h('span', { class: 'grow' }),
-        items().length ? h('button', { class: 'pill tiny icon', type: 'button', 'aria-label': 'More', 'aria-haspopup': 'menu', prop: { innerHTML: ic('more') }, onclick: (e) => { const b = e.currentTarget.getBoundingClientRect(); menuAt(b.right, b.bottom, items(), 'Post', { end: true }); } }) : null),
+        items().length ? h('button', { class: 'pill tiny icon', type: 'button', 'aria-label': 'More', 'data-tip': 'More', 'aria-haspopup': 'menu', prop: { innerHTML: ic('more') }, onclick: (e) => { const b = e.currentTarget.getBoundingClientRect(); menuAt(b.right, b.bottom, items(), 'Post', { end: true }); } }) : null),
       h('div', { class: 'sy fm-text' }, drawBlocks(p.doc, { ...readers, ticks: writes() && !thread.closed, onTick: (block, item, done, button) => tick(p, block, item, done, button) })));
     els.set(p.id, node);
     return node;
@@ -610,7 +615,7 @@ function threadPage(shown, host) {
         thread.follow = on;
         paintHead();
       } }, thread.follow ? 'Following' : 'Follow'),
-      items().length ? h('button', { class: 'pill icon', type: 'button', 'aria-label': 'More', 'aria-haspopup': 'menu', prop: { innerHTML: ic('more') }, onclick: (e) => { const b = e.currentTarget.getBoundingClientRect(); menuAt(b.right, b.bottom, items(), thread.title, { end: true }); } }) : null);
+      items().length ? h('button', { class: 'pill icon', type: 'button', 'aria-label': 'More', 'data-tip': 'More', 'aria-haspopup': 'menu', prop: { innerHTML: ic('more') }, onclick: (e) => { const b = e.currentTarget.getBoundingClientRect(); menuAt(b.right, b.bottom, items(), thread.title, { end: true }); } }) : null);
     if (had) head.querySelector(`[aria-label="${CSS.escape(had)}"]`)?.focus({ preventScroll: true });
   }
 

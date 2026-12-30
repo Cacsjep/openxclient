@@ -9,7 +9,6 @@ import { pickFolder } from './pages.js';
 
 const ROUTE = 'settings/backup';
 const LEAST = 12; // characters of a password, as the service takes
-const KEPT = 7; // automatic backups, as the service keeps
 const ASK = 3000; // ms between two questions whether the service is back
 const PATIENCE = 120000; // ms until the user is asked to start the service
 // What the summary of a backup compares: the table of the service, and what the page calls it.
@@ -86,8 +85,8 @@ export function backupPage(main, { chrome }) {
   const make = h('button', { class: 'pill primary', type: 'button' }, 'Back up');
   const makeCard = card('Back up now', [
     own.fields.map((f) => h('div', { class: 'row' }, f)),
-    tilesRow,
     h('p', { class: 'hint' }, 'The file holds passwords and keys. Whoever has the file and its password can read them.'),
+    tilesRow,
     makeState,
     h('div', { class: 'bar end' }, make),
   ], { icon: 'download' });
@@ -117,7 +116,7 @@ export function backupPage(main, { chrome }) {
     h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Every day at'), time),
     h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Folder'), folderText), chooseFolder),
     h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Password'), passButton),
-    h('p', { class: 'hint' }, `The password cannot be shown again, and without it no backup can be read. The newest ${KEPT} are kept, best on another drive.`),
+    h('p', { class: 'hint' }, 'The password cannot be shown again, and without it no backup can be read.'),
     autoState, files,
   ], { icon: 'calendarclock', side: on });
   /** Stores the settings as they stand, with `more` over them. */
@@ -279,8 +278,7 @@ export function backupPage(main, { chrome }) {
       return;
     }
     if (!box.contains(makeCard)) {
-      fill(box, h('p', { class: 'hint' }, 'A backup does not hold Milestone’s own configuration, recordings, statistics, logs, or what each browser keeps.'),
-        columns([makeCard, restoreCard], [autoCard]));
+      fill(box, columns([makeCard, restoreCard], [autoCard]));
       own.dress();
     }
     if (error && !failedSaid) toast(error, { kind: 'bad' });

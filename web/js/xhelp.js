@@ -299,7 +299,7 @@ export const HELP = {
       { h: 'What it sends' },
       { p: 'In the subject and the text these are filled in: `{rule}`, `{time}`, `{event}`, `{source}`, `{eventId}`, `{sourceId}`, `{sourceType}`, the names of picked values and `{point:Name}` for a data point. A recipient takes none.' },
       { p: '**Pictures** are the live pictures of the cameras, taken when the action runs: a “Wait” before it delays them. A camera with a privacy mask gives none. The email is sent without a picture that could not be had, and says why.' },
-      { quiet: '**Camera of the event** also works for a metadata device, by the camera it is related to.' },
+      { quiet: '**Event camera** also works for a metadata device, by the camera it is related to.' },
       { quiet: 'An email is never sent twice by itself.' },
     ],
     wiring: () => [{ h: 'Good to know' }, { ul: ['Put **Once in** before it, so that a busy event does not fill a mailbox.'] }],

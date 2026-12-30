@@ -209,7 +209,7 @@ It has a name, the **Host** (a name or an IP address) and the **Port**: for [Mod
 [MQTT](#connect-to-a-broker) 1883, or 8883 with encryption, for [Email](#connect-to-a-mail-server) 587, 465 or 25. A change of a connector holds for all rules at once.
 A number above 1,000,000,000,000 that comes from a connector is refused with an error.
 
-- **State** says whether the last exchange worked, or why not, and since when. In the tree its icon is
+- **State** says whether the last exchange worked (**Connected**, else **Not connected**, for email **Failed**); point at it for why, and since when. In the tree its icon is
   green while it is connected and red while it is not. A Modbus device nothing is read from is tried every 30 seconds.
 - **Test** connects, for MQTT and email with the sign-in, and closes the connection again. Nothing is read, written or sent.
 - The switch in the list, or **Enabled** under **Edit**, turns a connector off: nothing is read or arrives, its actions fail, and the nodes say so. The rules stay on.
@@ -364,14 +364,14 @@ marked. **All**, **Events** and **Runs** choose what is listed, **Only this rule
 the events that started them, and the search looks in events, sources, rule names and outcomes. Turn **Follow** off to
 hold new rows back. **Columns** chooses what is shown.
 
-Press an event to see all that is known of it; **Use in a rule** there adds an "Event" node for that event and source to
+The log shows while a rule is open. Press an event to see all that is known of it; **Use in a rule** there adds an "Event" node for that event and source to
 the chosen rule. Events are not stored: the page lists those that came since it was opened.
 
 Each run that reached an action, or that a node stopped, is a row with its outcome. Press it to read why it stopped
 and what each action said. **Show** in the column **Canvas** shows the way it took on the canvas, and **Back to live**
 returns. A run from before the rule was last saved may not match what is on the canvas, and the page says so. The table
-shows the newest 100 runs and those that come in. **Clear** empties the events with **Events** chosen. With
-**Runs** or **All** it deletes the runs of all rules for everybody, after asking.
+shows the newest 100 runs and those that come in. **Delete** empties the events with **Events** chosen. With
+**Runs** or **All** the button reads **Delete…** and deletes the runs of all rules for everybody, after asking.
 
 ## MQTT
 
@@ -487,7 +487,7 @@ says "Not used yet" until it is tested or has sent.
 **Text**. In the subject and the text [places in braces](#a-rule-sends-a-request) are filled in, such as `{source}` or a
 picked value.
 
-**Attach image** adds the live picture of up to 4 cameras, and **Camera of the event** that of the camera the event came from, also
+**Attach image** adds the live picture of up to 4 cameras, and **Event camera** that of the camera the event came from, also
 for a metadata device by the camera it is related to. The pictures are taken when the action runs, so a **Wait** before it
 delays them. A camera with a privacy mask gives no picture. The email is sent without a picture that could not be had, and says why.
 

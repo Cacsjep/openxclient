@@ -5,7 +5,7 @@ import { h, fill, icon, when, toast, matches } from './util.js';
 import { post, put } from './api.js';
 import { confirmDialog, formDialog, menuAt, suggest, isMenuKey, sortable } from './ui.js';
 import { loadPoints, xpointsList, xpointsError, xconnectorsList, connectorTone, connectorsStale } from './xstore.js';
-import { pointsOf } from './xconnectors.js';
+import { pointsOf, stateOf } from './xconnectors.js';
 import { valueWords, markOld, oldSays, kindOf, removePoint } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
 import { findTopics, seenTopics } from './xfind.js';
@@ -59,13 +59,14 @@ export function pointTable() {
   const pending = new Map(); // `id:key` → what was typed and is on its way
   const failed = new Map(); // `id:key` → { text, said }: typed and not stored
 
-  const search = h('ak-field', { type: 'search', class: 'xr-csearch', placeholder: 'Search data points…', 'aria-label': 'Search data points', oninput: (e) => { term = e.currentTarget.value; paint(); } });
-  const host = h('div', { class: 'xr-grid', density: 'compact' });
+  const search = h('ak-field', { type: 'search', class: 'xr-csearch', placeholder: 'Search…', 'aria-label': 'Search data points', oninput: (e) => { term = e.currentTarget.value; paint(); } });
+  const host = h('div', { class: 'xr-grid', density: 'compact' }); // scrolls; the buttons below it do not
   const addOne = h('button', { class: 'pill small', type: 'button', onclick: () => add(1) }, 'Add row');
   const addTen = h('button', { class: 'pill small', type: 'button', onclick: () => add(10) }, 'Add 10 rows');
   const find = h('button', { class: 'pill small', type: 'button', onclick: () => findTopics(id, () => pointsOf(id)) }, icon('search'), 'Find topics');
   const chosen = h('div', { class: 'xr-chosen', role: 'toolbar', 'aria-label': 'Selected rows', hidden: true });
-  const addBar = h('div', { class: 'xr-addrows' }, addOne, addTen, find, chosen); // stays in sight below the rows
+  const addBar = h('div', { class: 'xr-addrows' }, addOne, addTen, find, chosen);
+  const box = h('div', { class: 'xr-gridbox' }, host, addBar);
   let chosenSign = '';
 
   const columns = () => TABLES_OF[kind].columns;
@@ -85,7 +86,7 @@ export function pointTable() {
     });
     body = h('tbody');
     table = h('table', { style: `min-width:${columns().reduce((sum, c) => sum + c.width, 38)}px`, role: 'grid', 'aria-label': 'Data points', 'aria-multiselectable': 'true' },
-      h('thead', {}, h('tr', {}, h('th', { class: 'xr-tick', 'data-nosort': '' }, all), columns().map((c) => h('th', { scope: 'col', style: `width:${c.width}px` }, c.label)))), body);
+      h('thead', {}, h('tr', {}, h('th', { class: 'xr-tick', 'data-nosort': '' }, TABLES_OF[kind].fixed ? null : all), columns().map((c) => h('th', { scope: 'col', style: `width:${c.width}px` }, c.label)))), body);
     table.addEventListener('click', clickModified, true);
     table.addEventListener('click', click);
     table.addEventListener('mousedown', (e) => { if (e.shiftKey) e.preventDefault(); }); // no text is marked by a choice of rows
@@ -154,6 +155,11 @@ export function pointTable() {
     markOld(span, p); // dimmed, the reason as its tip
     if (words.length > 15 && !oldSays(p)) span.dataset.tip = words; // it may be cut
     value.dataset.value = String(kindOf(p) === 'text' ? p.text || '' : p.value ?? '');
+    // "Off" would say a mail server is down that has not been spoken to yet.
+    if (!row.check && kind === 'email' && p.source?.what !== 'error') {
+      const c = (xconnectorsList() || []).find((x) => String(x.id) === id);
+      if (c?.enabled && !c.state) span.textContent = stateOf(c).word;
+    }
     const stamp = p.changed ? when(p.changed, 'stamp') : '';
     const changed = row.tds.changed;
     if (changed.textContent !== stamp) changed.textContent = stamp;
@@ -168,7 +174,7 @@ export function pointTable() {
       return;
     }
     if (!table) build();
-    if (host.firstChild !== table) fill(host, table, addBar);
+    if (host.firstChild !== table) fill(host, table);
     const list = pointsOf(id);
     const seen = new Set();
     const focused = table.contains(document.activeElement) ? document.activeElement : null;
@@ -621,7 +627,7 @@ export function pointTable() {
   }
 
   return {
-    el: host,
+    el: box,
     /** The search field, which the page puts above the table. */
     search,
     paint,

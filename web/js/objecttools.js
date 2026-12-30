@@ -114,7 +114,7 @@ export function objectToolsPage(main, { chrome }) {
           h('span', { class: 'title' }, f ? f.name : 'No model yet'),
           f ? h('span', { class: 'sub' }, [what, bytes(f.size), when(f.modified)].filter(Boolean).join(' · ')) : null),
         h('button', { class: 'pill small', type: 'button', onclick: choose }, f ? 'Replace…' : 'Upload…'),
-        f ? h('button', { class: 'pill small danger', type: 'button', 'aria-label': 'Remove the model', onclick: remove }, icon('trash')) : null),
+        f ? h('button', { class: 'pill small danger', type: 'button', 'aria-label': 'Remove the model', 'data-tip': 'Remove the model', onclick: remove }, icon('trash')) : null),
       read && data.kinds !== COCO.length ? h('div', { class: 'row' }, h('span', { class: 'grow sec' }, `Its kinds are shown as “Kind 1” to “Kind ${data.kinds}”.`)) : null,
     ], { icon: 'image' });
   };

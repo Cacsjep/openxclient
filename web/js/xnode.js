@@ -597,7 +597,7 @@ function emailRows(now, set, put, names, ui, connectors, alive) {
           set({ cameras: [...cameraIds(x), ...(cameras().includes('event') ? ['event'] : [])] });
           draw();
         }, { label: 'Cameras' }), ui.noted('cameras')),
-        toggle('Camera of the event', event, (on) => { set({ cameras: [...cameras().filter((c) => c !== 'event'), ...(on ? ['event'] : [])] }); draw(); }),
+        toggle('Event camera', event, (on) => { set({ cameras: [...cameras().filter((c) => c !== 'event'), ...(on ? ['event'] : [])] }); draw(); }),
         cameras().length ? h('p', { class: 'xr-note sec' }, 'A camera with a privacy mask gives no picture.') : null));
   };
   draw();

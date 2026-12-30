@@ -1,7 +1,7 @@
 // XRules, the data points: numbers, on/off values and texts the service keeps, which rules change and compare. A table with
 // their values as the socket of the page tells them, changed by hand there, and what is done to one from the table and the
 // tree (xstore.js has the list). Dashboards and maps show them too: the words of a value and the choice of one are here.
-import { h, fill, when, toast, matches, findToggle, kept, keep, byNameOf } from './util.js';
+import { h, fill, icon, when, toast, matches, findToggle, kept, keep, byNameOf } from './util.js';
 import { post, put, del } from './api.js';
 import { formDialog, confirmDialog, menuAt, working } from './ui.js';
 import { pickDialog } from './picker.js';
@@ -9,6 +9,7 @@ import { rekey } from './nav.js';
 import { readPoints, loadPoints, xpointsList, xpointsError, whenXPointsChange, freeName, shownName, connectorWords } from './xstore.js';
 import { KIND_WORDS } from './xwords.js';
 import { writable } from './xrows.js';
+import { row, sect } from './xnode.js';
 
 export { shownName, KIND_WORDS, writable };
 /** The name of the connector a data point belongs to; '' of an internal one. */
@@ -111,29 +112,35 @@ const sent = (p, more) => ({ name: p.name, ...(kindOf(p) === 'number' ? { unit: 
 
 /** The dialog of a new point (`p` null) or of the name and unit of one. */
 export async function editPoint(p) {
-  const name = field('Name', p?.name || '');
-  const unit = field('Unit', p?.unit || '', { maxlength: '16' }); // the service's UNIT_MOST
+  const text = (label, value, more = {}) => h('ak-field', { 'aria-label': label, value: String(value ?? ''), maxlength: '60', ...more });
+  const name = text('Name', p?.name || '');
+  const unit = text('Unit', p?.unit || '', { maxlength: '16' }); // the service's UNIT_MOST
   let kind = kindOf(p);
-  let value = null; // what the new point begins with, by its kind
-  const rest = h('div', { class: 'dash-col dash-gap' });
+  // What a new point begins with, one field by its kind.
+  const first = p ? {} : { number: text('Value', '0'), switch: onOff(false, { 'aria-label': 'Value' }), text: text('Text', '', { maxlength: '200' }) };
+  const unitRow = row('Unit', unit);
+  const valueRows = Object.entries(first).map(([of, el]) => [of, row(of === 'text' ? 'Text' : 'Value', el)]);
   const seg = p ? null : h('ak-seg', { label: 'Kind', value: kind }, Object.entries(KIND_WORDS).map(([v, t]) => h('option', { value: v }, t)));
-  const draw = () => {
-    value = p ? null : kind === 'number' ? field('Value', '0') : kind === 'text' ? field('Text', '', { maxlength: '200' }) : onOff(false, { 'aria-label': 'Value' });
-    rest.replaceChildren(...[kind === 'number' ? unit : null, value].filter(Boolean));
+  // Shown and hidden, not drawn anew: what is pressed keeps the focus.
+  const show = () => {
+    unitRow.hidden = kind !== 'number';
+    for (const [of, el] of valueRows) el.hidden = of !== kind;
   };
-  seg?.addEventListener('change', (e) => { kind = String(e.detail ?? seg.value); draw(); });
-  draw();
-  const done = await formDialog({ title: p ? `Data point “${p.name}”` : 'New data point', body: [name, seg, rest].filter(Boolean), primary: { label: p ? 'Save' : 'Create', run: async () => {
+  seg?.addEventListener('change', (e) => { kind = String(e.detail ?? seg.value); show(); });
+  show();
+  const body = h('div', { class: 'xr-register' }, sect(null, row('Name', name), seg ? row('Kind', seg) : null, unitRow, valueRows.map(([, el]) => el)));
+  const done = await formDialog({ title: p ? `Data point “${p.name}”` : 'New data point', body, primary: { label: p ? 'Save' : 'Create', run: async () => {
     const n = String(name.value || '').trim();
     if (!n) throw new Error('A name is needed.');
     const u = kind === 'number' ? { unit: String(unit.value || '').trim() } : {};
     if (p) await put(`points/${p.id}`, { name: n, ...u, modified: p.modified });
     else {
-      let first = {};
-      if (kind === 'switch') first = { value: value.checked ? 1 : 0 };
-      else if (kind === 'text') first = { text: String(value.value ?? '') };
-      else { const v = numberOf(value, true); if (v !== undefined) first = { value: v }; }
-      await post('points', { name: n, kind, ...u, ...first });
+      const value = first[kind];
+      let begins = {};
+      if (kind === 'switch') begins = { value: value.checked ? 1 : 0 };
+      else if (kind === 'text') begins = { text: String(value.value ?? '') };
+      else { const v = numberOf(value, true); if (v !== undefined) begins = { value: v }; }
+      await post('points', { name: n, kind, ...u, ...begins });
     }
     await loadPoints();
   } } });
@@ -236,7 +243,7 @@ export function pointsView({ told }) {
     { key: 'id', label: '', align: 'end', render: ({ p }) => h('span', { class: 'xr-acts', dataset: { id: p.id } },
       kindOf(p) === 'number' ? h('button', { class: 'pill tiny', type: 'button', onclick: () => setPointValue(p) }, 'Set value…') : null,
       h('button', { class: 'pill tiny', type: 'button', onclick: () => editPoint(p) }, 'Rename…'),
-      h('button', { class: 'pill tiny', type: 'button', onclick: () => removePoint(p) }, 'Delete…')) },
+      h('button', { class: 'pill tiny icon danger', type: 'button', 'data-tip': 'Delete', 'aria-label': `Delete ${p.name}`, onclick: () => removePoint(p) }, icon('trash'))) },
   ];
   table.addEventListener('sort', () => keep(SORT, table.getAttribute('sort') || ''));
 
@@ -256,7 +263,9 @@ export function pointsView({ told }) {
     rows.clear();
     if (xpointsError()) return fill(body, h('ak-empty', { heading: xpointsError() }));
     if (!xpointsList()) return fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
-    if (!internal().length) return fill(body, h('ak-empty', { heading: 'No data points yet' }));
+    if (!internal().length) {
+      return fill(body, h('ak-empty', { heading: 'No data points yet' }, h('button', { class: 'pill small', type: 'button', onclick: () => editPoint(null) }, 'New data point')));
+    }
     for (const p of internal().sort(byNameOf)) {
       if (matches(p.name, term)) rows.set(String(p.id), { p, id: p.id, name: p.name, kind: KIND_WORDS[kindOf(p)], value: valueOf(p), changed: Date.parse(p.changed || p.modified) });
     }

@@ -1251,6 +1251,7 @@
   .vw-exp-row .sub.warn { color: var(--orange); } .vw-exp-row a.pill { text-decoration: none; }
   /* The kit greys the last button of a row on hover, also a filled one, whose text is then dark on dark. */
   .row > .pill.primary:last-child:hover:not(:disabled) { background: var(--fill-hover); }
+  .row > .pill.danger:last-child:hover:not(:disabled) { background: var(--danger); } /* else the white bin stands on the pale hover of a row */
   .cam-ticks, .vw-exp-format, .vw-exp-sound, .vw-exp-protect { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; } .cam-ticks > .cap, .vw-exp-format > .cap, .vw-exp-sound > .cap, .vw-exp-protect > .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; }
   .bm-form > .cam-ticks { margin-bottom: 0; } .bm-form > ak-check { align-self: flex-start; margin-left: 10px; }
   .cam-ticks-in { display: flex; flex-direction: column; max-height: 170px; overflow: auto; padding: 4px 10px; border-radius: var(--r); background: var(--strip); }
@@ -2102,6 +2103,8 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .mp-num { height: var(--ctl-s); box-sizing: border-box; width: 100%; padding: 0 8px; border-radius: calc(var(--ctl-s) / 2); border: 0; background: var(--field); box-shadow: inset 0 0 0 1px var(--sep); color: var(--text); font: inherit; font-family: var(--mono); }
 .mp-num:focus { outline: 0; box-shadow: inset 0 0 0 2px var(--accent); } .mp-num:disabled { opacity: .4; }
 .mp-note { font-size: 12px; color: var(--sec); } .mp-note.bad { color: var(--red); }
+/* Users can choose it, on the row Local of Tile Servers: its words stand apart from the switch beside it. */
+.row > .ts-offer { margin-right: 10px; }
 .mp-x { margin-left: auto; width: 26px; height: 26px; border: 0; border-radius: 50%; background: none; color: var(--sec); display: grid; place-items: center; cursor: pointer; padding: 0; } .mp-x:hover { background: var(--group-hover); color: var(--text); }
 .mp-f ak-check { min-height: 22px; gap: 7px; } .mp-f ak-check .ak-mark { width: 15px; height: 15px; border-width: 1.5px; border-radius: 4px; } .mp-f ak-check .ak-mark svg { width: 12px; height: 12px; }
 .mp-f .link-ctl { color: var(--text); font-size: 13px; } .mp-f .link-said { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2412,10 +2415,8 @@ ak-dialog.xr-add dialog.ak-dialog { width: min(560px, calc(100vw - 32px)); heigh
 .xr-split:focus-visible { outline: 0; }
 .xr-bottom { flex: 1 1 0; min-height: 130px; display: flex; flex-direction: column; min-width: 0; }
 /* The log: a table of the other logs, as high as what is below the canvas. */
-.xr-bottom > .bar > .xr-find { flex: 0 1 240px; width: 240px; }
+.xr-bottom > .bar > .xr-find { flex: 0 1 160px; width: auto; min-width: 120px; }
 .xr-bottom > ak-table.comfy { flex: 1 1 0; min-height: 0; max-height: none; }
-/* The "New rule" button of the cut-out lies over the end of the log: the last rows scroll clear of it. */
-.xr-offer .xr-bottom > ak-table.comfy { padding-bottom: 48px; }
 /* The rows of one event, the event and the runs it started. */
 .xr-bottom tbody tr:is(.xr-kin, .xr-shown) > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .xr-alone > .xr-top { flex-grow: 1; }
@@ -2447,8 +2448,7 @@ ak-dialog.xr-dlg.xr-helped dialog.ak-dialog { width: min(940px, calc(100vw - 32p
 .xr-dlg .ak-dialog > header h2 { flex: 0 1 auto; padding-top: 0; }
 .xr-dlg .ak-dialog > header small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .xr-dlg .xr-q[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 28%, transparent); }
-.xr-rest { display: flex; flex-direction: column; gap: 14px; } .xr-rest > ak-field { width: auto; } /* the fields of a kind of connector, as those above them in the dialog */
-.xr-trust { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; } .xr-trust > p { margin: 0; }
+.xr-rest { display: flex; flex-direction: column; gap: 14px; } /* the sections of a kind of connector */
 .xr-dlg .ak-dialog > .ak-body { overflow: hidden; padding: 4px 20px 14px; }
 .xr-cols { flex: 1 1 auto; min-height: 0; display: flex; gap: 14px; --xr-label: 104px; }
 .xr-form { flex: 55 1 0; min-width: 0; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 2px; }
@@ -2538,25 +2538,30 @@ ak-dialog.xr-meta dialog.ak-dialog { width: min(1100px, calc(100vw - 32px)); }
 .xr-meta-chip > ak-field { width: 130px; } .xr-meta-chip ak-field .ak-fb { height: var(--ctl-xs); border-radius: calc(var(--ctl-xs) / 2); box-shadow: inset 0 0 0 1px var(--sep); }
 .xr-meta-chip ak-field .ak-fb:focus-within { box-shadow: inset 0 0 0 2px var(--accent); } .xr-meta-chip ak-field .ak-fb:has([aria-invalid]) { box-shadow: inset 0 0 0 2px var(--red); }
 @media (max-width: 760px) { .xr-meta-cols { grid-template-columns: minmax(0, 1fr); grid-template-rows: 120px 140px 260px; height: auto; } }
-.xr-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--sec); }
 .xr-id { font-size: 12px; overflow-wrap: anywhere; user-select: all; }
-.xr-none { margin: 8px 4px; font-size: 13px; }
-p.bad.xr-none, .xr-note.bad { color: var(--red); }
+.xr-note.bad { color: var(--red); }
 .xr-note { flex: none; margin: 0 0 4px; font-size: 12px; color: var(--orange); }
 .xr-points { overflow: auto; }
 .xr-points tr:has(.xr-marked) td, .xr-bottom tbody tr.xr-shown > td { background: color-mix(in srgb, var(--accent) 22%, var(--strip)); }
 .xr-points td:is(:nth-child(1), :nth-child(2), :nth-child(4)) { white-space: nowrap; } /* the name, the kind and the time on one line: the value gives way */
 .xr-textval { display: block; width: 100%; min-width: 120px; max-width: 260px; }
 .xr-acts { white-space: nowrap; }
-.xr-acts .pill { margin-left: 6px; }
-.xr-connectors td:is(:nth-child(3), :nth-child(5)) { white-space: nowrap; }
-.xr-connectors .said { white-space: normal; } /* why a device cannot be reached is a sentence */
+.xr-acts .pill { margin-left: 6px; vertical-align: middle; }
+.xr-connectors { container-type: inline-size; }
+.xr-connectors td { padding: 0 10px; white-space: nowrap; }
+.xr-connectors td:first-child > .link { display: block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.xr-connectors td:last-child { position: sticky; right: 0; z-index: 1; } /* the actions stay in view where the table is wider than the page */
+/* A narrow page: the kind goes (the form has it) and a long name is cut sooner, so that State is not under the actions. */
+@container (max-width: 800px) { .xr-connectors :is(th, td):nth-child(2) { display: none; } .xr-connectors ak-table :is(th, td) { padding: 0 6px; } .xr-connectors ak-table th:first-child { width: auto !important; } .xr-connectors td:first-child > .link { max-width: 120px; } .xr-connectors .xr-acts .pill { margin-left: 3px; } }
   .xr-chead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; } .xr-cwho { min-width: 0; overflow-wrap: anywhere; }
   .xr-chead .xr-acts { display: flex; gap: 6px; } .xr-chead .xr-acts .pill { margin: 0; } .xr-chead h2 { margin: 0; font-size: 18px; }
 /* The page of a connector: head, tabs, then the table of its data points or its errors over the rest of the height. */
 .xr-connector { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
-.xr-chead { flex: none; min-height: var(--ctl); } .xr-chead > .xr-csearch { width: 220px; } .xr-chead > [hidden] { display: none; } .xr-chead > .xr-cwho { margin-right: 8px; } .xr-chead > .xr-ctabs { margin-right: auto; } .xr-chead > .xr-acts { align-items: center; }
-.xr-connector > :is(.xr-grid, .xr-errors) { flex: 1 1 0; min-height: 0; overflow: auto; } .xr-connector > [hidden] { display: none; }
+.xr-chead { flex: none; min-height: var(--ctl); } .xr-chead > .xr-csearch { flex: 1 1 130px; max-width: 220px; } .xr-chead > [hidden] { display: none; } .xr-chead > .xr-cwho { margin-right: 8px; } .xr-chead > .xr-ctabs { margin-right: auto; } .xr-chead > .xr-acts { align-items: center; }
+.xr-connector > :is(.xr-gridbox, .xr-errors) { flex: 1 1 0; min-height: 0; } .xr-connector > .xr-errors { overflow: auto; } .xr-connector > [hidden] { display: none; }
+.xr-gridbox { display: flex; flex-direction: column; }
+/* What is focused is scrolled clear of the head and of the two fixed columns. */
+.xr-grid { flex: 0 1 auto; min-height: 0; overflow: auto; scroll-padding: var(--ctl-xs) 0 0 calc(var(--row) + 180px); scrollbar-color: color-mix(in srgb, var(--text) 28%, transparent) transparent; }
 .xr-errors td:first-child { white-space: nowrap; }
 /* Its data points (xpointtable.js), a plain table in the look of the kit's strips. */
 .xr-grid table { table-layout: fixed; font-variant-numeric: tabular-nums; width: 100%; border-collapse: separate; border-spacing: 0 4px; margin: -4px 0 0; font-size: 13px; }
@@ -2571,6 +2576,9 @@ p.bad.xr-none, .xr-note.bad { color: var(--red); }
 .xr-grid tbody tr[data-pinned] td > :not(.xr-how) { opacity: .85; }
 .xr-how { display: grid; place-items: center; width: 16px; } .xr-how svg { width: 16px; height: 16px; } .xr-grid tr[data-tone='ok'] .xr-how { color: var(--green); } .xr-grid tr[data-tone='bad'] .xr-how { color: var(--red); }
 .xr-grid .xr-tick { width: var(--row); padding: 0 0 0 10px; } .xr-grid td.xr-tick { cursor: pointer; }
+/* The tick and the name stay at the left while the table scrolls sideways: every value keeps its name. */
+.xr-grid :is(thead, tbody) tr > :is(.xr-tick, :nth-child(2)) { position: sticky; left: 0; z-index: 2; } .xr-grid :is(thead, tbody) tr > :nth-child(2) { left: var(--row); }
+.xr-grid thead tr > :is(.xr-tick, :nth-child(2)) { z-index: 3; } .xr-grid tbody tr > td:nth-child(2) { box-shadow: inset -1px 0 0 var(--sep); }
 .xr-grid td.xr-value { color: var(--text); font-weight: 600; }
 /* What can be edited is bright, what only is told is quiet; the row under the pointer or with the focus shows its fields. */
 .xr-grid td.xr-can { position: relative; color: var(--text); cursor: text; } .xr-grid td.xr-can:has(> ak-switch) { cursor: default; }
@@ -2578,15 +2586,15 @@ p.bad.xr-none, .xr-note.bad { color: var(--red); }
 .xr-grid tbody tr td.xr-can:hover:not(:has(> :is(ak-switch, ak-field, ak-select)))::after { border-color: color-mix(in srgb, var(--text) 55%, transparent); background: color-mix(in srgb, var(--text) 5%, transparent); }
  .xr-grid td:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .xr-grid td > :is(ak-field, ak-select) { position: relative; z-index: 1; display: block; width: calc(100% + 16px); margin: 0 -7px 0 -9px; min-width: 80px; font-weight: 400; color: var(--text); }
-.xr-grid td.xr-name > ak-field { min-width: 200px; }
 .xr-grid td[data-key='table'] > ak-select, .xr-grid td[data-key='order'] > ak-select, .xr-grid td[data-key='qos'] > ak-select { min-width: 170px; }
 .xr-grid ak-field input { width: 0; min-width: 0; flex: 1; }
 .xr-grid :is(.ak-fh.bad, .xr-said) { display: block; max-width: 260px; font-size: 12px; font-weight: 400; line-height: 1.35; white-space: normal; }
 .xr-grid .xr-said, .xr-grid td.xr-bad > span:first-child { color: var(--red); }
-.xr-addrows { position: sticky; bottom: 0; z-index: 2; display: flex; gap: 8px; padding: 4px 0; background: var(--panel); } .xr-addrows.choosing > button { display: none; }
+.xr-addrows { flex: none; display: flex; gap: 8px; padding: 4px 0; } .xr-addrows[hidden] { display: none; } .xr-addrows.choosing > button { display: none; }
 .xr-chosen { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; } .xr-chosen[hidden] { display: none; } .xr-chosen > .sec { margin: 0 4px 0 10px; }
   .xr-register > .xr-came { flex: none; max-height: calc(9em + 16px); overflow: auto; margin: 0; color: var(--sec); }
-  .xr-register { display: flex; flex-direction: column; gap: 14px; --xr-label: 104px; } /* the dialog of a data point of a connector */
+  .xr-register { display: flex; flex-direction: column; gap: 14px; --xr-label: 104px; } /* the dialogs of a data point and of a connector */
+  .xr-register.xr-conn { --xr-label: 170px; }
 
 /* The forums (forumview.js, editor.js) and their bell and note (forumnews.js). */
 @layer app {
@@ -2652,7 +2660,6 @@ p.bad.xr-none, .xr-note.bad { color: var(--red); }
   /* A colour is a name, not a value: it is readable in both themes. The editor marks it with a colour of its own (editor.js, COLOURS). */
   .fm-c-red, .fm-ed font[color='#e00001'] { color: var(--red); } .fm-c-orange, .fm-ed font[color='#e00002'] { color: var(--orange); }
   .fm-c-green, .fm-ed font[color='#e00003'] { color: var(--green); } .fm-c-blue, .fm-ed font[color='#e00004'] { color: var(--blue); } .fm-ed font[color='#e00005'] { color: var(--text); }
-  .fm-two { display: flex; gap: 12px; } .fm-two > * { flex: 1; min-width: 0; }
   .fm-at { display: inline-block; padding: 0 5px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); font: inherit; font-weight: 600; line-height: 19px; cursor: pointer; }
   .fm-at.is-me { background: color-mix(in srgb, var(--accent) 24%, transparent); color: var(--accent); }
   :is(span, a).fm-at, a.fm-link { cursor: default; }

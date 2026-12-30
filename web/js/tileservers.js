@@ -9,7 +9,7 @@
 import { h, fill, icon, toast, byNameOf, bytes, copyText } from './util.js';
 import { get, post, put, del } from './api.js';
 import { onReset } from './state.js';
-import { chip, confirmDialog, formDialog, keepFocus, loading, said, tag, tags, unfilled, uploadDialog } from './ui.js';
+import { confirmDialog, formDialog, keepFocus, loading, said, tag, tags, unfilled, uploadDialog } from './ui.js';
 import { wizard } from './fields.js';
 
 let list = null;
@@ -336,11 +336,11 @@ export function tileServersPage(main, { chrome }) {
     const file = t.local ? local?.file : null;
     const unread = !!t.local && !file && !!t.fileSet; // the file is on the disk and cannot be read
     // Such a file can still be switched off, never on.
-    const on = h('ak-switch', { checked: t.active || null, disabled: !!t.local && !file && !(unread && t.active), label: `${t.name}: active`, dataset: { at: `${t.id}:on` } });
+    const on = h('ak-switch', { checked: t.active || null, disabled: !!t.local && !file && !(unread && t.active), label: `${t.name}: active`, 'data-tip': 'Active: the base map everybody starts with', dataset: { at: `${t.id}:on` } });
     on.addEventListener('change', () => change(t, { active: !!on.checked }));
-    // Local has no Edit: whether users can choose it is set by its chip.
-    const offer = file || (unread && t.offered) ? chip('Users can choose it', t.offered, (offered) => change(t, { offered })) : null;
-    if (offer) offer.dataset.at = `${t.id}:offered`;
+    // Local has no Edit: whether users can choose it is set by a switch in its row. The other rows only report it, with a tag.
+    const offer = file || (unread && t.offered) ? h('ak-switch', { class: 'ts-offer', checked: t.offered || null, 'data-tip': 'Users can choose it as base map', dataset: { at: `${t.id}:offered` } }, 'Users can choose it') : null;
+    offer?.addEventListener('change', () => change(t, { offered: !!offer.checked }));
     const words = t.local ? (file ? fileWords(file) : 'No map file yet') : [KIND[t.kind] || t.kind, hostOf(t.url)].filter(Boolean).join(' · ');
     return h('div', { class: 'row' },
       icon(t.local ? 'server' : 'tiles', 'go'),
@@ -356,7 +356,7 @@ export function tileServersPage(main, { chrome }) {
         file || unread ? button(t, 'delete', 'Delete file…', async () => { if (await deleteFile(t)) back(`${t.id}:upload`); }, 'danger') : null,
       ] : [
         button(t, 'edit', 'Edit', () => tileServerDialog(t)),
-        h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete ${t.name}`, onclick: () => removeEntry(t) }, icon('trash')),
+        h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete ${t.name}`, 'data-tip': 'Delete', onclick: () => removeEntry(t) }, icon('trash')),
       ]);
   };
   const paint = () => {

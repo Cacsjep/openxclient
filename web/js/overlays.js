@@ -183,7 +183,7 @@ export function overlayPage(main, { chrome, param: id }) {
       if (nameField && !('name' in edits.changes)) nameField.value = item.name;
     } catch { /* read again at the next save or open */ }
   };
-  const head = () => chrome({ title: item.name, icon: 'database', actions: [h('button', { class: 'pill', type: 'button', onclick: () => deleteOverlay(item) }, 'Delete')] });
+  const head = () => chrome({ title: item.name, icon: 'database', actions: [h('button', { class: 'pill danger', type: 'button', onclick: () => deleteOverlay(item) }, icon('trash'), 'Delete…')] });
   const pointNow = () => { const of = now().point; return of ? values?.get(String(of).toLowerCase()) : null; };
 
   function paint() {
@@ -239,7 +239,7 @@ export function overlayPage(main, { chrome, param: id }) {
     shown.addEventListener('change', (e) => { if (e.target === shown) edits.set('hover', e.detail === 'hover'); });
 
     const places = h('div', { class: 'ovl-places', role: 'radiogroup', 'aria-label': 'Position' });
-    const spots = PLACES.map(([place, word]) => h('button', { class: 'ovl-spot', type: 'button', role: 'radio', 'aria-label': word, dataset: { place }, onclick: () => { edits.set('place', place); drawPlaces(); } }));
+    const spots = PLACES.map(([place, word]) => h('button', { class: 'ovl-spot', type: 'button', role: 'radio', 'aria-label': word, 'data-tip': word, dataset: { place }, onclick: () => { edits.set('place', place); drawPlaces(); } }));
     fill(places, icon('cctv'), ...spots);
     // One stop of the Tab key; the arrows go through the places in the order of reading.
     places.addEventListener('keydown', (e) => {

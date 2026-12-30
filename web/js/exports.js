@@ -13,8 +13,9 @@ const FORMATS = [['mp4', 'MP4'], ['mkv', 'Matroska'], ['jpeg', 'Still images'], 
 const formatText = (f) => (FORMATS.find(([v]) => v === f) || [null, ''])[1];
 const everyText = (s) => (s % 60 ? (s === 1 ? 'Every second' : `Every ${s} seconds`) : s === 60 ? 'Every minute' : `Every ${s / 60} minutes`);
 const spanText = (from, to) => `${dayText(from)} ${clockText(from)} to ${dayText(from) === dayText(to) ? '' : `${dayText(to)} `}${clockText(to)}`;
-/** How long a span is: "4 min 10 s". */
+/** How long a span is: "4 min 10 s", below ten seconds with tenths: "0.4 s". */
 export function lengthText(ms) {
+  if (ms > 0 && ms < 10000) return `${Math.max(1, Math.round(ms / 100)) / 10} s`;
   const s = Math.max(0, Math.round(ms / 1000));
   return s >= 60 ? `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}` : `${s} s`;
 }

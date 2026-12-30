@@ -401,6 +401,7 @@ Rules and alarm definitions in detail:
   (`.ak-ask`); how to use a page belongs in `site\`. An empty state is one heading; a section header
   and a search placeholder carry no count.
 - **Switching off several at once asks first**: "Disable N…" of chosen rows (hardware, cameras, other devices; `bulkEnable`, `devadmin.js`) says how many of which kind and what it means, names the first ten and has the focus on Cancel; one row is switched off without a question, as its switch on the page is.
+- **Delete has two buttons** (owner, 2026-12-30): in a row of a list or table a red bin icon button (`pill danger` with the bin alone, the size of the row's other buttons, `data-tip` "Delete", `aria-label` naming the thing); in a toolbar or at the bottom of a page a red pill with the word "Delete…" (`pill danger`, the bin before the word). Every icon-only button has a `data-tip`.
 - **Every delete asks first** (also by the Delete key and for an export) and **says so in a toast that
   names kind and thing**: "Deleted role “x”", "Deleted user group “x”", "Deleted work schedule “x”",
   "Deleted view “x”", "Deleted report “x”", "Deleted the export of x". Remove dialogs name the thing and
@@ -1321,7 +1322,8 @@ Two kinds speak HTTP (`xhttp.rs`; owner's wish: to start something when somebody
 - **`hook`, "HTTP request arrives"** (starts a rule, as an event): `key` (32 hex digits made by the service at
   the save; a page cannot choose it, and `"new"` asks for another), `auth` (those above and `query`) with `user`
   or `name`, `secret`. The feed shows it as `{"event":"http","sourceKind":"hook","sourceId":"<label or rule>"}`, with an `id`
-  of its own that the row of the run names too.
+  of its own that the row of the run names too. A request for a rule saved or switched off between the look-up of its
+  address and its arrival runs nothing (it is answered 204 all the same).
   **`picks`**: up to 8 `{name, from, path}`. `name`: a letter, then letters, digits, `_`, at most 24, unique in
   the node, none of the seven places above nor `point`. `from`: `json` (`path` into the body, `sensors.temp`,
   `items[0].id`: 200 characters, 16 steps), `field` (a query parameter, else a field of a form body; `path` its
@@ -1479,7 +1481,7 @@ it), `every` (1 to 3600 s, 5) and `writable` (of a coil or a holding register). 
 - **Neighbours are read in one request** (`with_neighbours`): values of the same connector, unit and table whose addresses follow each other without a gap, at most 125 registers or 2000
   bits, those due within half their time along with the one that is due. Never over a gap: a device may not have what lies there. Where a device does not take it, but
   answers for the first value alone, each is asked for by itself for 10 minutes (`APART_FOR`); so are values that failed and those of a unit that did.
-- **Reading** (`xengine.rs` `follow_device`): every value of a connector that is on, whether a rule uses it or not. The requests to one
+- **Reading** (`xengine\modbus.rs` `follow_device`): every value of a connector that is on, whether a rule uses it or not. The requests to one
   device (`host:port`) go one after another, the one due longest first, `every` counted from the start of the
   last reading. After a failure the next try comes after 5 s at most; after 3 in a row the value is `old`. No answer (no connection,
   time-out, closed, none that is Modbus) counts for **all values of that host, port and unit**, which then wait 30 s
@@ -1513,7 +1515,7 @@ One kind follows metadata (`xmeta.rs`; the protocol is 6.12):
   those of the last match; the first match after a start or a save is none), `always`. The page starts with `begins` for
   objects and `always` for events: a likelihood differs in nearly every packet, so "change" would start all the time.
   What a device says of how things stand (`PropertyOperation="Initialized"`) starts nothing.
-- **Following** (`xengine.rs`): live, with the service account, only nodes of rules that are on; one connection for each device,
+- **Following** (`xengine\metadata.rs`): live, with the service account, only nodes of rules that are on; one connection for each device,
   however many nodes, at most 32 devices (a save over it is refused). A packet is parsed once for all of them; one over
   512 KB is not looked into. Nothing for 30 s (a status comes every 4 s) is a lost connection; it is
   taken up again by itself. The node says "Following", or why not. The feed of events does not show packets.
@@ -1581,7 +1583,7 @@ and watched.
   natural order (icon of a switch for on or off, else of a data point). Menus: "New rule" on the folder; on a rule
   Switch on or off, Duplicate and Delete…; "New data point" on "Data points"; on a data point, as on its row of the
   table, Set value… (a number), Rename…, Duplicate and Delete…. "New rule" is in the cut-out at the bottom on the start
-  too, and the toolbar of a rule has "Delete…" (of one never saved: discard it); "New data point" is in the cut-out beside the data points. Keys: `xrules` (the
+  too (which shows no log: one heading, "No rules yet" with the button "New rule", or "No rule chosen"), and the toolbar of a rule has "Delete…" (of one never saved: discard it); "New data point" is in the cut-out beside the data points. Keys: `xrules` (the
   start), `xrules/<id>`, `xrules/new`, `xrules/add` (the menu's "New rule") and `xrules/copy/<id>` (a copy of that rule),
   which both become `xrules/new`,
   `xrules/points`, `xrules/points/<id>` (that row marked and scrolled into view), `xrules/connectors` (their table), `xrules/connectors/<id>` (the page of one); the page stays from one to another, so
@@ -1692,7 +1694,7 @@ and watched.
   on says that it can be saved switched off (`unfinished`); of On with unsaved changes, to save first.
   A node whose wires Save would refuse (`wiringLacks`) is marked as one with something missing; its dialog does not open
   for that.
-  "New rule" makes an empty rule that is switched on (owner's rules); "Use in a rule" of the log begins with its event. A node added with none chosen goes to the top middle of what is in sight. A new rule as "New rule" made it is left without a question; "Delete…" asks also where it was never saved. A read
+  "New rule" makes an empty rule that is switched on (owner's rules); A node added with none chosen goes to the top middle of what is in sight. A new rule as "New rule" made it is left without a question; "Delete…" asks also where it was never saved. A read
   of the list that failed changes nothing on the page.
 - Undo: what one Apply changed is one step. The history stays over
   the first Save and is forgotten by Discard and "Load it". A password, token or key alone is no step, and no step brings a typed one
@@ -1710,8 +1712,8 @@ and watched.
   lights its way, with each stop's sentence and each action's result, until "Back to live"; its row stands out, and a
   run older than the rule's `modified` says that the way shown may not match. "Only this rule" without a stored rule
   shows no runs.
-- **The log** (`xbottom.js`, owner: "the same as our other logs") is built as the logs of 4.5.3: a bar (search, All /
-  Events / Runs, "Only this rule", "Follow", and at the right end the icon buttons to clear and for the columns) over an `ak-table` with `tableComfort`
+- **The log** (`xbottom.js`, owner: "the same as our other logs"; only below a rule, the start page has none: owner, 2026-12-30) is built as the logs of 4.5.3: a bar (search, All /
+  Events / Runs, "Only this rule", "Follow", and at the right end the red pill "Delete…" and the icon button for the columns) over an `ak-table` with `tableComfort`
   (kept in `oxc.xrules.log.*`; Time and Canvas always stay), every cell one line, newest first. Columns: **Time**;
   **Kind**, an icon with "Event" or "Run" as its name and tip, at a run that of the node that started it (`ICONS` of
   the canvas; blue, red where an action failed, quiet where it was stopped), at an event that of its source's kind,
@@ -1724,12 +1726,12 @@ and watched.
   is open (`{"feed":true}`), at most 500 kept; nothing of them is stored. The newest 100 runs are read, and at most 500 are kept (owner, 2026-12-30: no reading of older ones). With "Follow"
   off new events and runs are held back and counted. The table is written again only when its rows change, not while
   the pointer is held on it, and keeps what is in sight and the focus where they are.
-- "Clear" goes by the chosen kind: with "Events" it empties the events the page holds, without a question; with "Runs"
-  it asks "Clear the run log?" first: the runs of all rules are deleted for everybody, also while "Only this rule" is
+- "Delete…" of the log goes by the chosen kind: with "Events" it reads "Delete" and empties the events the page holds, without a question; with "Runs"
+  it asks "Delete the run log?" first: the runs of all rules are deleted for everybody, also while "Only this rule" is
   on; with "All" it asks and does both. It is off while there is nothing to clear.
 - A press on a row (Enter) opens `recordDialog`. Of an event: time, event, source and its kind, how many were left out
   before it, and the ids of event and source, small (owner: this dialog shows ids); "Use in a rule" adds an "Event"
-  node for that event and source (a request that arrived at a `hook` node shows as "HTTP request", with Close only).
+  node for that event and source to the open rule (a request that arrived at a `hook` node shows as "HTTP request", with Close only).
   Of a run: time, rule, what started it, outcome, picked values, why it stopped and what each action said, with "Show
   on the canvas" (or "Open this rule" for another one).
 - The two HTTP nodes: the form shows the address of a `hook` of the stored rule with one icon that copies it (where
@@ -1744,19 +1746,19 @@ and watched.
   before; presses in quick succession are one question. A value of another kind of item asks before it replaces what was chosen. A `SimpleItem` is
   always addressed by its `Name`, nothing by its position. The pick icon of a condition or a value opens the same dialog for that
   row alone (`fillRow`): a press fills it (a condition keeps its relation, a value its name) and closes the dialog. "Try it" says how often the node as it stands in the form would have started.
-- **Connectors** (`xconnectors.js`): a table as that of the data points, with kind, address, state in words, the rules that use it, the
-  switch and Test, Edit… and Delete…; the list is read again every 5 s (`watchConnectors`, while the tree is on the screen) and drawn anew only when something
+- **Connectors** (`xconnectors.js`): a table as that of the data points, with kind, address, the state as a short word ("Connected", "Not connected", of an email "Failed", "Off"; the service's sentence is its tip), the rules that use it, the
+  switch and Test, the pencil and the bin, which stay at the right edge while the table scrolls; a long name is cut and a narrow page drops the column Kind; the list is read again every 5 s (`watchConnectors`, while the tree is on the screen) and drawn anew only when something
   differs. A new one is tested by itself. One without a result yet says "Connecting". Its menu, also in the tree, begins with "New data point…". The select of a node ends with "New connector…", which makes one over the
   node's dialog and chooses it.
 - **The tree shows how a connector is** (owner, 2026-12-30): its icon is green while connected and red while not, with the reason as its tip; plain before the first
   result, dimmed when off. A folded branch above it is marked as over a camera that is offline.
 - **The page of a connector** (`xconnector.js`, `xrules/connectors/<id>`, `…/<point id>` with that row marked): one row with what it is, the
-  tabs "Data points" and "Errors" (with their count), the search, Test and the icon buttons Edit and Delete; it is switched on and off in the dialog "Edit" ("Enabled", last) and in the table of connectors. No state there (owner): "Connected" and the tree say it. Its points are its kids in the tree; "Data points" of the folder holds the internal ones only.
+  tabs "Data points" and "Errors" (with their count), the search, Test, the icon button Edit and "Delete…"; it is switched on and off in the dialog "Edit" ("Enabled", last) and in the table of connectors. No state there (owner): "Connected" and the tree say it. Its points are its kids in the tree; "Data points" of the folder holds the internal ones only.
 - **Its data points are a table edited in place** (`xpointtable.js`, reckoned in `xrows.js`; owner, 2026-12-30: a form for each of a hundred points is no way to
   work), in the look of the log tables, sorted by kind (`oxc.sort.xrules.cpoints.<kind>`), searched from the row above. "Connected" and "Last error" stay on top
   (`data-pinned` of `sortable`), dimmed, with an icon where others have their tick: green or red as in the tree (`connectorTone`), and a triangle, red when there is an error, never edited, chosen or deleted. A press, Enter or F2 opens a cell; Enter saves, Escape gives the old value back, Tab goes
   on; a switch saves at once; a wrong or refused value stays in its cell with the sentence. The saves of a row go one after another with the `modified` of the last answer; live values never touch an
-  open cell. The columns have fixed widths (`TABLES_OF`): nothing moves when a value changes or a cell is opened. What can be edited (`xr-can`) is bright, the rest quiet, the value bold; the row under the pointer or with the focus shows the outlines of its fields (owner: never all of them); what is too long is cut, with the whole as its tip. "Add row" and "Add 10 rows" copy the last row shown (name and topic counted up, the next free address) and are stored at once; for the first point of a broker it opens "Find topics", which has a button of its own beside it: 5 s at the broker (`#`, or what is typed), every value
+  open cell. The columns have fixed widths (`TABLES_OF`): nothing moves when a value changes or a cell is opened. What can be edited (`xr-can`) is bright, the rest quiet, the value bold; the row under the pointer or with the focus shows the outlines of its fields (owner: never all of them); what is too long is cut, with the whole as its tip. The tick and the name stay at the left while the table scrolls sideways; the buttons below it do not scroll. "Add row" and "Add 10 rows" copy the last row shown (name and topic counted up, the next free address) and are stored at once; for the first point of a broker it opens "Find topics", which has a button of its own beside it: 5 s at the broker (`#`, or what is typed), every value
   that came with its path, several rounds add up, what is there already is locked, the ticked ones become points with the kind their value had. "Holds" is a cell as others are. Menu of a row: Edit… (the form), Duplicate, Delete…; of several: Set table, type, factor and interval, or holds, factor, the words for on and off, QoS and old after, and Delete…; while rows are ticked the same stand as buttons in place of "Add row", at the lower edge whatever is scrolled. No paste from a spreadsheet (owner).
 - **A new kind of connector** is an entry in each of these, not an `if` beside the others (owner, 2026-12-30: the two kinds are the base of the next). In the service
   a variant of `connectors::Kind` and of `points::Reads` (every `match` over them is without a rest, so the compiler names the places), its field in
@@ -1764,9 +1766,9 @@ and watched.
   `PARTS` (`xconnpoint.js`: the form), `KIND_PARTS` and `KINDS` (`xconnectors.js`: the connection), `FIELDS` (`xsecret.js`: what is sent of it), `KIND` (`xstore.js`: its word). A kind without values of its own (`Email`) has none in
   `Reads`, `PointAsked`, `SOURCES` and `PARTS`; its table is `fixed`.
 - A value that is not current is dimmed (`markOld`) with "No current value since …", on a widget "since …" beside the name; one never read is "Not read yet".
-- **Email**: a connector of this kind has only "Connected" and "Last error" as data points (no new, found or copied rows), says "Not used yet" until
-  there is a result, and has "Send test email…" in its menu and on its page. "Send an email" takes at most 4 pictures; a camera of the node is an id or
-  "event" (the switch "Camera of the event"); the note about privacy masks shows only while a picture is chosen.
+- **Email**: a connector of this kind has only "Connected" and "Last error" as data points (no new, found or copied rows), says "Not used yet" (in the list and in its row "Connected") until
+  there is a result, has no search and no tick box on its page, and has "Send test email…" in its menu and on its page. "Send an email" takes at most 4 pictures; a camera of the node is an id or
+  "event" (the switch "Event camera"); the note about privacy masks shows only while a picture is chosen.
 - A new connector asks for its kind (Modbus TCP, MQTT, Email); from a node it is that of the node. The port of a broker follows the
   switch "Encryption (TLS)", that of a mail server the choice "Encryption", while it is a usual one.
 - **A value of a connector** (`xconnpoint.js`; of a broker: what it holds, topic, JSON path, QoS, "Old after", and "Read now" shows the message that came): "New data point…" in the menu of the connector and "Edit…" in that of a row; the
@@ -1812,7 +1814,7 @@ pictures.
   `forum/<id>/<thread>`, a link also `…/<post>`, where the post is marked for a moment. A forum is also found in the smart
   bar. A folder row only folds.
 - **List**: search (title and posts), a select of tags, "Mark as read", "New thread" for who may write; pinned threads
-  above; more are read while scrolling. A row's menu is that of the thread. A search or tag that changed reads from the start; the same one as far as was read
+  above; more are read while scrolling. A row's menu is that of the thread. "New thread" is rows (label at the left): Title, Forum, and Tags where the forum has any, then the editor. A search or tag that changed reads from the start; the same one as far as was read
 before. A "Show more" that failed can be pressed again.
 - **Thread**: title, tags, pin, "Follow" / "Following", the menu "…"; 50 posts with "Show earlier / later posts"; it
   follows what others do without touching what is typed (without the socket it reads the shown posts again, so edits, ticks
@@ -1865,7 +1867,8 @@ and deletions show). A thread that could not be read is asked for again. Menu of
 - **Three cards**: "Back up now" (a password typed twice, 12 characters or more; the switch "Local map file" only when
   there is one; the made file is downloaded by itself once), "Automatic" (the switch, the time, the folder, the password,
   which switching on asks for first; the files of the folder to download, restore or delete) and "Restore" (a file chosen
-  or one of the list, its password, then the summary).
+  or one of the list, its password, then the summary). One hint a card, under its password field; what a backup holds and
+  the rest is said in the public docs.
 - **The summary** sets what the backup holds beside what is here (`PARTS` of `backup.js`: **a new table of 5.15 that a
   person counts gets its row**), warns of a backup of another Milestone system and of secrets that are not in it, and for
   another installation offers "Switch XRules and connectors on".
