@@ -58,7 +58,7 @@ deleted or closed meanwhile, your text stays under the message so that you can c
 Type **@** and choose a user or a role of the forum. Whoever is mentioned gets a note at the top right at once; **Show** goes to the
 post. Who is not signed in finds it later under the bell.
 
-The bell at the top right holds:
+The bell at the top right is there while you have unread news or open to-dos. It holds:
 
 - **News**: who mentioned you, replies in threads you follow, and ticks of to-dos in your posts.
 - **My to-dos**: open to-dos that mention you or a role of yours, also your own. Tick them there or in the post.

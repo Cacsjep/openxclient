@@ -1804,7 +1804,7 @@ and deletions show). A thread that could not be read is asked for again. Menu of
   to be opened shows its kind, a gone one (administrators) the kept name crossed out. The card "Threads about this" stands
   on the page of a camera and of hardware while there is one.
 - **Told**: a mention is a note at the top right for 10 seconds ("Show" jumps to the post), unless its thread is in sight.
-  The bell beside the round button, in both modes, hidden while the user reads no forum: above the number of unread, below
+  The bell beside the round button, in both modes, there only while something is unread or to do (or its card is open): above the number of unread, below
   in the colour of the text the number of open to-dos of the user; it opens on the to-dos when only these are there. "News"
   (mentions, replies in followed threads, ticks of to-dos in own posts) and "My to-dos" (open entries that mention the user
   or a role of theirs in threads that are not closed, ticked there or in the post), "Mark all as read". An

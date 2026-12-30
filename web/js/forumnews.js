@@ -10,7 +10,7 @@
 //   onForums(fn)                   { list: true } the forums changed, { word } a word of the socket, { poll: true } asked again
 //                                  without the socket; returns what ends it
 //   watching(thread)               the thread that is looked at now (null: none): no note for what happens in it
-//   forumsButton()                 the button of the corner, hidden while this user reads no forum
+//   forumsButton()                 the button of the corner, there while something is unread or to do
 import { h, fill, ic, when, toast } from './util.js';
 import { get, post, socketUrl } from './api.js';
 import { onReset } from './state.js';
@@ -55,9 +55,9 @@ const paintButtons = () => {
   for (const b of buttons) {
     if (!b.isConnected && b.dataset.placed) { buttons.delete(b); continue; }
     if (b.isConnected) b.dataset.placed = '1';
-    b.hidden = !forums?.length;
     const n = notes?.unread || 0;
     const todo = notes?.todos.length || 0;
+    b.hidden = !forums?.length || (!n && !todo && !shut); // while its card is open it stays
     const [count, open] = b.querySelectorAll('.dial-count');
     count.textContent = short(n);
     count.hidden = !n;
@@ -66,7 +66,7 @@ const paintButtons = () => {
     const said = [n && `${n} not read`, todo && `${short(todo)} open to-do${todo === 1 ? '' : 's'}`].filter(Boolean).join(', ');
     b.setAttribute('aria-label', said ? `News, ${said}` : 'News');
     b.dataset.tip = said || 'News';
-    if (b.hidden) shut?.();
+    if (!forums?.length) shut?.();
   }
 };
 
@@ -273,7 +273,8 @@ export function forumsButton() {
       repaint = null;
       box.remove();
       button.setAttribute('aria-expanded', 'false');
-      if (back && button.isConnected) button.focus({ preventScroll: true });
+      paintButtons();
+      if (back && button.isConnected && !button.hidden) button.focus({ preventScroll: true });
     };
     const done = openPopup(box, button, { align: 'end', gap: 8, onClose: gone });
     shut = () => { done(); gone(); };
