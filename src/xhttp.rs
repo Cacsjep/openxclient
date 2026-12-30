@@ -1344,10 +1344,12 @@ mod tests {
             assert_eq!(wrong(&send(line("open", "00000001", &nonce, path))), Some(true));
             assert_eq!(wrong(&send(line("open sesame", "00000001", &nonce, "/api/hook/other"))), Some(true));
             assert_eq!(send(line("open sesame", "00000001", &nonce, path)), Verdict::Allowed);
-            // The same request again, and one with a nonce this service never gave out.
+            // The same request again, and one with a nonce this service never gave out or with none.
             assert_eq!(wrong(&send(line("open sesame", "00000001", &nonce, path))), Some(false));
-            let Verdict::Refused { challenges, .. } = send(line("open sesame", "00000001", "made-up", path)) else { panic!() };
-            assert!(challenges[0].ends_with("stale=true"));
+            for strange in ["made-up", ""] {
+                let Verdict::Refused { challenges, .. } = send(line("open sesame", "00000001", strange, path)) else { panic!() };
+                assert!(challenges[0].ends_with("stale=true"));
+            }
             assert_eq!(send(line("open sesame", "00000002", &nonce, path)), Verdict::Allowed);
         }
     }

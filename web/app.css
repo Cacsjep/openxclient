@@ -356,6 +356,7 @@
   .ov-many { max-height: 420px; overflow-y: auto; }
   .ov-plain .ov-val { font-weight: 400; color: var(--sec); } /* a version, not a figure */
   .ov-row.quiet .ov-what { color: var(--sec); }
+  .ov-state .ov-what { flex: 1 1 40%; } .ov-state .ov-val { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--sec); }
   button.ov-row, .ov-fig, .ov-key { cursor: pointer; }
   button.ov-row:hover, .ov-fig:hover, .ov-key:hover { background: var(--group-hover); }
   :is(button.ov-row, .ov-fig, .ov-key, .ov-more):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -2542,7 +2543,7 @@ p.bad.xr-none, .xr-note.bad { color: var(--red); }
 .xr-grid tbody tr td.xr-can:hover:not(:has(> :is(ak-switch, ak-field, ak-select)))::after { border-color: color-mix(in srgb, var(--text) 55%, transparent); background: color-mix(in srgb, var(--text) 5%, transparent); }
  .xr-grid td:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .xr-grid td > :is(ak-field, ak-select) { position: relative; z-index: 1; display: block; width: calc(100% + 16px); margin: 0 -7px 0 -9px; min-width: 80px; font-weight: 400; color: var(--text); }
-.xr-grid td.xr-name > ak-field, .xr-grid td[data-key='topic'] > ak-field { min-width: 200px; }
+.xr-grid td.xr-name > ak-field { min-width: 200px; }
 .xr-grid td[data-key='table'] > ak-select, .xr-grid td[data-key='order'] > ak-select, .xr-grid td[data-key='qos'] > ak-select { min-width: 170px; }
 .xr-grid ak-field input { width: 0; min-width: 0; flex: 1; }
 .xr-grid :is(.ak-fh.bad, .xr-said) { display: block; max-width: 260px; font-size: 12px; font-weight: 400; line-height: 1.35; white-space: normal; }

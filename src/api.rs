@@ -12192,7 +12192,7 @@ mod tests {
         assert_eq!(ask_json(at, "POST", &read, &me, &asked("Try", json!({ "address": 0 }))).await, (200, json!({ "ok": true, "said": "42" })));
         *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Refuses;
         assert_eq!(ask_json(at, "POST", &read, &me, &asked("Try", json!({ "address": 0 }))).await, (200, json!({ "ok": false, "said": "The device says: there is no such address" })));
-        assert_eq!(app.points.list().iter().filter(|p| p.modbus.is_some()).count(), 1);
+        assert_eq!(app.points.list().iter().filter(|p| p.register().is_some()).count(), 1);
 
         let path = format!("{points}/{}", made["id"].as_str().unwrap());
         let change = |name: &str, table: &str, address: u32, modified: &Value| json!({ "name": name, "unit": "kW", "modbus": { "table": table, "address": address }, "modified": modified }).to_string();
@@ -12213,13 +12213,24 @@ mod tests {
         let coil = change("Load", "coil", 1, &changed["modified"]);
         assert_eq!(ask(at, "PUT", &path, &me, &coil).await, (409, "This data point is used by the rule “Gate”, so what it holds stays as it is. Take it out of the rule first.".into()));
         app.xrules.remove(rule.id).unwrap();
+        // A rule that writes it keeps it writable; what the rule does not need may change.
+        let written = |on: bool, unit: &str, modified: &Value| json!({ "name": "Load", "unit": unit, "modbus": { "table": "holding", "address": 1, "writable": on }, "modified": modified }).to_string();
+        let (status, writable) = ask_json(at, "PUT", &path, &me, &written(true, "kW", &changed["modified"])).await;
+        assert_eq!(status, 200, "{writable}");
+        let sets = json!({ "name": "Setter", "enabled": false, "nodes": [{ "id": "p", "x": 0, "y": 0, "kind": "point", "point": made["id"], "op": "set", "value": 1 }] });
+        let rule = app.xrules.save(serde_json::from_value(sets).unwrap()).unwrap();
+        assert_eq!(ask(at, "PUT", &path, &me, &written(false, "kW", &writable["modified"])).await, (409, "This data point is changed by the rule “Setter”, so rules must be able to write it. Take it out of the rule first.".into()));
+        let (status, changed) = ask_json(at, "PUT", &path, &me, &written(true, "W", &writable["modified"])).await;
+        assert_eq!(status, 200, "{changed}");
+        app.xrules.remove(rule.id).unwrap();
+        let coil = change("Load", "coil", 1, &changed["modified"]);
         let (status, turned) = ask_json(at, "PUT", &path, &me, &coil).await;
         assert_eq!((status, &turned["kind"], &turned["unit"], &turned["state"]), (200, &json!("switch"), &json!(""), &json!("waiting")), "{turned}");
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await, (404, "This data point no longer exists".into()));
         let audit: Vec<(String, String, bool)> = app.store.audit_page("Data point ", 0, 20).0.into_iter().rev().filter(|a| a.detail.starts_with("Meter / ")).map(|a| (a.action, a.detail, a.success)).collect();
         let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
-        assert_eq!(told, [("Data point created", true), ("Data point created", false), ("Data point created", false), ("Data point created", false), ("Data point changed", true), ("Data point changed", false), ("Data point deleted", false), ("Data point deleted", false), ("Data point changed", false), ("Data point changed", true), ("Data point deleted", true)], "{audit:?}");
+        assert_eq!(told, [("Data point created", true), ("Data point created", false), ("Data point created", false), ("Data point created", false), ("Data point changed", true), ("Data point changed", false), ("Data point deleted", false), ("Data point deleted", false), ("Data point changed", false), ("Data point changed", true), ("Data point changed", false), ("Data point changed", true), ("Data point changed", true), ("Data point deleted", true)], "{audit:?}");
         assert_eq!((audit[0].1.as_str(), audit[4].1.as_str()), ("Meter / Power: unit 1, holding 0", "Meter / Power: name: \"Power\" -> \"Load\"; address: 0 -> 1"));
     }
 
@@ -12281,7 +12292,7 @@ mod tests {
         assert_eq!(ask_json(at, "POST", &topics, &me, r#"{"filter":"refused/#"}"#).await, (200, json!({ "ok": false, "said": "The broker refused the topic" })));
         assert_eq!(ask(at, "POST", &topics, &me, r#"{"filter":"a#"}"#).await.0, 400);
         assert_eq!(ask(at, "POST", &format!("/api/connectors/{}/topics", meter["id"].as_str().unwrap()), &me, "{}").await, (400, "Only an MQTT connector has topics.".into()));
-        assert_eq!(app.points.list().iter().filter(|p| p.mqtt.is_some()).count(), 1);
+        assert_eq!(app.points.list().iter().filter(|p| p.topic().is_some()).count(), 1);
 
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
         let audit: Vec<String> = app.store.audit_page("Data point ", 0, 20).0.into_iter().rev().filter(|a| a.success && a.detail.starts_with("Broker / ")).map(|a| a.detail).collect();

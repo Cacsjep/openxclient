@@ -285,7 +285,8 @@ Rules and alarm definitions in detail:
   when an entry has an icon, the marked entry with an accent bar (red for a danger entry), the key that does
   the same in grey on the right only where that key does exactly that entry (`keyed` in `tree.js`), lines
   between groups and before what deletes, disabled entries passed over by the keys, an arrow for a submenu. An entry may carry `hint`, a second, quieter line that says what it is (the measures of Statistics). Over an
-  open dialog the menu lies in that dialog, and Escape closes the menu only.
+  open dialog the menu lies in that dialog, and Escape closes the menu only: so with every panel of the kit's `openPopup` (selects, menus,
+  calendars, suggestions), by one listener in `ui.js`; a tooltip goes away and the key goes on (`dropTip`).
 - **A user's warning** is said on the user's row and under **Security › Warnings** (on top of Security, only while there
   is one); folded groups and roles do not repeat it (owner's decision). An administrator dismisses it (user's page, menus, "Dismiss all…" on the list after a question); it is gone for all of them until the user gets another role. Other problems (servers, cameras) are still
   marked on a folded row.
@@ -492,7 +493,7 @@ as the service sends them, the server named once (`data-follows`, so sorting kee
 "Failover and mobile servers" (only when there are any; out of what the tree last read, `otherServersCard`; a mobile server with its `Version`,
 a failover server has none in Milestone) and "Cameras" (bar and a key per
 state that opens the list below); for administrators "Users and roles" and "Work schedules" as rows with
-numbers, for others the two system cards side by side; under "Cameras", for administrators, "Smart and Management Client users" (`connectedCard`: who uses the Smart Client or the Management Client now, no services and no integrations (owner's decision, 2026-12-21),
+numbers and, where there are some, "Connectors" of XRules (`connectorsCard`, owner, 2026-12-30: a row each with its state, those in trouble first, eight at most; out of the list the tree keeps current), for others the two system cards side by side; under "Cameras", for administrators, "Smart and Management Client users" (`connectedCard`: who uses the Smart Client or the Management Client now, no services and no integrations (owner's decision, 2026-12-21),
 a row like those of Mobile users: the name left, right the number of connections where there are several, the client and the address; it scrolls when it gets long; no list: one calm line why), and below it, while there is a mobile server, "Mobile users" (a row per
 user of the mobile app or Web Client with the bandwidth out and in, the server's name when there are several; pressed, the mobile server's page;
 nobody: one calm line; nothing read: no card). **No "Needs attention" list**: what is wrong is
@@ -1232,7 +1233,7 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
   is shorter. A disabled camera, and a start on one whose recording is off, are refused before anything is sent.
 - A rule that is on is refused when what it raises comes back to it over other rules that are on ("trigger each
   other"). Known limit: what an output sets off at Milestone is not followed; the only brake on such a loop is the
-  60 runs a minute.
+  60 runs a minute. So are two data points of the same register or topic, and the same broker behind two connectors.
 - One row of the run log per run that reached an action ("Ran: 3 actions ok", "Ran, 1 of 3 failed: <first
   sentence>") or was stopped ("Once in", "Only if", "In order", a full "Wait"; more than 60 runs in a minute: "Paused for a minute: …"). A
   run that only waits for more, or is put into a "Wait" or "Quiet for", writes none; a test by hand always writes one. Of the
@@ -1367,10 +1368,11 @@ characters, case ignored; one that is set stands in place of the usual ones, so 
   `factor`, the word for on or off (`on`, `off` when empty), the text; the value alone, also where `path` is set. The point is not set by us: the device says on `topic` what became of it. `up`, `down` and
   `toggle` go on from the value heard last, so two quick ones may send the same, and are refused while it is not `good`. The row says "Sent: 21.5" or "Sent and confirmed: on".
   Activity: "MQTT written", entered as "Modbus written" is. "Send to" offers (`sendTopics`) the command topics the last "Find topics" heard that share a level, the usual one (`…/state` → `…/set`, `stat/…` → `cmnd/…`, Shelly `…/command`, else `…/set`) and the same topic.
-  For the check of rules that never end it sends to `to`; a `to` or a topic changed later is not checked against the rules there are.
+  For the check of rules that never end it sends to `to`; a `to` or a topic changed later is not checked against the rules there are. A point that a rule changes stays writable (409, `writes_point`), of Modbus too.
 - A number beyond ±1e12 is refused ("The number is too large"), as a message of another kind; so is one a Modbus register gives
   with its factor.
-- **A kept (retained) message fills it, but its value is no event**; that an `old` one is current again is.
+- **A kept (retained) message fills it, but its value is no event**; that an `old` one is current again is. One that comes again because another point asked for its topic is passed over by a point that
+  got a value since its own topic was asked for (`Following::filled`): it may be older. Known limit: with a broker that loses each connection right away a value is current and `old` in turns, with an event each time.
 - A message of another kind is a trouble of the point ("The message is not a number") and leaves value and state. So is a JSON message without the path, but only until
   the first value came: many devices send only what changed.
 - When "Connected" goes off all of them are `old`; a short break changes nothing. Each is good again with its next message.
@@ -1638,7 +1640,7 @@ and watched.
   run older than the rule's `modified` says that the way shown may not match. "Only this rule" without a stored rule
   shows no runs.
 - **The log** (`xbottom.js`, owner: "the same as our other logs") is built as the logs of 4.5.3: a bar (search, All /
-  Events / Runs, "Only this rule", "Follow", "Show older", and at the right end the icon buttons to clear and for the columns) over an `ak-table` with `tableComfort`
+  Events / Runs, "Only this rule", "Follow", and at the right end the icon buttons to clear and for the columns) over an `ak-table` with `tableComfort`
   (kept in `oxc.xrules.log.*`; Time and Canvas always stay), every cell one line, newest first. Columns: **Time**;
   **Kind**, an icon with "Event" or "Run" as its name and tip, at a run that of the node that started it (`ICONS` of
   the canvas; blue, red where an action failed, quiet where it was stopped), at an event that of its source's kind,
@@ -1648,8 +1650,7 @@ and watched.
   listed (the run's `cause.id` is the event row's `id`) marks both with an accent line, and so from the event.
   Search looks in event, source and its kind, rule name, outcome and cause. "Only this rule" (on the page of a rule):
   its runs and the events that started one; a rule never saved has none. Events coming in are asked for while the page
-  is open (`{"feed":true}`), at most 500 kept; nothing of them is stored. Runs are read 100 at a time, and those read with "Show older" are not
-  pushed out by new ones. With "Follow"
+  is open (`{"feed":true}`), at most 500 kept; nothing of them is stored. The newest 100 runs are read, and at most 500 are kept (owner, 2026-12-30: no reading of older ones). With "Follow"
   off new events and runs are held back and counted. The table is written again only when its rows change, not while
   the pointer is held on it, and keeps what is in sight and the focus where they are.
 - "Clear" goes by the chosen kind: with "Events" it empties the events the page holds, without a question; with "Runs"
@@ -1684,8 +1685,12 @@ and watched.
   work), in the look of the log tables, sorted by kind (`oxc.sort.xrules.cpoints.<kind>`), searched from the row above. "Connected" and "Last error" stay on top
   (`data-pinned` of `sortable`), dimmed, with an icon where others have their tick: green or red as in the tree (`connectorTone`), and a triangle, red when there is an error, never edited, chosen or deleted. A press, Enter or F2 opens a cell; Enter saves, Escape gives the old value back, Tab goes
   on; a switch saves at once; a wrong or refused value stays in its cell with the sentence. The saves of a row go one after another with the `modified` of the last answer; live values never touch an
-  open cell. The columns have fixed widths (`COLUMNS`): nothing moves when a value changes or a cell is opened. What can be edited (`xr-can`) is bright, the rest quiet, the value bold; the row under the pointer or with the focus shows the outlines of its fields (owner: never all of them); what is too long is cut, with the whole as its tip. "Add row" and "Add 10 rows" copy the last row shown (name and topic counted up, the next free address) and are stored at once; for the first point of a broker it opens "Find topics", which has a button of its own beside it: 5 s at the broker (`#`, or what is typed), every value
+  open cell. The columns have fixed widths (`TABLES_OF`): nothing moves when a value changes or a cell is opened. What can be edited (`xr-can`) is bright, the rest quiet, the value bold; the row under the pointer or with the focus shows the outlines of its fields (owner: never all of them); what is too long is cut, with the whole as its tip. "Add row" and "Add 10 rows" copy the last row shown (name and topic counted up, the next free address) and are stored at once; for the first point of a broker it opens "Find topics", which has a button of its own beside it: 5 s at the broker (`#`, or what is typed), every value
   that came with its path, several rounds add up, what is there already is locked, the ticked ones become points with the kind their value had. "Holds" is a cell as others are. Menu of a row: Edit… (the form), Duplicate, Delete…; of several: Set table, type, factor and interval, or holds, factor, the words for on and off, QoS and old after, and Delete…; while rows are ticked the same stand as buttons in place of "Add row", at the lower edge whatever is scrolled. No paste from a spreadsheet (owner).
+- **A new kind of connector** is an entry in each of these, not an `if` beside the others (owner, 2026-12-30: the two kinds are the base of the next). In the service
+  a variant of `connectors::Kind` and of `points::Reads` (every `match` over them is without a rest, so the compiler names the places), its field in
+  `PointAsked` and its word in `create` of `api\connectors.rs`. On the page `SOURCES` (`xrows.js`: cells, checks, next row), `TABLES_OF` (`xpointtable.js`: columns, what is set for several),
+  `PARTS` (`xconnpoint.js`: the form), `KIND_PARTS` and `KINDS` (`xconnectors.js`: the connection), `FIELDS` (`xsecret.js`: what is sent of it), `KIND` (`xstore.js`: its word).
 - A value that is not current is dimmed (`markOld`) with "No current value since …", on a widget "since …" beside the name; one never read is "Not read yet".
 - A new connector asks for its kind (Modbus TCP, MQTT); from a node it is that of the node. The port of a broker follows the
   switch "Encryption (TLS)" while it is the usual one.

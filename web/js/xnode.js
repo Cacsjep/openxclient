@@ -9,6 +9,7 @@ import { control, names as linkNames, learn, choiceWords, thingsOf, pickLinks, f
 import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
 import { nodeWords, SIGN_INS, ICONS } from './xcanvas.js';
 import { lower, ruleDay, nodeKind, pickNames, RELATIONS, QOS } from './xwords.js';
+import { isValue } from './xrows.js';
 import { connectorName, kindOf, pickPlace, pickPoint, shownName, writable } from './xpoints.js';
 import { keeps } from './xsecret.js';
 import { problems, META, MQTT } from './xcheck.js';
@@ -53,7 +54,7 @@ export function headWords(node) {
 /** What the list knows of the data point a node names; nothing while it is not there. Never stored. */
 function pointFacts(node) {
   const p = node.point && pointOf(node.point);
-  return p ? { pointName: p.name, connectorName: connectorName(p), of: kindOf(p), sourced: !!p.source, built: p.source?.what, onDevice: !!(p.modbus || p.mqtt), writable: writable(p) } : {};
+  return p ? { pointName: p.name, connectorName: connectorName(p), of: kindOf(p), sourced: !!p.source, built: p.source?.what, onDevice: isValue(p), writable: writable(p) } : {};
 }
 
 /** The node with the names the lists have, for the canvas and the menus; never stored. */

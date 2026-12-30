@@ -23,6 +23,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Self-signed certificate**: It names the IP addresses of the computer too; an update replaces it once, so trust the new one on each computer that trusted the old one.
 - **Firewall on public networks**: The installer opens the Windows firewall on networks Windows holds for public too, also with an update.
 
+### Fixed
+
+- **Escape in a dialog**: With a list or calendar open it closes only that, no longer the whole dialog.
+
 ## [1.5.0] - 2026-12-27
 
 ### Added

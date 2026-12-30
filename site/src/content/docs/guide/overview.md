@@ -80,6 +80,11 @@ For administrators only: how many users, roles and [user groups](../user-groups/
 have a [warning](../users/#warnings); how many [work schedules](../work-schedules/) there are, who is on shift
 now, who is deactivated by a schedule, and when the next change comes. Each row leads to its page.
 
+## Connectors
+
+For administrators only, and only where there are some: the [connectors](../xrules/#connectors) of XRules, each connected, switched off or
+with what is wrong. Those in trouble come first. A row opens the page of the connector.
+
 ## The rail and the tree
 
 The left side of the Configuration is a narrow rail of the areas and, beside it, the tree of the area you chose.

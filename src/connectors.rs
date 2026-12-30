@@ -3,7 +3,7 @@
 //! `state`); nothing of that is kept in the database, but for its two data points (points.rs): "Connected" and "Last
 //! error". The values of a Modbus device and of a broker's topics are data points of its connector too. The troubles of the last hours are in memory.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -28,7 +28,7 @@ pub const MQTTS_PORT: u32 = 8883;
 pub const FAILED_TIMES: u32 = 3;
 /// Errors kept of one connector, and troubles that go on which are remembered, of all.
 const ERRORS_AT_MOST: usize = 20;
-const GOING_AT_MOST: usize = 500;
+const GOING_AT_MOST: usize = 2_000;
 const PASSWORD_AGAIN: &str = "Type the password again: it is kept for the broker, the user and the certificate check it was typed for.";
 
 /// What a connector is of, with the fields of that kind.
@@ -85,6 +85,15 @@ impl Kind {
         match self {
             Kind::Modbus { .. } => "Modbus",
             Kind::Mqtt(_) => "MQTT",
+        }
+    }
+
+    /// Whether every value comes over one connection that is held, so that none is current without it; else each
+    /// unit is asked by itself, and one may answer where another does not.
+    fn held_open(&self) -> bool {
+        match self {
+            Kind::Modbus { .. } => false,
+            Kind::Mqtt(_) => true,
         }
     }
 }
@@ -433,11 +442,6 @@ impl Connectors {
     /// The connector and its data points.
     pub fn remove(&self, id: Uuid) -> Result<(), String> {
         self.points.unmake(id)?;
-        self.store.try_delete_connector(id).inspect_err(|_| {
-            if let Some(c) = self.get(id) {
-                self.make_points(&c);
-            }
-        })?;
         let mut held = self.held();
         held.all.remove(&id);
         held.forget(id);
@@ -466,7 +470,7 @@ impl Connectors {
         if !held.said.get(&(id, unit)).is_some_and(|last| last.ok == ok && last.said == said) {
             held.said.insert((id, unit), Said { ok, said: said.to_string(), since: Utc::now().timestamp_millis() });
         }
-        let modbus = held.all.get(&id).is_some_and(|c| c.modbus().is_some());
+        let held_open = held.all.get(&id).is_some_and(|c| c.kind.held_open());
         let reach = held.reach.entry(id).or_default();
         reach.answered.insert(unit, ok);
         let connected = match miss {
@@ -476,14 +480,13 @@ impl Connectors {
             }
             Some((Miss::SignIn, _)) => Some(false),
             // A silent unit behind a gateway that another unit answers through: the gateway is there.
-            Some((Miss::Silent, _)) if modbus && reach.answered.values().any(|ok| *ok) => None,
+            Some((Miss::Silent, _)) if !held_open && reach.answered.values().any(|ok| *ok) => None,
             Some(_) => {
                 reach.fails = reach.fails.saturating_add(1);
                 (reach.fails >= FAILED_TIMES).then_some(false)
             }
         };
-        // The values of a broker come over its one connection: without it none of them is current.
-        if !modbus && connected == Some(false) {
+        if held_open && connected == Some(false) {
             for point in self.points.read_points(id) {
                 self.points.not_current(point.id, false);
             }
@@ -548,10 +551,26 @@ impl Connectors {
         held.going.remove(&(id, doing, at.to_string()));
         // A data point that is gone is not read well any more either.
         held.going.retain(|(c, d, at), _| *c != id || *d != Doing::Read || Uuid::parse_str(at).map_or(true, |point| self.points.get(point).is_some()));
+        self.nothing_fails(&held, id);
+    }
+
+    /// "Last error" is empty when nothing of the connector fails any more.
+    fn nothing_fails(&self, held: &Held, id: Uuid) {
         if !held.going.keys().any(|(c, ..)| *c == id) {
             if let Some(point) = self.points.of(id, What::Error) {
                 self.points.no_error(point);
             }
+        }
+    }
+
+    /// The topics that are still wanted: that another was refused says nothing any more, also when it was given up
+    /// while there was no connection.
+    pub fn listens(&self, id: Uuid, wanted: &BTreeSet<(String, u8)>) {
+        let mut held = self.held();
+        let before = held.going.len();
+        held.going.retain(|(c, doing, at), _| *c != id || *doing != Doing::Listen || wanted.iter().any(|(topic, _)| topic == at));
+        if held.going.len() < before {
+            self.nothing_fails(&held, id);
         }
     }
 

@@ -35,9 +35,11 @@ export function restored(step, now) {
 }
 
 /** The fields of a connector besides its name, as the service takes them; a stored password stays where it is. */
-export const connectorFields = (c) => (c.kind === 'mqtt'
-  ? { host: c.host, port: c.port, tls: !!c.tls, anyCertificate: !!(c.tls && c.anyCertificate), user: c.user || '', secret: c.secret?.value ? { value: c.secret.value } : c.secret?.set ? { set: true } : {}, statusTopic: c.statusTopic || '' }
-  : { host: c.host, port: c.port });
+const FIELDS = {
+  modbus: (c) => ({ host: c.host, port: c.port }),
+  mqtt: (c) => ({ host: c.host, port: c.port, tls: !!c.tls, anyCertificate: !!(c.tls && c.anyCertificate), user: c.user || '', secret: c.secret?.value ? { value: c.secret.value } : c.secret?.set ? { set: true } : {}, statusTopic: c.statusTopic || '' }),
+};
+export const connectorFields = (c) => FIELDS[c.kind](c);
 
 export const RETYPE = 'Type the password again: it is kept for the broker, the user and the certificate check it was typed for.';
 

@@ -375,6 +375,24 @@ export function field(label, props = {}) {
   return h('ak-field', { label, ...props });
 }
 
+// Escape closes a list, a menu or a calendar that is open, not the dialog it lies in: the kit takes the key for the panel, but
+// the browser would close the dialog all the same. Here once, before the panel's own listener. A tooltip only goes away: were it
+// left to take the key, a dialog would close without its question about what was changed. (The check scripts load this module without a browser.)
+globalThis.addEventListener?.('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  dropTip();
+  if (document.querySelector('.ak-pop:popover-open')) e.preventDefault();
+}, true);
+
+/** Takes the tooltip away that shows: the kit does it when the pointer leaves an element with a tip, so it is told so. */
+export function dropTip() {
+  if (!document.querySelector('.ak-tip:popover-open')) return;
+  const left = h('i', { hidden: true, 'data-tip': ' ' });
+  document.body.append(left);
+  left.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+  left.remove();
+}
+
 let shut = null;
 /**
  * A short list of things to do, opened at the pointer. `items`: { label, icon, danger, disabled, key, run } or null for nothing,
@@ -390,13 +408,11 @@ export function menuAt(x, y, items, title = '', { end = false } = {}) {
   anchor.style.top = `${y}px`;
   const from = document.activeElement;
   let panel = null;
-  const escape = (e) => { if (e.key === 'Escape') e.preventDefault(); }; // closes the menu, not the dialog below it
-  const clean = () => { window.removeEventListener('keydown', escape, true); panel?.closeSub(); anchor.remove(); panel?.remove(); shut = null; if (panel?.contains(document.activeElement) || document.activeElement === document.body) from?.focus?.(); };
+  const clean = () => { panel?.closeSub(); anchor.remove(); panel?.remove(); shut = null; if (panel?.contains(document.activeElement) || document.activeElement === document.body) from?.focus?.(); };
   panel = menuPanel(items, title, () => shut?.());
   if (!panel) return;
   // Over an open dialog the menu lies in it: what is outside takes no press then.
   ([...document.querySelectorAll('dialog[open]')].pop() || document.body).append(anchor, panel);
-  window.addEventListener('keydown', escape, true);
   const close = openPopup(panel, anchor, { gap: 2, align: end ? 'end' : 'start', onClose: clean });
   shut = () => { close(); clean(); };
   setTimeout(() => { if (panel.isConnected) panel.mark(0); }, 0);

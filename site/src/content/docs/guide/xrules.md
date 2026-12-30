@@ -7,6 +7,8 @@ description: Build your own rules from events, Modbus, MQTT, time, logic and act
 wires, run by the service. Only administrators see and use it. It is not Milestone's [rules](../rules-events/#rules),
 which stay as they are.
 
+![A rule on the canvas: a power reading starts it, two conditions follow, three actions at the end; below, the log of runs](../../../assets/screens/xrules-rule.png)
+
 ## The page
 
 The folder holds **Data points** and [**Connectors**](#connectors), each with its own under it, and your rules; a rule that is off is dimmed. Press a
@@ -213,6 +215,9 @@ A number above 1,000,000,000,000 that comes from a connector is refused with an 
 - **Used by** says how many rules use it or one of its data points. Such a connector cannot be deleted.
 
 Press the name of a connector, in the list or in the tree, for its own page with its data points and, under **Errors**, what went wrong last.
+The [Overview](../overview/#connectors) shows the state of all connectors, too.
+
+![The list of connectors: three are connected, one does not answer](../../../assets/screens/xrules-connectors.png)
 
 ### The table of data points
 
@@ -220,8 +225,11 @@ The data points of a connector are a table you edit in place. Point at a row to 
 back, Tab goes to the next cell. A value that does not fit is marked and not saved. "Connected" and "Last error" always stand on
 top and can be neither changed nor deleted.
 
+![The data points of an energy meter as a table](../../../assets/screens/xrules-modbus.png)
+
 - **Add row** copies the last row with the next free address and the next name, such as "Temp 2" after "Temp 1"; **Add 10 rows** does it ten times.
-- Tick rows, or press them with Ctrl or Shift, and set the table, type, factor or interval of all of them, or delete them, with the buttons below the table or a right-click.
+  At a broker the topic and **Send to** are counted up instead; where that is not clear, **Send to** stays empty.
+- Tick rows, or press them with Ctrl or Shift, and change one setting of all of them, such as the type or the factor, or delete them, with the buttons below the table or a right-click.
 - Right-click one row for **Edit…**, the form with **Read now**, for **Duplicate** and for **Delete…**.
 
 ### Is it connected?
@@ -359,8 +367,8 @@ the chosen rule. Events are not stored: the page lists those that came since it 
 
 Each run that reached an action, or that a node stopped, is a row with its outcome. Press it to read why it stopped
 and what each action said. **Show** in the column **Canvas** shows the way it took on the canvas, and **Back to live**
-returns. A run from before the rule was last saved may not match what is on the canvas, and the page says so. The newest
-2000 runs are kept; **Show older** reads more of them. **Clear** empties the events with **Events** chosen. With
+returns. A run from before the rule was last saved may not match what is on the canvas, and the page says so. The table
+shows the newest 100 runs and those that come in. **Clear** empties the events with **Events** chosen. With
 **Runs** or **All** it deletes the runs of all rules for everybody, after asking.
 
 ## MQTT
@@ -389,6 +397,8 @@ connector and press **Find topics**: it listens to the broker for 5 seconds and 
 one in it. Tick the ones you want and press **Add**. A device that sends seldom may need **Listen again**; what was found stays. On a big
 broker type a part, such as `site/#`, in place of `#`, which is all topics.
 
+![Find topics: the values that came, those already there locked](../../../assets/screens/xrules-find-topics.png)
+
 For a topic nothing comes on yet, right-click the connector and choose **New data point…**, which asks for:
 
 - **Holds**: a number, on or off, or a text. It can be changed as long as no rule uses the data point.
@@ -403,7 +413,7 @@ For a topic nothing comes on yet, right-click the connector and choose **New dat
 
 **Read now** waits up to 8 seconds for a message and shows it, so you can see which path to use. The value is heard as long as the connector
 is on. A message the broker kept (retained) fills it, but starts no rule. When the connection is lost, the values are
-no longer current until their next message. 
+no longer current until their next message.
 
 ### Change a value
 
@@ -414,6 +424,8 @@ and `off` when there is none), or the text. A device that wants something else, 
 
 The table shows what the device says on its own topic, not what was sent. Counting up or down and switching over go on from that
 last value, so they need one that is current. The message has the QoS of the data point and is not retained.
+
+![The data points of a broker: topics, JSON paths, the words for on and off, and the topics changes are sent to](../../../assets/screens/xrules-mqtt.png)
 
 ### A message starts a rule
 

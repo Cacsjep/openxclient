@@ -9,7 +9,7 @@ import { events as catalogueOf, titleOf } from './xnode.js';
 import { ICONS } from './xcanvas.js';
 import { runFailed, lower } from './xwords.js';
 
-const KEPT = 500; // events held in the page, and runs that came in (what "Show older" read is on top)
+const KEPT = 500; // events held in the page, and runs that came in
 const KINDS = { cameras: 'Camera', microphones: 'Microphone', speakers: 'Speaker', metadata: 'Metadata', inputEvents: 'Input', outputs: 'Output', hardware: 'Hardware', recordingServers: 'Recording server', userDefinedEvents: 'User-defined event', genericEvents: 'Generic event', analyticsEvents: 'Analytics event' };
 const BY_NODE = { hook: 'HTTP request', button: 'Button', point: 'Data point', mqtt: 'MQTT message', metadata: 'Metadata' };
 // What arrives at a node itself, by the kind of the node.
@@ -36,14 +36,12 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
   let shown = null; // id of the run the canvas shows
   let kin = null; // the event whose rows are marked: that of the row pointed at or chosen
   let down = false; // the pointer is held on the table: it is not drawn anew, so that the press lands
-  let more = false;
   let error = '';
   let saidError = '';
   let asked = 0;
   let gone = false;
   let timer = 0;
   let count = 0; // numbers the events: the table knows its rows by these
-  let further = 0; // runs read with "Show older": they are not pushed out by new ones
   let shownOf = ''; // the rule whose runs `runs` are, '' for all
   let shownSign = '';
   let catalogue = new Map();
@@ -77,10 +75,9 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
   comfort.button.dataset.tip = 'Columns';
   comfort.button.setAttribute('aria-label', 'Columns');
   fill(comfort.button, icon('tune'));
-  const olderButton = h('button', { class: 'pill', type: 'button', hidden: true, onclick: () => older() }, 'Show older');
   const failed = h('div', {});
   const note = h('p', { class: 'xr-note', role: 'status', hidden: true });
-  const el = h('section', { class: 'xr-bottom' }, h('div', { class: 'bar' }, search, seg, onlyChip, follow, olderButton, h('span', { class: 'bar-gap' }), wipe, comfort.button), failed, note, table);
+  const el = h('section', { class: 'xr-bottom' }, h('div', { class: 'bar' }, search, seg, onlyChip, follow, h('span', { class: 'bar-gap' }), wipe, comfort.button), failed, note, table);
 
   // What arrived at a node is no event of Milestone: its source is the node's name.
   const atNode = (e) => Object.hasOwn(AT_NODE, e.sourceKind);
@@ -191,7 +188,6 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
   /** The bar and the lines above the table. */
   function paint() {
     onlyChip.hidden = !onRulePage();
-    olderButton.hidden = !more || chosen === 'events';
     const tip = chosen === 'events' ? 'Clear the events' : chosen === 'runs' ? 'Clear the run log…' : 'Clear the events and the run log…';
     if (wipe.dataset.tip !== tip) { wipe.dataset.tip = tip; wipe.setAttribute('aria-label', tip); }
     const someEvents = events.length > 0 || held.length > 0 || leftOut > 0;
@@ -288,9 +284,7 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
   function cleared() {
     asked += 1;
     runs = [];
-    further = 0;
     shown = null;
-    more = false;
     error = '';
     draw();
     emptied();
@@ -313,7 +307,7 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
   // ---------- reading
 
   const filtered = () => (isOnly() ? rule()?.id || '' : '');
-  const read = (before) => get(`xrules/log?take=100${filtered() ? `&rule=${encodeURIComponent(filtered())}` : ''}${before ? `&before=${before}` : ''}`);
+  const read = () => get(`xrules/log?take=100${filtered() ? `&rule=${encodeURIComponent(filtered())}` : ''}`);
 
   /** Newest first, one of each: a row may come by the socket and by the log, in either order. */
   const merged = (a, b) => [...new Map([...a, ...b].map((r) => [r.id, r])).values()].sort((x, y) => y.id - x.id);
@@ -322,9 +316,9 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
   async function load() {
     const mine = ++asked;
     // "Only this rule" without a stored rule: nothing, not everything.
-    if (isOnly() && !rule()) { runs = []; further = 0; more = false; error = ''; draw(); return; }
+    if (isOnly() && !rule()) { runs = []; error = ''; draw(); return; }
     const of = filtered();
-    if (of !== shownOf) { runs = []; further = 0; shownOf = of; }
+    if (of !== shownOf) { runs = []; shownOf = of; }
     try {
       const r = await read();
       if (gone || mine !== asked) return;
@@ -332,29 +326,9 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
       const top = got[0]?.id || 0;
       // What came by the socket while this was read stays.
       runs = merged(runs.filter((x) => x.id > top), got);
-      further = 0; // what was read further down is gone with it
       heardOf(got);
-      more = got.length >= 100;
       error = '';
       told(runs);
-    } catch (e) {
-      if (gone || mine !== asked) return;
-      error = e.message;
-    }
-    draw();
-  }
-
-  async function older() {
-    const mine = ++asked;
-    try {
-      const r = await read(runs[runs.length - 1]?.id);
-      if (gone || mine !== asked) return;
-      const got = r.rows || [];
-      runs = runs.concat(got);
-      further += got.length; // the service keeps 2000 runs, so this ends
-      heardOf(got);
-      more = got.length >= 100;
-      error = '';
     } catch (e) {
       if (gone || mine !== asked) return;
       error = e.message;
@@ -386,8 +360,8 @@ export function logPanel({ use, onRulePage, rule, rules, open, told, emptied }) 
       runs = merged([r], runs);
       heardOf([r]);
       // While paused what shows is not pushed out by what waits.
-      const most = (paused ? 4 * KEPT : KEPT) + further;
-      if (runs.length > most) { runs.length = most; more = true; }
+      const most = paused ? 4 * KEPT : KEPT;
+      if (runs.length > most) runs.length = most;
       later();
     },
     feedFull() { full = true; draw(); },
