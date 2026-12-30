@@ -9,18 +9,29 @@ import { pointsOf } from './xconnectors.js';
 import { valueWords, markOld, oldSays, kindOf, removePoint } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
 import { findTopics, seenTopics } from './xfind.js';
-import { isValue, editorOf, cellWords, cellChange, newRows, sendTopics, HOLDS, TABLES, TYPES } from './xrows.js';
+import { comesBy, isValue, editorOf, cellWords, cellChange, newRows, sendTopics, HOLDS, TABLES, TYPES } from './xrows.js';
 import { QOS } from './xwords.js';
 
 // The width is fixed, so that nothing moves when a value changes or a cell is opened; wider than their sum they share the rest.
 const col = (key, label, width, cls = '') => ({ key, label, width, cls });
 const NAME = [col('name', 'Name', 180, 'xr-name'), col('value', 'Value', 130, 'xr-value'), col('unit', 'Unit', 70)];
 const CHANGED = col('changed', 'Last changed', 135);
-const COLUMNS = {
-  modbus: [...NAME, col('device', 'Device', 70), col('table', 'Table', 130), col('address', 'Address', 85), col('type', 'Type', 85), col('order', 'Word order', 130),
-    col('factor', 'Factor', 75), col('every', 'Every (s)', 80), col('writable', 'Write', 65), CHANGED],
-  mqtt: [...NAME, col('holds', 'Holds', 95), col('factor', 'Factor', 70), col('on', 'Word for on', 90), col('off', 'Word for off', 90),
-    col('topic', 'Topic', 150), col('path', 'JSON path', 100), col('to', 'Send to', 130), col('qos', 'QoS', 60), col('stale', 'Old after (min)', 105), CHANGED],
+const setNumber = (label, more) => () => h('ak-field', { label, inputmode: 'decimal', ...more });
+const setWords = (label) => () => h('ak-field', { label, maxlength: '40' });
+const setChoice = (label, options) => () => h('ak-select', { label, value: String(options[0][0]) }, options.map(([v, says]) => h('option', { value: v }, says)));
+/** By kind of connector: the columns, what can be set for several rows ([column, label, the field that asks]), whether "Find topics" makes the first rows. */
+const TABLES_OF = {
+  modbus: {
+    columns: [...NAME, col('device', 'Device', 70), col('table', 'Table', 130), col('address', 'Address', 85), col('type', 'Type', 85), col('order', 'Word order', 130),
+      col('factor', 'Factor', 75), col('every', 'Every (s)', 80), col('writable', 'Write', 65), CHANGED],
+    many: [['table', 'Set table…', setChoice('Table', TABLES)], ['type', 'Set type…', setChoice('Type', TYPES)], ['factor', 'Set factor…', setNumber('Factor')], ['every', 'Set interval…', setNumber('Every', { unit: 's' })]],
+  },
+  mqtt: {
+    columns: [...NAME, col('holds', 'Holds', 95), col('factor', 'Factor', 70), col('on', 'Word for on', 90), col('off', 'Word for off', 90),
+      col('topic', 'Topic', 150), col('path', 'JSON path', 100), col('to', 'Send to', 130), col('qos', 'QoS', 60), col('stale', 'Old after (min)', 105), CHANGED],
+    many: [['holds', 'Set holds…', setChoice('Holds', HOLDS)], ['factor', 'Set factor…', setNumber('Factor')], ['on', 'Set word for on…', setWords('Word for on')], ['off', 'Set word for off…', setWords('Word for off')], ['qos', 'Set QoS…', setChoice('QoS', QOS)], ['stale', 'Set old after…', setNumber('Old after', { unit: 'min', hint: '0: never' })]],
+    finds: true,
+  },
 };
 const READ_ONLY = new Set(['value', 'changed']);
 
@@ -56,7 +67,7 @@ export function pointTable() {
   const addBar = h('div', { class: 'xr-addrows' }, addOne, addTen, find, chosen); // stays in sight below the rows
   let chosenSign = '';
 
-  const columns = () => COLUMNS[kind];
+  const columns = () => TABLES_OF[kind].columns;
   /** The point as last stored: the answer of its save where the list is still older. */
   const stored = (of, pid) => latest.get(pid) || pointsOf(of).find((p) => String(p.id) === pid);
   const now = (pid) => stored(id, pid);
@@ -170,7 +181,7 @@ export function pointTable() {
         if (isValue(p)) body.append(row.tr);
         else body.insertBefore(row.tr, [...body.rows].find((tr) => tr.dataset.pinned === undefined) || null);
       }
-      const sign = JSON.stringify([p.name, p.unit, p.kind, p.modbus, p.mqtt, pid === marked]);
+      const sign = JSON.stringify([p.name, p.unit, p.kind, p[comesBy(p)], pid === marked]);
       if (row.sign !== sign) { row.sign = sign; unsorted = true; drawRow(row, p); } else paintLive(row, listed);
       row.tr.hidden = !matches(p.name, term);
       if (row.tr.hidden) selected.delete(pid);
@@ -190,8 +201,9 @@ export function pointTable() {
       if (focused?.isConnected && document.activeElement !== focused) focused.focus();
     }
     const lastValue = list.some(isValue);
-    find.hidden = kind !== 'mqtt';
-    addTen.hidden = kind === 'mqtt' && !lastValue;
+    const { finds } = TABLES_OF[kind];
+    find.hidden = !finds;
+    addTen.hidden = !!finds && !lastValue;
     addOne.disabled = addTen.disabled = busy;
     if (!current?.isConnected || current.closest('tr').hidden) roving(valueRows()[0]?.cells[1] || visible()[0]?.cells[1]);
     markRows();
@@ -503,14 +515,8 @@ export function pointTable() {
       ];
     }
     const fits = (key) => list.some((i) => editorOf(now(i), key));
-    const set = (key, label, ask) => fits(key) && { label, icon: 'tune', run: () => setMany(list, key, ask) };
-    const number = (label, more) => () => h('ak-field', { label, inputmode: 'decimal', ...more });
-    const words = (label) => () => h('ak-field', { label, maxlength: '40' });
-    const pick = (label, options) => () => h('ak-select', { label, value: String(options[0][0]) }, options.map(([v, says]) => h('option', { value: v }, says)));
     return [
-      ...((kind === 'modbus'
-        ? [set('table', 'Set table…', pick('Table', TABLES)), set('type', 'Set type…', pick('Type', TYPES)), set('factor', 'Set factor…', number('Factor')), set('every', 'Set interval…', number('Every', { unit: 's' }))]
-        : [set('holds', 'Set holds…', pick('Holds', HOLDS)), set('factor', 'Set factor…', number('Factor')), set('on', 'Set word for on…', words('Word for on')), set('off', 'Set word for off…', words('Word for off')), set('qos', 'Set QoS…', pick('QoS', QOS)), set('stale', 'Set old after…', number('Old after', { unit: 'min', hint: '0: never' }))]).filter(Boolean)),
+      ...TABLES_OF[kind].many.filter(([key]) => fits(key)).map(([key, label, ask]) => ({ label, icon: 'tune', run: () => setMany(list, key, ask) })),
       { label: 'Delete…', icon: 'trash', danger: true, run: () => remove(list) },
     ];
   }
@@ -586,7 +592,7 @@ export function pointTable() {
       const listed = shown.length ? shown : [...body.rows].filter((tr) => tr.dataset.pinned === undefined);
       const last = (from && now(from)) || (listed.length ? now(listed[listed.length - 1].dataset.id) : null);
       // A broker's first one has nothing to copy.
-      if (!last && kind === 'mqtt') { await findTopics(of, () => pointsOf(of)); return; }
+      if (!last && TABLES_OF[kind].finds) { await findTopics(of, () => pointsOf(of)); return; }
       const made = newRows(last, own, count);
       if (made.said) { toast(made.said, { kind: 'bad' }); return; }
       const answer = await post(`connectors/${of}/points/many`, { add: made.add });

@@ -43,7 +43,7 @@ const CHANGES_AT_MOST: usize = 1024;
 pub enum What {
     Connected,
     Error,
-    /// A value the connector reads or hears (`Point::modbus`, `Point::mqtt`).
+    /// A value the connector reads or hears (`Point::reads`).
     Value,
 }
 
@@ -72,44 +72,50 @@ pub struct Source {
     pub what: What,
 }
 
-/// What a point of `What::Value` takes of its connector: a register, or the messages of a topic as a value of the kind.
-#[derive(Clone, Debug, PartialEq)]
+/// Where a point of `What::Value` has its value from, by the kind of its connector; stored and told as a field of that
+/// name (`modbus`, `mqtt`). What differs between the kinds is a `match` without a rest, so that a new kind is
+/// asked for everywhere.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
 pub enum Reads {
     Modbus(Register),
-    Mqtt(PointKind, Topic),
+    Mqtt(Topic),
+}
+
+/// What such a point is to be: where its value comes from and what it holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Takes {
+    pub kind: PointKind,
+    pub reads: Reads,
+}
+
+impl Takes {
+    /// What a register holds follows from its table.
+    pub fn modbus(register: Register) -> Takes {
+        Takes { kind: if register.bits() { PointKind::Switch } else { PointKind::Number }, reads: Reads::Modbus(register) }
+    }
+
+    pub fn mqtt(kind: PointKind, topic: Topic) -> Takes {
+        Takes { kind, reads: Reads::Mqtt(topic) }
+    }
 }
 
 impl Reads {
-    pub fn kind(&self) -> PointKind {
-        match self {
-            Reads::Modbus(register) if register.bits() => PointKind::Switch,
-            Reads::Modbus(_) => PointKind::Number,
-            Reads::Mqtt(kind, _) => *kind,
-        }
-    }
 
     /// Whether rules may write it, through the device.
     pub fn writable(&self) -> bool {
         match self {
             Reads::Modbus(register) => register.writable,
-            Reads::Mqtt(_, topic) => !topic.to.is_empty(),
+            Reads::Mqtt(topic) => !topic.to.is_empty(),
         }
     }
 
-    /// Whether both take the same: then a value of one is one of the other.
+    /// Whether both read the same: then a value of one is one of the other, where they hold the same.
     fn same_thing(&self, other: &Reads) -> bool {
         match (self, other) {
             (Reads::Modbus(a), Reads::Modbus(b)) => a.same_thing(b),
-            (Reads::Mqtt(holds, a), Reads::Mqtt(other, b)) => holds == other && a.heard_as() == b.heard_as(),
-            _ => false,
-        }
-    }
-
-    /// As a point holds it.
-    fn split(self) -> (Option<Register>, Option<Topic>) {
-        match self {
-            Reads::Modbus(register) => (Some(register), None),
-            Reads::Mqtt(_, topic) => (None, Some(topic)),
+            (Reads::Mqtt(a), Reads::Mqtt(b)) => a.heard_as() == b.heard_as(),
+            (Reads::Modbus(_) | Reads::Mqtt(_), _) => false,
         }
     }
 }
@@ -229,12 +235,9 @@ pub struct Point {
     pub changed: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
-    /// What it reads of the device of its connector, of a point of `What::Value`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub modbus: Option<Register>,
-    /// What it hears at the broker of its connector, of such a point.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mqtt: Option<Topic>,
+    /// Where its value comes from, of a point of `What::Value` and no other.
+    #[serde(flatten)]
+    pub reads: Option<Reads>,
     /// Whether it ever had a value; says nothing of an internal one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read: bool,
@@ -302,13 +305,14 @@ impl Point {
         }
     }
 
-    /// What it takes of its connector; none: it is no point of a value.
-    pub fn reads(&self) -> Option<Reads> {
-        match (&self.modbus, &self.mqtt) {
-            (Some(register), _) => Some(Reads::Modbus(register.clone())),
-            (None, Some(topic)) => Some(Reads::Mqtt(self.kind, topic.clone())),
-            (None, None) => None,
-        }
+    /// The register it reads, of a Modbus device.
+    pub fn register(&self) -> Option<&Register> {
+        if let Some(Reads::Modbus(register)) = &self.reads { Some(register) } else { None }
+    }
+
+    /// The topic it hears, at an MQTT broker.
+    pub fn topic(&self) -> Option<&Topic> {
+        if let Some(Reads::Mqtt(topic)) = &self.reads { Some(topic) } else { None }
     }
 
     /// Takes a value of its own kind, kept within the bounds; false: it is of another kind.
@@ -382,7 +386,9 @@ pub struct Points {
 
 impl Points {
     pub fn new(store: Arc<Store>) -> Arc<Points> {
-        let points = store.points().into_iter().map(|mut p| {
+        // A value whose source cannot be read (of a later version) is left where it is.
+        let known = |p: &Point| p.reads.is_some() || p.source.is_none_or(|s| s.what != What::Value);
+        let points = store.points().into_iter().filter(known).map(|mut p: Point| {
             p.tidy();
             if let Some(source) = &p.source {
                 // The last error is what it is; the rest is not known to be current after a start.
@@ -433,7 +439,7 @@ impl Points {
 
     /// What every point is, whatever its state.
     pub fn kinds(&self) -> HashMap<Uuid, Shape> {
-        self.held().points.values().map(|p| (p.id, Shape { kind: p.kind, source: p.source.is_some(), writable: p.reads().is_some_and(|r| r.writable()) })).collect()
+        self.held().points.values().map(|p| (p.id, Shape { kind: p.kind, source: p.source.is_some(), writable: p.reads.as_ref().is_some_and(Reads::writable) })).collect()
     }
 
     /// Every change from now on.
@@ -494,7 +500,7 @@ impl Points {
         let now = Utc::now();
         let kind = value.kind();
         let unit = if kind == PointKind::Number { unit } else { String::new() };
-        let mut p = Point { id: Uuid::new_v4(), shown: name.clone(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source: None, modbus: None, mqtt: None, read: false, state: State::Good, fresh: true, since: None };
+        let mut p = Point { id: Uuid::new_v4(), shown: name.clone(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source: None, reads: None, read: false, state: State::Good, fresh: true, since: None };
         p.put(value);
         self.store.try_save_point(&p).map_err(Refused::Store)?;
         self.held().points.insert(p.id, p.clone());
@@ -608,8 +614,7 @@ impl Points {
             modified: now,
             changed: now,
             source: Some(Source { connector, what }),
-            modbus: None,
-            mqtt: None,
+            reads: None,
             read: kept,
             state: if kept { State::Good } else { State::Waiting },
             fresh: kept,
@@ -634,7 +639,7 @@ impl Points {
     pub fn of_topic(&self, connector: Uuid, topic: &str) -> Vec<Point> {
         let held = self.held();
         let source = Some(Source { connector, what: What::Value });
-        held.points.values().filter(|p| p.source == source && p.mqtt.as_ref().is_some_and(|m| m.topic == topic)).map(|p| held.out(p)).collect()
+        held.points.values().filter(|p| p.source == source && p.topic().is_some_and(|t| t.topic == topic)).map(|p| held.out(p)).collect()
     }
 
     /// The topics every point hears and is sent to, as the nodes of a rule name them.
@@ -642,7 +647,7 @@ impl Points {
         let held = self.held();
         let mut topics = Topics::default();
         for p in held.points.values() {
-            let (Some(source), Some(topic)) = (p.source, &p.mqtt) else { continue };
+            let (Some(source), Some(topic)) = (p.source, p.topic()) else { continue };
             let of = |topic: &str| (source.connector.to_string(), topic.to_string(), p.id.to_string());
             topics.heard.push(of(&topic.topic));
             if !topic.to.is_empty() {
@@ -654,21 +659,19 @@ impl Points {
 
     /// New points that read values of the connector, all or none: each waits for its first one. Refused with the place in
     /// `new` of the one it is about.
-    pub fn add_read_points(&self, connector: Uuid, new: Vec<(String, String, Reads)>) -> Result<Vec<Point>, (usize, Refused)> {
+    pub fn add_read_points(&self, connector: Uuid, new: Vec<(String, String, Takes)>) -> Result<Vec<Point>, (usize, Refused)> {
         let now = Utc::now();
         let source = Some(Source { connector, what: What::Value });
         let mut made: Vec<Point> = Vec::with_capacity(new.len());
         {
             let held = self.held();
             let there = held.points.values().filter(|p| p.source.is_some_and(|s| s.what == What::Value)).count();
-            for (at, (name, unit, reads)) in new.into_iter().enumerate() {
+            for (at, (name, unit, Takes { kind, reads })) in new.into_iter().enumerate() {
                 if there + at >= CONNECTOR_POINTS_AT_MOST {
                     return Err((at, Refused::Full));
                 }
-                let kind = reads.kind();
                 let unit = if kind == PointKind::Number { unit } else { String::new() };
-                let (modbus, mqtt) = reads.split();
-                let mut p = Point { id: Uuid::new_v4(), shown: String::new(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source, modbus, mqtt, read: false, state: State::Waiting, fresh: false, since: None };
+                let mut p = Point { id: Uuid::new_v4(), shown: String::new(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source, reads: Some(reads), read: false, state: State::Waiting, fresh: false, since: None };
                 p.shown = held.shown(&p);
                 if held.taken(None, &p.shown) || made.iter().any(|other| same_name(&other.shown, &p.shown)) {
                     return Err((at, Refused::Name));
@@ -684,21 +687,19 @@ impl Points {
 
     /// Name, unit and what is read of such points, all or none, refused as `add_read_points`. What reads another thing
     /// than before starts over: the value it has is not one of that.
-    pub fn edit_read_points(&self, changes: Vec<(Uuid, String, String, Reads)>) -> Result<Vec<Point>, (usize, Refused)> {
+    pub fn edit_read_points(&self, changes: Vec<(Uuid, String, String, Takes)>) -> Result<Vec<Point>, (usize, Refused)> {
         let mut edited: Vec<(Point, bool)> = Vec::with_capacity(changes.len());
         {
             let held = self.held();
-            for (at, (id, name, unit, reads)) in changes.into_iter().enumerate() {
-                let Some(mut p) = held.points.get(&id).filter(|p| p.reads().is_some()).cloned() else { return Err((at, Refused::Gone)) };
-                let before = p.reads();
+            for (at, (id, name, unit, Takes { kind, reads })) in changes.into_iter().enumerate() {
+                let Some(mut p) = held.points.get(&id).filter(|p| p.reads.is_some()).cloned() else { return Err((at, Refused::Gone)) };
                 // A register may become a coil and the other way round, and a topic may hold something else.
-                p.kind = reads.kind();
+                let holds_another = std::mem::replace(&mut p.kind, kind) != kind;
                 let renamed = p.name != name;
                 let unit = if p.kind == PointKind::Number { unit } else { String::new() };
-                let another = !before.as_ref().is_some_and(|b| b.same_thing(&reads));
-                if renamed || p.unit != unit || before.as_ref() != Some(&reads) {
-                    let (modbus, mqtt) = reads.split();
-                    (p.name, p.unit, p.modbus, p.mqtt, p.modified) = (name, unit, modbus, mqtt, Utc::now());
+                let another = holds_another || !p.reads.as_ref().is_some_and(|before| before.same_thing(&reads));
+                if renamed || p.unit != unit || holds_another || p.reads.as_ref() != Some(&reads) {
+                    (p.name, p.unit, p.reads, p.modified) = (name, unit, Some(reads), Utc::now());
                 }
                 p.shown = held.shown(&p);
                 if (renamed && held.taken(Some(id), &p.shown)) || edited.iter().any(|(other, _)| same_name(&other.shown, &p.shown)) {
@@ -734,7 +735,7 @@ impl Points {
 
     /// Deletes such points, all or none.
     pub fn remove_read_points(&self, ids: &[Uuid]) -> Result<(), Refused> {
-        if !ids.iter().all(|id| self.held().points.get(id).is_some_and(|p| p.reads().is_some())) {
+        if !ids.iter().all(|id| self.held().points.get(id).is_some_and(|p| p.reads.is_some())) {
             return Err(Refused::Gone);
         }
         self.store.try_delete_points(ids).map_err(Refused::Store)?;
@@ -922,11 +923,11 @@ mod tests {
         assert_eq!(points.values().get(&id), Some(&Now::Number(-VALUE_MOST)));
     }
 
-    fn add_one(points: &Points, connector: Uuid, name: String, unit: String, reads: Reads) -> Result<Point, Refused> {
+    fn add_one(points: &Points, connector: Uuid, name: String, unit: String, reads: Takes) -> Result<Point, Refused> {
         points.add_read_points(connector, vec![(name, unit, reads)]).map(|mut all| all.remove(0)).map_err(|(_, why)| why)
     }
 
-    fn edit_one(points: &Points, id: Uuid, name: String, unit: String, reads: Reads) -> Result<Point, Refused> {
+    fn edit_one(points: &Points, id: Uuid, name: String, unit: String, reads: Takes) -> Result<Point, Refused> {
         points.edit_read_points(vec![(id, name, unit, reads)]).map(|mut all| all.remove(0)).map_err(|(_, why)| why)
     }
 
@@ -935,7 +936,7 @@ mod tests {
         let (store, points) = hub();
         let connector = Uuid::new_v4();
         points.name_connector(connector, "Meter");
-        let at = |address| Reads::Modbus(Register { address, ..Register::default() });
+        let at = |address| Takes::modbus(Register { address, ..Register::default() });
         let new = |names: &[&str]| names.iter().map(|n| (n.to_string(), String::new(), at(0))).collect::<Vec<_>>();
         assert_eq!(points.add_read_points(connector, new(&["A", "B", "a"])), Err((2, Refused::Name)));
         assert!(points.list().is_empty() && store.points().is_empty());
@@ -1113,22 +1114,22 @@ mod tests {
         points.name_connector(connector, "Meter");
         points.make(connector, What::Connected).unwrap();
         let register = Register::default();
-        let p = add_one(&points, connector, "Power".into(), "kW".into(), Reads::Modbus(register.clone())).unwrap();
+        let p = add_one(&points, connector, "Power".into(), "kW".into(), Takes::modbus(register.clone())).unwrap();
         assert_eq!((p.shown.as_str(), p.kind, p.state, p.unit.as_str()), ("Meter / Power", PointKind::Number, State::Waiting, "kW"));
-        assert_eq!(add_one(&points, connector, "power".into(), String::new(), Reads::Modbus(register.clone())), Err(Refused::Name));
-        assert_eq!(add_one(&points, connector, "Connected".into(), String::new(), Reads::Modbus(register.clone())), Err(Refused::Name));
+        assert_eq!(add_one(&points, connector, "power".into(), String::new(), Takes::modbus(register.clone())), Err(Refused::Name));
+        assert_eq!(add_one(&points, connector, "Connected".into(), String::new(), Takes::modbus(register.clone())), Err(Refused::Name));
         assert_eq!(points.add("meter / power".into(), String::new(), 0.0), Err(Refused::Name));
         let coil = Register { table: crate::xmodbus::Table::Coil, ..register.clone() };
-        assert_eq!(edit_one(&points, p.id, "Power".into(), String::new(), Reads::Modbus(coil.clone())).map(|p| (p.kind, p.unit, p.state)), Ok((PointKind::Switch, String::new(), State::Waiting)));
-        let p = edit_one(&points, p.id, "Power".into(), "kW".into(), Reads::Modbus(register.clone())).unwrap();
+        assert_eq!(edit_one(&points, p.id, "Power".into(), String::new(), Takes::modbus(coil.clone())).map(|p| (p.kind, p.unit, p.state)), Ok((PointKind::Switch, String::new(), State::Waiting)));
+        let p = edit_one(&points, p.id, "Power".into(), "kW".into(), Takes::modbus(register.clone())).unwrap();
         assert_eq!(p.kind, PointKind::Number);
-        let relay = add_one(&points, connector, "Relay".into(), "kW".into(), Reads::Modbus(coil)).unwrap();
+        let relay = add_one(&points, connector, "Relay".into(), "kW".into(), Takes::modbus(coil)).unwrap();
         assert_eq!((relay.kind, relay.unit.as_str()), (PointKind::Switch, ""));
         points.tell_value(p.id, Now::Number(5.0));
         // A new name or how often it is read keeps the value; another address is another thing.
-        let renamed = edit_one(&points, p.id, "Load".into(), "kW".into(), Reads::Modbus(Register { every: 60, ..register.clone() })).unwrap();
+        let renamed = edit_one(&points, p.id, "Load".into(), "kW".into(), Takes::modbus(Register { every: 60, ..register.clone() })).unwrap();
         assert_eq!((renamed.value, renamed.state), (5.0, State::Good));
-        let moved = edit_one(&points, p.id, "Load".into(), "kW".into(), Reads::Modbus(Register { address: 1, ..register.clone() })).unwrap();
+        let moved = edit_one(&points, p.id, "Load".into(), "kW".into(), Takes::modbus(Register { address: 1, ..register.clone() })).unwrap();
         assert_eq!((moved.value, moved.state, points.values().get(&p.id)), (0.0, State::Waiting, None));
         // A reading of the point as it was is not taken.
         points.tell_read(p.id, renamed.modified, Now::Number(7.0));
@@ -1137,12 +1138,12 @@ mod tests {
         points.tell_read(p.id, moved.modified, Now::Number(7.0));
         assert_eq!((heard(&mut rx), points.get(p.id).unwrap().value), (vec![], 7.0));
         // The limit is one for what is read and what is heard, of all connectors.
-        let topic = || Reads::Mqtt(PointKind::Text, Topic { topic: "site/a".into(), ..Topic::default() });
+        let topic = || Takes::mqtt(PointKind::Text, Topic { topic: "site/a".into(), ..Topic::default() });
         for n in 2..CONNECTOR_POINTS_AT_MOST - 1 {
-            add_one(&points, connector, format!("R{n}"), String::new(), Reads::Modbus(register.clone())).unwrap();
+            add_one(&points, connector, format!("R{n}"), String::new(), Takes::modbus(register.clone())).unwrap();
         }
         add_one(&points, Uuid::new_v4(), "Heard".into(), String::new(), topic()).unwrap();
-        for one_more in [Reads::Modbus(register), topic()] {
+        for one_more in [Takes::modbus(register), topic()] {
             assert_eq!(add_one(&points, connector, "One more".into(), String::new(), one_more), Err(Refused::Full));
         }
         points.remove_read_points(&[relay.id]).unwrap();
@@ -1174,5 +1175,25 @@ mod tests {
         assert_eq!((again.get(id).unwrap().state, again.values()[&id].clone()), (State::Good, Now::Text("x".repeat(TEXT_MOST))));
         points.unmake(connector).unwrap();
         assert!(points.get(id).is_none() && store.points().is_empty());
+    }
+
+    #[test]
+    fn what_a_point_reads_is_stored_as_a_field_named_by_its_kind() {
+        let stored = |more: &str| format!(r#"{{"id":"{}","name":"A","unit":"","kind":"number","value":2.5,"modified":"2026-12-29T10:00:00Z","changed":"2026-12-29T10:00:00Z","source":{{"connector":"{}","what":"value"}},"read":true{more}}}"#, Uuid::new_v4(), Uuid::new_v4());
+        let read = |more: &str| serde_json::from_str::<Point>(&stored(more)).unwrap();
+        let power = read(r#","modbus":{"unit":3,"address":7,"writable":true}"#);
+        assert_eq!((power.register().map(|r| (r.unit, r.address)), power.topic(), power.value), (Some((3, 7)), None, 2.5));
+        let heard = read(r#","mqtt":{"topic":"site/a","to":"site/a/set"}"#);
+        assert_eq!((heard.register(), heard.topic().map(|t| t.to.as_str())), (None, Some("site/a/set")));
+        assert_eq!(read("").reads, None);
+        for (p, field, other) in [(&power, "modbus", "mqtt"), (&heard, "mqtt", "modbus")] {
+            let out = serde_json::to_value(p).unwrap();
+            assert!(out[field].is_object() && out.get(other).is_none() && out.get("reads").is_none(), "{out}");
+            assert_eq!(serde_json::from_value::<Point>(out).unwrap(), *p);
+        }
+        // A value from what this version does not know is not taken up; it stays in the database.
+        let (store, _) = hub();
+        store.try_save_points(&[power.clone(), read(r#","later":{"node":"a"}"#)]).unwrap();
+        assert_eq!(Points::new(store).list().iter().map(|p| p.id).collect::<Vec<_>>(), [power.id]);
     }
 }

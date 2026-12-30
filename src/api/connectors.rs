@@ -13,7 +13,7 @@ use super::points::{kind_of, showing, told, unit_of};
 use super::{bad, conflict, fail, kept, must_name_modified, name_of, not_found, not_too_often, note, note_refused, unchanged_since, ApiError, App, Me, Who, OPEN_AGAIN, R};
 use crate::connectors::{Connector, Kind, Mqtt, Refused, AT_MOST_OF_A_KIND, MODBUS_PORT, MQTTS_PORT, MQTT_PORT, NAME_MOST};
 use crate::models::cut;
-use crate::points::{Point, PointKind, Reads, Refused as PointRefused, Source, What, CONNECTOR_POINTS_AT_MOST, NAME_MOST as POINT_NAME_MOST};
+use crate::points::{Point, PointKind, Reads, Refused as PointRefused, Source, Takes, What, CONNECTOR_POINTS_AT_MOST, NAME_MOST as POINT_NAME_MOST};
 use crate::xhttp::Secret;
 use crate::xengine::text_of;
 use crate::xmodbus::Register;
@@ -235,10 +235,10 @@ pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>,
 pub async fn test(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "connector tests", TESTS_A_MINUTE)?;
     let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
-    let tried = match (c.modbus(), c.mqtt()) {
-        (Some(target), _) => xmodbus::reach(&target).await.map(|()| "The device can be reached"),
-        (None, Some(broker)) => xmqtt::once(&broker, None).await.map(|()| if broker.user.is_empty() { "The broker can be reached" } else { "The broker can be reached and took the sign-in" }),
-        (None, None) => return Err(not_found(WHAT)),
+    let gone = || not_found(WHAT);
+    let tried = match &c.kind {
+        Kind::Modbus { .. } => xmodbus::reach(&c.modbus().ok_or_else(gone)?).await.map(|()| "The device can be reached"),
+        Kind::Mqtt(m) => xmqtt::once(&c.mqtt().ok_or_else(gone)?, None).await.map(|()| if m.user.is_empty() { "The broker can be reached" } else { "The broker can be reached and took the sign-in" }),
     };
     let (ok, said) = match tried {
         Ok(said) => (true, said.to_string()),
@@ -262,24 +262,24 @@ pub struct PointAsked {
     modified: Option<DateTime<Utc>>,
 }
 
-/// What the point is to read, checked: the block of the kind of its connector and no other. `name` is in the sentences.
-fn reads_of(c: &Connector, modbus: Option<Value>, mqtt: Option<Value>, kind: PointKind, name: &str) -> Result<Reads, ApiError> {
+/// What the point is to be, checked: the block of the kind of its connector and no other. `name` is in the sentences.
+fn takes_of(c: &Connector, modbus: Option<Value>, mqtt: Option<Value>, kind: PointKind, name: &str) -> Result<Takes, ApiError> {
     let unfilled = || bad("What this data point reads is not filled in as it must be.");
-    if c.mqtt().is_some() {
-        if modbus.is_some() {
-            return Err(bad("A data point of an MQTT connector hears a topic, it reads no register."));
+    match &c.kind {
+        Kind::Modbus { .. } if mqtt.is_some() => Err(bad("A data point of a Modbus connector reads a register, it hears no topic.")),
+        Kind::Modbus { .. } => {
+            let mut register: Register = modbus.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
+            register.tidy_and_check(name).map_err(bad)?;
+            Ok(Takes::modbus(register))
         }
-        let mut topic: Topic = mqtt.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
-        topic.fit(kind);
-        topic.tidy_and_check(name).map_err(bad)?;
-        return Ok(Reads::Mqtt(kind, topic));
+        Kind::Mqtt(_) if modbus.is_some() => Err(bad("A data point of an MQTT connector hears a topic, it reads no register.")),
+        Kind::Mqtt(_) => {
+            let mut topic: Topic = mqtt.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
+            topic.fit(kind);
+            topic.tidy_and_check(name).map_err(bad)?;
+            Ok(Takes::mqtt(kind, topic))
+        }
     }
-    if mqtt.is_some() {
-        return Err(bad("A data point of a Modbus connector reads a register, it hears no topic."));
-    }
-    let mut register: Register = modbus.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
-    register.tidy_and_check(name).map_err(bad)?;
-    Ok(Reads::Modbus(register))
 }
 
 /// The data point of this connector that reads a value.
@@ -299,13 +299,14 @@ fn point_refusal(why: PointRefused, shown: &str) -> ApiError {
 
 /// What a new point reads, in words for Activity.
 fn read_words(p: &Point) -> String {
-    match &p.mqtt {
-        Some(t) if t.path.is_empty() => format!("topic {}", t.topic),
-        Some(t) => format!("topic {}, path {}", t.topic, t.path),
-        None => {
-            let read = json!(p.modbus);
+    match &p.reads {
+        Some(Reads::Mqtt(t)) if t.path.is_empty() => format!("topic {}", t.topic),
+        Some(Reads::Mqtt(t)) => format!("topic {}, path {}", t.topic, t.path),
+        Some(Reads::Modbus(register)) => {
+            let read = json!(register);
             format!("unit {}, {} {}", read["unit"], read["table"].as_str().unwrap_or(""), read["address"])
         }
+        None => String::new(),
     }
 }
 
@@ -321,7 +322,11 @@ fn changes_of(before: &Point, after: &Point) -> String {
     if before.kind != after.kind {
         parts.push(format!("holds: {} -> {}", json!(before.kind), json!(after.kind)));
     }
-    let read = |p: &Point| p.mqtt.as_ref().map_or_else(|| json!(p.modbus), |t| json!(t));
+    let read = |p: &Point| match &p.reads {
+        Some(Reads::Modbus(register)) => json!(register),
+        Some(Reads::Mqtt(topic)) => json!(topic),
+        None => Value::Null,
+    };
     let (old, new) = (read(before), read(after));
     // Of what is read the unit is the device's, not the one a number is shown with.
     for (key, value) in new.as_object().into_iter().flatten() {
@@ -340,34 +345,34 @@ fn changes_of(before: &Point, after: &Point) -> String {
 }
 
 /// A new point as it was asked for, checked: its name, the unit of its value and what it reads.
-fn new_point(c: &Connector, asked: PointAsked) -> Result<(String, String, Reads), ApiError> {
+fn new_point(c: &Connector, asked: PointAsked) -> Result<(String, String, Takes), ApiError> {
     let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST)?;
     let kind = kind_of(asked.kind.as_deref())?;
     let unit = unit_of(asked.unit.as_deref().unwrap_or(""))?;
-    let reads = reads_of(c, asked.modbus, asked.mqtt, kind, &name)?;
-    Ok((name, unit, reads))
+    let takes = takes_of(c, asked.modbus, asked.mqtt, kind, &name)?;
+    Ok((name, unit, takes))
 }
 
 /// The point `before` as it was asked to be, checked as a new one, and that nobody changed it meanwhile.
-fn changed_point(app: &App, c: &Connector, before: &Point, asked: PointAsked) -> Result<(Uuid, String, String, Reads), ApiError> {
+fn changed_point(app: &App, c: &Connector, before: &Point, asked: PointAsked) -> Result<(Uuid, String, String, Takes), ApiError> {
     let seen = must_name_modified(asked.modified)?;
     unchanged_since(Some(seen), before.modified, "This data point", OPEN_AGAIN)?;
     let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST)?;
     let unit = asked.unit.as_deref().map_or_else(|| Ok(before.unit.clone()), unit_of)?;
     let kind = asked.kind.as_deref().map_or(Ok(before.kind), |kind| kind_of(Some(kind)))?;
-    let reads = reads_of(c, asked.modbus, asked.mqtt, kind, &name)?;
+    let takes = takes_of(c, asked.modbus, asked.mqtt, kind, &name)?;
     // A node of a rule fits what the point holds, and nothing else.
-    if reads.kind() != before.kind {
+    if takes.kind != before.kind {
         if let Some(rule) = app.xrules.uses_point(before.id) {
             return Err(conflict(format!("This data point is used by the rule “{rule}”, so what it holds stays as it is. Take it out of the rule first.")));
         }
     }
-    if before.reads().is_some_and(|b| b.writable()) && !reads.writable() {
+    if before.reads.as_ref().is_some_and(Reads::writable) && !takes.reads.writable() {
         if let Some(rule) = app.xrules.writes_point(before.id) {
             return Err(conflict(format!("This data point is changed by the rule “{rule}”, so rules must be able to write it. Take it out of the rule first.")));
         }
     }
-    Ok((before.id, name, unit, reads))
+    Ok((before.id, name, unit, takes))
 }
 
 /// `POST /api/connectors/{id}/points`: a new data point that reads a value of the device.
@@ -568,9 +573,10 @@ pub async fn read_point(State(app): State<App>, Extension(me): Extension<Me>, Pa
         Ok(value) => json!({ "ok": true, "said": value }),
         Err(said) => json!({ "ok": false, "said": said }),
     };
-    Ok(Json(match reads_of(&c, asked.modbus, asked.mqtt, kind, name)? {
+    let takes = takes_of(&c, asked.modbus, asked.mqtt, kind, name)?;
+    Ok(Json(match takes.reads {
         Reads::Modbus(register) => answer(app.xrules.read_now(id, &register).await),
-        Reads::Mqtt(kind, topic) => match app.xrules.hear_now(id, &topic).await {
+        Reads::Mqtt(topic) => match app.xrules.hear_now(id, &topic).await {
             Ok(payload) => {
                 let mut out = answer(topic.value(&Arrived::new(&topic.topic, &payload), kind).map(|value| text_of(&value)));
                 out["message"] = json!(String::from_utf8_lossy(&payload).chars().take(MESSAGE_SHOWN).collect::<String>());

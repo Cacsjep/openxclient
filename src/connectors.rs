@@ -87,6 +87,15 @@ impl Kind {
             Kind::Mqtt(_) => "MQTT",
         }
     }
+
+    /// Whether every value comes over one connection that is held, so that none is current without it; else each
+    /// unit is asked by itself, and one may answer where another does not.
+    fn held_open(&self) -> bool {
+        match self {
+            Kind::Modbus { .. } => false,
+            Kind::Mqtt(_) => true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -461,7 +470,7 @@ impl Connectors {
         if !held.said.get(&(id, unit)).is_some_and(|last| last.ok == ok && last.said == said) {
             held.said.insert((id, unit), Said { ok, said: said.to_string(), since: Utc::now().timestamp_millis() });
         }
-        let modbus = held.all.get(&id).is_some_and(|c| c.modbus().is_some());
+        let held_open = held.all.get(&id).is_some_and(|c| c.kind.held_open());
         let reach = held.reach.entry(id).or_default();
         reach.answered.insert(unit, ok);
         let connected = match miss {
@@ -471,14 +480,13 @@ impl Connectors {
             }
             Some((Miss::SignIn, _)) => Some(false),
             // A silent unit behind a gateway that another unit answers through: the gateway is there.
-            Some((Miss::Silent, _)) if modbus && reach.answered.values().any(|ok| *ok) => None,
+            Some((Miss::Silent, _)) if !held_open && reach.answered.values().any(|ok| *ok) => None,
             Some(_) => {
                 reach.fails = reach.fails.saturating_add(1);
                 (reach.fails >= FAILED_TIMES).then_some(false)
             }
         };
-        // The values of a broker come over its one connection: without it none of them is current.
-        if !modbus && connected == Some(false) {
+        if held_open && connected == Some(false) {
             for point in self.points.read_points(id) {
                 self.points.not_current(point.id, false);
             }

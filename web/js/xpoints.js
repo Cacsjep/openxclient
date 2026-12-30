@@ -8,8 +8,9 @@ import { pickDialog } from './picker.js';
 import { rekey } from './nav.js';
 import { readPoints, loadPoints, xpointsList, xpointsError, whenXPointsChange, freeName, shownName, connectorWords } from './xstore.js';
 import { KIND_WORDS } from './xwords.js';
+import { writable } from './xrows.js';
 
-export { shownName, KIND_WORDS };
+export { shownName, KIND_WORDS, writable };
 /** The name of the connector a data point belongs to; '' of an internal one. */
 export const connectorName = (p) => (p?.source ? shownName(p).slice(0, -(p.name.length + 3)) : '');
 
@@ -42,9 +43,6 @@ export function markOld(el, p) {
 
 /** The points of an answer by their id, of the list (`points`) as of the values of one dashboard or map. */
 export const pointsById = (answer) => new Map((Array.isArray(answer?.points) ? answer.points.map((p) => [p.id, p]) : Object.entries(answer?.points || {})).map(([id, p]) => [String(id).toLowerCase(), p]));
-
-/** Whether a rule may change it: an internal one, or a value of a connector that may be written. */
-export const writable = (p) => !p?.source || !!p.modbus?.writable || !!p.mqtt?.to;
 
 /** Data points as folders of the picker: the internal ones first, then one per connector. */
 function pointFolders(list) {

@@ -9,6 +9,7 @@ import { onOff } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
 import { connectorProblems } from './xcheck.js';
 import { connectorFields, retype, RETYPE } from './xsecret.js';
+import { isValue } from './xrows.js';
 
 export const CONNECTOR_GONE = 'This connector is gone.';
 const SORT = 'oxc.sort.xrules.connectors';
@@ -20,8 +21,7 @@ export const addressOf = (c) => `${String(c.host).includes(':') && !String(c.hos
 /** The data points of a connector among `points`: its values, then "Connected" and "Last error". */
 export function pointsOf(id, points = xpointsList() || []) {
   const own = points.filter((p) => String(p.source?.connector).toLowerCase() === String(id).toLowerCase());
-  const value = (p) => !!(p.modbus || p.mqtt);
-  return [...own.filter(value), ...own.filter((p) => !value(p))];
+  return [...own.filter(isValue), ...own.filter((p) => !isValue(p))];
 }
 
 /** { icon, word, tone, tip } of the state: off, not tried yet, or what the last exchange with the device said. */
@@ -52,7 +52,13 @@ export async function editConnector(c, kind) {
   const password = unfilled(text('Password', '', { type: 'password', maxlength: '500', placeholder: c?.secret?.set ? 'Set. Type a new one to replace it.' : '' }));
   const statusTopic = text('Status topic', c?.statusTopic, { maxlength: '300', hint: 'Optional. “online” is kept there while connected, “offline” when not.' });
 
-  const port = () => (of === 'mqtt' ? mqttPort : modbusPort);
+  const unchecked = h('div', { class: 'xr-trust' }, anyCertificate, trusting);
+  /** What the kinds differ in: the field of the port, the fields below the host, those of them with a check, an example of a host. */
+  const KIND_PARTS = {
+    modbus: { port: modbusPort, rest: [modbusPort], example: '192.0.2.10' },
+    mqtt: { port: mqttPort, rest: [tls, mqttPort, unchecked, user, password, statusTopic], checked: { statusTopic }, example: '192.0.2.20' },
+  };
+  const port = () => KIND_PARTS[of].port;
   /** The fields of the kind as they are typed. */
   const typed = () => {
     const signedIn = !!String(user.value || '').trim();
@@ -64,24 +70,23 @@ export async function editConnector(c, kind) {
     });
   };
   const check = () => { const now = typed(); return connectorProblems(now.host, now.port, now.statusTopic); };
-  const marked = () => ({ host, port: port(), ...(of === 'mqtt' ? { statusTopic } : {}) });
+  const marked = () => ({ host, port: port(), ...KIND_PARTS[of].checked });
   const mark = (key) => { marked()[key].error = check().find((p) => p.field === key)?.said || ''; };
   for (const [key, el] of [['host', host], ['port', modbusPort], ['port', mqttPort], ['statusTopic', statusTopic]]) {
     el.addEventListener('input', () => { el.error = ''; });
     el.addEventListener('change', () => mark(key));
   }
   /** A stored password is for the broker it was typed for. */
-  const markPassword = () => { password.error = of === 'mqtt' && retype(c, typed()) ? RETYPE : ''; };
+  const markPassword = () => { password.error = KIND_PARTS[of].rest.includes(password) && retype(c, typed()) ? RETYPE : ''; };
   for (const el of [host, mqttPort, user, anyCertificate]) el.addEventListener('change', markPassword);
   password.addEventListener('input', () => { password.error = ''; });
 
   const rest = h('div', { class: 'xr-rest' });
   // Shown and hidden, not drawn anew: the switch that is pressed keeps the focus.
-  const unchecked = h('div', { class: 'xr-trust' }, anyCertificate, trusting);
   const showTrust = () => { unchecked.hidden = !tls.checked; trusting.hidden = !anyCertificate.checked; };
   const draw = () => {
-    host.setAttribute('placeholder', of === 'mqtt' ? '192.0.2.20' : '192.0.2.10');
-    fill(rest, of === 'mqtt' ? [tls, mqttPort, unchecked, user, password, statusTopic] : modbusPort);
+    host.setAttribute('placeholder', KIND_PARTS[of].example);
+    fill(rest, KIND_PARTS[of].rest);
     showTrust();
   };
   tls.addEventListener('change', () => {

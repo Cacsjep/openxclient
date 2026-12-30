@@ -14,8 +14,6 @@ export const WRITTEN = ['coil', 'holding'];
 const WIDE = ['uint32', 'int32', 'float32'];
 const NAME_MOST = 60; // NAME_AT_MOST of xstore.js, which cannot be imported here
 const LAST = 65535;
-/** A value of the device or broker; "Connected" and "Last error" are the service's own and have no source. */
-export const isValue = (p) => !!(p?.modbus || p?.mqtt);
 /** Whether a register takes two registers. */
 export const isWide = (m) => !onBits(m.table) && WIDE.includes(m.type);
 const isNumber = (p) => p.kind !== 'switch' && p.kind !== 'text';
@@ -27,42 +25,105 @@ export const sourceOf = (m) => ({ ...m, ...(onBits(m.table) ? { type: REGISTER.t
 /** What is sent of a topic whose value is of `kind`: what that has no use for is as in a new one. */
 export const topicOf = (m, kind) => ({ ...m, ...(kind === 'number' ? {} : { factor: TOPIC.factor }), ...(kind === 'switch' ? {} : { on: TOPIC.on, off: TOPIC.off }) });
 
+const text = (value, most) => ({ type: 'text', value: String(value ?? ''), most });
+const number = (value) => ({ type: 'number', value: String(value) });
+const pick = (value, options) => ({ type: 'select', value: String(value), options });
+const numberOf = (raw) => (String(raw).trim() === '' ? NaN : Number(String(raw).trim().replace(',', '.')));
+/** The sentence about the field `key`, else the first of what `found` is wrong; '' when nothing is. */
+const wrong = (found, key) => (found.find((x) => x.field === key) || found[0])?.said || '';
+
+/**
+ * What the kinds of connectors differ in, by the field of a point that says where its value comes from. A new kind is one more
+ * entry here, in TABLES_OF (xpointtable.js), PARTS (xconnpoint.js), KIND_PARTS (xconnectors.js) and FIELDS (xsecret.js).
+ * unit(p): whether its value has one; editor(p, key): the control of a cell of its own; change(p, key, raw, body): puts what the cell
+ * was set to into `body` and answers what is wrong; body(p): what is sent of it; next(prev, name, all): the point after `prev` (null: the
+ * first one) among `all`, or { said }; writable(p): whether a rule may change it.
+ */
+const SOURCES = {
+  modbus: {
+    unit: (p) => !onBits(p.modbus.table),
+    editor({ modbus: m }, key) {
+      const register = !onBits(m.table);
+      switch (key) {
+        case 'table': return pick(m.table, TABLES);
+        case 'device': return number(m.unit);
+        case 'address': return number(m.address);
+        case 'type': return register ? pick(m.type, TYPES) : null;
+        case 'order': return isWide(m) ? pick(m.order, ORDERS) : null;
+        case 'factor': return register ? number(m.factor) : null;
+        case 'every': return number(m.every);
+        case 'writable': return WRITTEN.includes(m.table) ? { type: 'switch', value: !!m.writable } : null;
+        default: return null;
+      }
+    },
+    change(p, key, raw, body) {
+      const field = key === 'device' ? 'unit' : key;
+      const choice = key === 'table' || key === 'type' || key === 'order';
+      body.modbus = sourceOf({ ...p.modbus, [field]: key === 'writable' ? !!raw : choice ? raw : numberOf(raw) });
+      if (onBits(body.modbus.table)) body.unit = '';
+      return wrong(registerProblems(body.modbus), field);
+    },
+    body: (p) => ({ modbus: p.modbus }),
+    next(prev, name, all) {
+      const m = { ...(prev ? prev.modbus : REGISTER) };
+      const address = freeAddress(m, prev ? m.address + (isWide(m) ? 2 : 1) : m.address, all);
+      return address === null ? { said: `No free address up to ${LAST} is left for “${name}”.` } : { modbus: { ...m, address } };
+    },
+    writable: (p) => !!p.modbus.writable,
+  },
+  mqtt: {
+    unit: isNumber,
+    editor(p, key) {
+      const m = p.mqtt;
+      switch (key) {
+        case 'holds': return pick(holdsOf(p), HOLDS);
+        case 'factor': return isNumber(p) ? number(m.factor) : null;
+        case 'on': case 'off': return p.kind === 'switch' ? text(m[key], 40) : null;
+        case 'topic': case 'to': return text(m[key], 300);
+        case 'path': return text(m.path, 200);
+        case 'qos': return pick(m.qos, QOS);
+        case 'stale': return number(m.stale);
+        default: return null;
+      }
+    },
+    change(p, key, raw, body) {
+      if (key === 'holds') {
+        body.kind = raw;
+        if (raw !== 'number') body.unit = '';
+        body.mqtt = topicOf(p.mqtt, raw);
+        return '';
+      }
+      body.mqtt = { ...p.mqtt, [key]: key === 'qos' || key === 'stale' || key === 'factor' ? numberOf(raw) : String(raw).trim() };
+      return wrong(topicProblems(body.mqtt, body.name), key);
+    },
+    body: (p) => ({ kind: holdsOf(p), mqtt: p.mqtt }),
+    next(prev) {
+      const topic = nextTopic(prev.mqtt.topic);
+      return { kind: holdsOf(prev), mqtt: { ...prev.mqtt, topic, to: nextTo(prev.mqtt, topic) } };
+    },
+    writable: (p) => !!p.mqtt.to,
+  },
+};
+/** The kind of connector the value of a point comes from; '' for an internal one and for "Connected" and "Last error", which the service makes. */
+export const comesBy = (p) => Object.keys(SOURCES).find((kind) => p?.[kind]) || '';
+/** A value of the device or broker. */
+export const isValue = (p) => !!comesBy(p);
+/** Whether a rule may change it: an internal one, or a value of a connector that may be written. */
+export const writable = (p) => !p?.source || !!SOURCES[comesBy(p)]?.writable(p);
+
 /** A point as a change of it sends it, without `modified`. */
-export const bodyOf = (p) => ({ name: p.name, unit: p.unit || '', ...(p.modbus ? { modbus: p.modbus } : { kind: holdsOf(p), mqtt: p.mqtt }) });
+export const bodyOf = (p) => ({ name: p.name, unit: p.unit || '', ...SOURCES[comesBy(p)].body(p) });
 
 /**
  * The control of the cell `key` of a point: { type: 'text' | 'number' | 'select' | 'switch', value, most?, options? }; null
  * where the point has no use for it.
  */
 export function editorOf(p, key) {
-  if (!isValue(p)) return null;
-  const text = (value, most) => ({ type: 'text', value: String(value ?? ''), most });
-  const number = (value) => ({ type: 'number', value: String(value) });
-  const pick = (value, options) => ({ type: 'select', value: String(value), options });
+  const source = SOURCES[comesBy(p)];
+  if (!source) return null;
   if (key === 'name') return text(p.name, NAME_MOST);
-  const m = p.modbus;
-  if (key === 'unit') return (m ? !onBits(m.table) : isNumber(p)) ? text(p.unit, 16) : null;
-  if (m) {
-    const register = !onBits(m.table);
-    if (key === 'table') return pick(m.table, TABLES);
-    if (key === 'device') return number(m.unit);
-    if (key === 'address') return number(m.address);
-    if (key === 'type') return register ? pick(m.type, TYPES) : null;
-    if (key === 'order') return isWide(m) ? pick(m.order, ORDERS) : null;
-    if (key === 'factor') return register ? number(m.factor) : null;
-    if (key === 'every') return number(m.every);
-    if (key === 'writable') return WRITTEN.includes(m.table) ? { type: 'switch', value: !!m.writable } : null;
-    return null;
-  }
-  const q = p.mqtt;
-  if (key === 'holds') return pick(holdsOf(p), HOLDS);
-  if (key === 'factor') return isNumber(p) ? number(q.factor) : null;
-  if (key === 'on' || key === 'off') return p.kind === 'switch' ? text(q[key], 40) : null;
-  if (key === 'topic' || key === 'to') return text(q[key], 300);
-  if (key === 'path') return text(q.path, 200);
-  if (key === 'qos') return pick(q.qos, QOS);
-  if (key === 'stale') return number(q.stale);
-  return null;
+  if (key === 'unit') return source.unit(p) ? text(p.unit, 16) : null;
+  return source.editor(p, key);
 }
 
 /** What a cell says of `raw` (as the control gives it): a choice by its name, a QoS by its number. */
@@ -74,8 +135,6 @@ export function cellWords(p, key, raw) {
   return ed.options.find(([v]) => v === String(value))?.[1] || String(value);
 }
 
-const numberOf = (raw) => (String(raw).trim() === '' ? NaN : Number(String(raw).trim().replace(',', '.')));
-
 /** What the cell `key` set to `raw` makes of a point: { said } what is wrong, else { changed, body } (`body` as `bodyOf`). */
 export function cellChange(p, key, raw) {
   const body = bodyOf(p);
@@ -83,21 +142,9 @@ export function cellChange(p, key, raw) {
     body.name = String(raw).trim();
     if (!body.name) return { said: 'A name is needed.' };
   } else if (key === 'unit') body.unit = String(raw).trim();
-  else if (p.modbus) {
-    const field = key === 'device' ? 'unit' : key;
-    const text = key === 'table' || key === 'type' || key === 'order';
-    body.modbus = sourceOf({ ...p.modbus, [field]: key === 'writable' ? !!raw : text ? raw : numberOf(raw) });
-    if (onBits(body.modbus.table)) body.unit = '';
-    const found = registerProblems(body.modbus);
-    if (found.length) return { said: (found.find((x) => x.field === field) || found[0]).said };
-  } else if (key === 'holds') {
-    body.kind = raw;
-    if (raw !== 'number') body.unit = '';
-    body.mqtt = topicOf(p.mqtt, raw);
-  } else {
-    body.mqtt = { ...p.mqtt, [key]: key === 'qos' || key === 'stale' || key === 'factor' ? numberOf(raw) : String(raw).trim() };
-    const found = topicProblems(body.mqtt, body.name);
-    if (found.length) return { said: (found.find((x) => x.field === key) || found[0]).said };
+  else {
+    const said = SOURCES[comesBy(p)].change(p, key, raw, body);
+    if (said) return { said };
   }
   return { changed: JSON.stringify(body) !== JSON.stringify(bodyOf(p)), body };
 }
@@ -153,17 +200,10 @@ export function newRows(last, own, count) {
   const names = own.map((p) => p.name);
   let prev = last;
   for (let i = 0; i < count; i += 1) {
-    let next;
-    if (prev?.mqtt) {
-      const topic = nextTopic(prev.mqtt.topic);
-      next = { name: nextName(prev.name, names), kind: holdsOf(prev), unit: prev.unit || '', mqtt: { ...prev.mqtt, topic, to: nextTo(prev.mqtt, topic) } };
-    } else {
-      const name = prev ? nextName(prev.name, names) : names.some((n) => n.toLowerCase() === 'value 1') ? nextName('Value 1', names) : 'Value 1';
-      const m = { ...(prev ? prev.modbus : REGISTER) };
-      const address = freeAddress(m, prev ? m.address + (isWide(m) ? 2 : 1) : m.address, [...own, ...add]);
-      if (address === null) return { said: `No free address up to ${LAST} is left for “${name}”.` };
-      next = { name, unit: prev?.unit || '', modbus: { ...m, address } };
-    }
+    const name = prev ? nextName(prev.name, names) : names.some((n) => n.toLowerCase() === 'value 1') ? nextName('Value 1', names) : 'Value 1';
+    const made = SOURCES[comesBy(prev) || 'modbus'].next(prev, name, [...own, ...add]);
+    if (made.said) return made;
+    const next = { name, unit: prev?.unit || '', ...made };
     add.push(next);
     names.push(next.name);
     prev = next;

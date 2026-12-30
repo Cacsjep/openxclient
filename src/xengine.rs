@@ -25,7 +25,7 @@ use crate::connectors::{Connector, Connectors, Doing, Miss, FAILED_TIMES};
 use crate::events::Event;
 use crate::imageserver::{self, Client};
 use crate::milestone::Milestone;
-use crate::points::{Change, Now, Point, PointKind, Points, Refused as PointRefused, State};
+use crate::points::{Change, Now, Point, PointKind, Points, Reads, Refused as PointRefused, State};
 use crate::ptz::UserToken;
 use crate::recorders::{OwnToken, Recorders};
 use crate::store::Store;
@@ -988,7 +988,7 @@ impl XRules {
     /// The units of the connector that its data points read; 0 for the connection itself, of a broker and of a
     /// device nothing is read from.
     pub fn units_of(&self, id: Uuid) -> HashSet<u32> {
-        let units: HashSet<u32> = self.points.read_points(id).into_iter().filter_map(|p| p.modbus.map(|m| m.unit)).collect();
+        let units: HashSet<u32> = self.points.read_points(id).into_iter().filter_map(|p| p.register().map(|r| r.unit)).collect();
         if units.is_empty() { HashSet::from([0]) } else { units }
     }
 
@@ -1295,7 +1295,7 @@ impl XRules {
         let mut all: Vec<(Option<tokio::time::Instant>, bool, Job)> = vec![];
         for (connector, target) in self.leading_to(device) {
             for point in self.points.read_points(connector.id) {
-                let Some(register) = point.modbus else { continue };
+                let Some(register) = point.register().cloned() else { continue };
                 let known = polled.get(&point.id).filter(|p| p.stamp == (point.modified, connector.modified));
                 let own = if self.again().contains(&point.id) { None } else { known.and_then(|p| p.due) };
                 let unit = units.get(&register.unit);
@@ -1520,7 +1520,7 @@ impl XRules {
     /// Nothing comes of the unit of the device: no point of it is current.
     fn not_answering(&self, device: &str, unit: u32) {
         for (connector, _) in self.leading_to(device) {
-            for point in self.points.read_points(connector.id).into_iter().filter(|p| p.modbus.as_ref().is_some_and(|m| m.unit == unit)) {
+            for point in self.points.read_points(connector.id).into_iter().filter(|p| p.register().is_some_and(|r| r.unit == unit)) {
                 self.points.not_current(point.id, false);
             }
         }
@@ -1766,7 +1766,7 @@ impl XRules {
                     line.waiting.retain(|_, answer| !answer.is_closed());
                     let listening = self.listening(id);
                     let points = self.points.read_points(id);
-                    let hearing: Vec<(Uuid, &xmqtt::Topic, PointKind)> = points.iter().filter_map(|p| Some((p.id, p.mqtt.as_ref()?, p.kind))).collect();
+                    let hearing: Vec<(Uuid, &xmqtt::Topic, PointKind)> = points.iter().filter_map(|p| Some((p.id, p.topic()?, p.kind))).collect();
                     let nodes = listening.iter().filter_map(|(rule, at)| waiting_of(rule.nodes.get(*at)?)).map(|w| (w.topic.as_str(), w.qos));
                     let wanted: BTreeSet<(String, u8)> = nodes.chain(hearing.iter().map(|(_, t, _)| (t.topic.as_str(), t.qos))).map(|(topic, qos)| (topic.to_string(), qos)).collect();
                     // Switched off and on, or changed in more than its name, on the same connection: every point is
@@ -1908,7 +1908,7 @@ impl XRules {
     /// What the data points of a topic take of its message; one that finds no value of its kind keeps its own.
     fn points_heard(&self, connector: Uuid, modified: DateTime<Utc>, points: Vec<Point>, message: &xmqtt::Arrived, kept: bool, following: &mut Following) {
         for point in points {
-            let Some(topic) = &point.mqtt else { continue };
+            let Some(topic) = point.topic() else { continue };
             if kept && following.filled.contains(&point.id) {
                 continue;
             }
@@ -2516,10 +2516,12 @@ impl XRules {
                 let number = value.unwrap_or(if *op == Op::Set { 0.0 } else { 1.0 });
                 // A value of a device is written to the device, and read back from there.
                 if let Some(point) = self.points.get(id).filter(|p| p.source.is_some()) {
-                    if point.mqtt.is_some() {
-                        return self.send_point(rule, node, how, picks, point, (*op, number, text.as_deref(), from.as_deref())).await;
-                    }
-                    return self.write_point(rule, node, how, picks, point, (*op, number, from.as_deref())).await;
+                    return match &point.reads {
+                        Some(Reads::Modbus(_)) => self.write_point(rule, node, how, picks, point, (*op, number, from.as_deref())).await,
+                        Some(Reads::Mqtt(_)) => self.send_point(rule, node, how, picks, point, (*op, number, text.as_deref(), from.as_deref())).await,
+                        // "Connected" and "Last error".
+                        None => Err(READ_ONLY.to_string()),
+                    };
                 }
                 let refused = |why: PointRefused| match why {
                     PointRefused::Gone => "This data point no longer exists".to_string(),
@@ -2675,7 +2677,7 @@ impl XRules {
     /// place. What is refused before it is sent is in the run log only.
     async fn write_point(&self, rule: &Rule, node: &Node, how: &How, picks: &[Picked], point: Point, (op, number, from): (Op, f64, Option<&str>)) -> Result<String, String> {
         let source = point.source.ok_or(READ_ONLY)?;
-        let register = point.modbus.clone().filter(|m| m.writable).ok_or(READ_ONLY)?;
+        let register = point.register().filter(|r| r.writable).cloned().ok_or(READ_ONLY)?;
         let connector = self.usable(&source.connector.to_string())?;
         let target = connector.modbus().ok_or(NO_CONNECTOR)?;
         let at = format!("{}/{}", rule.id, node.id);
@@ -2707,20 +2709,27 @@ impl XRules {
         self.again().insert(point.id);
         self.exchanged(connector.id, connector.modified, register.unit, Doing::Write, &at, &point.name, result.as_ref().err());
         let result = result.map_err(Fault::said);
-        // What a person runs by hand is always entered and is not counted.
+        self.enter_write(rule, node, how, "Modbus written", &result, || {
+            let what = from.map_or_else(|| wanted.to_string(), |from| format!("{{{from}}}"));
+            register.detail(&connector.name, &target, &what)
+        });
+        result.map(|_| said)
+    }
+
+    /// The entry in Activity about a value that was written to a device. What a person runs by hand is always entered
+    /// and is not counted.
+    fn enter_write<T>(&self, rule: &Rule, node: &Node, how: &How, action: &str, result: &Result<T, String>, detail: impl FnOnce() -> String) {
         let more = if how.test { Some(String::new()) } else { self.to_enter(rule, &node.id, result.as_ref().err().map(String::as_str)) };
         if let Some(more) = more {
-            let what = from.map_or_else(|| wanted.to_string(), |from| format!("{{{from}}}"));
-            self.audit(rule, "Modbus written", &(register.detail(&connector.name, &target, &what) + &more), &result);
+            self.audit(rule, action, &(detail() + &more), result);
         }
-        result.map(|_| said)
     }
 
     /// A "Data point" action on a value of a broker: what it asks is sent to the topic of the point; the point is not
     /// set here, the device says on its own topic what became of it. Entered in Activity as `write_point` does.
     async fn send_point(&self, rule: &Rule, node: &Node, how: &How, picks: &[Picked], point: Point, (op, number, text, from): (Op, f64, Option<&str>, Option<&str>)) -> Result<String, String> {
         let source = point.source.ok_or(READ_ONLY)?;
-        let topic = point.mqtt.clone().filter(|t| !t.to.is_empty()).ok_or(READ_ONLY)?;
+        let topic = point.topic().filter(|t| !t.to.is_empty()).cloned().ok_or(READ_ONLY)?;
         let connector = self.usable(&source.connector.to_string())?;
         let broker = connector.mqtt().ok_or(NO_CONNECTOR)?;
         let wanted = match from {
@@ -2739,16 +2748,15 @@ impl XRules {
             Ok(_) => self.connectors.went_well(connector.id, connector.modified, Doing::Write, &at),
             Err(why) => self.connectors.trouble(connector.id, connector.modified, Doing::Write, &at, &point.name, why),
         }
-        let more = if how.test { Some(String::new()) } else { self.to_enter(rule, &node.id, result.as_ref().err().map(String::as_str)) };
-        if let Some(more) = more {
+        self.enter_write(rule, node, how, "MQTT written", &result, || {
             // What a rule filled in stays a place: it came from outside.
             let what = match (from, text) {
                 (Some(from), _) => format!("{{{from}}}"),
                 (None, Some(template)) => format!("“{template}”"),
                 (None, None) => wanted.to_string(),
             };
-            self.audit(rule, "MQTT written", &format!("{} ({}) {}: {what}{more}", connector.name, broker.address(), topic.to), &result);
-        }
+            format!("{} ({}) {}: {what}", connector.name, broker.address(), topic.to)
+        });
         result.map(|sent| format!("{sent}: {}", match &wanted { Now::Text(text) => format!("“{}”", short(text)), other => other.to_string() }))
     }
 
@@ -2873,7 +2881,7 @@ impl XRules {
 mod tests {
     use super::*;
     use crate::recorders::tests::{stand_in, temp_store};
-    use crate::points::{Reads, What};
+    use crate::points::{Takes, What};
     use crate::xmodbus::{Table, ValueType};
     use crate::wall::tests::{events_stand_in, next_command};
 
@@ -3609,7 +3617,7 @@ mod tests {
         let meter = Uuid::parse_str(&to_device(hub, port)).unwrap();
         let made = {
             let _editing = hub.store.editing();
-            hub.points.add_read_points(meter, vec![(name.into(), String::new(), Reads::Modbus(register))]).unwrap().remove(0).id
+            hub.points.add_read_points(meter, vec![(name.into(), String::new(), Takes::modbus(register))]).unwrap().remove(0).id
         };
         hub.points_changed();
         made
@@ -4003,7 +4011,7 @@ mod tests {
         let other = {
             let _editing = hub.store.editing();
             let other = hub.connectors.add("Other".into(), true, crate::connectors::Kind::Modbus { host: "127.0.0.1".into(), port: device.port.into() }).unwrap().id;
-            hub.points.add_read_points(other, vec![("Second".into(), String::new(), Reads::Modbus(often(1)))]).unwrap();
+            hub.points.add_read_points(other, vec![("Second".into(), String::new(), Takes::modbus(often(1)))]).unwrap();
             other
         };
         hub.points_changed();
@@ -4404,7 +4412,7 @@ mod tests {
     fn heard_point(hub: &XRules, broker: &str, name: &str, kind: PointKind, (topic, path, stale): (&str, &str, u32)) -> Uuid {
         let topic = xmqtt::Topic { topic: topic.into(), path: path.into(), stale, ..Default::default() };
         let _editing = hub.store.editing();
-        hub.points.add_read_points(Uuid::parse_str(broker).unwrap(), vec![(name.into(), String::new(), Reads::Mqtt(kind, topic))]).unwrap().remove(0).id
+        hub.points.add_read_points(Uuid::parse_str(broker).unwrap(), vec![(name.into(), String::new(), Takes::mqtt(kind, topic))]).unwrap().remove(0).id
     }
 
     /// A rule that counts `count` up when the data point does `on`.
@@ -4457,7 +4465,7 @@ mod tests {
             let mut topic = xmqtt::Topic { topic: format!("site/{name}"), ..Default::default() };
             change(&mut topic);
             let _editing = hub.store.editing();
-            hub.points.add_read_points(Uuid::parse_str(&broker).unwrap(), vec![(name.into(), String::new(), Reads::Mqtt(kind, topic))]).unwrap().remove(0).id
+            hub.points.add_read_points(Uuid::parse_str(&broker).unwrap(), vec![(name.into(), String::new(), Takes::mqtt(kind, topic))]).unwrap().remove(0).id
         };
         let lamp = made("lamp", PointKind::Switch, |t| (t.to, t.on, t.off, t.qos) = ("site/lamp/set".into(), "ON".into(), "OFF".into(), 1));
         let level = made("level", PointKind::Number, |t| (t.to, t.factor) = ("site/level/set".into(), 0.1));
@@ -4500,7 +4508,7 @@ mod tests {
         let lamp = {
             let _editing = hub.store.editing();
             let topic = xmqtt::Topic { topic: "site/lamp".into(), to: "site/lamp/set".into(), ..Default::default() };
-            hub.points.add_read_points(Uuid::parse_str(&broker).unwrap(), vec![("Lamp".into(), String::new(), Reads::Mqtt(PointKind::Switch, topic))]).unwrap().remove(0).id
+            hub.points.add_read_points(Uuid::parse_str(&broker).unwrap(), vec![("Lamp".into(), String::new(), Takes::mqtt(PointKind::Switch, topic))]).unwrap().remove(0).id
         };
         let switches = json!({ "kind": "point", "point": lamp.to_string(), "op": "on" });
         let mut own = then(switches.clone());
@@ -4527,7 +4535,7 @@ mod tests {
         {
             let _editing = hub.store.editing();
             let topic = xmqtt::Topic { topic: "site/a".into(), path: "a".into(), ..Default::default() };
-            hub.points.edit_read_points(vec![(level, "Level".into(), String::new(), Reads::Mqtt(PointKind::Number, topic))]).unwrap();
+            hub.points.edit_read_points(vec![(level, "Level".into(), String::new(), Takes::mqtt(PointKind::Number, topic))]).unwrap();
         }
         until("asked for the change", || stand.subscribed().len() == 3).await;
         stand.send("site/a", r#"{"a":3}"#, true);
@@ -4536,7 +4544,7 @@ mod tests {
         {
             let _editing = hub.store.editing();
             let topic = xmqtt::Topic { topic: "site/a".into(), path: "a".into(), ..Default::default() };
-            hub.points.edit_read_points(vec![(level, "Level".into(), "kW".into(), Reads::Mqtt(PointKind::Text, topic))]).unwrap();
+            hub.points.edit_read_points(vec![(level, "Level".into(), "kW".into(), Takes::mqtt(PointKind::Text, topic))]).unwrap();
         }
         assert_eq!((state_at(&points, level), points.get(level).unwrap().unit), (State::Waiting, String::new()));
         until("asked for the text", || stand.subscribed().len() == 4).await;
@@ -4554,7 +4562,7 @@ mod tests {
         {
             let _editing = hub.store.editing();
             let topic = xmqtt::Topic { topic: "site/b".into(), path: "a".into(), ..Default::default() };
-            hub.points.edit_read_points(vec![(level, "Level".into(), String::new(), Reads::Mqtt(PointKind::Number, topic))]).unwrap();
+            hub.points.edit_read_points(vec![(level, "Level".into(), String::new(), Takes::mqtt(PointKind::Number, topic))]).unwrap();
         }
         assert_eq!((state_at(&points, level), points.values().get(&level)), (State::Waiting, None));
         assert!(stand.unsubscribed().is_empty());

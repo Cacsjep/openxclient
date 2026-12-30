@@ -12178,7 +12178,7 @@ mod tests {
         assert_eq!(ask_json(at, "POST", &read, &me, &asked("Try", json!({ "address": 0 }))).await, (200, json!({ "ok": true, "said": "42" })));
         *device.mood.lock().unwrap() = crate::xmodbus::tests::Mood::Refuses;
         assert_eq!(ask_json(at, "POST", &read, &me, &asked("Try", json!({ "address": 0 }))).await, (200, json!({ "ok": false, "said": "The device says: there is no such address" })));
-        assert_eq!(app.points.list().iter().filter(|p| p.modbus.is_some()).count(), 1);
+        assert_eq!(app.points.list().iter().filter(|p| p.register().is_some()).count(), 1);
 
         let path = format!("{points}/{}", made["id"].as_str().unwrap());
         let change = |name: &str, table: &str, address: u32, modified: &Value| json!({ "name": name, "unit": "kW", "modbus": { "table": table, "address": address }, "modified": modified }).to_string();
@@ -12278,7 +12278,7 @@ mod tests {
         assert_eq!(ask_json(at, "POST", &topics, &me, r#"{"filter":"refused/#"}"#).await, (200, json!({ "ok": false, "said": "The broker refused the topic" })));
         assert_eq!(ask(at, "POST", &topics, &me, r#"{"filter":"a#"}"#).await.0, 400);
         assert_eq!(ask(at, "POST", &format!("/api/connectors/{}/topics", meter["id"].as_str().unwrap()), &me, "{}").await, (400, "Only an MQTT connector has topics.".into()));
-        assert_eq!(app.points.list().iter().filter(|p| p.mqtt.is_some()).count(), 1);
+        assert_eq!(app.points.list().iter().filter(|p| p.topic().is_some()).count(), 1);
 
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
         let audit: Vec<String> = app.store.audit_page("Data point ", 0, 20).0.into_iter().rev().filter(|a| a.success && a.detail.starts_with("Broker / ")).map(|a| a.detail).collect();
