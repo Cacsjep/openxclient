@@ -285,7 +285,8 @@ Rules and alarm definitions in detail:
   when an entry has an icon, the marked entry with an accent bar (red for a danger entry), the key that does
   the same in grey on the right only where that key does exactly that entry (`keyed` in `tree.js`), lines
   between groups and before what deletes, disabled entries passed over by the keys, an arrow for a submenu. An entry may carry `hint`, a second, quieter line that says what it is (the measures of Statistics). Over an
-  open dialog the menu lies in that dialog, and Escape closes the menu only.
+  open dialog the menu lies in that dialog, and Escape closes the menu only: so with every panel of the kit's `openPopup` (selects, menus,
+  calendars, suggestions), by one listener in `ui.js`; a tooltip goes away and the key goes on (`dropTip`).
 - **A user's warning** is said on the user's row and under **Security › Warnings** (on top of Security, only while there
   is one); folded groups and roles do not repeat it (owner's decision). An administrator dismisses it (user's page, menus, "Dismiss all…" on the list after a question); it is gone for all of them until the user gets another role. Other problems (servers, cameras) are still
   marked on a folded row.

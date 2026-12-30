@@ -29,7 +29,7 @@ import { deviceKindPage, deviceGroupPage, whenGroupsChange, reloadGroups } from 
 import { rxPage, whenRulesChange } from './rules.js';
 import './alarmdefs.js';
 import './rulewiz.js'; // hangs its pages into rules.js
-import { unsavedDialog, closeDialogs, menuAt, divider, initials, said, tag, tags, rowKeys, brandMark } from './ui.js';
+import { unsavedDialog, closeDialogs, menuAt, dropTip, divider, initials, said, tag, tags, rowKeys, brandMark } from './ui.js';
 import { licensePage } from './licenses.js';
 import * as idp from './idp.js';
 import { dashboardsPage, dashboardPage, whenDashboardsChange } from './viewitems.js';
@@ -748,14 +748,11 @@ async function rights() {
 whenRefusedAsNoAdmin(() => { if (!S.viewingOnly) rights(); });
 whenSignedOut((said) => { if (S.user) { signedIn({}); get('session').then((session) => login(session, said), () => login({}, said)); } });
 // The kit takes a tip away when the pointer leaves its element. An element that is drawn anew or hidden under a pointer that
-// rests is never left, and its tip would lie over whatever comes next: it is told so then. For the life of the page.
+// rests is never left, and its tip would lie over whatever comes next. For the life of the page.
 setInterval(() => {
   const tip = document.querySelector('.ak-tip:popover-open');
   if (!tip || document.querySelector(`[aria-describedby="${tip.id}"]`)?.checkVisibility()) return;
-  const left = h('i', { hidden: true, 'data-tip': ' ' });
-  document.body.append(left);
-  left.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
-  left.remove();
+  dropTip();
 }, 500);
 (async () => {
   const back = cameBack();
