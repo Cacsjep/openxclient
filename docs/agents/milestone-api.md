@@ -1570,6 +1570,16 @@ only.
   `start.<Action>.<Param>` (`SetBookmark`: Header, Description, TimeBefore 10, TimeAfter 30, DeviceIds;
   `CreateLogEntry`: Text); then `stopRuleType` (event rule: None, Event, Timer; interval rule: None,
   TimeInterval).
+- [M] 2026-12-31: the `startActions` of a look-ahead (start: a user-defined event) are 36, and "Play audio <message> on
+  <devices> with <priority>" and "Send notification to <profile>" of the Management Client are not among them, although the
+  system has a notification profile. The page lists what the look-ahead offers, so it has neither. **A rule with these two
+  actions is not in `GET rules` and `GET rules?disabled` at all**: one the owner made in the Management Client (both actions,
+  switched on) was missing from both lists, read with an administrator's login, and nothing else said so. The product cannot
+  see or count such rules. Of the 20 rules the Management Client showed that day, REST listed 16; among the four missing is
+  Milestone's own "Default Play Audio on Request Rule", so Play audio alone hides a rule. Two of the missing have Send notification
+  as their only action (and an event that was deleted, which does not hide a rule: listed rules have such events too), so that
+  action alone hides one as well. Every missing rule has an action the look-ahead does not offer, and no listed rule has one.
+  [U] why Milestone leaves them out, and whether other actions do the same.
 - A recurring rule asks `schedule.Frequency` (Daily, Weekly, Monthly, MonthlyRelative), then
   `schedule.Frequency.<F>.Every` (int, default null), Weekly `.Days` (Sunday…Saturday, a `separator`),
   Monthly `.Day`, MonthlyRelative `.Day` (a weekday, Day, WeekDay, WeekendDay) and `.Offset`
