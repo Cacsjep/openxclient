@@ -7,6 +7,8 @@
 //! recording server, `connect`, `initialize`, `beginspeak`, one `speak` per piece of sound, `endspeak`,
 //! `uninitialize`. The connection has the state, so the requests are written here by hand. With the
 //! user's own token. [M] 2026 R2, 2026-12-31: heard on a real speaker (AGENTS.md 6.12).
+//! The same requests play a stored sound of XRules (xsounds.rs), on several speakers of one
+//! recording server at once and with the service's token.
 //!
 //! From the browser: binary messages of PCM, 16 bits little-endian, one channel, 8000 samples a
 //! second, at most `CHUNK_AT_MOST` bytes. To the browser: text `{"type":"speak","state":…,"text":…}`:
@@ -33,7 +35,7 @@ use crate::imageserver::{self, Io, Sound};
 use crate::live::{self, Allowed, Browser, Live};
 use crate::milestone::{Milestone, MsError};
 use crate::ptz::UserToken;
-use crate::recorders::{xml_escape, OwnToken};
+use crate::recorders::{xml_escape, OwnToken, Recorder};
 use crate::sound::{know, known, Known};
 
 /// How many talks one user may have open.
@@ -138,7 +140,7 @@ impl Speaks {
 
 /// Why there is no more talking.
 #[derive(Debug, Clone, PartialEq)]
-enum Ended {
+pub(crate) enum Ended {
     /// Asking again would give the same.
     Refused(String),
     /// The connection broke.
@@ -153,7 +155,7 @@ struct Answer {
 }
 
 /// The kept connection to a recording server, one request and its answer at a time.
-struct Wire {
+pub(crate) struct Wire {
     io: Box<dyn Io>,
     /// What was read and belongs to no answer yet.
     read: Vec<u8>,
@@ -224,8 +226,8 @@ impl Wire {
         Ok(Answer { status, body })
     }
 
-    /// Frees the speaker, whatever happened before; what does not work is only logged.
-    async fn free(&mut self, speaker: &str) {
+    /// Frees the speakers, whatever happened before; what does not work is only logged.
+    async fn free(&mut self, speakers: &[String]) {
         self.within = self.within.min(FREE_WITHIN);
         for method in ["endspeak", "uninitialize"] {
             let said = match self.post(method, None, &[]).await {
@@ -233,7 +235,7 @@ impl Wire {
                 Ok(answer) => format!("status {}", answer.status),
                 Err(why) => why,
             };
-            crate::warn!("the speaker may not be freed speaker={speaker} call={method} {}", crate::log::kv("said", &said));
+            crate::warn!("the speaker may not be freed speaker={} call={method} {}", speakers.join(","), crate::log::kv("said", &said));
         }
     }
 }
@@ -262,7 +264,7 @@ fn verdict(recorder: &str, answer: &Answer) -> Result<(), Ended> {
 }
 
 /// How much sound was handed to the recording server: packets, and bytes of PCM.
-type Count = Arc<(AtomicU64, AtomicU64)>;
+pub(crate) type Count = Arc<(AtomicU64, AtomicU64)>;
 
 /// Numbers the audio packets and gives each the time of its first sample: without gaps, counted
 /// from the first one.
@@ -283,13 +285,13 @@ impl Packets {
 }
 
 /// Everything said over an open connection, until `sound` has no sender left. `ready` is told once
-/// the recording server takes sound. The speaker is freed on the way out.
-async fn session(wire: &mut Wire, recorder: &str, speaker: &str, token: &str, sound: &mut mpsc::Receiver<Bytes>, ready: mpsc::Sender<()>, sent: &Count) -> Result<(), Ended> {
+/// the recording server takes sound. The speakers (at least one, each a GUID) are freed on the way out.
+pub(crate) async fn session(wire: &mut Wire, recorder: &str, speakers: &[String], token: &str, sound: &mut mpsc::Receiver<Bytes>, ready: mpsc::Sender<()>, sent: &Count) -> Result<(), Ended> {
     let connect = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><methodcall><token>{}</token></methodcall>", xml_escape(token));
     let answer = wire.post("connect", Some(XML), connect.as_bytes()).await.map_err(|why| unanswered(recorder, &why))?;
     verdict(recorder, &answer)?;
-    let spoken = speaking(wire, recorder, speaker, sound, ready, sent).await;
-    wire.free(speaker).await;
+    let spoken = speaking(wire, recorder, speakers, sound, ready, sent).await;
+    wire.free(speakers).await;
     spoken
 }
 
@@ -298,14 +300,16 @@ fn unanswered(recorder: &str, why: &str) -> Ended {
     Ended::Lost(format!("{recorder} did not answer the request to speak."))
 }
 
-async fn speaking(wire: &mut Wire, recorder: &str, speaker: &str, sound: &mut mpsc::Receiver<Bytes>, ready: mpsc::Sender<()>, sent: &Count) -> Result<(), Ended> {
-    // `speaker` is a GUID: `related_devices` takes nothing else.
+async fn speaking(wire: &mut Wire, recorder: &str, speakers: &[String], sound: &mut mpsc::Receiver<Bytes>, ready: mpsc::Sender<()>, sent: &Count) -> Result<(), Ended> {
+    // Each is a GUID: `related_devices` and the check of a rule take nothing else.
     for (method, exclusive) in [("initialize", ""), ("beginspeak", "<exclusive>yes</exclusive>")] {
         // Released meanwhile: the speaker is not taken any more.
         if sound.is_closed() && sound.is_empty() {
             return Ok(());
         }
-        let body = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?><methodcall><action>speak</action><devices><device><id>{}</id>{exclusive}</device></devices></methodcall>", xml_escape(speaker));
+        // [D] a list of devices, one `<device>` each.
+        let devices: String = speakers.iter().map(|speaker| format!("<device><id>{}</id>{exclusive}</device>", xml_escape(speaker))).collect();
+        let body = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?><methodcall><action>speak</action><devices>{devices}</devices></methodcall>");
         let answer = wire.post(method, Some(XML), body.as_bytes()).await.map_err(|why| unanswered(recorder, &why))?;
         verdict(recorder, &answer)?;
     }
@@ -315,7 +319,7 @@ async fn speaking(wire: &mut Wire, recorder: &str, speaker: &str, sound: &mut mp
     while let Some(chunk) = sound.recv().await {
         let bytes = chunk.len() as u64;
         let answer = wire.post("speak", Some(PACKET), &packets.next(chunk)).await.map_err(|why| {
-            crate::warn!("sound could not be sent speaker={speaker} {}", crate::log::kv("said", &why));
+            crate::warn!("sound could not be sent speaker={} {}", speakers.join(","), crate::log::kv("said", &why));
             Ended::Lost(format!("The connection to {recorder} was lost while talking."))
         })?;
         verdict(recorder, &answer)?;
@@ -323,6 +327,14 @@ async fn speaking(wire: &mut Wire, recorder: &str, speaker: &str, sound: &mut mp
         sent.1.fetch_add(bytes, Ordering::Relaxed);
     }
     Ok(())
+}
+
+/// A new connection to a recording server for the speak requests; the error is its sentence.
+pub(crate) async fn dial(live: &Live, r: &Recorder) -> Result<Wire, String> {
+    let (addresses, _) = live.recorders.addresses(r).await?;
+    let io = imageserver::dial(&addresses, &r.host, r.tls, live.recorders.trust(), live.pace.dial).await.map_err(|e| crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why))?;
+    let host = if r.host.contains(':') { format!("[{}]:{}", r.host, r.port) } else { format!("{}:{}", r.host, r.port) };
+    Ok(Wire::new(io, host, live.pace.dial))
 }
 
 struct Talker {
@@ -337,14 +349,11 @@ impl Talker {
         let live = &self.hub.live;
         let r = live.place_of("speakers", &self.speaker).await.map_err(|(_, text)| Ended::Lost(text))?.recorder;
         let own = OwnToken::get(&self.token).await.map_err(Ended::Lost)?;
-        let (addresses, _) = live.recorders.addresses(&r).await.map_err(Ended::Lost)?;
-        let io = imageserver::dial(&addresses, &r.host, r.tls, live.recorders.trust(), live.pace.dial).await.map_err(|e| {
+        let mut wire = dial(live, &r).await.map_err(|why| {
             live.forget(&self.speaker);
-            Ended::Lost(crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why))
+            Ended::Lost(why)
         })?;
-        let host = if r.host.contains(':') { format!("[{}]:{}", r.host, r.port) } else { format!("{}:{}", r.host, r.port) };
-        let mut wire = Wire::new(io, host, live.pace.dial);
-        match session(&mut wire, &r.name, &self.speaker, &own.token, &mut sound, ready, &self.sent).await {
+        match session(&mut wire, &r.name, std::slice::from_ref(&self.speaker), &own.token, &mut sound, ready, &self.sent).await {
             Err(Ended::Token(text)) => {
                 own.refused().await;
                 Err(Ended::Lost(text))
@@ -492,7 +501,7 @@ async fn serve(hub: Arc<Speaks>, socket: WebSocket, who: String, token: UserToke
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::imageserver::{samples, Client, Event};
 
@@ -516,7 +525,7 @@ mod tests {
 
     /// A recording server: answers each request with what `answer` says of its method, until the
     /// connection ends. Gives what it was asked, as (head, body).
-    async fn recorder(answer: fn(&str) -> (u16, &'static str)) -> (Wire, tokio::task::JoinHandle<Vec<(String, Vec<u8>)>>) {
+    pub(crate) async fn recorder(answer: fn(&str) -> (u16, &'static str)) -> (Wire, tokio::task::JoinHandle<Vec<(String, Vec<u8>)>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -556,12 +565,12 @@ mod tests {
         drop(sound);
         let (ready, mut readied) = mpsc::channel(1);
         let sent = Count::default();
-        let ended = session(&mut wire, "Recorder", SPEAKER, "TOKEN#a&b#", &mut sounds, ready, &sent).await;
+        let ended = session(&mut wire, "Recorder", &[SPEAKER.to_string()], "TOKEN#a&b#", &mut sounds, ready, &sent).await;
         drop(wire);
         (ended, readied.try_recv().is_ok(), server.await.unwrap())
     }
 
-    fn methods(asked: &[(String, Vec<u8>)]) -> Vec<&str> {
+    pub(crate) fn methods(asked: &[(String, Vec<u8>)]) -> Vec<&str> {
         asked.iter().map(|(head, _)| head.split("methodcall=").nth(1).unwrap().split(' ').next().unwrap()).collect()
     }
 

@@ -908,6 +908,12 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
 
 **Recorded metadata (`metadata.rs`)** [M] 2026 R2, 2026-12-20, an AXIS camera:
 
+- **A sound on several speakers (`xsounds.rs`)**: `initialize` and `beginspeak` name every speaker of one recording server in
+  `<devices>`, one `<device>` each ([D] the same page), with the token of the service account; the sound goes in pieces of 320
+  samples, one each 40 ms. [M] 2026 R2, 2026-12-31: a rule of the owner played an uploaded sound on a real speaker. [U] several
+  speakers in one request against a real recording server (seen against the stand-in of the tests only); whether after a 409
+  that names one device the others are spoken to (the whole connection is taken as refused); how much sound a recording server
+  buffers.
 - The same protocol with the id of the **metadata device** in `connect` (with `multipartdata`) and `goto`. An answer is a group
   of packets as for video: here 11 in 1.1 s while something moved, else one or two every 2 s. `Prev`, `Current`, `Next` as for
   video; at the newest group `Next` equals `Current`. `next` works too.
@@ -1643,6 +1649,15 @@ only.
   `Milestone::look_up`); another failure is not kept. [M] `GET eventTypes` lists every other event
   type of the rules of the test system (516 types, about 400 KB, 0.1 to 0.3 s); it is read once and
   kept 5 minutes, read with the service account (`event_types`), and `event_name` takes a name from it first.
+- **What no longer exists** is a link of the type `unknown` that is neither a built-in id (`BUILT_IN`) nor a plug-in
+  kind or item (`unknown_links`; a deleted device, preset, patrolling or time profile comes back so). A save of a rule
+  (`PUT` with `{rule}`, `replace`) leaves it out of every list; a single link to it, or event sources with nothing left,
+  refuses the save. Every other `unknown` link is written as stored and checked as one of the first kind its definition
+  names. Nothing is taken for gone while the plug-in items cannot be read. What is gone is what the page was told has no name
+  (`names_and_why`). Only the save of an administrator removes: to anybody else what they may not see reads the same, so
+  their save is refused with a sentence. Create, copy and import remove nothing. [U]
+  whether Milestone takes a kept `unknown` link in a write or a look-ahead; [U] a plug-in that was uninstalled while its
+  rules stayed reads like a deleted item, so its sources would be removed.
 - `GET /api/rules` (the list) hands every rule over as stored (without `relations` and keys named
   like a secret) with `names` (one `names_and_why` over the links of all rules), `events` (the start and
   stop event types of all rules from the kept `eventTypes`; one it does not list is "Unknown event",

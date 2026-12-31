@@ -571,6 +571,11 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("GET", "/api/hook/{key}", "a foreign program calls it, with the secret address of a rule"),
     ("POST", "/api/hook/{key}", "a foreign program calls it, with the secret address of a rule"),
     ("GET", "/api/xrules/live", "a socket"),
+    ("GET", "/api/xrules/sounds", "the sounds a person picks on the canvas of a rule"),
+    ("POST", "/api/xrules/sounds", "takes the samples of a sound the page made of a file a person chose"),
+    ("PUT", "/api/xrules/sounds/{id}", "a change: stage 3"),
+    ("DELETE", "/api/xrules/sounds/{id}", "a change: stage 3"),
+    ("GET", "/api/xrules/sounds/{id}/audio", "a file"),
     // Data points
     ("POST", "/api/points", "a change: stage 3"),
     ("PUT", "/api/points/{id}", "a change: stage 3"),

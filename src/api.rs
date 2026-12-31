@@ -90,6 +90,7 @@ pub(crate) mod viewonly;
 mod walls;
 mod warnings;
 mod xrules;
+mod xsounds;
 
 // What a rule of XRules does at Milestone, as the routes do it (xengine.rs).
 pub(crate) use bookmarks::add as add_bookmark;
@@ -4079,6 +4080,9 @@ pub fn routes() -> Router<App> {
         .route("/api/xrules/metadata/sends", post(xrules::metadata_sends))
         .route("/api/xrules/metadata/find", post(xrules::metadata_find))
         .route("/api/xrules/metadata/try", post(xrules::metadata_try))
+        .route("/api/xrules/sounds", get(xsounds::list).post(xsounds::create).layer(axum::extract::DefaultBodyLimit::max(xsounds::BODY_AT_MOST)))
+        .route("/api/xrules/sounds/{id}", put(xsounds::rename).delete(xsounds::remove))
+        .route("/api/xrules/sounds/{id}/audio", get(xsounds::audio))
         .route("/api/hook/{key}", get(xrules::hook).post(xrules::hook))
         .route("/api/tiles/{key}/{look}/{z}/{x}/{file}", get(smarttiles::tile))
         .route("/api/points", get(points::list).post(points::create))
@@ -12309,6 +12313,58 @@ mod tests {
         let told: Vec<(&str, bool)> = audit.iter().map(|(action, _, ok)| (action.as_str(), *ok)).collect();
         assert_eq!(told, [("XRule button pressed", false), ("XRule button pressed", true), ("XRules run log cleared", true), ("XRule button pressed", true), ("XRule button pressed", false)], "{audit:?}");
         assert_eq!(audit[2].1, "1 row");
+    }
+
+    #[tokio::test]
+    async fn sounds_are_for_administrators_checked_audited_heard_and_kept_while_a_rule_plays_them() {
+        let (app, at) = served("sounds-routes", None, true).await;
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
+        let (json, me) = (("Content-Type", "application/json"), [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")]);
+        let bytes = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/octet-stream")];
+        assert_eq!(ask(at, "GET", "/api/xrules/sounds", &[("Cookie", "oxc_session=plain"), json], "").await, (403, ADMIN_ONLY.into()));
+        // Zeros are samples of silence, and a text the helper can send.
+        let silence = |length: usize| "\0".repeat(length);
+        let add = |name: &str, length: usize| {
+            let (path, body) = (format!("/api/xrules/sounds?name={name}"), silence(length));
+            async move { ask(at, "POST", &path, &bytes, &body).await }
+        };
+        assert_eq!(add("Bell", 0).await, (400, "The sound is empty.".into()));
+        assert_eq!(add("Bell", 3).await, (400, "This is not a sound: each of its samples has two bytes.".into()));
+        assert_eq!(add("Bell", 480_002).await, (400, "A sound is at most 30 seconds long.".into()));
+        assert_eq!(add("", 2).await, (400, "A sound needs a name of up to 60 characters.".into()));
+        assert_eq!(ask(at, "POST", "/api/xrules/sounds?name=Bell", &me, "ab").await.0, 415);
+        let (status, made) = add("Bell", 51_200).await;
+        assert_eq!(status, 200, "{made}");
+        let id = serde_json::from_str::<Value>(&made).unwrap()["sound"]["id"].as_str().unwrap().to_string();
+        assert_eq!(add("BELL", 2).await, (409, "A sound named “BELL” exists already.".into()));
+        assert_eq!(add("Longest", 480_000).await.0, 200);
+
+        let rule = serde_json::from_value(json!({ "name": "Gate", "nodes": [{ "id": "s", "x": 0, "y": 0, "kind": "playsound", "sound": id }] })).unwrap();
+        let rule = app.xrules.save(rule).unwrap();
+        let (_, listed) = ask_json(at, "GET", "/api/xrules/sounds", &me, "").await;
+        assert_eq!(listed["limits"], json!({ "sounds": 50, "seconds": 30 }));
+        let bell = &listed["sounds"][0];
+        assert_eq!((&bell["name"], &bell["seconds"], &bell["bytes"], &bell["usedBy"]), (&json!("Bell"), &json!(3.2), &json!(51_200), &json!([{ "id": rule.id, "name": "Gate" }])));
+        assert_eq!(bell.as_object().unwrap().len(), 6, "no samples in the list: {bell}");
+
+        let one = format!("/api/xrules/sounds/{id}");
+        assert_eq!(ask(at, "PUT", &one, &me, &json!({ "name": "longest" }).to_string()).await, (409, "A sound named “longest” exists already.".into()));
+        assert_eq!(ask_json(at, "PUT", &one, &me, &json!({ "name": "Gong" }).to_string()).await.1["sound"]["name"], json!("Gong"));
+        let (status, head, body) = ask_whole(at, "GET", &format!("{one}/audio"), &me[..1], "").await;
+        assert_eq!((status, header(&head, "content-type"), header(&head, "cache-control"), header(&head, "x-content-type-options")), (200, Some("audio/wav"), Some("private, no-cache"), Some("nosniff")), "{head}");
+        assert_eq!(body.len(), 44 + 51_200);
+
+        assert_eq!(ask(at, "DELETE", &one, &me[..1], "").await, (409, "This sound is used by the rule “Gate”. Take it out of the rule first.".into()));
+        app.xrules.remove(rule.id).unwrap();
+        assert_eq!(ask(at, "DELETE", &one, &me[..1], "").await.0, 200);
+        assert_eq!(ask(at, "GET", &format!("{one}/audio"), &me[..1], "").await.0, 404);
+        for n in 1..50 {
+            app.store.try_add_sound(&crate::xsounds::Sound { id: uuid::Uuid::new_v4(), name: format!("Sound {n}"), bytes: 2, modified: chrono::Utc::now() }, &[0, 0]).unwrap();
+        }
+        assert_eq!(add("Too-much", 2).await, (409, "There are 50 sounds already, the most there may be.".into()));
+        for (action, ok) in [("Sound added", 2), ("Sound renamed", 1), ("Sound deleted", 1)] {
+            assert_eq!(app.store.audit_page(action, 0, 100).0.iter().filter(|a| a.success).count(), ok, "{action}");
+        }
     }
 
     #[tokio::test]

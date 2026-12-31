@@ -23,6 +23,7 @@ const WORDS = {
   bookmark: 'mark recording',
   trigger: 'alarm raise milestone rule',
   output: 'relay door gate light siren set an output',
+  playsound: 'audio speaker loudspeaker horn announcement siren doorbell wav mp3',
   record: 'recording start stop video manual rec',
   point: 'counter count increment variable set write modbus plc register coil relay connector opc ua opcua node',
   http: 'webhook api rest call notify outgoing url',

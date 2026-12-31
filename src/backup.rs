@@ -51,6 +51,7 @@ pub const TABLES: &[(&str, Policy)] = &[
     ("points", Policy::Back),
     ("connectors", Policy::Back),
     ("xrules", Policy::Back),
+    ("sounds", Policy::Back),
     ("walls", Policy::Back),
     ("dashboards", Policy::Back),
     ("alarm_views", Policy::Back),

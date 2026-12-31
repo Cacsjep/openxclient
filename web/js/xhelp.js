@@ -8,7 +8,7 @@
 // { snip } (text with a button that copies it), { code } (text without one), { marked: [string | { name, text }] },
 // { gets: [[name, value or null]] }, { pair: [left blocks, right blocks] }, { lim }. A rich text is a string with `code`
 // and **strong** marks, or a list of such strings and { code } for what somebody typed.
-import { pathOk } from './xcheck.js';
+import { pathOk, SPEAKERS_AT_MOST } from './xcheck.js';
 
 /** Every number of the help, each with what it mirrors in the service. */
 export const N = {
@@ -441,6 +441,12 @@ export const HELP = {
       { quiet: 'The camera’s setting “Stop a manual recording after” ends it earlier when its time is shorter. It is done with the service account.' },
     ],
     limits: () => [{ lim: `For: 1 to ${N.recordFor} s.` }],
+  },
+  playsound: {
+    doc: 'the-nodes',
+    does: () => [{ p: 'Plays one of your sounds on the chosen speakers.' }],
+    use: () => [{ p: 'Sounds are uploaded under **XRules**, **Sounds**.' }],
+    limits: () => [{ lim: `Up to ${SPEAKERS_AT_MOST} speakers.` }],
   },
   trigger: {
     doc: 'the-nodes',

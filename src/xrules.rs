@@ -38,6 +38,8 @@ const LABEL_AT_MOST: usize = 60;
 const JOINED_AT_MOST: u32 = 8;
 /// Conditions of "Only if", in the inputs 1 to this.
 const CONDITIONS_AT_MOST: u32 = 4;
+/// Speakers one "Play a sound" node plays on.
+const SPEAKERS_AT_MOST: usize = 16;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -193,6 +195,14 @@ pub enum Kind {
     MqttSend(Box<xmqtt::Sending>),
     /// Sends an email, with pictures of cameras (xmail.rs).
     Email(Box<xmail::Sending>),
+    /// Plays a stored sound on speakers of Milestone (xsounds.rs).
+    PlaySound {
+        /// The id of the sound.
+        #[serde(default)]
+        sound: String,
+        #[serde(default)]
+        speakers: Vec<String>,
+    },
     /// Starts when a metadata device sends what is chosen (xmeta.rs).
     Metadata(Box<xmeta::Watch>),
     /// Starts when somebody presses it on the page of the rule.
@@ -390,6 +400,7 @@ fn kind_name(kind: &Kind) -> &'static str {
         Kind::Mqtt(_) => "MQTT message arrives",
         Kind::MqttSend(_) => "Send MQTT message",
         Kind::Email(_) => "Send email",
+        Kind::PlaySound { .. } => "Play a sound",
         Kind::Metadata(_) => "Metadata arrives",
         Kind::Button {} => "Button",
         Kind::Changed { .. } => "Data point changes",
@@ -447,7 +458,7 @@ pub(crate) fn words(node: &Node) -> String {
 }
 
 pub(crate) fn is_action(kind: &Kind) -> bool {
-    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::MqttSend(_) | Kind::Email(_))
+    matches!(kind, Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::MqttSend(_) | Kind::Email(_) | Kind::PlaySound { .. })
 }
 
 fn is_state(kind: &Kind) -> bool {
@@ -623,6 +634,8 @@ fn lacks(kind: &Kind) -> Option<&'static str> {
         Kind::Point { point, .. } | Kind::Compare { point, .. } => (point.is_empty(), "a data point"),
         Kind::Changed { point, .. } if point.is_empty() => (true, "a data point"),
         Kind::Changed { name, .. } => (name.is_empty(), "a name for its value"),
+        Kind::PlaySound { sound, .. } if sound.is_empty() => (true, "a sound"),
+        Kind::PlaySound { speakers, .. } => (speakers.is_empty(), "a speaker"),
         _ => (false, ""),
     };
     empty.then_some(what)
@@ -690,6 +703,23 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
             seconds(*after, 0, 3600, name)
         }
         Kind::Trigger { event } => chosen(event, "user-defined event", name),
+        Kind::PlaySound { sound, speakers } => {
+            chosen(sound, "sound", name)?;
+            if speakers.len() > SPEAKERS_AT_MOST {
+                return Err(format!("\"{name}\" plays on at most {SPEAKERS_AT_MOST} speakers."));
+            }
+            for speaker in speakers.iter_mut() {
+                chosen(speaker, "speaker", name)?;
+                if speaker.is_empty() {
+                    return Err(format!("The speaker of \"{name}\" is not valid."));
+                }
+            }
+            let mut seen = HashSet::new();
+            if !speakers.iter().all(|speaker| seen.insert(speaker.as_str())) {
+                return Err(format!("A speaker of \"{name}\" is chosen twice."));
+            }
+            Ok(())
+        }
         Kind::Output { output, .. } => chosen(output, "output", name),
         Kind::Record { camera, on, for_s } => {
             chosen(camera, "camera", name)?;
@@ -1636,7 +1666,7 @@ impl Memory {
                     None => send(rule, node, run, line),
                 }
             }
-            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::MqttSend(_) | Kind::Email(_) => {
+            Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::MqttSend(_) | Kind::Email(_) | Kind::PlaySound { .. } => {
                 if !run.actions.contains(&node.id) {
                     run.passed.push(node.id.clone());
                     run.actions.push(node.id.clone());
@@ -1858,6 +1888,34 @@ mod tests {
         lacks(rule(vec![event("a"), node("j", 0, json!({ "kind": "all", "within": 5 })), mark("m", 0)], &[("a", "j", 0), ("j", "m", 0)]), "\"All within\" needs at least two events.");
         lacks(through(json!({ "kind": "only" })), "\"Only if\" needs a condition.");
         lacks(rule(vec![night("s", &[]), node("o", 0, json!({ "kind": "only" })), mark("m", 0)], &[("s", "o", 1), ("o", "m", 0)]), "\"Only if\" needs an event.");
+    }
+
+    #[test]
+    fn a_play_a_sound_node_is_read_back_checked_and_says_what_it_lacks() {
+        let made = node("s", 0, json!({ "kind": "playsound", "sound": CAM.to_uppercase(), "speakers": [format!(" {} ", CAM.to_uppercase())] }));
+        let mut r = rule(vec![event("a"), made], &[("a", "s", 0)]);
+        assert_eq!(r.tidy_and_check(), Ok(()));
+        let written = serde_json::to_value(&r.nodes[1]).unwrap();
+        assert_eq!((&written["kind"], &written["sound"], &written["speakers"]), (&json!("playsound"), &json!(CAM.to_lowercase()), &json!([CAM.to_lowercase()])));
+        assert_eq!(serde_json::from_value::<Node>(written).unwrap(), r.nodes[1]);
+        let many: Vec<String> = (0..17).map(|n| format!("c11c11cc-111c-cccc-1111-{n:012}")).collect();
+        let refused = [
+            (json!(["x"]), "The speaker of \"Play a sound\" is not valid."),
+            (json!([""]), "The speaker of \"Play a sound\" is not valid."),
+            (json!([CAM, CAM.to_uppercase()]), "A speaker of \"Play a sound\" is chosen twice."),
+            (json!(many), "\"Play a sound\" plays on at most 16 speakers."),
+        ];
+        for (speakers, said) in refused {
+            let mut r = rule(vec![event("a"), node("s", 0, json!({ "kind": "playsound", "sound": CAM, "speakers": speakers }))], &[("a", "s", 0)]);
+            r.enabled = false;
+            assert_eq!(r.tidy_and_check(), Err(said.to_string()));
+        }
+        for (body, said) in [(json!({ "kind": "playsound" }), "\"Play a sound\" needs a sound."), (json!({ "kind": "playsound", "sound": CAM }), "\"Play a sound\" needs a speaker.")] {
+            let mut r = rule(vec![event("a"), node("s", 0, body)], &[("a", "s", 0)]);
+            assert_eq!(r.tidy_and_check(), Err(said.to_string()));
+            r.enabled = false;
+            assert_eq!(r.tidy_and_check(), Ok(()), "{said}");
+        }
     }
 
     #[test]

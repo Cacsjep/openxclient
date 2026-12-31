@@ -236,7 +236,8 @@ export function connectorProblems(host, port, statusTopic = '', mail = null) {
 }
 
 // The kinds by what Save asks of their wires (xrules.rs `completeness`).
-const ACTIONS = ['wall', 'bookmark', 'trigger', 'output', 'record', 'point', 'mqttSend', 'email', 'http'];
+export const SPEAKERS_AT_MOST = 16; // of "Play a sound"
+const ACTIONS = ['wall', 'bookmark', 'trigger', 'output', 'playsound', 'record', 'point', 'mqttSend', 'email', 'http'];
 const ONE_EVENT = [...ACTIONS, 'once', 'wait', 'quiet'];
 const JOINS = ['all', 'any', 'order'];
 
@@ -328,6 +329,7 @@ export function problems(node, nodes = [], stored) {
       range('before', node.before, 0, 3600, 'The seconds are from 0 to 3600.');
       range('after', node.after, 0, 3600, 'The seconds are from 0 to 3600.');
       break;
+    case 'playsound': bad('speakers', (node.speakers?.length || 0) > SPEAKERS_AT_MOST ? `An action plays on at most ${SPEAKERS_AT_MOST} speakers.` : ''); break;
     case 'record': range('for', node.for, 1, 86400, 'The seconds are from 1 to 86400.'); break;
     case 'trigger': {
       const waits = node.event && nodes.some((n) => n.kind === 'event' && (n.event === node.event || (n.sources || []).some((s) => s.type === 'userDefinedEvents' && s.id === node.event)));

@@ -41,4 +41,11 @@ assert.ok(resampler(44100)(new Float32Array(4410)).every((v) => v === 0), 'silen
   assert.deepEqual([...bytes.subarray(600, 602)], [300 & 255, 300 >> 8], 'bytes: little-endian');
 }
 
+// A whole file at once, as a sound is uploaded (xsounds.js): half a minute is 480000 bytes.
+{
+  const bytes = new Uint8Array(pcm(resampler(48000)(new Float32Array(48000 * 30).fill(1))));
+  assert.equal(bytes.length, 480000, 'long: length');
+  assert.deepEqual([...bytes.subarray(479998)], [255, 127], 'long: the last sample');
+}
+
 console.log('speak-check: all is well');

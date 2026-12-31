@@ -19,6 +19,7 @@ import { needForums, renameForum, deleteForum, loadForums, forumWay } from './fo
 import { needXRules, loadXRules, loadPoints, loadConnectors, ruleActions } from './xstore.js';
 import { connectorActions, editConnector } from './xconnectors.js';
 import { pointActions, editPoint } from './xpoints.js';
+import { addSound } from './xsounds.js';
 import { serversData, failoverGroupOf, reachOf, newFailoverGroup, deleteFailoverGroup } from './servers.js';
 
 const CAM_WORD = { offline: 'offline', unlicensed: 'not licensed', disabled: 'disabled', unknown: 'unknown' };
@@ -464,7 +465,7 @@ function activate(n) {
   if (n.kind === 'camera' || n.kind === 'device') return go(n.key);
   if (n.kind === 'user' || n.kind === 'role' || n.kind === 'page' || n.kind === 'work' || n.kind === 'server' || n.kind === 'rxitem' || n.kind === 'dash' || n.kind === 'alarmview' || n.kind === 'overlay' || n.kind === 'forum' || n.kind === 'map' || n.kind === 'tiles' || n.kind === 'xrule' || n.kind === 'xpoint' || n.kind === 'xconnector') return go(n.key);
   // A folder opens its list on the right and its children here.
-  if (n.kind === 'roles' || n.kind === 'groups' || n.kind === 'works' || n.kind === 'status' || n.kind === 'hardware' || n.kind === 'devkind' || n.kind === 'devgroup' || n.kind === 'serverfolder' || n.kind === 'fogroup' || n.kind === 'rxkind' || n.kind === 'xrfolder' || n.kind === 'xpoints' || n.kind === 'xconnectors' || n.kind === 'dashboards' || n.kind === 'alarmviews' || n.kind === 'overlays' || n.kind === 'forums' || n.kind === 'mapsroot' || n.kind === 'maplist' || (n.kind === 'category' && n.key.startsWith('users:'))) {
+  if (n.kind === 'roles' || n.kind === 'groups' || n.kind === 'works' || n.kind === 'status' || n.kind === 'hardware' || n.kind === 'devkind' || n.kind === 'devgroup' || n.kind === 'serverfolder' || n.kind === 'fogroup' || n.kind === 'rxkind' || n.kind === 'xrfolder' || n.kind === 'xpoints' || n.kind === 'xconnectors' || n.kind === 'xsounds' || n.kind === 'dashboards' || n.kind === 'alarmviews' || n.kind === 'overlays' || n.kind === 'forums' || n.kind === 'mapsroot' || n.kind === 'maplist' || (n.kind === 'category' && n.key.startsWith('users:'))) {
     if (current === n.key) return toggle(n); // a second press folds it again
     open.add(n.key);
     return go(n.key);
@@ -556,6 +557,7 @@ function actions(n) {
     case 'xpoint': return own && n.point ? pointActions(n.point) : []; // one of a connector is only read
     case 'xconnectors': return [own && { label: 'New connector', icon: 'plus', run: () => editConnector(null) }];
     case 'xconnector': return own ? connectorActions(n.connector) : [];
+    case 'xsounds': return [own && { label: 'Add sound…', icon: 'plus', run: () => addSound() }];
     case 'dashboards': case 'dash': case 'alarmviews': case 'alarmview': case 'overlays': case 'overlay': case 'forums': case 'forum': case 'mapsroot': case 'maplist': case 'map': case 'tiles': return S.admin ? viewItemActions(n) : [];
     case 'hardware': return devadmin.hardwareActions(n.hardware); // asks Milestone first what this hardware can do
     case 'devkind': return [can('management') && { label: 'New group…', icon: 'plus', run: () => devadmin.newGroup(n.devKind) }];

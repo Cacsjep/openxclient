@@ -10,6 +10,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Added
 
 - **Talk through a speaker**: Talk through the speaker of a live camera with the microphone of your computer; see the docs for the limits.
+- **Play a sound**: XRules keeps sounds you upload, and a rule plays one on the speakers you choose; see the docs for the limits.
 - **Forums**: Write to each other in forums for the roles you choose, with threads, to-dos, pictures, links to cameras and other things, and mentions that tell people at once; see the docs for the limits.
 - **OpenXClient users**: The Overview also shows administrators who uses OpenXClient now, beside the users of the Smart Client and the Management Client.
 - **Certificate Status**: See on the Overview until when the certificates of Milestone's servers and services are valid; see the docs for the limits.
@@ -19,6 +20,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Changed
 
 - **Overview tidied**: The Overview shows all servers in one card with their storages line by line, and who is connected in one list.
+- **Choosing devices**: The dialog that chooses devices has one tab for each kind, with its groups on top.
 - **XRules pages tidied**: Data points keep their names while the table scrolls sideways, connector states are short, and the dialogs look alike.
 
 ### Fixed
@@ -26,6 +28,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Old values are marked**: Values and connector states that can no longer be read are dimmed instead of looking current.
 - **XRules**: A rule paused by a flood of events still carries out what comes after a wait, one busy rule no longer fills the log and Activity, a write to a device that is not connected fails at once, and editing is no longer disturbed by a save or a failing connector.
 - **Viewing**: An alarm the open alarm view does not show is announced again, replacing an object model leaves search and watches on, and exports, time-lapses and object searches get past a slow close or a dropped connection.
+- **Rules**: A rule that names devices that no longer exist can be saved again and loses them, and the ONVIF check finds a microphone and a speaker that the video profiles do not name.
 - **Tidier pages**: Delete buttons look the same everywhere, a red bin or a red button, Tile Servers shows what can be switched, and a very short time-lapse says its length in tenths of a second.
 
 ## [1.6.0] - 2026-12-30

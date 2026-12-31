@@ -53,6 +53,7 @@ mod sysstatus;
 mod tls;
 mod wall;
 mod xrules;
+mod xsounds;
 mod win;
 mod windows_login;
 mod xengine;

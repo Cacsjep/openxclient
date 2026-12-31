@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { bare, isStep, restored, keeps, draftOf, retype, connectorFields, unstored, typedInto } from '../web/js/xsecret.js';
-import { differs, switched, connectorShape, clockOffset, missed, asOld, OLD_AFTER } from '../web/js/xwords.js';
+import { differs, switched, connectorShape, clockOffset, missed, asOld, OLD_AFTER, playWords, soundBytes } from '../web/js/xwords.js';
 import { wiringLacks, unfinished, rangeSays, nextRange } from '../web/js/xcheck.js';
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
 import { nodeWords } from '../web/js/xcanvas.js';
@@ -262,6 +262,19 @@ assert.deepEqual(bad({ kind: 'compare', is: 'above', value: 2e12 }), ['value']);
 assert.deepEqual(bad({ kind: 'compare', is: 'exactly', text: 'x'.repeat(201) }), ['text']);
 assert.deepEqual(bad({ kind: 'trigger', event: 'e1' }, [{ kind: 'event', event: 'e1' }]), ['event']);
 assert.deepEqual(bad({ kind: 'button', label: 'x'.repeat(61) }), ['label']);
+
+// ---------- "Play a sound"
+assert.equal(playWords('Doorbell', 1, 'Gate speaker'), 'Play Doorbell on Gate speaker');
+assert.equal(playWords('Doorbell', 3, 'Gate speaker'), 'Play Doorbell on 3 speakers');
+assert.equal(playWords(undefined, 1, 'Gate speaker'), '');
+assert.equal(playWords('Doorbell', 0, ''), '');
+const play = (patch) => ({ id: 'n1', kind: 'playsound', sound: 's1', speakers: ['a'], ...patch });
+assert.deepEqual(nodeWords(play({ sound: '', speakers: [] })), { title: 'Play a sound', lines: ['Choose a sound', 'Choose a speaker'], missing: true });
+assert.deepEqual(nodeWords(play({ label: 'Play Doorbell on Gate speaker' })), { title: 'Play Doorbell on Gate speaker', lines: [], missing: false });
+assert.deepEqual(problems(play({ speakers: Array(17).fill('a') })).map((p) => p.field), ['speakers']);
+assert.equal(wiringLacks(play(), []), 'Wire an event into it');
+// Two channels become their mean, little-endian.
+assert.deepEqual([...new Uint8Array(soundBytes([Float32Array.of(1, 1), Float32Array.of(0, -1)], 8000))], [0, 64, 0, 0]);
 
 console.log('XRules checks: in order.');
 

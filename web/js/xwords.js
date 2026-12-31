@@ -2,6 +2,20 @@
 // the lines of a run that is shown again. The days of a rule are 1 (Monday) to 7,
 // as the service has them.
 import { dayWord } from './util.js';
+import { resampler, pcm } from './speak.js';
+
+/** What "Play a sound" is called once its sound and speakers have names, else ''. `speaker` is the name of the only one. */
+export function playWords(sound, count, speaker) {
+  const on = count > 1 ? `${count} speakers` : count === 1 ? speaker : '';
+  return sound && on ? `Play ${sound} on ${on}` : '';
+}
+
+/** A decoded file (`channels` of samples at `rate`) as a sound is stored: one channel, 8000 Hz, 16 bits little-endian. */
+export function soundBytes(channels, rate) {
+  const mixed = new Float32Array(channels[0].length);
+  for (const channel of channels) for (let i = 0; i < mixed.length; i += 1) mixed[i] += channel[i] / channels.length;
+  return pcm(resampler(rate)(mixed));
+}
 
 export const copyOf = (x) => JSON.parse(JSON.stringify(x));
 /**

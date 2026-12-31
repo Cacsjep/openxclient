@@ -37,6 +37,7 @@ fn fill(store: &Store) -> Ids {
         }
     }
     store.run_sql("INSERT INTO map_pictures(id, mime, data) VALUES('p', 'image/png', x'89504e47')");
+    store.try_add_sound(&crate::xsounds::Sound { id: Uuid::new_v4(), name: "Bell".into(), bytes: 4, modified: Utc::now() }, &[1, 0, 2, 0]).unwrap();
     let mut tile = TileServer { name: "Tiles".into(), ..Default::default() };
     store.try_change_tile_servers(None, &mut [(&mut tile, KeyChange::Set("Tile-Key-1".into()))]).unwrap();
     let mut assistant = Assistant { name: "Model".into(), ..Default::default() };
@@ -156,6 +157,7 @@ fn a_backup_restored_on_another_computer_brings_everything_and_seals_the_secrets
     assert_eq!(rows(&restored), before);
     assert_eq!(restored.rows("open_tasks"), 1);
     assert_eq!(restored.rows("xrule_log"), 0);
+    assert_eq!(restored.sounds().iter().map(|s| restored.sound_audio(s.id)).collect::<Vec<_>>(), [Some(("Bell".to_string(), vec![1, 0, 2, 0]))]);
     assert_eq!(secrets_of(&restored, &ids), SECRETS);
     assert_eq!(restored.connection().unwrap().password.as_deref(), Some("Other-Pw-7722"));
     assert_eq!(restored.setting("port").as_deref(), Some("7001"));

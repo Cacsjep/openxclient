@@ -24,6 +24,7 @@ use crate::api::Why;
 use crate::connectors::{Connector, Connectors, Doing};
 use crate::events::Event;
 use crate::milestone::Milestone;
+use crate::models::cut;
 use crate::points::{Change, Now, Point, PointKind, Points, Reads, Refused as PointRefused, State, What};
 use crate::ptz::UserToken;
 use crate::recorders::Recorders;
@@ -687,6 +688,8 @@ pub struct XRules {
     writers: Mutex<HashMap<Uuid, Writer>>,
     /// The cameras that record for a while.
     recordings: crate::xrecord::Recordings,
+    /// The sounds that play.
+    player: crate::xsounds::Player,
     /// A rule, a connector or a point of one changed: the reading of Modbus devices and the following of metadata
     /// devices look which there are.
     poll: Notify,
@@ -706,6 +709,8 @@ impl XRules {
         }
         let recordings = crate::xrecord::Recordings::new(store.clone(), live.clone(), service_token(recorders.clone()));
         let changes = Mutex::new(Some(points.changes()));
+        let sockets = crate::live::Sockets::default();
+        let player = crate::xsounds::Player::new(live.clone(), service_token(recorders.clone()), sockets.clone());
         Arc::new(XRules {
             store,
             conn,
@@ -727,12 +732,13 @@ impl XRules {
             running: Arc::new(Semaphore::new(RUNS_AT_ONCE)),
             runs: Mutex::new(HashMap::new()),
             pages: Mutex::new(HashMap::new()),
-            sockets: crate::live::Sockets::default(),
+            sockets,
             modbus: xmodbus::Devices::default(),
             again: Mutex::new(HashSet::new()),
             links: Mutex::new(HashMap::new()),
             writers: Mutex::new(HashMap::new()),
             recordings,
+            player,
             poll: Notify::new(),
         })
     }
@@ -794,6 +800,12 @@ impl XRules {
         let topics = self.points.topics();
         rule.check_heard(&topics).map_err(Refused::Invalid)?;
         rule.seal_secrets().map_err(Refused::Store)?;
+        if rule.enabled {
+            let gone = rule.nodes.iter().find(|n| matches!(&n.kind, Kind::PlaySound { sound, .. } if Uuid::parse_str(sound).is_ok_and(|id| !self.store.sounds().iter().any(|s| s.id == id))));
+            if let Some(node) = gone {
+                return Err(Refused::Invalid(format!("The sound of \"{}\" no longer exists. Choose another.", title(node))));
+            }
+        }
         {
             let held = self.held();
             if !held.contains_key(&rule.id) && held.len() >= RULES_AT_MOST {
@@ -855,6 +867,14 @@ impl XRules {
     /// The name of a rule that writes, compares or waits for the data point, when one does.
     pub fn uses_point(&self, id: Uuid) -> Option<String> {
         self.list().into_iter().find(|r| r.nodes.iter().any(|n| point_of(n) == Some(id))).map(|r| r.name)
+    }
+
+    /// The rules, on or off, with a node that plays the sound, by name.
+    pub fn uses_sound(&self, id: Uuid) -> Vec<(Uuid, String)> {
+        let id = id.to_string();
+        let mut rules: Vec<(Uuid, String)> = self.held().values().filter(|l| l.rule.nodes.iter().any(|n| matches!(&n.kind, Kind::PlaySound { sound, .. } if *sound == id))).map(|l| (l.rule.id, l.rule.name.clone())).collect();
+        rules.sort_by(|a, b| crate::report::natural(&a.1, &b.1));
+        rules
     }
 
     /// A rule, on or off, with an action that changes the data point.
@@ -1919,6 +1939,47 @@ impl XRules {
                         Err(failed.said)
                     }
                 }
+            }
+            Kind::PlaySound { sound, speakers } => {
+                chosen(sound)?;
+                if speakers.is_empty() {
+                    return Err(NOTHING_CHOSEN.to_string());
+                }
+                speakers.iter().try_for_each(|speaker| chosen(speaker))?;
+                let id = Uuid::parse_str(sound).map_err(|_| NOTHING_CHOSEN.to_string())?;
+                let store = self.store.clone();
+                let stored = tokio::task::spawn_blocking(move || store.sound_audio(id)).await.ok().flatten();
+                let (sound, pcm) = stored.ok_or("The sound of this action no longer exists")?;
+                let client = self.conn.client();
+                let found = futures::future::join_all(speakers.iter().map(|speaker| read(client.as_ref(), "speakers", speaker))).await;
+                let names: Vec<String> = found.iter().zip(speakers).map(|(found, id)| name_of(found, id)).collect();
+                // Of each speaker why it is not played on, as far as that is known before.
+                let mut refused: Vec<Option<String>> = found.into_iter().zip(&names).map(|(found, name)| match found {
+                    Err(why) => Some(format!("{name}: {why}")),
+                    Ok(item) => (item["enabled"] != true).then(|| format!("{name}: This speaker is disabled")),
+                }).collect();
+                let usable: Vec<String> = speakers.iter().zip(&refused).filter(|(_, why)| why.is_none()).map(|(id, _)| id.clone()).collect();
+                if !usable.is_empty() {
+                    match self.player.play(pcm, &usable, deadline()).await {
+                        Ok(played) => {
+                            let mut played = played.into_iter();
+                            for why in refused.iter_mut().filter(|why| why.is_none()) {
+                                *why = played.next().and_then(Result::err);
+                            }
+                        }
+                        // No sound more can play: none of them took it, and Activity says so as of any refusal.
+                        Err(busy) => refused.iter_mut().filter(|why| why.is_none()).for_each(|why| *why = Some(busy.clone())),
+                    }
+                }
+                let of = speakers.len();
+                let took = refused.iter().filter(|why| why.is_none()).count();
+                let result = match refused.into_iter().flatten().next() {
+                    None => Ok(format!("{sound} on {of} {}", if of == 1 { "speaker" } else { "speakers" })),
+                    Some(why) if took == 0 => Err(why),
+                    Some(why) => Err(format!("{took} of {of} speakers: {why}")),
+                };
+                self.enter_write(rule, node, how, "Sound played", &result, || cut(&format!("{sound} on {}", names.join(", ")), 600));
+                result
             }
             // Only actions are in a run's actions.
             _ => Err("This node is no action".to_string()),
@@ -3037,6 +3098,31 @@ mod tests {
         let (said, calls) = said_against(&["GET /api/rest/v1/outputs/"], json!({ "kind": "output", "output": CAM, "on": true })).await;
         assert_eq!(said, Err(NOTHING_SENT.into()));
         assert!(!calls.iter().any(|c| c.starts_with("POST /api/rest/v1/outputs")), "{calls:?}");
+    }
+
+    #[tokio::test]
+    async fn a_sound_that_is_gone_or_a_speaker_that_is_disabled_fails_the_action() {
+        let base = crate::recorders::tests::stand_in(|head, _| {
+            let line = head.lines().next().unwrap_or("");
+            if line.contains("connect/token") {
+                (200, json!({ "access_token": "t", "expires_in": 3600 }).to_string())
+            } else if line.contains("/speakers/") {
+                (200, json!({ "data": { "id": CAM, "name": "Yard", "enabled": false } }).to_string())
+            } else {
+                (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string())
+            }
+        });
+        let (conn, _, _, hub) = hub_on(temp_store("xrules-sound"));
+        conn.connect(crate::models::ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() }).await.ok().unwrap();
+        let sound = crate::xsounds::Sound { id: Uuid::new_v4(), name: "Bell".into(), bytes: 2, modified: Utc::now() };
+        let node = |sound: Uuid| serde_json::from_value::<Node>(json!({ "id": "s", "x": 0, "y": 0, "kind": "playsound", "sound": sound, "speakers": [CAM] })).unwrap();
+        let rule = counting(Uuid::new_v4(), motion(), None);
+        let how = How { at: 0, test: true, act: true, came: None };
+        assert_eq!(hub.action(&rule, &node(sound.id), &how, &[]).await, Err("The sound of this action no longer exists".into()));
+        hub.store.try_add_sound(&sound, &[0, 0]).unwrap();
+        assert_eq!(hub.action(&rule, &node(sound.id), &how, &[]).await, Err("Yard: This speaker is disabled".into()));
+        let entries = hub.store.audit_page("Sound played", 0, 10).0;
+        assert_eq!(entries.iter().map(|a| (a.detail.as_str(), a.success)).collect::<Vec<_>>(), [("Bell on Yard (Yard: This speaker is disabled)", false)]);
     }
 
     /// A data point that reads `register` of the stand-in device at `port`.

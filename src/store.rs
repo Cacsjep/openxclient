@@ -130,7 +130,8 @@ impl Store {
              CREATE TABLE IF NOT EXISTS maps(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS tile_servers(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS assistants(id TEXT PRIMARY KEY, json TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS map_pictures(id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL);",
+             CREATE TABLE IF NOT EXISTS map_pictures(id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL);
+             CREATE TABLE IF NOT EXISTS sounds(id TEXT PRIMARY KEY, name TEXT NOT NULL, modified TEXT NOT NULL, pcm BLOB NOT NULL);",
         )
         .map_err(|e| format!("Cannot set up the database: {e}"))?;
         db.execute_batch(crate::forums::TABLES_SQL).map_err(|e| format!("Cannot set up the database: {e}"))?;
@@ -585,6 +586,36 @@ impl Store {
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default();
         rows
+    }
+
+    // ---------- sounds of XRules (api/xsounds.rs, which alone writes them)
+
+    /// Every sound without its samples: SQLite gives their length and leaves the blobs where they are.
+    pub fn sounds(&self) -> Vec<crate::xsounds::Sound> {
+        let db = self.db();
+        let Ok(mut q) = db.prepare("SELECT id, name, length(pcm), modified FROM sounds") else { return vec![] };
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?))).map(|rows| rows.flatten().collect::<Vec<_>>()).unwrap_or_default();
+        rows.into_iter().filter_map(|(id, name, bytes, modified)| Some(crate::xsounds::Sound { id: Uuid::parse_str(&id).ok()?, name, bytes: u64::try_from(bytes).ok()?, modified: modified.parse().ok()? })).collect()
+    }
+
+    /// The name and the samples of one sound. A row out of a backup file that is no sound is none.
+    pub fn sound_audio(&self, id: Uuid) -> Option<(String, Vec<u8>)> {
+        let most = i64::try_from(crate::xsounds::BYTES_AT_MOST).unwrap_or(i64::MAX);
+        self.db().query_row("SELECT name, pcm FROM sounds WHERE lower(id) = ?1 AND length(pcm) BETWEEN 2 AND ?2 AND length(pcm) % 2 = 0", params![id.to_string(), most], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten()
+    }
+
+    pub fn try_add_sound(&self, s: &crate::xsounds::Sound, pcm: &[u8]) -> Result<(), String> {
+        let done = self.db().execute("INSERT INTO sounds(id, name, modified, pcm) VALUES(?1, ?2, ?3, ?4)", params![s.id.to_string(), s.name, s.modified.to_rfc3339(), pcm]);
+        wrote("the sound", done)
+    }
+
+    pub fn try_rename_sound(&self, s: &crate::xsounds::Sound) -> Result<(), String> {
+        let done = self.db().execute("UPDATE sounds SET name = ?2, modified = ?3 WHERE lower(id) = ?1", params![s.id.to_string(), s.name, s.modified.to_rfc3339()]);
+        wrote("the sound", done)
+    }
+
+    pub fn try_delete_sound(&self, id: Uuid) -> Result<(), String> {
+        self.delete("sounds", "the removal of the sound", id)
     }
 
     // ---------- dashboards

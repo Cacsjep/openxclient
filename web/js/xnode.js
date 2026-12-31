@@ -8,14 +8,15 @@ import { S, onReset } from './state.js';
 import { control, names as linkNames, learn, choiceWords, thingsOf, pickLinks, filler, formRow, chooser, ALL_GROUPS } from './fields.js';
 import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
 import { nodeWords, SIGN_INS, ICONS } from './xcanvas.js';
-import { lower, ruleDay, nodeKind, pickNames, RELATIONS, QOS } from './xwords.js';
+import { lower, ruleDay, nodeKind, pickNames, playWords, RELATIONS, QOS } from './xwords.js';
 import { isValue } from './xrows.js';
 import { connectorName, kindOf, pickPlace, pickPoint, shownName, writable } from './xpoints.js';
 import { keeps, typedInto } from './xsecret.js';
 import { problems, META, MQTT, MAIL } from './xcheck.js';
 import { pickFromRecordings } from './xmeta.js';
-import { xconnectorsList, xconnectorsError, pointWords } from './xstore.js';
+import { xconnectorsList, xconnectorsError, xsoundsList, xsoundsError, loadSounds, needSounds, pointWords } from './xstore.js';
 import { addressOf, editConnector } from './xconnectors.js';
+import { addSound } from './xsounds.js';
 
 export const LABEL_AT_MOST = 60;
 const cut = (text) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, LABEL_AT_MOST);
@@ -33,6 +34,9 @@ let viewNames = new Map(); // id → { name, sub }
 export const usePoints = (list) => { points = list; };
 const pointOf = (id) => points.find((p) => lower(p.id) === lower(id));
 const connectorOf = (id) => (xconnectorsList() || []).find((c) => lower(c.id) === lower(id));
+const soundOf = (id) => (xsoundsList() || []).find((s) => lower(s.id) === lower(id));
+/** The words of a "Play a sound" node by the names of now; '' while one of them is not known. */
+const playSays = (node) => playWords(soundOf(node.sound)?.name, node.speakers?.length || 0, nameById(node.speakers?.[0]));
 /** { kind, unit } of the data point a node names, or null. */
 export const pointSays = (node) => { const p = node?.point && pointOf(node.point); return p ? { kind: kindOf(p), unit: p.unit || '' } : null; };
 
@@ -66,6 +70,7 @@ export function named(node) {
     case 'trigger': return as(node.event && nameById(node.event));
     case 'output': return as(node.output && nameById(node.output));
     case 'record': return as(node.camera && nameById(node.camera));
+    case 'playsound': return as(playSays(node));
     case 'mqtt': case 'mqttSend': { const c = node.connector && connectorOf(node.connector); return c ? { ...node, connectorName: c.name } : node; }
     case 'metadata': { const name = node.device && nameById(node.device); return name ? { ...node, deviceName: name } : node; }
     case 'compare': case 'point': { const p = node.point && pointOf(node.point); return p ? { ...as(shownName(p)), ...pointFacts(node) } : node; }
@@ -91,6 +96,9 @@ export function learnNames(nodes, arrived) {
   if (has((n) => n.kind === 'trigger' && unknown(n.event))) say(thingsOf('userDefinedEvents'));
   if (has((n) => n.kind === 'output' && unknown(n.output))) say(thingsOf('outputs'));
   if (has((n) => n.kind === 'metadata' && unknown(n.device))) say(thingsOf('metadata'));
+  if (has((n) => n.kind === 'playsound' && (n.speakers || []).some(unknown))) say(thingsOf('speakers'));
+  const read = has((n) => n.kind === 'playsound' && n.sound) && needSounds();
+  if (read) say(read);
   if (has((n) => n.kind === 'wall' && n.show?.kind === 'xview' && n.show.id && !viewNames.has(lower(n.show.id)))) say(readViews());
 }
 
@@ -381,6 +389,39 @@ function connectorRows(kind, now, set, connectors, alive, draw) {
     const made = await editConnector(null, kind);
     if (made && alive()) { set({ connector: made.id }); draw(); }
   }, said);
+}
+
+// ---------- "Play a sound"
+
+const NEW_SOUND = 'new';
+
+function soundRows(now, set, put, alive, ui) {
+  /** The words of the node follow what is chosen: the service looks no names up. */
+  const choose = (patch) => {
+    const next = { ...now(), ...patch };
+    set({ ...patch, label: cut(playSays(next)) || undefined });
+  };
+  const draw = () => {
+    const node = now();
+    const id = node.sound;
+    const all = xsoundsList();
+    const chosen = soundOf(id);
+    const options = [['', 'Choose…'], ...(id && !chosen ? [[id, all ? 'Gone' : '…']] : []), ...(all || []).map((s) => [s.id, s.name]), [NEW_SOUND, 'Add sound…']];
+    put(sect(null, choice('Sound', options, chosen?.id || id, async (v) => {
+      if (v !== NEW_SOUND) { choose({ sound: v }); draw(); return; }
+      draw(); // the choice stays as it was until one is added
+      const made = await addSound();
+      if (made && alive()) { choose({ sound: made.id }); draw(); }
+    }, !all && xsoundsError() ? h('p', { class: 'xr-note bad' }, xsoundsError()) : null),
+    row('Speakers', control('speakers', { valueType: 'pathList', type: ['speakers'], canSet: true }, (node.speakers || []).map((x) => ({ type: 'speakers', id: x })), (x) => {
+      choose({ speakers: x.filter((l) => l.id).map((l) => lower(l.id)) });
+    }, { label: 'Speakers' }), ui.noted('speakers'))));
+  };
+  draw();
+  // Read anew: a sound may have been added elsewhere.
+  loadSounds();
+  if ((now().speakers || []).some((s) => !nameById(s))) thingsOf('speakers').then(draw, () => {});
+  return { redraw: draw };
 }
 
 // ---------- the two MQTT nodes
@@ -712,6 +753,7 @@ function wiredRows(nodes, wires, id, pick, empty) {
 /** The rows of one kind; `put(...rows)` fills the card, keeping the focus where it was. */
 function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, stored, ui }) {
   if (kind === 'mqtt' || kind === 'mqttSend') return mqttRows(kind, now, set, put, pickNames(nodes()), ui, connectors, alive);
+  if (kind === 'playsound') return soundRows(now, set, put, alive, ui);
   if (kind === 'email') return emailRows(now, set, put, pickNames(nodes()), ui, connectors, alive);
   if (kind === 'metadata') return metadataRows(now, set, put, alive, ui);
   if (kind === 'hook') return hookRows(now, set, put, stored, ui);

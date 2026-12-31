@@ -3,13 +3,13 @@
 // rules (xbottom.js; only while a rule is shown). The keys: `xrules` the start, `xrules/<id>` a rule, `xrules/new` one not stored yet (`xrules/add` and
 // `xrules/copy/<id>`, a copy of a rule, become it), `xrules/points` the data points (xpoints.js), `xrules/points/<id>` the same
 // with one marked, `xrules/connectors` the connectors (xconnectors.js), `xrules/connectors/<id>` the page of one (xconnector.js), with
-// `/<point>` behind it one of its data points marked; the page stays from one to the other (`move`). A socket (`/api/xrules/live`) says what
+// `/<point>` behind it one of its data points marked, `xrules/sounds` the sounds (xsounds.js); the page stays from one to the other (`move`). A socket (`/api/xrules/live`) says what
 // happens while it is open. A rule is edited as a draft and stored by Save; on and off are written at once.
 import { h, fill, icon, toast, when, kept, keep, byNameOf, plural, dated } from './util.js';
 import { post, put, listenSocket } from './api.js';
 import { go, rekey } from './nav.js';
 import { menuAt, confirmDialog, unsavedDialog, divider, closeDialogs } from './ui.js';
-import { xrulesList, xrulesError, loadXRules, xconnectorsList, xconnectorsError, whenXRulesChange, whenRuleWritten, beingDeleted, switchRule, deleteRule, ruleCopy, freeName, NAME_AT_MOST } from './xstore.js';
+import { xrulesList, xrulesError, loadXRules, xconnectorsList, xconnectorsError, whenXRulesChange, whenXSoundsChange, whenRuleWritten, beingDeleted, switchRule, deleteRule, ruleCopy, freeName, NAME_AT_MOST } from './xstore.js';
 import { ruleCanvas } from './xcanvas.js';
 import { liveStatus, runStatus, runNodes, canonical, copyOf, switched, connectorShape, clockOffset } from './xwords.js';
 import { unstored } from './xsecret.js';
@@ -21,6 +21,7 @@ import { N } from './xhelp.js';
 import { pointsView, editPoint } from './xpoints.js';
 import { connectorsView, editConnector } from './xconnectors.js';
 import { connectorView } from './xconnector.js';
+import { soundsView } from './xsounds.js';
 
 const SPLIT = 'oxc.xrules.split'; // the share of the height the rules take, in per cent
 
@@ -30,12 +31,12 @@ export function xrulesPage(main, { chrome, param }) {
   let rules = xrulesList() || [];
   let wanted = null; // the id of the rule the key names, until the list has it
   let copying = false; // it is a copy of that rule that is wanted
-  let offered = ''; // whose button is in the cut-out: 'rule', 'point', 'connector', the id of the connector that is shown, or none
+  let offered = ''; // whose button is in the cut-out: 'rule', 'point', 'connector', 'sound', the id of the connector that is shown, or none
   let pending = null; // a run to show once its rule is open
   let base = null; // the open rule as stored, null while it is new
   let draft = null; // the open rule as it is edited
   let points = [];
-  let section = 'rules'; // or 'points', 'connectors', 'connector' (the page of one)
+  let section = 'rules'; // or 'points', 'sounds', 'connectors', 'connector' (the page of one)
   let saving = false;
   let switching = false;
   let banner = null; // { text, load }
@@ -105,6 +106,7 @@ export function xrulesPage(main, { chrome, param }) {
     offer();
   } });
   const connectorPage = connectorView();
+  const soundList = soundsView();
   const log = logPanel({
     use: useEvent,
     onRulePage: () => !!draft,
@@ -295,7 +297,7 @@ export function xrulesPage(main, { chrome, param }) {
     // `add` is "New rule" of the tree: a key of its own, so that a changed new rule is asked about first.
     if (at === 'new' || at === 'add') { pointList.mark(''); connectorPage.show(''); start(); rekey('xrules/new'); return; }
     const [head, id = '', point = ''] = String(at || '').split('/');
-    section = head === 'connectors' && id ? 'connector' : head === 'points' || head === 'connectors' ? head : 'rules';
+    section = head === 'connectors' && id ? 'connector' : head === 'points' || head === 'connectors' || head === 'sounds' ? head : 'rules';
     copying = head === 'copy';
     wanted = section !== 'rules' ? null : (copying ? id : head) || null;
     if (draft) none(); else paint();
@@ -303,6 +305,7 @@ export function xrulesPage(main, { chrome, param }) {
     if (section === 'points') pointList.load();
     if (section === 'connectors' || section === 'connector') connectorList.load();
     if (section === 'connector') pointList.load();
+    if (section === 'sounds') soundList.load(); else soundList.hush(); // nothing plays on behind another page
     connectorPage.show(section === 'connector' ? id : '', point);
     offer(); // the page of the connector says only now whose it is
     openWanted();
@@ -413,6 +416,7 @@ export function xrulesPage(main, { chrome, param }) {
     // A list that could not be read says nothing about the rules: what the page has stays.
     if (xrulesError()) { openWanted(); paint(); return; }
     rules = xrulesList() || [];
+    if (section === 'sounds') soundList.load(); // which rules use a sound
     if (wanted && xrulesList() && !rules.some((r) => r.id === wanted)) {
       wanted = null;
       toast('This rule no longer exists', { kind: 'bad' });
@@ -464,13 +468,14 @@ export function xrulesPage(main, { chrome, param }) {
 
   /** The button of the cut-out: a new rule on the start, a new data point or connector beside their lists. */
   function offer() {
-    const what = section === 'points' ? 'point' : section === 'connectors' ? 'connector' : section === 'rules' && !draft && !wanted && xrulesList() ? 'rule' : '';
+    const what = section === 'points' ? 'point' : section === 'connectors' ? 'connector' : section === 'sounds' ? 'sound' : section === 'rules' && !draft && !wanted && xrulesList() ? 'rule' : '';
     if (what === offered) return;
     offered = what;
     const add = (label, run) => h('button', { class: 'pill primary', type: 'button', onclick: run }, label);
     const actions = what === 'point' ? [pointList.finder(), add('New data point', () => editPoint(null))]
       : what === 'connector' ? [connectorList.finder(), add('New connector', () => editConnector(null))]
-        : what === 'rule' ? [add('New rule', () => newRule())] : [];
+        : what === 'sound' ? [soundList.finder(), soundList.adder]
+          : what === 'rule' ? [add('New rule', () => newRule())] : [];
     chrome({ title: 'XRules', icon: 'flow', actions });
   }
 
@@ -478,7 +483,7 @@ export function xrulesPage(main, { chrome, param }) {
     offer();
     page.classList.toggle('xr-alone', section !== 'rules' || !draft); // the log shows only inside a rule
     // The start shows only where the key names no rule.
-    const what = section === 'points' ? pointList.el : section === 'connectors' ? connectorList.el : section === 'connector' ? connectorPage.el : draft ? editor : !wanted && xrulesList() ? (rules.length ? noRule : noRules) : xrulesError() ? h('ak-empty', { heading: xrulesError() }) : h('ak-empty', { kind: 'loading', heading: 'Reading' });
+    const what = section === 'points' ? pointList.el : section === 'connectors' ? connectorList.el : section === 'connector' ? connectorPage.el : section === 'sounds' ? soundList.el : draft ? editor : !wanted && xrulesList() ? (rules.length ? noRule : noRules) : xrulesError() ? h('ak-empty', { heading: xrulesError() }) : h('ak-empty', { kind: 'loading', heading: 'Reading' });
     if (top.firstChild !== what || top.childElementCount !== 1) fill(top, what);
   }
 
@@ -559,7 +564,7 @@ export function xrulesPage(main, { chrome, param }) {
     if (blocked()) return false;
     const id = draft.id;
     const n = draft.nodes.find((x) => x.id === node);
-    const what = n.kind === 'point' && named(n).onDevice ? 'The device is written now.' : { http: 'The request is sent now.', mqttSend: 'The message is sent now.', email: 'The email is sent now.' }[n?.kind] || 'The action is carried out now, at Milestone.';
+    const what = n.kind === 'point' && named(n).onDevice ? 'The device is written now.' : { playsound: 'The sound is played now.', http: 'The request is sent now.', mqttSend: 'The message is sent now.', email: 'The email is sent now.' }[n?.kind] || 'The action is carried out now, at Milestone.';
     return confirmDialog(what, { title: `Run “${titleOf(n)}” now?`, ok: 'Run now', run: async () => { if (!gone && draft?.id === id) await post(`xrules/${id}/run`, { node }); } });
   }
 
@@ -670,6 +675,7 @@ export function xrulesPage(main, { chrome, param }) {
 
   const unlisten = whenXRulesChange(listed);
   const unheard = whenRuleWritten(written);
+  const unsounded = whenXSoundsChange(() => { renamed(); dialog?.redraw(); });
   show(param);
   loadXRules();
   if (section !== 'points') pointList.load();
@@ -688,6 +694,7 @@ export function xrulesPage(main, { chrome, param }) {
       dropDialog();
       unlisten();
       unheard();
+      unsounded();
       clearInterval(ticker);
       document.removeEventListener('keydown', keys);
       link?.close();
@@ -696,6 +703,7 @@ export function xrulesPage(main, { chrome, param }) {
       pointList.stop();
       connectorList.stop();
       connectorPage.stop();
+      soundList.stop();
     },
   };
 }

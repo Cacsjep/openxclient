@@ -11,7 +11,7 @@ which stay as they are.
 
 ## The page
 
-The folder holds **Data points** and [**Connectors**](#connectors), each with its own under it, and your rules; a rule that is off is dimmed. Press a
+The folder holds **Data points**, [**Connectors**](#connectors) and [**Sounds**](#sounds), the first two with their own under them, and your rules; a rule that is off is dimmed. Press a
 rule to see its canvas; beside the name and the switch stand the number of nodes and the last run. Below is the [log](#the-log) of the events that come in from
 Milestone and the runs of the rules; drag the line between to give one of the two more room. Right-click a rule, a data point or a connector in the tree
 to change or delete it.
@@ -104,6 +104,7 @@ Actions:
 - **Add a bookmark**: on a camera, from some seconds before to some seconds after.
 - **Trigger an event**: a [user-defined event](../rules-events/#user-defined-events).
 - **Switch an output**: on or off.
+- **Play a sound**: plays one of your [sounds](#sounds) on one or several speakers.
 - **Record a camera**: starts or stops its recording, or records for some seconds and stops by itself, see
   [Recording a camera](#recording-a-camera).
 - **Change a data point**: counts a number up or down or sets it, switches an on/off data point on, off or over, or sets a text.
@@ -129,6 +130,25 @@ The actions at Milestone are carried out with the service account.
 - What Milestone's own rules record is not touched, so a camera may go on recording after a stop.
 - A camera with **Stop a manual recording after** in its recording settings ends it by itself after that time, 5
   minutes unless changed, also when the rule asks for longer.
+
+### Sounds
+
+**Sounds** in the folder keeps short sounds that a rule plays on speakers: a doorbell, a siren, a spoken announcement.
+
+- **Add sound…** asks for a file and then for its name. Any format your browser plays will do, such as WAV or MP3.
+- A sound is kept in telephone quality (8 kHz, one channel), which is what a speaker takes. Speech and tones sound
+  fine, music sounds thin.
+- In the table you play a sound in the browser, rename it or delete it. It says which rules use a sound; one that a
+  rule uses cannot be deleted.
+
+The action **Play a sound** names one sound and up to 16 speakers. The speakers are chosen directly, not by camera.
+
+- The sound is played with the service account, so its role needs to read the speakers and to speak through them.
+- A speaker that is busy, because somebody talks through it or another sound plays on it, is skipped and not tried
+  again. The others play, and the run fails with the reason and how many speakers took the sound.
+- A speaker that is disabled is skipped in the same way.
+- The rule goes on to its next action as soon as the speakers took the sound; it does not wait for its end.
+- **Test** on the node plays the sound at once.
 
 ## HTTP requests
 
@@ -558,6 +578,7 @@ deleting it says where it was shown.
   the server, no method calls, no sign-in with a user certificate and no security policies with elliptic curves. The
   security policy is the strongest the server offers and cannot be chosen.
 - Email: 20 recipients, 4 pictures, a subject of 200 characters and a text of 8 KB; each connector sends at most the emails an hour set on it; 32 email connectors.
+- 50 sounds of at most 30 seconds each, from a file of at most 50 MB; 16 speakers in one action; 4 sounds play at once, a fifth action fails.
 - 32 different metadata devices named by rules that are on.
 - A rule that reaches its actions, or puts an event into a **Wait**, more than 60 times in a minute pauses for a minute. It stays switched on; beside the switch stands until when it is paused, and
   the log has one line for it. What comes out of a **Wait** or **Quiet for** is carried out also then.
@@ -571,4 +592,4 @@ deleting it says where it was shown.
 - 30 changes and 30 tests and runs by hand a minute for each person; of connectors 30 changes and 30 tests, of their data points 240 changes.
 
 Making, changing, deleting and testing a rule, running an action, pressing a button, clearing the run log and
-making, changing, switching and deleting a connector are written to [Activity](../activity-log/).
+making, changing, switching and deleting a connector, adding, renaming and deleting a sound and playing one are written to [Activity](../activity-log/).
