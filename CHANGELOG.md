@@ -7,6 +7,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-31
+
 ### Added
 
 - **Record by hand**: A live camera has a button that starts and stops its recording.
