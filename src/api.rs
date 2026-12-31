@@ -996,7 +996,7 @@ fn shown_query(path: &str, query: Option<&str>) -> String {
 
 /// What the page asks for every few seconds: a line only as detail, unless something is off.
 fn polled(method: &Method, path: &str) -> bool {
-    *method == Method::GET && (matches!(path, "/api/status" | "/api/session" | "/api/log" | "/api/log/settings" | "/api/reports" | "/api/exports" | "/api/licenses/devices" | "/api/servers" | "/api/alarms/changes" | "/api/roleeditor/overall" | "/api/tasks" | "/api/connectors") || path.starts_with("/api/status/") || path.starts_with("/api/viewing/") && path.ends_with("/points"))
+    *method == Method::GET && (matches!(path, "/api/status" | "/api/session" | "/api/log" | "/api/log/settings" | "/api/reports" | "/api/exports" | "/api/licenses/devices" | "/api/servers" | "/api/alarms/changes" | "/api/roleeditor/overall" | "/api/tasks" | "/api/connectors" | "/api/viewing/recording") || path.starts_with("/api/status/") || path.starts_with("/api/viewing/") && path.ends_with("/points"))
 }
 
 /// A tile or a part of a style: a map asks for tens of them at every move, and a place without a tile is a 404, in the
@@ -3998,12 +3998,14 @@ pub fn routes() -> Router<App> {
         .route("/api/viewing/sound", get(viewing::microphones))
         .route("/api/sound/{camera}", get(viewing::sound))
         .route("/api/speak/{camera}", get(viewing::speak))
+        .route("/api/viewing/recording", get(viewing::recordings))
+        .route("/api/cameras/{id}/recording", post(viewing::record))
         .route("/api/archive/sequence", get(viewing::sequence))
         .route("/api/bookmarks", get(bookmarks::list).post(bookmarks::create))
         .route("/api/bookmarks/beside", get(bookmarks::beside))
         .route("/api/bookmarks/{id}", get(bookmarks::one).put(bookmarks::change).delete(bookmarks::remove))
         .route("/api/locks", get(locks::list).post(locks::create))
-        .route("/api/locks/{id}", delete(locks::remove))
+        .route("/api/locks/{id}", put(locks::change).delete(locks::remove))
         .route("/api/archive/timelines", get(viewing::timelines))
         .route("/api/archive/lapse", get(viewing::lapse))
         .route("/api/archive/search", get(metasearch::search))
@@ -5963,7 +5965,7 @@ mod tests {
         // What the user may read and watch, asked with their own token; nothing to filter by for an administrator.
         let seen = sub.sees(&app, false).await.unwrap();
         let set = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<std::collections::HashSet<_>>();
-        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), bookmarks: set(&[]), bookmark_add: set(&[]), bookmark_edit: set(&[]), bookmark_delete: set(&[]), locks: set(&[]), lock_add: set(&[]), lock_delete: set(&[]), lift: set(&[]), retrieve: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]), inputs: set(&["i1"]), outputs: set(&["o1"]) });
+        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), bookmarks: set(&[]), bookmark_add: set(&[]), bookmark_edit: set(&[]), bookmark_delete: set(&[]), locks: set(&[]), lock_add: set(&[]), lock_delete: set(&[]), lift: set(&[]), retrieve: set(&[]), record_start: set(&[]), record_stop: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]), inputs: set(&["i1"]), outputs: set(&["o1"]) });
         assert!(boss.sees(&app, false).await.is_none());
         assert_eq!((fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), fake.asked_by("boss", "GET "), fake.asked_by("service", "GET /api/rest/v1/effectivePermissions/")), (5, 0, 0));
         // Kept for the session: asked again only when told to, or after a change through the service.
@@ -9512,6 +9514,130 @@ mod tests {
         // Another site, and a camera the user may not see.
         assert_eq!(open(CAM1, "?recorded=1", "http://other.example".into()).await, 403);
         assert_eq!(open(CAM2, "?recorded=1", own).await, 403);
+    }
+
+    /// Milestone and its recording server for the record button: "ann" may read CAM1 and CAM2, CAM1 as `mask` says,
+    /// CAM2 may be recorded but not watched. `recording` is CAM1's `recordingEnabled`, `code` what the recorder answers
+    /// a start or stop with. Gives the address and the commands the recorder got, each with whether it carried the
+    /// token of ann's own login.
+    #[allow(clippy::type_complexity)]
+    fn recording_milestone(mask: Arc<std::sync::atomic::AtomicU64>, recording: Arc<std::sync::atomic::AtomicBool>, code: u8) -> (String, Arc<Mutex<Vec<(String, bool)>>>) {
+        use crate::recorders::tests::LOGIN_REPLY;
+        const RECORDER: &str = "eeeeeeee-0000-4000-8000-000000000001";
+        const HW: &str = "eeeeeeee-0000-4000-8000-000000000002";
+        let commands = Arc::new(Mutex::new(Vec::<(String, bool)>::new()));
+        let own = Arc::new(Mutex::new(String::new()));
+        let (kept, me, on) = (commands.clone(), own.clone(), std::sync::atomic::AtomicBool::new(false));
+        let base = stand_in(move |head, body| {
+            let path = head.split(' ').nth(1).unwrap_or("");
+            if path.contains("/connect/token") {
+                return (200, if body.contains("username=ann") { TOKEN.replace("\"t\"", "\"ann-access\"") } else { TOKEN.into() });
+            }
+            if path.to_lowercase().contains("servercommandserviceoauth.svc") {
+                return (200, if head.contains("Bearer ann-access") { LOGIN_REPLY.replace("TOKEN#", "TOKEN#ann-") } else { LOGIN_REPLY.into() });
+            }
+            if path.contains("RecorderCommandService.asmx") {
+                let method = ["StartManualRecording", "StopManualRecording", "IsManualRecording"].into_iter().find(|m| body.contains(&format!("<{m} "))).unwrap_or("?");
+                kept.lock().unwrap().push((method.to_string(), body.contains("<token>TOKEN#ann-")));
+                if method == "IsManualRecording" {
+                    return (200, format!("<Envelope><Body><ManualRecordingInfo><IsManualRecording>{}</IsManualRecording></ManualRecordingInfo></Body></Envelope>", on.load(std::sync::atomic::Ordering::SeqCst)));
+                }
+                if code == 0 {
+                    on.store(method == "StartManualRecording", std::sync::atomic::Ordering::SeqCst);
+                }
+                return (200, format!("<Envelope><Body><ManualRecordingResult><ResultCode>{code}</ResultCode><Message>Not today.</Message></ManualRecordingResult></Body></Envelope>"));
+            }
+            let rest = path.trim_start_matches("/api/rest/v1/");
+            let camera = |id: &str, name: &str| (200, json!({ "data": { "id": id, "name": name, "enabled": true, "recordingEnabled": recording.load(std::sync::atomic::Ordering::SeqCst), "relations": { "parent": { "type": "hardware", "id": HW } } } }).to_string());
+            match rest {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                "securitynamespaces" => {
+                    let actions = [("GENERIC_READ", 1u64), ("VIEW_LIVE", 4), ("START_MANUAL_RECORDING", 1048576), ("STOP_MANUAL_RECORDING", 2097152)].map(|(name, mask)| json!({ "name": name, "securityMask": mask }));
+                    (200, json!({ "array": [{ "id": "ns-cam", "resourceType": "cameras", "securityActions": actions.to_vec() }] }).to_string())
+                }
+                "effectivePermissions/ns-cam" => (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [{ "id": CAM1, "mask": mask.load(std::sync::atomic::Ordering::SeqCst) }, { "id": CAM2, "mask": 1 | 1048576 | 2097152 }] } }).to_string()),
+                "recordingServers" => (200, json!({ "array": [{ "id": RECORDER, "name": "Rec one", "enabled": true, "hostName": "ignored", "webServerUri": format!("{}/", me.lock().unwrap()), "activeWebServerUri": "" }] }).to_string()),
+                p if p == format!("cameras/{CAM1}") => camera(CAM1, "Gate"),
+                p if p == format!("cameras/{CAM2}") => camera(CAM2, "Yard"),
+                p if p == format!("hardware/{HW}") => (200, json!({ "data": { "id": HW, "relations": { "parent": { "type": "recordingServers", "id": RECORDER } } } }).to_string()),
+                _ => (404, String::new()),
+            }
+        });
+        *own.lock().unwrap() = base.clone();
+        (base, commands)
+    }
+
+    /// (action, detail, success) of what Activity holds of this action.
+    fn recording_entries(app: &App, action: &str) -> Vec<(String, bool)> {
+        app.store.audit_page(action, 0, 50).0.into_iter().filter(|e| e.action == action).map(|e| (e.detail, e.success)).collect()
+    }
+
+    #[tokio::test]
+    async fn recording_by_hand_needs_the_live_right_and_the_right_to_start_or_stop_and_is_sent_with_the_users_own_token() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mask = Arc::new(std::sync::atomic::AtomicU64::new(1 | 4));
+        let recording = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (milestone, commands) = recording_milestone(mask.clone(), recording.clone(), 0);
+        let (app, at) = served("record-rights", Some(&milestone), true).await;
+        sign_in(&app, "ann-rec", "ann", false, &milestone);
+        let me = [("Cookie", "oxc_session=ann-rec"), ("Content-Type", "application/json")];
+        let press = |camera: &str, on: bool| {
+            let path = format!("/api/cameras/{camera}/recording");
+            async move { ask_json(at, "POST", &path, &me, &json!({ "on": on }).to_string()).await }
+        };
+        let refused = |status: u16, said: &str| (status, json!({ "error": said }));
+        // Watching alone is not enough; the right to start is not the right to stop.
+        assert_eq!(press(CAM1, true).await, refused(403, "Milestone does not allow you to start a manual recording of this camera"));
+        assert_eq!(press(CAM1, false).await, refused(403, "Milestone does not allow you to stop a manual recording of this camera"));
+        mask.store(1 | 4 | 1048576, SeqCst);
+        app.conn.invalidate();
+        assert_eq!(press(CAM1, false).await.0, 403);
+        // A camera the user may not watch, however much they may record.
+        assert_eq!(press(CAM2, true).await.0, 403);
+        recording.store(false, SeqCst);
+        assert_eq!(press(CAM1, true).await, refused(409, "Recording is switched off for this camera in Milestone"));
+        recording.store(true, SeqCst);
+        assert!(commands.lock().unwrap().is_empty(), "nothing was sent");
+        assert_eq!(press(CAM1, true).await, (200, json!({ "ok": true })));
+        mask.store(1 | 4 | 1048576 | 2097152, SeqCst);
+        app.conn.invalidate();
+        assert_eq!(press(CAM1, false).await, (200, json!({ "ok": true })));
+        assert_eq!(*commands.lock().unwrap(), [("StartManualRecording".to_string(), true), ("StopManualRecording".to_string(), true)]);
+        assert_eq!(recording_entries(&app, "Recording started").iter().filter(|e| e.1).collect::<Vec<_>>(), [&("Gate".to_string(), true)]);
+        assert!(recording_entries(&app, "Recording started").contains(&("Gate (Milestone does not allow you to start a manual recording of this camera)".to_string(), false)));
+        assert!(recording_entries(&app, "Recording stopped").contains(&("Gate".to_string(), true)));
+    }
+
+    #[tokio::test]
+    async fn a_manual_recording_the_recorder_refuses_is_said_and_written_as_failed() {
+        let mask = Arc::new(std::sync::atomic::AtomicU64::new(1 | 4 | 1048576));
+        let (milestone, commands) = recording_milestone(mask, Arc::new(std::sync::atomic::AtomicBool::new(true)), 1);
+        let (app, at) = served("record-refused", Some(&milestone), true).await;
+        sign_in(&app, "ann-no", "ann", false, &milestone);
+        let me = [("Cookie", "oxc_session=ann-no"), ("Content-Type", "application/json")];
+        let (status, said) = ask_json(at, "POST", &format!("/api/cameras/{CAM1}/recording"), &me, "{\"on\":true}").await;
+        assert!(status == 502 && said["error"].as_str().is_some_and(|s| s.contains("Not today")), "{status} {said}");
+        assert_eq!(commands.lock().unwrap().len(), 1);
+        let entries = recording_entries(&app, "Recording started");
+        assert!(entries.len() == 1 && !entries[0].1 && entries[0].0.starts_with("Gate (") && entries[0].0.contains("Not today"), "{entries:?}");
+    }
+
+    #[tokio::test]
+    async fn which_cameras_record_by_hand_is_said_only_of_those_the_user_may_watch_and_record() {
+        let mask = Arc::new(std::sync::atomic::AtomicU64::new(1 | 4));
+        let (milestone, commands) = recording_milestone(mask.clone(), Arc::new(std::sync::atomic::AtomicBool::new(true)), 0);
+        let (app, at) = served("record-state", Some(&milestone), true).await;
+        sign_in(&app, "ann-look", "ann", false, &milestone);
+        let me = [("Cookie", "oxc_session=ann-look"), ("Content-Type", "application/json")];
+        let look = format!("/api/viewing/recording?cameras={CAM1},{CAM2}");
+        assert_eq!(ask_json(at, "GET", &look, &me, "").await, (200, json!({ "recording": {} })));
+        assert!(commands.lock().unwrap().is_empty());
+        mask.store(1 | 4 | 1048576, std::sync::atomic::Ordering::SeqCst);
+        app.conn.invalidate();
+        assert_eq!(ask_json(at, "GET", &look, &me, "").await, (200, json!({ "recording": { CAM1: false } })));
+        assert_eq!(ask_json(at, "POST", &format!("/api/cameras/{CAM1}/recording"), &me, "{\"on\":true}").await.0, 200);
+        assert_eq!(ask_json(at, "GET", &look, &me, "").await, (200, json!({ "recording": { CAM1: true } })));
+        assert!(commands.lock().unwrap().iter().all(|c| c.1), "with the user's own token");
     }
 
     #[tokio::test]
@@ -13343,10 +13469,16 @@ mod tests {
         assert!(app.store.audit_page("", 0, 100).0.iter().all(|e| !e.detail.contains("Approve-Secret-8830")));
     }
 
-    /// "viewer" sees evidence locks, "keeper" may set and lift them, "nobody" nothing.
-    fn milestone_with_locks() -> (String, Sent) {
+    /// A lock on CAM1 and on a camera "keeper" has no rights on.
+    const LOCK_OF_TWO: &str = "bbbbbbbb-0000-4000-8000-0000000000c2";
+
+    /// "viewer" sees evidence locks, "keeper" may set, change and lift them, "nobody" nothing. The last list: what every
+    /// `MarkedDataUpdate` carried.
+    fn milestone_with_locks() -> (String, Sent, Arc<Mutex<Vec<String>>>) {
         let sent = Arc::new(Mutex::new(vec![]));
         let log = sent.clone();
+        let updates = Arc::new(Mutex::new(vec![]));
+        let carried = updates.clone();
         let one = format!("<MarkedData><Created>2026-12-17T20:00:00Z</Created><Description>Gate</Description><DeviceIds xmlns:a=\"http://schemas.microsoft.com/2003/10/Serialization/Arrays\"><a:guid>{CAM1}</a:guid></DeviceIds><EndTime>2026-12-17T19:40:00Z</EndTime><Header>Case 12</Header><Id>{LOCK}</Id><Reference>no.000012</Reference><RetentionExpire>9999-12-31T23:59:59.9999999</RetentionExpire><RetentionOption><RetentionOptionType>Indefinite</RetentionOptionType><RetentionUnits>-1</RetentionUnits></RetentionOption><StartTime>2026-12-17T19:30:00Z</StartTime><UseRetention>true</UseRetention><User>[BASIC]\\anna</User></MarkedData>");
         let base = stand_in(move |head, body| {
             let line = head.lines().next().unwrap_or("").to_string();
@@ -13365,8 +13497,17 @@ mod tests {
                 if method == "MarkedDataCreate" && !(body.contains("<markedDataType>2</markedDataType>") && body.contains("<useRetention>true</useRetention>") && body.contains("<reference>no.000013</reference>") && body.contains("<header>Gate &lt;1&gt;</header>")) {
                     return (200, envelope("<MarkedDataCreateResult><Status>Failed</Status></MarkedDataCreateResult>".into()));
                 }
+                if method == "MarkedDataUpdate" {
+                    carried.lock().unwrap().push(body.to_string());
+                    let status = if body.contains("<header>Refuse</header>") { "Unauthorized" } else { "Success" };
+                    return (200, envelope(format!("<MarkedDataUpdateResult><FaultDevices/><Status>{status}</Status></MarkedDataUpdateResult>")));
+                }
                 return match method.as_str() {
                     "Login" => (200, crate::recorders::tests::LOGIN_REPLY.into()),
+                    "MarkedDataGet" if body.contains(LOCK_OF_TWO) => {
+                        let two = one.replace("</a:guid>", "</a:guid><a:guid>cccccccc-0000-4000-8000-000000000002</a:guid>").replace(LOCK, LOCK_OF_TWO);
+                        (200, envelope(format!("<MarkedDataGetResult>{}</MarkedDataGetResult>", two.trim_start_matches("<MarkedData>").trim_end_matches("</MarkedData>"))))
+                    }
                     // "boss" has a full first page of newer locks: the one in the range is on the second page.
                     "MarkedDataSearch" if user == "boss" && body.contains("<pageIndex>0</pageIndex>") => {
                         let newer = one.replace("Case 12", "Later").replace("2026-12-17T19:30:00Z", "2026-12-18T10:00:00Z").replace("2026-12-17T19:40:00Z", "2026-12-18T10:10:00Z");
@@ -13393,12 +13534,61 @@ mod tests {
             };
             (200, answer.to_string())
         });
-        (base, sent)
+        (base, sent, updates)
+    }
+
+    #[tokio::test]
+    async fn an_evidence_lock_is_changed_whole_and_only_by_who_may_lock_every_camera_of_it() {
+        let (base, sent, updates) = milestone_with_locks();
+        let (app, at) = served("lockchange", Some(&base), true).await;
+        for (user, admin) in [("keeper", false), ("viewer", false), ("nobody", false)] {
+            sign_in(&app, user, user, admin, &base);
+        }
+        let go = |user: &'static str, method: &'static str, path: String, body: String| async move {
+            let cookie = format!("oxc_session={user}");
+            ask(at, method, &path, &[("Cookie", cookie.as_str()), ("Content-Type", "application/json")], &body).await
+        };
+        let list = format!("/api/locks?cameras={CAM1}&all");
+        for (user, edit) in [("viewer", false), ("keeper", true)] {
+            let read: Value = serde_json::from_str(&go(user, "GET", list.clone(), String::new()).await.1).unwrap();
+            assert_eq!(read["locks"][0]["edit"], json!(edit), "{user}");
+        }
+
+        let ms = |t: &str| chrono::DateTime::parse_from_rfc3339(t).unwrap().timestamp_millis();
+        let (begin, end) = (ms("2026-12-17T19:25:00Z"), ms("2026-12-17T19:45:00Z"));
+        let new = json!({ "header": "Case <13>", "description": "Gate", "begin": begin, "end": end, "until": null }).to_string();
+        let one = format!("/api/locks/{LOCK}");
+        let may_not = (403, "You may not lock evidence of this camera.".to_string());
+        assert_eq!(go("viewer", "PUT", one.clone(), new.clone()).await, may_not);
+        assert_eq!(go("keeper", "PUT", format!("/api/locks/{LOCK_OF_TWO}"), new.clone()).await, may_not);
+        assert_eq!(go("nobody", "PUT", one.clone(), new.clone()).await.0, 404);
+        assert_eq!(go("keeper", "PUT", one.clone(), new.replace("\"Case <13>\"", "\"  \"")).await.0, 400);
+        assert_eq!(go("keeper", "PUT", one.clone(), new.replace(&format!("\"end\":{end}"), &format!("\"end\":{begin}"))).await.0, 400);
+        assert_eq!(go("keeper", "PUT", "/api/locks/x".into(), new.clone()).await.0, 400);
+        // The cameras are not offered.
+        assert_eq!(go("keeper", "PUT", one.clone(), new.replace("\"until\":null", "\"until\":null,\"cameras\":[]")).await.0, 422);
+        assert!(updates.lock().unwrap().is_empty());
+
+        sent.lock().unwrap().clear();
+        assert_eq!(go("keeper", "PUT", one.clone(), new.clone()).await.0, 200);
+        let theirs: Vec<String> = sent.lock().unwrap().iter().map(|(_, m)| m.clone()).collect();
+        assert_eq!(theirs, ["MarkedDataGet", "MarkedDataUpdate"]);
+        let whole = format!("<markedDataId>{LOCK}</markedDataId><deviceIds><guid xmlns=\"http://schemas.microsoft.com/2003/10/Serialization/Arrays\">{CAM1}</guid></deviceIds><timeStart>2026-12-17T19:25:00.000Z</timeStart><timeTag>2026-12-17T19:25:00.000Z</timeTag><timeEnd>2026-12-17T19:45:00.000Z</timeEnd><reference>no.000012</reference><header>Case &lt;13&gt;</header><description>Gate</description><markedDataType>2</markedDataType><useRetention>true</useRetention><retentionExpire>9999-12-31T23:59:59.9999999Z</retentionExpire><retentionOption><RetentionOptionType>Indefinite</RetentionOptionType><RetentionUnits>-1</RetentionUnits></retentionOption>");
+        let carried = updates.lock().unwrap().clone();
+        assert!(carried.len() == 1 && carried[0].contains(&whole), "{carried:?}");
+
+        let refused = new.replace("Case <13>", "Refuse");
+        assert_eq!(go("keeper", "PUT", one, refused).await, (502, "Milestone did not change the evidence lock: you may not do this.".into()));
+        let entries: Vec<_> = app.store.audit_page("Evidence lock changed", 0, 10).0.into_iter().filter(|e| e.action == "Evidence lock changed").collect();
+        let details: Vec<&String> = entries.iter().map(|e| &e.detail).collect();
+        assert!(entries.len() == 2 && entries.iter().all(|e| e.detail.starts_with("Yard")), "{details:?}");
+        assert!(entries.iter().any(|e| e.success && e.detail.contains(": “Case 12”; header: \"Case 12\" -> \"Case <13>\", time: ")), "{details:?}");
+        assert!(entries.iter().any(|e| !e.success && e.detail.ends_with("(Milestone did not change the evidence lock: you may not do this)")), "{details:?}");
     }
 
     #[tokio::test]
     async fn evidence_locks_are_read_set_and_lifted_with_the_users_own_login_only_by_who_may() {
-        let (base, sent) = milestone_with_locks();
+        let (base, sent, _) = milestone_with_locks();
         let (app, at) = served("locks", Some(&base), true).await;
         for (user, admin) in [("boss", true), ("keeper", false), ("viewer", false), ("nobody", false)] {
             sign_in(&app, user, user, admin, &base);

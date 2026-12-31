@@ -9,6 +9,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
+- **Record by hand**: A live camera has a button that starts and stops its recording.
+- **Change evidence locks**: The header, description, times and keeping of an evidence lock can be changed in the Archive.
+- **Certificate condition**: A rule of XRules can go on only when a certificate of the system ends soon, for example to send an email; see the docs for the limits.
+- **Instructions of alarms**: The instructions of an alarm definition are written on its page and shown to whoever opens its alarm.
 - **Talk through a speaker**: Talk through the speaker of a live camera with the microphone of your computer; see the docs for the limits.
 - **Play a sound**: XRules keeps sounds you upload, and a rule plays one on the speakers you choose; see the docs for the limits.
 - **Forums**: Write to each other in forums for the roles you choose, with threads, to-dos, pictures, links to cameras and other things, and mentions that tell people at once; see the docs for the limits.

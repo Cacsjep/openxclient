@@ -663,7 +663,7 @@ devices of an own simulated hardware, each read back):
 - [M] 2026 R2: `GET registeredServices` answers `array` of `name`, `description`, `id`, `enabled`, `trusted`, `serviceType`,
   `customData`, `dataCollectorId`, `endpoints`, `uris`: API Gateway, Alarms Service, Incident Manager, Open Network Bridge (its
   `name` is only that of the computer). The management server, recording servers and mobile servers were not in it: Certificate
-  Status (`api\certstatus.rs`) takes them from the settings, `recordingServers` and `mipItems`. A failover server is not asked.
+  Status (`certificates.rs`) takes them from the settings, `recordingServers` and `mipItems`. A failover server is not asked.
 - [M] Failover: `failoverGroups` with child `failoverRecorders`; ungrouped servers in top-level
   `failoverRecorders` (use `?disabled`). A failover server does not name its group. [D] Order and
   membership through `MoveFailoverGroup {failoverGroup, failoverServer, position}`.
@@ -1015,7 +1015,8 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   `SequencesGetAround` (previous and next recording), `PresetMoveTo`, `PTZMoveStart`,
   `PTZMoveStop`, `PTZMoveHome`, `PTZCenter`, `PTZGetAbsolutePosition`. Known but unused: `PresetGetList`, `JPEGGetAt*`,
   `PTZRectangle`, `PTZMoveAbsolute` / `Relative`, `PTZReserveSession`.
-- **Manual recording** (`xrecord.rs`): `StartManualRecording`, `StopManualRecording` and `IsManualRecording`, each with
+- **Manual recording** (`command.rs`; the XRules action `xrecord.rs` with the service account, the record button of a live
+  camera in `api\viewing.rs` with the user's own token, [U] never run with a user's token): `StartManualRecording`, `StopManualRecording` and `IsManualRecording`, each with
   `<deviceIds><guid>…</guid></deviceIds>`. [M] 2026 R2, 2026-12-29 (the shape from the recorder's own WSDL, the calls on a
   test camera with the service account): start and stop answer a `ManualRecordingResult` a device (`DeviceId`, `ResultCode`,
   `Message`), 0 when it was done, also a stop while none is on; `IsManualRecording` says true after a start and
@@ -1325,6 +1326,13 @@ or two of their recordings each, one of two cameras, every one lifted again and 
   `FeatureNotLicensed`, `Unauthorized`, `MarkedDataNotFound`, `RecorderNotFound`, … with `FaultDevices`) and the lock, whose
   `Created` reads 0001-01-01 there and is set in a reading. `MarkedDataDelete` takes a list of ids and answers a result each.
   All within a second.
+- A change: `MarkedDataGet`, then one `MarkedDataUpdate`, never retried. [D] Milestone's reference of the service
+  (`ServerCommandService` class reference) gives it the parameters of `MarkedDataCreate`, same names, types and order, and
+  the same `MarkedDataResult`. The product sends the lock whole: its id, its cameras and its reference as read, begin, tag
+  time = begin, end, header, description, type 2, `useRetention` true, and `retentionExpire` with `Indefinite` or `UserDefined`
+  as at setting one. [U] all of it against a system: that the update is taken so, what it answers, what is refused without
+  "Delete and reduce" (a shortening), and what becomes of a lock made elsewhere with Days, Weeks, Month or Years, whose end is
+  sent back as `UserDefined`.
 - `MarkedDataSearch` with the cameras, every time filter at 0001-01-01 (none), pages of 500 newest first find the locks of
   those cameras and no bookmark (three bookmarks of a camera stood beside none of its locks); `Indefinite` reads back as such,
   a `UserDefined` end as sent. The service reads further pages until one is not full or its last lock begins more than 31
@@ -1829,7 +1837,10 @@ only.
   words: the product shows "Always", "Time profile", "Event triggered"). Other identifiers seen as
   `displayName`: configurable device events ("TemperatureDifference", "EarlyFireDetection") and built-in
   user-defined events of a rule ("RequestPlayAudio"): taken apart into words.
-- A copy asks for its name. Instructions of a definition are not shown or written by the product.
+- A copy asks for its name. The "Instructions" of the Management Client are the `description` of a definition ([C] 2026 R2,
+  2026-12-31: the Management Client shows Enable, Name and Instructions and no description); the product calls them so. The
+  dialog of an alarm shows the alarm's `data.description` as "Instructions" when it is filled ([U] that Milestone copies the
+  definition's text there for every kind of alarm).
 
 **User-defined events** [M]: `POST events {"type":"<id>"}` without a source triggers one (202). A new
 event is refused with 400 "Unknown source…" for a long time: one made through REST was still refused 72

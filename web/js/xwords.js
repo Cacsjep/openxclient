@@ -34,8 +34,10 @@ export const daysList = (days) => (days?.length ? [...days].sort((a, b) => a - b
 /** What a data point holds. */
 export const KIND_WORDS = { number: 'Number', switch: 'On or off', text: 'Text' };
 export const RELATIONS = { above: 'Above', below: 'Below', equal: 'Equal to', atleast: 'At least', atmost: 'At most' };
-/** The names of the values the "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and the "Data point changes" nodes give, each once. */
-export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (['hook', 'mqtt', 'metadata'].includes(n.kind) ? (n.picks || []).map((p) => p.name) : n.kind === 'changed' ? [n.name] : [])).filter(Boolean))];
+/** The values "A certificate ends" hands on (xrules.rs). */
+const CERTIFICATE_VALUES = ['certificates', 'certificateDays'];
+/** The names of the values the "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and the "Data point changes" and "A certificate ends" nodes give, each once. */
+export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (['hook', 'mqtt', 'metadata'].includes(n.kind) ? (n.picks || []).map((p) => p.name) : n.kind === 'changed' ? [n.name] : n.kind === 'certificates' ? CERTIFICATE_VALUES : [])).filter(Boolean))];
 /** What "Data point changes" waits for, as it stands after the name of the point. */
 export const CHANGES = { value: 'changes', on: 'goes on', off: 'goes off', lost: 'has no current value', back: 'is current again' };
 /** What a "Data point changes" node waits for, once its data point is known: of the two points every connector has, by the connector's name. */

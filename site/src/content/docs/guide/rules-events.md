@@ -211,7 +211,7 @@ related cameras. In a narrow window the list comes first.
 
 The page of an alarm definition has three parts, and **New alarm definition** has the same three as steps:
 
-- **Trigger**: name, description, the event group, the event and its sources.
+- **Trigger**: name, instructions for the operator, the event group, the event and its sources.
 - **When**: **Always**, **Time profile** (with the time profile), or **Event triggered** (between a start and a stop
   event).
 - **Handling**: priority, category, a time limit with the events that follow it, events when it is raised, related
@@ -219,8 +219,8 @@ The page of an alarm definition has three parts, and **New alarm definition** ha
   needs a reason and a comment.
 
 The time limit offers the choices of Management Client, from 30 seconds to 24 hours. The initial owner is chosen
-from the basic users and Windows users of Milestone. **Copy…** asks for a name of its own. The instructions of an
-alarm definition are not shown here: set them in Management Client.
+from the basic users and Windows users of Milestone. **Copy…** asks for a name of its own. The instructions are
+shown to whoever opens an alarm of the definition.
 
 The alarms themselves are in the Viewing mode: see [Alarms](../../viewing/alarms/).
 

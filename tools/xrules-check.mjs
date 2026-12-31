@@ -258,6 +258,10 @@ assert.deepEqual(bad({ kind: 'record', on: true }), []);
 assert.deepEqual(bad({ kind: 'bookmark', header: '{nothing}', before: -1, after: 3601 }), ['header', 'before', 'after']);
 assert.deepEqual(bad({ kind: 'point', op: 'up', value: 0 }), ['value']);
 assert.deepEqual(bad({ kind: 'point', op: 'set', value: -5 }), []);
+assert.deepEqual(bad({ kind: 'certificates', within: 366 }), ['within']);
+assert.deepEqual(bad({ kind: 'certificates' }), []);
+assert.deepEqual(nodeWords({ kind: 'certificates', within: 1 }).title, 'A certificate ends within 1 day');
+assert.deepEqual(pickNames([{ kind: 'certificates' }]), ['certificates', 'certificateDays']);
 assert.deepEqual(bad({ kind: 'compare', is: 'above', value: 2e12 }), ['value']);
 assert.deepEqual(bad({ kind: 'compare', is: 'exactly', text: 'x'.repeat(201) }), ['text']);
 assert.deepEqual(bad({ kind: 'trigger', event: 'e1' }, [{ kind: 'event', event: 'e1' }]), ['event']);
@@ -543,7 +547,7 @@ const service = {
   sendSeconds: rust('src/xhttp.rs', /const SEND_WITHIN: Duration = Duration::from_secs\(if cfg!\(test\) \{ \d+ \} else \{ (\d+) \}\);/),
   hookKb: constant('src/api.rs', 'UNKNOWN_BODY_AT_MOST') / 1024,
   fromOne: constant('src/api/xrules.rs', 'CALLS_FROM_ONE'), toOne: constant('src/api/xrules.rs', 'CALLS_TO_ONE'),
-  acts: constant('src/xrules.rs', 'ACTS_AT_MOST'), waiting: constant('src/xrules.rs', 'WAITING_AT_MOST'), conditions: constant('src/xrules.rs', 'CONDITIONS_AT_MOST'), joined: constant('src/xrules.rs', 'JOINED_AT_MOST'),
+  acts: constant('src/xrules.rs', 'ACTS_AT_MOST'), waiting: constant('src/xrules.rs', 'WAITING_AT_MOST'), conditions: constant('src/xrules.rs', 'CONDITIONS_AT_MOST'), certificateDays: constant('src/xrules.rs', 'CERTIFICATE_DAYS_MOST'), joined: constant('src/xrules.rs', 'JOINED_AT_MOST'),
   timeEvery: rust('src/xrules.rs', /if !\(1\.\.=(\d+)\)\.contains\(every\)/),
   within: rust('src/xrules.rs', /Kind::Order \{ within \} => seconds\(\*within, 1, ([\d_]+),/),
   once: rust('src/xrules.rs', /seconds\(\*in_s, 1, ([\d_]+),/),

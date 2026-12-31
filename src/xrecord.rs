@@ -29,6 +29,18 @@ const GIVE_UP_MS: i64 = 24 * 3_600_000;
 /// The clock is looked at this often also when nothing is due, for one that was set meanwhile.
 const LOOK: Duration = Duration::from_secs(60);
 
+/// Why the manual recording of this camera is not begun (`on`) or ended, if it is not: said before anything is sent,
+/// to a rule and to whoever presses the button of a live picture.
+pub fn why_not(camera: &serde_json::Value, on: bool) -> Option<&'static str> {
+    if camera["enabled"] != true {
+        Some("This camera is disabled")
+    } else if on && camera["recordingEnabled"] == false {
+        Some("Recording is switched off for this camera in Milestone")
+    } else {
+        None
+    }
+}
+
 /// A manual recording a rule began for a while.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Timed {

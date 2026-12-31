@@ -98,6 +98,17 @@ sound; press it again to stop. The first time, the browser asks whether the page
 - It works with live pictures only, and only when the page is opened over HTTPS.
 - Listening is written to [Activity](../../guide/activity-log/) ("Live sound started", "Recorded sound opened").
 
+## Recording by hand
+
+A live camera has a **record** button (a dot in a ring). Press it to start a manual recording of Milestone; the button
+is red while one is on, whoever started it. Press it again to stop.
+
+- The button shows for cameras your role may **Start manual recording** of; stopping needs **Stop manual recording**.
+- Left alone, the recording ends after the time of the camera (**Stop a manual recording after** on its
+  [Record tab](../../guide/camera-settings/#recording)).
+- It does not stop what the rules of Milestone record.
+- Every start and stop is in [Activity](../../guide/activity-log/).
+
 ## Stream statistics
 
 Switch on **Stream statistics** in the [Client Settings](../views/#client-settings), and every cell shows over its picture what
@@ -169,7 +180,7 @@ A camera with a privacy mask is not [exported](../export/).
 
 ## Not built
 
-Talking through a speaker and smart search. Use Smart Client. A camera on a [map](../maps/) shows its live
+Smart search. Use Smart Client. A camera on a [map](../maps/) shows its live
 picture there. Bookmarks and evidence locks are on the
 timeline of the [Archive](../archive/). Alarms are
 in the Viewing mode: see [Alarms](../alarms/).

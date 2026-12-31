@@ -126,7 +126,7 @@
 | A choice is shown and written in words: Milestone's `displayName`, else a small table, else CamelCase taken apart | Owner's decision: "EventTriggered" is no word. |
 | An action with devices that a rule did not have makes the rule anew, after a question | Milestone does not take it in place; the question says the id changes. |
 | A copy of a rule or an alarm definition asks for its name; a copied rule is off | Two of one name confuse; a copy that runs at once would double what the first does. |
-| The instructions of an alarm definition are left out | Owner's decision; set in the Management Client. |
+| The instructions of an alarm definition are its `description`, called "Instructions" on its page and in the dialog of an alarm, shown there only when filled | Owner, 2026-12-31: the Management Client has "Instructions" and no description; an operator who handles alarms here has to see them. |
 | No test e-mail of a notification profile for now | To be checked whether Milestone sends one when asked (owner, 2026-12-19); the product itself sends no mail. |
 | An unreadable rule is removed through the SOAP configuration interface, by administrators only | It is the one way that worked, and it goes past Milestone's own checks. |
 | The server report redacts by value long random secrets and the service account's password (a short one as a whole word), never a user's password | The service password must never leave; a user's short word replaced everywhere would show where it stood. |

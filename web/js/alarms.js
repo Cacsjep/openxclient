@@ -482,7 +482,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       fill(facts, ...[
         fact('Number', String(a.localId ?? '')),
         fact('Message', a.message),
-        a.description ? fact('Description', a.description) : [],
+        a.description ? fact('Instructions', a.description) : [],
         fact('Source', a.source),
         fact('Time', when(a.time)),
         fact('Priority', a.priority?.name, `al-pri ${PRIORITY[a.priority?.level] || 'low'}`, priorities.length ? level : null),

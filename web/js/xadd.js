@@ -12,6 +12,7 @@ const WORDS = {
   button: 'manual test press start',
   schedule: 'hours night weekday condition',
   compare: 'if condition above below equal threshold',
+  certificates: 'certificate expires expiry ssl tls https days status condition',
   all: 'and join both together',
   any: 'or join either merge',
   order: 'sequence then join after',

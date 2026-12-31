@@ -1,6 +1,6 @@
 {
   "basedOn": "1.6.0",
-  "updated": "2026-12-30",
+  "updated": "2026-12-31",
   "statuses": {
     "built": { "label": "Built", "weight": 1, "meaning": "In OpenXClient. If something does not work on your system, open an issue on GitHub." },
     "differ": { "label": "Built differently", "weight": 1, "meaning": "The same need is met in OpenXClient's own way; the row says how." },
@@ -154,7 +154,7 @@
         { "name": "Generic events with the expression types Search and Match", "client": "mc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "Config REST of 2026 R2 refuses every such expression; whether the SOAP Configuration API takes them was not tried.", "source": "AGENTS.md 6.17" },
         { "name": "Data sources of generic events", "client": "mc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "Config REST has genericEventDataSources with create, change and delete.", "source": "openapi" },
         { "name": "Alarm definitions", "client": "mc", "status": "built", "text": "List by event group, a page in three parts (trigger, when, handling), new with the same three steps, copy with a name of its own, delete.", "where": "alarmdefs.rs, alarmdefs.js; /api/alarmdefs", "docs": "guide/rules-events/#alarm-definitions" },
-        { "name": "Instructions of an alarm definition", "client": "mc", "status": "missing", "plan": "left out", "effort": "low", "text": "Owner's decision; set in Management Client." },
+        { "name": "Instructions of an alarm definition", "client": "mc", "status": "built", "text": "Written on the page of the alarm definition and shown to whoever opens an alarm of it.", "where": "alarmdefs.js, alarms.js", "docs": "guide/rules-events/#alarm-definitions" },
         { "name": "Alarm data settings and sound settings", "client": "mc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "No Config REST resource for them was found.", "source": "openapi" },
         { "name": "Webhooks", "client": "mc", "status": "differ", "text": "An XRules rule sends an HTTP request when an event of Milestone comes, with values of the event in its address, headers and body; an HTTP request from outside can start a rule too. Milestone's own webhooks are not listed or changed here: no Config REST resource for them was found.", "where": "xhttp.rs, xengine.rs", "docs": "guide/xrules/#a-rule-sends-a-request" }
       ]
@@ -180,7 +180,7 @@
         { "name": "System Monitor", "client": "mc", "status": "differ", "text": "The Overview: cameras online, recording servers connected, the fullest storage, device licences; each recording server with its storages (what evidence locks keep of them too), retention and bit rates; failover and mobile servers with their state. Collected while somebody looks. CPU, memory and network of the servers and their history are not shown (not planned), and the levels are fixed instead of thresholds you set: a storage warns from 90 % full and is critical from 95 %.", "where": "sysstatus.rs, status.js; /api/status/system", "docs": "guide/overview/" },
         { "name": "Milestone's configuration report", "client": "mc", "status": "differ", "text": "Reports of OpenXClient's own instead: roles and users, camera permissions, the device inventory and the recordings, as PDF, Excel or CSV. Management Client writes its report itself; no interface hands it out.", "where": "report.rs, report/devices.rs", "docs": "guide/reports/" },
         { "name": "Evidence lock", "client": "sc", "status": "built", "text": "On the timelines of the Archive: a mark per evidence lock with its card under the pointer; set for the span of the export marks on one or more cameras, kept until lifted or until a day, and lifted from its dialog, each by the right of the user's role on the camera; a button with their number lists the locks of the cameras played and goes to one.", "where": "api/locks.rs, locks.js, view.js", "docs": "viewing/archive/#evidence-locks" },
-        { "name": "Evidence lock: extend or shorten", "client": "sc", "status": "missing", "plan": "not planned", "effort": "low", "text": "A lock is set and lifted here. Milestone's interface has MarkedDataUpdate for a change of its span or how long it is kept.", "source": "agents" }
+        { "name": "Evidence lock: extend or shorten", "client": "sc", "status": "built", "text": "Edit on an open lock: header, description, span and how long it is kept, by the right to create and extend locks on every camera of it; the cameras stay.", "where": "api/locks.rs, locks.js; /api/locks/{id}", "docs": "viewing/archive/#evidence-locks" }
       ]
     },
     {
@@ -193,7 +193,7 @@
         { "name": "Snapshot", "client": "sc", "status": "built", "text": "The picture a cell shows, live or from the archive, as a JPEG file.", "where": "/api/viewing/snapshot", "docs": "viewing/export/#snapshot" },
         { "name": "Cameras with a privacy mask", "client": "sc", "status": "built", "text": "Shown live and in Archive with the mask painted over the picture by the browser; the liftable areas lifted for 30 minutes by who has Milestone's right, or with the approval of another user who has it.", "where": "privacy.rs, privacy.js; /api/live/{camera}, /api/archive", "docs": "viewing/live/#privacy-masks" },
         { "name": "Export of a camera with a privacy mask", "client": "sc", "status": "differ", "text": "In the XProtect format, with the mask burnt into the video by Milestone's library. Not as MP4, Matroska or still images.", "where": "xprotect.rs; /api/exports", "docs": "viewing/export/" },
-        { "name": "Start and stop recording by hand", "client": "sc", "status": "missing", "plan": "not planned", "effort": "low", "text": "Cameras have the tasks StartRecording and StopRecording in Config REST.", "source": "openapi" },
+        { "name": "Start and stop recording by hand", "client": "sc", "status": "built", "text": "A record button on a live camera starts and stops Milestone's manual recording with the user's own login, red while one is on, by the rights Start and Stop manual recording.", "where": "api/viewing.rs, view.js; /api/cameras/{id}/recording", "docs": "viewing/live/#recording-by-hand" },
         { "name": "Overlay buttons, outputs and events from a view", "client": "sc", "status": "differ", "text": "Buttons for user-defined events and outputs are on a dashboard, in a tab of its own or in a cell of a view, and on maps; not over the picture of a camera.", "docs": "viewing/dashboards/" }
       ]
     },
@@ -349,7 +349,6 @@
     "Work schedules do not treat changes of daylight-saving time specially.",
     "A selection of several cameras in the Viewing tree is its own grid; into an open view cameras are dragged one at a time or as a group.",
     "Cameras with a privacy mask are shown with the mask painted by the browser, which so receives the unmasked picture; they are not exported, and a lift lasts 30 minutes.",
-    "An evidence lock is set and lifted here, not extended or shortened.",
     "A rule imported from a file arrives switched off. A rule whose event only the other system has (its user-defined, generic and analytics events, the events of a plug-in), or that names a preset, a patrolling profile or a video wall monitor this system lacks, is not imported.",
     "Object watch runs in the browser of whoever started it, while the page is open and in sight; its alerts are kept in that browser and are not Milestone alarms.",
     "A dashboard is shared by Milestone roles; a user who is in a role only through a Windows group does not see it.",

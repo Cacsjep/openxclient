@@ -7,6 +7,7 @@ mod assistant;
 mod av1;
 mod backup;
 mod catalog;
+mod certificates;
 mod changes;
 mod command;
 mod connectors;

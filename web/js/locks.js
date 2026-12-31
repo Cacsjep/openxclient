@@ -1,8 +1,8 @@
 // Evidence locks of cameras on the timelines of the Archive (AGENTS.md 4.5, 6.13): read with the rows, shown on a card under the
-// pointer, set for the span of the export marks (or a span typed) and lifted in a dialog. Milestone decides with the user's own
+// pointer, set for the span of the export marks (or a span typed), changed and lifted in a dialog. Milestone decides with the user's own
 // login; the service asks the rights of each camera first and says them per camera (`may`), so the page offers only what will be taken.
 import { h, toast, when, matches, ic } from './util.js';
-import { get, post, del } from './api.js';
+import { get, post, put, del } from './api.js';
 import { formDialog, momentField, cameraTicks } from './ui.js';
 import { onReset } from './state.js';
 
@@ -67,47 +67,50 @@ export function lockList({ locks, nameOf, go }) {
 
 /**
  * A new evidence lock: `cameras` [{id, name}] that may be locked (the first is ticked), `from` and `to` the span shown first.
- * Resolves to 'saved' or ''.
+ * With `lock` that one is changed instead: the same fields, filled; its cameras stay (`names`). Resolves to 'saved' or ''.
  */
-export async function lockDialog({ cameras, from, to }) {
-  const picks = cameraTicks(cameras);
-  const header = h('ak-field', { label: 'Header', value: '', maxlength: '100' });
-  const text = h('ak-field', { label: 'Description', rows: '3', value: '', maxlength: '2000' });
-  const begin = momentField({ label: 'From', value: Math.floor(from / 1000) * 1000 });
-  const end = momentField({ label: 'To', value: Math.ceil(to / 1000) * 1000 });
-  const forever = h('ak-check', { class: 'small', checked: true }, 'Keep until it is lifted');
-  const until = momentField({ label: 'Kept until', value: Date.now() + 30 * DAY, date: true });
-  const untilBox = h('div', { hidden: true }, h('span', { class: 'cap' }, 'Kept until'), until);
+export async function lockDialog({ cameras, from, to, lock = null, names = '' }) {
+  const picks = lock ? null : cameraTicks(cameras);
+  const header = h('ak-field', { label: 'Header', value: lock?.header || '', maxlength: '100' });
+  const text = h('ak-field', { label: 'Description', rows: '3', value: lock?.description || '', maxlength: '2000' });
+  const begin = momentField({ label: 'From', value: lock ? lock.begin : Math.floor(from / 1000) * 1000 });
+  const end = momentField({ label: 'To', value: lock ? lock.end : Math.ceil(to / 1000) * 1000 });
+  const forever = h('ak-check', { class: 'small', checked: !lock?.until || null }, 'Keep until it is lifted');
+  const until = momentField({ label: 'Kept until', value: lock?.until || Date.now() + 30 * DAY, date: true });
+  const untilBox = h('div', { hidden: !lock?.until }, h('span', { class: 'cap' }, 'Kept until'), until);
   forever.addEventListener('change', () => { untilBox.hidden = forever.checked; });
   const body = h('div', { class: 'bm-form' },
-    picks.el || h('div', { class: 'sec' }, cameras[0]?.name || ''),
+    picks?.el || h('div', { class: 'sec' }, lock ? names : cameras[0]?.name || ''),
     header, text,
     h('div', { class: 'bm-span' }, h('div', {}, h('span', { class: 'cap' }, 'From'), begin), h('div', {}, h('span', { class: 'cap' }, 'To'), end)),
     forever,
     untilBox);
   const values = () => {
-    const ids = picks.ids();
-    if (!ids.length) throw new Error('Choose a camera.');
+    const ids = picks?.ids();
+    if (ids && !ids.length) throw new Error('Choose a camera.');
     if (!header.value.trim()) throw new Error('An evidence lock needs a header.');
-    const [a, z] = [begin.value, end.value];
+    // A field reads to the second (the day it is kept until, to the day): one that was not changed keeps the lock's own moment.
+    const own = (read, was) => (lock && read === Math.floor(was / 1000) * 1000 ? was : read);
+    const [a, z] = lock ? [own(begin.value, lock.begin), own(end.value, lock.end)] : [begin.value, end.value];
     if (!Number.isFinite(a) || !Number.isFinite(z)) throw new Error('Set both times.');
     if (z <= a) throw new Error('The end must be after the begin.');
     if (a > Date.now()) throw new Error('An evidence lock must begin in the past.');
     if (z - a > 31 * DAY) throw new Error('An evidence lock spans at most 31 days.');
     // A day to keep it until: the end of that day.
-    const kept = forever.checked ? null : (Number.isFinite(until.value) ? until.value + DAY - 1 : NaN);
+    const sameDay = lock?.until && until.value === new Date(lock.until).setHours(0, 0, 0, 0);
+    const kept = forever.checked ? null : sameDay ? lock.until : (Number.isFinite(until.value) ? until.value + DAY - 1 : NaN);
     if (Number.isNaN(kept) || (kept !== null && kept <= Date.now())) throw new Error('Choose a day after today to keep it until.');
-    return { cameras: ids, header: header.value.trim(), description: text.value.trim(), begin: a, end: z, until: kept };
+    return { ...(ids && { cameras: ids }), header: header.value.trim(), description: text.value.trim(), begin: a, end: z, until: kept };
   };
   return formDialog({
-    title: 'Lock evidence',
+    title: lock ? 'Change evidence lock' : 'Lock evidence',
     body,
     enter: false,
-    primary: { label: 'Lock', run: async () => { await post('locks', values()); } },
+    primary: { label: lock ? 'Save' : 'Lock', run: async () => { await (lock ? put(`locks/${lock.id}`, values()) : post('locks', values())); } },
   });
 }
 
-/** An evidence lock as it is, with Lift where the user may. Resolves to 'removed' or ''. */
+/** An evidence lock as it is, with Edit (the service says so: `l.edit`) and Lift where the user may. Resolves to 'saved', 'removed' or ''. */
 export async function lockView({ l, names, may = {} }) {
   const body = h('div', { class: 'bm-form' },
     h('div', { class: 'sec' }, [names, l.user].filter(Boolean).join(' · ')),
@@ -118,12 +121,15 @@ export async function lockView({ l, names, may = {} }) {
   const outcome = await formDialog({
     title: l.header || 'Evidence lock',
     body,
-    cancel: null,
-    primary: { label: 'Close', run: async () => {} },
+    cancel: l.edit ? 'Close' : null,
+    primary: { label: l.edit ? 'Edit' : 'Close', run: async () => {} },
     remove: may.delete ? { label: 'Lift', run: async () => { await del(`locks/${l.id}`); } } : null,
   });
   if (outcome === 'removed') toast(`Lifted evidence lock “${l.header}”`);
-  return outcome === 'removed' ? outcome : '';
+  if (outcome !== 'saved' || !l.edit) return outcome === 'removed' ? outcome : '';
+  const changed = await lockDialog({ lock: l, names });
+  if (changed) toast('Evidence lock changed', { kind: 'ok' });
+  return changed;
 }
 
 /** The span a new lock is shown with first: the export marks; one mark alone with a minute after or before it; else a minute before the time shown to a minute after. */

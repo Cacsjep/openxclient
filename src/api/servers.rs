@@ -40,10 +40,10 @@ pub(crate) const FAILOVER_WARNING: &str = "Failover server has been configured, 
 pub(super) fn one(v: Value) -> Value {
     v.get("data").cloned().unwrap_or(v)
 }
-pub(super) fn rows(v: &Value) -> &[Value] {
+pub(crate) fn rows(v: &Value) -> &[Value] {
     v["array"].as_array().map(|a| a.as_slice()).unwrap_or(&[])
 }
-pub(super) fn text(v: &Value, key: &str) -> String {
+pub(crate) fn text(v: &Value, key: &str) -> String {
     v[key].as_str().unwrap_or("").to_string()
 }
 fn same(a: &str, b: &str) -> bool {

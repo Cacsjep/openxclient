@@ -49,6 +49,7 @@ const KINDS = {
   button: { name: 'Button', help: 'Starts when somebody presses it on this page.', family: 'event', in: null, out: 'event', make: () => ({}) },
   schedule: { name: 'Schedule', help: 'True between two times of day, on the chosen days.', family: 'state', in: null, out: 'state', make: () => ({ from: '22:00', to: '06:00', days: [] }) },
   compare: { name: 'Compare a data point', help: 'True while a data point is as said.', family: 'state', in: null, out: 'state', make: () => ({ point: '', is: 'atleast', value: 1 }) },
+  certificates: { name: 'A certificate ends', help: 'True while a certificate of the system ends soon, is over or cannot be read.', family: 'state', in: null, out: 'state', make: () => ({ within: 30 }) },
   all: { name: 'All within', help: 'Passes once every input came within the time.', family: 'logic', in: 'joined', out: 'event', make: () => ({ within: 10 }) },
   any: { name: 'Any of', help: 'Passes whenever one of its inputs comes.', family: 'logic', in: 'joined', out: 'event', make: () => ({}) },
   order: { name: 'In order within', help: 'Passes when the inputs come one after the other within the time.', family: 'logic', in: 'joined', out: 'event', make: () => ({ within: 10 }) },
@@ -67,7 +68,7 @@ const KINDS = {
   email: { name: 'Send an email', help: 'Sends an email, with pictures of cameras if you like.', family: 'action', in: 'one', out: null, make: () => ({ connector: '', to: [], subject: '', body: '', cameras: [] }) },
   http: { name: 'Send an HTTP request', help: 'Sends a GET or POST to an address.', family: 'action', in: 'one', out: null, make: () => ({ method: 'GET', url: '', content: 'json', auth: 'none', anyCertificate: false, secret: {} }) },
 };
-export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', playsound: 'sound', record: 'radioon', point: 'database', changed: 'sync', hook: 'inbound', http: 'send', mqtt: 'server', mqttSend: 'server', email: 'mail', button: 'play', metadata: 'shapes' };
+export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', certificates: 'shield', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', playsound: 'sound', record: 'radioon', point: 'database', changed: 'sync', hook: 'inbound', http: 'send', mqtt: 'server', mqttSend: 'server', email: 'mail', button: 'play', metadata: 'shapes' };
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
@@ -164,6 +165,10 @@ export function nodeWords(node, nodes = []) {
       return say(node.every === 60 ? 'Every hour' : node.every === 1 ? 'Every minute' : `Every ${node.every} min`);
     }
     case 'schedule': return say(label || 'Schedule', `${node.from} to ${node.to}`, daysList(node.days) || 'Every day');
+    case 'certificates': {
+      const within = node.within ?? 30;
+      return say(label || `A certificate ends within ${within} ${within === 1 ? 'day' : 'days'}`);
+    }
     case 'compare': {
       const picked = node.pick !== undefined;
       chosen(picked ? node.pick : node.point, picked ? 'Choose the value' : 'Choose the data point');

@@ -16,7 +16,7 @@ const KIND = 'alarmdefs';
 const ZERO = '00000000-0000-0000-0000-000000000000';
 
 const WORDS = {
-  name: 'Name', description: 'Description', enabled: 'Enabled', eventTypeGroup: 'Event group', eventType: 'Event', sourceList: 'Sources', enableRule: 'Active',
+  name: 'Name', description: 'Instructions', enabled: 'Enabled', eventTypeGroup: 'Event group', eventType: 'Event', sourceList: 'Sources', enableRule: 'Active',
   timeProfile: 'Time profile', enableEventList: 'Start events', disableEventList: 'Stop events', managementTimeoutTime: 'Time limit', managementTimeoutEventList: 'Events after the time limit',
   triggerEventlist: 'Events when it is raised', relatedCameraList: 'Related cameras', mapType: 'Map', relatedMap: 'Related map', owner: 'Initial owner', priority: 'Priority',
   category: 'Category', assignableToAdmins: 'Assignable to administrators', requireReasonOnClose: 'Reason needed to close', requireCommentOnClose: 'Comment needed to close',

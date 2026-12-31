@@ -115,6 +115,7 @@ is kept in line with the code; keep it there.
   as an administrator. Links to bookmarks: opened against a real system (2026-12-28); the refusal without the right is tested with a stand-in only.
 - Evidence locks on the Archive timeline (4.5, 6.13): seen, set and lifted against a real system (2026-12-17), as an administrator.
 - Recordings retrieved from a camera's own storage for a span, from the Archive (4.5, 6.8).
+- Recording started and stopped by hand from a live camera, with the user's own login (4.5.5; tested with a stand-in only).
 - Dashboards (4.5): OpenXClient's own under Visuals, seen by the roles chosen, in a tab or named by a cell of an XProtect
   view. A cell of a view that names one was made, read back and deleted against a real system (2026-12-17, as a whole
   dashboard then); no button was pressed there.
@@ -215,7 +216,7 @@ Not possible yet: the Management Client profile of a role ([D] Milestone's publi
 
 Not wanted for now: weekly and monthly schedules of an archive, a reserved PTZ session, feedback of the motion detection on the camera page (level bar and overlay; 6.12), the 2-step method of each user at the mobile server (6.10), making of Smart Client
 profiles, buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), load of the
-recording servers, a list of recordings with pictures, recording started and stopped by hand, passwords of several devices at once, tries of moving
+recording servers, a list of recordings with pictures, passwords of several devices at once, tries of moving
 hardware to another recording server and of hot standby.
 
 **Known limitations** (each is explained in the section named)
@@ -230,7 +231,7 @@ hardware to another recording server and of hot standby.
 - Rules and events: the events of a plug-in that Milestone's REST does not list (on the test system
   "Certificate Watchdog") are "Unknown event"; an action with
   devices added to a rule that does not have it makes the rule anew (a new id); exceptions of one
-  occurrence of a series in a time profile, the instructions of an alarm definition and the data sources
+  occurrence of a series in a time profile and the data sources
   of generic events are set in the Management Client; a change of an appointment or series removes it
   and adds it anew; generic events with the expression types Search and Match are refused by
   Milestone 2026 R2; Milestone's webhooks are not listed or changed (a rule of XRules sends an HTTP request instead); rights other than an administrator's not measured (6.17).
@@ -257,7 +258,7 @@ hardware to another recording server and of hot standby.
 - With more than eight cameras the rows of the Archive timeline have no names beside them (4.5).
 - Recordings are retrieved from cameras' own storage for at most 16 cameras and 24 hours at a time, a task per camera (6.8).
 - Bookmarks are searched for the cameras played only, in at most a year, 1000 read at a time ("Read older bookmarks" goes on); 200 rows are listed. Evidence locks
-  are listed as a list of the cameras played (200 rows at most, searched). An evidence lock is set and lifted here, not extended or shortened (not planned: owner, 2026-12-19).
+  are listed as a list of the cameras played (200 rows at most, searched). An evidence lock is set, changed (header, description, times, how long it is kept; its cameras stay) and lifted here; one that spans more than 31 days (made elsewhere) cannot be changed. The change has not run against a system (6.13).
 - A viewer keeps their pictures as long as Milestone does not answer whether they still may (6.13).
 - A reason is asked when recordings are opened; an Archive already open when a group starts asking
   plays on until its socket connects again; the recorded packets on the page of a metadata device (Configuration)

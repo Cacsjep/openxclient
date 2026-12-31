@@ -895,7 +895,7 @@
   [data-theme='light'] .live-pic, [data-theme='light'] .vw-cell > .live[data-shows='pic'], [data-theme='light'] :is(.vw-grid, .aw):not(.fills) :is(.vw-cell, .aw-media) > .live:not([data-shows='pic']) { background: color-mix(in srgb, var(--group) 96%, var(--text)); }
   .vw-cell > .live:not([data-shows='pic']) ~ .vw-tools { background: var(--surface); box-shadow: inset 0 0 0 1px var(--sep); }
   /* Without a picture there is nothing to save, hear or move: the recordings, the size of the cell and what takes the camera out stay. */
-  .vw-cell > .live:not([data-shows='pic']) ~ .vw-tools :is(.shot, .sound, .talk, .steer, .preset, .watch):not(.on) { display: none; }
+  .vw-cell > .live:not([data-shows='pic']) ~ .vw-tools :is(.shot, .sound, .talk, .record, .steer, .preset, .watch):not(.on) { display: none; }
   .vw-cell > .live:not([data-shows='pic']) ~ .vw-tools .vw-tool:not(.on) { color: var(--text); } .vw-cell > .live:not([data-shows='pic']) ~ .vw-tools .vw-tool:not(.on):hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
   @container (max-height: 260px) { .vw-cell .live-card p { display: none; } }
   .vw-cell::after { content: ''; position: absolute; inset: 1px; pointer-events: none; z-index: 5; }
@@ -908,7 +908,7 @@
   .vw-empty strong { color: var(--text); font-weight: 600; } .vw-empty > span > svg { display: block; width: 22px; height: 22px; }
   .vw-tools { position: absolute; top: 7px; right: 7px; z-index: 4; display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: color-mix(in srgb, #000 58%, transparent); opacity: 0; transition: opacity var(--t1) var(--ease); }
   .vw-cell:hover > .vw-tools, .vw.is-archive .vw-cell.sel > .vw-tools, .vw-cell:focus-visible > .vw-tools, .vw-cell:only-of-type > .vw-tools, .vw-cell.big > .vw-tools, .vw-tools:focus-within { opacity: 1; }
-  .vw-tools:has(:is(.sound, .talk).on) { opacity: 1; } /* which camera is heard or talked to is seen without the mouse */
+  .vw-tools:has(:is(.sound, .talk, .record).on) { opacity: 1; } /* which camera is heard, talked to or recorded by hand is seen without the mouse */
   .vw-tools:has([aria-expanded='true']) { opacity: 1; } /* a tool whose card is open stays in sight */
   @media (hover: none) { .vw-cell.sel > .vw-tools { opacity: 1; } } /* without a mouse the cell that was pressed shows its tools */
   .vw-cell .live-marks { right: auto; left: 10px; top: 10px; } /* the tools of the cell are on the right */
@@ -924,6 +924,7 @@
   .vw-tool { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #fff; cursor: pointer; }
   .vw-tool svg { width: 16px; height: 16px; } .vw-tool:hover { background: color-mix(in srgb, #fff 22%, transparent); } .vw-tool:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
   .vw-tool.on, .vw-tool.on:hover { background: var(--accent); color: var(--on-fg); }
+  .vw-tool.record.on, .vw-tool.record.on:hover { background: var(--red); color: #fff; }
 
   .vw-bar { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 0; }
   /* One middle for the pictures, the time, Play (344 px with its jumps) and the mode switch, which has the row below. */

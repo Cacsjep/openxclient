@@ -32,7 +32,7 @@ enlarged, the timeline shows the row of that camera alone.
 | Mouse wheel | Zoom, from 10 minutes to 7 days across the rows |
 | Shift + wheel | Move through time |
 | Press a bookmark | Open it: change it or delete it |
-| Press an evidence lock | Open it: lift it |
+| Press an evidence lock | Open it: edit or lift it |
 
 The mouse wheel on a picture is the [digital zoom](../live/#digital-zoom), as in Live; a zoom stays when you
 switch between Live and Archive.
@@ -153,7 +153,11 @@ under the pointer), and a search when there are more than eight; at most 200 are
 
 What you see and do follows the evidence lock rights of your role on the camera in Milestone (read, create and
 extend, delete and reduce), and Milestone applies the evidence lock profile of your role. A lock is lifted only by who
-may do that on every camera it holds. Every lock set or lifted is in Activity. A lock is not extended or shortened here.
+may do that on every camera it holds. Every lock set, changed or lifted is in Activity.
+
+**Edit** on an open lock changes its header, its description, From, To and how long it is kept; its cameras stay. It
+needs the right to create and extend evidence locks on every camera of the lock. When Milestone refuses, for example
+a shortening your role may not make, its message is shown. A lock that spans more than 31 days cannot be changed here.
 
 ## Recordings from the camera
 

@@ -58,7 +58,7 @@ dialog opens:
 - **Open in the Archive** closes the dialog and opens the alarm's cameras in the Archive at the time of the alarm, to
   export or bookmark there. It takes the cameras you may play back, as many as are played at once; without one there is
   no button.
-- **A dialog** shows its number, message, source, time, priority, state, who it is assigned to and
+- **A dialog** shows its number, message, the instructions of its alarm definition where it has some, source, time, priority, state, who it is assigned to and
   its history (when, who, what changed, the comment), and the buttons **Acknowledge**, **Put on hold**,
   **Close…**, **Close and next…**, **Assign to me** and **Comment**. **Change…** beside the priority and **Assign to…** beside the
   person it is assigned to change these two. What is typed into **Comment** goes along with any of them. The

@@ -169,8 +169,9 @@ Move the pointer onto a cell for its tools:
 | --- | --- |
 | **Save this picture as a file** | A [snapshot](../export/#snapshot) |
 | **PTZ control** | [PTZ](../ptz/), in Live, for cameras you may move |
-| **Enlarge** | The cell fills the grid. Also by double click or **Enter**; **Esc** goes back. |
 | **Take this camera out of the view** | In a view you may change |
+
+A double click or **Enter** makes a cell fill the grid; again, or **Esc**, goes back.
 
 A cell without a picture, of a camera that is offline for example, has the shape 16:9 and only the tools that still
 do something.

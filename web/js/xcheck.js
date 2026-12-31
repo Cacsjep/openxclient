@@ -314,6 +314,7 @@ export function problems(node, nodes = [], stored) {
     }
     case 'event': bad('sources', (node.sources || []).length > 64 ? 'An event names at most 64 sources.' : ''); break;
     case 'time': range('every', node.every, 1, 1440, 'It runs every 1 to 1440 minutes.'); break;
+    case 'certificates': range('within', node.within, 1, 365, 'The days are from 1 to 365.'); break;
     case 'all': case 'order': range('within', node.within, 1, 3600, 'The seconds are from 1 to 3600.'); break;
     case 'once': range('in', node.in, 1, 86400, 'The seconds are from 1 to 86400.'); break;
     case 'quiet': range('for', node.for, 1, 86400, 'The seconds are from 1 to 86400.'); break;

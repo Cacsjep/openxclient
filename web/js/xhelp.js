@@ -27,6 +27,7 @@ export const N = {
   acts: 60, // xrules.rs ACTS_AT_MOST
   waiting: 100, // xrules.rs WAITING_AT_MOST
   conditions: 4, // xrules.rs CONDITIONS_AT_MOST
+  certificateDays: 365, // xrules.rs CERTIFICATE_DAYS_MOST
   joined: 8, // xrules.rs JOINED_AT_MOST
   timeEvery: 1440, // xrules.rs (tidy_node, Time)
   within: 3600, // xrules.rs (tidy_node, All and Order)
@@ -333,7 +334,7 @@ export const HELP = {
     does: () => [{ p: 'Lets an event through **while every condition is true**. Otherwise nothing after it runs, and the run log names the condition that stopped it.' }],
     wiring: () => [
       { h: 'How it is wired' },
-      { ul: ['The **event** comes in from above.', 'A **condition** is a “Schedule” or a “Compare a data point”. Add one with **+ condition** beside this node, and double click it to set it.'] },
+      { ul: ['The **event** comes in from above.', 'A **condition** is a “Schedule”, a “Compare a data point” or “A certificate ends”. Add one with **+ condition** beside this node, and double click it to set it.'] },
       { h: 'Good to know' },
       { ul: ['A condition starts nothing: it is only looked at when an event arrives.', 'Two conditions mean both. For either one, give each its own “Only if” and join the two with “Any of”.', 'There is no “otherwise” output: add a second “Only if” with the opposite condition.', 'After a “Wait” the conditions are looked at when the wait is over.'] },
       { p: 'Example: “Motion started” → “Only if” 22:00 to 06:00 → “Add a bookmark”.' },
@@ -398,6 +399,16 @@ export const HELP = {
     doc: 'events-and-conditions',
     does: () => [{ p: 'A **condition**: true between two times of day, on the chosen days. It starts nothing and goes into an “Only if”.' }],
     wiring: () => [{ ul: ['A time that passes midnight belongs to the day it begins on: Friday 22:00 to 06:00 lasts into Saturday morning.', 'No day chosen means every day.', 'The same time twice is the whole day.'] }],
+  },
+  certificates: {
+    doc: 'events-and-conditions',
+    does: (node) => [{ p: `A **condition**: true while a certificate of the system ends within **${node.within ?? 30} days**, is over or cannot be read. It starts nothing and goes into an “Only if”.` }],
+    use: () => [
+      { p: 'It looks at the addresses of **Certificate Status** on the Overview, not at OpenXClient’s own certificate. An address without encryption does not count.' },
+      { p: 'It hands on `{certificates}`, a line for each address it goes on for, and `{certificateDays}`, the least days left (0 or less when one is over, `unknown` when none of them could be read).' },
+      { quiet: 'The service reads the certificates once an hour while a rule that is on has this node. Until the first reading the condition is not known.' },
+    ],
+    limits: () => [{ lim: `1 to ${N.certificateDays} days.` }],
   },
   time: {
     doc: 'the-nodes',

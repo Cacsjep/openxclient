@@ -1,7 +1,7 @@
-//! Evidence locks of cameras (6.13): read for the timelines of the Archive, set and lifted there.
+//! Evidence locks of cameras (6.13): read for the timelines of the Archive, set, changed and lifted there.
 //! Milestone keeps them on the management server as "marked data" of type 2 and offers them through
 //! its `ServerCommandService` only (`MarkedDataSearch`, `MarkedDataGetNewReference`,
-//! `MarkedDataCreate`, `MarkedDataGet`, `MarkedDataDelete`; documented to be used for evidence
+//! `MarkedDataCreate`, `MarkedDataUpdate`, `MarkedDataGet`, `MarkedDataDelete`; documented to be used for evidence
 //! locks), so every call goes out with the user's own token of `Login`: Milestone applies the user's
 //! rights and the evidence lock profile of their role, and the service checks the three rights of
 //! each camera (Read, Create and extend, Delete and reduce evidence locks) before it asks.
@@ -73,6 +73,19 @@ impl Lock {
 #[serde(deny_unknown_fields)]
 pub struct Asked {
     cameras: Vec<String>,
+    header: String,
+    #[serde(default)]
+    description: String,
+    begin: i64,
+    end: i64,
+    #[serde(default)]
+    until: Option<i64>,
+}
+
+/// What may be sent to change one: everything but its cameras, whole.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
     header: String,
     #[serde(default)]
     description: String,
@@ -175,26 +188,32 @@ fn checked(asked: &Asked, now: i64) -> Result<(Vec<String>, String, String), Api
             cameras.push(id);
         }
     }
-    let header = asked.header.trim();
+    let (header, description) = checked_words(&asked.header, &asked.description, asked.begin, asked.end, asked.until, now)?;
+    Ok((cameras, header, description))
+}
+
+/// The texts and times of an evidence lock, checked: the header and description trimmed.
+fn checked_words(header: &str, description: &str, begin: i64, end: i64, until: Option<i64>, now: i64) -> Result<(String, String), ApiError> {
+    let header = header.trim();
     if header.is_empty() {
         return Err(bad("An evidence lock needs a header"));
     }
-    if header.chars().count() > HEADER_AT_MOST || asked.description.chars().count() > DESCRIPTION_AT_MOST {
+    if header.chars().count() > HEADER_AT_MOST || description.chars().count() > DESCRIPTION_AT_MOST {
         return Err(bad(format!("A header has at most {HEADER_AT_MOST} characters, a description {DESCRIPTION_AT_MOST}")));
     }
-    if !(EARLIEST_MS..=now).contains(&asked.begin) || !(EARLIEST_MS..=now + 86_400_000).contains(&asked.end) || asked.end <= asked.begin || asked.end - asked.begin > SPAN_AT_MOST_MS {
+    if !(EARLIEST_MS..=now).contains(&begin) || !(EARLIEST_MS..=now + 86_400_000).contains(&end) || end <= begin || end - begin > SPAN_AT_MOST_MS {
         return Err(bad("An evidence lock must begin in the past and end after it begins, within 31 days"));
     }
-    if asked.until.is_some_and(|u| u <= now || u > now + 100 * 366 * 86_400_000) {
+    if until.is_some_and(|u| u <= now || u > now + 100 * 366 * 86_400_000) {
         return Err(bad("An evidence lock is kept until a day after today"));
     }
-    Ok((cameras, header.to_string(), asked.description.trim().to_string()))
+    Ok((header.to_string(), description.trim().to_string()))
 }
 
 /// `GET /api/locks?cameras=id,id&from=ms&to=ms`: the evidence locks of these cameras that touch the
 /// range, at most 500, and what the user may do with those of each camera (`may: {<camera>: {add,
 /// delete}}`). A camera whose locks the user may not see is left out of both; a lock is shown on the
-/// rows of the cameras the user may see.
+/// rows of the cameras the user may see, with `edit`: whether the user may change it.
 pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
     let ids = cameras_asked(q.get("cameras").map_or("", String::as_str))?;
     let number = |key: &str| q.get(key).and_then(|v| v.parse::<i64>().ok());
@@ -247,11 +266,36 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Query(q)
         .into_iter()
         .filter(|l| l.end >= from && l.begin <= to)
         .filter_map(|mut l| {
+            // Asked before the cameras not shown are left out: a change needs the right on every camera of the lock.
+            let edit = l.cameras.iter().all(|c| right(&seen, c, |s| &s.lock_add));
             l.cameras.retain(|c| readable.contains(c));
-            (!l.cameras.is_empty()).then(|| l.json())
+            (!l.cameras.is_empty()).then(|| {
+                let mut shown = l.json();
+                shown["edit"] = json!(edit);
+                shown
+            })
         })
         .collect();
     Ok(Json(json!({ "locks": found, "may": rights, "cut": cut })))
+}
+
+/// The parameters of `MarkedDataCreate` and `MarkedDataUpdate` after the token: Milestone's reference gives both the same.
+fn marked_data(l: &Lock) -> String {
+    let (expire, kind) = match l.until {
+        None => (NEVER.to_string(), "Indefinite"),
+        Some(ms) => (stamp(ms), "UserDefined"),
+    };
+    format!(
+        "<markedDataId>{}</markedDataId><deviceIds>{}</deviceIds><timeStart>{}</timeStart><timeTag>{}</timeTag><timeEnd>{}</timeEnd><reference>{}</reference><header>{}</header><description>{}</description><markedDataType>{EVIDENCE_LOCK}</markedDataType><useRetention>true</useRetention><retentionExpire>{expire}</retentionExpire><retentionOption><RetentionOptionType>{kind}</RetentionOptionType><RetentionUnits>-1</RetentionUnits></retentionOption>",
+        xml_escape(&l.id),
+        guids(&l.cameras),
+        stamp(l.begin),
+        stamp(l.begin),
+        stamp(l.end),
+        xml_escape(&l.reference),
+        xml_escape(&l.header),
+        xml_escape(&l.description)
+    )
 }
 
 /// `POST /api/locks`: a new evidence lock, `{cameras, header, description, begin, end, until}`.
@@ -269,21 +313,8 @@ pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Extens
         // Milestone numbers evidence locks; the number is asked for first, as its clients do.
         let numbered = server_command(&me.client, "MarkedDataGetNewReference", &token, &format!("<deviceId>{}</deviceId><live>false</live>", guids(&cameras)), false).await.map_err(super::refused)?;
         let reference = parse(&numbered).and_then(|d| first(d.root(), "Reference").map(text)).unwrap_or_default();
-        let (expire, kind) = match asked.until {
-            None => (NEVER.to_string(), "Indefinite"),
-            Some(ms) => (stamp(ms), "UserDefined"),
-        };
-        let inner = format!(
-            "<markedDataId>{}</markedDataId><deviceIds>{}</deviceIds><timeStart>{}</timeStart><timeTag>{}</timeTag><timeEnd>{}</timeEnd><reference>{}</reference><header>{}</header><description>{}</description><markedDataType>{EVIDENCE_LOCK}</markedDataType><useRetention>true</useRetention><retentionExpire>{expire}</retentionExpire><retentionOption><RetentionOptionType>{kind}</RetentionOptionType><RetentionUnits>-1</RetentionUnits></retentionOption>",
-            uuid::Uuid::new_v4(),
-            guids(&cameras),
-            stamp(asked.begin),
-            stamp(asked.begin),
-            stamp(asked.end),
-            xml_escape(&reference),
-            xml_escape(&header),
-            xml_escape(&description)
-        );
+        let new = Lock { id: uuid::Uuid::new_v4().to_string(), cameras: cameras.clone(), header: header.clone(), description, reference, begin: asked.begin, end: asked.end, created: None, until: asked.until, user: String::new() };
+        let inner = marked_data(&new);
         let reply = server_command(&me.client, "MarkedDataCreate", &token, &inner, false).await.map_err(super::refused)?;
         outcome(&reply).map_err(|why| fail(StatusCode::BAD_GATEWAY, format!("Milestone did not lock the evidence: {why}.")))?;
         locks_of(&reply).into_iter().next().ok_or_else(|| super::refused(MsError::new("Milestone did not say which evidence lock it made")))
@@ -293,17 +324,71 @@ pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Extens
     Ok(Json(json!({ "ok": true, "lock": made?.json() })))
 }
 
-/// `DELETE /api/locks/{id}`: the lock is lifted; it needs the right on every camera it holds.
-pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
-    let id = uuid::Uuid::parse_str(id.trim()).map_err(|_| bad("This is not the id of an evidence lock"))?.to_string();
-    not_too_often(&me.user, "evidence lock changes", CHANGES_A_MINUTE)?;
-    let token = token(&me).await?;
+/// The lock as it is, read with the user's own login, their token and what they may see; a lock none of whose cameras' locks
+/// they may see is as one that is gone.
+async fn current(app: &App, me: &Me, id: &str) -> Result<(String, Lock, Option<std::sync::Arc<Visible>>), ApiError> {
+    let token = token(me).await?;
     let reply = server_command(&me.client, "MarkedDataGet", &token, &format!("<markedDataId>{id}</markedDataId>"), true).await.map_err(super::refused)?;
     let old = locks_of(&reply).into_iter().next().ok_or_else(|| not_found("This evidence lock"))?;
-    let seen = me.sees(&app, true).await;
+    let seen = me.sees(app, true).await;
     if !old.cameras.iter().any(|c| right(&seen, c, |s| &s.locks)) {
         return Err(not_found("This evidence lock"));
     }
+    Ok((token, old, seen))
+}
+
+fn lock_id(id: &str) -> Result<String, ApiError> {
+    Ok(uuid::Uuid::parse_str(id.trim()).map_err(|_| bad("This is not the id of an evidence lock"))?.to_string())
+}
+
+/// `PUT /api/locks/{id}`: header, description, times and how long it is kept, `{header, description, begin, end, until}`; the
+/// cameras and the number stay. It needs the right to lock evidence on every camera of the lock. Whether the change may
+/// shorten it is Milestone's to say.
+pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(asked): Json<Change>) -> R {
+    let id = lock_id(&id)?;
+    let (header, description) = checked_words(&asked.header, &asked.description, asked.begin, asked.end, asked.until, Utc::now().timestamp_millis())?;
+    not_too_often(&me.user, "evidence lock changes", CHANGES_A_MINUTE)?;
+    let (token, old, seen) = current(&app, &me, &id).await?;
+    if old.cameras.iter().any(|c| !right(&seen, c, |s| &s.lock_add)) {
+        return Err(fail(StatusCode::FORBIDDEN, NO_ADD));
+    }
+    let quoted = |words: &str| super::shown(&json!(words));
+    let mut words = Vec::new();
+    if old.header != header {
+        words.push(format!("header: {} -> {}", quoted(&old.header), quoted(&header)));
+    }
+    if old.description != description {
+        words.push(format!("description: {} -> {}", quoted(&old.description), quoted(&description)));
+    }
+    if (old.begin, old.end) != (asked.begin, asked.end) {
+        words.push(format!("time: {} to {} -> {} to {}", crate::models::moment(old.begin), crate::models::moment(old.end), crate::models::moment(asked.begin), crate::models::moment(asked.end)));
+    }
+    if old.until != asked.until {
+        words.push(format!("retention: {} -> {}", quoted(&kept_words(old.until)), quoted(&kept_words(asked.until))));
+    }
+    if words.is_empty() {
+        return Ok(Json(json!({ "ok": true })));
+    }
+    let names = camera_names(&me, &old.cameras).await;
+    let was = old.header.clone();
+    // The lock goes out whole, what was not changed as it was read. [D] Never run against a Milestone system.
+    let new = Lock { header, description, begin: asked.begin, end: asked.end, until: asked.until, ..old };
+    let changed = async {
+        let inner = marked_data(&new);
+        let reply = server_command(&me.client, "MarkedDataUpdate", &token, &inner, false).await.map_err(super::refused)?;
+        outcome(&reply).map_err(|why| fail(StatusCode::BAD_GATEWAY, format!("Milestone did not change the evidence lock: {why}.")))
+    }
+    .await;
+    note(&app, &who, "Evidence lock changed", &format!("{names}: “{was}”; {}", words.join(", ")), &changed);
+    changed?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// `DELETE /api/locks/{id}`: the lock is lifted; it needs the right on every camera it holds.
+pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
+    let id = lock_id(&id)?;
+    not_too_often(&me.user, "evidence lock changes", CHANGES_A_MINUTE)?;
+    let (token, old, seen) = current(&app, &me, &id).await?;
     if old.cameras.iter().any(|c| !right(&seen, c, |s| &s.lock_delete)) {
         return Err(fail(StatusCode::FORBIDDEN, NO_DELETE));
     }

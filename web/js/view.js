@@ -52,6 +52,7 @@ const I = {
   heard: svg('M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z'),
   mute: svg('M12,4L9.91,6.09L12,8.18M4.27,3L3,4.27L7.73,9H3V15H7L12,20V13.27L16.25,17.53C15.58,18.04 14.83,18.46 14,18.7V20.77C15.38,20.45 16.63,19.82 17.68,18.96L19.73,21L21,19.73L12,10.73M19,12C19,12.94 18.8,13.82 18.46,14.64L19.97,16.15C20.62,14.91 21,13.5 21,12C21,7.72 18,4.14 14,3.23V5.29C16.89,6.15 19,8.83 19,12M16.5,12C16.5,10.23 15.5,8.71 14,7.97V10.18L16.45,12.63C16.5,12.43 16.5,12.21 16.5,12Z'),
   mic: ic('mic'),
+  record: svg('M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7Z'),
   camera: svg('M17,10.5V7A1,1 0 0,0 16,6H4A1,1 0 0,0 3,7V17A1,1 0 0,0 4,18H16A1,1 0 0,0 17,17V13.5L21,17.5V6.5L17,10.5Z'),
   move: MOVE,
   ptz: svg('M12,8A4,4 0 0,1 16,12A4,4 0 0,1 12,16A4,4 0 0,1 8,12A4,4 0 0,1 12,8M3.05,13H1V11H3.05C3.5,6.83 6.83,3.5 11,3.05V1H13V3.05C17.17,3.5 20.5,6.83 20.95,11H23V13H20.95C20.5,17.17 17.17,20.5 13,20.95V23H11V20.95C6.83,20.5 3.5,17.17 3.05,13M12,5A7,7 0 0,0 5,12A7,7 0 0,0 12,19A7,7 0 0,0 19,12A7,7 0 0,0 12,5Z'),
@@ -73,8 +74,6 @@ const I = {
   seqBack: svg('M6,18V6H8V18H6M9.5,12L18,6V18L9.5,12Z'),
   snapshot: svg('M4,4H7L9,2H15L17,4H20A2,2 0 0,1 22,6V18A2,2 0 0,1 20,20H4A2,2 0 0,1 2,18V6A2,2 0 0,1 4,4M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7M12,9A3,3 0 0,1 15,12A3,3 0 0,1 12,15A3,3 0 0,1 9,12A3,3 0 0,1 12,9Z'),
   save: svg('M15,9H5V5H15M12,19A3,3 0 0,1 9,16A3,3 0 0,1 12,13A3,3 0 0,1 15,16A3,3 0 0,1 12,19M17,3H5C3.89,3 3,3.9 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V7L17,3Z'),
-  large: svg('M5,5H10V7H7V10H5V5M14,5H19V10H17V7H14V5M17,14H19V19H14V17H17V14M10,17V19H5V14H7V17H10Z'),
-  small: svg('M14,14H19V16H16V19H14V14M5,14H10V19H8V16H5V14M8,5H10V10H5V8H8V5M19,8V10H14V5H16V8H19Z'),
   out: svg('M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z'),
   bookmark: svg('M17,3A2,2 0 0,1 19,5V21L12,18L5,21V5C5,3.89 5.9,3 7,3H17M11,7V9H9V11H11V13H13V11H15V9H13V7H11Z'),
   bookmarks: svg('M17,3A2,2 0 0,1 19,5V21L12,18L5,21V5C5,3.89 5.9,3 7,3H17M11,6A3.5,3.5 0 0,0 11,13A3.5,3.5 0 0,0 11,6M11,7.5A2,2 0 0,1 11,11.5A2,2 0 0,1 11,7.5M13,12.6L15.2,14.8L16.2,13.8L14,11.6Z'),
@@ -1346,6 +1345,55 @@ export function mountViewing({ tools, target = '', configure = null }) {
       t.classList.toggle('on', lit);
       t.setAttribute('aria-pressed', String(lit));
     }
+    paintRecording();
+  }
+  // ---------- recording by hand: Milestone's manual recording of a live camera
+  const RECORDING_EVERY = 15000; // the camera ends one by its own setting, and others start and stop them too
+  const recording = new Set(); // cameras recorded by hand, as last said
+  const pressed = new Set(); // cameras with a press on its way
+  let recordTimer = null;
+  let recordNo = 0; // of the readings and presses: an answer that was overtaken writes nothing
+  function paintRecording() {
+    for (const c of cells) {
+      const b = c.box.querySelector('.vw-tool.record');
+      if (!b) continue;
+      b.hidden = soundOf(c) !== null; // only beside a live picture
+      const on = recording.has(c.cam.id);
+      const says = on ? 'Stop recording' : 'Start recording';
+      if (b.dataset.tip !== says) { b.dataset.tip = says; b.setAttribute('aria-label', says); }
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+  }
+  /** Asks which of the live cameras shown are recorded by hand, and again in a while as long as there are some. */
+  async function readRecording() {
+    clearTimeout(recordTimer);
+    const ids = [...new Set(cells.filter((c) => c.cam?.live && c.cam.record).map((c) => c.cam.id))];
+    if (dead || mode !== 'live' || !ids.length) return;
+    if (!document.hidden) {
+      const mine = ++recordNo;
+      try {
+        const got = await get(`viewing/recording?cameras=${ids.join(',')}`);
+        if (dead || mine !== recordNo) return;
+        for (const id of ids) if (got.recording[id]) recording.add(id); else recording.delete(id);
+        paintRecording();
+      } catch { if (dead || mine !== recordNo) return; } // what was known stays; asked again in a while
+    }
+    recordTimer = setTimeout(readRecording, RECORDING_EVERY);
+  }
+  async function pressRecord({ cam }) {
+    if (pressed.has(cam.id)) return;
+    pressed.add(cam.id);
+    const on = !recording.has(cam.id);
+    recordNo++;
+    try {
+      await post(`cameras/${cam.id}/recording`, { on });
+      if (on) recording.add(cam.id); else recording.delete(cam.id);
+    } catch (e) { if (!dead) toast(`${cam.name}: ${e.message}`, { kind: 'bad' }); }
+    pressed.delete(cam.id);
+    if (dead) return;
+    paintRecording();
+    readRecording();
   }
   /** Asks which of the cameras shown have a microphone or a speaker to talk through (Milestone's related devices); what is known counts for five minutes. */
   function readMics() {
@@ -1710,11 +1758,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
         mode === 'live' && c.cam.live ? (c.watch = watchCell(c, tool)).button : null,
         tool(I.mute, 'Switch the sound on', () => { if (hear?.camera === c.cam.id) hearNo(); else hearCell(c); paintSound(); }, ' sound'),
         tool(I.mic, 'Talk through the speaker', () => { if (talking?.camera === c.cam.id) talkNo(); else talkCell(c); paintSound(); }, ' talk'),
+        mode === 'live' && c.cam.live && c.cam.record ? tool(I.record, 'Start recording', () => pressRecord(c), ' record') : null,
         liftTool(c, tool),
         mode === 'live' && c.cam.playback ? tool(I.replay, 'Play the recordings of this camera', () => replay(c), ' replay') : null,
         mode === 'live' && c.cam.move && c.live ? tool(I.move, 'PTZ control', (b) => togglePtz(c, b), ' steer') : null,
         mode === 'live' && c.cam.preset && c.cam.live ? tool(PRESET, 'Presets', (b) => presetMenu(c.cam, b, (name) => !!c.ptz?.go(name)), ' preset') : null,
-        cells.length > 1 ? tool(I.large, 'Enlarge (double click)', () => enlarge(big === c.index ? null : c.index), ' size') : null,
         shown.kind === 'xview' && shown.canEdit && !c.hot ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; shown.unseen[c.index] = null; shown.other[c.index] = null; shown.from[c.index] = null; xautosave(); render(); }) : null));
     }
     for (const c of withCam) if (c.live && !c.ptz && steered.includes(`${c.index}:${c.cam.id}`)) { const b = c.box.querySelector('.vw-tool.steer'); if (b) togglePtz(c, b); }
@@ -1730,6 +1778,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     dress();
     settleSound();
     readMics();
+    readRecording();
   }
 
   /** A cell of the view as Milestone has it that is still a hotspot, or a cell of Smart Map (an `other` cell the user did not replace). */
@@ -1773,7 +1822,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const was = big;
     big = i;
     grid.classList.toggle('one-big', big !== null);
-    for (const c of cells) { c.box.classList.toggle('big', c.index === big); const b = c.box.querySelector('.vw-tool.size'); if (b) { b.innerHTML = c.index === big ? I.small : I.large; b.dataset.tip = c.index === big ? 'Back to the grid (double click)' : 'Enlarge (double click)'; b.setAttribute('aria-label', b.dataset.tip); } }
+    for (const c of cells) { c.box.classList.toggle('big', c.index === big); }
     // A live cell asks at once for the stream its new size needs, when that is another step.
     if (mode === 'live' && cells.length > 1) for (const n of [was, big]) { const c = cells[n]?.same || cells[n]; if (c?.live && !sameStep(c.size, sizeOf(c))) liveInto(c, sizeOf(c)); }
     if (big !== null) select(big);
@@ -2662,7 +2711,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     readAbout();
     if (!dead) statesTimer = setTimeout(readStates, wait);
   }
-  const onVisible = () => { if (!document.hidden && performance.now() - statesAt > 5000) readStates(); };
+  const onVisible = () => { if (document.hidden) return; readRecording(); if (performance.now() - statesAt > 5000) readStates(); };
   document.addEventListener('visibilitychange', onVisible);
 
   return {
@@ -2679,6 +2728,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       forgetReason(); // the next Viewing mode asks again
       closeReasonQuestions();
       clearTimeout(statesTimer);
+      clearTimeout(recordTimer);
       clearTimeout(xTimer);
       clearInterval(listsTimer);
       window.removeEventListener('focus', readLists);

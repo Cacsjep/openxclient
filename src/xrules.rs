@@ -16,6 +16,7 @@ use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use crate::certificates::Shown;
 use crate::points::{Happened, Now, PointKind, Shape, Topics, TEXT_MOST, VALUE_MOST};
 use crate::xhttp::{self, Picked};
 use crate::xmail;
@@ -40,6 +41,11 @@ const JOINED_AT_MOST: u32 = 8;
 const CONDITIONS_AT_MOST: u32 = 4;
 /// Speakers one "Play a sound" node plays on.
 const SPEAKERS_AT_MOST: usize = 16;
+/// The most days "A certificate ends" looks ahead.
+const CERTIFICATE_DAYS_MOST: u32 = 365;
+/// The names of the values "A certificate ends" hands on.
+const CERTIFICATES: &str = "certificates";
+const CERTIFICATE_DAYS: &str = "certificateDays";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -90,6 +96,11 @@ pub enum Kind {
         /// 1 (Monday) to 7; empty: every day.
         #[serde(default)]
         days: Vec<u8>,
+    },
+    /// True while a certificate of the system ends within so many days, is over or could not be read.
+    Certificates {
+        #[serde(default = "within_usual")]
+        within: u32,
     },
     All { within: u32 },
     // With braces: serde lets a variant without them take any field.
@@ -328,6 +339,10 @@ pub fn set_from(old: &Now, picked: &str) -> Result<Now, &'static str> {
     }
 }
 
+fn within_usual() -> u32 {
+    30
+}
+
 fn before_usual() -> u32 {
     10
 }
@@ -380,6 +395,7 @@ fn kind_name(kind: &Kind) -> &'static str {
     match kind {
         Kind::Event(_) => "Event",
         Kind::Schedule { .. } => "Schedule",
+        Kind::Certificates { .. } => "A certificate ends",
         Kind::All { .. } => "All within",
         Kind::Any {} => "Any of",
         Kind::Order { .. } => "In order",
@@ -420,6 +436,7 @@ pub(crate) fn words(node: &Node) -> String {
     let name = kind_name(&node.kind);
     match &node.kind {
         Kind::Schedule { from, to, .. } => format!("{name} {from} to {to}"),
+        Kind::Certificates { within } => format!("{name} within {within} {}", if *within == 1 { "day" } else { "days" }),
         Kind::All { within } => format!("{name} {within} s"),
         Kind::Order { within } => format!("{name} within {within} s"),
         Kind::Once { in_s } => format!("{name} {in_s} s"),
@@ -462,13 +479,13 @@ pub(crate) fn is_action(kind: &Kind) -> bool {
 }
 
 fn is_state(kind: &Kind) -> bool {
-    matches!(kind, Kind::Schedule { .. } | Kind::Compare { .. })
+    matches!(kind, Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. })
 }
 
 /// How many inputs a kind has.
 fn slots(kind: &Kind) -> u32 {
     match kind {
-        Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => 0,
+        Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => 0,
         Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => JOINED_AT_MOST,
         Kind::Only {} => 1 + CONDITIONS_AT_MOST,
         _ => 1,
@@ -512,10 +529,53 @@ fn against(is: Relation, current: f64, value: Option<f64>) -> Option<bool> {
     }
 }
 
-/// Whether the state a node puts out is true; none: its data point is not known.
+const DAY_MS: i64 = 86_400_000;
+
+/// Whether an address has a certificate that ends within the days, is over or could not be read. One without encryption
+/// has none.
+fn concerns(shown: &Shown, within: u32, at: i64) -> bool {
+    match &shown.read {
+        Some(Ok(info)) => info.not_after.timestamp_millis().saturating_sub(at) <= i64::from(within) * DAY_MS,
+        Some(Err(_)) => true,
+        None => false,
+    }
+}
+
+/// What "A certificate ends" hands on: `certificates`, a line for each address it goes on for, the worst first, and
+/// `certificateDays`, the least days of them (0 or less for one that is over, "unknown" when none could be read).
+fn handed(read: &[Shown], within: u32, at: i64) -> [Picked; 2] {
+    let days = |n: i64| format!("{n} {}", if n == 1 { "day" } else { "days" });
+    // By the order of the dialog: what is over, what could not be read, what ends soon.
+    let mut lines: Vec<(u8, i64, String)> = read
+        .iter()
+        .filter(|s| concerns(s, within, at))
+        .map(|s| {
+            let (rank, left, said) = match &s.read {
+                Some(Ok(info)) => {
+                    let ms = info.not_after.timestamp_millis().saturating_sub(at);
+                    let left = ms / DAY_MS;
+                    let n = left.saturating_abs();
+                    let far = if n == 0 { "less than a day".to_string() } else { days(n) };
+                    if ms < 0 { (0, left, format!("ended {far} ago")) } else { (2, left, format!("ends in {far}")) }
+                }
+                _ => (1, 0, "could not be read".to_string()),
+            };
+            // The names are Milestone's: one line, so that each address keeps its own.
+            (rank, left, format!("{} ({}): {said}", crate::xhttp::picked(&s.names.join(", ")), s.address))
+        })
+        .collect();
+    lines.sort_by_key(|(rank, left, _)| (*rank, *left));
+    let least = lines.iter().filter(|(rank, ..)| *rank != 1).map(|(_, left, _)| *left).min();
+    let list = lines.into_iter().map(|(.., line)| line).collect::<Vec<_>>().join("\n");
+    [(CERTIFICATES.to_string(), Some(list)), (CERTIFICATE_DAYS.to_string(), Some(least.map_or_else(|| "unknown".to_string(), |d| d.to_string())))]
+}
+
+/// Whether the state a node puts out is true; none: its data point is not known, or the certificates were not read.
 fn state(kind: &Kind, now: Moment) -> Option<bool> {
     match kind {
         Kind::Schedule { from, to, days } => Some(holds(from, to, days, now)),
+        // None: nothing was read yet.
+        Kind::Certificates { within } => now.certificates.map(|read| read.iter().any(|s| concerns(s, *within, now.at))),
         Kind::Compare { pick: Some(pick), is, value, text, .. } => {
             let picked = now.picks.iter().find(|(name, _)| name == pick).and_then(|(_, v)| v.as_deref());
             Some(match is {
@@ -657,6 +717,12 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
                 return Err(format!("The times of \"{name}\" are written as hours and minutes, like 06:30."));
             }
             tidy_days(days, name)
+        }
+        Kind::Certificates { within } => {
+            if !(1..=CERTIFICATE_DAYS_MOST).contains(within) {
+                return Err(format!("The days of \"{name}\" are from 1 to {CERTIFICATE_DAYS_MOST}."));
+            }
+            Ok(())
         }
         Kind::Time { every, at, days } => match (every, at) {
             (Some(every), None) => {
@@ -804,7 +870,7 @@ impl Rule {
     }
 
     /// The names of the values its "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and its
-    /// "Data point changes" nodes give, each once.
+    /// "Data point changes" and "A certificate ends" nodes give, each once.
     pub fn pick_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = vec![];
         for node in &self.nodes {
@@ -813,6 +879,7 @@ impl Rule {
                 Kind::Mqtt(waiting) => waiting.picks.iter().map(|pick| pick.name.as_str()).collect(),
                 Kind::Metadata(watch) => watch.picks.iter().map(|pick| pick.name.as_str()).collect(),
                 Kind::Changed { name, .. } => vec![name.as_str()],
+                Kind::Certificates { .. } => vec![CERTIFICATES, CERTIFICATE_DAYS],
                 _ => continue,
             };
             for name in given {
@@ -1169,7 +1236,7 @@ impl Rule {
             }
             match &node.kind {
                 Kind::Event(when) if when.event.is_empty() => return Err(format!("Choose the event of \"{name}\".")),
-                Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+                Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => {}
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } if inputs.len() < 2 => return Err(format!("\"{name}\" needs at least two events.")),
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => {}
                 Kind::Only {} if !inputs.contains(&0) => return Err(format!("\"{name}\" needs an event.")),
@@ -1195,6 +1262,8 @@ pub struct Moment<'a> {
     pub minute: u16,
     pub points: &'a HashMap<Uuid, Now>,
     pub picks: &'a [Picked],
+    /// What was last read of the certificates; none: nothing yet.
+    pub certificates: Option<&'a [Shown]>,
     /// What happened, for "All within" and "In order": the same for every node that one event, message, strike or
     /// change fires (`new_event`). 0: one of its own.
     pub event: u64,
@@ -1510,7 +1579,7 @@ impl Memory {
                     }
                     // A picked value stands for nothing between runs.
                     Kind::Compare { pick: Some(_), .. } => return None,
-                    Kind::Schedule { .. } | Kind::Compare { .. } => Status::State { on: state(&node.kind, now) == Some(true) },
+                    Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => Status::State { on: state(&node.kind, now) == Some(true) },
                     _ => return None,
                 };
                 Some(NodeStatus { node: node.id.clone(), status })
@@ -1538,7 +1607,7 @@ impl Memory {
     fn arrive<'a>(&mut self, rule: &'a Rule, node: &Node, slot: u32, now: Moment, run: &mut Run, line: &mut VecDeque<&'a Wire>) {
         let said = words(node);
         match &node.kind {
-            Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } => {}
+            Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => {}
             Kind::Any {} => send(rule, node, run, line),
             Kind::All { within } => {
                 // One event newly fills one input at most, and does not begin the round after the one it completed.
@@ -1645,12 +1714,13 @@ impl Memory {
                 if slot != 0 {
                     return;
                 }
-                let untrue = rule
-                    .wires
+                // What a condition before this one handed on is asked about here too.
+                let picks = run.picks.clone();
+                let now = Moment { picks: &picks, ..now };
+                let conditions: Vec<&Node> = rule.wires.iter().filter(|w| w.to == node.id && w.slot > 0).filter_map(|w| rule.node(&w.from)).collect();
+                let untrue = conditions
                     .iter()
-                    .filter(|w| w.to == node.id && w.slot > 0)
-                    .filter_map(|w| rule.node(&w.from))
-                    .map(|n| (n, state(&n.kind, now)))
+                    .map(|&n| (n, state(&n.kind, now)))
                     .find(|(_, on)| *on != Some(true));
                 match untrue {
                     Some((condition, on)) => {
@@ -1659,11 +1729,20 @@ impl Memory {
                         let why = match on {
                             Some(_) => "was false",
                             None if without => "is not known, its data point has no current value",
+                            None if matches!(condition.kind, Kind::Certificates { .. }) => "is not known, the certificates were not read yet",
                             None => "is not known",
                         };
                         stop(run, node, format!("Stopped at \"{said}\": {} {why}", words(condition)));
                     }
-                    None => send(rule, node, run, line),
+                    None => {
+                        // Of two, the one that asks for more days has the other's list in its own.
+                        let within = conditions.iter().filter_map(|n| if let Kind::Certificates { within } = n.kind { Some(within) } else { None }).max();
+                        if let Some((within, read)) = within.zip(now.certificates) {
+                            let values = handed(read, within, now.at);
+                            run.picks = picks.iter().filter(|(name, _)| values.iter().all(|(n, _)| n != name)).cloned().chain(values.clone()).collect();
+                        }
+                        send(rule, node, run, line);
+                    }
                 }
             }
             Kind::Wall { .. } | Kind::Bookmark { .. } | Kind::Trigger { .. } | Kind::Output { .. } | Kind::Record { .. } | Kind::Point { .. } | Kind::Http(_) | Kind::MqttSend(_) | Kind::Email(_) | Kind::PlaySound { .. } => {
@@ -1723,7 +1802,7 @@ mod tests {
     }
 
     fn at(second: i64) -> Moment<'static> {
-        Moment { at: second * 1000, weekday: 1, minute: 720, points: &NONE, picks: &[], event: 0 }
+        Moment { at: second * 1000, weekday: 1, minute: 720, points: &NONE, picks: &[], certificates: None, event: 0 }
     }
 
     fn acts(memory: &mut Memory, rule: &Rule, node: &str, second: i64) -> Vec<String> {
@@ -1735,6 +1814,7 @@ mod tests {
         let bodies = [
             json!({ "kind": "event", "group": "DevicePredefined", "event": MOTION, "sources": [{ "type": "cameras", "id": CAM }] }),
             json!({ "kind": "schedule", "from": "22:00", "to": "06:00", "days": [1, 5] }),
+            json!({ "kind": "certificates", "within": 30 }),
             json!({ "kind": "all", "within": 10 }),
             json!({ "kind": "any" }),
             json!({ "kind": "order", "within": 10 }),
@@ -2124,13 +2204,13 @@ mod tests {
     fn only_if_passes_while_its_schedule_is_true_also_over_midnight_and_by_weekday() {
         // Friday nights: from Friday 22:00 to Saturday 06:00.
         let r = rule(vec![event("a"), night("s", &[5]), node("o", 0, json!({ "kind": "only" })), mark("m", 0)], &[("a", "o", 0), ("s", "o", 1), ("o", "m", 0)]);
-        let passes = |weekday: u8, hour: u16| !Memory::default().fire(&r, "a", Moment { at: 0, weekday, minute: hour * 60, points: &NONE, picks: &[], event: 0 }).unwrap().actions.is_empty();
+        let passes = |weekday: u8, hour: u16| !Memory::default().fire(&r, "a", Moment { at: 0, weekday, minute: hour * 60, points: &NONE, picks: &[], certificates: None, event: 0 }).unwrap().actions.is_empty();
         assert!(passes(5, 22) && passes(5, 23) && passes(6, 0) && passes(6, 5));
         assert!(!passes(5, 21) && !passes(5, 5) && !passes(6, 6) && !passes(6, 22) && !passes(4, 23));
         let held = Memory::default().fire(&r, "a", at(0)).unwrap();
         assert_eq!(held.stops, vec![Stop { node: "o".into(), said: "Stopped at \"Only if\": Schedule 22:00 to 06:00 was false".into() }]);
         // Monday morning after a Sunday night, and equal times for all day.
-        assert!(holds("22:00", "06:00", &[7], Moment { at: 0, weekday: 1, minute: 0, points: &NONE, picks: &[], event: 0 }));
+        assert!(holds("22:00", "06:00", &[7], Moment { at: 0, weekday: 1, minute: 0, points: &NONE, picks: &[], certificates: None, event: 0 }));
         assert!(holds("08:00", "08:00", &[1], at(0)) && !holds("08:00", "08:00", &[2], at(0)));
     }
 
@@ -2456,7 +2536,7 @@ mod tests {
         let r = rule(vec![event("a"), night("s", &[]), compare, node("o", 0, json!({ "kind": "only" })), mark("m", 0)], &[("a", "o", 0), ("s", "o", 1), ("c", "o", 2), ("o", "m", 0)]);
         let run = |value: Option<f64>, hour: u16| {
             let values: HashMap<Uuid, Now> = value.map(|v| (Uuid::parse_str(POINT).unwrap(), Now::Number(v))).into_iter().collect();
-            let run = Memory::default().fire(&r, "a", Moment { at: 0, weekday: 1, minute: hour * 60, points: &values, picks: &[], event: 0 }).unwrap();
+            let run = Memory::default().fire(&r, "a", Moment { at: 0, weekday: 1, minute: hour * 60, points: &values, picks: &[], certificates: None, event: 0 }).unwrap();
             (run.actions.len(), run.stops.first().map(|s| s.said.clone()))
         };
         let said = |why: &str| (0, Some(format!("Stopped at \"Only if\": {why}")));
@@ -2473,7 +2553,60 @@ mod tests {
 
     /// Seconds after a full hour that is `minute` of a local day.
     fn clock(weekday: u8, minute: u16, second: i64) -> Moment<'static> {
-        Moment { at: (i64::from(minute) * 60 + second) * 1000, weekday, minute, points: &NONE, picks: &[], event: 0 }
+        Moment { at: (i64::from(minute) * 60 + second) * 1000, weekday, minute, points: &NONE, picks: &[], certificates: None, event: 0 }
+    }
+
+    /// An address whose certificate ends so many days and an hour after the moment 0, or ended an hour and so many days
+    /// before it (`days` below 0).
+    fn certificate(name: &str, days: i64) -> Shown {
+        let hour = if days < 0 { -3_600_000 } else { 3_600_000 };
+        let not_after = DateTime::from_timestamp_millis(days * 86_400_000 + hour).unwrap();
+        let info = crate::tls::Info { subject: String::new(), issuer: String::new(), names: vec![], not_before: DateTime::default(), not_after, fingerprint: String::new(), chain: 1 };
+        Shown { names: vec![name.into()], address: "https://vms.example".into(), read: Some(Ok(info)) }
+    }
+
+    #[test]
+    fn a_certificate_ends_within_the_days_or_is_over_or_cannot_be_read() {
+        let asks = |within: u32, read: &[Shown]| state(&node("c", 0, json!({ "kind": "certificates", "within": within })).kind, Moment { certificates: Some(read), ..at(0) });
+        let soon = [certificate("Management server", 12)];
+        assert_eq!((asks(30, &soon), asks(12, &soon), asks(10, &soon)), (Some(true), Some(false), Some(false)));
+        assert_eq!(asks(1, &[certificate("Old", -3)]), Some(true));
+        let unreadable = Shown { names: vec!["Quiet".into()], address: "https://vms.example:8443".into(), read: Some(Err("Does not answer".into())) };
+        assert_eq!(asks(1, std::slice::from_ref(&unreadable)), Some(true));
+        let plain = Shown { names: vec!["Plain".into()], address: "http://vms.example".into(), read: None };
+        assert_eq!(asks(365, &[plain]), Some(false));
+        assert_eq!(state(&node("c", 0, json!({ "kind": "certificates" })).kind, at(0)), None, "nothing was read yet");
+        let refused = |within: u32| rule(vec![node("c", 0, json!({ "kind": "certificates", "within": within })), event("a"), mark("m", 0)], &[("a", "m", 0)]).tidy_and_check();
+        assert_eq!((refused(1), refused(365)), (Ok(()), Ok(())));
+        for wrong in [0, 366] {
+            assert_eq!(refused(wrong), Err("The days of \"A certificate ends\" are from 1 to 365.".to_string()));
+        }
+        assert!(matches!(node("c", 0, json!({ "kind": "certificates" })).kind, Kind::Certificates { within: 30 }));
+    }
+
+    #[test]
+    fn only_if_a_certificate_ends_hands_on_the_list_and_the_least_days() {
+        let r = rule(
+            vec![event("a"), node("o", 0, json!({ "kind": "only" })), node("c", 0, json!({ "kind": "certificates", "within": 30 })), mark("m", 0)],
+            &[("a", "o", 0), ("c", "o", 1), ("o", "m", 0)],
+        );
+        assert_eq!(r.pick_names(), ["certificates", "certificateDays"]);
+        let run = |read: Option<&[Shown]>| Memory::default().fire(&r, "a", Moment { certificates: read, ..at(0) }).unwrap();
+        let none = run(None);
+        assert!(none.actions.is_empty() && none.picks.is_empty());
+        assert_eq!(none.stops[0].said, "Stopped at \"Only if\": A certificate ends within 30 days is not known, the certificates were not read yet");
+        assert!(run(Some(&[certificate("Far", 300)])).actions.is_empty());
+        let read = [
+            certificate("Recorder\nnorth", 12),
+            certificate("Far", 300),
+            Shown { names: vec!["Quiet".into()], address: "https://vms.example:8443".into(), read: Some(Err("Does not answer".into())) },
+            certificate("Old", -3),
+        ];
+        let went = run(Some(&read));
+        assert_eq!(went.actions, ["m"]);
+        let list = "Old (https://vms.example): ended 3 days ago\nQuiet (https://vms.example:8443): could not be read\nRecorder north (https://vms.example): ends in 12 days";
+        assert_eq!(went.picks.to_vec(), [("certificates".to_string(), Some(list.to_string())), ("certificateDays".to_string(), Some("-3".to_string()))]);
+        assert_eq!(run(Some(&read[2..3])).picks[1].1.as_deref(), Some("unknown"));
     }
 
     #[test]
@@ -2629,7 +2762,7 @@ mod tests {
 
         let mut memory = Memory::default();
         let points = HashMap::new();
-        let now = Moment { at: 0, weekday: 1, minute: 0, points: &points, picks: &[], event: 0 };
+        let now = Moment { at: 0, weekday: 1, minute: 0, points: &points, picks: &[], certificates: None, event: 0 };
         assert_eq!(memory.fire(&r, "h", now).unwrap().actions, ["c"]);
         assert!(is_action(&r.nodes[1].kind) && !is_action(&r.nodes[0].kind));
     }

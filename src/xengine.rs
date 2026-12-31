@@ -21,6 +21,7 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use crate::api::Why;
+use crate::certificates::Shown as Certificate;
 use crate::connectors::{Connector, Connectors, Doing};
 use crate::events::Event;
 use crate::milestone::Milestone;
@@ -65,6 +66,10 @@ const RUNS_AT_ONCE: usize = 32;
 /// Runs of one rule that wait to be carried out, and how long one may wait.
 const RUNS_WAITING_AT_MOST: usize = 64;
 const RUN_WAITS_AT_MOST: Duration = Duration::from_secs(60);
+/// The certificates are read anew after this long, and while Milestone is not connected yet it is looked again after
+/// the other.
+const CERTIFICATES_EVERY: Duration = Duration::from_secs(3600);
+const CERTIFICATES_AGAIN: Duration = TICK;
 /// The setting that holds the minute since 1970 a "Time" node last struck in.
 const STRUCK: &str = "xrulesStruck";
 /// Rows of the run log that wait to be written.
@@ -462,7 +467,7 @@ fn now_at(at: i64, points: &HashMap<Uuid, Now>) -> Moment<'_> {
     let local = DateTime::from_timestamp_millis(at).unwrap_or_default().with_timezone(&Local);
     let weekday = u8::try_from(local.weekday().number_from_monday()).unwrap_or(1);
     let minute = u16::try_from(local.hour() * 60 + local.minute()).unwrap_or(0);
-    Moment { at, weekday, minute, points, picks: &[], event: 0 }
+    Moment { at, weekday, minute, points, picks: &[], certificates: None, event: 0 }
 }
 
 fn missing(name: &str) -> String {
@@ -693,6 +698,10 @@ pub struct XRules {
     /// A rule, a connector or a point of one changed: the reading of Modbus devices and the following of metadata
     /// devices look which there are.
     poll: Notify,
+    /// What was last read of the certificates, and when. Only while a rule that is on asks about them.
+    certificates: Mutex<Option<(Arc<[Certificate]>, tokio::time::Instant)>>,
+    /// A rule changed: whether the certificates are to be read is looked at again.
+    certify: Notify,
 }
 
 impl XRules {
@@ -740,6 +749,8 @@ impl XRules {
             recordings,
             player,
             poll: Notify::new(),
+            certificates: Mutex::new(None),
+            certify: Notify::new(),
         })
     }
 
@@ -773,6 +784,7 @@ impl XRules {
         self.wall.listen_anew();
         self.clock.notify_one();
         self.poll.notify_one();
+        self.certify.notify_one();
         self.tell(Told::Status(id));
     }
 
@@ -980,7 +992,8 @@ impl XRules {
 
     pub fn status(&self, id: Uuid) -> Option<RuleStatus> {
         let values = self.points.values();
-        let now = now_at(Utc::now().timestamp_millis(), &values);
+        let read = self.certificates();
+        let now = Moment { certificates: read.as_deref(), ..now_at(Utc::now().timestamp_millis(), &values) };
         let held = self.held();
         let live = held.get(&id)?;
         let mut status = RuleStatus { nodes: live.memory.status(&live.rule, now), actions: live.last.iter().map(|(n, l)| (n.clone(), l.clone())).collect(), paused: live.memory.paused(now.at), now: now.at };
@@ -1326,6 +1339,8 @@ impl XRules {
 
     /// Time went on to `now`: the waits that are over, and the "Time" nodes whose minute it is.
     pub fn tick(self: &Arc<Self>, now: Moment) {
+        let read = self.certificates();
+        let now = Moment { certificates: read.as_deref(), ..now };
         let mut due = vec![];
         let mut struck = false;
         for live in self.held().values_mut() {
@@ -1372,11 +1387,55 @@ impl XRules {
         crate::log::background("XRules connectors", move || hub.clone().follow_connectors());
         let hub = self.clone();
         crate::log::background("XRules data point changes", move || hub.clone().follow_points());
+        let hub = self.clone();
+        crate::log::background("XRules certificates", move || hub.clone().follow_certificates());
         let hub = self;
         crate::log::background("XRules recording stops", move || {
             let hub = hub.clone();
             async move { hub.recordings.run().await }
         });
+    }
+
+    // ---------- certificates (the condition "A certificate ends")
+
+    fn certificates(&self) -> Option<Arc<[Certificate]>> {
+        self.certificates.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(read, _)| read.clone())
+    }
+
+    fn keep_certificates(&self, read: Option<Vec<Certificate>>) {
+        *self.certificates.lock().unwrap_or_else(|e| e.into_inner()) = read.map(|read| (read.into(), tokio::time::Instant::now()));
+    }
+
+    /// The rules that are on that ask about certificates.
+    fn certificate_rules(&self) -> Vec<Uuid> {
+        self.held().values().filter(|l| l.rule.enabled && l.rule.nodes.iter().any(|n| matches!(n.kind, Kind::Certificates { .. }))).map(|l| l.rule.id).collect()
+    }
+
+    /// Reads the certificates with the service's login, for the conditions, which wait for nothing: at once when the
+    /// first rule that asks is on, then every `CERTIFICATES_EVERY`. With the last such rule off the reading is dropped.
+    async fn follow_certificates(self: Arc<Self>) {
+        loop {
+            let age = self.certificates.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, at)| at.elapsed());
+            let wait = if self.certificate_rules().is_empty() {
+                self.keep_certificates(None);
+                CERTIFICATES_EVERY
+            } else if let Some(age) = age.filter(|age| *age < CERTIFICATES_EVERY) {
+                CERTIFICATES_EVERY - age
+            } else if let Some(client) = self.conn.client() {
+                let read = crate::certificates::read(&client, &self.conn).await;
+                self.keep_certificates(Some(read.shown));
+                for rule in self.certificate_rules() {
+                    self.tell(Told::Status(rule));
+                }
+                CERTIFICATES_EVERY
+            } else {
+                CERTIFICATES_AGAIN
+            };
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = self.certify.notified() => {}
+            }
+        }
     }
 
     /// The clock, and the writer of the run log whose rows wait for it.
@@ -1476,7 +1535,8 @@ impl XRules {
     /// "Wait". The row of the log is marked as a test.
     pub fn test(self: &Arc<Self>, id: Uuid, node: &str, act: bool) -> Result<(), Refused> {
         let values = self.points.values();
-        let now = now_at(Utc::now().timestamp_millis(), &values);
+        let read = self.certificates();
+        let now = Moment { certificates: read.as_deref(), ..now_at(Utc::now().timestamp_millis(), &values) };
         let due = {
             let mut held = self.held();
             let live = held.get_mut(&id).ok_or(Refused::Gone)?;
@@ -1525,6 +1585,8 @@ impl XRules {
     /// out. `sent`: the time an event of Milestone has of its own, which its run goes by. Answers what was decided
     /// about each run.
     fn fire_nodes(self: &Arc<Self>, mut held: MutexGuard<'_, HashMap<Uuid, Live>>, found: Vec<Fired>, now: Moment, sent: Option<i64>) -> Vec<Storm> {
+        let read = self.certificates();
+        let now = Moment { certificates: read.as_deref(), ..now };
         let mut runs = vec![];
         for fired in found {
             let Some(live) = held.get_mut(&fired.rule) else { continue };
@@ -1803,11 +1865,8 @@ impl XRules {
                 let detail = for_s.map_or(what.clone(), |s| format!("{what}, for {s} s"));
                 let result = async {
                     let item = found?;
-                    if item["enabled"] != true {
-                        return Err("This camera is disabled".to_string());
-                    }
-                    if *on && item["recordingEnabled"] == false {
-                        return Err("Recording is switched off for this camera in Milestone".to_string());
+                    if let Some(why) = crate::xrecord::why_not(&item, *on) {
+                        return Err(why.to_string());
                     }
                     within(deadline(), NOT_IN_TIME, async {
                         match for_s {
@@ -2663,7 +2722,7 @@ mod tests {
 
         let timed = hub.save(counting(point, json!({ "kind": "time", "at": "06:00" }), None)).unwrap().id;
         let none = HashMap::new();
-        hub.tick(Moment { at: 360 * 60 * 1000, weekday: 1, minute: 360, points: &none, picks: &[], event: 0 });
+        hub.tick(Moment { at: 360 * 60 * 1000, weekday: 1, minute: 360, points: &none, picks: &[], certificates: None, event: 0 });
         assert_eq!(cause(&rows(&hub, 5).await[4]), json!({ "kind": "time" }));
         hub.remove(timed).unwrap();
 
@@ -2688,7 +2747,7 @@ mod tests {
         let point = points.add("Cars".into(), String::new(), 0.0).unwrap().id;
         hub.save(counting(point, json!({ "kind": "time", "at": "06:00" }), None)).unwrap();
         let none = HashMap::new();
-        let at = |minute: u16, second: i64| Moment { at: (i64::from(minute) * 60 + second) * 1000, weekday: 1, minute, points: &none, picks: &[], event: 0 };
+        let at = |minute: u16, second: i64| Moment { at: (i64::from(minute) * 60 + second) * 1000, weekday: 1, minute, points: &none, picks: &[], certificates: None, event: 0 };
         hub.tick(at(359, 50));
         hub.tick(at(360, 0));
         hub.tick(at(360, 30));
@@ -2716,7 +2775,7 @@ mod tests {
         let waits = hub.save(off).unwrap().id;
         hub.test(waits, "a", false).unwrap();
         let none = HashMap::new();
-        hub.tick(Moment { at: Utc::now().timestamp_millis() + 6000, weekday: 1, minute: 0, points: &none, picks: &[], event: 0 });
+        hub.tick(Moment { at: Utc::now().timestamp_millis() + 6000, weekday: 1, minute: 0, points: &none, picks: &[], certificates: None, event: 0 });
         let log = rows(&hub, 4).await;
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!((rows(&hub, 4).await.len(), log[3].outcome.as_str(), log[3].test, points.get(point).unwrap().value), (4, "Would wait at “Wait 5 s”", true, 2.0));
@@ -2740,7 +2799,7 @@ mod tests {
 
     /// A moment `ms` since 1970, for what is told the time.
     fn moment(ms: i64, points: &HashMap<Uuid, Now>) -> Moment<'_> {
-        Moment { at: ms, weekday: 1, minute: 0, points, picks: &[], event: 0 }
+        Moment { at: ms, weekday: 1, minute: 0, points, picks: &[], certificates: None, event: 0 }
     }
 
     #[tokio::test]
@@ -4020,6 +4079,38 @@ mod tests {
         let topic = xmqtt::Topic { topic: topic.into(), path: path.into(), stale, ..Default::default() };
         let _editing = hub.store.editing();
         hub.points.add_read_points(Uuid::parse_str(broker).unwrap(), vec![(name.into(), String::new(), Takes::mqtt(kind, topic))]).unwrap().remove(0).id
+    }
+
+    #[tokio::test]
+    async fn a_rule_goes_on_only_with_what_was_read_of_the_certificates_and_hands_it_to_its_actions() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-certificates"));
+        let days = points.add("Days".into(), String::new(), 0.0).unwrap().id;
+        let note = points.add("Note".into(), String::new(), Now::Text(String::new())).unwrap().id;
+        let mut rule = counting(days, motion(), Some(json!({ "kind": "only" })));
+        for (id, mut body) in [("c", json!({ "kind": "certificates" })), ("t", json!({ "kind": "point", "point": note.to_string(), "op": "set", "text": "{certificates}" }))] {
+            (body["id"], body["x"], body["y"]) = (json!(id), json!(0), json!(1));
+            rule.nodes.push(serde_json::from_value(body).unwrap());
+        }
+        rule.nodes[1] = serde_json::from_value(json!({ "id": "p", "x": 0, "y": 0, "kind": "point", "point": days.to_string(), "op": "set", "from": "certificateDays" })).unwrap();
+        rule.wires.push(Wire { from: "c".into(), to: "n".into(), slot: 1 });
+        rule.wires.push(Wire { from: "n".into(), to: "t".into(), slot: 0 });
+        assert!(hub.certificate_rules().is_empty());
+        let saved = hub.save(rule).unwrap();
+        assert_eq!(hub.certificate_rules(), [saved.id]);
+        hub.take(&ev("1"), &HashMap::new());
+        let log = rows(&hub, 1).await;
+        assert_eq!(log[0].outcome, "Stopped at \"Only if\": A certificate ends within 30 days is not known, the certificates were not read yet");
+        let not_after = Utc::now() + chrono::Duration::days(12) + chrono::Duration::hours(1);
+        let info = crate::tls::Info { subject: String::new(), issuer: String::new(), names: vec![], not_before: DateTime::default(), not_after, fingerprint: String::new(), chain: 1 };
+        hub.keep_certificates(Some(vec![Certificate { names: vec!["Management server".into()], address: "https://vms.example".into(), read: Some(Ok(info)) }]));
+        hub.take(&ev("2"), &HashMap::new());
+        assert_eq!(rows(&hub, 2).await[1].outcome, "Ran: 2 actions ok");
+        assert_eq!(points.values().get(&days), Some(&Now::Number(12.0)));
+        assert_eq!(points.values().get(&note), Some(&Now::Text("Management server (https://vms.example): ends in 12 days".into())));
+        let mut off = saved.clone();
+        off.enabled = false;
+        hub.save(off).unwrap();
+        assert!(hub.certificate_rules().is_empty());
     }
 
     /// A rule that counts `count` up when the data point does `on`.

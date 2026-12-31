@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::{bad, conflict, cookie, done, fail, kept, not_found, note, ApiError, App, AppState, Me, Who, NO_PLAYBACK, R};
+use super::{bad, conflict, cookie, done, fail, kept, not_found, note, note_refused, ApiError, App, AppState, Me, Who, NO_PLAYBACK, R};
 use crate::lapse::{self, MARKS_AT_MOST};
 use crate::milestone::Visible;
 use crate::models::Grid;
@@ -35,6 +35,12 @@ const SEQUENCES_A_MINUTE: u32 = 60;
 const LAPSES_A_MINUTE: u32 = 30;
 /// The page asks which cameras have a microphone once for the cameras it shows anew.
 const MICROPHONES_A_MINUTE: u32 = 120;
+/// The page asks which of the live cameras it shows are recorded by hand every 15 s and after a press.
+const RECORDING_LOOKS_A_MINUTE: u32 = 120;
+/// Presses of the record button of one user in a minute: each is a command to a recording server.
+const RECORDINGS_A_MINUTE: u32 = 30;
+const NO_RECORD_START: &str = "Milestone does not allow you to start a manual recording of this camera";
+const NO_RECORD_STOP: &str = "Milestone does not allow you to stop a manual recording of this camera";
 /// Recordings are not asked for before 2000-01-01, nor for more than a day ahead of now.
 const EARLIEST_MS: i64 = 946_684_800_000;
 const AHEAD_MS: i64 = 86_400_000;
@@ -111,7 +117,8 @@ pub async fn cameras(State(app): State<App>, Extension(me): Extension<Me>) -> R 
             let ptz = c["ptzEnabled"].as_bool().unwrap_or(false);
             Some(json!({ "id": id, "name": c["name"].as_str().or(c["displayName"].as_str()).unwrap_or(""), "ptz": ptz,
                 "live": may(&seen, &id, |s| &s.live), "playback": may(&seen, &id, |s| &s.playback), "sequences": may(&seen, &id, |s| &s.sequences), "export": may(&seen, &id, |s| &s.export),
-                "move": ptz && may(&seen, &id, |s| &s.ptz), "preset": ptz && may(&seen, &id, |s| &s.preset) }))
+                "move": ptz && may(&seen, &id, |s| &s.ptz), "preset": ptz && may(&seen, &id, |s| &s.preset),
+                "record": may(&seen, &id, |s| &s.record_start) }))
         })
         .collect();
     cameras.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
@@ -1014,6 +1021,79 @@ pub async fn speak(State(app): State<App>, Extension(Who(who)): Extension<Who>, 
         })
     });
     crate::speak::upgrade(app.speaks.clone(), who, own, id, speaker, &headers, app.secure, allowed, ws)
+}
+
+/// `GET /api/viewing/recording?cameras=id,id`: which of these cameras are recorded by hand now, as their recording
+/// servers say to the user's own token. Only cameras the user may watch live and record are asked about; one that
+/// is not answered for is left out.
+pub async fn recordings(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
+    super::not_too_often(&me.user, "looks at manual recordings", RECORDING_LOOKS_A_MINUTE)?;
+    let ids = cameras_asked(q.get("cameras").map_or("", String::as_str))?;
+    let seen = me.sees(&app, false).await;
+    let own = super::presets::token_of(&me);
+    let asked = ids.into_iter().filter(|id| may(&seen, id, |s| &s.live) && may(&seen, id, |s| &s.record_start)).map(|id| {
+        let (app, own) = (app.clone(), own.clone());
+        async move {
+            let on = match app.live.place(&id).await {
+                Ok(place) => app.recorders.is_manual_recording(&place.recorder, &own, &id).await.map_err(|e| e.sentence().to_string()),
+                Err((_, said)) => Err(said),
+            };
+            (id, on)
+        }
+    });
+    let found: Vec<_> = futures::StreamExt::collect(futures::StreamExt::buffer_unordered(futures::stream::iter(asked), 4)).await;
+    let mut out = serde_json::Map::new();
+    for (id, on) in found {
+        match on {
+            Ok(on) => {
+                out.insert(id, json!(on));
+            }
+            Err(said) => crate::debug!("the manual recording of a camera could not be read camera={id} {}", crate::log::kv("said", &said)),
+        }
+    }
+    Ok(Json(json!({ "recording": out })))
+}
+
+/// What may be sent; any other key is refused.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordAsked {
+    on: bool,
+}
+
+/// `POST /api/cameras/{id}/recording` `{on}`: starts or stops the manual recording of a camera with the user's own
+/// token. No stop is sent later: the camera's own setting ends it (`manualRecordingTimeoutMinutes`).
+pub async fn record(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(ask): Json<RecordAsked>) -> R {
+    let id = camera_id(&id)?;
+    super::not_too_often(&me.user, "manual recordings", RECORDINGS_A_MINUTE)?;
+    let seen = me.sees(&app, false).await;
+    if !may(&seen, &id, |s| &s.cameras) {
+        return Err(not_found("This camera"));
+    }
+    let item = me.client.item("cameras", &id).await.map_err(super::devadmin::lost("This camera"))?;
+    let name = item["name"].as_str().unwrap_or(&id);
+    let action = if ask.on { "Recording started" } else { "Recording stopped" };
+    let right = if ask.on { may(&seen, &id, |s| &s.record_start) } else { may(&seen, &id, |s| &s.record_stop) };
+    let refused = if !may(&seen, &id, |s| &s.live) {
+        Some(fail(StatusCode::FORBIDDEN, super::NO_LIVE))
+    } else if !right {
+        Some(fail(StatusCode::FORBIDDEN, if ask.on { NO_RECORD_START } else { NO_RECORD_STOP }))
+    } else {
+        crate::xrecord::why_not(&item, ask.on).map(conflict)
+    };
+    if let Some(refused) = refused {
+        note_refused(&app, &who, action, name, &refused);
+        return Err(refused);
+    }
+    let own = super::presets::token_of(&me);
+    let sent = async {
+        let place = app.live.place(&id).await.map_err(|(_, said)| fail(StatusCode::BAD_GATEWAY, said))?;
+        app.recorders.manual_recording(&place.recorder, &own, &id, ask.on).await.map_err(|e| fail(StatusCode::BAD_GATEWAY, e.sentence()))
+    }
+    .await;
+    note(&app, &who, action, name, &sent);
+    sent?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 const NO_MICROPHONE: &str = "Milestone does not allow you to listen to the microphone of this camera";
