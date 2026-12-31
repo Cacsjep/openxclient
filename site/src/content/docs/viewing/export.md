@@ -165,8 +165,9 @@ Wait until it is done, or stop it."
 ### What is written down
 
 Activity has one entry per export with your name, the cameras, the format, the span and the size: "Export
-created" (it also says what `export.txt` says under "Note", such as an export that stopped before the end of the
-span or a signature fault in the recordings), "Export failed" or "Export cancelled", and later "Export downloaded" (it says that the export is
+created" (it also says when the export stopped before the end of the span, when not everything of it was
+exported, or when Milestone found a signature fault), "Export failed" or "Export cancelled", and later
+"Export downloaded" (it says that the export is
 deleted 10 minutes after its first download, or that the download stopped before
 the end and the export is kept) or "Export deleted"
 (deleted without a download).

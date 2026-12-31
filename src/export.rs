@@ -926,11 +926,14 @@ pub struct Status {
     /// The cameras whose files have sound (their place in the order), and what is to be said about sound that is missing.
     pub heard: Vec<usize>,
     pub notes: Vec<String>,
+    /// What its entry in Activity says of files that are done: where it stopped, what Milestone's library warned of.
+    /// Sentences of ours only: a word of a recording server may carry what does not belong there.
+    pub flaws: Vec<String>,
 }
 
 impl Status {
     fn new(from: i64) -> Status {
-        Status { state: "running", text: String::new(), bytes: 0, at: from, pictures: 0, codec: String::new(), ended: None, camera: 0, files: vec![], missed: vec![], heard: vec![], notes: vec![] }
+        Status { state: "running", text: String::new(), bytes: 0, at: from, pictures: 0, codec: String::new(), ended: None, camera: 0, files: vec![], missed: vec![], heard: vec![], notes: vec![], flaws: vec![] }
     }
 
     fn made(&self) -> u64 {
@@ -1134,7 +1137,7 @@ impl Job {
         // A note of an earlier build has no list of the cameras that were not exported.
         let missed: Vec<(usize, String)> = serde_json::from_value(v["missed"].clone()).unwrap_or_default();
         let heard: Vec<usize> = serde_json::from_value(v["heard"].clone()).unwrap_or_default();
-        job.status = Mutex::new(Status { state: "done", text: v["text"].as_str().unwrap_or("").to_string(), bytes: v["bytes"].as_u64()?, at: order.to, pictures: v["pictures"].as_u64().unwrap_or(0), codec: v["codec"].as_str().unwrap_or("").to_string(), ended: Some(ended), camera: order.cameras.len().saturating_sub(1), files, missed, heard, notes: vec![] });
+        job.status = Mutex::new(Status { state: "done", text: v["text"].as_str().unwrap_or("").to_string(), bytes: v["bytes"].as_u64()?, at: order.to, pictures: v["pictures"].as_u64().unwrap_or(0), codec: v["codec"].as_str().unwrap_or("").to_string(), ended: Some(ended), camera: order.cameras.len().saturating_sub(1), files, missed, heard, notes: vec![], flaws: vec![] });
         let any = !job.status.lock().unwrap().files.is_empty();
         any.then_some(job)
     }
@@ -1662,7 +1665,7 @@ impl Exports {
                 Made { name: name.to_string(), size: bytes.len() as u64, sha256: String::new(), crc: crc.sum() }
             })
             .collect();
-        *job.status.lock().unwrap() = Status { state: "done", text: String::new(), bytes: made.iter().map(|f| f.size).sum(), at: 20_000, pictures: 0, codec: String::new(), ended: Some(Utc::now()), camera: 0, files: made, missed: vec![], heard: vec![], notes: vec![] };
+        *job.status.lock().unwrap() = Status { state: "done", text: String::new(), bytes: made.iter().map(|f| f.size).sum(), at: 20_000, pictures: 0, codec: String::new(), ended: Some(Utc::now()), camera: 0, files: made, missed: vec![], heard: vec![], notes: vec![], flaws: vec![] };
         std::fs::write(self.path(job.id, "json"), job.sidecar().to_string()).unwrap();
         let job = Arc::new(job);
         self.jobs.lock().unwrap().insert(job.id, job.clone());
@@ -1683,7 +1686,7 @@ impl Exports {
         let mut crc = flate2::Crc::new();
         crc.update(bytes);
         let made = Made { name: format!("{name}.mkv"), size: bytes.len() as u64, sha256: String::new(), crc: crc.sum() };
-        *job.status.lock().unwrap() = Status { state: "done", text: String::new(), bytes: bytes.len() as u64, at: 20_000, pictures: 1, codec: "H.264".into(), ended: Some(Utc::now()), camera: 0, files: vec![made], missed: vec![], heard: microphone.iter().map(|_| 0).collect(), notes: vec![] };
+        *job.status.lock().unwrap() = Status { state: "done", text: String::new(), bytes: bytes.len() as u64, at: 20_000, pictures: 1, codec: "H.264".into(), ended: Some(Utc::now()), camera: 0, files: vec![made], missed: vec![], heard: microphone.iter().map(|_| 0).collect(), notes: vec![], flaws: vec![] };
         std::fs::create_dir_all(self.files_of(job.id)).unwrap();
         std::fs::write(self.files_of(job.id).join("0"), bytes).unwrap();
         std::fs::write(self.path(job.id, "json"), job.sidecar().to_string()).unwrap();
@@ -1883,21 +1886,21 @@ impl Exports {
         let with_sound = if job.status.lock().unwrap().heard.is_empty() { "" } else { " with sound" };
         match outcome {
             Ok(_) => {
-                let (bytes, pictures, files, missed, notes, sha) = {
+                let (bytes, pictures, files, missed, flaws, sha) = {
                     let status = job.status.lock().unwrap();
                     // The export goes with its download, the entry stays: a video file is found by its checksum later.
                     // Without the names of the files: the server report anonymises a camera's name, not the form `clean` gives it.
                     // Not for still images, of which there are up to 10,000.
                     // Nor for the XProtect format, whose database has thousands.
                     let sha = if matches!(job.format, Format::Stills { .. } | Format::XProtect) { String::new() } else { format!("; SHA-256: {}", status.files.iter().map(|f| f.sha256.as_str()).collect::<Vec<_>>().join(", ")) };
-                    (status.bytes, status.pictures, status.files.len(), status.missed.clone(), status.notes.join(" "), sha)
+                    (status.bytes, status.pictures, status.files.len(), status.missed.clone(), status.flaws.join(" "), sha)
                 };
                 // The cameras that were exported, and those that were not, with why.
                 let exported = job.cameras.iter().enumerate().filter(|(i, _)| !missed.iter().any(|(m, _)| m == i)).map(|(_, (_, n))| n.as_str()).collect::<Vec<_>>().join(", ");
                 let not = missed.iter().filter_map(|(i, why)| job.cameras.get(*i).map(|(_, n)| format!("{n} ({})", why.trim().trim_end_matches('.')))).collect::<Vec<_>>();
                 let not = if not.is_empty() { String::new() } else { format!("; not exported: {}", not.join(", ")) };
-                // The rest of the note of `export.txt`, which goes with the download: that it stopped early, a signature fault.
-                let note = if notes.is_empty() { String::new() } else { format!("; note: {}", notes.trim_end_matches('.')) };
+                // The note of `export.txt` says it too, and goes with the download.
+                let note = if flaws.is_empty() { String::new() } else { format!("; note: {}", flaws.trim_end_matches('.')) };
                 let _ = tokio::fs::write(self.path(job.id, "json"), job.sidecar().to_string()).await;
                 let seconds = began.elapsed().as_secs_f64().max(0.001);
                 crate::info!("export written id={} {} {} format={} {} bytes={bytes} files={files} s={:.1} pictures={pictures}", job.id, crate::log::kv("user", &job.owner), crate::log::kv("cameras", &job.names()), job.format.word(), crate::log::kv("span", &job.span()), seconds);
@@ -1975,6 +1978,8 @@ impl Exports {
                     if status.files.len() == had {
                         status.back_to(&before);
                         missed.push((index, why.clone()));
+                    } else {
+                        status.flaws.extend(stopped.clone());
                     }
                     drop(status);
                     missed.extend((index + 1..job.cameras.len()).map(|i| (i, "the export stopped before it".to_string())));
@@ -2008,10 +2013,7 @@ impl Exports {
                 (None, _) => format!("Nothing was exported. {}", said.join(" ")),
             });
         }
-        let mut status = job.status.lock().unwrap();
-        let notes = status.notes.clone();
-        // Its entry in Activity says that it stopped too (`ended`).
-        status.notes.extend(stopped.clone());
+        let notes = job.status.lock().unwrap().notes.clone();
         Ok(stopped.into_iter().chain(said).chain(notes).collect::<Vec<_>>().join(" "))
     }
 
@@ -4106,6 +4108,17 @@ pub(crate) mod tests {
         let job = few.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None, sound: Default::default(), lapse: None, xprotect: None }).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!((status.state, status.text.as_str(), status.files.len()), ("done", "The export stopped at 3 still images: an export holds at most 3 still images.", 3));
+        until("the entry is written", || b.store.audit_page("Export created", 0, 10).1 > 1).await;
+        let created = &b.store.audit_page("Export created", 0, 10).0[0];
+        assert!(created.detail.ends_with("; note: The export stopped at 3 still images: an export holds at most 3 still images"), "{}", created.detail);
+        // The first camera has all of its pictures and the second has none: it is named once, as not exported.
+        let cameras = vec![(CAMERA.into(), "Front door".into()), (CAMERA.into(), "Yard".into())];
+        let job = few.start("ann", own(&b.live.recorders), Order { cameras, format: Format::Stills { every_ms: 1000 }, ..one(CAMERA, "Front door", 10_000, 12_500) }).map_err(|r| r.sentence).unwrap();
+        let status = finished(&job).await;
+        assert_eq!((status.state, status.files.len()), ("done", 3), "{status:?}");
+        until("the entry is written", || b.store.audit_page("Export created", 0, 10).1 > 2).await;
+        let created = &b.store.audit_page("Export created", 0, 10).0[0];
+        assert!(created.detail.ends_with("; not exported: Yard (an export holds at most 3 still images)"), "{}", created.detail);
         let _ = std::fs::remove_dir_all(folder);
     }
 
@@ -4340,8 +4353,13 @@ pub(crate) mod tests {
         exports.jobs.lock().unwrap().insert(job.id, job.clone());
         let part = exports.path(job.id, "part");
         std::fs::create_dir_all(&part).unwrap();
-        // As `xprotect::run` leaves them when the library ends with a warning and a signature fault.
-        job.status.lock().unwrap().notes = vec!["Not everything of the span was exported.".into(), "Milestone found a signature fault in the recordings.".into()];
+        // As `xprotect::run` leaves them when the library ends with a warning and a signature fault. A word of a server stays out.
+        {
+            let mut status = job.status.lock().unwrap();
+            status.flaws = vec!["Not everything of the span was exported.".into(), "Milestone found a signature fault in the recordings.".into()];
+            status.notes = vec!["Front door has no sound: Pine Annex refused the sound: password=example.".into()];
+            status.notes.extend(status.flaws.clone());
+        }
         exports.ended(&job, &part, async { Ok("said".to_string()) }).await;
         let created = entry(&b, "Export created").await;
         assert!(created.starts_with("Front door: XProtect format, signed, recordings from ") && created.ends_with("; note: Not everything of the span was exported. Milestone found a signature fault in the recordings; reason: \"Incident 42\""), "{created}");

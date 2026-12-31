@@ -1274,7 +1274,7 @@ pub(crate) fn named_in(action: &str, detail: &str) -> Vec<String> {
     let sums = |text: &str| text.split(", ").all(|sum| sum.len() == 64 && sum.bytes().all(|c| c.is_ascii_hexdigit()));
     let detail = if action == "Export created" { detail.rsplit_once("; SHA-256: ").filter(|(_, rest)| sums(rest)).map_or(detail, |(before, _)| before) } else { detail };
     // Nor is its note, which can be as long. Only behind the span: a camera may be called "HQ; note".
-    let detail = if action == "Export created" { detail.find(", recordings from ").and_then(|at| detail[at..].find("; note: ").map(|n| &detail[..at + n])).unwrap_or(detail) } else { detail };
+    let detail = if action == "Export created" { detail.rsplit_once("; note: ").filter(|(before, _)| before.contains(", recordings from ")).map_or(detail, |(before, _)| before) } else { detail };
     if detail.is_empty() || detail.chars().count() > 400 || ABOUT_THE_SERVICE.contains(&action) {
         return vec![];
     }
@@ -1951,9 +1951,10 @@ pub(crate) mod tests {
         // Nor are the checksums of an export, however many files it has.
         let sums = vec!["0123456789abcdef".repeat(4); 8].join(", ");
         assert_eq!(names("Export created", &format!("Gate North: MP4, recordings from 2026-12-10T10:00:00+01:00 to 2026-12-10T11:00:00+01:00, 14.2 GB; SHA-256: {sums}; reason: \"Theft\"")), ["Gate North"]);
-        let note = "Gate North has no sound: Milestone does not show you its microphone. ".repeat(6);
+        let note = "The export stopped at 14.2 GB: the exports of everyone together hold at most 20 GB. ".repeat(6);
         assert_eq!(names("Export created", &format!("Gate North: MP4, recordings from 2026-12-10T10:00:00+01:00 to 2026-12-10T11:00:00+01:00, 14.2 GB; note: {note}; SHA-256: {sums}")), ["Gate North"]);
-        assert_eq!(names("Export created", "HQ; note: XProtect format, recordings from 2026-12-10T10:00:00+01:00 to 2026-12-10T10:05:00+01:00, 2.1 MB; note: Not everything of the span was exported"), ["HQ; note"]);
+        assert_eq!(names("Export created", "HQ; note: XProtect format, recordings from 2026-12-10T10:00:00+01:00 to 2026-12-10T10:05:00+01:00, 2.1 MB"), ["HQ; note"]);
+        assert_eq!(names("Export created", &format!("HQ; note: XProtect format, recordings from 2026-12-10T10:00:00+01:00 to 2026-12-10T10:05:00+01:00, 2.1 MB; note: {note}")), ["HQ; note"]);
         assert_eq!(names("Export created", "HQ; SHA-256: still images (JPEG), one every 10 s, recordings from 2026-12-10T10:00:00+01:00 to 2026-12-10T10:05:00+01:00, 2.1 MB"), ["HQ; SHA-256"]);
         assert_eq!(names("Added to role", "Anna Keller → 'Night Guards'"), ["Anna Keller", "Night Guards"]);
         assert_eq!(names("Group permissions changed", "Guards: group “North site” (cameras): GENERIC_READ off → on"), ["North site", "Guards"]);
