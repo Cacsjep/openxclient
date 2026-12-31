@@ -227,7 +227,7 @@ hardware to another recording server and of hot standby.
   occurrence of a series in a time profile, the instructions of an alarm definition and the data sources
   of generic events are set in the Management Client; a change of an appointment or series removes it
   and adds it anew; generic events with the expression types Search and Match are refused by
-  Milestone 2026 R2; no webhooks; rights other than an administrator's not measured (6.17).
+  Milestone 2026 R2; Milestone's webhooks are not listed or changed (a rule of XRules sends an HTTP request instead); rights other than an administrator's not measured (6.17).
 - Rules grouped (Group by): the actions of all plug-ins stand under one heading "Plug-ins", and an event group of a plug-in
   is named only once an event tree of a rule has been opened (until then "An event group of a plug-in") (4.5).
 - Rules from a file: a rule whose event only the other system has (its user-defined, generic and analytics events, the

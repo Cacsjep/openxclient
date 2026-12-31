@@ -156,7 +156,7 @@
         { "name": "Alarm definitions", "client": "mc", "status": "built", "text": "List by event group, a page in three parts (trigger, when, handling), new with the same three steps, copy with a name of its own, delete.", "where": "alarmdefs.rs, alarmdefs.js; /api/alarmdefs", "docs": "guide/rules-events/#alarm-definitions" },
         { "name": "Instructions of an alarm definition", "client": "mc", "status": "missing", "plan": "left out", "effort": "low", "text": "Owner's decision; set in Management Client." },
         { "name": "Alarm data settings and sound settings", "client": "mc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "No Config REST resource for them was found.", "source": "openapi" },
-        { "name": "Webhooks", "client": "mc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "No Config REST resource for them was found; a role's overall security has the area.", "source": "openapi" }
+        { "name": "Webhooks", "client": "mc", "status": "differ", "text": "An XRules rule sends an HTTP request when an event of Milestone comes, with values of the event in its address, headers and body; an HTTP request from outside can start a rule too. Milestone's own webhooks are not listed or changed here: no Config REST resource for them was found.", "where": "xhttp.rs, xengine.rs", "docs": "guide/xrules/#a-rule-sends-a-request" }
       ]
     },
     {
