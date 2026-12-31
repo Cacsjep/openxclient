@@ -335,23 +335,8 @@
     ]
   },
   "limitations": [
-    "A change of somebody's Administrators role takes effect within five minutes of use, not at once.",
     "Everything that is OpenXClient's own (Activity, reports, user groups, work schedules, XRules, log, connection) is for administrators only, reading included, but the dashboards shared with a user's roles.",
-    "A Windows account signs in with its password typed; the Windows sign-in of the computer is not taken over.",
-    "Alarms: the newest 1000 of a state are listed and counted.",
-    "One export per person at a time. An export with a camera that may no longer be exported stays listed but is not handed out.",
     "An export holds video with the sound of the cameras' microphones (or still images), of at most 16 cameras and 24 hours, in files of at most 2 GB. It is kept for 10 minutes after it was downloaded, 24 hours at most.",
-    "An export as MP4, Matroska or still images is not signed or encrypted: the SHA-256 checksums in its export.txt show a change, not its origin. Signature and password are in the XProtect format.",
-    "While Milestone does not answer the question whether a viewer still may see a camera, the last answer holds and the pictures go on.",
-    "A report folder on a network share is not used; reports go to the folder of the service then.",
-    "The stored service account belongs to the Windows account of the service. After a copy of the data folder to another computer or account, the first setup is asked again.",
-    "Edit on a single device cannot be granted: Milestone takes it from a role's overall security only.",
-    "Work schedules do not treat changes of daylight-saving time specially.",
-    "A selection of several cameras in the Viewing tree is its own grid; into an open view cameras are dragged one at a time or as a group.",
-    "Cameras with a privacy mask are shown with the mask painted by the browser, which so receives the unmasked picture; they are not exported, and a lift lasts 30 minutes.",
-    "A rule imported from a file arrives switched off. A rule whose event only the other system has (its user-defined, generic and analytics events, the events of a plug-in), or that names a preset, a patrolling profile or a video wall monitor this system lacks, is not imported.",
-    "Object watch runs in the browser of whoever started it, while the page is open and in sight; its alerts are kept in that browser and are not Milestone alarms.",
-    "A dashboard is shared by Milestone roles; a user who is in a role only through a Windows group does not see it.",
     "The Milestone logs need XProtect 2026 R1 or newer with the API Gateway."
   ]
 }
