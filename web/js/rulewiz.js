@@ -8,7 +8,7 @@ import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
 import { confirmDialog, formDialog, progressDialog, menuAt, said, tag, tags, working } from './ui.js';
 import { pickEvent, pickDialog, topicOf } from './picker.js';
-import { control, learn, learnWhy, tipOf, nameOf, shown, label, wizard, filler, linkTypes, choiceWords, pickLinks, EVENT_DEVICE, ALL_GROUPS } from './fields.js';
+import { control, learn, learnWhy, tipOf, nameOf, shown, label, wizard, filler, linkTypes, choiceWords, pickLinks, isGone, EVENT_DEVICE, ALL_GROUPS } from './fields.js';
 import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf, whyOf, namingTrouble, pageEdits, offMark, rowMenu, exportRules } from './rules.js';
 import { card as formCard, columns } from './sheet.js';
 import './rxlists.js'; // the lists of the plain kinds, which draw rules with `hooks.strip`
@@ -172,9 +172,17 @@ function badOne(st, test = () => true) {
   return [...(st.bad || [])].find(test);
 }
 
+/** A list without what no longer exists: the service takes that out on save. */
+const alive = (x) => (Array.isArray(x) ? x.filter((l) => !isGone(l)) : x);
+/** A single link to what no longer exists holds up the step: another is chosen. */
+function noneGone(st, test) {
+  const k = Object.keys(whole(st)).find((x) => test(x) && isGone(st.v[x]));
+  if (k) throw new Error(`“${wordOf(k)}” names what no longer exists: choose another.`);
+}
+
 /** The keys of a part that still need a value. */
 function missing(st, part) {
-  return st.order.filter((k) => partOf(k) === part && k !== 'description' && st.defs[k]?.valueType !== 'bool' && !k.endsWith('.Delay') && empty(st.v[k]));
+  return st.order.filter((k) => partOf(k) === part && k !== 'description' && st.defs[k]?.valueType !== 'bool' && !k.endsWith('.Delay') && empty(alive(st.v[k])));
 }
 
 // ---------- the words of a rule
@@ -259,7 +267,7 @@ function fieldControl(st, k, redraw, o = {}) {
     if (ok) st.bad?.delete(k); else (st.bad ||= new Set()).add(k);
     if (o.after) await o.after(k, x);
     if (!o.quiet) await redraw(k);
-  }, { label: wordOf(k), extra: o.extra, of: o.of });
+  }, { label: wordOf(k), extra: o.extra, of: o.of, removesGone: true });
 }
 /** A row of one field of the rule: its words and its control. */
 function fieldRow(st, k, redraw, o = {}) {
@@ -578,6 +586,7 @@ async function openWizard(st, { id = '', start = 0 } = {}) {
     await asked(st);
     const wrong = badOne(st, (k) => partOf(k) === part);
     if (wrong) throw new Error(`${wordOf(wrong)} cannot be taken as it is.`);
+    noneGone(st, (k) => partOf(k) === part);
     const need = missing(st, part);
     if (need.length) throw new Error(CHOOSE[need[0]] || `“${wordOf(need[0])}” is empty.`);
     await more?.();
@@ -601,10 +610,11 @@ async function openWizard(st, { id = '', start = 0 } = {}) {
       if (wrong) throw new Error(`${wordOf(wrong)} cannot be taken as it is.`);
       if (!v.stopRuleType) throw new Error('Choose how the rule stops.');
       if (v.stopRuleType === 'Timer' && !(Number(v.timerTime) >= 1 && Number(v.timerTime) <= 86400)) throw new Error('The rule stops after 1 to 86400 seconds.');
-      if (v.stopRuleType === 'Event' && empty(v.stopEventSources)) throw new Error('Choose the event that ends the rule and its sources.');
+      noneGone(st, isStop);
+      if (v.stopRuleType === 'Event' && empty(alive(v.stopEventSources))) throw new Error('Choose the event that ends the rule and its sources.');
       if (v.stopRuleType !== 'None' && !v.stopActions) throw new Error('Choose what is done when the rule stops.');
       if (v.stopRuleType !== 'None') await fillStops(st); // also when Next was pressed before their parameters were there
-      const blank = Object.keys(v).find((k) => k.startsWith('stop.') && !k.endsWith('.Delay') && empty(v[k]));
+      const blank = Object.keys(v).find((k) => k.startsWith('stop.') && !k.endsWith('.Delay') && empty(alive(v[k])));
       if (blank) throw new Error(`“${wordOf(blank)}” is empty.`);
     } },
     { title: 'Finish', build: finishStep(st) },

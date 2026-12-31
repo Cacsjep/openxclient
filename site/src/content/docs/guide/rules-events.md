@@ -112,6 +112,10 @@ point at it to read why (it was deleted, or a plug-in does not list its events).
 system "Certificate Watchdog") make rules with events that Milestone does not list: such a rule names no event
 group, and to change it here you choose another event first.
 
+When a rule names something that no longer exists, saving it takes that out of its lists, and the field says how many.
+Where one thing alone is named, such as a PTZ preset or a time profile, choose another first. Closing without saving
+changes nothing.
+
 ### Copy and delete
 
 **Copy…** asks for the name of the copy. The copy is made switched off. **Delete…** asks first; for one of the rules Milestone

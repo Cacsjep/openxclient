@@ -816,7 +816,7 @@ async fn stream_checked(stream: &rtspcheck::Target, login: Login<'_>, secure: bo
     }
 }
 
-/// 5. The video profiles, and whether the first one's stream answers. And 7, sound, which the profiles hold.
+/// 5. The video profiles, and whether the first one's stream answers. And 7, sound.
 async fn video(device: &mut Device<'_>, steps: &mut Steps, found: &mut Found, media2: Option<(u16, String)>, media: Option<(u16, String)>, unknown: Option<&Fail>) {
     let hint = if media2.is_none() { "Without the Media 2 service Milestone gets no H.265 through ONVIF." } else { "" };
     let mut profiles = vec![];
@@ -855,11 +855,10 @@ async fn video(device: &mut Device<'_>, steps: &mut Steps, found: &mut Found, me
     found.microphone = profiles.iter().any(|p| p.microphone);
     found.speaker = profiles.iter().any(|p| p.speaker);
     found.metadata = profiles.iter().any(|p| p.metadata);
-    match (found.microphone, found.speaker) {
-        (true, true) => steps.set("audio", State::Ok, "The device has a microphone and a speaker."),
-        (true, false) => steps.set("audio", State::Ok, "The device has a microphone."),
-        (false, true) => steps.set("audio", State::Ok, "The device has a speaker."),
-        (false, false) => steps.set("audio", State::Na, "The device offers no audio."),
+    // Without Media 1, the profiles came from Media 2.
+    match &media {
+        Some(first_media) => audio(device, steps, found, first_media, false).await,
+        None => audio(device, steps, found, &service, true).await,
     }
     profiles.retain(|p| p.video);
     found.cameras = profiles.iter().map(|p| p.source.as_str()).collect::<std::collections::HashSet<_>>().len();
@@ -896,6 +895,43 @@ async fn video(device: &mut Device<'_>, steps: &mut Steps, found: &mut Found, me
         }
         (_, Some(bad)) => steps.hinted("video", State::Bad, format!("The first video stream does not answer: {bad}"), hint),
         _ => steps.hinted("video", State::Ok, format!("{streams}, the first answers: {}.", rtspcheck::picture_words(&answered.video)), hint),
+    }
+}
+
+/// Step 7, sound. The profiles of a device need not carry what it has, so what they lack is asked of the media service: its
+/// audio sources and outputs, of Media 2 its configurations of them ([D] the WSDLs of both). A fault is "none".
+async fn audio(device: &mut Device<'_>, steps: &mut Steps, found: &mut Found, (port, path): &(u16, String), second: bool) {
+    let (namespace, [sources, outputs]) = if second {
+        (MEDIA2, [("GetAudioSourceConfigurations", "Configurations"), ("GetAudioOutputConfigurations", "Configurations")])
+    } else {
+        (MEDIA, [("GetAudioSources", "AudioSources"), ("GetAudioOutputs", "AudioOutputs")])
+    };
+    let mut failed = None;
+    for (has, (name, element)) in [(&mut found.microphone, sources), (&mut found.speaker, outputs)] {
+        if *has {
+            continue;
+        }
+        match device.ask((*port, path), namespace, name, "").await {
+            Ok(xml) => *has = count_of(&xml, element) > 0,
+            Err(Fail::Fault) => {}
+            Err(fail) => failed = Some(fail),
+        }
+    }
+    let had = match (found.microphone, found.speaker) {
+        (true, true) => Some("The device has a microphone and a speaker."),
+        (true, false) => Some("The device has a microphone."),
+        (false, true) => Some("The device has a speaker."),
+        (false, false) => None,
+    };
+    match (had, failed) {
+        (Some(had), None) => steps.set("audio", State::Ok, had),
+        (None, None) => steps.set("audio", State::Na, "The device offers no audio."),
+        (None, Some(fail)) => unchecked(steps, found, "audio", "audio", &fail),
+        (Some(had), Some(fail)) => {
+            let other = if found.microphone { "speaker" } else { "microphone" };
+            found.unchecked.push("audio");
+            steps.set("audio", State::Warn, format!("{had} The {other} was not checked: {}", why(&fail)));
+        }
     }
 }
 
@@ -1155,6 +1191,59 @@ mod tests {
             assert_eq!(step(&said, key), ("warn", "Not checked: the device did not answer this question."), "{key}: {said}");
         }
         assert!(said["summary"]["text"].as_str().unwrap().starts_with("Not everything was checked"), "{said}");
+    }
+
+    /// A device with one media service whose profile carries no sound; `sound` answers the questions about it.
+    fn mute_device(namespace: &'static str, sound: impl Fn(&str) -> (Vec<u8>, bool) + Send + Sync + 'static) -> u16 {
+        const MUTE: &str = "<a:GetProfilesResponse><a:Profiles token=\"t\"><a:Name>Main</a:Name></a:Profiles></a:GetProfilesResponse>";
+        device(move |request| {
+            if request.contains("GetServices") {
+                http(200, "", &answer(&format!("<a:GetServicesResponse>{}</a:GetServicesResponse>", service(namespace, "http://198.51.100.9/media"))))
+            } else if request.contains("GetProfiles") {
+                http(200, "", &answer(MUTE))
+            } else if request.contains("GetAudio") {
+                sound(request)
+            } else {
+                http(200, "", &answer(""))
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn sound_the_profiles_do_not_carry_is_asked_of_the_media_service() {
+        for (namespace, sources, outputs, element) in [
+            (MEDIA, "GetAudioSources", "GetAudioOutputs", ["AudioSources", "AudioOutputs"]),
+            (MEDIA2, "GetAudioSourceConfigurations", "GetAudioOutputConfigurations", ["Configurations", "Configurations"]),
+        ] {
+            let port = mute_device(namespace, move |request| {
+                let element = if request.contains(sources) {
+                    element[0]
+                } else if request.contains(outputs) {
+                    element[1]
+                } else {
+                    return http(400, "", &fault("no"));
+                };
+                http(200, "", &answer(&format!("<a:R><a:{element} token=\"a\"/></a:R>")))
+            });
+            let said = checked_at(port, "", "", WHOLE_WITHIN).await;
+            assert_eq!(step(&said, "audio"), ("ok", "The device has a microphone and a speaker."), "{said}");
+            assert_eq!((&said["found"]["microphones"], &said["found"]["speakers"]), (&json!(1), &json!(1)), "{said}");
+        }
+        // A fault is a device that has none.
+        let port = mute_device(MEDIA, |_| http(400, "", &fault("no")));
+        let said = checked_at(port, "", "", WHOLE_WITHIN).await;
+        assert_eq!(step(&said, "audio"), ("na", "The device offers no audio."), "{said}");
+    }
+
+    #[tokio::test]
+    async fn sound_that_was_not_answered_is_not_said_to_be_missing() {
+        let port = mute_device(MEDIA, |_| {
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            http(200, "", &answer(""))
+        });
+        let said = checked_at(port, "", "", std::time::Duration::from_secs(2)).await;
+        assert_eq!(step(&said, "audio"), ("warn", "Not checked: the device did not answer in time."), "{said}");
+        assert_eq!(said["found"]["microphones"], 0, "{said}");
     }
 
     #[tokio::test]

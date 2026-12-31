@@ -1,7 +1,7 @@
 // Fields built from Milestone's own definitions (`valueType`, `options`, bounds, the kinds a link may name):
 // one control per key, for the pages and wizards of rules, alarm definitions, time profiles and events.
 // What a link names (cameras, groups, events, time profiles…) is chosen in a picker that lists what Milestone has.
-import { h, fill, dayWord } from './util.js';
+import { h, fill, dayWord, byNameOf } from './util.js';
 import { keepFocus, typedIn, confirmDialog } from './ui.js';
 import { get } from './api.js';
 import { pickDialog } from './picker.js';
@@ -23,6 +23,8 @@ const whyNot = new Map();
 export const learnWhy = (map) => { for (const [id, why] of Object.entries(map || {})) if (why) whyNot.set(id.toLowerCase(), why); };
 /** The tip of a link or an id: why it has no name where that is known, else its name. */
 export const tipOf = (x) => { const id = String(typeof x === 'object' && x ? x.id : x ?? '').toLowerCase(); return (!SPECIAL[id] && whyNot.get(id)) || (typeof x === 'object' ? nameOf(x) : ''); };
+/** Whether a link names what no longer exists: Milestone calls it `unknown` and the service says why it has no name (a built-in id and what a plug-in has are not). */
+export const isGone = (l) => { const id = String(l?.id ?? '').toLowerCase(); return l?.type === 'unknown' && !SPECIAL[id] && whyNot.has(id); };
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A value that may be an id, as words: never the id itself. The zero id is "None" (Milestone's "not set"), a named one its name, else "Unknown". */
 export const valueWords = (v) => {
@@ -112,7 +114,8 @@ export const chooser = (said, label, run) => h('span', { class: 'link-ctl' }, h(
 const bounded = (def) => [def.MinValue, def.MaxValue].every((v) => v !== undefined && v !== null && v !== '' && Math.abs(Number(String(v).replace(',', '.'))) < 2e9);
 /**
  * One control for `key` as `def` says, starting at `value`. `change(value, ok)` is told every change (`ok` false while a typed
- * number cannot be taken). `o.of` names the camera a preset belongs to; `o.extra` are links offered first ("the device of the event"), `o.none` what it says while nothing is chosen.
+ * number cannot be taken). `o.of` names the camera a preset belongs to; `o.extra` are links offered first ("the device of the event"), `o.none` what it says while nothing is chosen;
+ * `o.removesGone`: the save takes what no longer exists out of a list, which the field says.
  */
 export function control(key, def, value, change, o = {}) {
   const text = o.label || label(key);
@@ -163,7 +166,15 @@ export function control(key, def, value, change, o = {}) {
     let now = listOf(value).filter((l) => !(l.id === EVENT_DEVICE && l.type === 'ptzPresets'));
     if (!many && now.length && now[0].id === EVENT_DEVICE && !o.extra?.some((x) => x.id === EVENT_DEVICE)) now = [];
     const said = h('span', { class: 'grow link-said' });
-    const paint = () => { fill(said, now.length ? now.map(nameOf).join(', ') : o.none || 'None'); said.setAttribute('data-tip', now.map(tipOf).filter((t, i) => t !== nameOf(now[i])).join('\n')); };
+    const paint = () => {
+      const there = many && o.removesGone ? now.filter((l) => !isGone(l)) : now;
+      const lost = now.length - there.length;
+      const words = there.length ? there.map(nameOf).join(', ') : o.none || 'None';
+      const all = lost ? `${words} (${lost} that no longer ${lost === 1 ? 'exists is' : 'exist are'} removed on save)` : words;
+      fill(said, all);
+      // A long list is cut off at its end, where the note stands: then the tip says all of it.
+      said.setAttribute('data-tip', [lost ? all : '', ...there.map(tipOf).filter((t, i) => t !== nameOf(there[i]))].filter(Boolean).join('\n'));
+    };
     paint();
     const b = h('button', { class: 'pill tiny', type: 'button', 'aria-label': `Choose ${text.toLowerCase()}`, onclick: async () => {
       const picked = await pickLinks({ title: text, types: linkTypes(def), many, picked: now, of: typeof o.of === 'function' ? o.of() : o.of, extra: o.extra || [], allowAll: !!def.allowAllItems, pluginKinds: def.kinds });
@@ -219,22 +230,29 @@ const KIND_ICONS = { cameras: 'cctv', microphones: 'mic', speakers: 'sound', met
 export const kindIcon = (k) => KIND_ICONS[k] || (/Groups$/.test(k) ? 'folder' : '');
 
 /**
- * A dialog to choose what a link names: a tab per kind it may name, a search, ticks (or one choice). Resolves to the
- * chosen links ([{ type, id }]) or null when it was closed. `extra` are links offered on top ("the device of the event"); "All …" of a
- * kind (where Milestone allows all items) and the built-in "All cameras" groups come first in their kind. `pluginKinds` (the
- * plug-in kinds an event can come from, as the service names them) keeps plug-in items and kinds to those.
+ * A dialog to choose what a link names: a tab per kind it may name, a search, ticks (or one choice). A kind of group has no
+ * tab of its own where its kind of device may be named too: its groups stand on top of that tab. Resolves to the chosen
+ * links ([{ type, id }]) or null when it was closed; a link to what no longer exists is not among them. `extra` are links
+ * offered on top ("the device of the event"); "All …" of a kind (where Milestone allows all items) and the built-in
+ * "All cameras" groups come first. `pluginKinds` (the plug-in kinds an event can come from, as the service names them)
+ * keeps plug-in items and kinds to those.
  */
 export async function pickLinks({ title: heading, types, many, picked = [], of = '', extra = [], allowAll = false, pluginKinds = [] }) {
   const key = (l) => `${l.type}|${l.id ?? ''}`;
-  const links = new Map(listOf(picked).map((l) => [key(l), l]));
+  // What no longer exists has no row, so it is not ticked either.
+  const links = new Map(listOf(picked).filter((l) => !isGone(l)).map((l) => [key(l), l]));
   const item = (l, name, sub = '') => { links.set(key(l), l); return { id: key(l), name, sub, icon: l.id === undefined || Object.values(ALL_GROUPS).some(([g]) => g === l.id) ? 'shapes' : kindIcon(l.type) }; };
+  const groupsOf = (kind) => { const g = `${kind.replace(/s$/, '')}Groups`; return types.includes(g) ? g : ''; };
+  const tabs = types.filter((t) => !types.some((k) => groupsOf(k) === t));
   const top = (kind) => {
-    const out = extra.filter((x) => x.type === kind || types.length === 1 && kind === types[0]).map((x) => item(x, x.name || nameOf(x)));
+    const sub = groupsOf(kind); // the kind of group whose groups stand on this tab
+    const out = extra.filter((x) => x.type === kind || x.type === sub || types.length === 1 && kind === types[0]).map((x) => item(x, x.name || nameOf(x)));
     if (allowAll) out.push({ ...item({ type: kind }, ALL_OF[kind] || `All ${KIND_WORDS[kind] || kind}`), all: true });
     // "All cameras" is a group of Milestone's own: offered also where the cameras are, when the link may name the group.
-    const group = ALL_GROUPS[kind] || (!allowAll && types.includes(`${kind.replace(/s$/, '')}Groups`) && ALL_GROUPS[`${kind.replace(/s$/, '')}Groups`]);
-    const groupType = ALL_GROUPS[kind] ? kind : `${kind.replace(/s$/, '')}Groups`;
-    if (group) out.push({ ...item({ type: groupType, id: group[0] }, group[1]), all: true });
+    const group = ALL_GROUPS[kind] || (!allowAll && ALL_GROUPS[sub]);
+    if (group) out.push({ ...item({ type: ALL_GROUPS[kind] ? kind : sub, id: group[0] }, group[1]), all: true });
+    // Beside "All …" of the devices, "All …" of their groups is offered only when it is what is chosen.
+    if (sub && allowAll) for (const l of [{ type: sub }, ...(ALL_GROUPS[sub] ? [{ type: sub, id: ALL_GROUPS[sub][0] }] : [])]) if (links.has(key(l))) out.push({ ...item(l, nameOf(l)), all: true });
     return out;
   };
   const fitting = new Set(listOf(pluginKinds).map((k) => String(k).toLowerCase()));
@@ -242,7 +260,7 @@ export async function pickLinks({ title: heading, types, many, picked = [], of =
   const had = new Set(listOf(picked).map((l) => `${l.type}|${String(l.id).toLowerCase()}`));
   // What is chosen already stays, whatever its kind, so it can be taken out.
   const misfit = (kind, x) => narrow && (kind === 'mipItems' || kind === 'mipKinds') && !fitting.has(String(kind === 'mipKinds' ? x.id : x.kind).toLowerCase());
-  const items = async (kind) => (await thingsOf(kind, of)).filter((x) => !misfit(kind, x) || had.has(`${kind}|${String(x.id).toLowerCase()}`)).map((x) => {
+  const read = async (kind) => (await thingsOf(kind, of)).filter((x) => !misfit(kind, x) || had.has(`${kind}|${String(x.id).toLowerCase()}`)).map((x) => {
     const wrong = misfit(kind, x);
     const it = item({ type: kind, id: x.id }, x.name, wrong ? 'Cannot be the source of this event' : x.sub);
     if (wrong) it.tone = 'bad';
@@ -250,14 +268,22 @@ export async function pickLinks({ title: heading, types, many, picked = [], of =
     // A camera says how it is, as in the trees, when the system status knows it.
     if (kind === 'cameras' && !x.off) { const c = cameraById(x.id) || cameraById(String(x.id).toLowerCase()); it.tone = CAM_TONE[c?.state] || ''; if (c?.state === 'disabled') it.off = true; }
     return it;
-  });
+  }).sort(byNameOf);
+  /** A tab's rows: the groups of its devices under "Groups", then the devices; one list, so a search finds both. */
+  const items = async (kind) => {
+    const sub = groupsOf(kind);
+    // Groups that cannot be read hide no device.
+    const [groups, own] = await Promise.all([sub ? read(sub).catch(() => []) : [], read(kind)]);
+    if (!groups.length) return own;
+    return [...groups.map((x) => ({ ...x, group: 'Groups' })), ...own.map((x) => ({ ...x, group: title(kind) }))];
+  };
   let before = null;
   if (narrow) {
     const words = (await thingsOf('mipKinds').catch(() => [])).filter((k) => fitting.has(String(k.id).toLowerCase()))
       .map((k) => (k.sub && k.sub !== k.name ? `${k.name} items of ${k.sub}` : `${k.name} items`));
     before = h('p', { class: 'sec' }, words.length ? `Only ${words.join(' and ')} can be the source of this event.` : 'Only items of the plug-in this event comes from are listed.');
   }
-  const r = await pickDialog({ title: heading, before, kinds: types.map((t) => ({ value: t, label: title(t) })), items, top, many, tickAll: false,
+  const r = await pickDialog({ title: heading, before, kinds: tabs.map((t) => ({ value: t, label: title(t) })), items, top, many, tickAll: false, sort: false,
     picked: new Set(links.keys()), placeholder: 'Search…', label: heading, need: many ? '' : 'Choose one.' });
   return r ? r.map((x) => links.get(x.id)).filter(Boolean).map(({ type, id }) => (id === undefined ? { type } : { type, id })) : null;
 }

@@ -13,7 +13,7 @@
 //! A rule that is to be off is made held back by conditions that are never true, switched off,
 //! and only then given its own conditions: it is never live.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use axum::extract::{Path, Query, State};
@@ -754,10 +754,65 @@ fn key_inside(key: &str) -> String {
     c.next().map(|f| f.to_lowercase().chain(c).collect()).unwrap_or_default()
 }
 
-/// The rule, checked as a whole, as it is to be written (without `enabled`).
-async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result<Map<String, Value>, ApiError> {
+/// A link of the type `unknown` is what was deleted, or what exists and Milestone does not place: a built-in id, a
+/// plug-in kind or item, what another link of the rule names. What is gone is what the page was told has no name
+/// (`names_and_why`), so both mean the same; nothing is while the plug-in items cannot be read. With `remove_gone`
+/// it leaves the lists of `values`, and a single link to it refuses the save. Only for an administrator: to anybody
+/// else what they may not see reads like what was deleted. Answers the ids (small letters) of those that exist: they
+/// are kept as stored.
+async fn unknown_links(me: &Me, values: &mut Map<String, Value>, remove_gone: bool) -> Result<HashSet<String>, ApiError> {
+    let ids: Vec<String> = links_of(&Value::Object(values.clone())).iter().filter(|l| l["type"] == "unknown").filter_map(|l| l["id"].as_str().map(str::to_lowercase)).collect();
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let (names, why) = names_and_why(me, &links_of(&Value::Object(values.clone()))).await;
+    let (rest, exists): (HashSet<String>, HashSet<String>) = ids.into_iter().filter(|id| why.contains_key(id) || names.contains_key(id) || BUILT_IN.contains(&id.as_str())).partition(|id| why.contains_key(id));
+    if remove_gone && !rest.is_empty() {
+        let gone = |l: &Value| l["type"] == "unknown" && l["id"].as_str().is_some_and(|id| rest.contains(&id.to_lowercase()));
+        for (k, v) in values.iter_mut() {
+            if !me.admin && (gone(v) || v.as_array().is_some_and(|list| list.iter().any(gone))) {
+                return Err(bad(format!("{} names what was deleted or what you may not see. An administrator can save this rule without it.", key_words(k))));
+            }
+            if gone(v) {
+                return Err(bad(format!("{} names what no longer exists: choose another.", key_words(k))));
+            }
+            if let Value::Array(list) = v {
+                let had = list.len();
+                list.retain(|l| !gone(l));
+                // An action's emptied list is refused with its other empty values; the sources of an event here.
+                if k == "startEventSources" && had > 0 && list.is_empty() {
+                    return Err(bad("Choose at least one source."));
+                }
+            }
+        }
+    }
+    Ok(exists)
+}
+
+/// A value as `value_ok` takes it: an `unknown` link that exists counts as one of the first kind its definition names,
+/// which names no `unknown`. The value that is written stays as it is.
+fn checkable(def: &Value, v: &Value, exists: &HashSet<String>) -> Value {
+    let kind = def["type"].as_array().and_then(|a| a.first()).unwrap_or(&def["type"]);
+    let one = |l: &Value| {
+        let mut l = l.clone();
+        if l["type"] == "unknown" && l["id"].as_str().is_some_and(|id| exists.contains(&id.to_lowercase())) {
+            l["type"] = kind.clone();
+        }
+        l
+    };
+    match v {
+        Value::Array(list) => Value::Array(list.iter().map(one).collect()),
+        other => one(other),
+    }
+}
+
+/// The rule, checked as a whole, as it is to be written (without `enabled`). `remove_gone`: a rule that is saved
+/// again loses what no longer exists (`unknown_links`).
+async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>, remove_gone: bool) -> Result<Map<String, Value>, ApiError> {
+    let mut values = values.clone();
+    let exists = unknown_links(me, &mut values, remove_gone).await?;
     let (mut start, mut stop) = (Map::new(), Map::new());
-    for (k, v) in values {
+    for (k, v) in &values {
         if is_start(k) {
             start.insert(k.clone(), v.clone());
         } else if is_stop(k) {
@@ -786,7 +841,7 @@ async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result
             return Err(bad(NO_START_EVENT));
         }
         if k != "name" {
-            value_ok(k, &defs[k.as_str()], v).map_err(|e| bad(in_words(k, e)))?;
+            value_ok(k, &defs[k.as_str()], &checkable(&defs[k.as_str()], v, &exists)).map_err(|e| bad(in_words(k, e)))?;
         }
         // A separator without choices takes any text: plug-ins are only those Milestone names.
         if k.ends_with(".PluginIds") && defs[k.as_str()]["options"].as_array().is_none_or(Vec::is_empty) {
@@ -810,7 +865,7 @@ async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result
     if offered.is_empty() || params.get("stopRuleType").is_none() {
         return Err(bad("The start of the rule is not complete."));
     }
-    let stop = checked_stop(app, me, &start, &offered, stop).await?;
+    let stop = checked_stop(app, me, &start, &offered, stop, &exists).await?;
     let mut body = start;
     body.extend(stop);
     Ok(body)
@@ -818,7 +873,7 @@ async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result
 
 /// The stop part of `checked_rule`, with every key of its actions: `start` is checked already, and
 /// `offered` are the ways Milestone lets a rule with this start end.
-async fn checked_stop(app: &App, me: &Me, start: &Map<String, Value>, offered: &[&str], mut stop: Map<String, Value>) -> Result<Map<String, Value>, ApiError> {
+async fn checked_stop(app: &App, me: &Me, start: &Map<String, Value>, offered: &[&str], mut stop: Map<String, Value>, exists: &HashSet<String>) -> Result<Map<String, Value>, ApiError> {
     let kind = stop.get("stopRuleType").and_then(Value::as_str).unwrap_or("").to_string();
     if !offered.contains(&kind.as_str()) {
         return Err(bad(format!("The rule cannot end this way: {}.", if kind.is_empty() { "no way is chosen" } else { kind.as_str() })));
@@ -854,7 +909,7 @@ async fn checked_stop(app: &App, me: &Me, start: &Map<String, Value>, offered: &
             if s == "stopEventType" && value_ok(s, &seen["definitions"][k], &v).is_err() {
                 return Err(bad(NO_STOP_EVENT));
             }
-            value_ok(s, &seen["definitions"][k], &v).map_err(|e| bad(in_words(s, e)))?;
+            value_ok(s, &seen["definitions"][k], &checkable(&seen["definitions"][k], &v, exists)).map_err(|e| bad(in_words(s, e)))?;
             event.insert(k.into(), v);
         }
     }
@@ -886,7 +941,7 @@ async fn checked_stop(app: &App, me: &Me, start: &Map<String, Value>, offered: &
                 Some(action) => plugin_choices(app, me, start, action).await?,
                 None => p["def"].clone(),
             };
-            value_ok(k, &def, &v).map_err(|e| bad(in_words(k, e)))?;
+            value_ok(k, &def, &checkable(&def, &v, exists)).map_err(|e| bad(in_words(k, e)))?;
             if empty(&v) && def["valueType"] != "bool" && !k.ends_with(".Delay") {
                 return Err(bad(format!("{} needs a value: Milestone takes an empty one for missing.", key_words(k))));
             }
@@ -1295,7 +1350,7 @@ pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Json(a
     super::not_too_often(&me.user, "rule changes", WRITES_A_MINUTE)?;
     let values = asked["values"].as_object().cloned().ok_or_else(|| bad("The values are missing"))?;
     let on = asked["enabled"].as_bool().unwrap_or(false);
-    let body = checked_rule(&app, &me, &values).await?;
+    let body = checked_rule(&app, &me, &values, false).await?;
     let name = body["name"].as_str().unwrap_or("").to_string();
     rules_readable(&app, &me).await?;
     let id = make(&app, &me, &body, on, "Rule created", &name, "").await?;
@@ -1341,7 +1396,7 @@ pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Path(i
         return Ok(Json(json!({ "ok": true })));
     }
     let rule = asked["rule"].as_object().cloned().ok_or_else(|| bad("The rule is missing"))?;
-    let body = checked_rule(&app, &me, &rule).await?;
+    let body = checked_rule(&app, &me, &rule, true).await?;
     patch_whole(&app, &me, &id, &name, &before, body, "").await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -1381,7 +1436,7 @@ pub async fn replace(State(app): State<App>, Extension(me): Extension<Me>, Path(
     let before = read_rule(&app, &me, &id).await?;
     let name = before["name"].as_str().unwrap_or(&id).to_string();
     let rule = asked["rule"].as_object().cloned().ok_or_else(|| bad("The rule is missing"))?;
-    let body = checked_rule(&app, &me, &rule).await?;
+    let body = checked_rule(&app, &me, &rule, true).await?;
     let on = before["enabled"] != false;
     let (new, new_name) = make_anew(&app, &me, &id, &name, &body, on, "").await?;
     Ok(Json(json!({ "ok": true, "id": new, "name": new_name })))
@@ -1433,7 +1488,7 @@ pub async fn copy(State(app): State<App>, Extension(me): Extension<Me>, Path(id)
     let name = asked["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(String::from).unwrap_or_else(|| format!("{from} (copy)"));
     let mut values = values_of(&before);
     values.insert("name".into(), json!(name));
-    let body = checked_rule(&app, &me, &values).await.map_err(|e| ApiError(e.0, json!({ "error": format!("This rule cannot be copied as it is: {}", e.1["error"].as_str().unwrap_or("")) })))?;
+    let body = checked_rule(&app, &me, &values, false).await.map_err(|e| ApiError(e.0, json!({ "error": format!("This rule cannot be copied as it is: {}", e.1["error"].as_str().unwrap_or("")) })))?;
     let new = make(&app, &me, &body, false, "Rule copied", &format!("{from} → {name}"), "").await?;
     Ok(Json(json!({ "ok": true, "id": new, "name": name })))
 }
@@ -1699,7 +1754,7 @@ async fn plan(app: &App, me: &Me, file: &Value, rules: &[Value], stored: &[Value
         }).collect();
         let tail = if replaced.is_empty() { "; imported".to_string() } else { crate::models::cut(&format!("; imported, {}", replaced.join(", ")), 600) };
         let left: Vec<String> = lacks.into_iter().filter(|old| !map.contains_key(old)).collect();
-        let body = match checked_rule(app, me, &values).await {
+        let body = match checked_rule(app, me, &values, false).await {
             Ok(body) => body,
             Err(e) => {
                 let said = super::Why::why(&e);
@@ -1924,6 +1979,82 @@ mod tests {
         crate::api::tests::sign_in(&app, "boss", "boss", true, &base);
         let (status, said) = crate::api::tests::ask(at, "GET", &format!("/api/rules/{RULE}"), &[("Cookie", "oxc_session=boss")], "").await;
         assert!(status == 200 && said.contains("Night") && !said.contains("PLANTED"), "{status} {said}");
+    }
+
+    #[tokio::test]
+    async fn a_rule_saved_again_loses_what_no_longer_exists_and_keeps_what_does() {
+        const RULE: &str = "cccccccc-0000-4000-8000-000000000011";
+        const EVENT: &str = "cccccccc-0000-4000-8000-000000000012";
+        const CAM: &str = "cccccccc-0000-4000-8000-000000000013";
+        const PLUGIN_ITEM: &str = "cccccccc-0000-4000-8000-000000000014";
+        const GONE: &str = "cccccccc-0000-4000-8000-000000000015";
+        let writes = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let kept = writes.clone();
+        let base = crate::recorders::tests::stand_in(move |head, body| {
+            let given: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+            let choice = |of: &str| json!({ "canSet": true, "valueType": "enum", "options": [{ "value": of }] });
+            let cameras = json!({ "canSet": true, "valueType": "pathList", "type": ["cameras"] });
+            if head.contains("/IDP/connect/token") {
+                (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into())
+            } else if head.contains("/mipItems") {
+                (200, json!({ "array": [{ "Id": PLUGIN_ITEM, "Name": "Bell" }] }).to_string())
+            } else if head.contains("/mipKinds") {
+                (200, json!({ "array": [] }).to_string())
+            } else if head.contains("rules?definitions") {
+                // Every key given is asked, then how the rule stops.
+                let mut params = given.clone();
+                params["stopRuleType"] = json!("");
+                let defs = json!({
+                    "name": { "canSet": true, "valueType": "string" }, "startRuleType": choice("Event"), "startEventGroup": choice("G"), "startEventType": choice(EVENT),
+                    "startEventSources": cameras, "startActions": { "canSet": true, "valueType": "separator" }, "start.StartRecording.DeviceIds": cameras,
+                    "start.PtzMoveToPreset.PresetId": { "canSet": true, "valueType": "path", "type": ["ptzPresets"] }, "stopRuleType": choice("None"),
+                });
+                (400, json!({ "error": { "httpCode": 400, "details": [{ "errorText": "Bad request: parameters missing" }] }, "params": params, "definitions": defs }).to_string())
+            } else if head.starts_with("PATCH ") {
+                kept.lock().unwrap().push(body.to_string());
+                (200, json!({ "state": "Success" }).to_string())
+            } else if head.contains(&format!("/rules/{RULE}")) {
+                (200, json!({ "data": { "id": RULE, "name": "Night", "enabled": true } }).to_string())
+            } else {
+                (404, "{}".into())
+            }
+        });
+        let (app, at) = crate::api::tests::served("rule-gone-links", None, true).await;
+        crate::api::tests::sign_in(&app, "linker", "linker", true, &base);
+        let headers = [("Cookie", "oxc_session=linker"), ("Content-Type", "application/json")];
+        let link = |kind: &str, id: &str| json!({ "type": kind, "id": id });
+        let (all, plugin, gone, camera) = (link("unknown", BUILT_IN[3]), link("unknown", PLUGIN_ITEM), link("unknown", GONE), link("cameras", CAM));
+        let rule = |sources: Value, devices: Value, preset: Option<Value>| {
+            let mut v = json!({ "name": "Night", "startRuleType": "Event", "startEventGroup": "G", "startEventType": EVENT, "startEventSources": sources,
+                "startActions": "StartRecording", "start.StartRecording.DeviceIds": devices, "stopRuleType": "None" });
+            if let Some(p) = preset {
+                v["start.PtzMoveToPreset.PresetId"] = p;
+            }
+            json!({ "rule": v }).to_string()
+        };
+        let path = format!("/api/rules/{RULE}");
+        let some = json!([camera, gone, all, plugin]);
+        let (status, said) = crate::api::tests::ask(at, "PUT", &path, &headers, &rule(some.clone(), some.clone(), None)).await;
+        assert_eq!(status, 200, "{said}");
+        let written: Value = serde_json::from_str(&writes.lock().unwrap()[0]).unwrap();
+        let left = json!([camera, all, plugin]);
+        assert_eq!((&written["startEventSources"], &written["start.StartRecording.DeviceIds"]), (&left, &left), "{written}");
+
+        // A single link that is gone blocks the save, and so does a list with nothing left in it.
+        let (status, said) = crate::api::tests::ask(at, "PUT", &path, &headers, &rule(left.clone(), left.clone(), Some(gone.clone()))).await;
+        assert!(status == 400 && said.contains("names what no longer exists: choose another."), "{status} {said}");
+        let (status, said) = crate::api::tests::ask(at, "PUT", &path, &headers, &rule(json!([gone]), left.clone(), None)).await;
+        assert_eq!((status, said.as_str()), (400, "Choose at least one source."));
+        let (status, said) = crate::api::tests::ask(at, "PUT", &path, &headers, &rule(left.clone(), json!([gone]), None)).await;
+        assert!(status == 400 && said.contains("needs a value"), "{status} {said}");
+        assert_eq!(writes.lock().unwrap().len(), 1);
+
+        // Somebody who is no administrator may just not see it: nothing is removed for them.
+        crate::api::tests::sign_in(&app, "plain", "plain", false, &base);
+        let plain = [("Cookie", "oxc_session=plain"), ("Content-Type", "application/json")];
+        let (status, said) = crate::api::tests::ask(at, "PUT", &path, &plain, &rule(some.clone(), left.clone(), None)).await;
+        assert!(status == 400 && said.contains("names what was deleted or what you may not see"), "{status} {said}");
+        assert_eq!(writes.lock().unwrap().len(), 1);
     }
 
     /// What was read before a change of the configuration is not kept after it.

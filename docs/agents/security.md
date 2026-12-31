@@ -495,6 +495,10 @@ administrator types the address. What makes it acceptable, and must stay:
 - What was asked and not answered (time ran out, the connection ended, another fault) is "Not checked", never "the
   device has none", and the summary names it instead of saying the device is ready. Inputs and outputs refused with a
   fault are said at their step only.
+- Audio: what no profile carries (microphone, speaker) is asked of the media service, `GetAudioSources` and
+  `GetAudioOutputs`, of a device with Media 2 only `GetAudioSourceConfigurations` and `GetAudioOutputConfigurations`
+  ([D] the WSDLs of both media services). One named is there; a fault here is "none", no answer "Not checked". [U]
+  whether a device with Media 2 only lists a configuration for each source and output it has.
 - A SOAP fault is a `Body/Fault` of a SOAP 1.2 envelope. "The device answers ONVIF" needs a SOAP envelope from it; a
   web server that only answers 401 is "not known to be ONVIF". A device clock more than ten years off is not used for
   the token.
