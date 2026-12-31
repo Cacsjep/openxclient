@@ -5,7 +5,7 @@ import { h } from './util.js';
 import { mi } from './mapicons.js';
 import { iconField } from './mapthings.js';
 import { kindOf, numberWords, valueWords, shownName, sinceWords } from './xpoints.js';
-import { rangeSays, nextRange } from './xcheck.js';
+import { rangeSays, nextRange, rangeAt, shareOf } from './xcheck.js';
 
 const COLOURS = [['green', 'Green'], ['amber', 'Amber'], ['red', 'Red'], ['blue', 'Blue'], ['grey', 'Grey']];
 /** The theme's variable for a colour as it is stored. */
@@ -35,11 +35,12 @@ export function setLook(w, look) {
 /** A widget chosen for a data point of another kind gets the first look of that kind. */
 export const fitLook = (w, kind) => { if (!lookFits(w.look, kind)) setLook(w, LOOKS[kind][0][0]); };
 
-/** Why the look of a widget cannot be kept, or ''. */
+/** Why the look of a widget, a map item or an overlay cannot be kept, or ''. */
 export function lookProblem(w) {
-  if (w.look !== 'gauge' && w.look !== 'bar') return '';
-  if (![w.least, w.most].every(Number.isFinite)) return 'A gauge or bar needs a number for its start and its end.';
-  if (w.least >= w.most) return 'The start of a gauge or bar is less than its end.';
+  if (w.look === 'gauge' || w.look === 'bar') {
+    if (![w.least, w.most].every(Number.isFinite)) return 'A gauge or bar needs a number for its start and its end.';
+    if (w.least >= w.most) return 'The start of a gauge or bar is less than its end.';
+  }
   const ranges = w.ranges || [];
   if (!ranges.every((r) => Number.isFinite(r.from))) return 'Each range needs the number it begins at.';
   return ranges.map((r) => rangeSays(w.least, w.most, r.from)).find(Boolean) || '';
@@ -63,13 +64,12 @@ const arc = (from, to, attrs) => {
 
 /** The parts of the scale of a gauge or bar: { from, to } as shares 0 to 1, and the colour. */
 function parts(w) {
-  const span = w.most - w.least;
-  if (!(span > 0)) return { share: () => 0, list: [], colour: () => 'var(--accent)' };
-  const share = (v) => Math.min(1, Math.max(0, (v - w.least) / span));
+  if (!(w.most - w.least > 0)) return { share: () => 0, list: [], colour: () => 'var(--accent)' };
+  const share = (v) => shareOf(w.least, w.most, v);
   const ranges = (w.ranges || []).filter((r) => Number.isFinite(r.from)).sort((a, b) => a.from - b.from);
   const list = ranges.map((r, i) => ({ from: share(r.from), to: i + 1 < ranges.length ? share(ranges[i + 1].from) : 1, colour: colourVar(r.colour) })).filter((r) => r.to > r.from);
   // A value below every range, or without ranges, is in the accent colour.
-  const colour = (v) => { const r = ranges.findLast((x) => v >= x.from); return r ? colourVar(r.colour) : 'var(--accent)'; };
+  const colour = (v) => { const r = rangeAt(ranges, v); return r ? colourVar(r.colour) : 'var(--accent)'; };
   return { share, list, colour };
 }
 
@@ -121,6 +121,17 @@ export function drawPoint(w, p) {
   return [h('div', { class: 'dw-num', style: `--n:${Math.max(2, value.length + (p.unit ? (p.unit.length + 1) * 0.45 : 0))}` }, h('b', {}, value), p.unit ? h('small', {}, p.unit) : null), name];
 }
 
+// ---------- a number on a map item or an overlay
+
+/** The colour of the range the number `p` is in ('' in none) and, of the look "bar", its thin bar (else null). */
+export function valueLook(look, p) {
+  if (kindOf(p) !== 'number' || p.state === 'waiting') return { colour: '', bar: null };
+  const range = rangeAt(look.ranges, p.value);
+  const colour = range ? colourVar(range.colour) : '';
+  const bar = look.look === 'bar' ? h('i', { class: 'pt-bar' }, h('i', { style: `width:${shareOf(look.least, look.most, p.value) * 100}%;background:${colour || 'var(--accent)'}` })) : null;
+  return { colour, bar };
+}
+
 // ---------- the fields of a look
 
 const numberIn = (text) => { const t = String(text ?? '').trim().replace(',', '.'); return t ? Number(t) : NaN; };
@@ -138,6 +149,33 @@ function input(label, value, set, more = {}) {
 /** A row of a few fields, each with the word before it that says what it is. */
 const line = (...kids) => h('div', { class: 'dash-row' }, kids);
 
+/**
+ * Where the scale of a look starts and ends (`scaled`: a gauge or bar) and its coloured ranges. `draw` draws the fields anew.
+ * Without a scale no empty list of ranges is left behind: the service answers none.
+ */
+function scaleRows(w, scaled, changed, draw) {
+  const froms = [];
+  // Also after a change of the start or end, which moves what lies within the scale.
+  const mark = () => froms.forEach((f, i) => { f.error = rangeSays(w.least, w.most, w.ranges[i].from); });
+  const rows = scaled ? [line(h('span', {}, 'From'), input('Start of the scale', Number.isFinite(w.least) ? w.least : '', (v) => { w.least = numberIn(v); mark(); changed(); }), h('span', {}, 'to'), input('End of the scale', Number.isFinite(w.most) ? w.most : '', (v) => { w.most = numberIn(v); mark(); changed(); }))] : [];
+  (w.ranges || []).forEach((r, i) => {
+    froms.push(input(`Range ${i + 1} begins at`, Number.isFinite(r.from) ? r.from : '', (v) => { r.from = numberIn(v); mark(); changed(); }));
+    rows.push(line(h('span', {}, 'From'), froms[i],
+      colourSelect(`Colour of range ${i + 1}`, r.colour, (c) => { r.colour = c; changed(); }),
+      h('button', { type: 'button', class: 'pill icon small', 'aria-label': `Remove range ${i + 1}`, 'data-tip': 'Remove', onclick: () => { w.ranges.splice(i, 1); if (!scaled && !w.ranges.length) delete w.ranges; changed(); draw(); } }, '×')));
+  });
+  mark();
+  if ((w.ranges?.length || 0) < RANGES_AT_MOST) {
+    rows.push(h('button', { type: 'button', class: 'pill small', onclick: () => {
+      w.ranges ||= [];
+      w.ranges.push({ from: nextRange(w.least, w.most, w.ranges, RANGES_AT_MOST), colour: ['green', 'amber', 'red', 'blue'][w.ranges.length] });
+      changed();
+      draw();
+    } }, 'Add range'));
+  }
+  return rows;
+}
+
 /** The select "Look" of a data point widget and the fields of the chosen look. `changed()` after every change. */
 export function lookFields(w, kind, changed) {
   const box = h('div', { class: 'dash-col dash-gap dash-looks' });
@@ -151,27 +189,7 @@ export function lookFields(w, kind, changed) {
       decimals.addEventListener('change', () => { w.decimals = Number(decimals.value); changed(); });
       rows.push(line(h('span', {}, 'Decimals'), decimals));
     }
-    if (look === 'gauge' || look === 'bar') {
-      w.ranges ||= [];
-      const froms = [];
-      // Also after a change of the start or end, which moves what lies within the scale.
-      const mark = () => froms.forEach((f, i) => { f.error = rangeSays(w.least, w.most, w.ranges[i].from); });
-      rows.push(line(h('span', {}, 'From'), input('Start of the scale', w.least, (v) => { w.least = numberIn(v); mark(); changed(); }), h('span', {}, 'to'), input('End of the scale', w.most, (v) => { w.most = numberIn(v); mark(); changed(); })));
-      w.ranges.forEach((r, i) => {
-        froms.push(input(`Range ${i + 1} begins at`, Number.isFinite(r.from) ? r.from : '', (v) => { r.from = numberIn(v); mark(); changed(); }));
-        rows.push(line(h('span', {}, 'From'), froms[i],
-          colourSelect(`Colour of range ${i + 1}`, r.colour, (c) => { r.colour = c; changed(); }),
-          h('button', { type: 'button', class: 'pill icon small', 'aria-label': `Remove range ${i + 1}`, 'data-tip': 'Remove', onclick: () => { w.ranges.splice(i, 1); changed(); draw(); } }, '×')));
-      });
-      mark();
-      if (w.ranges.length < RANGES_AT_MOST) {
-        rows.push(h('button', { type: 'button', class: 'pill small', onclick: () => {
-          w.ranges.push({ from: nextRange(w.least, w.most, w.ranges, RANGES_AT_MOST), colour: ['green', 'amber', 'red', 'blue'][w.ranges.length] });
-          changed();
-          draw();
-        } }, 'Add range'));
-      }
-    }
+    if (look === 'gauge' || look === 'bar') rows.push(...scaleRows(w, true, changed, draw));
     if (look === 'lamp' || look === 'icon') {
       for (const [key, colour, word, label] of [['on', 'onColour', 'onWord', 'On'], ['off', 'offColour', 'offWord', 'Off']]) {
         rows.push(line(h('span', {}, label), input(`Word while ${key}`, w[word], (v) => { w[word] = v; changed(); }), colourSelect(`Colour while ${key}`, w[colour], (c) => { w[colour] = c; changed(); })));
@@ -186,16 +204,32 @@ export function lookFields(w, kind, changed) {
 
 /**
  * The fields of the look of a data point on a map item: for on/off the look badge (left out), lamp or icon and its colours;
- * the icon of a badge (or none) or of the look icon; whether the name is shown. `words`: a lamp or an icon has words of its own for
+ * for a number badge or bar, the scale of the bar and the coloured ranges of both; the icon of a badge or bar (or none) or of
+ * the look icon; whether the name is shown. `words`: a lamp or an icon has words of its own for
  * on and off, over a live picture (overlays.js) and not on a map. `changed()` after every change.
  */
 export function mapLookFields(item, kind, changed, { words = false } = {}) {
   const box = h('div', { class: 'mp-looks' });
-  // A number or a text is always a badge.
-  if (kind !== 'switch') for (const k of ['look', 'onColour', 'offColour', 'onWord', 'offWord']) delete item[k];
+  const drop = (...keys) => { for (const k of keys) delete item[k]; };
+  // What the kind has no use for goes: a text is always a badge, a number a badge or a bar.
+  if (kind !== 'switch') drop('onColour', 'offColour', 'onWord', 'offWord');
+  if (item.look && (item.look === 'bar' ? kind !== 'number' : kind !== 'switch')) drop('look');
+  if (item.look !== 'bar') drop('least', 'most');
+  if (kind !== 'number') drop('ranges');
   const draw = () => {
     const look = item.look || 'badge';
     const rows = [];
+    const lit = look === 'lamp' || look === 'icon';
+    if (kind === 'number') {
+      const seg = h('ak-seg', { value: look, label: 'Look' }, [['badge', 'Badge'], ['bar', 'Bar']].map(([v, t]) => h('option', { value: v }, t)));
+      seg.addEventListener('change', (e) => {
+        if (String(e.detail ?? seg.value) === 'bar') Object.assign(item, { look: 'bar', least: 0, most: 100, ranges: item.ranges || [] });
+        else { drop('look', 'least', 'most'); if (!item.ranges?.length) drop('ranges'); }
+        changed();
+        draw();
+      });
+      rows.push(h('div', { class: 'mp-f' }, h('span', {}, 'Look'), seg), ...scaleRows(item, look === 'bar', changed, draw));
+    }
     if (kind === 'switch') {
       const seg = h('ak-seg', { value: look, label: 'Look' }, [['badge', 'Badge'], ['lamp', 'Lamp'], ['icon', 'Icon']].map(([v, t]) => h('option', { value: v }, t)));
       seg.addEventListener('change', (e) => {
@@ -213,16 +247,16 @@ export function mapLookFields(item, kind, changed, { words = false } = {}) {
       });
       rows.push(h('div', { class: 'mp-f' }, h('span', {}, 'Look'), seg));
     }
-    if (look !== 'badge' && words) {
+    if (lit && words) {
       for (const [key, colour, word, label, first] of [['on', 'onColour', 'onWord', 'On', 'green'], ['off', 'offColour', 'offWord', 'Off', 'grey']]) {
         rows.push(line(h('span', {}, label), input(`Word while ${key}`, item[word] || label, (v) => { item[word] = v.trim() || label; changed(); }), colourSelect(`Colour while ${key}`, item[colour] || first, (c) => { item[colour] = c; changed(); })));
       }
-    } else if (look !== 'badge') {
+    } else if (lit) {
       rows.push(line(h('span', {}, 'On'), colourSelect('Colour while on', item.onColour || 'green', (c) => { item.onColour = c; changed(); }),
         h('span', {}, 'Off'), colourSelect('Colour while off', item.offColour || 'grey', (c) => { item.offColour = c; changed(); })));
     }
     if (look === 'icon') rows.push(iconField(LOOK_ICONS, iconOf(item.icon), (v) => { item.icon = v; changed(); }));
-    if (look === 'badge') {
+    if (!lit) {
       rows.push(iconField([['none', 'None'], ...LOOK_ICONS], item.icon ? iconOf(item.icon) : 'none', (v) => { if (v === 'none') delete item.icon; else item.icon = v; changed(); }));
     }
     const named = h('ak-check', { checked: item.hideName ? null : true }, 'Show the name');

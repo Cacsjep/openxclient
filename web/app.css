@@ -1164,16 +1164,32 @@
   .dpo-stack[data-place$='left'] { left: 8px; align-items: flex-start; } .dpo-stack[data-place$='right'] { right: 8px; align-items: flex-end; }
   .dpo-stack:is([data-place='top'], [data-place='bottom']) { left: 50%; width: max-content; transform: translateX(-50%); align-items: center; }
   .dpo-stack[data-place^='top'] { top: 46px; } .dpo:not(.tight) > [data-place='top-left'] { top: 30px; } .dpo:not(.tight) > [data-place='top'] { top: 10px; }
+  /* At the top right the pills stand at the edge and make room when the tools of the cell show (owner): the conditions are
+     those of `.vw-tools`. */
+  .dpo-stack[data-place='top-right'] { top: 8px; transition: top var(--t1) var(--ease); }
+  .vw-cell:where(:hover, :focus-visible, :only-of-type, :has(> .vw-tools:is(:focus-within, :has(:is(.sound, .talk, .record).on), :has([aria-expanded='true'])))) .dpo-stack[data-place='top-right'] { top: 46px; }
+  @media (hover: none) { .vw-cell.sel .dpo-stack[data-place='top-right'] { top: 46px; } }
+  @media (prefers-reduced-motion: reduce) { .dpo-stack[data-place='top-right'] { transition: none; } }
   .vw-cell:is(.at-corner, .big) .dpo-stack[data-place='top-right'] { top: calc(var(--ctl) + var(--inset) + 12px); }
   .dpo-stack:is([data-place='left'], [data-place='right']) { top: 50%; transform: translateY(-50%); }
   .vw-cell:has(> .live[data-shows='card']) .dpo-stack:is([data-place='left'], [data-place='right']) { visibility: hidden; } /* there the picture says why it is not there */
   .dpo-stack[data-place^='bottom'] { bottom: 30px; flex-direction: column-reverse; }
+  /* The name stands at the bottom left: only the pills there stay over it. Those in the middle and at the right go down to the
+     edge and the name ends before them; where no name shows (a card, a wait) those at the left go down too. */
+  .dpo-stack:is([data-place='bottom'], [data-place='bottom-right']) { bottom: 8px; }
+  .vw-cell:has(> .live:is([data-shows='card'], [data-shows='wait'])) .dpo-stack[data-place='bottom-left'] { bottom: 8px; }
+  /* A cell shown large ends at the edge of the page: a little more room under the pills. */
+  .vw-cell.big .dpo-stack:is([data-place='bottom'], [data-place='bottom-right']), .vw-cell.big:has(> .live:is([data-shows='card'], [data-shows='wait'])) .dpo-stack[data-place='bottom-left'] { bottom: 12px; }
+  .vw-cell:has(> .dpo > .dpo-stack[data-place='bottom-right']) .live-name { padding-right: 46%; } .vw-cell:has(> .dpo > .dpo-stack[data-place='bottom']) .live-name { padding-right: 62%; }
   .vw-cell.zoomed .dpo-stack[data-place='bottom-right'] { bottom: 46px; } .vw-cell:has(> .ow-chip:not([hidden])) .dpo-stack[data-place='bottom-left'] { bottom: 54px; }
   .dpo-pill { display: flex; align-items: center; gap: 7px; box-sizing: border-box; min-width: 0; max-width: 100%; height: 24px; padding: 0 11px; border-radius: 999px; background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 13px; line-height: 24px; white-space: nowrap; }
   .dpo-pill > b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-variant-numeric: tabular-nums; } .dpo-pill > span:not(.mic) { flex: 0 9999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #d3d3d8; }
   .dpo-pill > em.since { flex: 0 9999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .dpo-stack.slim em.since { display: none; } /* it is muted all the same */
   .dpo-pill > em:not(.since) { flex: none; }
   .dpo-pill > em { font-style: normal; font-size: 11px; color: #ffb44d; } .dpo-pill.old > :not(em) { opacity: 0.55; }
+  .dpo-pill.ranged > b { color: var(--lc); }
+  /* The bar stands inside the line of the value: the pill keeps its height, which overlaylive.js counts with. */
+  .dpo-pill.barred > b { position: relative; min-width: 44px; line-height: 19px; padding-bottom: 5px; text-align: center; } .dpo-pill .pt-bar { bottom: 1px; background: rgba(255, 255, 255, 0.25); }
   .dpo-lamp { flex: none; width: 11px; height: 11px; border-radius: 50%; background: var(--lc); } .dpo-pill > .mic { flex: none; display: flex; color: var(--lc, #fff); } .dpo-pill svg.dpo-ic { width: 15px; height: 15px; }
   .dpo-pill.hover { opacity: 0; transition: opacity var(--t1) var(--ease); } .vw-cell:is(:hover, :focus-visible) .dpo-pill.hover { opacity: 1; }
   @media (hover: none) { .vw-cell.sel .dpo-pill.hover { opacity: 1; } }
@@ -2088,7 +2104,13 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .mp-pt.sym > .mic { display: flex; max-width: none; overflow: visible; color: var(--lc); } .mp-pt svg.mi.mp-pico { width: 18px; height: 18px; stroke-width: 1.4; }
 .mp-lamp { width: 16px; height: 16px; border-radius: 50%; background: var(--lc); } .mp-pt.sym.off .mp-lamp { background: color-mix(in srgb, var(--lc) 30%, var(--surface)); box-shadow: inset 0 0 0 2px var(--lc); } .mp-pt.sym.off > .mic { opacity: .75; }
 .mp-pt.sym:is(:hover, :focus-visible) > .mp-lbl { visibility: visible; } .mp-pt b { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
-.mp-looks { display: grid; gap: 10px; } .mp-looks:empty { display: none; }
+.mp-looks { display: grid; gap: 10px; } .mp-looks:empty { display: none; } .mp-looks > .pill { justify-self: start; }
+/* On the page of an overlay the look is as wide as in the panel of a map, not as the form: stretched, its rows fall apart. */
+.ovl-looks > .mp-looks { max-width: 320px; }
+/* A number of a map or an overlay: in the colour of its range, with the look "bar" a thin bar under the value; the pill stays as high. */
+.pt-bar { position: absolute; left: 0; right: 0; height: 3px; border-radius: 999px; overflow: hidden; } .pt-bar > i { display: block; height: 100%; border-radius: 999px; }
+.mp-pt.ranged > :is(b, .mic) { color: var(--lc); }
+.mp-pt.barred { padding-top: 3px; padding-bottom: 1px; } .mp-pt.barred > b { position: relative; min-width: 44px; padding-bottom: 4px; text-align: center; } .mp-pt .pt-bar { bottom: 0; background: color-mix(in srgb, var(--text) 16%, transparent); }
 .editing .mp-pt { cursor: grab; } .mp-ptv { font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .mp-lk.denied .mp-ico { box-shadow: inset 0 0 0 1.5px var(--sep); color: var(--sec); opacity: .85; } .mp-lk.denied:hover .mp-ico { background: var(--group); color: var(--sec); }
 .mp-lk.broken .mp-ico { box-shadow: inset 0 0 0 1.5px var(--red); color: var(--red); } .mp-lk.broken:hover .mp-ico { background: var(--group); color: var(--red); }
@@ -2287,7 +2309,8 @@ polyline.mp-dshape { fill: none; }
 /* The "+" on a wire and below an output: one look. */
 .xr-plus, .xr-after > button { width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border: 0; background: none; color: var(--accent); cursor: pointer; }
 :is(.xr-plus, .xr-after) :is(.i, svg) { width: 18px; height: 18px; }
-.xr-plus { position: absolute; z-index: 3; transform: translate(-50%, -50%); }
+/* On a wire the cross would run into the line: it stands on a small round ground of the canvas' colour. */
+.xr-plus { position: absolute; z-index: 3; transform: translate(-50%, -50%); border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 1px var(--sep); }
 .xr-plus:hover, .xr-after > button:hover { color: var(--text); }
 .xr-plus[hidden] { display: none; }
 /* A node is one line: a pill (event, time, action), or a small one for a chip on a wire (one input, and a state that is
@@ -2308,6 +2331,9 @@ polyline.mp-dshape { fill: none; }
 .xr-after { position: absolute; display: none; flex-direction: column; align-items: center; width: 18px; margin-left: -9px; transform-origin: 50% 0; }
 .xr-after::before { content: ''; width: 2px; height: 10px; background: var(--sec); }
 .xr-after > button { flex: none; }
+/* Room for the pointer on its way from the node to the "+": without it the node is left on the way and the "+" goes. */
+.xr-after::after { content: ''; position: absolute; inset: -6px -12px -10px; }
+.xr-after > button { position: relative; z-index: 1; }
 .xr-after.xr-aside { transform: rotate(-50deg); } .xr-after.xr-aside > button { transform: rotate(50deg); }
 .xr-node:is(:hover, .xr-sel) > .xr-after { display: flex; }
 .xr-wiring .xr-node > .xr-after, .xr-full .xr-node > .xr-after { display: none; }

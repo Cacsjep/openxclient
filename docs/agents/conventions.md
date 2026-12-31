@@ -1265,6 +1265,11 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
 - A rule is saved whole; saving forgets what it remembered and what waited, but for when its "Time" nodes last
   struck: one that is new, changed or in a rule that was off counts as struck in this minute, so saving never fires
   at once. Ids are kept as lower-case hyphenated text.
+- A "Time" node runs every 1 to 1440 minutes (`every`), every 3 to 59 seconds (`seconds`) or at a time of day (`at`),
+  exactly one of the three. Seconds count from each save of the rule (also its switching on) and each start of the
+  service, then from each strike; a clock set back moves the count with it; nothing is made up for. Nothing of them is
+  kept in the settings. Where seconds reach an action with no condition, "Once in" or "Quiet for" between, the node
+  on the canvas says "Nothing holds its action back" (`unpaced` in `xcheck.js`); it is a hint, Save takes the rule.
 - "Time" nodes go by the local clock: a time of day strikes twice where the clocks go back over it, and not at all
   in the hour that is skipped (deliberate). The minute of the last strike of any is kept in the settings
   (`xrulesStruck`): a start within it counts all of them as struck.
@@ -1678,7 +1683,10 @@ and watched.
   body while a rule is open and no dialog is.
 - The "+" below an output is on a short stub, shows while the node is pointed at or chosen, stands aside where a wire
   already leaves, and is not shown while a wire is made or the rule has 40 nodes. It and the "+" on a wire are one look:
-  the plus icon alone, 18 px in the accent colour, no circle round it (owner).
+  the plus icon alone, 18 px in the accent colour, no circle round it (owner); the one on a wire stands on a small round
+  ground of the surface colour with a hairline, because its cross runs into the line (owner).
+- **A wire is removed** by choosing it (a press on it) and Delete, or from its menu (right-click on the wire or on its
+  "+": "Add a node…" where something fits in between, "Delete"): a short wire is mostly under its "+".
 - **The icon of a node is its settings button** (owner's choice of a draft, "the icon is the button"): first in every
   pill, chip and condition. A circle of 20 px with a 12 px glyph in a pill of 30, a dot of 16 px with a 10 px glyph in one
   of 22 (conditions too), as far from the top, the bottom and the left edge (4 px, 2 px), hit in a circle of 28 and 22 px.
@@ -1857,11 +1865,15 @@ and watched.
   New, Rename, Delete). One overlay is one data point, one or more cameras, one of the eight corners and edges (pressed on a
   drawn picture, which shows the pill with its value now), "Always" or "On hover", and the look: that of a map
   (`mapLookFields`), a lamp or an icon with words of its own for on and off.
-- **Viewing**: a dark pill for each value: the sign, the value, the data point's own name without its connector. Only over live
+- **Viewing**: a dark pill for each value: the sign, the value, the data point's own name without its connector. A number
+  in a coloured range has sign and value in that colour; with the look `bar` a thin bar stands under the value, **inside the
+  line of the pill, which keeps its height** (as on a map badge; no gauge on either, owner's decision). Only over live
   pictures of the Viewing mode: not in the Archive, on an alarm view, in snapshots and exports. An old value is muted and says
   "since"; every press goes through to the picture.
-- **Nothing of a cell is covered** (owner's wish). The pills stand under the marks and tools at the top (`TOP`), over the camera
-  name (`FOOT`), over the button of the zoom and the chip of the object watch, and are away while the picture is drawn on
+- **Nothing of a cell is covered** (owner's wish). The pills stand under the marks and tools at the top (`TOP`), those at the top right at the edge until the
+  tools of the cell show and then under them (owner: the one thing that moves with the pointer); at the bottom those
+  at the left stand over the camera name (`FOOT`), those in the middle and at the right at the edge, where the name ends
+  before them (owner), and those at the left too where no name shows (a card, a wait); they stand over the button of the zoom and the chip of the object watch, and are away while the picture is drawn on
   (the bar of the object watch), steered (PTZ) or replayed; those left and right in the middle also while words stand in place
   of the picture. The heights in `overlaylive.js` and `app.css` (`.dpo`) are one set: change both. **A new thing on a cell looks
   after the pills**, or they after it.

@@ -3835,7 +3835,8 @@ pub fn routes() -> Router<App> {
         .route("/api/basicusers", post(create_basic_user))
         .route("/api/basicusers/{sid}", get(get_basic_user).put(update_basic_user).delete(delete_basic_user))
         .route("/api/basicusers/{sid}/enabled", put(set_basic_user_enabled))
-        .route("/api/roles/{id}/members", post(roles::add_role_members))
+        .route("/api/roles/{id}/members", get(roles::role_members).post(roles::add_role_members))
+        .route("/api/users/{sid}/roles", get(roles::user_roles))
         .route("/api/roles/{id}/members/{sid}", delete(roles::remove_role_member))
         .route("/api/windows/resolve", post(resolve_windows))
         .route("/api/windows/accounts", get(windows_accounts))
@@ -5298,6 +5299,46 @@ mod tests {
         };
         let set = head.lines().filter(|l| l.to_lowercase().starts_with("set-cookie:")).map(|l| l[11..].trim().to_string()).collect();
         (head.split(' ').nth(1).unwrap().parse().unwrap(), serde_json::from_str(&text).unwrap_or(Value::Null), set)
+    }
+
+    /// Two roles and two users, given by Milestone in another order than the names have.
+    fn milestone_with_two_roles() -> String {
+        let member = |sid: &str, name: &str| json!({ "sid": sid, "displayName": name, "name": name, "identityType": "BasicUser" });
+        stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("");
+            match line.split(' ').nth(1).unwrap_or("") {
+                "/API/IDP/connect/token" => (200, TOKEN.into()),
+                "/api/rest/v1/basicUsers" => (200, json!({ "array": [{ "sid": "S-zoe", "displayName": "Zoe", "name": "zoe" }, { "sid": "S-anna", "displayName": "anna", "name": "anna" }] }).to_string()),
+                "/api/rest/v1/roles?includeChildren=users" => (200, json!({ "array": [
+                    { "id": GUARDS, "name": "Zulu", "roleType": "UserDefined", "users": [member("S-zoe", "Zoe"), member("S-anna", "anna")] },
+                    { "id": ADMINS, "name": "alpha", "roleType": "UserDefined", "users": [member("S-zoe", "Zoe")] }] }).to_string()),
+                _ => (200, "{\"array\":[]}".into()),
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn the_members_of_a_role_and_the_roles_of_a_user_are_sorted_by_name() {
+        let base = milestone_with_two_roles();
+        let (app, at) = served("narrow-reads", Some(&base), true).await;
+        let tester = [("Cookie", "oxc_session=tok")];
+        // The ids in capitals: they are compared without regard to case.
+        let (status, said, _) = ask_cookie(at, "GET", &format!("/api/roles/{}/members", GUARDS.to_uppercase()), &tester, "").await;
+        assert_eq!((status, &said["role"]), (200, &json!({ "id": GUARDS, "name": "Zulu" })), "{said}");
+        assert_eq!(said["members"].as_array().unwrap().iter().map(|m| (m["name"].as_str().unwrap(), m["sid"].as_str().unwrap())).collect::<Vec<_>>(), [("anna", "S-ANNA"), ("Zoe", "S-ZOE")]);
+        let (status, said, _) = ask_cookie(at, "GET", "/api/users/s-zoe/roles", &tester, "").await;
+        assert_eq!((status, said), (200, json!({ "user": { "sid": "S-ZOE", "name": "Zoe" }, "roles": [{ "id": ADMINS, "name": "alpha" }, { "id": GUARDS, "name": "Zulu" }] })));
+        // Not there.
+        let (status, said, _) = ask_cookie(at, "GET", "/api/roles/c11c11cc-111c-cccc-1111-11c111111111/members", &tester, "").await;
+        assert_eq!((status, said["error"].as_str()), (404, Some("The role no longer exists")));
+        let (status, said, _) = ask_cookie(at, "GET", "/api/users/S-nobody/roles", &tester, "").await;
+        assert_eq!((status, said["error"].as_str()), (404, Some("The user no longer exists")));
+        // Not seen: who Milestone shows neither users nor roles gets the same 404, not a failure.
+        let forbidding = stand_in(|head, _| if head.contains("/API/IDP/connect/token") { (200, TOKEN.into()) } else { (403, String::new()) });
+        sign_in(&app, "op-tok", "op", false, &forbidding);
+        for path in [format!("/api/roles/{GUARDS}/members"), "/api/users/S-ZOE/roles".to_string()] {
+            assert_eq!(ask_cookie(at, "GET", &path, &[("Cookie", "oxc_session=op-tok")], "").await.0, 404, "{path}");
+        }
     }
 
     #[tokio::test]

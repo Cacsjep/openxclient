@@ -11,6 +11,7 @@ import { pickDialog } from './picker.js';
 import { pageEdits } from './rules.js';
 import { pickThings, THINGS } from './mapthings.js';
 import { pickPoint } from './xpoints.js';
+import { lookProblem } from './xlooks.js';
 import { floorPlan } from './floorplan.js';
 import { pictureOf } from './mapview.js';
 import { choosePart, prepared } from './drawing.js';
@@ -164,6 +165,9 @@ export function mapPage(main, { chrome, param: id }) {
   const body = h('div', {});
   const edits = pageEdits({ item: () => item, undo: () => paint(), word: (key) => ({ name: 'The name', roles: 'Who sees it', items: 'The plan' }[key] || key),
     async write(changes, saved) {
+      // A number not typed out would go as none and be taken as the usual one.
+      const why = (changes.items?.points || []).map(lookProblem).find(Boolean);
+      if (why) throw new Error(why);
       if ('items' in changes) {
         const open = (plan?.items().links || []).find((l) => !l.target && !l.to);
         if (open) throw new Error(`Choose the map the link “${open.name}” opens, or remove the link.`);

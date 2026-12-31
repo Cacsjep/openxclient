@@ -5,7 +5,7 @@ import { h, fill } from './util.js';
 import { share } from './dashboard.js';
 import { asOld } from './xwords.js';
 import { mi } from './mapicons.js';
-import { iconOf, colourVar } from './xlooks.js';
+import { iconOf, colourVar, valueLook } from './xlooks.js';
 import { kindOf, valueWords, sinceWords, pointsById } from './xpoints.js';
 
 /** The corners and edges, as the service takes them, in the order of reading. */
@@ -17,16 +17,21 @@ const NARROW = 110; // px a pill needs to be read
 const SLIM = 190; // px under which a pill says no time of an old value
 const WIDE = 900; // px from which the tools at the top right leave the middle free
 
-/** The pill of an overlay: the sign of a lamp or an icon in the colour of its state, the value, the name; of an old value since when. */
+/**
+ * The pill of an overlay: the sign of a lamp or an icon in the colour of its state, the value, the name; of an old value since
+ * when. A number in a coloured range has its sign and value in that colour, and with the look "bar" a bar under the value.
+ */
 export function overlayPill(p, style = {}) {
   const sign = (style.look === 'lamp' || style.look === 'icon') && kindOf(p) === 'switch' ? style.look : '';
   const waiting = p.state === 'waiting';
   const words = sign && !waiting ? (p.value ? style.onWord : style.offWord) || valueWords(p) : valueWords(p);
   const since = sinceWords(p);
-  const el = h('span', { class: `dpo-pill${p.state === 'old' ? ' old' : ''}` },
+  const { colour, bar } = valueLook(style, p);
+  const el = h('span', { class: `dpo-pill${p.state === 'old' ? ' old' : ''}${colour ? ' ranged' : ''}${bar ? ' barred' : ''}` },
     sign === 'lamp' ? h('i', { class: 'dpo-lamp' }) : sign === 'icon' || style.icon ? mi(iconOf(style.icon), 'dpo-ic') : null,
-    h('b', {}, words), style.hideName ? null : h('span', {}, p.name), since ? h('em', { class: 'since' }, since) : null);
+    h('b', {}, words, bar), style.hideName ? null : h('span', {}, p.name), since ? h('em', { class: 'since' }, since) : null);
   if (sign) el.style.setProperty('--lc', colourVar(waiting ? 'grey' : p.value ? style.onColour || 'green' : style.offColour || 'grey'));
+  else if (colour) el.style.setProperty('--lc', colour);
   return el;
 }
 

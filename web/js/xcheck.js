@@ -146,11 +146,18 @@ function unknownPlace(text, names) {
 export const rangeSays = (least, most, from) => ([least, most, from].every(Number.isFinite) && least < most && (from < least || from > most)
   ? 'A coloured range begins between the start and the end of its gauge or bar.' : '');
 
-/** Where "Add range" begins the next of `ranges` on a scale: a step after the last one, and never outside it. */
+/** The coloured range `value` is in: the last that begins at or below it; undefined below all of them. */
+export const rangeAt = (ranges, value) => (ranges || []).filter((r) => Number.isFinite(r.from)).sort((a, b) => a.from - b.from).findLast((r) => value >= r.from);
+
+/** How much of a scale `value` fills, 0 to 1: nothing or all of it beyond its ends. */
+export const shareOf = (least, most, value) => (most > least ? Math.min(1, Math.max(0, (value - least) / (most - least))) : 0);
+
+/** Where "Add range" begins the next of `ranges`: on a scale a step after the last one, and never outside it; without one, ten after it. */
 export function nextRange(least, most, ranges, at_most) {
   const last = ranges.at(-1)?.from;
-  if (!Number.isFinite(last)) return least;
-  const next = Math.round((last + (most - least) / at_most) * 100) / 100;
+  const scaled = Number.isFinite(least) && Number.isFinite(most);
+  if (!Number.isFinite(last)) return Number.isFinite(least) ? least : 0;
+  const next = Math.round((last + (scaled ? (most - least) / at_most : 10)) * 100) / 100;
   return most > least ? Math.min(most, Math.max(least, next)) : next;
 }
 
@@ -249,6 +256,25 @@ export function wiringLacks(node, wires = []) {
   return ONE_EVENT.includes(node.kind) && !slots.has(0) ? 'Wire an event into it' : '';
 }
 
+/** Whether a "Time" node of seconds reaches an action with no condition, "Once in" or "Quiet for" on the way. */
+export function unpaced(node, nodes = [], wires = []) {
+  if (node.kind !== 'time' || node.seconds === undefined || node.seconds === null) return false;
+  const holds = (n) => n.kind === 'once' || n.kind === 'quiet' || (n.kind === 'only' && wires.some((w) => w.to === n.id && w.slot > 0));
+  const seen = new Set();
+  const todo = [node.id];
+  while (todo.length) {
+    const from = todo.pop();
+    for (const w of wires) {
+      const next = w.from === from && !seen.has(w.to) && nodes.find((n) => n.id === w.to);
+      if (!next || holds(next)) continue;
+      if (ACTIONS.includes(next.kind)) return true;
+      seen.add(next.id);
+      todo.push(next.id);
+    }
+  }
+  return false;
+}
+
 /** Whether a rule is only not finished yet: no action, a node that lacks something (`lacks(node)`), or a wire that is not there. */
 export const unfinished = (rule, lacks) => !rule.nodes.some((n) => ACTIONS.includes(n.kind)) || rule.nodes.some((n) => lacks(n) || wiringLacks(n, rule.wires));
 
@@ -313,7 +339,10 @@ export function problems(node, nodes = [], stored) {
       break;
     }
     case 'event': bad('sources', (node.sources || []).length > 64 ? 'An event names at most 64 sources.' : ''); break;
-    case 'time': range('every', node.every, 1, 1440, 'It runs every 1 to 1440 minutes.'); break;
+    case 'time':
+      range('every', node.every, 1, 1440, 'It runs every 1 to 1440 minutes.');
+      range('seconds', node.seconds, 3, 59, 'It runs every 3 to 59 seconds.');
+      break;
     case 'certificates': range('within', node.within, 1, 365, 'The days are from 1 to 365.'); break;
     case 'all': case 'order': range('within', node.within, 1, 3600, 'The seconds are from 1 to 3600.'); break;
     case 'once': range('in', node.in, 1, 86400, 'The seconds are from 1 to 86400.'); break;

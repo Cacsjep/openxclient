@@ -8,7 +8,7 @@ const WORDS = {
   mqtt: 'mqtt broker subscribe topic zigbee sensor iot',
   metadata: 'onvif person vehicle plate analytics object',
   changed: 'value state connected disconnected error lost offline changes modbus plc register coil sensor connector mqtt topic opc ua opcua node server',
-  time: 'timer cron interval daily every',
+  time: 'timer cron interval daily every seconds minutes',
   button: 'manual test press start',
   schedule: 'hours night weekday condition',
   compare: 'if condition above below equal threshold',

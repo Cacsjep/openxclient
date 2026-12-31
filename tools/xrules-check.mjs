@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { bare, isStep, restored, keeps, draftOf, retype, connectorFields, unstored, typedInto } from '../web/js/xsecret.js';
 import { differs, switched, connectorShape, clockOffset, missed, asOld, OLD_AFTER, playWords, soundBytes } from '../web/js/xwords.js';
-import { wiringLacks, unfinished, rangeSays, nextRange } from '../web/js/xcheck.js';
+import { wiringLacks, unfinished, unpaced, rangeSays, nextRange, rangeAt, shareOf } from '../web/js/xcheck.js';
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
 import { nodeWords } from '../web/js/xcanvas.js';
 import { problems, connectorProblems, addressOk, MAIL, registerProblems, REGISTER, topicProblems, TOPIC, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches, nodeProblems, NODE, opcProblems } from '../web/js/xcheck.js';
@@ -122,6 +122,14 @@ assert.equal(unfinished(done, (n) => n.id === 'e'), true);
 assert.ok(rangeSays(0, 100, 101) && rangeSays(0, 100, -1));
 assert.equal(rangeSays(0, 100, 100) + rangeSays(0, 100, NaN) + rangeSays(5, 5, 7), '');
 assert.deepEqual([nextRange(0, 100, [], 4), nextRange(0, 100, [{ from: 90 }], 4), nextRange(0, 100, [{ from: -60 }], 4)], [0, 100, 0]);
+// Without a scale (a badge of a map or an overlay) it goes on from the last one.
+assert.deepEqual([nextRange(undefined, undefined, [], 4), nextRange(undefined, undefined, [{ from: 500 }], 4)], [0, 510]);
+// The colour is that of the last range at or below the value; a bar fills nothing or all beyond its ends.
+const ranges = [{ from: 90, colour: 'red' }, { from: 50, colour: 'amber' }, { from: NaN, colour: 'blue' }];
+assert.deepEqual([49, 50, 89.9, 90, 1000].map((v) => rangeAt(ranges, v)?.colour), [undefined, 'amber', 'amber', 'red', 'red']);
+assert.equal(rangeAt(undefined, 1), undefined);
+assert.deepEqual([-5, 0, 25, 100, 101].map((v) => shareOf(0, 100, v)), [0, 0, 0.25, 1, 1]);
+assert.equal(shareOf(5, 5, 7) + shareOf(NaN, 100, 7), 0);
 
 console.log('XRules page: in order.');
 
@@ -250,6 +258,19 @@ for (const [kind, key, good, wrong] of [['time', 'every', 1440, 1441], ['all', '
   assert.deepEqual(bad({ kind, [key]: good }), [], kind);
   assert.deepEqual(bad({ kind, [key]: wrong }), [key], kind);
 }
+for (const [seconds, wrong] of [[2, ['seconds']], [3, []], [59, []], [60, ['seconds']]]) assert.deepEqual(bad({ kind: 'time', seconds }), wrong, `${seconds} s`);
+assert.equal(nodeWords({ kind: 'time', seconds: 5 }).title, 'Every 5 s');
+assert.equal(nodeWords({ kind: 'time', every: 5 }).title, 'Every 5 min');
+// Seconds that reach an action with nothing on the way that holds them back.
+const every5 = { id: 't', kind: 'time', seconds: 5 };
+const chain = (...kinds) => [every5, ...kinds.map((kind, i) => ({ id: `n${i}`, kind }))];
+const joined = (nodes) => nodes.slice(1).map((n, i) => ({ from: nodes[i].id, to: n.id, slot: 0 }));
+for (const [kinds, hinted] of [[['record'], true], [['wait', 'record'], true], [['once', 'record'], false], [['quiet', 'record'], false], [['only', 'record'], true], [['all'], false]]) {
+  assert.equal(unpaced(every5, chain(...kinds), joined(chain(...kinds))), hinted, kinds.join(' '));
+}
+const asked = chain('only', 'record');
+assert.equal(unpaced(every5, asked, [...joined(asked), { from: 'c', to: 'n0', slot: 1 }]), false, 'a condition');
+assert.equal(unpaced({ ...every5, seconds: undefined, every: 1 }, chain('record'), joined(chain('record'))), false, 'minutes');
 assert.deepEqual(bad({ kind: 'wall', show: { kind: 'cameras', cell: 65 }, for: 4 }), ['cell', 'for']);
 assert.deepEqual(bad({ kind: 'wall', who: { users: [], groups: [] }, show: { kind: 'cameras', cameras: Array(17).fill('c') } }), ['cameras']);
 assert.deepEqual(bad({ kind: 'event', sources: Array(65).fill({ type: 'cameras' }) }), ['sources']);
@@ -549,6 +570,7 @@ const service = {
   fromOne: constant('src/api/xrules.rs', 'CALLS_FROM_ONE'), toOne: constant('src/api/xrules.rs', 'CALLS_TO_ONE'),
   acts: constant('src/xrules.rs', 'ACTS_AT_MOST'), waiting: constant('src/xrules.rs', 'WAITING_AT_MOST'), conditions: constant('src/xrules.rs', 'CONDITIONS_AT_MOST'), certificateDays: constant('src/xrules.rs', 'CERTIFICATE_DAYS_MOST'), joined: constant('src/xrules.rs', 'JOINED_AT_MOST'),
   timeEvery: rust('src/xrules.rs', /if !\(1\.\.=(\d+)\)\.contains\(every\)/),
+  timeSecondsLeast: rust('src/xrules.rs', /!\((\d+)\.\.=\d+\)\.contains\(seconds\)/), timeSecondsMost: rust('src/xrules.rs', /!\(\d+\.\.=(\d+)\)\.contains\(seconds\)/),
   within: rust('src/xrules.rs', /Kind::Order \{ within \} => seconds\(\*within, 1, ([\d_]+),/),
   once: rust('src/xrules.rs', /seconds\(\*in_s, 1, ([\d_]+),/),
   quiet: rust('src/xrules.rs', /Kind::Quiet \{ for_s \} => seconds\(\*for_s, 1, ([\d_]+),/),

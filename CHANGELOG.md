@@ -7,6 +7,21 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Added
+
+- **Coloured values on live pictures**: An overlay shows a number in the colour of the range it is in, and with a bar; see the docs for the limits.
+- **Coloured values on maps**: A number on a map is shown in the colour of its range, and with a bar; see the docs for the limits.
+- **Time in seconds**: A rule of XRules can start every few seconds; see the docs for the limits.
+
+### Changed
+
+- **Assistant with local models**: Small local models answer more often: an answer sent as thinking is shown, changes are proposed without opening an area first, and who is in a role or which roles a user has is read without the whole list of users.
+- **Values on live pictures**: A value at the bottom or the top right of a live picture stands at the edge where nothing is in its way.
+
+### Fixed
+
+- **XRules**: A link is deleted from its right-click menu, and the plus on a link and below a node is easier to see and to reach.
+
 ## [1.7.0] - 2026-12-31
 
 ### Added

@@ -19,7 +19,7 @@ to change or delete it.
 **New rule** (in the menu of the folder, or at the bottom of the start page) makes an empty rule that is switched on. **Add…** in the middle, the **+** at the top left of the canvas (or the key `A`) opens **Add a node**: type a
 name or a word such as "webhook" or "delay", choose with the arrow keys and press Enter, or click a node. Point at a
 node and press the small **+** below it, or drag from its dot into empty space: the same dialog offers what may follow
-it, and adds it already wired. Right-click a node for its settings, to delete it, or to test a node that starts the rule. **Undo** and **Redo** stand beside the **+**. A change is
+it, and adds it already wired. Right-click a node for its settings, to delete it, or to test a node that starts the rule. Right-click a wire to delete it, or click it and press Delete. **Undo** and **Redo** stand beside the **+**. A change is
 kept with **Save** (Ctrl+S); the switch **On** of a stored rule is written at once. A rule that is off may have things
 not chosen yet; switching it on says what is missing. A value that cannot be saved, such as an address without
 `http://` or a port out of range, is marked below its field, and the node shows a warning. **Delete…** in the toolbar deletes the rule; **Duplicate** is in the
@@ -64,7 +64,9 @@ itself with a thin blue wire.
 Events:
 
 - **Event**: an event of Milestone, of chosen sources or of any.
-- **Time**: every so many minutes, or at a time of day on chosen days.
+- **Time**: every 3 to 59 seconds, every 1 to 1440 minutes, or at a time of day on chosen days. Seconds are counted from
+  when the rule is saved or switched on, and from each start of the service. Every few seconds is often: put **Once in**,
+  **Quiet for** or **Only if** before an action that should not run each time.
 - **HTTP request arrives**: another program or a device calls the address of the node, see
   [HTTP requests](#http-requests).
 - **MQTT message arrives**: a message of a topic at a broker, see [MQTT](#mqtt).

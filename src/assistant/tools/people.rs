@@ -19,6 +19,7 @@ const RULE_THINGS: &[&str] = &[
 ];
 
 const ROLE: Param = Param { name: "id", place: Path, kind: Id, needed: true, about: "Id of the role, from users_list (roles) or things_find." };
+const USER: Param = Param { name: "sid", place: Path, kind: Id, needed: true, about: "SID of the user, from things_find or users_list." };
 const RESOURCE: Param = Param { name: "resource", place: Path, kind: OneOf(DEVICE_KINDS), needed: true, about: "Kind of device." };
 const ITEM_KIND: Param = Param { name: "kind", place: Path, kind: Text, needed: true, about: "Key of the kind of item, as permission_items_list names it (videoWalls, viewGroups, a plug-in kind)." };
 const EVENT_KIND: Param = Param { name: "kind", place: Path, kind: OneOf(EVENT_KINDS), needed: true, about: "User-defined events, time profiles, notification profiles, analytics events or generic events." };
@@ -33,7 +34,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "users_list",
         area: "users",
-        about: "All users (their id is the SID), all roles with their ids, who is a member of which role (memberships), basic users that are locked out now (disabled, by SID) and warnings about users in several roles. A list that is empty may mean the person may not read it, not that there is none.",
+        about: "All users (their id is the SID), all roles with their ids, who is a member of which role (memberships), basic users that are locked out now (disabled, by SID) and warnings about users in several roles. A list that is empty may mean the person may not read it, not that there is none. Large: for the members of one role call role_members_list, for the roles of one user user_roles_list.",
         says: "Users and roles read",
         class: Read,
         method: "GET",
@@ -41,6 +42,30 @@ pub static TOOLS: &[Tool] = &[
         takes: &[],
         // The user groups and work schedules have their own tool; here they would only make it too large.
         hide: &["account", "groups", "work", "now"],
+        core: false,
+    },
+    Tool {
+        name: "role_members_list",
+        area: "users",
+        about: "The members of one role, by name, each with the SID. Use it for who is in a role, instead of users_list. Take the role id from things_find or users_list.",
+        says: "Members of a role read",
+        class: Read,
+        method: "GET",
+        path: "/api/roles/{id}/members",
+        takes: &[ROLE],
+        hide: &["account"],
+        core: false,
+    },
+    Tool {
+        name: "user_roles_list",
+        area: "users",
+        about: "The roles of one user, by name, each with its id. Use it for which roles somebody is in, instead of users_list. Take the SID from things_find or users_list.",
+        says: "Roles of a user read",
+        class: Read,
+        method: "GET",
+        path: "/api/users/{sid}/roles",
+        takes: &[USER],
+        hide: &[],
         core: false,
     },
     Tool {

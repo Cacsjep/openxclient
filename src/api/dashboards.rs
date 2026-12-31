@@ -143,7 +143,7 @@ pub(super) fn point_icon(v: Option<&Value>) -> Result<String, String> {
 }
 
 /// The scale of a gauge or bar: `least`, `most` and the coloured `ranges`, by where they begin.
-fn scale(w: &Map<String, Value>) -> Result<(f64, f64, Vec<Value>), String> {
+pub(super) fn scale(w: &Map<String, Value>) -> Result<(f64, f64, Vec<Value>), String> {
     let bound = |key: &str, default: f64| match w.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(v) => v.as_f64().filter(|v| valid(*v)).ok_or_else(|| format!("The ends of a gauge or bar are numbers {VALUE_BOUNDS}.")),
@@ -152,6 +152,11 @@ fn scale(w: &Map<String, Value>) -> Result<(f64, f64, Vec<Value>), String> {
     if least >= most {
         return Err("The least of a gauge or bar is below its most.".into());
     }
+    Ok((least, most, coloured(w, least, most)?))
+}
+
+/// The coloured `ranges` of a look, each beginning from `least` to `most`, by where they begin.
+pub(super) fn coloured(w: &Map<String, Value>, least: f64, most: f64) -> Result<Vec<Value>, String> {
     let ranges = match w.get("ranges") {
         None | Some(Value::Null) => &[][..],
         Some(v) => v.as_array().filter(|r| r.len() <= RANGES_AT_MOST).map(Vec::as_slice).ok_or_else(|| format!("A gauge or bar has at most {RANGES_AT_MOST} coloured ranges."))?,
@@ -163,7 +168,7 @@ fn scale(w: &Map<String, Value>) -> Result<(f64, f64, Vec<Value>), String> {
         kept.push((from, point_colour(Some(colour), "grey")?));
     }
     kept.sort_by(|a, b| a.0.total_cmp(&b.0));
-    Ok((least, most, kept.into_iter().map(|(from, colour)| json!({ "from": from, "colour": colour })).collect()))
+    Ok(kept.into_iter().map(|(from, colour)| json!({ "from": from, "colour": colour })).collect())
 }
 
 /// One widget as it is kept: only the keys of its kind.

@@ -154,7 +154,7 @@ pub fn as_openai(tools: &[&'static Tool]) -> Value {
     let areas: Vec<String> = AREAS.iter().map(|(name, about)| format!("{name}: {about}")).collect();
     let open = json!({ "type": "function", "function": {
         "name": "tools_open",
-        "description": format!("Offers the tools of one more area from the next step on. Open an area when none of the tools at hand can answer. Areas: {}", areas.join(" ")),
+        "description": format!("Offers the tools of one more area from the next step on. Call it first whenever the tools at hand cannot answer or do what is asked, before you say that you cannot. Areas: {}", areas.join(" ")),
         "parameters": { "type": "object", "properties": { "area": { "type": "string", "enum": names } }, "required": ["area"], "additionalProperties": false },
     } });
     std::iter::once(open).chain(tools.iter().map(|t| function(t.name, t.about, t.takes))).collect()

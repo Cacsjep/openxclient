@@ -97,7 +97,8 @@ Not all tools are offered at once. Every request has:
   `viewing`, `views`, `page`. Its description says what each holds.
 - `things_find` (search by name: the way from a name to an id; `otherKinds` in the answer: nothing of the kinds asked
   for has the name, these things of other kinds do), `cameras_config_list` (codec, frame rate and
-  resolution of streams), `system_status_get`.
+  resolution of streams), `system_status_get`. Its `counts.enabled` is the number of cameras in use; `counts.cameras`
+  counts the disabled ones too.
 - The page tools, `page_…`: show rows, open a camera, group, view, dashboard, map, alarms or a page, go to a
   time, theme and browser settings.
 
@@ -107,8 +108,8 @@ and the service adds `disabled: "no"` to `things_find` and `cameras_config_list`
 
 ### Write tools
 
-Offered only while **Propose changes** is on: `cameras_rename` (in every request), and in the area `devices`
-`cameras_describe`, `cameras_enable_set`, `cameras_stream_set`, `devices_rename`, `devices_enable_set`. **Calling one
+Offered only while **Propose changes** is on, in every request: `cameras_rename`, `cameras_describe`,
+`cameras_enable_set`, `cameras_stream_set`, `devices_rename`, `devices_enable_set`. **Calling one
 changes nothing.** The person is shown a card of the changes and presses it, or does not. Many things go in ONE call.
 The result is like
 
@@ -138,6 +139,9 @@ Tolerated:
 - `arguments` as a string (pieces are joined) or as a JSON object;
 - missing or repeated call ids (OpenXClient gives its own); a name repeated in every piece;
 - a `<think>…</think>` block at the start of `content` is dropped;
+- thinking sent apart (`reasoning` or `reasoning_content` of a delta or message) is not shown; when an answer has
+  neither text nor a tool call, that thinking is taken as the answer ([M] Ollama 0.40 with qwen3.5: a model that does
+  not close its thinking has its whole answer sent so);
 - silence or a cut connection after a `finish_reason`;
 - `finish_reason: "length"` adds a note that the answer was cut off.
 

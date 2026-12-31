@@ -448,6 +448,9 @@ made by the service after a press on a card (below).
   never reaches the page, so earlier turns go without it. A refusal, or a stop reason that is not expected, ends the turn
   with a sentence of ours. [D] `cache_control` on the system text caches the tools and that text for five minutes at
   Anthropic.
+- **Thinking sent apart** by another server (`reasoning`, `reasoning_content`) is not shown and not kept, with one exception:
+  an answer with neither text nor a tool call is that thinking, so that somebody is answered ([M] Ollama 0.40 with
+  qwen3.5: the whole answer of a model that does not close its thinking comes so). It is text like any other of a model.
 - **Limits** (2.5): a turn five minutes, 16 rounds, 40 tool calls; 5 s to connect, 120 s of silence; a stream of 8 MiB, a
   line of 1 MiB, an answer of 256 KiB of text, 64 KiB of arguments of a call, a whole answer of 2 MiB.
 

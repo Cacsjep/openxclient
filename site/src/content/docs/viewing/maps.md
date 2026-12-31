@@ -41,7 +41,10 @@ In the Viewing mode, the tree lists the ones shared with you under **Visuals**. 
 - **Data points** show the live value of a [data point](../../guide/xrules/#data-points) with its name, to whoever sees the
   map. A press or a rest of the pointer says when it was read. Add one with the plus and **Data point…**; a map holds up to 50.
   Press one in the editor to give it an icon, or to untick **Show the name** so only the value is shown. An on/off data
-  point can instead be a lamp or an icon in the colours you choose: choose its **Look**.
+  point can instead be a lamp or an icon in the colours you choose: choose its **Look**. A number can have up to four colour
+  ranges (**Add range**), each from a number on: its value and icon take the colour of the range it is in. With the look
+  **Bar** a thin bar under the value fills from its lowest to its highest value (0 to 100 at first), and the ranges lie
+  between these two.
 - **Saved positions** are behind the pin button on the left, when the map has any. After a jump, the arrow below it leads back
   to the last position.
 - **Search** lists everything on the map, finds it by name and, on a geographic map, your other maps.

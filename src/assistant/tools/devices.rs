@@ -73,17 +73,17 @@ pub static TOOLS: &[Tool] = &[
         "cameras_rename", "Renaming proposed", "/api/cameras/{id}", RENAMES,
         "Proposes new names for cameras, one or many in ONE call. Nothing changes: the person gets a card and accepts it. Ids from things_find or devices_list (all cameras).",
     )),
-    write(
+    always(write(
         "cameras_describe", "Descriptions proposed", "/api/cameras/{id}",
         &[param("changes", Body, Kind::Changes { id: "camera", value: "description" }, true, "Every camera with its new description, at most 400 characters each, at most 200")],
         "Proposes new descriptions for cameras, all in one call. Nothing changes until the person accepts the card.",
-    ),
-    write(
+    )),
+    always(write(
         "cameras_enable_set", "Switching of cameras proposed", "/api/cameras/{id}",
         &[param("cameras", Body, Targets, true, "Camera ids, at most 200"), YES_NO],
         "Proposes to switch cameras on or off (a disabled camera stops recording). Nothing changes until the person accepts the card.",
-    ),
-    write(
+    )),
+    always(write(
         "cameras_stream_set", "Stream settings proposed", "/api/cameras/{id}/{part}",
         &[
             param("cameras", Body, Targets, true, "Camera ids, at most 200"),
@@ -93,17 +93,17 @@ pub static TOOLS: &[Tool] = &[
             param("resolution", Body, Text, false, "Resolution, like 1920x1080"),
         ],
         "Proposes codec, frame rate or resolution of one stream of each camera, checked against what each camera offers. Give at least one of the three. Nothing changes until the person accepts the card.",
-    ),
-    write(
+    )),
+    always(write(
         "devices_rename", "Renaming proposed", "/api/devices/{kind}/{id}",
         &[KIND, param("changes", Body, Kind::Changes { id: "device", value: "name" }, true, "Every device with its new name, at most 200")],
         "Proposes new names for microphones, speakers, metadata devices, inputs or outputs, all of one kind in one call. Nothing changes until the person accepts the card.",
-    ),
-    write(
+    )),
+    always(write(
         "devices_enable_set", "Switching of devices proposed", "/api/devices/{kind}/{id}",
         &[KIND, param("devices", Body, Targets, true, "Device ids, at most 200"), YES_NO],
         "Proposes to switch microphones, speakers, metadata devices, inputs or outputs on or off. Nothing changes until the person accepts the card.",
-    ),
+    )),
     // ---------- cameras, hardware, devices
     read(
         "cameras_find", "devices", "Camera status read", "/api/status/devices",
@@ -250,7 +250,7 @@ pub static TOOLS: &[Tool] = &[
     always(read(
         "system_status_get", "system", "System status read", "/api/status/system",
         &[], &["host", "uri", "path"],
-        "How the system is now: camera counts by state, recording servers with their storages (bytes, percent full, retention in minutes) and the list of problems, licences among them, worst first. Start here for \"is everything OK\". `ready: false` or an old `at` means the figures are not current: say so.",
+        "How the system is now: camera counts by state (`enabled` is the number of cameras in use: answer \"how many cameras\" with it; `cameras` counts the disabled ones too), recording servers with their storages (bytes, percent full, retention in minutes) and the list of problems, licences among them, worst first. Start here for \"is everything OK\". `ready: false` or an old `at` means the figures are not current: say so.",
     )),
     read(
         "service_status_get", "system", "Service status read", "/api/status",

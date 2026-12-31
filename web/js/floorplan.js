@@ -15,7 +15,7 @@ import { get } from './api.js';
 import { share } from './dashboard.js';
 import { asOld } from './xwords.js';
 import { POINT_GONE, kindOf, pointsById, valueWords, markOld, oldSays, shownName } from './xpoints.js';
-import { colourVar, iconOf, mapLookFields } from './xlooks.js';
+import { colourVar, iconOf, mapLookFields, valueLook } from './xlooks.js';
 import { geoSurface } from './geomap.js';
 import { drawingGround, keepOwnLayers, layerPanel, metreGuess, ownLayers, readDrawing, usedLayers, DRAWING_ZOOM } from './drawing.js';
 import { searchBox } from './mapsearch.js';
@@ -509,7 +509,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const said = p ? [shownName(p), valueWords(p), oldSays(p)].filter(Boolean).join(', ') : lost ? POINT_GONE : 'Data point';
     // A lamp or icon only for on/off; before the first reading it is drawn as neither on nor off.
     const sym = (i.look === 'lamp' || i.look === 'icon') && !lost && (!p || kindOf(p) === 'switch') ? i.look : '';
-    const sig = JSON.stringify([said, sym, i.onColour, i.offColour, i.icon, i.hideName]);
+    const sig = JSON.stringify([said, sym, i.onColour, i.offColour, i.icon, i.hideName, i.look, i.least, i.most, i.ranges, p?.value]);
     if (b.dataset.sig === sig) return;
     b.dataset.sig = sig;
     b.setAttribute('aria-label', said);
@@ -517,10 +517,13 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     b.classList.toggle('sym', !!sym);
     b.classList.toggle('off', !!sym && !p?.value);
     markOld(b, p || {});
-    b.style.setProperty('--lc', colourVar(!p || p.state === 'waiting' ? 'grey' : p.value ? i.onColour || 'green' : i.offColour || 'grey'));
+    const { colour, bar } = p && !sym ? valueLook(i, p) : { colour: '', bar: null };
+    b.classList.toggle('ranged', !!colour);
+    b.classList.toggle('barred', !!bar);
+    b.style.setProperty('--lc', colour || colourVar(!p || p.state === 'waiting' ? 'grey' : p.value ? i.onColour || 'green' : i.offColour || 'grey'));
     if (sym) b.replaceChildren(sym === 'icon' ? mi(iconOf(i.icon), 'mp-pico') : h('i', { class: 'mp-lamp' }), ...(i.hideName ? [] : [nameEl({}, shownName(p) || 'Data point')]));
     else {
-      const words = p ? [h('b', {}, valueWords(p)), ...(i.hideName ? [] : [h('span', {}, shownName(p))])] : [h('span', {}, lost ? POINT_GONE : '…')];
+      const words = p ? [h('b', {}, valueWords(p), bar), ...(i.hideName ? [] : [h('span', {}, shownName(p))])] : [h('span', {}, lost ? POINT_GONE : '…')];
       b.replaceChildren(...(i.icon ? [mi(iconOf(i.icon), 'mp-pbi')] : []), ...words);
     }
   }

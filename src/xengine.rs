@@ -53,7 +53,7 @@ pub const RULES_AT_MOST: usize = 200;
 /// The newest rows of each rule that the run log keeps, and of all of them together, for those of deleted rules.
 pub const LOG_KEPT_OF_A_RULE: i64 = 200;
 pub const LOG_KEPT: i64 = LOG_KEPT_OF_A_RULE * RULES_AT_MOST as i64;
-/// Time is told to the rules this often, and whenever a wait is over.
+/// Time is told to the rules this often, and whenever a wait is over or a "Time" node of seconds is due.
 const TICK: Duration = Duration::from_secs(10);
 /// What the write of one action may take.
 const ACTION_WITHIN: Duration = Duration::from_millis(if cfg!(test) { 3000 } else { 15_000 });
@@ -718,6 +718,11 @@ impl XRules {
                 live.memory.take_over(None, &rule, now);
             }
         }
+        // The seconds of a "Time" node count from the start of the service.
+        for live in held.values_mut() {
+            let rule = live.rule.clone();
+            live.memory.count_from(&rule, now);
+        }
         let recordings = crate::xrecord::Recordings::new(store.clone(), live.clone(), service_token(recorders.clone()));
         let changes = Mutex::new(Some(points.changes()));
         let sockets = crate::live::Sockets::default();
@@ -1340,7 +1345,7 @@ impl XRules {
 
     // ---------- time
 
-    /// Time went on to `now`: the waits that are over, and the "Time" nodes whose minute it is.
+    /// Time went on to `now`: the waits that are over, and the "Time" nodes whose minute it is or whose seconds passed.
     pub fn tick(self: &Arc<Self>, now: Moment) {
         let read = self.certificates();
         let now = Moment { certificates: read.as_deref(), ..now };
@@ -1353,7 +1358,8 @@ impl XRules {
             }
             let rule = live.rule.clone();
             for run in live.memory.time_passed(&rule, now) {
-                struck |= run.wait.is_none() && rule.node(&run.from).is_some_and(|n| matches!(n.kind, Kind::Time { .. }));
+                // Seconds are not kept: they count anew at a start, and a write every few seconds is not worth it.
+                struck |= run.wait.is_none() && rule.node(&run.from).is_some_and(|n| matches!(n.kind, Kind::Time { seconds: None, .. }));
                 let by_clock = How { at: now.at, test: false, act: true, came: None };
                 // Of a rule that is off only what a test put into a "Wait" is carried on.
                 let how = match run.wait.map(|id| live.waiting.remove(&id)) {
@@ -1376,7 +1382,7 @@ impl XRules {
     }
 
     fn next_wait(&self) -> Duration {
-        let next = self.held().values().filter_map(|l| l.memory.next_due()).min();
+        let next = self.held().values().flat_map(|l| [l.memory.next_due(), l.memory.next_strike(&l.rule)]).flatten().min();
         let until = next.map(|due| Duration::from_millis(u64::try_from(due.saturating_sub(Utc::now().timestamp_millis())).unwrap_or(0)));
         until.map_or(TICK, |u| u.clamp(Duration::from_millis(10), TICK))
     }
@@ -3003,6 +3009,19 @@ mod tests {
         assert!(again.runs().is_empty());
         again.tick(moment(now + 60_000, &none));
         assert_eq!(again.runs().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_clock_wakes_when_the_seconds_of_a_time_node_are_over_and_keeps_no_minute() {
+        let store = temp_store("xrules-seconds");
+        let (_, _, points, hub) = hub_on(store.clone());
+        let point = points.add("Cars".into(), String::new(), 0.0).unwrap().id;
+        hub.save(counting(point, json!({ "kind": "time", "seconds": 3 }), None)).unwrap();
+        assert!(hub.next_wait() <= Duration::from_secs(3));
+        let none = HashMap::new();
+        hub.tick(moment(Utc::now().timestamp_millis() + 4000, &none));
+        assert_eq!(hub.runs().len(), 1);
+        assert_eq!(store.setting(STRUCK), None);
     }
 
     #[tokio::test]

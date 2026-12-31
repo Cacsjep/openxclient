@@ -10,7 +10,7 @@ import { pickDialog } from './picker.js';
 import { pageEdits } from './rules.js';
 import { share } from './dashboard.js';
 import { asOld } from './xwords.js';
-import { mapLookFields } from './xlooks.js';
+import { lookProblem, mapLookFields } from './xlooks.js';
 import { POINT_GONE, kindOf, pickPoint, pointsById, shownName } from './xpoints.js';
 import { cameraList, cameraName, loadCameraNames } from './mapdata.js';
 import { PLACES, overlayPill } from './overlaylive.js';
@@ -111,6 +111,9 @@ export function overlayPage(main, { chrome, param: id }) {
   const now = () => ({ ...item, ...edits.changes });
   const edits = pageEdits({ item: () => item, undo: () => paint(), word: (key) => WORDS[key] || key,
     async write(changes, saved) {
+      // A number not typed out would go as none and be taken as the usual one.
+      const why = changes.style && lookProblem(changes.style);
+      if (why) throw new Error(why);
       const r = await put(`viewitems/overlays/${id}`, { ...changes, modified: item.modified });
       saved();
       item = r;

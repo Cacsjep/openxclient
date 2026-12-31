@@ -764,14 +764,26 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
   if (kind === 'event') return eventRows(now, set, put, alive, ui);
   if (kind === 'wall') return wallRows(now, set, put, alive, ui);
   if (kind === 'time') {
+    /** "Every": the number, and beside it whether it counts seconds or minutes. */
+    const interval = (n) => {
+      const unit = n.seconds === undefined || n.seconds === null ? 'every' : 'seconds';
+      const [min, max] = unit === 'seconds' ? [3, 59] : [1, 1440];
+      const line = number(ui, 'Every', unit, n[unit], (v) => set({ [unit]: v }), { min, max });
+      line.querySelector('.xr-control').append(choiceChips([['every', 'Minutes'], ['seconds', 'Seconds']], unit, (v) => {
+        const is = now()[unit];
+        set(v === 'seconds' ? { seconds: is >= 3 && is <= 59 ? is : 10, every: undefined } : { every: is, seconds: undefined });
+        draw();
+      }, 'Unit of "Every"'));
+      return line;
+    };
     const draw = () => {
       const n = now();
       const at = n.at !== undefined && n.at !== null;
       put(sect(null, row('Runs', choiceChips([['every', 'Every so often'], ['at', 'At a time']], at ? 'at' : 'every', (v) => {
-        set(v === 'at' ? { at: '07:00', every: undefined, days: [] } : { every: 60, at: undefined, days: undefined });
+        set(v === 'at' ? { at: '07:00', every: undefined, seconds: undefined, days: [] } : { every: 60, at: undefined, seconds: undefined, days: undefined });
         draw();
       }, 'When it runs')),
-      at ? [time('At', n.at, (t) => set({ at: t })), days(n.days, (d) => set({ days: d }))] : number(ui, 'Every', 'every', n.every, (v) => set({ every: v }), { min: 1, max: 1440, unit: 'min' })));
+      at ? [time('At', n.at, (t) => set({ at: t })), days(n.days, (d) => set({ days: d }))] : interval(n)));
     };
     return draw();
   }

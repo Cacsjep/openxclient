@@ -81,7 +81,7 @@ fn styled(asked: &Value) -> Result<Value, String> {
     let o = asked.as_object().ok_or("The look of an overlay is an object.")?;
     let mut style = json!({});
     point_look(o, &mut style)?;
-    if style.get("look").is_some() {
+    if style["look"] == "lamp" || style["look"] == "icon" {
         for (key, default) in [("onWord", "On"), ("offWord", "Off")] {
             let word = match o.get(key) {
                 None | Some(Value::Null) => "",
@@ -289,9 +289,17 @@ mod tests {
         assert_eq!(refused(json!({ "cameras": ["../x"] })), "A camera is named by its id.");
         let many: Vec<String> = (0..201).map(|n| format!("cccccccc-0000-4000-8000-{n:012}")).collect();
         assert_eq!(refused(json!({ "cameras": many })), "An overlay is on at most 200 cameras.");
-        assert_eq!(refused(json!({ "style": { "look": "gauge" } })), "A data point is drawn as a badge, a lamp or an icon.");
+        assert_eq!(refused(json!({ "style": { "look": "gauge" } })), "A data point is drawn as a badge, a bar, a lamp or an icon.");
         assert_eq!(refused(json!({ "style": { "look": "lamp", "onWord": "x".repeat(21) } })), "A word for on or off has at most 20 characters.");
         assert_eq!(refused(json!({ "style": { "icon": "<svg>" } })), "The icon of a data point is missing or is not the name of a drawing.");
+        let range = json!({ "from": 3, "colour": "red" });
+        assert_eq!(refused(json!({ "style": { "look": "bar", "least": 5, "most": 5 } })), "The least of a gauge or bar is below its most.");
+        assert_eq!(refused(json!({ "style": { "look": "bar", "ranges": [{ "from": 101, "colour": "red" }] } })), "A coloured range begins between the least and the most of its gauge or bar.");
+        assert_eq!(refused(json!({ "style": { "ranges": [range, range, range, range, range] } })), "A gauge or bar has at most 4 coloured ranges.");
+        let styled = |style: Value| of(json!({ "name": "A", "style": style })).unwrap().style;
+        assert_eq!(styled(json!({ "look": "bar", "onWord": "x" })), json!({ "look": "bar", "least": 0.0, "most": 100.0, "ranges": [] }));
+        assert_eq!(styled(json!({ "ranges": [range] })), json!({ "ranges": [{ "from": 3.0, "colour": "red" }] }));
+        assert_eq!(styled(json!({})), json!({}));
         for place in PLACES {
             assert_eq!(of(json!({ "name": "A", "place": place, "point": Uuid::nil() })).unwrap().place, place);
         }

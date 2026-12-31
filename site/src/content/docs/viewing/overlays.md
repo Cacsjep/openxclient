@@ -19,15 +19,17 @@ Members of the Administrators role in Milestone make overlays.
 
 | Setting | What it does |
 | --- | --- |
-| **Look** | For an on/off value: a **Badge**, a **Lamp** or an **Icon**, with a word and a colour for on and for off. |
-| **Icon** | A small drawing before the value. |
+| **Look** | For an on/off value: a **Badge**, a **Lamp** or an **Icon**, with a word and a colour for on and for off. For a number: a **Badge** or a **Bar**, a thin bar under the value. |
+| **From … to** | With a **Bar**: the lowest and the highest value of the bar, 0 to 100 at first. A value beyond them leaves it empty or full. |
+| **Add range** | For a number: from which number on the value is green, amber, red, blue or grey, up to four ranges. With a **Bar** they lie between its lowest and highest value. |
+| **Icon** | A small drawing before a number, a text or a badge. |
 | **Show the name** | The name of the data point after its value. |
 | **Shown** | **Always**, or **On hover**: only while the pointer is on the picture. On a touch screen, on the picture you pressed last. |
 | **Position** | One of the four corners or four edges of the picture. |
 
 ## On the live picture
 
-Each value is a small dark label. Several in one place stand under each other. A value that is not current any more,
+Each value is a small dark label. A number in a range has its value, its icon and its bar in the colour of that range. Several in one place stand under each other. A value that is not current any more,
 because its connector lost the connection, is muted, and where there is room it says since when.
 
 The labels keep clear of the camera's name, its buttons and the count of [Object Tools](../object-tools/). They are

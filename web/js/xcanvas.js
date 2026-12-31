@@ -8,7 +8,7 @@ import { menuAt, closeDialogs, isMenuKey } from './ui.js';
 import { addDialog } from './xadd.js';
 import { changeWords, copyOf, daysList, hostOf, nodeKind, quoted, RELATIONS } from './xwords.js';
 import { bare, isStep, restored } from './xsecret.js';
-import { problems, wiringLacks } from './xcheck.js';
+import { problems, wiringLacks, unpaced } from './xcheck.js';
 
 const NODES_AT_MOST = 40;
 const WIRES_AT_MOST = 80;
@@ -45,7 +45,7 @@ const KINDS = {
   mqtt: { name: 'MQTT message arrives', help: 'Starts when a message comes on a topic of an MQTT broker.', family: 'event', in: null, out: 'event', make: () => ({ connector: '', topic: '', qos: 0 }) },
   metadata: { name: 'Metadata arrives', help: 'Starts when a metadata device sends what is chosen, live.', family: 'event', in: null, out: 'event', make: () => ({ device: '', what: 'object', where: [], picks: [], fires: 'begins' }) },
   changed: { name: 'Data point changes', help: 'Starts when the value of a data point changes, or one of a connector is lost.', family: 'event', in: null, out: 'event', make: () => ({ point: '', on: 'value', name: 'value' }) },
-  time: { name: 'Time', help: 'Starts every so many minutes, or at a time of day.', family: 'event', in: null, out: 'event', make: () => ({ every: 60 }) },
+  time: { name: 'Time', help: 'Starts every so many seconds or minutes, or at a time of day.', family: 'event', in: null, out: 'event', make: () => ({ every: 60 }) },
   button: { name: 'Button', help: 'Starts when somebody presses it on this page.', family: 'event', in: null, out: 'event', make: () => ({}) },
   schedule: { name: 'Schedule', help: 'True between two times of day, on the chosen days.', family: 'state', in: null, out: 'state', make: () => ({ from: '22:00', to: '06:00', days: [] }) },
   compare: { name: 'Compare a data point', help: 'True while a data point is as said.', family: 'state', in: null, out: 'state', make: () => ({ point: '', is: 'atleast', value: 1 }) },
@@ -162,6 +162,7 @@ export function nodeWords(node, nodes = []) {
     case 'button': return say(label || 'Button', 'Press to start the rule');
     case 'time': {
       if (node.at) return say(`${daysList(node.days) || 'Every day'} at ${node.at}`);
+      if (node.seconds !== undefined && node.seconds !== null) return say(`Every ${node.seconds} s`);
       return say(node.every === 60 ? 'Every hour' : node.every === 1 ? 'Every minute' : `Every ${node.every} min`);
     }
     case 'schedule': return say(label || 'Schedule', `${node.from} to ${node.to}`, daysList(node.days) || 'Every day');
@@ -569,9 +570,11 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
   const truthOf = (id) => (typeof status[id]?.on === 'boolean' ? status[id].on : undefined);
   const truth = (on) => (on === undefined ? null : h('span', { class: `xr-truth${on ? ' xr-true' : ''}` }, ` · ${on}`));
 
-  /** `describe`, and of a node that Save refuses for its wiring that too. Not what opens the dialog of a new node. */
+  /** `describe`, a hint where seconds reach an action unpaced, and of a node that Save refuses for its wiring that
+   * too. Not what opens the dialog of a new node. */
   function wordsOf(node) {
-    const words = describe(node, data.nodes);
+    const said = describe(node, data.nodes);
+    const words = unpaced(node, data.nodes, data.wires) ? { ...said, lines: [...said.lines, 'Nothing holds its action back'] } : said;
     const lack = wiringLacks(node, data.wires);
     return lack ? { ...words, missing: true, lines: words.missing ? [...words.lines, lack] : [lack, ...words.lines] } : words;
   }
@@ -1006,6 +1009,14 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
     openMenu(x, y, [{ label: 'Settings…', icon: 'edit', run: () => settings(id) }, ...nodeEntries(copyOf(nodeOf(id))), { label: 'Delete', icon: 'trash', danger: true, run: del }], describe(nodeOf(id)).title);
   }
 
+  function wireMenu(key, x, y) {
+    choose({ wire: key });
+    const view = wires.get(key);
+    const del = () => { if (!wires.has(key)) return; choose({ wire: key }); remove(); viewport.focus({ preventScroll: true }); };
+    const into = KINDS[nodeOf(view.wire.from).kind].out === 'event' ? [{ label: 'Add a node…', icon: 'plus', run: () => openAdd({ only: INTO_WIRE, title: 'Add into this wire', run: (k) => insert(k, key) }) }] : [];
+    openMenu(x, y, [...into, { label: 'Delete', icon: 'trash', danger: true, run: del }], 'Wire');
+  }
+
   // ---------- the "+" on a wire
 
   function placePlus(view) {
@@ -1238,6 +1249,15 @@ export function ruleCanvas({ rule, onChange, onSettings, onZoom, describe = node
     settings(on.dataset.id);
   });
   viewport.addEventListener('contextmenu', (e) => {
+    // A wire, or the "+" that stands on it: a short wire is mostly under its "+".
+    const key = e.target.dataset?.key || (e.target.closest('.xr-plus') && plusKey);
+    if (key && wires.has(key)) {
+      e.preventDefault();
+      stopAct();
+      viewport.focus({ preventScroll: true });
+      wireMenu(key, e.clientX, e.clientY);
+      return;
+    }
     const on = e.target.closest('.xr-node, .xr-sub');
     if (!on) return;
     e.preventDefault();

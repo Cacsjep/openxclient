@@ -184,7 +184,7 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
-    /// Starts by the local clock: every so many minutes, or at a time of day.
+    /// Starts by the local clock: every so many minutes or seconds, or at a time of day.
     Time {
         /// Fires at the minutes of the day that are a multiple of this.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -194,6 +194,9 @@ pub enum Kind {
         /// With `at`: 1 (Monday) to 7; empty: every day.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         days: Vec<u8>,
+        /// Instead of `every` and `at`: fires once this many seconds passed since it last did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<u32>,
     },
     /// Sends an HTTP request (xhttp.rs).
     Http(Box<xhttp::Request>),
@@ -463,6 +466,7 @@ pub(crate) fn words(node: &Node) -> String {
                 (None, None) => format!("{name} {is}"),
             }
         }
+        Kind::Time { seconds: Some(seconds), .. } => format!("Every {seconds} s"),
         Kind::Time { every: Some(60), .. } => "Every hour".to_string(),
         Kind::Time { every: Some(every), .. } => format!("Every {every} min"),
         Kind::Time { at: Some(at), days, .. } => {
@@ -598,7 +602,7 @@ fn state(kind: &Kind, now: Moment) -> Option<bool> {
     }
 }
 
-/// Whether a "Time" node fires in the minute of `now`.
+/// Whether a "Time" node of minutes or of a time of day fires in the minute of `now`.
 fn strikes(every: Option<u32>, at: Option<&str>, days: &[u8], now: Moment) -> bool {
     match (every, at) {
         (Some(every), None) => u32::from(now.minute).checked_rem(every) == Some(0),
@@ -726,8 +730,17 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
             }
             Ok(())
         }
-        Kind::Time { every, at, days } => match (every, at) {
-            (Some(every), None) => {
+        Kind::Time { every, at, days, seconds } => match (every, at, seconds) {
+            (None, None, Some(seconds)) => {
+                if !(3..=59).contains(seconds) {
+                    return Err(format!("\"{name}\" runs every 3 to 59 seconds."));
+                }
+                if !days.is_empty() {
+                    return Err(format!("The days of \"{name}\" go with a time of day, not with seconds."));
+                }
+                Ok(())
+            }
+            (Some(every), None, None) => {
                 if !(1..=1440).contains(every) {
                     return Err(format!("\"{name}\" runs every 1 to 1440 minutes."));
                 }
@@ -736,14 +749,14 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
                 }
                 Ok(())
             }
-            (None, Some(at)) => {
+            (None, Some(at), None) => {
                 *at = at.trim().to_string();
                 if minute_of(at).is_none() {
                     return Err(format!("The time of \"{name}\" is written as hours and minutes, like 06:30."));
                 }
                 tidy_days(days, name)
             }
-            _ => Err(format!("\"{name}\" runs either every so many minutes or at a time of day.")),
+            _ => Err(format!("\"{name}\" runs either every so many seconds or minutes, or at a time of day.")),
         },
         Kind::All { within } | Kind::Order { within } => seconds(*within, 1, 3600, name),
         Kind::Once { in_s } => seconds(*in_s, 1, 86_400, name),
@@ -1378,8 +1391,10 @@ pub struct Memory {
     waiting: Vec<Waits>,
     /// How many waits there have been: the id of the next.
     waits: u64,
-    /// "Time": by node, the minute since 1970 it last fired in.
+    /// "Time" of minutes or of a time of day: by node, the minute since 1970 it last fired in.
     struck: HashMap<String, i64>,
+    /// "Time" of seconds: by node, when it last fired or began to count.
+    counted: HashMap<String, i64>,
     /// When the runs that acted within the last minute did.
     acted: VecDeque<i64>,
     silent_until: Option<i64>,
@@ -1440,11 +1455,19 @@ impl Memory {
         Some(self.follow(rule, node, now))
     }
 
-    /// The memory of a rule saved at `at`: a "Time" node that was there the same, in a rule that was
-    /// on, keeps when it last struck; any other counts as struck in this minute, so saving never
-    /// fires at once.
+    /// The "Time" nodes of seconds begin to count at `at`: they fire once their seconds have passed.
+    pub fn count_from(&mut self, rule: &Rule, at: i64) {
+        for node in rule.nodes.iter().filter(|n| matches!(n.kind, Kind::Time { seconds: Some(_), .. })) {
+            self.counted.insert(node.id.clone(), at);
+        }
+    }
+
+    /// The memory of a rule saved at `at`: a "Time" node of minutes or of a time of day that was
+    /// there the same, in a rule that was on, keeps when it last struck; any other counts as struck
+    /// in this minute, and one of seconds counts from `at`, so saving never fires at once.
     pub fn take_over(&mut self, old: Option<(&Rule, &Memory)>, rule: &Rule, at: i64) {
-        for node in rule.nodes.iter().filter(|n| matches!(n.kind, Kind::Time { .. })) {
+        self.count_from(rule, at);
+        for node in rule.nodes.iter().filter(|n| matches!(n.kind, Kind::Time { seconds: None, .. })) {
             let same = old.filter(|(r, _)| r.enabled && r.node(&node.id).is_some_and(|n| n.kind == node.kind));
             let struck = match same {
                 Some((_, memory)) => memory.struck.get(&node.id).copied(),
@@ -1457,9 +1480,10 @@ impl Memory {
     }
 
     /// Time went on: a run for every wait that is over, the earliest first, then, of a rule that is
-    /// on, one for every "Time" node whose minute it is, and what ran out is forgotten. To be called a few times a minute: a
-    /// minute nobody called in (the service was not running) is not made up for later. By the local
-    /// clock, so an hour that is set back strikes again and one that is skipped does not.
+    /// on, one for every "Time" node whose minute it is or whose seconds have passed, and what ran out
+    /// is forgotten. To be called a few times a minute and when `next_strike` is due: a minute or a
+    /// stretch of seconds nobody called in (the service was not running) is not made up for later. By
+    /// the local clock, so an hour that is set back strikes again and one that is skipped does not.
     pub fn time_passed(&mut self, rule: &Rule, now: Moment) -> Vec<Run> {
         self.set_back(now.at);
         self.seen.retain(|id, seen| {
@@ -1484,8 +1508,19 @@ impl Memory {
         let strike = Moment { event: new_event(), ..now };
         let first = runs.len();
         for node in &rule.nodes {
-            let Kind::Time { every, at, days } = &node.kind else { continue };
-            if strikes(*every, at.as_deref(), days, now) && self.struck.insert(node.id.clone(), minute) != Some(minute) {
+            let Kind::Time { every, at, days, seconds } = &node.kind else { continue };
+            let struck = match seconds {
+                Some(seconds) => {
+                    let last = self.counted.entry(node.id.clone()).or_insert(now.at);
+                    let due = now.at.saturating_sub(*last) >= i64::from(*seconds) * 1000;
+                    if due {
+                        *last = now.at;
+                    }
+                    due
+                }
+                None => strikes(*every, at.as_deref(), days, now) && self.struck.insert(node.id.clone(), minute) != Some(minute),
+            };
+            if struck {
                 runs.push(self.follow(rule, node, strike));
             }
         }
@@ -1511,6 +1546,7 @@ impl Memory {
         let back = |t: &mut i64| *t = t.saturating_sub(by);
         self.seen.values_mut().chain(self.undo.values_mut().map(|(_, slots)| slots)).flat_map(|slots| slots.values_mut()).for_each(|(t, _)| back(t));
         self.blocked.values_mut().for_each(back);
+        self.counted.values_mut().for_each(back);
         self.waiting.iter_mut().for_each(|w| back(&mut w.due));
         self.acted.iter_mut().for_each(back);
         self.silent_until.iter_mut().for_each(back);
@@ -1529,6 +1565,20 @@ impl Memory {
     /// When the next "Wait" or "Quiet for" is over; "Time" nodes are not in this.
     pub fn next_due(&self) -> Option<i64> {
         self.waiting.iter().map(|w| w.due).min()
+    }
+
+    /// When the next "Time" node of seconds of a rule that is on is due.
+    pub fn next_strike(&self, rule: &Rule) -> Option<i64> {
+        if !rule.enabled {
+            return None;
+        }
+        rule.nodes
+            .iter()
+            .filter_map(|node| match node.kind {
+                Kind::Time { seconds: Some(seconds), .. } => Some(self.counted.get(&node.id)?.saturating_add(i64::from(seconds) * 1000)),
+                _ => None,
+            })
+            .min()
     }
 
     /// What a run left waiting at a "Wait" is taken back: it was one run too many (`may_act`).
@@ -1925,12 +1975,17 @@ mod tests {
         add(json!({ "kind": "event", "event": "motion" }), "Choose the event.");
         add(json!({ "kind": "schedule", "from": "24:00", "to": "06:00" }), "The times of \"Schedule\" are written as hours and minutes, like 06:30.");
         add(json!({ "kind": "schedule", "from": "22:00", "to": "06:00", "days": [8] }), "A day of \"Schedule\" is not valid.");
-        let either = "\"Time\" runs either every so many minutes or at a time of day.";
+        let either = "\"Time\" runs either every so many seconds or minutes, or at a time of day.";
         add(json!({ "kind": "time" }), either);
         add(json!({ "kind": "time", "every": 60, "at": "06:00" }), either);
         add(json!({ "kind": "time", "every": 0 }), "\"Time\" runs every 1 to 1440 minutes.");
         add(json!({ "kind": "time", "every": 1441 }), "\"Time\" runs every 1 to 1440 minutes.");
         add(json!({ "kind": "time", "every": 60, "days": [1] }), "The days of \"Time\" go with a time of day, not with minutes.");
+        add(json!({ "kind": "time", "seconds": 2 }), "\"Time\" runs every 3 to 59 seconds.");
+        add(json!({ "kind": "time", "seconds": 60 }), "\"Time\" runs every 3 to 59 seconds.");
+        add(json!({ "kind": "time", "seconds": 5, "every": 1 }), either);
+        add(json!({ "kind": "time", "seconds": 5, "at": "06:00" }), either);
+        add(json!({ "kind": "time", "seconds": 5, "days": [1] }), "The days of \"Time\" go with a time of day, not with seconds.");
         add(json!({ "kind": "time", "at": "6:00" }), "The time of \"Time\" is written as hours and minutes, like 06:30.");
         add(json!({ "kind": "time", "at": "06:00", "days": [0] }), "A day of \"Time\" is not valid.");
         add(json!({ "kind": "all", "within": 0 }), "The seconds of \"All within\" are from 1 to 3600.");
@@ -2629,6 +2684,53 @@ mod tests {
         assert!(memory.time_passed(&r, clock(1, 361, 0)).is_empty());
         assert_eq!(memory.time_passed(&r, clock(1, 420, 5)).len(), 1);
         assert!(memory.fire(&r, "t", clock(1, 480, 0)).is_none(), "only the clock starts it");
+    }
+
+    #[test]
+    fn three_and_59_seconds_are_taken_and_a_stored_time_node_without_seconds_still_loads() {
+        for seconds in [3, 59] {
+            assert_eq!(reset(json!({ "kind": "time", "seconds": seconds })).tidy_and_check(), Ok(()), "{seconds}");
+        }
+        let stored = reset(json!({ "kind": "time", "every": 5 }));
+        assert!(matches!(stored.nodes[0].kind, Kind::Time { every: Some(5), seconds: None, .. }));
+        assert_eq!(words(&reset(json!({ "kind": "time", "seconds": 5 })).nodes[0]), "Every 5 s");
+    }
+
+    #[test]
+    fn seconds_fire_once_they_have_passed_and_are_not_made_up_for() {
+        let r = reset(json!({ "kind": "time", "seconds": 5 }));
+        let mut memory = Memory::default();
+        memory.count_from(&r, clock(1, 360, 0).at);
+        assert_eq!(memory.next_strike(&r), Some(clock(1, 360, 5).at));
+        let mut fires = |second: i64| memory.time_passed(&r, clock(1, 360, second)).len();
+        assert_eq!((fires(0), fires(4), fires(5), fires(5), fires(9), fires(10)), (0, 0, 1, 0, 0, 1));
+        // Nobody called for a long time: one strike, and the next counts from it.
+        assert_eq!((fires(40), fires(41), fires(44), fires(45)), (1, 0, 0, 1));
+        // The clock is set back: it neither fires at once nor waits for the old time to come again.
+        assert_eq!((fires(15), fires(19), fires(20)), (0, 0, 1));
+    }
+
+    #[test]
+    fn a_time_node_of_seconds_that_nobody_started_counts_from_the_first_look() {
+        let r = reset(json!({ "kind": "time", "seconds": 3 }));
+        let mut memory = Memory::default();
+        assert!(memory.time_passed(&r, clock(1, 360, 10)).is_empty() && memory.time_passed(&r, clock(1, 360, 12)).is_empty());
+        assert_eq!(memory.time_passed(&r, clock(1, 360, 13)).len(), 1);
+        let mut off = r.clone();
+        off.enabled = false;
+        assert!(memory.time_passed(&off, clock(1, 361, 0)).is_empty());
+        assert_eq!(memory.next_strike(&off), None);
+    }
+
+    #[test]
+    fn a_saved_rule_counts_its_seconds_anew() {
+        let r = reset(json!({ "kind": "time", "seconds": 10 }));
+        let mut memory = Memory::default();
+        memory.take_over(None, &r, clock(1, 360, 0).at);
+        let mut saved = Memory::default();
+        saved.take_over(Some((&r, &memory)), &r, clock(1, 360, 8).at);
+        assert!(saved.time_passed(&r, clock(1, 360, 17)).is_empty());
+        assert_eq!(saved.time_passed(&r, clock(1, 360, 18)).len(), 1);
     }
 
     #[test]

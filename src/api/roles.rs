@@ -2,10 +2,39 @@
 //! and device groups), all with the login of who asks, so Milestone decides. Milestone's
 //! permissions, how they are read and written and why the tasks are paced: AGENTS.md 6.5.
 
+use std::collections::HashSet;
+
 use super::*;
 
 async fn find_role(app: &AppState, me: &Me, role_id: &str) -> Result<MilestoneRole, ApiError> {
     me.roles(app).await?.into_iter().find(|r| r.id.eq_ignore_ascii_case(role_id)).ok_or_else(|| not_found("The role"))
+}
+
+/// Users, roles and memberships as `GET /api/data` reads them, with the same rights: what Milestone does not
+/// show who asks is empty here.
+async fn shown_directory(app: &AppState, me: &Me) -> Result<(Vec<UserRef>, Vec<MilestoneRole>, Vec<RoleMembership>), ApiError> {
+    Ok((as_far_as_shown(me.admin, me.users(app).await)?, as_far_as_shown(me.admin, me.roles(app).await)?, as_far_as_shown(me.admin, me.memberships(app).await)?))
+}
+
+/// The members of one role: for whom `GET /api/data` is too large.
+pub(super) async fn role_members(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
+    let role_id = role_id(&id)?;
+    let (users, roles, memberships) = shown_directory(&app, &me).await?;
+    let role = roles.into_iter().find(|r| r.id.eq_ignore_ascii_case(&role_id)).ok_or_else(|| not_found("The role"))?;
+    let in_it: HashSet<String> = memberships.into_iter().filter(|m| m.role_id.eq_ignore_ascii_case(&role.id)).map(|m| m.sid.to_uppercase()).collect();
+    // The users come sorted by name.
+    let members: Vec<Value> = users.into_iter().filter(|u| in_it.contains(&u.sid.to_uppercase())).map(|u| json!({ "sid": u.sid, "name": u.display_name, "account": u.account, "kind": u.kind })).collect();
+    Ok(Json(json!({ "role": { "id": role.id, "name": role.name }, "members": members })))
+}
+
+/// The roles of one user. The SID is only compared, never sent to Milestone.
+pub(super) async fn user_roles(State(app): State<App>, Extension(me): Extension<Me>, Path(sid): Path<String>) -> R {
+    let (users, _, memberships) = shown_directory(&app, &me).await?;
+    let user = users.into_iter().find(|u| u.sid.eq_ignore_ascii_case(&sid)).ok_or_else(|| not_found("The user"))?;
+    let mut roles: Vec<RoleMembership> = memberships.into_iter().filter(|m| m.sid.eq_ignore_ascii_case(&user.sid)).collect();
+    roles.sort_by_key(|m| m.role_name.to_lowercase());
+    let roles: Vec<Value> = roles.into_iter().map(|m| json!({ "id": m.role_id, "name": m.role_name })).collect();
+    Ok(Json(json!({ "user": { "sid": user.sid, "name": user.display_name }, "roles": roles })))
 }
 
 /// Adds users to a role in Milestone. They stay until someone takes them out.

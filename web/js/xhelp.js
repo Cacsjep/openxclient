@@ -30,6 +30,8 @@ export const N = {
   certificateDays: 365, // xrules.rs CERTIFICATE_DAYS_MOST
   joined: 8, // xrules.rs JOINED_AT_MOST
   timeEvery: 1440, // xrules.rs (tidy_node, Time)
+  timeSecondsLeast: 3, // xrules.rs (tidy_node, Time)
+  timeSecondsMost: 59, // xrules.rs (tidy_node, Time)
   within: 3600, // xrules.rs (tidy_node, All and Order)
   once: 86400, // xrules.rs (tidy_node, Once)
   wait: 3600, // xrules.rs (tidy_node, Wait)
@@ -412,9 +414,9 @@ export const HELP = {
   },
   time: {
     doc: 'the-nodes',
-    does: () => [{ p: 'Starts the rule by the clock of the server: every so many minutes, or at a time of day.' }],
-    use: (node) => [node.at ? { p: 'No day chosen means every day.' } : { p: 'The minutes are counted from midnight: every 15 min starts at :00, :15, :30 and :45.' }, { quiet: 'A time that passes while the service is not running is not made up.' }],
-    limits: () => [{ lim: `Every 1 to ${N.timeEvery} min.` }],
+    does: () => [{ p: 'Starts the rule by the clock of the server: every so many seconds or minutes, or at a time of day.' }],
+    use: (node) => [{ p: node.at ? 'No day chosen means every day.' : node.seconds ? 'The seconds are counted from when the rule is saved or switched on, and from each start of the service.' : 'The minutes are counted from midnight: every 15 min starts at :00, :15, :30 and :45.' }, { quiet: 'A time that passes while the service is not running is not made up.' }],
+    limits: () => [{ lim: `Every ${N.timeSecondsLeast} to ${N.timeSecondsMost} s or 1 to ${N.timeEvery} min · a rule acts ${N.acts} times a minute, then pauses for a minute.` }],
   },
   event: {
     doc: 'the-nodes',

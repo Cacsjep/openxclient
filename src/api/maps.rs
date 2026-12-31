@@ -15,11 +15,12 @@ use serde::Deserialize;
 use serde_json::{json, Map as Object, Value};
 use uuid::Uuid;
 
-use super::dashboards::{point_colour, point_icon, role_names, roles_of, seen_by, shared_with, shares, PLATFORM_ITEM};
+use super::dashboards::{coloured, point_colour, point_icon, scale, role_names, roles_of, seen_by, shared_with, shares, PLATFORM_ITEM};
 use super::points::{values_of, VALUES_A_MINUTE};
 use super::{bad, changed_meanwhile, conflict, fail, from_to, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::dxf;
 use crate::models::{counted, cut, Map};
+use crate::points::VALUE_MOST;
 
 /// The sides a name may stand on beside the right one, which is not written down.
 const LABELS: [&str; 3] = ["top", "left", "bottom"];
@@ -174,7 +175,8 @@ fn thing(v: &Value, kind: &str) -> Result<Value, String> {
 }
 
 /// A data point on the map: which one, where, and how it is drawn (a badge, left out, with an icon
-/// if one is chosen; a lamp or an icon with its colours), and whether its name is hidden. Its name
+/// if one is chosen and the coloured ranges of its number; a bar, with its scale too; a lamp or an icon
+/// with its colours), and whether its name is hidden. Its name
 /// and value are the point's own (`seen_points`).
 fn data_point(v: &Value, kind: &str) -> Result<Value, String> {
     let o = v.as_object().ok_or("A data point of a map is an object.")?;
@@ -192,15 +194,29 @@ fn data_point(v: &Value, kind: &str) -> Result<Value, String> {
 pub(super) fn point_look(o: &serde_json::Map<String, Value>, out: &mut Value) -> Result<(), String> {
     let look = match o.get("look") {
         None | Some(Value::Null) => "badge",
-        Some(v) => v.as_str().filter(|l| ["badge", "lamp", "icon"].contains(l)).ok_or("A data point is drawn as a badge, a lamp or an icon.")?,
+        Some(v) => v.as_str().filter(|l| ["badge", "bar", "lamp", "icon"].contains(l)).ok_or("A data point is drawn as a badge, a bar, a lamp or an icon.")?,
     };
     if look != "badge" {
         out["look"] = json!(look);
+    }
+    if look == "lamp" || look == "icon" {
         out["onColour"] = json!(point_colour(o.get("onColour"), "green")?);
         out["offColour"] = json!(point_colour(o.get("offColour"), "grey")?);
     }
-    if look == "icon" || (look == "badge" && !matches!(o.get("icon"), None | Some(Value::Null))) {
+    if look == "icon" || (look != "lamp" && !matches!(o.get("icon"), None | Some(Value::Null))) {
         out["icon"] = json!(point_icon(o.get("icon"))?);
+    }
+    // The scale and the colours of a number, checked as a dashboard widget's. A badge has no scale: its ranges begin anywhere.
+    if look == "bar" {
+        let (least, most, ranges) = scale(o)?;
+        out["least"] = json!(least);
+        out["most"] = json!(most);
+        out["ranges"] = json!(ranges);
+    } else if look == "badge" {
+        let ranges = coloured(o, -VALUE_MOST, VALUE_MOST)?;
+        if !ranges.is_empty() {
+            out["ranges"] = json!(ranges);
+        }
     }
     match o.get("hideName") {
         None | Some(Value::Null | Value::Bool(false)) => {}
@@ -1400,6 +1416,19 @@ mod tests {
         assert_eq!(lamp, json!({ "id": "p1", "point": CAM, "x": 0.5, "y": 0.5, "look": "lamp", "onColour": "green", "offColour": "grey" }));
         let icon = of(json!({ "id": "p1", "look": "icon", "icon": "door", "onColour": "amber", "offColour": "blue", "onWord": "x" }), "floorplan").unwrap();
         assert_eq!(icon, json!({ "id": "p1", "point": CAM, "x": 0.5, "y": 0.5, "look": "icon", "icon": "door", "onColour": "amber", "offColour": "blue" }));
+        // A number: a badge keeps coloured ranges, beginning anywhere; a bar has its scale too.
+        let range = |from: f64| json!({ "from": from, "colour": "red" });
+        let ranged = of(json!({ "id": "p1", "ranges": [range(500.0), { "from": -5, "colour": "amber", "more": 1 }], "least": 1, "most": 2 }), "floorplan").unwrap();
+        assert_eq!(ranged, json!({ "id": "p1", "point": CAM, "x": 0.5, "y": 0.5, "ranges": [{ "from": -5.0, "colour": "amber" }, { "from": 500.0, "colour": "red" }] }));
+        assert!(of(json!({ "ranges": [] }), "floorplan").unwrap().get("ranges").is_none());
+        let bar = of(json!({ "id": "p1", "look": "bar", "icon": "door", "onColour": "red" }), "floorplan").unwrap();
+        assert_eq!(bar, json!({ "id": "p1", "point": CAM, "x": 0.5, "y": 0.5, "look": "bar", "icon": "door", "least": 0.0, "most": 100.0, "ranges": [] }));
+        let full = of(json!({ "look": "bar", "least": -10, "most": 10, "ranges": [range(10.0)] }), "floorplan").unwrap();
+        assert_eq!((&full["least"], &full["most"], &full["ranges"]), (&json!(-10.0), &json!(10.0), &json!([{ "from": 10.0, "colour": "red" }])));
+        let five: Vec<Value> = (0..5).map(|n| range(f64::from(n))).collect();
+        for bad in [json!({ "look": "bar", "least": 5, "most": 5 }), json!({ "look": "bar", "least": "0" }), json!({ "look": "bar", "most": 2e12 }), json!({ "look": "bar", "ranges": [range(101.0)] }), json!({ "look": "bar", "ranges": five.clone() }), json!({ "ranges": five }), json!({ "ranges": [range(2e12)] }), json!({ "ranges": [{ "from": 1, "colour": "orange" }] }), json!({ "ranges": 1 })] {
+            assert!(of(bad.clone(), "floorplan").is_err(), "{bad}");
+        }
         for bad in [json!({ "look": "gauge" }), json!({ "look": 1 }), json!({ "look": "lamp", "onColour": "#fff" }), json!({ "look": "icon" }), json!({ "look": "icon", "icon": "a b" }), json!({ "icon": "a b" }), json!({ "icon": 1 }), json!({ "hideName": "yes" }), json!({ "hideName": 1 })] {
             assert!(of(bad.clone(), "floorplan").is_err(), "{bad}");
         }
