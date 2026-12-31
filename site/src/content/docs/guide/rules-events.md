@@ -189,6 +189,14 @@ says "Milestone cannot read its rules since the rule “…” was written. An a
 and members of the Administrators role get the button **Remove the unreadable rule “…”**, which removes it through
 Milestone's configuration interface.
 
+### Rules that are not listed
+
+Milestone's interface for rules knows neither the action **Play audio** nor **Send notification**. The wizard here
+cannot offer them, and a rule that has one of them is not in the list at all, although Management Client shows it:
+Milestone leaves such a rule out without a word, so the number of rules here can be smaller than there. Among them is
+Milestone's own "Default Play Audio on Request Rule". Make and change such rules in Management Client. Measured on
+XProtect 2026 R2.
+
 ## Alarm definitions
 
 The list groups the alarm definitions by event group, on the right; the one you chose stands on the left: its
