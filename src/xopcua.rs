@@ -252,7 +252,10 @@ fn text(value: &Variant) -> Option<String> {
         Variant::Boolean(on) => on.to_string(),
         Variant::Float(n) => n.to_string(),
         Variant::Double(n) => n.to_string(),
-        Variant::SByte(_) | Variant::Byte(_) | Variant::Int16(_) | Variant::UInt16(_) | Variant::Int32(_) | Variant::UInt32(_) | Variant::Int64(_) | Variant::UInt64(_) => numeric(value)?.to_string(),
+        Variant::SByte(_) | Variant::Byte(_) | Variant::Int16(_) | Variant::UInt16(_) | Variant::Int32(_) | Variant::UInt32(_) => numeric(value)?.to_string(),
+        // Their own digits: as a double the largest ones are another number.
+        Variant::Int64(n) => n.to_string(),
+        Variant::UInt64(n) => n.to_string(),
         Variant::Guid(_) | Variant::StatusCode(_) | Variant::NodeId(_) | Variant::ExpandedNodeId(_) | Variant::QualifiedName(_) => value.to_string(),
         _ => return None,
     })
@@ -262,6 +265,12 @@ fn text(value: &Variant) -> Option<String> {
 pub fn status_said(status: StatusCode) -> String {
     if status == StatusCode::BadNodeIdUnknown {
         return format!("The server answered {status}: this node does not exist");
+    }
+    if status == StatusCode::BadUserAccessDenied {
+        return format!("The server answered {status}: it does not allow this to this sign-in");
+    }
+    if status == StatusCode::BadNotWritable {
+        return format!("The server answered {status}: this node cannot be written");
     }
     format!("The server answered {status}")
 }
@@ -708,6 +717,10 @@ mod tests {
         assert_eq!(same.value(&data(Variant::Boolean(false)), PointKind::Switch), Ok(Now::Switch(false)));
         assert_eq!(same.value(&data(Variant::from("open")), PointKind::Text), Ok(Now::Text("open".into())));
         assert_eq!(same.value(&data(Variant::Int64(-5)), PointKind::Text), Ok(Now::Text("-5".into())));
+        assert_eq!(same.value(&data(Variant::Int64(i64::MAX)), PointKind::Text), Ok(Now::Text("9223372036854775807".into())));
+        assert_eq!(same.value(&data(Variant::UInt64(u64::MAX)), PointKind::Text), Ok(Now::Text("18446744073709551615".into())));
+        assert_eq!(status_said(StatusCode::BadUserAccessDenied), "The server answered BadUserAccessDenied: it does not allow this to this sign-in");
+        assert_eq!(status_said(StatusCode::BadNotWritable), "The server answered BadNotWritable: this node cannot be written");
         assert_eq!(same.value(&data(Variant::from("12")), PointKind::Number), Err("The value is not a number".into()));
         assert_eq!(same.value(&data(Variant::from("on")), PointKind::Switch), Err("The value is not on or off".into()));
         assert_eq!(same.value(&data(Variant::Double(1e300)), PointKind::Number), Err("The number is too large".into()));
