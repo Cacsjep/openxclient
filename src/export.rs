@@ -4358,7 +4358,6 @@ pub(crate) mod tests {
             let mut status = job.status.lock().unwrap();
             status.flaws = vec!["Not everything of the span was exported.".into(), "Milestone found a signature fault in the recordings.".into()];
             status.notes = vec!["Front door has no sound: Pine Annex refused the sound: password=example.".into()];
-            status.notes.extend(status.flaws.clone());
         }
         exports.ended(&job, &part, async { Ok("said".to_string()) }).await;
         let created = entry(&b, "Export created").await;

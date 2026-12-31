@@ -1269,12 +1269,9 @@ pub(crate) fn named_in(action: &str, detail: &str) -> Vec<String> {
     let detail = detail.split_once("; reason: \"").map_or(detail, |(before, _)| before).trim();
     // So are the reason for closing and the comment of an alarm (`Cleaner::alarm_text`).
     let detail = if action.starts_with("Alarm ") { [": reason “", ": comment “"].iter().find_map(|at| detail.split_once(at)).map_or(detail, |(before, _)| before).trim() } else { detail };
-    // Nor are the checksums of an export (`Exports::ended`), and many of them would make its entry too long to look at.
-    // Only what is checksums to its end: a camera may be called "HQ; SHA-256".
-    let sums = |text: &str| text.split(", ").all(|sum| sum.len() == 64 && sum.bytes().all(|c| c.is_ascii_hexdigit()));
-    let detail = if action == "Export created" { detail.rsplit_once("; SHA-256: ").filter(|(_, rest)| sums(rest)).map_or(detail, |(before, _)| before) } else { detail };
-    // Nor is its note, which can be as long. Only behind the span: a camera may be called "HQ; note".
-    let detail = if action == "Export created" { detail.rsplit_once("; note: ").filter(|(before, _)| before.contains(", recordings from ")).map_or(detail, |(before, _)| before) } else { detail };
+    // The camera of an export stands before its span (`Exports::ended`). What follows is not what it is about, and the
+    // cameras that were not exported, its note and its checksums would make it too long to look at.
+    let detail = if action == "Export created" { detail.split_once(", recordings from ").map_or(detail, |(before, _)| before) } else { detail };
     if detail.is_empty() || detail.chars().count() > 400 || ABOUT_THE_SERVICE.contains(&action) {
         return vec![];
     }
@@ -1954,7 +1951,7 @@ pub(crate) mod tests {
         let note = "The export stopped at 14.2 GB: the exports of everyone together hold at most 20 GB. ".repeat(6);
         assert_eq!(names("Export created", &format!("Gate North: MP4, recordings from 2026-12-10T10:00:00+01:00 to 2026-12-10T11:00:00+01:00, 14.2 GB; note: {note}; SHA-256: {sums}")), ["Gate North"]);
         assert_eq!(names("Export created", "HQ; note: XProtect format, recordings from 2026-12-10T10:00:00+01:00 to 2026-12-10T10:05:00+01:00, 2.1 MB"), ["HQ; note"]);
-        assert_eq!(names("Export created", &format!("HQ; note: XProtect format, recordings from 2026-12-10T10:00:00+01:00 to 2026-12-10T10:05:00+01:00, 2.1 MB; note: {note}")), ["HQ; note"]);
+        assert_eq!(names("Export created", &format!("HQ; note: XProtect format, recordings from 2026-12-10T10:00:00+01:00 to 2026-12-10T10:05:00+01:00, 2.1 MB; not exported: Yard; note: East (the export stopped before it); note: {note} (with HQ; note)")), ["HQ; note"]);
         assert_eq!(names("Export created", "HQ; SHA-256: still images (JPEG), one every 10 s, recordings from 2026-12-10T10:00:00+01:00 to 2026-12-10T10:05:00+01:00, 2.1 MB"), ["HQ; SHA-256"]);
         assert_eq!(names("Added to role", "Anna Keller → 'Night Guards'"), ["Anna Keller", "Night Guards"]);
         assert_eq!(names("Group permissions changed", "Guards: group “North site” (cameras): GENERIC_READ off → on"), ["North site", "Guards"]);
