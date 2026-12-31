@@ -37,7 +37,7 @@ priority, state and source.
 | Right mouse button, or the menu key | **Acknowledge**, **Put on hold**, **Close…**, **Assign to me**, **Assign to…**, **Priority**, and **Open** for one alarm |
 
 The menu offers what still fits the chosen alarms: an alarm that is in progress is not acknowledged again, a closed
-one is not put on hold. With several alarms chosen an action is done to each chosen alarm it fits, with one question; when
+one is not put on hold, assigned or given another priority. With several alarms chosen an action is done to each chosen alarm it fits, with one question; when
 Milestone refuses some, the message says how many were not changed and why.
 
 **Acknowledge all** and **Close all…** above the list do it to every alarm that is listed, as the state and the search are
@@ -53,7 +53,7 @@ dialog opens:
 
 - **Its cameras play inside the dialog**: the cameras of the alarm and of its alarm definition that you may see, four
   at most. **Live** shows them live; **At the alarm** plays their recordings from the moment of the alarm, with
-  pause and **From the alarm** to start again. The grid of the Viewing mode stays as it is. When a
+  pause and **From the alarm** to start again. A camera without a recording of that moment says so. The grid of the Viewing mode stays as it is. When a
   [user group](../../guide/user-groups/#ask-for-a-reason) of yours asks for one, a reason is asked first.
 - **Open in the Archive** closes the dialog and opens the alarm's cameras in the Archive at the time of the alarm, to
   export or bookmark there. It takes the cameras you may play back, as many as are played at once; without one there is

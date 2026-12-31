@@ -53,9 +53,9 @@ const seg = (label, list, value, change) => {
 
 /**
  * `camera()` is the one camera the Archive plays ({ id, name }) when the user may export it, else null; `exports` the
- * Viewing mode's exports center. `button` is shown and hidden by the view.
+ * Viewing mode's exports center, `masked(id)` whether that camera has a privacy mask. `button` is shown and hidden by the view.
  */
-export function timeLapse({ camera, exports }) {
+export function timeLapse({ camera, masked, exports }) {
   let dead = false;
   let asking = false; // a second press while the reason is asked of the service opens no second dialog
   let shut = null; // ends the open dialog
@@ -160,13 +160,15 @@ export function timeLapse({ camera, exports }) {
       dayFrom.hidden = dayTo.hidden = !set.daily.on;
       const count = answer?.times.length || 0;
       // The one place where a number is the information: how much comes of these choices.
-      fill(estimate, busy ? h('ak-spinner', { size: 'small', label: 'Counting pictures' })
+      const hasMask = masked(cam.id);
+      fill(estimate, hasMask ? h('span', { class: 'bad' }, `${cam.name} has a privacy mask: no time-lapse is made of it.`)
+        : busy ? h('ak-spinner', { size: 'small', label: 'Counting pictures' })
         : error ? h('span', { class: 'bad' }, error)
           : answer?.cut ? h('span', { class: 'bad' }, 'More than 10,000 pictures: choose a longer interval or a shorter span.')
             : answer && !count ? h('span', { class: 'bad' }, 'There are no pictures in this span.')
               : answer ? h('b', {}, `${count.toLocaleString()} ${count === 1 ? 'picture' : 'pictures'} · ${lengthText((count / set.fps) * 1000)}`) : null,
       (answer?.lines || []).map((l) => h('span', { class: 'sec' }, `${cam.name}: ${l.said}`)));
-      prepare.disabled = busy || !!error || !answer || answer.cut || !count;
+      prepare.disabled = hasMask || busy || !!error || !answer || answer.cut || !count;
     }
 
     /** The moments are asked for again, 300 ms after the last change; until they came there are none. */

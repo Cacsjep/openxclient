@@ -24,7 +24,7 @@
 //     .destroy()
 import { h, fill, toast, when, matches, plural, ic, icon, keep, kept, moreLine, alarmToast } from './util.js';
 import { get, post } from './api.js';
-import { liveView } from './live.js';
+import { liveView, NO_LIVE } from './live.js';
 import { archiveSession, momentTimeline } from './archive.js';
 import { askReason } from './reasons.js';
 import { client, onClient } from './client.js';
@@ -39,6 +39,7 @@ export const person = (v) => (v || '').replace(/ \((\[[^\]]*\]|[^\\()]+)\\[^()]*
 const EVERY = 5000;
 const ROWS = 1000; // of what the statistics give
 const AT_ONCE = 100; // alarms the service takes in one request
+const MOMENT = 60000; // a picture further from the time of the recordings asked for is not of it
 const inParts = (ids) => Array.from({ length: Math.ceil(ids.length / AT_ONCE) }, (_, i) => ids.slice(i * AT_ONCE, (i + 1) * AT_ONCE));
 const FILTERS = [['open', 'Open'], ['new', 'New'], ['inprogress', 'In progress'], ['onhold', 'On hold'], ['closed', 'Closed']];
 const LEVEL = { new: 1, inprogress: 4, onhold: 9, closed: 11 };
@@ -64,7 +65,7 @@ const alertRows = () => objectAlerts().map(alertRow);
 const newer = (a, b) => (Date.parse(a.time) || 0) - (Date.parse(b.time) || 0);
 /** What an action may be done to: not to what it would leave as it is. An alert is only closed, which Acknowledge does too. */
 const fits = (act, a) => (a.alert ? (act === 'acknowledge' || act === 'close') && a.state.level === 1
-  : act === 'acknowledge' ? ![4, 11].includes(a.state.level) : act === 'hold' ? ![9, 11].includes(a.state.level) : act === 'close' ? a.state.level !== 11 : true);
+  : act === 'acknowledge' ? ![4, 11].includes(a.state.level) : act === 'hold' ? ![9, 11].includes(a.state.level) : a.state.level !== 11); // close, assign, priority: a closed alarm stays as it is
 
 export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onPanel = () => {}, onStats = () => {}, onGiven = () => {}, onChanged = () => {}, onArchive = () => {}, onDenied = () => {}, quiet = () => false } = {}) {
   let dead = false;
@@ -148,7 +149,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     else if (error) fill(list, h('ak-empty', { kind: 'error', heading: error }), ...shown.filter((a) => a.alert).map(row));
     else if (filter === 'closed' && closed === null) fill(list, h('ak-empty', { kind: 'loading', heading: 'Reading the closed alarms' }), ...shown.map(row));
     else if (first && !cursor) fill(list, h('ak-empty', { kind: 'loading', heading: 'Reading the alarms' }), ...shown.map(row));
-    else if (!shown.length) fill(list, h('ak-empty', { heading: term ? 'No alarm matches the search' : filter === 'open' ? 'No open alarms' : `No alarms ${FILTERS.find(([v]) => v === filter)[1].toLowerCase()}` }), rest);
+    else if (!shown.length) fill(list, h('ak-empty', { heading: term ? 'No alarm matches the search' : filter === 'open' ? 'No open alarms' : `No alarms ${FILTERS.find(([v]) => v === filter)[1].toLowerCase()}` }), term ? null : h('p', { class: 'sec al-none' }, 'Milestone shows you an alarm when you may read what raised it: its camera or its event.'), rest);
     else fill(list, ...shown.map(row), rest);
     list.scrollTop = top;
     const stop = (had && list.querySelector(`[data-id="${CSS.escape(had)}"]`)) || list.querySelector('.al-row.sel') || list.querySelector('.al-row');
@@ -232,7 +233,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     const chosen = pickedList();
     if (!chosen.length) return;
     const one = chosen.length === 1 ? chosen[0] : null;
-    const theirs = chosen.filter((a) => !a.alert); // Milestone's: only they are assigned and have a priority
+    const theirs = chosen.filter((a) => !a.alert && fits('assign', a)); // Milestone's and not closed: only they are assigned and have a priority
     const item = (act) => (!chosen.some((a) => fits(act, a)) ? null
       : act === 'close' && !theirs.length ? { label: 'Close', run: () => closeAlerts(chosen.map((a) => a.id)) } // no reason, no comment: nothing to ask
         : { label: ACTS[act], run: () => (act === 'close' ? closeAsk(chosen) : act_(chosen, act)) });
@@ -466,7 +467,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
         b.classList.remove('busy');
         d.toggleAttribute('fixed', false);
         paintButtons();
-        if (!dead && dialog === d) keepFocus(b.disabled ? mine : b);
+        if (!dead && dialog === d) keepFocus(b.disabled ? mine : b, b.disabled && mine.disabled ? d : null);
       }
     }
     const cams = () => { const known = cameras(); return a.cameras.filter((c) => known.has(c)).map((c) => known.get(c).name); };
@@ -475,7 +476,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       ack.disabled = !fits('acknowledge', a);
       hold.disabled = !fits('hold', a);
       end.disabled = onward.disabled = !fits('close', a);
-      mine.disabled = other.disabled = level.disabled = toArchive.disabled = false;
+      mine.disabled = other.disabled = level.disabled = !fits('assign', a);
+      toArchive.disabled = false;
       say.disabled = !note.value.trim();
     }
     function paintOne() {
@@ -526,6 +528,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     let strip = null; // the short timeline round the alarm, while its recordings play
     let timer = 0;
     let playing = true;
+    let meant = from; // where the clock is meant to be: the alarm, a place chosen on the timeline, or what was played on to from there
     let ended = false; // the dialog is gone: an answer to the question that comes after it opens nothing
     const here = () => !ended && !dead && el.isConnected;
     const stopAll = () => {
@@ -542,8 +545,10 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     const live = () => {
       stopAll();
       tools.hidden = true;
-      lives = list.map((c) => liveView({ cameraId: c.id, name: c.name, size: 'tile', open: false }));
-      fill(grid, ...lives.map((v) => h('div', { class: 'al-cell' }, v.el)));
+      // A camera the user may not watch live says so, as a cell of the grid does: no picture is asked for.
+      const shown = list.map((c) => (c.live === false ? null : liveView({ cameraId: c.id, name: c.name, size: 'tile', open: false })));
+      lives = shown.filter(Boolean);
+      fill(grid, ...shown.map((v, i) => h('div', { class: 'al-cell' }, v ? v.el : h('div', { class: 'vw-empty' }, h('strong', {}, list[i].name), NO_LIVE))));
       for (const v of lives) { v.sharpen(1, client.fit === 'fill'); v.start(); }
     };
     let why = null; // the reason given in this dialog, when one is asked (reasons.js): asked once
@@ -571,11 +576,22 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       fill(grid, ...played.map((c, i) => h('div', { class: 'al-cell' }, session.cells[i].el)));
       grid.className = `al-cams n${played.length}`;
       const s = session;
-      strip = momentTimeline({ moment: from, cameras: played, now: () => s.now(), seek: (to, exact) => s.seek(to, exact) });
+      // Where no camera recorded, the service takes the clock on to the next recording, days later perhaps: a step nobody asked for
+      // goes back and stands, and a picture more than a minute from the clock is covered.
+      const none = played.map((c) => h('div', { class: 'vw-empty' }, h('strong', {}, c.name), 'No recording of this moment'));
+      meant = from;
+      let tickAt = performance.now();
+      strip = momentTimeline({ moment: from, cameras: played, now: () => s.now(), seek: (to, exact) => { meant = to; s.seek(to, exact); } });
       scrub.replaceChildren(strip.el);
       scrub.hidden = false;
       const paint = () => {
         if (!session) return;
+        const at = performance.now();
+        if (Math.abs(s.now() - meant) > MOMENT + at - tickAt) { s.seek(meant, true); s.pause(); } else meant = s.now();
+        tickAt = at;
+        s.cells.forEach((cell, i) => {
+          if (cell.shownAt && Math.abs(cell.shownAt - s.now()) > MOMENT) { if (!none[i].isConnected) grid.children[i]?.append(none[i]); } else none[i].remove();
+        });
         const on = !!session.clock.playing;
         if (on !== playing) { playing = on; playBtn.innerHTML = playIcon(on); playBtn.setAttribute('aria-label', on ? 'Pause' : 'Play'); }
         const text = when(session.now(), 'stamp');
@@ -585,7 +601,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       paint();
     };
     playBtn.addEventListener('click', () => { if (!session) return; if (session.clock.playing) session.pause(); else session.play(1); });
-    again.addEventListener('click', () => { if (!session) return; strip?.home(); session.seek(from, true); session.play(1); });
+    again.addEventListener('click', () => { if (!session) return; strip?.home(); meant = from; session.seek(from, true); session.play(1); });
     seg.addEventListener('change', (e) => { if (e.target !== seg) return; grid.className = `al-cams n${list.length}`; if (e.detail !== 'archive') { live(); return; }
       if (why !== null) { recorded(); return; }
       askReason().then((given) => { if (!here()) return; if (given === null) { seg.value = 'live'; return; } why = given; if (seg.value === 'archive') recorded(); });

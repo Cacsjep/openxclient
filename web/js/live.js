@@ -188,6 +188,9 @@ export async function decodable(cfg) {
   return ok;
 }
 
+/** What a cell says in place of the picture of a camera the user may not watch live. */
+export const NO_LIVE = 'Milestone does not allow you to watch this camera live.';
+
 export function liveView({ cameraId, name = '', size = 'tile', state = null, open = true, log = null, poster = null, onSize = null, onPrivacy = null, lift = 0, large = size === 'full' }) {
   const tile = !large;
   const auto = size === 'tile'; // asks by its own size

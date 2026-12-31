@@ -173,7 +173,8 @@ export function exportsCenter() {
 
   /**
    * Asks what to export and starts it: `camera` is the camera the span was marked on, `others`
-   * the further cameras that may be added (those shown with it). Answers whether one was started.
+   * the further cameras that may be added (those shown with it), `masked` the ids of those with a privacy mask. Answers whether one
+   * was started.
    */
   let asking = false; // a second press while the dialog is on its way (the reason is asked of the service first) opens no second one
   async function ask(...args) {
@@ -181,7 +182,7 @@ export function exportsCenter() {
     asking = true;
     try { return await askOnce(...args); } finally { asking = false; }
   }
-  async function askOnce(camera, from, to, others = []) {
+  async function askOnce(camera, from, to, others = [], masked = new Set()) {
     const pool = [camera, ...others.filter((c) => c && c.id !== camera.id && c.export !== false)].filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i);
     // The parts of the dialog: each has its element and adds its share to the request (or says what is wrong).
     // A field every export needs is one more part, in the place it belongs.
@@ -201,8 +202,18 @@ export function exportsCenter() {
     const format = h('ak-seg', { value: formats.some(([v]) => v === last) ? last : 'mp4', label: 'Format' }, formats.map(([v, text]) => h('option', { value: v }, text)));
     const every = h('ak-select', { value: '10', label: 'Interval' }, (limits.every || [10]).map((s) => h('option', { value: String(s) }, everyText(s))));
     const everyBox = h('div', { class: 'vw-exp-every' }, every);
+    // Only the XProtect format takes a camera with a privacy mask: said before the service refuses it.
+    const maskSaid = h('p', { class: 'sec', role: 'status', hidden: true });
+    const showMasked = () => {
+      const names = format.value === 'xprotect' ? [] : picks.ids().filter((id) => masked.has(id)).map((id) => pool.find((c) => c.id === id).name);
+      const one = names.length === 1;
+      const offered = formats.some(([v]) => v === 'xprotect');
+      maskSaid.hidden = !names.length;
+      maskSaid.textContent = names.length ? `${names.join(', ')} ${one ? 'has a privacy mask' : 'have privacy masks'}: ${one ? 'it is' : 'they are'} ${offered ? 'exported in the XProtect format only' : 'not exported'}.` : '';
+    };
+    picks.el?.addEventListener('change', showMasked);
     const formatPart = {
-      el: h('div', { class: 'vw-exp-format' }, h('span', { class: 'cap' }, 'Format'), format, everyBox),
+      el: h('div', { class: 'vw-exp-format' }, h('span', { class: 'cap' }, 'Format'), format, maskSaid, everyBox),
       order: () => ({ format: format.value, ...(format.value === 'jpeg' ? { every: Number(every.value) } : {}) }),
     };
     // Sound goes with video only, and is offered when Milestone relates a microphone to one of the cameras.
@@ -243,8 +254,9 @@ export function exportsCenter() {
     const parts = [spanPart, camerasPart, formatPart, protectPart, soundPart, reasonPart];
     // The interval belongs to still images only. No sentence about what comes of it: the choices say it (owner's decision).
     const showEvery = () => { everyBox.hidden = format.value !== 'jpeg'; if (sound) soundPart.el.hidden = format.value === 'jpeg'; protectPart.el.hidden = format.value !== 'xprotect'; };
-    format.addEventListener('change', (e) => { if (e.target === format) showEvery(); });
+    format.addEventListener('change', (e) => { if (e.target === format) { showEvery(); showMasked(); } });
     showEvery();
+    showMasked();
     const body = parts.map((p) => p.el).filter(Boolean);
     const outcome = await formDialog({ title: 'Export recordings', body, primary: { label: 'Export', run: async () => {
       const order = Object.assign({}, ...parts.map((p) => p.order()));

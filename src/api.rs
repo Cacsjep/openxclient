@@ -9948,6 +9948,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_snapshot_is_entered_only_for_who_may_watch_that_picture_live_or_play_it_back() {
+        let fake = fake_milestone();
+        let (app, at) = served("snapshot-rights", Some(&fake.base), true).await;
+        // "sub" watches the first camera live and plays back the second, not the other way round.
+        sign_in(&app, "sub-tok", "sub", false, &fake.base);
+        let sub = [("Cookie", "oxc_session=sub-tok"), ("Content-Type", "application/json")];
+        let time = chrono::Utc::now().timestamp_millis() - 60_000;
+        let live = |camera: &str| json!({ "camera": camera }).to_string();
+        let recorded = |camera: &str| json!({ "camera": camera, "time": time }).to_string();
+        assert_eq!(ask(at, "POST", "/api/viewing/snapshot", &sub, &live(CAM2)).await, (403, NO_LIVE.into()));
+        assert_eq!(ask(at, "POST", "/api/viewing/snapshot", &sub, &recorded(CAM1)).await, (403, NO_PLAYBACK.into()));
+        assert_eq!(app.store.audit_page("Snapshot taken", 0, 10).1, 0);
+        assert_eq!(ask(at, "POST", "/api/viewing/snapshot", &sub, &live(CAM1)).await.0, 200);
+        assert_eq!(ask(at, "POST", "/api/viewing/snapshot", &sub, &recorded(CAM2)).await.0, 200);
+        assert_eq!(app.store.audit_page("Snapshot taken", 0, 10).1, 2);
+    }
+
+    #[tokio::test]
     async fn the_logs_of_milestone_are_read_as_the_user_and_its_refusal_is_no_fault() {
         let fake = fake_milestone();
         let (_app, at) = served("mslog-as-user", Some(&fake.base), true).await;
@@ -13146,6 +13164,10 @@ mod tests {
                     _ => (200, json!({ "data": sent_body }).to_string()),
                 };
             }
+            // The second camera has no PTZ, as 2026 R2 answers.
+            if path.starts_with(&format!("cameras/{CAM2}/p")) {
+                return (400, json!({ "error": { "details": [{ "errorText": "The device does not support PTZ presets." }] } }).to_string());
+            }
             let admin = user == "service" || user == "boss";
             let mask = match user.as_str() { "keeper" => 1 + 4 + 32, "guard" => 1 + 4 + 16, _ => 0 };
             let answer = match path.as_str() {
@@ -13494,12 +13516,16 @@ mod tests {
                     log.lock().unwrap().push((user.clone(), method.clone()));
                 }
                 // What a lock is made with is taken as Milestone's clients send it, or refused.
+                // Milestone's "you may not": a lock headed "Refuse", and whatever "boss" lifts.
+                if (method == "MarkedDataCreate" && body.contains("<header>Refuse</header>")) || (method == "MarkedDataDelete" && user == "boss") {
+                    return (200, envelope(format!("<{method}Result><Status>Unauthorized</Status></{method}Result>")));
+                }
                 if method == "MarkedDataCreate" && !(body.contains("<markedDataType>2</markedDataType>") && body.contains("<useRetention>true</useRetention>") && body.contains("<reference>no.000013</reference>") && body.contains("<header>Gate &lt;1&gt;</header>")) {
                     return (200, envelope("<MarkedDataCreateResult><Status>Failed</Status></MarkedDataCreateResult>".into()));
                 }
                 if method == "MarkedDataUpdate" {
                     carried.lock().unwrap().push(body.to_string());
-                    let status = if body.contains("<header>Refuse</header>") { "Unauthorized" } else { "Success" };
+                    let status = if body.contains("<header>Refuse</header>") { "Unauthorized" } else if body.contains("<header>Broken</header>") { "Failed" } else { "Success" };
                     return (200, envelope(format!("<MarkedDataUpdateResult><FaultDevices/><Status>{status}</Status></MarkedDataUpdateResult>")));
                 }
                 return match method.as_str() {
@@ -13577,13 +13603,20 @@ mod tests {
         let carried = updates.lock().unwrap().clone();
         assert!(carried.len() == 1 && carried[0].contains(&whole), "{carried:?}");
 
+        // Milestone's "you may not" is a 403, and says so when the change shortens the lock; another failure is a 502.
         let refused = new.replace("Case <13>", "Refuse");
-        assert_eq!(go("keeper", "PUT", one, refused).await, (502, "Milestone did not change the evidence lock: you may not do this.".into()));
+        assert_eq!(go("keeper", "PUT", one.clone(), refused.clone()).await, (403, "Milestone did not change the evidence lock: you may not do this.".into()));
+        let shorter = refused.replace(&format!("\"begin\":{begin}"), &format!("\"begin\":{}", ms("2026-12-17T19:30:00Z"))).replace(&format!("\"end\":{end}"), &format!("\"end\":{}", ms("2026-12-17T19:35:00Z")));
+        assert_eq!(go("keeper", "PUT", one.clone(), shorter).await, (403, "Milestone does not allow you to shorten this evidence lock.".into()));
+        let broken = new.replace("Case <13>", "Broken");
+        assert_eq!(go("keeper", "PUT", one, broken).await, (502, "Milestone did not change the evidence lock: it answered Failed.".into()));
         let entries: Vec<_> = app.store.audit_page("Evidence lock changed", 0, 10).0.into_iter().filter(|e| e.action == "Evidence lock changed").collect();
         let details: Vec<&String> = entries.iter().map(|e| &e.detail).collect();
-        assert!(entries.len() == 2 && entries.iter().all(|e| e.detail.starts_with("Yard")), "{details:?}");
+        assert!(entries.len() == 4 && entries.iter().all(|e| e.detail.starts_with("Yard")), "{details:?}");
         assert!(entries.iter().any(|e| e.success && e.detail.contains(": “Case 12”; header: \"Case 12\" -> \"Case <13>\", time: ")), "{details:?}");
-        assert!(entries.iter().any(|e| !e.success && e.detail.ends_with("(Milestone did not change the evidence lock: you may not do this)")), "{details:?}");
+        for why in ["(Milestone did not change the evidence lock: you may not do this)", "(Milestone does not allow you to shorten this evidence lock)", "(Milestone did not change the evidence lock: it answered Failed)"] {
+            assert_eq!(entries.iter().filter(|e| !e.success && e.detail.ends_with(why)).count(), 1, "{why}: {details:?}");
+        }
     }
 
     #[tokio::test]
@@ -13631,8 +13664,8 @@ mod tests {
         assert_eq!(go("keeper", "POST", "/api/locks".into(), new.replace(&format!("\"begin\":{}", now - 600_000), &format!("\"begin\":{}", now + 600_000))).await.0, 400);
         assert_eq!(go("keeper", "POST", "/api/locks".into(), new.replace("\"until\":null", "\"until\":null,\"type\":1")).await.0, 422);
 
-        assert_eq!(go("keeper", "POST", "/api/locks".into(), new).await.0, 200);
-        assert_eq!(go("keeper", "DELETE", one, String::new()).await.0, 200);
+        assert_eq!(go("keeper", "POST", "/api/locks".into(), new.clone()).await.0, 200);
+        assert_eq!(go("keeper", "DELETE", one.clone(), String::new()).await.0, 200);
         let theirs: Vec<String> = sent.lock().unwrap().iter().filter(|(u, _)| u == "keeper").map(|(_, m)| m.clone()).collect();
         assert_eq!(theirs, ["MarkedDataGetNewReference", "MarkedDataCreate", "MarkedDataGet", "MarkedDataDelete"]);
         for (action, detail) in [("Evidence lock set", "Yard: “Gate <1>”, "), ("Evidence lock lifted", "Yard: “Case 12”, 2026-12-17T")] {
@@ -13640,6 +13673,9 @@ mod tests {
             assert!(entries.len() == 1 && entries[0].success && entries[0].detail.starts_with(detail), "{action}: {:?}", entries.iter().map(|e| &e.detail).collect::<Vec<_>>());
         }
         assert!(app.store.audit_page("kept until it is lifted", 0, 10).0.iter().any(|e| e.action == "Evidence lock set"));
+        // Milestone's "you may not" at setting and lifting one.
+        assert_eq!(go("keeper", "POST", "/api/locks".into(), new.replace("Gate <1>", "Refuse")).await, (403, "Milestone did not lock the evidence: you may not do this.".into()));
+        assert_eq!(go("boss", "DELETE", one, String::new()).await, (403, "Milestone did not lift the evidence lock: you may not do this.".into()));
     }
 
     /// A write of a patrolling profile as 2026 R2 takes it: presets only through the two tasks and by their place in a `PATCH`,
@@ -13708,6 +13744,10 @@ mod tests {
         assert_eq!(list("keeper").await.1["may"], json!({ "go": false, "edit": true, "lock": false }));
         assert_eq!(list("guard").await.1["may"], json!({ "go": true, "edit": false, "lock": false }));
         assert_eq!(list("nobody").await.0, 404);
+        // A camera without PTZ is no failure of the server, for presets and patrolling profiles.
+        for path in [format!("/api/presets/{CAM2}"), format!("/api/presets/{CAM2}/usedby"), format!("/api/patrols/{CAM2}")] {
+            assert_eq!(ask(at, "GET", &path, &[("Cookie", "oxc_session=boss")], "").await, (409, "This camera has no PTZ.".into()), "{path}");
+        }
 
         // Who may only send the camera there changes nothing, and who may only change them does not send it.
         let whole = json!({ "name": "New", "position": { "pan": 0, "tilt": 0, "zoom": 0 } }).to_string();

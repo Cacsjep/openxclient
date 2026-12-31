@@ -6,7 +6,7 @@
 import { ic, h, fill, svg, keep, kept, matches, toast, plural, bitrate, bytes, pool, byName, byNameOf } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, CAM_TONE } from './state.js';
-import { liveView, mirrorView, streamFor, sameStep, sharpest } from './live.js';
+import { liveView, mirrorView, streamFor, sameStep, sharpest, NO_LIVE } from './live.js';
 import { client, onClient } from './client.js';
 import { archiveSession, timeline, momentTimeline, pastGap, clockText, dayText } from './archive.js';
 import { bookmarkBeside, bookmarkDialog, bookmarkList, readBookmark } from './bookmarks.js';
@@ -89,7 +89,6 @@ const JUMPS = [{ id: 'picture', text: 'Picture', label: 'One picture', key: '' }
   { id: '10m', text: '10 min', label: '10 minutes', ms: 600000 }, { id: '1h', text: '1 h', label: '1 hour', ms: 3600000 }, { id: '1d', text: '1 day', label: '1 day', ms: 86400000 }, { id: 'recording', text: 'Recording', label: '', key: 'Ctrl+' },
   { id: 'bookmark', text: 'Bookmark', label: '', of: 'camera' }, { id: 'bookmarks', text: 'Bookmark', label: '', of: 'view' }];
 const MOST = GRID_AT_MOST; // cameras a group or a selection puts into a grid
-const NO_LIVE = 'Milestone does not allow you to watch this camera live.';
 /** What was shown last is kept per user: the next one who signs in at this browser does not get it. */
 const lastKey = () => `oxc.view.last.${String(S.user || '').toLowerCase()}`;
 const tabsKey = () => `oxc.view.tabs.${String(S.user || '').toLowerCase()}`;
@@ -323,7 +322,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (big !== null) return of(cells[big]) ? cells[big] : null;
     return cells.find(of) || null;
   };
-  const lapse = timeLapse({ camera: lapseCam, exports: exportsOf });
+  const lapse = timeLapse({ camera: lapseCam, masked: (id) => !!cellOf(id)?.player?.privacy.mask, exports: exportsOf });
   const said = h('span', { class: 'vw-said', role: 'status' });
   // The switch sits in a tab that grows out of the bottom edge. Live: it comes when the pointer
   // is near the bottom (or it has the focus) and goes a moment after. Archive: it stays, with the
@@ -1511,9 +1510,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const pass = h('ak-field', { label: 'Password', type: 'password', autocomplete: 'off' });
     return formDialog({
       title: `Lift the privacy mask of ${cam.name}`,
-      body: [h('p', { class: 'ak-ask' }, 'You may not lift privacy masks on this camera. Another user who may approves it with their name and password, for 30 minutes.'), name, pass],
+      body: [h('p', { class: 'ak-ask' }, 'You may not lift privacy masks on this camera. Somebody who may can approve it with their user name and password. It then holds for 30 minutes.'), name, pass],
       primary: { label: 'Approve', run: async () => {
-        if (!name.value.trim() || !pass.value) throw new Error('Type the user name and the password of who approves.');
+        if (!name.value.trim() || !pass.value) throw new Error('Type the user name and the password of the person who approves.');
         await post('privacy/approve', { camera: cam.id, username: name.value.trim(), password: pass.value });
       } },
     }).then((r) => r === 'saved');
@@ -2205,7 +2204,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const cam = exportCam();
     if (!cam || marks.from === null || marks.to === null) return;
     // The cameras shown beside it may go into the same export.
-    if (await exportsOf.ask(cam, marks.from, marks.to, cells.map((c) => c.cam).filter((c) => c?.export))) { marks = { from: null, to: null }; paintMarks(); }
+    const masked = new Set(cells.filter((c) => c.player?.privacy.mask).map((c) => c.cam.id));
+    if (await exportsOf.ask(cam, marks.from, marks.to, cells.map((c) => c.cam).filter((c) => c?.export), masked)) { marks = { from: null, to: null }; paintMarks(); }
   }
 
   // ---------- bookmarks (AGENTS.md 4.5)

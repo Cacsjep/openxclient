@@ -17,6 +17,7 @@ use super::devadmin::{follow, lost, unknown};
 use super::events::{guid, used_by};
 use super::viewing::{camera_id, may};
 use super::{bad, conflict, done, fail, gone, name_of, not_found, not_too_often, note, shown, ApiError, App, Me, Who, NAME_AT_MOST, R};
+use crate::milestone::MsError;
 use crate::sysstatus::CamState;
 
 const CHANGES_A_MINUTE: u32 = 60;
@@ -74,8 +75,14 @@ async fn to_change(app: &App, me: &Me, camera: &str) -> Result<(String, String, 
     Ok((id, name, lock))
 }
 
+/// Why the presets or patrolling profiles of a camera were not read. Milestone answers such a reading of a camera
+/// without PTZ with 400.
+pub(super) fn unread(e: MsError) -> ApiError {
+    if e.status == Some(400) { conflict("This camera has no PTZ.") } else { gone("This camera")(e) }
+}
+
 pub(super) async fn read(me: &Me, camera: &str) -> Result<Vec<Value>, ApiError> {
-    let all = me.client.call(Method::GET, &format!("cameras/{camera}/ptzPresets"), None).await.map_err(gone("This camera"))?;
+    let all = me.client.call(Method::GET, &format!("cameras/{camera}/ptzPresets"), None).await.map_err(unread)?;
     Ok(all["array"].as_array().cloned().unwrap_or_default())
 }
 

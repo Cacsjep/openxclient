@@ -1271,16 +1271,19 @@ pub struct SnapshotAsked {
     time: Option<f64>,
 }
 
-/// `POST /api/viewing/snapshot`: the page saved a picture of a camera; written to Activity.
+/// `POST /api/viewing/snapshot`: the page saved a picture of a camera; written to Activity. Only of a picture the user
+/// may see: live, or of a recording.
 pub async fn snapshot(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Json(ask): Json<SnapshotAsked>) -> R {
     let id = camera_id(&ask.camera)?;
     let seen = me.sees(&app, false).await;
     there(&app, &seen, &id).await?;
-    let name = app.live.name(&id).await;
     let of = match ask.time.filter(|t| t.is_finite() && *t > 0.0).and_then(|t| chrono::DateTime::from_timestamp_millis(t as i64)) {
-        Some(at) => format!("recording of {}", crate::models::moment(at.timestamp_millis())),
-        None => "live picture".to_string(),
+        Some(at) if may(&seen, &id, |s| &s.playback) => format!("recording of {}", crate::models::moment(at.timestamp_millis())),
+        Some(_) => return Err(fail(StatusCode::FORBIDDEN, NO_PLAYBACK)),
+        None if may(&seen, &id, |s| &s.live) => "live picture".to_string(),
+        None => return Err(fail(StatusCode::FORBIDDEN, super::NO_LIVE)),
     };
+    let name = app.live.name(&id).await;
     app.store.audit(&who, "Snapshot taken", &format!("{name}: {of}"), true);
     done()
 }

@@ -194,7 +194,7 @@ fn words(p: &Profile, presets: &[Value]) -> Vec<(&'static str, String)> {
 }
 
 async fn read(me: &Me, camera: &str) -> Result<Vec<Value>, ApiError> {
-    let all = me.client.call(Method::GET, &format!("cameras/{camera}/patrollingProfiles"), None).await.map_err(gone("This camera"))?;
+    let all = me.client.call(Method::GET, &format!("cameras/{camera}/patrollingProfiles"), None).await.map_err(presets::unread)?;
     Ok(all["array"].as_array().cloned().unwrap_or_default())
 }
 

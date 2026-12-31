@@ -29,6 +29,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Fixed
 
+- **Operators**: A camera you may play back but not watch live shows its recordings in Live, a closed alarm is no longer assigned or re-prioritised, an alarm without a recording of its moment says so, the export dialog names cameras with a privacy mask, and refusals for a missing right say so plainly.
 - **Old values are marked**: Values and connector states that can no longer be read are dimmed instead of looking current.
 - **XRules**: A rule paused by a flood of events still carries out what comes after a wait, one busy rule no longer fills the log and Activity, a write to a device that is not connected fails at once, and editing is no longer disturbed by a save or a failing connector.
 - **Viewing**: An alarm the open alarm view does not show is announced again, replacing an object model leaves search and watches on, and exports, time-lapses and object searches get past a slow close or a dropped connection.

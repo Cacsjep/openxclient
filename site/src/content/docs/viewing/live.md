@@ -176,7 +176,7 @@ passwords count as wrong sign-ins. You cannot approve for yourself. Activity the
 ("Privacy mask lifted", with the camera). Recordings played in a live cell are masked but cannot be lifted
 there: open the Archive for that.
 
-A camera with a privacy mask is not [exported](../export/).
+A camera with a privacy mask is [exported](../export/) in the XProtect format only; the export dialog says so.
 
 ## Not built
 

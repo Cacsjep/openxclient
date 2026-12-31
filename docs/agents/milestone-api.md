@@ -1074,6 +1074,9 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
 - `GET cameras/<id>/ptzPresets`: 200 with an empty list on a PTZ camera without presets. A preset has `name`,
   `description`, `locked`, `pan` and `tilt` (−1 to 1), `zoom` (0 to 1), all `canSet:true`, and read-only
   `defaultPreset`, `devicePreset`, `devicePresetInternalId`.
+- [M] On a camera without PTZ the `GET` answers 400 "The device does not support PTZ presets.". The product answers any
+  400 to a reading of presets or patrolling profiles with 409 "This camera has no PTZ." ([U] what `patrollingProfiles`
+  itself answers there).
 - `POST` with all six answers at once with `result.id` and `state` "Success". **`PATCH cameras/<id>/ptzPresets/<id>`
   works although the OpenAPI text does not list it, and the id stays**, so rules keep the preset. `DELETE` answers at
   once. No task record. A name of 256 and a description of 1024 characters are kept whole.
@@ -1334,8 +1337,9 @@ or two of their recordings each, one of two cameras, every one lifted again and 
   administrator and as a user with "Create and extend" and "Delete and reduce" every change is taken and read back so
   (header, description, begin earlier and later, end earlier and later, kept longer, shorter and until lifted). A user without
   "Delete and reduce" changes header and description, moves the end later and keeps it longer; an earlier end and a shorter
-  keeping are refused by Milestone (the product answers 502 "Milestone did not change the evidence lock: you may not do this."),
-  the lock stays as it was. [U] a later begin without that right, and what becomes of a lock made elsewhere with Days, Weeks,
+  keeping are refused by Milestone, the lock stays as it was. The product answers Milestone's `Unauthorized` with 403 (a
+  change that shortens the lock: "Milestone does not allow you to shorten this evidence lock."; else, at setting and lifting
+  too, "Milestone did not …: you may not do this."), every other status with 502. [U] a later begin without that right, and what becomes of a lock made elsewhere with Days, Weeks,
   Month or Years, whose end is sent back as `UserDefined`.
 - `MarkedDataSearch` with the cameras, every time filter at 0001-01-01 (none), pages of 500 newest first find the locks of
   those cameras and no bookmark (three bookmarks of a camera stood beside none of its locks); `Indefinite` reads back as such,
@@ -1531,7 +1535,8 @@ Config REST `alarms` (needs the Alarm Manager), with the signed-in user's own lo
   against that list for each alarm; free text is refused; oneself always goes.
 - [M] **What a user who is no administrator needs to see an alarm**: View of the Alarms area, View of its definition **and** Read
   of the item it came from (a role with the first two saw none of the alarms of a user-defined event, with Read of User-defined
-  Events all of them, about a second later).
+  Events all of them, about a second later). The other way is slow: with that right taken away again the alarm was still listed
+  18 minutes later, also for a user made anew in the role; the page says the rule under an empty list.
 - [M] **The alarm service learns of a new role late**: the user of a throwaway role with every right of the Alarms area read the
   alarms at once, but every change was 403 with an empty body (last seen 16 minutes after the role was made) and
   `authorizedRoles` did not name the role, also for an alarm raised after it. 25 minutes after it was made the role was named,

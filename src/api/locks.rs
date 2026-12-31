@@ -45,6 +45,9 @@ const EVIDENCE_LOCK: u8 = 2;
 const ARRAYS: &str = "http://schemas.microsoft.com/2003/10/Serialization/Arrays";
 const NO_ADD: &str = "You may not lock evidence of this camera.";
 const NO_DELETE: &str = "You may not lift the evidence locks of this camera.";
+/// What `outcome` says when Milestone's status is `Unauthorized`.
+const NOT_ALLOWED: &str = "you may not do this";
+const NO_SHORTEN: &str = "Milestone does not allow you to shorten this evidence lock.";
 
 /// One evidence lock as the page gets it; times in milliseconds, `until` null when it never ends.
 #[derive(Debug, PartialEq)]
@@ -138,7 +141,7 @@ fn outcome(reply: &str) -> Result<(), String> {
     let devices: Vec<String> = doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "FaultDevice").filter_map(|n| child(n, "Message")).filter(|m| !m.is_empty()).collect();
     let why = match status.as_str() {
         "FeatureNotLicensed" => "the licence of this system has no evidence locks".to_string(),
-        "Unauthorized" => "you may not do this".to_string(),
+        "Unauthorized" => NOT_ALLOWED.to_string(),
         "MarkedDataNotFound" => "the evidence lock is gone".to_string(),
         "RecorderNotFound" => "the recording server of a camera was not found".to_string(),
         "ManagementServerUnavailable" => "the management server is not available".to_string(),
@@ -147,6 +150,12 @@ fn outcome(reply: &str) -> Result<(), String> {
         other => format!("it answered {other}"),
     };
     Err(if devices.is_empty() { why } else { format!("{why} ({})", devices.join("; ")) })
+}
+
+/// The answer to a change Milestone did not make: 403 when it says the user may not, else 502.
+fn not_done(what: &str, why: String) -> ApiError {
+    let status = if why.starts_with(NOT_ALLOWED) { StatusCode::FORBIDDEN } else { StatusCode::BAD_GATEWAY };
+    fail(status, format!("Milestone did not {what}: {why}."))
 }
 
 /// Whether the user has this right on the camera: an administrator always.
@@ -316,7 +325,7 @@ pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Extens
         let new = Lock { id: uuid::Uuid::new_v4().to_string(), cameras: cameras.clone(), header: header.clone(), description, reference, begin: asked.begin, end: asked.end, created: None, until: asked.until, user: String::new() };
         let inner = marked_data(&new);
         let reply = server_command(&me.client, "MarkedDataCreate", &token, &inner, false).await.map_err(super::refused)?;
-        outcome(&reply).map_err(|why| fail(StatusCode::BAD_GATEWAY, format!("Milestone did not lock the evidence: {why}.")))?;
+        outcome(&reply).map_err(|why| not_done("lock the evidence", why))?;
         locks_of(&reply).into_iter().next().ok_or_else(|| super::refused(MsError::new("Milestone did not say which evidence lock it made")))
     }
     .await;
@@ -371,12 +380,14 @@ pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Extens
     }
     let names = camera_names(&me, &old.cameras).await;
     let was = old.header.clone();
+    // An earlier end, a later begin or kept shorter: what takes the right to delete and reduce.
+    let shortens = asked.end < old.end || asked.begin > old.begin || asked.until.is_some_and(|new| old.until.is_none_or(|had| new < had));
     // The lock goes out whole, what was not changed as it was read. [D] Never run against a Milestone system.
     let new = Lock { header, description, begin: asked.begin, end: asked.end, until: asked.until, ..old };
     let changed = async {
         let inner = marked_data(&new);
         let reply = server_command(&me.client, "MarkedDataUpdate", &token, &inner, false).await.map_err(super::refused)?;
-        outcome(&reply).map_err(|why| fail(StatusCode::BAD_GATEWAY, format!("Milestone did not change the evidence lock: {why}.")))
+        outcome(&reply).map_err(|why| if shortens && why.starts_with(NOT_ALLOWED) { fail(StatusCode::FORBIDDEN, NO_SHORTEN) } else { not_done("change the evidence lock", why) })
     }
     .await;
     note(&app, &who, "Evidence lock changed", &format!("{names}: “{was}”; {}", words.join(", ")), &changed);
@@ -395,7 +406,7 @@ pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Extens
     let names = camera_names(&me, &old.cameras).await;
     let lifted = async {
         let reply = server_command(&me.client, "MarkedDataDelete", &token, &format!("<markedDataIds>{}</markedDataIds>", guids(std::slice::from_ref(&old.id))), false).await.map_err(super::refused)?;
-        outcome(&reply).map_err(|why| fail(StatusCode::BAD_GATEWAY, format!("Milestone did not lift the evidence lock: {why}.")))
+        outcome(&reply).map_err(|why| not_done("lift the evidence lock", why))
     }
     .await;
     note(&app, &who, "Evidence lock lifted", &format!("{names}: “{}”, {} to {}", old.header, crate::models::moment(old.begin), crate::models::moment(old.end)), &lifted);
