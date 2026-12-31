@@ -1016,7 +1016,7 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   `PTZMoveStop`, `PTZMoveHome`, `PTZCenter`, `PTZGetAbsolutePosition`. Known but unused: `PresetGetList`, `JPEGGetAt*`,
   `PTZRectangle`, `PTZMoveAbsolute` / `Relative`, `PTZReserveSession`.
 - **Manual recording** (`command.rs`; the XRules action `xrecord.rs` with the service account, the record button of a live
-  camera in `api\viewing.rs` with the user's own token, [U] never run with a user's token): `StartManualRecording`, `StopManualRecording` and `IsManualRecording`, each with
+  camera in `api\viewing.rs` with the user's own token: [M] 2026 R2, 2026-12-31, a user with both rights starts and stops, one without "Stop manual recording" is refused by the product before anything is sent): `StartManualRecording`, `StopManualRecording` and `IsManualRecording`, each with
   `<deviceIds><guid>…</guid></deviceIds>`. [M] 2026 R2, 2026-12-29 (the shape from the recorder's own WSDL, the calls on a
   test camera with the service account): start and stop answer a `ManualRecordingResult` a device (`DeviceId`, `ResultCode`,
   `Message`), 0 when it was done, also a stop while none is on; `IsManualRecording` says true after a start and
@@ -1330,9 +1330,13 @@ or two of their recordings each, one of two cameras, every one lifted again and 
   (`ServerCommandService` class reference) gives it the parameters of `MarkedDataCreate`, same names, types and order, and
   the same `MarkedDataResult`. The product sends the lock whole: its id, its cameras and its reference as read, begin, tag
   time = begin, end, header, description, type 2, `useRetention` true, and `retentionExpire` with `Indefinite` or `UserDefined`
-  as at setting one. [U] all of it against a system: that the update is taken so, what it answers, what is refused without
-  "Delete and reduce" (a shortening), and what becomes of a lock made elsewhere with Days, Weeks, Month or Years, whose end is
-  sent back as `UserDefined`.
+  as at setting one. [M] 2026 R2 (2026-12-31, through the product on throwaway locks of a test camera, each lifted again): as an
+  administrator and as a user with "Create and extend" and "Delete and reduce" every change is taken and read back so
+  (header, description, begin earlier and later, end earlier and later, kept longer, shorter and until lifted). A user without
+  "Delete and reduce" changes header and description, moves the end later and keeps it longer; an earlier end and a shorter
+  keeping are refused by Milestone (the product answers 502 "Milestone did not change the evidence lock: you may not do this."),
+  the lock stays as it was. [U] a later begin without that right, and what becomes of a lock made elsewhere with Days, Weeks,
+  Month or Years, whose end is sent back as `UserDefined`.
 - `MarkedDataSearch` with the cameras, every time filter at 0001-01-01 (none), pages of 500 newest first find the locks of
   those cameras and no bookmark (three bookmarks of a camera stood beside none of its locks); `Indefinite` reads back as such,
   a `UserDefined` end as sent. The service reads further pages until one is not full or its last lock begins more than 31
