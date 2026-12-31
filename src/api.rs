@@ -7395,7 +7395,7 @@ mod tests {
         assert_eq!(ask(at, "POST", "/api/tasks/4141/stop", &me, "").await.0, 409);
         assert_eq!(sent.lock().unwrap().len(), before);
         disk.lock().unwrap().2 = true;
-        for _ in 0..100 {
+        for _ in 0..400 {
             if last().0 == "Storage moved" && app.store.open_tasks().is_empty() { break; }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }

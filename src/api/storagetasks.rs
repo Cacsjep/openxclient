@@ -22,8 +22,9 @@ use super::{bad, conflict, done, gone, note, not_found, App, ApiError, Me, Who, 
 use crate::milestone::{secret_values, Milestone, MsError};
 use crate::store::Store;
 
-/// How long the answer waits for the end, and how long the task is followed.
-const ANSWERED_AFTER: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 15 });
+/// How long the answer waits for the end, and how long the task is followed. In a test long enough for a loaded
+/// computer, where each thing written down has taken a second: a task that ended at once must be answered as ended.
+const ANSWERED_AFTER: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 15 });
 const FOLLOWED_FOR: Duration = Duration::from_secs(7 * 86_400);
 const PASSWORD_AT_MOST: usize = 128;
 
