@@ -127,6 +127,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `command.rs` | `RecorderCommandService` (SOAP on the recorder): timeline, sequences, PTZ moves, going to a preset, position; fault numbers to sentences. `oldest_recording` and `newest_recording` are the calls with the token of the service (statistics, the recordings report, 6.13); they write no log line. |
 | `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; when a cell that failed dials again (`Ended::Failed`, 2.6); `refuse_without_reason`. |
 | `sound.rs` | The sound of the microphone Milestone relates to a camera, live and recorded: which one it is for a user (`Sounds::microphone`), one socket and one recorder connection per listener (4 a user), G.711 made into PCM (`playable`), AAC passed on (6.12). |
+| `speak.rs` | Talking through the speaker Milestone relates to a camera: which one it is for a user (`Speaks::speaker`), one socket and one recorder connection per talk (2 a user, 5 minutes), the page's PCM wrapped into audio packets and sent with the speak requests of the ImageServer protocol, written by hand on one kept connection (6.12). |
 | `soundtrack.rs` | The sound of an exported file (6.13): packets of a microphone as one track without holes (`Track`), AAC as it is, all else as FLAC; the set-up of both for Matroska and MP4. |
 | `port.rs` | The port of the page: which ports are allowed (`checked`), the setting `port` (`stored`, `set`), the listener at the start (`at_start`: the stored port, else that of `--listen`), the change while it runs (`Port::change_over`, `serve`, 2.6), the time limit for the head of a request. Every listener is made by `bind`, with its address for itself alone (2.4). |
 | `privacy.rs` | Privacy masks (6.12): the `PrivacyMask` header of a recording server (`from_header`, `stored_level`) and the mask of Config REST (`from_rest`), which one holds (`settle`), the words for the page (`word`, `lift_word`), the masks of Config REST kept (`Masks`), `LIFT_FOR`, `MayLift`, lifts approved by another user (`Approvals`, `APPROVED_FOR`). |
@@ -207,6 +208,8 @@ random numbers come from ring).
 | `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stateWord(row)` (a camera's state with icon and word), `stats`, `sharpen(z)` (more canvas pixels while zoomed); `liveTiles`, a grid of tiles that follows its rows. |
 | `zoom.js` | Digital zoom of a cell (`zoomer`), a CSS transform kept as scale and middle; wheel, pinch, a rectangle drawn by dragging (4.5). |
 | `sound.js` | Plays what `sound.rs` sends with WebAudio (`listen`): live, or along with the clock of an archive session (4.5.5). |
+| `speak.js` | Talking through a camera's speaker (`talk`): the browser's microphone as 8000 Hz mono PCM of 16 bits over the socket `api/speak/<camera>`; `resampler`, `pieces` and `pcm` are checked by `tools\speak-check.mjs` (4.5.5). |
+| `speak-worklet.js` | The AudioWorklet that hands the microphone's samples to `speak.js`. |
 | `stats.js` | `tally()` (a few additions per picture, always on, one per player) and `meter()` (rates, read once a second, only while statistics show). |
 | `chime.js` | The sound of a new alarm, made with WebAudio (no file): `chime()` once, silent when the browser holds sound back; `chimeFor(ids)` unless a window of this browser played it for these alarms (`oxc.alarms.heard`, the last 200 ids). |
 | `client.js` | Settings of this browser (`client`, `onClient`, `setClient`, `openSettings`, `theme()`, `setTheme`, `client.keys`, `comboOf(event)` writes a press as "Ctrl+Shift+K", `refused`; 4.5). |
@@ -1026,6 +1029,7 @@ copy holds does not call it: a user's own new password at the sign-in (`set_own_
 | Device licence use | server | 60 s | changes |
 | Camera places, pictures (`live.rs`) | camera | 5 min, 10 min | an unreachable recorder (places) |
 | Microphones related to a camera; whether a user may read one, and its name (`sound.rs`) | camera; user and microphone | 5 min, 4096 each | changes |
+| Speakers related to a camera; whether a user may read one, and its name (`speak.rs`) | camera; user and speaker | 5 min, 4096 each | changes |
 | Metadata devices related to a camera; whether a user may play one, whether it is enabled and recorded; devices a recording server has nothing of (`metasearch.rs`) | camera; user and device; device | 5 min, 4096 each | changes |
 | Privacy masks of Config REST (`privacy::Masks`, `Live::stored_mask`); the one a live or archive connection holds (`live::Stored`) | camera; connection | 5 min (a failure 15 s), 4096 cameras; 60 s (`mask_recheck`), then read anew | changes |
 | Lifts of a privacy mask approved by another user (`privacy::Approvals`) | session and camera | 31 min (`APPROVED_FOR`), 1000 at most (the oldest go first) | time (a sign-out leaves it unused: keyed by the session) |

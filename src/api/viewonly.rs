@@ -68,6 +68,7 @@ const OPEN: &[(&str, &str)] = &[
     ("GET", "/api/live/{camera}"),
     ("GET", "/api/viewing/sound"),
     ("GET", "/api/sound/{camera}"),
+    ("GET", "/api/speak/{camera}"),
     ("GET", "/api/archive"),
     ("GET", "/api/archive/objects"),
     ("GET", "/api/archive/sequence"),

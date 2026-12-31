@@ -1987,7 +1987,16 @@ impl Milestone {
 
     /// The name of a microphone that is enabled and that this login may read; None for any other.
     pub async fn microphone(&self, id: &str) -> Res<Option<String>> {
-        match self.look_up(&format!("microphones/{id}")).await {
+        self.usable_name("microphones", id).await
+    }
+
+    /// The same of a speaker.
+    pub async fn speaker(&self, id: &str) -> Res<Option<String>> {
+        self.usable_name("speakers", id).await
+    }
+
+    async fn usable_name(&self, kind: &str, id: &str) -> Res<Option<String>> {
+        match self.look_up(&format!("{kind}/{id}")).await {
             Ok(v) if v["data"]["enabled"] == false => Ok(None),
             Ok(v) => Ok(Some([s(&v["data"], "displayName"), s(&v["data"], "name")].into_iter().find(|n| !n.is_empty()).unwrap_or_else(|| id.to_string()))),
             Err(e) if matches!(e.status, Some(403 | 404)) => Ok(None),
@@ -2565,6 +2574,17 @@ impl Milestone {
     pub(crate) async fn may_hear(&self, microphone: &str, recorded: bool) -> Res<bool> {
         let allowed = self.allowed("microphones", &["GENERIC_READ", if recorded { "PLAYBACK" } else { "LISTEN" }]).await?;
         Ok(allowed.is_none_or(|ids| ids.contains(&microphone.to_lowercase())))
+    }
+
+    /// Whether this login may talk through a speaker now. An error is "not known".
+    pub(crate) async fn may_speak(&self, speaker: &str) -> Res<bool> {
+        Ok(self.speakable().await?.is_none_or(|ids| ids.contains(&speaker.to_lowercase())))
+    }
+
+    /// The speakers this login may talk through now (ids in small letters); none for an administrator,
+    /// who may through all. [M] 2026 R2: the security namespace of speakers has the action `SPEAK`.
+    pub(crate) async fn speakable(&self) -> Res<Option<std::collections::HashSet<String>>> {
+        self.allowed("speakers", &["GENERIC_READ", "SPEAK"]).await
     }
 
     /// Whether this login may play what a metadata device recorded, and with `sequences` look up where it

@@ -160,6 +160,8 @@ jobs:
         run: node tools/xrules-check.mjs
       - name: The text of a forum post
         run: node tools/editor-check.mjs
+      - name: The microphone's samples for a speaker
+        run: node tools/speak-check.mjs
 
   site:
     name: website (both builds)

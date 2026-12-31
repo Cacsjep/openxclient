@@ -483,6 +483,8 @@ pub struct AppState {
     pub archive: Arc<crate::archive::Archive>,
     /// The microphones that are listened to.
     pub sounds: Arc<crate::sound::Sounds>,
+    /// The speakers that are talked through.
+    pub speaks: Arc<crate::speak::Speaks>,
     pub searches: Arc<crate::metasearch::Searches>,
     pub object_searches: Arc<crate::objectsearch::ObjectSearches>,
     /// Recordings that are written to files, and the files that wait for their download.
@@ -3994,6 +3996,7 @@ pub fn routes() -> Router<App> {
         .route("/api/archive", get(viewing::archive))
         .route("/api/viewing/sound", get(viewing::microphones))
         .route("/api/sound/{camera}", get(viewing::sound))
+        .route("/api/speak/{camera}", get(viewing::speak))
         .route("/api/archive/sequence", get(viewing::sequence))
         .route("/api/bookmarks", get(bookmarks::list).post(bookmarks::create))
         .route("/api/bookmarks/beside", get(bookmarks::beside))
@@ -4397,6 +4400,7 @@ mod tests {
             archive: crate::archive::Archive::new(live.clone()),
             exports: crate::export::Exports::new(live.clone(), std::env::temp_dir().join(format!("oxc-test-exports-{name}"))),
             sounds: crate::sound::Sounds::new(live.clone()),
+            speaks: crate::speak::Speaks::new(live.clone()),
             searches: crate::metasearch::Searches::new(live.clone()),
             object_searches: crate::objectsearch::ObjectSearches::new(live.clone()),
             ptz: crate::ptz::Ptz::new(live.clone()),
@@ -4609,7 +4613,7 @@ mod tests {
             let licence = path.starts_with("/api/licenses") && method != "GET";
             let file = path.ends_with("/csv") || path.ends_with("/pdf") || path.ends_with("/file") || path.ends_with("/video") || path.ends_with("/picture") || path.ends_with("/export")
                 || ["/api/reports/{id}/{kind}", "/api/settings/report/{id}"].contains(&path) || path.starts_with("/api/viewing/maptiles/") || path.starts_with("/api/viewing/mapassets/");
-            let socket = ["/api/live/{camera}", "/api/archive", "/api/sound/{camera}", "/api/ptz/{camera}", "/api/archive/search", "/api/archive/objects", "/api/wall", "/api/xrules/live", "/api/viewing/forums/live"].contains(&path);
+            let socket = ["/api/live/{camera}", "/api/archive", "/api/sound/{camera}", "/api/speak/{camera}", "/api/ptz/{camera}", "/api/archive/search", "/api/archive/objects", "/api/wall", "/api/xrules/live", "/api/viewing/forums/live"].contains(&path);
             let keyed = path.starts_with("/api/tiles/") || path.ends_with("/local/external");
             assert!(!(signs_in || guarded || licence || file || socket || keyed), "{}: {method} {path} is never a tool", tool.name);
         }
@@ -9504,6 +9508,58 @@ mod tests {
         // Another site, and a camera the user may not see.
         assert_eq!(open(CAM1, "?recorded=1", "http://other.example".into()).await, 403);
         assert_eq!(open(CAM2, "?recorded=1", own).await, 403);
+    }
+
+    #[tokio::test]
+    async fn talking_through_a_speaker_needs_the_live_right_a_speaker_and_the_right_to_speak() {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        use tokio_tungstenite::tungstenite::Error as WsError;
+        const SPEAKER: &str = "dddddddd-0000-4000-8000-000000000003";
+        const UNSEEN: &str = "cccccccc-0000-4000-8000-000000000009";
+        let mask = Arc::new(std::sync::atomic::AtomicU64::new(1));
+        let says = mask.clone();
+        let milestone = stand_in(move |head, _| {
+            let path = head.split(' ').nth(1).unwrap_or("");
+            let rest = path.trim_start_matches("/api/rest/v1/");
+            match rest {
+                "/API/IDP/connect/token" => (200, TOKEN.into()),
+                "sites" => (200, json!({ "array": [{ "name": "Site" }] }).to_string()),
+                "securitynamespaces" => {
+                    let of = |kind: &str, action: &str| json!({ "id": format!("ns-{kind}"), "resourceType": kind, "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": action, "securityMask": 2 }] });
+                    (200, json!({ "array": [of("cameras", "VIEW_LIVE"), of("speakers", "SPEAK")] }).to_string())
+                }
+                "effectivePermissions/ns-cameras" => (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [{ "id": CAM1, "mask": 3 }, { "id": CAM2, "mask": 3 }] } }).to_string()),
+                "effectivePermissions/ns-speakers" => (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [{ "id": SPEAKER, "mask": says.load(std::sync::atomic::Ordering::SeqCst) }] } }).to_string()),
+                _ if rest.starts_with(&format!("cameras/{CAM1}/clientSettings")) => (200, json!({ "array": [{ "related": [{ "type": "speakers", "id": SPEAKER }] }] }).to_string()),
+                _ if rest.starts_with(&format!("cameras/{CAM2}/clientSettings")) => (200, json!({ "array": [{ "related": [] }] }).to_string()),
+                _ if rest.starts_with(&format!("speakers/{SPEAKER}")) => (200, json!({ "data": { "id": SPEAKER, "name": "Gate horn", "enabled": true } }).to_string()),
+                _ => (404, String::new()),
+            }
+        });
+        let (app, at) = served("speak-rights", Some(&milestone), true).await;
+        sign_in(&app, "ann-tok", "ann", false, &milestone);
+        let open = |camera: &'static str, origin: String| async move {
+            let mut request = format!("ws://{at}/api/speak/{camera}").into_client_request().unwrap();
+            request.headers_mut().insert("Origin", origin.parse().unwrap());
+            request.headers_mut().insert("Cookie", "oxc_session=ann-tok".parse().unwrap());
+            match tokio_tungstenite::connect_async(request).await {
+                Ok(_) => 101,
+                Err(WsError::Http(response)) => response.status().as_u16(),
+                Err(e) => panic!("{e}"),
+            }
+        };
+        let own = format!("http://{at}");
+        let me = [("Cookie", "oxc_session=ann-tok")];
+        // Read alone is not enough to speak.
+        assert_eq!(open(CAM1, own.clone()).await, 403);
+        assert_eq!(ask_json(at, "GET", &format!("/api/viewing/sound?cameras={CAM1},{CAM2}"), &me, "").await, (200, json!({ "microphones": {}, "speakers": {} })));
+        mask.store(1 | 2, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(open(CAM1, own.clone()).await, 101);
+        assert_eq!(ask_json(at, "GET", &format!("/api/viewing/sound?cameras={CAM1},{CAM2}"), &me, "").await, (200, json!({ "microphones": {}, "speakers": { CAM1: "Gate horn" } })));
+        // Another site, a camera without a speaker, and one the user may not watch.
+        assert_eq!(open(CAM1, "http://other.example".into()).await, 403);
+        assert_eq!(open(CAM2, own.clone()).await, 404);
+        assert_eq!(open(UNSEEN, own).await, 403);
     }
 
     #[tokio::test]

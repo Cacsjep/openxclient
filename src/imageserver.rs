@@ -170,8 +170,8 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-/// The text of `<tag>…</tag>`, whatever case the tag is written in.
-fn tag(xml: &str, name: &str) -> Option<String> {
+/// The text of `<tag>…</tag>`, whatever case the tag is written in; `name` is given in small letters.
+pub(crate) fn tag(xml: &str, name: &str) -> Option<String> {
     let low = xml.to_ascii_lowercase();
     let open = format!("<{name}>");
     let from = low.find(&open)? + open.len();
@@ -385,6 +385,27 @@ impl Framer {
         };
         Ok(Some(Event::Frame { codec, key, timestamp_ms, data }))
     }
+}
+
+/// A GenericByteData audio stream packet around one piece of sound, as a speaker takes it ([D]);
+/// `sequence` counts the packets.
+pub fn sound_packet(sound: &Sound, sequence: u16) -> Vec<u8> {
+    let width = (usize::from(sound.bits / 8) * usize::from(sound.channels)).max(1);
+    let mut out = Vec::with_capacity(SOUND_HEADER + sound.data.len());
+    out.extend_from_slice(&[0x00, 0x20]);
+    out.extend_from_slice(&((SOUND_HEADER + sound.data.len()) as u32).to_be_bytes());
+    out.extend_from_slice(&sound.codec.to_be_bytes());
+    out.extend_from_slice(&sequence.to_be_bytes());
+    out.extend_from_slice(&[0, 0]);
+    out.extend_from_slice(&sound.timestamp_ms.to_be_bytes());
+    // Samples of each channel.
+    out.extend_from_slice(&((sound.data.len() / width) as u32).to_be_bytes());
+    out.extend_from_slice(&[sound.channels, sound.bits]);
+    out.extend_from_slice(&sound.rate.to_be_bytes());
+    out.extend_from_slice(&sound.sub.to_be_bytes());
+    out.extend_from_slice(&[0; 10]);
+    out.extend_from_slice(&sound.data);
+    out
 }
 
 // ---------- the requests
@@ -727,18 +748,7 @@ pub mod samples {
 
     /// A GenericByteData audio stream packet, after Milestone's documentation.
     pub fn sound(codec: u16, sub: u16, rate: u32, time: u64, payload: &[u8]) -> Vec<u8> {
-        let mut out = vec![0x00, 0x20];
-        out.extend_from_slice(&((payload.len() + 42) as u32).to_be_bytes());
-        out.extend_from_slice(&codec.to_be_bytes());
-        out.extend_from_slice(&[0, 7, 0, 0]);
-        out.extend_from_slice(&time.to_be_bytes());
-        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-        out.extend_from_slice(&[1, 16]);
-        out.extend_from_slice(&rate.to_be_bytes());
-        out.extend_from_slice(&sub.to_be_bytes());
-        out.extend_from_slice(&[0; 10]);
-        out.extend_from_slice(payload);
-        out
+        super::sound_packet(&super::Sound { codec, sub, channels: 1, bits: 16, rate, timestamp_ms: time, data: payload.to_vec().into() }, 7)
     }
 
     /// A GenericByteData metadata packet, as a real XProtect 26.2 sent it.

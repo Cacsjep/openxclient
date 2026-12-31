@@ -112,6 +112,7 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("GET", "/api/viewing/objecttools", "what the page needs to offer the object search"),
     ("GET", "/api/viewing/objecttools/model", "a file"),
     ("GET", "/api/sound/{camera}", "a socket"),
+    ("GET", "/api/speak/{camera}", "a socket"),
     ("GET", "/api/live/{camera}", "a socket"),
     ("GET", "/api/wall", "a socket"),
     ("GET", "/api/ptz/{camera}", "a socket"),

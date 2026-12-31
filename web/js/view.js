@@ -21,6 +21,7 @@ import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReas
 import { ptzLayer, PRESET, MOVE } from './ptz.js';
 import { presetMenu } from './presets.js';
 import { listen } from './sound.js';
+import { talk } from './speak.js';
 import { zoomer } from './zoom.js';
 import { meter } from './stats.js';
 import { exportsCenter, lengthText } from './exports.js';
@@ -50,6 +51,7 @@ const I = {
   // A camera that is heard, and one that is not (Material Design Icons "volume-high", "volume-off").
   heard: svg('M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z'),
   mute: svg('M12,4L9.91,6.09L12,8.18M4.27,3L3,4.27L7.73,9H3V15H7L12,20V13.27L16.25,17.53C15.58,18.04 14.83,18.46 14,18.7V20.77C15.38,20.45 16.63,19.82 17.68,18.96L19.73,21L21,19.73L12,10.73M19,12C19,12.94 18.8,13.82 18.46,14.64L19.97,16.15C20.62,14.91 21,13.5 21,12C21,7.72 18,4.14 14,3.23V5.29C16.89,6.15 19,8.83 19,12M16.5,12C16.5,10.23 15.5,8.71 14,7.97V10.18L16.45,12.63C16.5,12.43 16.5,12.21 16.5,12Z'),
+  mic: ic('mic'),
   camera: svg('M17,10.5V7A1,1 0 0,0 16,6H4A1,1 0 0,0 3,7V17A1,1 0 0,0 4,18H16A1,1 0 0,0 17,17V13.5L21,17.5V6.5L17,10.5Z'),
   move: MOVE,
   ptz: svg('M12,8A4,4 0 0,1 16,12A4,4 0 0,1 12,16A4,4 0 0,1 8,12A4,4 0 0,1 12,8M3.05,13H1V11H3.05C3.5,6.83 6.83,3.5 11,3.05V1H13V3.05C17.17,3.5 20.5,6.83 20.95,11H23V13H20.95C20.5,17.17 17.17,20.5 13,20.95V23H11V20.95C6.83,20.5 3.5,17.17 3.05,13M12,5A7,7 0 0,0 5,12A7,7 0 0,0 12,19A7,7 0 0,0 19,12A7,7 0 0,0 12,5Z'),
@@ -1265,7 +1267,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
 
   // ---------- sound: one camera is heard at a time
-  const mics = new Map(); // camera → { name (null: none to hear), at }
+  const mics = new Map(); // camera → { name (null: none to hear), speaker (null: none to talk through), at }
   let hear = null; // { camera, index, source, player }: what is heard, `source` null is live
   const soundOf = (c) => (mode === 'archive' ? (c.player ? session : undefined) : c.own ? c.own.session : c.cam.live ? null : undefined);
   function hearNo() { hear?.player.stop(); hear = null; }
@@ -1295,7 +1297,22 @@ export function mountViewing({ tools, target = '', configure = null }) {
       }
       else hear.index = c.index;
     }
+    if (talking && (dead || !cells.some((c) => c.cam?.id === talking.camera && soundOf(c) === null))) talkNo();
     if (!dead) paintSound();
+  }
+  // ---------- talking: through one speaker at a time, and only beside a live picture
+  let talking = null; // { camera, ready, player }
+  function talkNo() { const t = talking; talking = null; t?.player.stop(); }
+  function talkCell(c) {
+    talkNo();
+    const mine = { camera: c.cam.id, ready: false };
+    talking = mine; // before it begins: it may end at once
+    mine.player = talk({ camera: c.cam.id, onState: (state, text) => {
+      if (talking !== mine) return;
+      if (state === 'ready') mine.ready = true;
+      else if (state === 'ended') { talking = null; if (text) toast(`${c.cam.name}: ${text}`, { kind: 'warn' }); }
+      paintSound();
+    } });
   }
   let offered = null; // the camera whose recorded sound was switched on by itself: once, so that switching it off lasts
   /** The recordings of the only camera shown are heard without a press (owner's wish); with more cameras, and live, the button decides. */
@@ -1319,17 +1336,26 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (b.dataset.tip !== tip) { b.innerHTML = on ? I.heard : I.mute; b.dataset.tip = tip; b.setAttribute('aria-label', tip); }
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', String(on));
+      const t = c.box.querySelector('.vw-tool.talk');
+      const mine = talking?.camera === c.cam.id;
+      const lit = mine && talking.ready;
+      const says = lit ? 'Stop talking' : mine ? 'Opening the microphone…' : 'Talk through the speaker';
+      // Stays while talking even when the speaker is no longer known: it is the way to stop.
+      t.hidden = soundOf(c) !== null || !(mine || mics.get(c.cam.id)?.speaker);
+      if (t.dataset.tip !== says) { t.dataset.tip = says; t.setAttribute('aria-label', says); }
+      t.classList.toggle('on', lit);
+      t.setAttribute('aria-pressed', String(lit));
     }
   }
-  /** Asks which of the cameras shown have a microphone (Milestone's related devices); what is known counts for five minutes. */
+  /** Asks which of the cameras shown have a microphone or a speaker to talk through (Milestone's related devices); what is known counts for five minutes. */
   function readMics() {
     const ids = [...new Set(cells.filter((c) => c.cam).map((c) => c.cam.id))].filter((id) => !(performance.now() - mics.get(id)?.at < 300000));
     if (!ids.length) return;
     const at = performance.now();
-    for (const id of ids) mics.set(id, { name: mics.get(id)?.name || null, at });
+    for (const id of ids) mics.set(id, { name: mics.get(id)?.name || null, speaker: mics.get(id)?.speaker || null, at });
     get(`viewing/sound?cameras=${ids.join(',')}`).then((got) => {
       if (dead) return;
-      for (const id of ids) mics.set(id, { name: got.microphones[id] || null, at });
+      for (const id of ids) mics.set(id, { name: got.microphones[id] || null, speaker: got.speakers?.[id] || null, at });
       paintSound();
     }, () => { for (const id of ids) mics.delete(id); }); // asked again with the next change of the grid
   }
@@ -1683,6 +1709,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         tool(I.snapshot, 'Save this picture as a file', () => snapshot(c), ' shot'),
         mode === 'live' && c.cam.live ? (c.watch = watchCell(c, tool)).button : null,
         tool(I.mute, 'Switch the sound on', () => { if (hear?.camera === c.cam.id) hearNo(); else hearCell(c); paintSound(); }, ' sound'),
+        tool(I.mic, 'Talk through the speaker', () => { if (talking?.camera === c.cam.id) talkNo(); else talkCell(c); paintSound(); }, ' talk'),
         liftTool(c, tool),
         mode === 'live' && c.cam.playback ? tool(I.replay, 'Play the recordings of this camera', () => replay(c), ' replay') : null,
         mode === 'live' && c.cam.move && c.live ? tool(I.move, 'PTZ control', (b) => togglePtz(c, b), ' steer') : null,

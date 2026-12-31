@@ -162,6 +162,7 @@ node tools\examples-check.mjs              # what the assistant offers to be ask
 node tools\objects-check.mjs               # what is reckoned about an object model's output (detect.js)
 node tools\xrules-check.mjs                # XRules nodes in the page: typed secrets, marked values (xsecret.js, xcheck.js)
 node tools\editor-check.mjs                # the text of a forum post: blocks and back (editor.js)
+node tools\speak-check.mjs                 # the microphone's samples made into what a speaker takes (speak.js)
 
 # site (documentation); scripts of dependencies never run
 cd site; npm ci --ignore-scripts; npm audit --audit-level=high; npm run build; npm run build:offline; cd ..
@@ -194,7 +195,7 @@ cargo install cargo-audit --locked; cargo audit
 
 **CI** and **documentation in the product**: 3.1 and 3.2 in `docs\agents\architecture.md`.
 
-**Done means:** `cargo check --locked --all-targets` and `cargo test --locked` pass, `cargo clippy --locked --all-targets` has no warning, `tools\check-agents.ps1` passes, `node --check` passes for every changed module, `node tools\saytext-check.mjs`, `node tools\examples-check.mjs`, `node tools\objects-check.mjs`, `node tools\xrules-check.mjs` and `node tools\editor-check.mjs` pass, the change was seen working in the page (dark and light theme where it has UI), an audit entry exists for every new write, `site\src\data\features.json` matches, and the guide (the file of each topic touched) is updated.
+**Done means:** `cargo check --locked --all-targets` and `cargo test --locked` pass, `cargo clippy --locked --all-targets` has no warning, `tools\check-agents.ps1` passes, `node --check` passes for every changed module, `node tools\saytext-check.mjs`, `node tools\examples-check.mjs`, `node tools\objects-check.mjs`, `node tools\xrules-check.mjs`, `node tools\editor-check.mjs` and `node tools\speak-check.mjs` pass, the change was seen working in the page (dark and light theme where it has UI), an audit entry exists for every new write, `site\src\data\features.json` matches, and the guide (the file of each topic touched) is updated.
 
 **While working, run what the change touches, not everything**: `cargo check`, and only the tests of that part (`cargo test --locked <words of the test names>`, `cargo test --locked --lib privacy::`); clippy and the whole run **once**, on the final state. Several fixes are made first and then built and tested together, not one build per fix. A fix's test is taken out of the fix once with that filter, not with the whole run. Each worktree has a build folder of its own (`CARGO_TARGET_DIR`, outside the repository): in a shared one two trees ran each other's test programs, so a result said nothing. Do not restart a running service or run cargo while another agent works in the same tree unless you were told to.
 

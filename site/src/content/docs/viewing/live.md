@@ -82,6 +82,20 @@ When a camera is the only one shown, its recorded sound is switched on by itself
 - Milestone decides whether you may listen to the microphone, as it does for the camera.
 - G.711, PCM and AAC can be played, G.726 cannot.
 - An [export](../export/#sound) can have the sound too.
+
+## Talking through a speaker
+
+A live camera with a speaker has a **talk** button (a microphone) beside the sound button. Press it and speak: what the
+microphone of your computer hears comes out of the camera's speaker. The button stays lit while the speaker takes
+sound; press it again to stop. The first time, the browser asks whether the page may use the microphone.
+
+- The button shows when Milestone relates an enabled speaker to the camera (**Related speakers** on the
+  [Client tab of the camera](../../guide/camera-settings/)) and your role has **Speak** on that speaker.
+- You talk through one camera at a time. Talking ends when the camera leaves the grid, and by itself after 5 minutes;
+  press the button again to go on.
+- While somebody else talks through the same speaker, Milestone refuses, and the page says so.
+- Every talk is in [Activity](../../guide/activity-log/).
+- It works with live pictures only, and only when the page is opened over HTTPS.
 - Listening is written to [Activity](../../guide/activity-log/) ("Live sound started", "Recorded sound opened").
 
 ## Stream statistics

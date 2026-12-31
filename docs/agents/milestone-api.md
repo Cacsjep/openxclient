@@ -894,8 +894,17 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
 - Which microphone belongs to a camera: `related` of `cameras/<id>/clientSettings`, entries of the type `microphones`.
 - Which cameras another device belongs to: `related` of `<kind>/<id>/clientSettings`, entries of the type `cameras`; read so of
   microphones, speakers and metadata devices [C]; of inputs and outputs, and whether they name any, [U].
-- Talking to a speaker is documented too (the page `audiospeakdevice_support`: connect, initialize, beginspeak, speak, endspeak);
-  not built.
+- **Talking to a speaker (`speak.rs`)** [D] (Milestone's public page "ImageServer - audio speaker requests and responses"; built after it).
+  [M] 2026 R2, 2026-12-31: the owner talked through a real speaker (an intercom) from the page, at the first try: HTTP/1.1 `POST /imageserver?methodcall=<name>` on **one kept connection** to the recording
+  server, the port of video, each with `X-RequestId`: `connect` (`<methodcall><token>…</token></methodcall>`, the user's own token),
+  `initialize` and `beginspeak` (`<methodcall><action>speak</action><devices><device><id>…</id></device></devices></methodcall>`,
+  `beginspeak` with `<exclusive>yes</exclusive>`, which the page says must be yes), one `speak` per piece of sound
+  (`application/x-genericbytedata-octet-stream`: the audio packet above, codec 1 PCM, 8000 Hz, one channel, 16 bits little-endian,
+  which is what Milestone's own client sends), `endspeak`, `uninitialize`. Answers: 200 with no body; 401 and 400 with `errorNumber`
+  20001 are the token (`subErrorNumber` 4: later); 403; 409 with `<errorreason>`; 503. [U] whether every answer has `Content-Length`
+  (one without is refused), how long `initialize` takes (it has the 5 s of a dial), how fast sound may be sent, what a rule's Play
+  audio does to a talk. Which speaker: `related` of the camera's client settings, entries of the type `speakers`. [M] 2026 R2: the
+  security namespace of speakers has the action `SPEAK` ("Speak"), asked with `GENERIC_READ`.
 
 **Recorded metadata (`metadata.rs`)** [M] 2026 R2, 2026-12-20, an AXIS camera:
 

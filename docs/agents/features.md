@@ -189,6 +189,8 @@ The next plan, in this order:
 
 1. Sound of a camera's microphone in Live and Archive: built after Milestone's documentation (6.12), heard live and recorded from
    a real microphone (2026-12-19). Its recordings on the timeline: to be seen against the real system.
+   Talking through the camera's speaker from the page: built after Milestone's documentation (6.12), heard by the owner on a real
+   speaker (2026-12-31); one camera at a time, 5 minutes, never tried: two people on one speaker, a rule's Play audio meanwhile.
 2. Storages moved and encrypted, after a question: built, tried on a storage of our own (2026-12-19, 6.10). Never truncated.
 
 Need to check (owner, 2026-12-19; `plan` `check`): XProtect 2025 R2 and 2025 R3 (2026 stays the supported version until then), search for motion in a part of the picture (documented, 6.13).

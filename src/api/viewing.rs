@@ -941,20 +941,30 @@ pub async fn archive(State(app): State<App>, Extension(Who(who)): Extension<Who>
 
 /// `GET /api/viewing/sound?cameras=id,id`: which of these cameras have a microphone this user may
 /// listen to: the first one Milestone relates to the camera that is enabled and that they may read.
+/// And which have a speaker they may talk through: found the same way, of a camera they may watch
+/// live, and Milestone allows them to speak.
 pub async fn microphones(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
     super::not_too_often(&me.user, "microphones", MICROPHONES_A_MINUTE)?;
     let ids = cameras_asked(q.get("cameras").map_or("", String::as_str))?;
     let seen = me.sees(&app, false).await;
     let asked = ids.into_iter().filter(|id| may(&seen, id, |s| &s.cameras)).map(|id| {
         let (app, me) = (app.clone(), me.clone());
+        let live = may(&seen, &id, |s| &s.live);
         async move {
             let found = app.sounds.microphone(&me.client, &me.user, &id).await;
-            (id, found)
+            let speaker = if live { app.speaks.speaker(&me.client, &me.user, &id).await } else { Ok(None) };
+            (id, found, speaker)
         }
     });
     let found: Vec<_> = futures::StreamExt::collect(futures::StreamExt::buffer_unordered(futures::stream::iter(asked), 4)).await;
     let mut out = serde_json::Map::new();
-    for (id, found) in found {
+    let mut speakers = vec![];
+    for (id, found, speaker) in found {
+        match speaker {
+            Ok(Some(speaker)) => speakers.push((id.clone(), speaker)),
+            Ok(None) => {}
+            Err(e) => crate::warn!("the speaker of a camera could not be read camera={id} {}", crate::log::kv("said", &e.message)),
+        }
         match found {
             Ok(Some((_, name))) => {
                 out.insert(id, json!(name));
@@ -963,7 +973,47 @@ pub async fn microphones(State(app): State<App>, Extension(me): Extension<Me>, Q
             Err(e) => crate::warn!("the microphone of a camera could not be read camera={id} {}", crate::log::kv("said", &e.message)),
         }
     }
-    Ok(Json(json!({ "microphones": out })))
+    // Asked once for all of them. A Milestone that does not answer is no refusal.
+    let speakable = if speakers.is_empty() { None } else { me.client.speakable().await.ok().flatten() };
+    let speakers: serde_json::Map<String, Value> = speakers.into_iter().filter(|(_, (speaker, _))| speakable.as_ref().is_none_or(|ids| ids.contains(speaker))).map(|(camera, (_, name))| (camera, json!(name))).collect();
+    Ok(Json(json!({ "microphones": out, "speakers": speakers })))
+}
+
+const NO_SPEAKER: &str = "Milestone does not allow you to speak through the speaker of this camera";
+
+/// `GET /api/speak/{camera}`: the WebSocket over which the page talks through the speaker of a camera
+/// (speak.rs). The right to watch the camera live and to speak through the speaker are asked here and
+/// again while it runs; it is sent with the user's own token, so the recording server has its say too.
+pub async fn speak(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(camera): Path<String>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+    let id = match camera_id(&camera) {
+        Ok(id) => id,
+        Err(refused) => return refused.into_response(),
+    };
+    if !may(&me.sees(&app, false).await, &id, |s| &s.live) {
+        return fail(StatusCode::FORBIDDEN, super::NO_LIVE).into_response();
+    }
+    let speaker = match app.speaks.speaker(&me.client, &me.user, &id).await {
+        Ok(Some(speaker)) => speaker,
+        Ok(None) => return not_found("A speaker of this camera that you may speak through").into_response(),
+        Err(e) => return fail(StatusCode::BAD_GATEWAY, super::said(&e)).into_response(),
+    };
+    if me.client.may_speak(&speaker.0).await.is_ok_and(|may| !may) {
+        return fail(StatusCode::FORBIDDEN, NO_SPEAKER).into_response();
+    }
+    let token = cookie(&headers);
+    let own = super::presets::token_of(&me);
+    let (app_of, camera, same) = (app.clone(), id.clone(), speaker.0.clone());
+    let allowed: crate::live::Allowed = Arc::new(move || {
+        let (app, me, id, token, same) = (app_of.clone(), me.clone(), camera.clone(), token.clone(), same.clone());
+        Box::pin(async move {
+            me.still_signed_in(&app, token.as_deref())
+                && may(&me.sees(&app, false).await, &id, |s| &s.live)
+                // A Milestone that does not answer is no refusal.
+                && app.speaks.speaker(&me.client, &me.user, &id).await.map_or(true, |now| now.is_some_and(|(now, _)| now == same))
+                && me.client.may_speak(&same).await.unwrap_or(true)
+        })
+    });
+    crate::speak::upgrade(app.speaks.clone(), who, own, id, speaker, &headers, app.secure, allowed, ws)
 }
 
 const NO_MICROPHONE: &str = "Milestone does not allow you to listen to the microphone of this camera";
