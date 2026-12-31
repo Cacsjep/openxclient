@@ -561,7 +561,9 @@ fn handed(read: &[Shown], within: u32, at: i64) -> [Picked; 2] {
                 _ => (1, 0, "could not be read".to_string()),
             };
             // The names are Milestone's: one line, so that each address keeps its own.
-            (rank, left, format!("{} ({}): {said}", crate::xhttp::picked(&s.names.join(", ")), s.address))
+            let names = crate::xhttp::picked(&s.names.join(", "));
+            // The page's own certificate has no address.
+            (rank, left, if s.address.is_empty() { format!("{names}: {said}") } else { format!("{names} ({}): {said}", s.address) })
         })
         .collect();
     lines.sort_by_key(|(rank, left, _)| (*rank, *left));
@@ -2601,10 +2603,11 @@ mod tests {
             certificate("Far", 300),
             Shown { names: vec!["Quiet".into()], address: "https://vms.example:8443".into(), read: Some(Err("Does not answer".into())) },
             certificate("Old", -3),
+            Shown { address: String::new(), ..certificate("OpenXClient", 20) },
         ];
         let went = run(Some(&read));
         assert_eq!(went.actions, ["m"]);
-        let list = "Old (https://vms.example): ended 3 days ago\nQuiet (https://vms.example:8443): could not be read\nRecorder north (https://vms.example): ends in 12 days";
+        let list = "Old (https://vms.example): ended 3 days ago\nQuiet (https://vms.example:8443): could not be read\nRecorder north (https://vms.example): ends in 12 days\nOpenXClient: ends in 20 days";
         assert_eq!(went.picks.to_vec(), [("certificates".to_string(), Some(list.to_string())), ("certificateDays".to_string(), Some("-3".to_string()))]);
         assert_eq!(run(Some(&read[2..3])).picks[1].1.as_deref(), Some("unknown"));
     }

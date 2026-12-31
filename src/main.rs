@@ -403,6 +403,9 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     let points = points::Points::new(store.clone());
     let connectors = connectors::Connectors::new(store.clone(), points.clone());
     let xrules = xengine::XRules::new(store.clone(), conn.clone(), recorders.clone(), wall.clone(), points.clone(), connectors.clone(), live.clone());
+    if let Some(tls) = &tls {
+        xrules.own_certificate(tls.data.clone());
+    }
     let state = Arc::new(AppState {
         store: store.clone(),
         conn: conn.clone(),

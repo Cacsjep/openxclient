@@ -1285,7 +1285,7 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
   is refused when they do not fit the kind of a point that exists; should a stored rule not fit all the same,
   the action fails in the run log and "Compare" is not known.
 - **"A certificate ends"** (`certificates`, `within` 1 to 365 days, 30 when left out; owner) is a condition of "Only
-  if". True when an address of Certificate Status (not OpenXClient's own certificate) has a certificate that ends
+  if". True when an address of Certificate Status, or OpenXClient's own certificate (read from its file where the page is served encrypted; its line has no address), has a certificate that ends
   within the days, is over or could not be read; one without encryption never counts. A condition waits for nothing:
   the hub reads the certificates with the service account (`follow_certificates`, `certificates::read`), only while a
   rule that is on has the node: at once when the first one is on, then hourly, again after 10 s while not connected;

@@ -702,6 +702,8 @@ pub struct XRules {
     certificates: Mutex<Option<(Arc<[Certificate]>, tokio::time::Instant)>>,
     /// A rule changed: whether the certificates are to be read is looked at again.
     certify: Notify,
+    /// The data folder with the page's own certificate, where the page is served encrypted: it counts with Milestone's.
+    own_certificate: std::sync::OnceLock<std::path::PathBuf>,
 }
 
 impl XRules {
@@ -751,6 +753,7 @@ impl XRules {
             poll: Notify::new(),
             certificates: Mutex::new(None),
             certify: Notify::new(),
+            own_certificate: std::sync::OnceLock::new(),
         })
     }
 
@@ -1398,6 +1401,11 @@ impl XRules {
 
     // ---------- certificates (the condition "A certificate ends")
 
+    /// Said once at the start by a service that serves the page encrypted.
+    pub fn own_certificate(&self, data: std::path::PathBuf) {
+        let _ = self.own_certificate.set(data);
+    }
+
     fn certificates(&self) -> Option<Arc<[Certificate]>> {
         self.certificates.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(read, _)| read.clone())
     }
@@ -1422,8 +1430,12 @@ impl XRules {
             } else if let Some(age) = age.filter(|age| *age < CERTIFICATES_EVERY) {
                 CERTIFICATES_EVERY - age
             } else if let Some(client) = self.conn.client() {
-                let read = crate::certificates::read(&client, &self.conn).await;
-                self.keep_certificates(Some(read.shown));
+                let mut shown = crate::certificates::read(&client, &self.conn).await.shown;
+                // The page's own is read from its file, as Certificate Status does; it has no address.
+                if let Some(data) = self.own_certificate.get() {
+                    shown.push(Certificate { names: vec!["OpenXClient".to_string()], address: String::new(), read: Some(crate::tls::current(data).map(|(info, _)| info)) });
+                }
+                self.keep_certificates(Some(shown));
                 for rule in self.certificate_rules() {
                     self.tell(Told::Status(rule));
                 }

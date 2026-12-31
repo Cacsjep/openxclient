@@ -83,8 +83,8 @@ States:
   number, is on or off, or is exactly a text. It can also compare a [value picked from an HTTP request](#values-from-a-request): a number,
   an exact text, or whether it is missing.
 - **A certificate ends**: true while a server or service of [Certificate Status](../overview/#certificate-status) has a
-  certificate that ends within the days you set (1 to 365, 30 at first), is over or cannot be read. Addresses without
-  encryption and the certificate of OpenXClient itself do not count. It gives `{certificates}` (a line for each one
+  certificate that ends within the days you set (1 to 365, 30 at first), is over or cannot be read. The certificate of
+  OpenXClient itself counts too; addresses without encryption do not. It gives `{certificates}` (a line for each one
   concerned) and `{certificateDays}` (the fewest days left) to what follows. The certificates are read once an hour while
   a rule that is on uses it. An example: **Time** at 06:00, **Only if** a certificate ends within 30 days, **Send an email**
   with `{certificates}` in its text.
