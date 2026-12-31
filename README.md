@@ -23,10 +23,6 @@ Chrome and Edge). Administrators find users, roles and permissions, devices and 
 servers, rules and events, licences, system status, work schedules and reports; operators live view, recordings, PTZ, exports and
 alarms.
 
-The website and the user guide are at `https://cacsjep.github.io/openxclient/`, built from [`site/`](site/)
-(Astro Starlight); the installed product carries the same pages offline behind **Documentation** in the menu at
-the top right.
-
 ## Why
 
 - **In the browser.** One service for everybody; nothing on the administrator's computer.
@@ -53,30 +49,6 @@ server) and a Milestone basic user in the Administrators role as the service acc
 
 Settings on the `msiexec` command line: `PORT=5290` (changed later in the page), `INSTALLFOLDER=...`, `DESKTOPSHORTCUT=0` (no entry on the desktop). Details, the certificate, update and uninstall:
 [Installation](site/src/content/docs/start/installation.md).
-
-## What is built
-
-| Area | |
-| --- | --- |
-| Overview and system status | Built |
-| Devices and device groups (all six kinds) | Built; settings pages for cameras and hardware |
-| Hardware: add with a scan, replace, move, update, remove, password | Built |
-| Camera settings: info, settings, streams, record, motion, events, client, privacy | Built |
-| Servers: recording servers, storage, failover, mobile server; licence pages | Built; licence activation not built |
-| Roles: overall security, device and group permissions with their origin, templates | Built |
-| Basic users, user groups, work schedules | Built |
-| Reports, Activity, own log, server report, Milestone audit and system log | Built |
-| Viewing mode: live, views, archive with timeline, PTZ, snapshot, export to MP4, Matroska or still images | Built; export with the sound of a camera's microphone, at most 16 cameras and 24 hours |
-| Own certificate, installable as an app | Built |
-| Rules and events: rules, alarm definitions, user-defined, analytics and generic events, time and notification profiles | Built |
-| XVideo-Wall: cameras or a view in the Viewing mode of chosen users when an event comes | Built |
-| Alarms in the Viewing mode: list, acknowledge, hold, close, assign, change the priority, comment, statistics | Built |
-| Sign-in with Windows (AD) accounts | Built |
-| AI assistant in the smart bar, with a model of your choice: questions, show and open; proposes some changes to devices | Built |
-| Smart Wall, client profiles | Not planned today |
-
-The complete comparison with Management Client, item by item, is the page *Feature completeness* of the docs
-(`site/src/data/features.json`).
 
 ## For developers
 
