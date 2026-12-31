@@ -1883,23 +1883,25 @@ impl Exports {
         let with_sound = if job.status.lock().unwrap().heard.is_empty() { "" } else { " with sound" };
         match outcome {
             Ok(_) => {
-                let (bytes, pictures, files, missed, sha) = {
+                let (bytes, pictures, files, missed, notes, sha) = {
                     let status = job.status.lock().unwrap();
                     // The export goes with its download, the entry stays: a video file is found by its checksum later.
                     // Without the names of the files: the server report anonymises a camera's name, not the form `clean` gives it.
                     // Not for still images, of which there are up to 10,000.
                     // Nor for the XProtect format, whose database has thousands.
                     let sha = if matches!(job.format, Format::Stills { .. } | Format::XProtect) { String::new() } else { format!("; SHA-256: {}", status.files.iter().map(|f| f.sha256.as_str()).collect::<Vec<_>>().join(", ")) };
-                    (status.bytes, status.pictures, status.files.len(), status.missed.clone(), sha)
+                    (status.bytes, status.pictures, status.files.len(), status.missed.clone(), status.notes.join(" "), sha)
                 };
                 // The cameras that were exported, and those that were not, with why.
                 let exported = job.cameras.iter().enumerate().filter(|(i, _)| !missed.iter().any(|(m, _)| m == i)).map(|(_, (_, n))| n.as_str()).collect::<Vec<_>>().join(", ");
                 let not = missed.iter().filter_map(|(i, why)| job.cameras.get(*i).map(|(_, n)| format!("{n} ({})", why.trim().trim_end_matches('.')))).collect::<Vec<_>>();
                 let not = if not.is_empty() { String::new() } else { format!("; not exported: {}", not.join(", ")) };
+                // The rest of the note of `export.txt`, which goes with the download: that it stopped early, a signature fault.
+                let note = if notes.is_empty() { String::new() } else { format!("; note: {}", notes.trim_end_matches('.')) };
                 let _ = tokio::fs::write(self.path(job.id, "json"), job.sidecar().to_string()).await;
                 let seconds = began.elapsed().as_secs_f64().max(0.001);
                 crate::info!("export written id={} {} {} format={} {} bytes={bytes} files={files} s={:.1} pictures={pictures}", job.id, crate::log::kv("user", &job.owner), crate::log::kv("cameras", &job.names()), job.format.word(), crate::log::kv("span", &job.span()), seconds);
-                store.audit(&job.owner, "Export created", &format!("{exported}: {}{with_sound}, recordings from {}, {}{not}{sha}{}", job.said(), job.span(), size_text(bytes), crate::api::reasons::because(job.reason.as_deref().unwrap_or("").trim())), true);
+                store.audit(&job.owner, "Export created", &format!("{exported}: {}{with_sound}, recordings from {}, {}{not}{note}{sha}{}", job.said(), job.span(), size_text(bytes), crate::api::reasons::because(job.reason.as_deref().unwrap_or("").trim())), true);
             }
             Err(why) => {
                 crate::warn!("export not written id={} {} {} format={} {} {}", job.id, crate::log::kv("user", &job.owner), crate::log::kv("cameras", &job.names()), job.format.word(), crate::log::kv("span", &job.span()), crate::log::kv("said", &why));
@@ -2006,7 +2008,10 @@ impl Exports {
                 (None, _) => format!("Nothing was exported. {}", said.join(" ")),
             });
         }
-        let notes = job.status.lock().unwrap().notes.clone();
+        let mut status = job.status.lock().unwrap();
+        let notes = status.notes.clone();
+        // Its entry in Activity says that it stopped too (`ended`).
+        status.notes.extend(stopped.clone());
         Ok(stopped.into_iter().chain(said).chain(notes).collect::<Vec<_>>().join(" "))
     }
 
@@ -3439,6 +3444,7 @@ pub(crate) mod tests {
         let status = finished(&first).await;
         assert_eq!(status.state, "done");
         assert!(status.text.contains(": the exports of everyone together hold at most 6 KB. It has the recordings up to "), "{}", status.text);
+        let said = status.text.clone();
         assert!(status.bytes > 2000 && status.bytes <= 6000 && read_back(&file_of(&exports, &first, 0)).blocks.len().is_multiple_of(5), "{} bytes", status.bytes);
         // The next one gets what is left, if a group fits into it at all.
         let next = exports.start("bob", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 39_000)).map_err(|r| r.sentence).unwrap();
@@ -3446,6 +3452,10 @@ pub(crate) mod tests {
         assert!(status.state == "done" || status.text.starts_with("Nothing was exported: the exports of everyone together hold at most 6 KB"), "{status:?}");
         // Each is written down after it has ended, and an export is known to the next service by that.
         until("both are written down", || b.store.audit_page("Export created", 0, 10).1 + b.store.audit_page("Export failed", 0, 10).1 == 2).await;
+        // The entry says that it ended before its span did, as the export and its `export.txt` do.
+        let entries = b.store.audit_page("Export created", 0, 10).0;
+        let created = entries.iter().find(|e| e.user == "ann").unwrap();
+        assert!(created.detail.contains(&format!("; note: {}; SHA-256: ", said.trim_end_matches('.'))), "{}", created.detail);
         let on_disk = |folder: &Path| std::fs::read_dir(folder).unwrap().flatten().filter(|e| e.path().is_dir()).flat_map(|e| std::fs::read_dir(e.path()).unwrap().flatten()).map(|e| e.metadata().unwrap().len()).sum::<u64>();
         assert!(on_disk(&folder) <= 6000, "{} bytes on the disk", on_disk(&folder));
         // When they are full, nothing is started; so it is when the disk has too little room.
@@ -4317,6 +4327,24 @@ pub(crate) mod tests {
         exports.stopped.lock().unwrap()[0].1 = std::time::Instant::now().checked_sub(WATCH_STOPPED * 2).expect("a moment long enough ago");
         exports.tidy(Utc::now()).await;
         assert!(exports.stopped.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn what_milestone_says_of_a_finished_export_is_in_its_entry_too() {
+        let b = bench(crate::live::Limits::default()).await;
+        let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
+        let exports = Exports::with(b.live.clone(), folder.clone(), Limits::default());
+        let order = Order { format: Format::XProtect, reason: Some("Incident 42".into()), xprotect: Some(XProtect { options: xprotect::Options { sign: true, ..Default::default() }, login: None }), ..one(CAMERA, "Front door", 10_000, 11_000) };
+        let job = Arc::new(Job::new("ann", &order));
+        exports.jobs.lock().unwrap().insert(job.id, job.clone());
+        let part = exports.path(job.id, "part");
+        std::fs::create_dir_all(&part).unwrap();
+        // As `xprotect::run` leaves them when the library ends with a warning and a signature fault.
+        job.status.lock().unwrap().notes = vec!["Not everything of the span was exported.".into(), "Milestone found a signature fault in the recordings.".into()];
+        exports.ended(&job, &part, async { Ok("said".to_string()) }).await;
+        let created = entry(&b, "Export created").await;
+        assert!(created.starts_with("Front door: XProtect format, signed, recordings from ") && created.ends_with("; note: Not everything of the span was exported. Milestone found a signature fault in the recordings; reason: \"Incident 42\""), "{created}");
         let _ = std::fs::remove_dir_all(folder);
     }
 
