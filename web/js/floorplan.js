@@ -53,6 +53,8 @@ const GLIDE_AT_MOST = 300;
 /** How far back the tail of a moving item reaches, in minutes. */
 const TAILS = [[0, 'No tail'], [1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [60, '1 hour']];
 const MINUTE = 60_000;
+/** Live readings further apart than this do not join into a tail: it is read again. They come every second. */
+const TAIL_PAUSE = 15_000;
 /** The longest stretch of tracks the service reads at once, how long it keeps them, and the fixes asked of a tail and of a window. */
 const TRACK_AT_MOST = 24 * 60 * MINUTE;
 const TRACKS_KEPT = 30 * TRACK_AT_MOST;
@@ -100,6 +102,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   const tails = new Map(); // data point id -> the fixes of the way it came lately (maptracks.js)
   let tailsAsked = 0; // which reading of them counts
   let tailsWait = false; // it is under way: live readings add once it is there
+  let grown = 0; // when a live reading last added to the tails
   let past = null; // { from, to, span, end, moment } of the time bar; null: live
   let pastTracks = new Map(); // data point id -> the fixes of the window looked back at
   let trackReach = 0; // until when they were read
@@ -688,6 +691,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const minutes = !items.movers.length ? 0 : editing ? TAILS[TAILS.length - 1][0] : Math.max(...items.movers.map((i) => i.tail || 0));
     const mine = ++tailsAsked;
     tails.clear();
+    grown = 0;
     tailsWait = !!minutes;
     if (!minutes) return;
     const now = Date.now();
@@ -704,6 +708,9 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   function grow() {
     if (past || tailsWait) return;
     const now = Date.now();
+    // Readings rest while the tab is hidden and after a refusal: which way an item went meanwhile the service knows.
+    if (grown && now - grown > TAIL_PAUSE) { readTails(); return; }
+    grown = now;
     for (const i of items.movers) {
       const id = String(i.point).toLowerCase();
       const p = moverPoint(i);

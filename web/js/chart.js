@@ -338,6 +338,11 @@ export function chart(el, options = {}) {
   const inside = (e) => clamp(e.clientX - plot.getBoundingClientRect().left, view.left, view.left + view.wide);
   const timeAt = (px) => data.from + ((px - view.left) / view.wide) * (data.to - data.from);
   const drop = () => { pulled = null; view?.sel.setAttribute('visibility', 'hidden'); };
+  const stretch = (now) => {
+    view.sel.setAttribute('x', Math.min(pulled.x, now));
+    view.sel.setAttribute('width', Math.abs(now - pulled.x));
+    view.sel.setAttribute('visibility', 'visible');
+  };
   plot.addEventListener('pointerdown', (e) => {
     if (!view || !o.onRange || e.button !== 0) return;
     e.preventDefault(); // no text is marked and nothing around the chart is dragged
@@ -348,12 +353,7 @@ export function chart(el, options = {}) {
     if (!view) return;
     const r = plot.getBoundingClientRect();
     pointer = { cx: e.clientX, cy: e.clientY, y: e.clientY - r.top };
-    if (pulled) {
-      const now = inside(e);
-      view.sel.setAttribute('x', Math.min(pulled.x, now));
-      view.sel.setAttribute('width', Math.abs(now - pulled.x));
-      view.sel.setAttribute('visibility', 'visible');
-    }
+    if (pulled) stretch(inside(e));
     hover(timeAt(inside(e)));
   });
   plot.addEventListener('pointerup', (e) => {
@@ -406,9 +406,14 @@ export function chart(el, options = {}) {
     update(next) {
       if (next?.look) o = { ...o, look: next.look };
       data = next;
-      drop();
+      // A stretch being dragged goes on over a reading that arrives: it begins at the same time, in the new drawing.
+      const held = pulled;
+      const shown = held && view?.sel.getAttribute('visibility') === 'visible';
       draw();
-      if (!view) tip.remove();
+      if (!view) { pulled = null; tip.remove(); return; }
+      if (!held) return;
+      pulled = { time: held.time, x: clamp(view.x(held.time), view.left, view.left + view.wide) };
+      if (shown && pointer) stretch(clamp(pointer.cx - plot.getBoundingClientRect().left, view.left, view.left + view.wide));
     },
     destroy() {
       watch.disconnect();

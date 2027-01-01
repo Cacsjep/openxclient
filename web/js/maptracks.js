@@ -15,10 +15,10 @@ export function record(fixes, spot, t) {
   else fixes.push([t, spot.y, spot.x]);
 }
 
-/** Lets go what is older than `cut`. The one fix before stays: the way from it to the next is newer. */
+/** Lets go what is older than `cut`. The one fix before stays where a way goes on from it: that way is newer. Before a break nothing goes on. */
 export function trim(fixes, cut) {
   let n = 0;
-  while (n < fixes.length - 1 && (!fixes[n] || (fixes[n + 1] && fixes[n + 1][0] < cut))) n += 1;
+  while (n < fixes.length - 1 && (!fixes[n] || (fixes[n + 1] ? fixes[n + 1][0] : fixes[n][0]) < cut)) n += 1;
   if (n) fixes.splice(0, n);
 }
 

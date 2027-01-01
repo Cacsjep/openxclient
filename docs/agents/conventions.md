@@ -1114,7 +1114,7 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
 - A range ends now and names no end to the service. It is read as often as a new step comes, at most every 15 s and at
   least every 5 minutes, while in sight, and a minute after a 429.
 - A drag reads that stretch finer until "Back to live" or a double click; nothing of it is kept. The editor takes no drag
-  and no keys.
+  and no keys. A drag goes on over a reading that arrives meanwhile.
 - With one series and a label there is no legend; else the legend is one line (a widget too low shows none).
 - A point that is gone says "This data point is gone." (it passes a save and is left out of the answers); one that is
   not stored and has no values says "“name” is not stored.", for an administrator with the link "Data storage" (not in the editor).
@@ -1380,7 +1380,8 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
   with 5). It is a line in the text colour under the markers that fades towards its old end and ends under the marker,
   also while the marker glides. An item without a position has none.
 - The tracks are read when the map opens (`viewing/maps/{id}/tracks`) and again at Back to live, and live readings add
-  to them. A point that is not stored gets a tail from then on.
+  to them. A point that is not stored gets a tail from then on. Live readings more than 15 s apart (a hidden tab, a
+  refusal) do not join: the tracks are read again. What is older than the longest tail falls off, also before a break.
 - A map in a tab of its own with a data point or a moving item has the button Look back among its tools and the time bar
   under it (as 4.5.10.f); one in a cell of a view and the editor have none.
 - While the bar is open, badges show the value at the moment, with a dash and a muted look where nothing is known. Moving
