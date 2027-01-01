@@ -257,8 +257,8 @@ Rules and alarm definitions in detail:
   the word, how long the storage keeps and how large it gets ("3 days · up to 20.0 GB"; its path and what the device uses there as the tip), then
   its name, for a camera the choice. There is no card Storage, and the tab shows neither the edge storage nor the failover setting. Other cards keep their rows; a sentence row is for a switch with one value. **Camera › Streams is a table** (owner's choice): a column per stream in use, the rest of the
   settings as small tables; a value is pressed to become a field (Enter, a choice or leaving it closes it, Escape puts it
-  back). Of several streams only what differs is shown until asked for all. There is no tab Streams: what a stream is used
-  for stands on it, streams are added and removed like any change, with Save.
+  back). Of several streams only what differs is shown until asked for all. No other tab says what a stream is used
+  for: that stands on it, streams are added and removed like any change, with Save.
 - **Cards stand off the page by one small step, the same in both themes** (owner's decision): `--group` and `--strip`
   are #0e0e0e on dark and #fafafb on light (hover #151517 / #efeff3), set at the top of `app.css` over the kit's.
 - Compact density: 13 px fields (`density="compact"`). **Dark is the default, light must work too**

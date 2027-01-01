@@ -3,8 +3,7 @@
 ## 9. Decisions log
 
 Settled with the owner: GitHub owner `Cacsjep`, copyright holder "OpenXClient contributors", first
-version `0.1.0`. Still open: the install test on a test computer, the date of the first tag, code
-signing, review of the "not planned" rows of the feature table.
+version `0.1.0`.
 
 ### 9.1 Product scope, sign-in and rights
 
@@ -32,7 +31,7 @@ signing, review of the "not planned" rows of the feature table.
 | Sign-in gives up after 20 s | A person waiting for a busy management server gets a sentence, not a minute of nothing. |
 | Cookie `__Host-` over HTTPS; nosniff; no redirects followed | Cheap, and each closes a door. |
 | No `Strict-Transport-Security` header | A browser holds it for the whole host name on every port; the host is usually the management server, whose pages over plain HTTP it would break. |
-| A Windows account signs in with its name and password, as in Milestone's Web Client; no sign-in with the Windows login of the browser (Kerberos with delegation). Single sign-on goes through the external identity provider (5.8) | Owner's decision (2026-12-24), on a contribution that built it: it saves one typed password a session and costs delegation in the domain that reaches beyond Milestone, a browser setting on every computer, sessions that end with the Kerberos ticket, nothing for Protected Users, and support for every site's domain. Milestone documents no way for a service between browser and management server to get a token without the password. Searching Active Directory for users and groups to add to a role is a separate matter and wanted. |
+| A Windows account signs in with its name and password, as in Milestone's Web Client; no sign-in with the Windows login of the browser (Kerberos with delegation). Single sign-on goes through the external identity provider (5.8) | Owner's decision (2026-12-24), on a contribution that built it: it saves one typed password a session and costs delegation in the domain that reaches beyond Milestone, a browser setting on every computer, sessions that end with the Kerberos ticket, nothing for Protected Users, and support for every site's domain. Milestone documents no way for a service between browser and management server to get a token without the password. |
 
 ### 9.2 Installer, service, port, the earlier name, sub services and backup
 
@@ -98,7 +97,7 @@ signing, review of the "not planned" rows of the feature table.
 | A smart bar in both modes, Ctrl+K by default and a Client Setting; no Space alone as in the SmartBar plugin | Owner's wish, after the plugin; Space plays and pauses the Archive and types into fields. The key needs a modifier (or is an F key) and never one the page or the browser uses. |
 | The finds of the smart bar offer what the page shows the user already and have no route of their own | Rights stay where they are decided (the service's filtered reads and the tree); nothing new to guard. The assistant in the same field has one (`assistant/chat`), whose tools are the guarded routes with the asker's session. |
 | The smart bar never deletes or changes anything at Milestone by a key in its field (the row of a user-defined event has a button Trigger, pressed with the pointer only: owner, 2026-12-24). The assistant may propose changes: they are made only by a press on a card | A palette is pressed fast; what cannot be undone keeps its own dialog. The assistant's page tools show things or change the Client Settings of this browser. |
-| Settings pages are cards; the settings of a camera are a table with a column per stream; the tab Streams is gone, its uses stand on the stream, and only streams in use are shown | Owner's choice out of five drafts (2026-12-17): the long flat lists were hard to read, and a camera that offers eight streams mostly uses one. |
+| Settings pages are cards; the settings of a camera are a table with a column per stream, on the tab Streams; what a stream is used for stands on the stream, and only streams in use are shown | Owner's choice out of five drafts (2026-12-17): the long flat lists were hard to read, and a camera that offers eight streams mostly uses one. |
 
 ### 9.5 Devices, hardware, storage, views, PTZ and device checks
 
@@ -110,7 +109,7 @@ signing, review of the "not planned" rows of the feature table.
 | Firmware update stays out | Too risky for the benefit. |
 | A change of an XProtect view other than its name makes it anew: new one first, under a name of its time, then the old one deleted, then the name | Owner's decision (`ApplyViewToView` is untried); a group takes no name twice, and a view that is never missing is worth a moment of two. |
 | One kind of view: the views of XProtect, called Views, in their folders (Milestone's view groups, made, renamed and deleted while empty here); own views removed without moving them, the table left in the database; a view moves to another folder by being made anew there; an XVideo-Wall entry that showed an own view shows "A view that is gone" until it is changed | Owner's decision (2026-12-18): one place for views, which the Smart Client shows too, and whose rights Milestone keeps; two kinds of the same thing confused. |
-| PTZ v1: basics only; recording dot on tiles stays | Ship the useful core first. |
+| The recording dot on tiles stays | Decided with the first version of PTZ. |
 | PTZ presets are made, changed and deleted here, and a PTZ camera in Live has an icon with a menu that sends it to one (2026-12-16) | Owner's wish; it replaces "presets are used, never changed". |
 | The camera's own presets are taken over (`GetDevicePresets`), after a small question when there are presets that go; built without a try and marked as untested (owner, 2026-12-19) | Milestone's guide says that those there are deleted; the PTZ camera was offline. |
 | After a PTZ refusal nothing is sent until the gesture ends | A held pointer must not hammer the recorder with requests it refuses. |
@@ -173,16 +172,16 @@ signing, review of the "not planned" rows of the feature table.
 | An action with devices that a rule did not have makes the rule anew, after a question | Milestone does not take it in place; the question says the id changes. |
 | A copy of a rule or an alarm definition asks for its name; a copied rule is off | Two of one name confuse; a copy that runs at once would double what the first does. |
 | The instructions of an alarm definition are its `description`, called "Instructions" on its page and in the dialog of an alarm, shown there only when filled | Owner, 2026-12-31: the Management Client has "Instructions" and no description; an operator who handles alarms here has to see them. |
-| No test e-mail of a notification profile for now | To be checked whether Milestone sends one when asked (owner, 2026-12-19); the product itself sends no mail. |
+| No test e-mail of a notification profile for now | To be checked whether Milestone sends one when asked (owner, 2026-12-19). |
 | An unreadable rule is removed through the SOAP configuration interface, by administrators only | It is the one way that worked, and it goes past Milestone's own checks. |
 
 ### 9.9 XRules, connectors and data points
 
 | Decision | Reason |
 | --- | --- |
-| XVideo-Wall: own entries, administrators only; targets are users and user groups, never screens; no conditions inside an entry; its own tab that never takes the Archive, a dialog or the Configuration; firings are log lines, changes and Show now Activity entries | Owner's decisions (2026-12-16): Milestone's Smart Wall stays out; what an operator does is not taken from them; conditions are a rule's work. |
+| XVideo-Wall: administrators only; targets are users and user groups, never screens; its own tab that never takes the Archive, a dialog or the Configuration; what is shown, to whom and when is an action of an XRules rule (the row of XRules below) | Owner's decisions (2026-12-16): Milestone's Smart Wall stays out; what an operator does is not taken from them; conditions are a rule's work. |
 | The events socket is listened to with the service account, one socket, only while a rule that is on waits for an event or a page wants the feed; XVideo-Wall's actions run whether or not somebody views | One connection whatever the number of pages; nothing is held open without a rule. What is shown is read with each user's own login, so the wall adds no right. |
-| XRules takes XVideo-Wall's own entries: a rule engine of nodes and wires, administrators only, its run log capped without a setting (the newest 200 rows of each rule), data points as numbers the service keeps | Owner's decision (2026-12-28); rows per rule instead of 2000 in all, 2026-12-30: one busy rule left no history of the others. |
+| XRules takes XVideo-Wall's own entries: a rule engine of nodes and wires, administrators only, its run log capped without a setting (the newest 200 rows of each rule), data points as values the service keeps | Owner's decision (2026-12-28); rows per rule instead of 2000 in all, 2026-12-30: one busy rule left no history of the others. |
 | XRules sends and takes HTTP requests: GET and POST only (no PUT, DELETE or PATCH), and a request that arrives can ask for every common sign-in, so that many devices and programs fit | Owner's decision (2026-12-28). |
 | Modbus TCP for XRules is our own code, no crate. Modbus has no sign-in and no encryption; the docs say so | Owner's decision (2026-12-28): a frame is a fixed 7-byte header and a short body. |
 | A write to a Modbus device does not enter every write in Activity: a node when its outcome changes, else once an hour with the count (4.4); so do the actions of rules at Milestone (2026-12-30) | Owner's decision (2026-12-28): a rule that writes on every change filled Activity. The run log keeps every run. |
