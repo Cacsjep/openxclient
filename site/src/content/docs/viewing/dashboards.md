@@ -1,10 +1,10 @@
 ---
 title: Dashboards
-description: Widgets instead of a camera in OpenXClient. Buttons, a clock, alarms, states, inputs and outputs and a picture; who makes them, who sees them, how they go into a view, and why there is no web page.
+description: Widgets instead of a camera in OpenXClient. Buttons, a clock, alarms, states, inputs and outputs, data points, charts and a picture; looking back; who makes and sees them, how they go into a view, and why there is no web page.
 ---
 
 A **dashboard** shows widgets instead of a camera: buttons, a clock with a note, the open alarms, the state of the
-recording servers or cameras, the state of inputs and outputs, a picture and a data point. It is always drawn
+recording servers or cameras, the state of inputs and outputs, a picture, a data point and a chart. It is always drawn
 16:9, as large as its place allows, so the widgets keep their places inside it.
 
 Dashboards are OpenXClient's own. Members of the Administrators role in Milestone make them and choose the roles whose
@@ -50,6 +50,7 @@ is gone.". **Take the dashboard out** is in the menu of its cell; administrators
 | **State** | The recording servers (connected or not), or the cameras (online, offline, recording). |
 | **Inputs and outputs** | Up to 20 inputs and outputs you choose, each a tile with its icon, its name and **Active**, **Inactive** or **Not available** (switched off, no connection to its hardware, not licensed, or its recording server does not answer; the reason is in the tip). Read from the recording servers every 15 seconds. A viewer sees only the inputs and outputs Milestone lets them read. |
 | **Data point** | The live value of a [data point](../../guide/xrules/#data-points) with your label or its name under it, in the look you choose, see below. Whoever sees the dashboard sees the value, read every 5 seconds. A deleted data point leaves "This data point is gone.". |
+| **Chart** | [Stored data points](../../guide/data-storage/) and system statistics over time, see [Charts](#charts). |
 | **Image** | A picture you upload (a floor plan, a logo, a notice), kept with the dashboard and shown without any other site; or a picture from an address, loaded again every few seconds to every hour, for example a weather radar. An uploaded picture is made smaller in the browser first. |
 
 The editor shows every widget as it will look.
@@ -64,6 +65,40 @@ Choose the data point, then its **Look**. What is offered depends on the kind of
 | Number | **Gauge**: an arc with the number in the middle. **Bar**: a horizontal bar with the number above it. | Decimals, the start and end of the scale (0 to 100 at first) and up to four colour ranges, each from a number on. A value beyond the scale stops at its end. |
 | On or off | **Lamp**: a round lamp, dimmed while off. **Icon**: a drawing such as a door, a lock or a bell. | The colour (green, amber, red, blue or grey) and the word for on and for off, and the drawing. |
 | Text | **Text**: the text. | |
+
+## Charts
+
+A chart shows 1 to 8 lines of [stored data points](../../guide/data-storage/) (numbers, on/off values and texts, no
+positions) and of system statistics, together. In its settings choose them with **Add data points…** and
+**Add statistics…**, then a **Look** (**Line**, **Steps**, **Area** or **Bars**), a **Time** (**Last hour**,
+**Last day**, **Last week**, **Last 30 days** or **Last year**; the last day at first) and a label.
+
+- The statistics are the measures of the [Statistics page](../../guide/statistics/), chosen there as on that page: of all
+  together as one line, or of chosen cameras, recording servers or storages as a line each. A thing that is switched off
+  or gone has no line. Outages or the connection of a single thing are a band, on while it is offline or not connected.
+- Who the dashboard is shared with sees the statistics its charts show, with the names of the cameras, recording servers
+  and storages chosen, also those Milestone does not let them see. The Statistics page stays for administrators.
+- Numbers are drawn in the chosen look, with a second axis on the right where the units differ. An on/off value or a
+  text is a band of states under them.
+- Point at the chart to read the values at that time. With the keyboard, focus it and use the left and right arrow keys.
+- Drag across the chart to zoom into that stretch. **Back to live** or a double click goes back.
+- A gap is a time of which nothing is known. A data point that is not stored and has no values says so, with a link to
+  **Data storage** for administrators.
+
+## Looking back
+
+A dashboard in a tab of its own with a chart or a data point has the button **Look back** in its corner; one in a cell
+of a view has none. It opens a time bar under the dashboard.
+
+- **1H**, **1D**, **1W**, **1M** and **1Y** set how long a time is shown, one day at first. The arrows beside the track
+  go that time back or on.
+- The handle is the **moment**. Drag it, press a place on the track, or use the arrow keys (with Shift a larger step),
+  **Home** and **End**. A press in a chart puts the moment there.
+- Charts show the time of the bar and mark the moment. A drag zooms a chart until **Zoom out**.
+- Data points show the value that held at the moment, and a dash where nothing is stored.
+- Buttons, clocks, alarms, states, inputs and outputs and images stay live and are dimmed.
+
+**Back to live** or **Escape** in the bar leaves.
 
 ## Where a dashboard is kept
 

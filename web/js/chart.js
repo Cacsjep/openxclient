@@ -11,7 +11,9 @@
 // `onReset()` (double click), `onSize(width, height)` (the element got another size), and what `update` takes. data: null (reading), { why } (failed), or
 // { from, to, step, count, lines: [{ name, unit, colour, avg, lo, hi }],
 //   bands: [{ name, kind: 'switch' | 'text', spans: [[from, to, word]], more }], note }
-// Point i of a line is the time from `from + i * step` to the next; null is no value. Times are milliseconds.
+// Point i of a line is the time from `from + i * step` to the next; null is no value. Times are milliseconds. A line
+// with points of its own carries its `from` and `step`; one may say its values itself (`says(v)`), a band its words
+// (`says(word)`) and the colour of its "on" (`fill`).
 import { h, fill, when, clamp } from './util.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -149,6 +151,8 @@ export function chart(el, options = {}) {
     if (W < 8 || H < 8) { fill(plot); return; }
     const { from, to, step } = data;
     const count = data.count ?? 0;
+    const countOf = (l) => (l.step ? l.avg.length : count);
+    const stepOf = (l) => l.step ?? step;
     const compact = W < 180 || H < 84;
     const units = [...new Set(lines().map((l) => l.unit || ''))];
     const top = compact ? 2 : units.some(Boolean) ? 18 : 8;
@@ -169,7 +173,7 @@ export function chart(el, options = {}) {
       const values = [];
       for (const l of lines()) {
         if (!of.includes(l.unit || '')) continue;
-        for (let i = 0; i < count; i += 1) for (const v of [l.avg[i], l.lo?.[i], l.hi?.[i]]) if (written(v)) values.push(v);
+        for (let i = 0; i < countOf(l); i += 1) for (const v of [l.avg[i], l.lo?.[i], l.hi?.[i]]) if (written(v)) values.push(v);
       }
       return { ...axis(values, n, zero), units: of };
     });
@@ -206,22 +210,22 @@ export function chart(el, options = {}) {
       }
     }
 
-    const begin = (i) => from + i * step;
-    const middle = (i) => Math.min(begin(i) + step / 2, to);
+    const begin = (l, i) => (l.from ?? from) + i * stepOf(l);
+    const middle = (l, i) => Math.min(begin(l, i) + stepOf(l) / 2, to);
     const inBars = o.look === 'bars';
     lines().forEach((l, k) => {
       const a = axes[units.indexOf(l.unit || '') === 0 ? 0 : 1];
       const group = s('g', { style: `--k: ${l.colour || colourOf(k)}` });
       g.append(group);
-      const runs = stretches(l.avg, count);
+      const runs = stretches(l.avg, countOf(l));
       const floor = y(a, clamp(0, a.min, a.max));
       if (inBars) {
-        const slot = (step / (to - from)) * wide;
+        const slot = (stepOf(l) / (to - from)) * wide;
         const each = Math.max(1, (slot > 4 ? slot - 1 : slot) / lines().length);
         for (const [i0, i1] of runs) {
           for (let i = i0; i <= i1; i += 1) {
             const at = y(a, l.avg[i]);
-            group.append(s('rect', { class: 'ch-bar', x: f(Math.min(x(begin(i)) + k * each, left + wide - each)), y: f(Math.min(at, floor - (at <= floor ? 1 : 0))), width: f(each), height: f(Math.max(1, Math.abs(floor - at))) }));
+            group.append(s('rect', { class: 'ch-bar', x: f(Math.min(x(begin(l, i)) + k * each, left + wide - each)), y: f(Math.min(at, floor - (at <= floor ? 1 : 0))), width: f(each), height: f(Math.max(1, Math.abs(floor - at))) }));
           }
         }
         return;
@@ -231,8 +235,8 @@ export function chart(el, options = {}) {
         const out = [];
         for (let i = i0; i <= i1; i += 1) {
           const v = values?.[i] ?? l.avg[i];
-          if (o.look === 'step') out.push([x(begin(i)), y(a, v)], [x(begin(i) + step), y(a, v)]);
-          else out.push([x(middle(i)), y(a, v)]);
+          if (o.look === 'step') out.push([x(begin(l, i)), y(a, v)], [x(begin(l, i) + stepOf(l)), y(a, v)]);
+          else out.push([x(middle(l, i)), y(a, v)]);
         }
         return out;
       };
@@ -256,7 +260,7 @@ export function chart(el, options = {}) {
         if (b <= from || a >= to) continue;
         const wideOf = Math.max(1, x(b) - x(a));
         const cls = band.kind === 'switch' ? (word === 'on' ? 'ch-on' : 'ch-off') : `ch-text${turn++ % 2}`;
-        g.append(s('rect', { class: cls, x: f(x(a)), y: at, width: f(wideOf), height: row }));
+        g.append(s('rect', { class: cls, style: word === 'on' && band.fill ? `fill: ${band.fill}` : null, x: f(x(a)), y: at, width: f(wideOf), height: row }));
         const fits = Math.floor((wideOf - 6) / 6.5);
         if (band.kind === 'text' && !compact && row >= 12 && word && fits >= 2) {
           g.append(s('text', { class: 'ch-word', x: f(x(a) + 3), y: f(at + row / 2 + 4) }, word.length > fits ? `${word.slice(0, fits - 1)}…` : word));
@@ -299,12 +303,13 @@ export function chart(el, options = {}) {
 
   function paintTip() {
     const i = Math.min((data.count ?? 1) - 1, Math.floor((cross - data.from) / data.step));
+    const valueOf = (l) => l.avg[l.step ? Math.floor((cross - l.from) / l.step) : i];
     const said = [
-      ...lines().map((l, k) => ({ colour: l.colour || colourOf(k), name: l.name, says: written(l.avg[i]) ? valueSays(l.avg[i], l.unit) : 'no value', quiet: !written(l.avg[i]) })),
+      ...lines().map((l, k) => { const v = valueOf(l); return { colour: l.colour || colourOf(k), name: l.name, says: !written(v) ? 'no value' : l.says ? l.says(v) : valueSays(v, l.unit), quiet: !written(v) }; }),
       ...bands().map((band, k) => {
         const span = band.spans.find(([a, b]) => a <= cross && cross < b);
         const on = pointer && view.rows[k] && pointer.y >= view.rows[k].top && pointer.y < view.rows[k].bottom;
-        return { colour: band.colour, name: band.name, says: span ? stateSays(band, span[2]) : 'no value', quiet: !span, on };
+        return { colour: band.colour, name: band.name, says: span ? (band.says ? band.says(span[2]) : stateSays(band, span[2])) : 'no value', quiet: !span, on };
       }),
     ];
     const today = new Date(cross).toDateString() === new Date().toDateString();

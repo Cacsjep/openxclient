@@ -3,6 +3,7 @@
 //
 //   statisticsPage(main, ctx)   one card: zoom, a strip of all that is kept, and a row per source that was added
 //   statisticsCard()
+//   addMenu(), chooseThings(), plan(), pathOf(), chartSeries()   what the Chart widget of a dashboard takes (dashboard.js)
 //
 // A source is one measure (`MEASURES`) of all of a kind together (`of` null) or of the things of a list of ids, one
 // chip and one row either way: several things are several lines, or strips, in that row. The rows are drawn here as SVG
@@ -46,7 +47,7 @@ const num = (v, digits = 0) => v.toLocaleString(undefined, { maximumFractionDigi
 const ms = (v) => (v >= 1000 ? `${num(v / 1000, 1)} s` : `${num(v)} ms`);
 
 /** The kinds of things a measure is of: what "all" is called, the ids as the service gives them. */
-const KINDS = {
+export const KINDS = {
   cam: { all: 'All cameras', one: 'camera', many: 'Cameras', id: /^[0-9a-f-]{1,64}$/ },
   rec: { all: 'All recording servers', one: 'recording server', many: 'Recording servers', id: /^[0-9a-f-]{1,64}$/ },
   sto: { all: 'All storages', one: 'storage', many: 'Storages', id: /^[0-9a-f-]{1,64}:[0-9a-f-]{1,64}$/ },
@@ -67,7 +68,7 @@ const OURS = 'This service';
  * reading and `of` what its row says; with a kind `all`: what the one line of all of them is), `tone` of its colour, `how` it is drawn ('state' counts or stretches, 'line',
  * 'area', 'bars'), `words(v, one)` what a value says (`peak(v)`: what the highest of the scale says, where that differs).
  */
-const MEASURES = {
+export const MEASURES = {
   outages: { group: 'Cameras', name: 'Outages', kind: 'cam', all: 'how many are offline', tone: 'bad', how: 'state', words: onOff('online', 'offline'), hint: 'When a camera was offline, and for how long.' },
   bps: { group: 'Cameras', name: 'Bit rate', kind: 'cam', all: 'total', tone: 'c1', how: 'line', words: bitrate, hint: 'How much video the camera sends, in bits a second.' },
   fps: { group: 'Cameras', name: 'Frames a second', kind: 'cam', all: 'average', tone: 'c3', how: 'line', words: (v) => `${num(v, 1)} frames a second`, hint: 'How many pictures the camera sends each second.' },
@@ -131,7 +132,7 @@ function savedSources() {
 }
 
 /** A source as the key of its answer. */
-const keyOf = ({ what, of }) => JSON.stringify([what, of]);
+export const keyOf = ({ what, of }) => JSON.stringify([what, of]);
 
 /**
  * Which reading each source is drawn from, as a map by `keyOf`: one reading serves every source that names it. All
@@ -139,7 +140,7 @@ const keyOf = ({ what, of }) => JSON.stringify([what, of]);
  * `IDS`, a source never split). `extras`: a camera that is a row of its own is named in `one=`, for what is drawn
  * of one camera only.
  */
-function plan(list, extras = true) {
+export function plan(list, extras = true) {
   const out = new Map();
   const shared = new Map(); // measure -> [{ ids, one, keys }]
   for (const source of list) {
@@ -166,10 +167,18 @@ function plan(list, extras = true) {
   }
   return out;
 }
-const pathOf = (route, from, to) => {
+/** What a route of `plan` is asked as. `to` null: now, by the clock of the service; `base`: a dashboard's own routes. */
+export const pathOf = (route, from, to, base = '') => {
   const [part, query] = route.split('?');
-  return `statistics/${part}?from=${Math.round(from)}&to=${Math.round(to)}${query ? `&${query}` : ''}`;
+  return `${base}statistics/${part}?from=${Math.round(from)}${to === null ? '' : `&to=${Math.round(to)}`}${query ? `&${query}` : ''}`;
 };
+
+/** The names of things a reading holds, as `[`kind:id`, name]`. */
+export const namesIn = (d) => [
+  ...(d.recorders || []).map((x) => [`rec:${x.id}`, x.name]),
+  ...(d.storages || []).map((x) => [`sto:${x.id}`, `${x.recorder} · ${x.name}`]),
+  ...[...(d.cameras || []), ...(d.each || [])].map((x) => [`cam:${x.id}`, x.name]),
+];
 
 /** The largest of several lines, point by point. */
 const fullest = (lines, n) => Array.from({ length: n }, (_, i) => lines.reduce((most, l) => (l[i] === null || l[i] === undefined ? most : Math.max(most ?? 0, l[i])), null));
@@ -261,6 +270,138 @@ function series({ what, of }, d, since) {
   const streams = what === 'bps' && cam?.streams?.length > 1 ? cam.streams : null;
   const unknown = !one && m.how === 'state' ? (what === 'outages' ? d.offline : d.state)?.unknown : null;
   return { t, step, values, unknown, asked: what === 'fps' ? cam?.asked : null, streams, kept: what === 'span' ? cam?.keptSeconds : null };
+}
+
+// ---------- choosing
+
+/** What the one line of all of them is, said with it; of on and off the count says it. */
+const allWords = (m) => (m.how === 'state' ? KINDS[m.kind].all : `${KINDS[m.kind].all}, ${m.all}`);
+
+/** The menu of "+ Add data" under `el`. A measure of the system has one line only: one that is `added` is left out. */
+export function addMenu(el, added, pick) {
+  const r = el.getBoundingClientRect();
+  const groups = [...new Set(Object.values(MEASURES).map((m) => m.group))];
+  menuAt(r.left, r.bottom + 4, groups.map((group) => ({
+    label: group,
+    // One of cameras, servers or storages can be added several times.
+    items: Object.entries(MEASURES).filter(([what, m]) => m.group === group && (m.kind || !added(what))).map(([what, m]) => ({ label: m.name, hint: m.hint, run: () => pick(what) })),
+  })).filter((g) => g.items.length), 'Add data');
+}
+
+/**
+ * The chooser of a measure of cameras, recording servers or storages: all of the kind as one line (`offerAll`), all of
+ * it each on its own, or things of it, out of what statistics were written for and is not switched off, read over
+ * [from, to]. `old`: the row whose things are changed; `refuse(sources)` throws why the choice cannot be taken; `gone()`:
+ * whoever asked is no longer there. Gives `{ sources, names }` (`names`: id → name of the chosen things) or null.
+ */
+export async function chooseThings(what, { old = null, offerAll, from, to, gone, refuse = null }) {
+  const m = MEASURES[what];
+  const kind = KINDS[m.kind];
+  const all = new Map(); // id -> name, of everything offered
+  const held = new Set(old?.of);
+  const items = async () => {
+    const d = await get(pathOf(m.kind === 'cam' ? 'cameras' : 'recorders', from, to));
+    if (m.kind === 'rec') { for (const x of d.recorders || []) all.set(x.id, x.name); return [...all].map(([id, name]) => ({ id, name })); }
+    // The storages of a recording server are its folder; the cameras are in the folders of their device groups, one
+    // in several groups in each, one in none beside the folders. A folder is ticked as a whole.
+    const folders = new Map(); // name -> [{ id, name }]
+    const into = (folder, id, name) => { if (!folders.has(folder)) folders.set(folder, []); if (!folders.get(folder).some((x) => x.id === id)) folders.get(folder).push({ id, name }); };
+    if (m.kind === 'sto') {
+      for (const x of d.storages || []) { all.set(x.id, `${x.recorder} · ${x.name}`); into(x.recorder, x.id, x.name); }
+    } else {
+      for (const x of d.cameras || []) all.set(x.id, x.name);
+      // Without the groups (they could not be read) the cameras are one list.
+      if (!deviceGroups('cameras')) await loadGroups('cameras');
+      const walk = (groups, path) => {
+        for (const g of groups || []) {
+          const here = [...path, g.name];
+          for (const dev of g.devices || []) { const id = String(dev.id).toLowerCase(); if (all.has(id)) into(here.join(' › '), id, all.get(id)); }
+          walk(g.groups, here);
+        }
+      };
+      walk(deviceGroups('cameras'), []);
+    }
+    const inside = new Set([...folders.values()].flat().map((x) => x.id));
+    return [...[...folders].map(([name, kids]) => ({ id: `folder:${name}`, name, sub: plural(kids.length, kind.one), kids })),
+      ...[...all].filter(([id]) => !inside.has(id)).map(([id, name]) => ({ id, name }))];
+  };
+  const each = m.how === 'state' ? 'a strip each' : 'a line each';
+  const top = () => [offerAll ? { id: 'all', name: `${kind.all} as one line (${m.all})` } : null, { id: 'each', name: `${kind.all}, ${each}` }].filter(Boolean);
+  /** What is ticked as the things and as the sources it makes. */
+  const chosen = (got) => {
+    const ticked = new Set(got.map((one) => one.id));
+    // "A line each": all there are. One of the row that the list does not have (nothing written of it yet) stays in it.
+    const things = ticked.has('each') ? [...all.keys()] : [...ticked].filter((id) => all.has(id) || held.has(id));
+    // "As one line" ticked beside single ones is a row of its own.
+    return { things, sources: [ticked.has('all') ? { what, of: null } : null, things.length ? { what, of: things.slice(0, IDS) } : null].filter(Boolean) };
+  };
+  // Read before the dialog opens: the folders that hold what the row has are open in it.
+  let list;
+  try { list = await items(); } catch (e) { toast(e.message, { kind: 'bad' }); return null; }
+  if (gone()) return null;
+  const open = list.filter((x) => x.kids?.some((k) => held.has(k.id))).map((x) => x.id);
+  const got = await pickDialog({ title: `${m.name}: which ${kind.many.toLowerCase()}`, primary: old ? 'Change' : 'Add', need: 'Choose at least one.', many: true, most: IDS, items: list, open, picked: new Set(old?.of), pickedFirst: !!old, top, tickFolders: true, divide: true, placeholder: `Search ${kind.many.toLowerCase()}…`, empty: `No ${kind.one} matches.`, label: kind.many,
+    run: refuse ? (ticked) => { refuse(chosen(ticked).sources); } : undefined });
+  if (gone() || !got?.length) return null;
+  const { things, sources } = chosen(got);
+  if (things.length > IDS) toast(`At most ${IDS} ${kind.many.toLowerCase()} can be in one row: ${IDS} of ${things.length} were taken.`);
+  return { sources, names: new Map(things.filter((id) => all.has(id)).map((id) => [id, all.get(id)])) };
+}
+
+// ---------- a source as lines of a chart
+
+/** The unit on a chart's value axis of each measure, and what its values are multiplied by to be in it. */
+const UNITS = {
+  outages: ['cameras'], bps: ['Mbit/s', 8e-6], fps: ['frames a second'], used: ['GB', 1 / 1024 ** 3], span: ['days', 1 / DAY_S],
+  online: ['cameras'], unlicensed: ['cameras'], conn: ['recording servers'], recorded: ['Mbit/s', 8e-6], received: ['Mbit/s', 8e-6],
+  rsOnline: ['cameras'], rsOffline: ['cameras'], rsAnswer: ['ms'], usage: ['%'], answer: ['ms'], requests: ['a minute'],
+  failed: ['a minute'], wait: ['ms'], held: ['a minute'], people: ['people'], live: ['streams'], archive: ['sessions'],
+  exports: ['exports'], sent: ['Mbit/s', 8e-6], cpu: ['%'], memory: ['MB'], pages: ['ms'], warnings: ['a minute'], errors: ['a minute'],
+};
+
+/** A line of a chart by name: the measure and of what; `thing` null is all of the kind together. */
+export function lineName(what, thing) {
+  const m = MEASURES[what];
+  return m.kind ? `${m.name} · ${thing ?? allWords(m)}` : m.name;
+}
+
+/** The known time of a thing that is on and off over [from, to], as the spans of a chart's switch: on is off line. */
+function switched({ spans, gaps }, from, to) {
+  return knownParts(gaps, from, Math.min(to, Date.now())).flatMap(([a, b]) => {
+    const out = [];
+    let at = a;
+    for (const [x, y] of spans) {
+      if (y <= at || x >= b) continue;
+      if (x > at) out.push([at, x, 'off']);
+      out.push([Math.max(x, at), Math.min(y, b), 'on']);
+      at = y;
+    }
+    if (at < b) out.push([at, b, 'off']);
+    return out;
+  });
+}
+
+/**
+ * A source of a chart out of its reading `d`, over [from, to]: one entry for each of its lines (one of all together,
+ * else one for each id), null for a thing the reading does not have (switched off or gone). An entry is `{ name, line }`
+ * (with its own `from` and `step`, values in `unit`) or, of one thing that is on and off, `{ name, band }`.
+ */
+export function chartSeries({ what, of }, d, from, to) {
+  const m = MEASURES[what];
+  const names = new Map(namesIn(d));
+  return (of || [null]).map((id) => {
+    const thing = id === null ? null : names.get(`${m.kind}:${id}`);
+    if (thing === undefined) return null;
+    const got = series({ what, of: id === null ? null : [id] }, d, 0);
+    const name = lineName(what, thing);
+    if (got.spans) {
+      const fill = m.tone === 'bad' ? 'var(--red)' : `var(--st-${m.tone.slice(1)})`;
+      return { name, band: { kind: 'switch', fill, spans: switched(got, from, to), more: got.cut, says: (word) => m.words(word === 'on' ? 1 : 0, true) } };
+    }
+    const [unit, by = 1] = UNITS[what];
+    const avg = got.t.map((_, i) => (written(got.values[i]) ? got.values[i] * by : null));
+    return { name, line: { unit, from: got.t[0], step: got.step, avg, says: (v) => m.words(v / by, id !== null) } };
+  });
 }
 
 // ---------- the drawing
@@ -692,8 +833,7 @@ export function statisticsPage(main, { chrome }) {
   const ofWhat = (source) => {
     const { kind, of } = MEASURES[source.what];
     if (!kind) return of || '';
-    // What the one line of all of them is, said with it; of on and off the count says it.
-    if (!source.of) return MEASURES[source.what].how === 'state' ? KINDS[kind].all : `${KINDS[kind].all}, ${MEASURES[source.what].all}`;
+    if (!source.of) return allWords(MEASURES[source.what]);
     if (several(source.of)) return `${source.of.length} ${KINDS[kind].many.toLowerCase()}`;
     return names.get(`${kind}:${source.of[0]}`) || '…';
   };
@@ -726,72 +866,20 @@ export function statisticsPage(main, { chrome }) {
     if (JSON.stringify(list) !== JSON.stringify(sources)) changed(list);
   }
 
-  /**
-   * Of what: all of the kind as one line, all of it each on its own, or things of it, out of what statistics were written
-   * for and is not switched off. What is ticked is one row; `old`: the row whose things are changed.
-   */
+  /** Of what (`chooseThings`). What is ticked is one row; `old`: the row whose things are changed. */
   async function choose(what, old = null) {
-    const m = MEASURES[what];
-    const kind = KINDS[m.kind];
-    const [a, b] = range();
+    const { kind } = MEASURES[what];
+    const [from, until] = range();
     if (choosing) return; // a second press while the first still reads
-    const all = new Map(); // id -> name, of everything offered
-    const held = new Set(old?.of);
-    const items = async () => {
-      const d = await get(pathOf(m.kind === 'cam' ? 'cameras' : 'recorders', a, b));
-      if (m.kind === 'rec') { for (const x of d.recorders || []) all.set(x.id, x.name); return [...all].map(([id, name]) => ({ id, name })); }
-      // The storages of a recording server are its folder; the cameras are in the folders of their device groups, one
-      // in several groups in each, one in none beside the folders. A folder is ticked as a whole.
-      const folders = new Map(); // name -> [{ id, name }]
-      const into = (folder, id, name) => { if (!folders.has(folder)) folders.set(folder, []); if (!folders.get(folder).some((x) => x.id === id)) folders.get(folder).push({ id, name }); };
-      if (m.kind === 'sto') {
-        for (const x of d.storages || []) { all.set(x.id, `${x.recorder} · ${x.name}`); into(x.recorder, x.id, x.name); }
-      } else {
-        for (const x of d.cameras || []) all.set(x.id, x.name);
-        // Without the groups (they could not be read) the cameras are one list.
-        if (!deviceGroups('cameras')) await loadGroups('cameras');
-        const walk = (groups, path) => {
-          for (const g of groups || []) {
-            const here = [...path, g.name];
-            for (const dev of g.devices || []) { const id = String(dev.id).toLowerCase(); if (all.has(id)) into(here.join(' › '), id, all.get(id)); }
-            walk(g.groups, here);
-          }
-        };
-        walk(deviceGroups('cameras'), []);
-      }
-      const inside = new Set([...folders.values()].flat().map((x) => x.id));
-      return [...[...folders].map(([name, kids]) => ({ id: `folder:${name}`, name, sub: plural(kids.length, kind.one), kids })),
-        ...[...all].filter(([id]) => !inside.has(id)).map(([id, name]) => ({ id, name }))];
-    };
-    const each = m.how === 'state' ? 'a strip each' : 'a line each';
-    const top = () => [added(what) ? null : { id: 'all', name: `${kind.all} as one line (${m.all})` }, { id: 'each', name: `${kind.all}, ${each}` }].filter(Boolean);
     choosing = true;
-    // Read before the dialog opens: the folders that hold what the row has are open in it.
-    let list;
-    try { list = await items(); } catch (e) { choosing = false; toast(e.message, { kind: 'bad' }); return; }
-    if (over) return;
-    const open = list.filter((x) => x.kids?.some((k) => held.has(k.id))).map((x) => x.id);
-    const got = await pickDialog({ title: `${m.name}: which ${kind.many.toLowerCase()}`, primary: old ? 'Change' : 'Add', need: 'Choose at least one.', many: true, most: IDS, items: list, open, picked: new Set(old?.of), pickedFirst: !!old, top, tickFolders: true, divide: true, placeholder: `Search ${kind.many.toLowerCase()}…`, empty: `No ${kind.one} matches.`, label: kind.many });
+    const got = await chooseThings(what, { old, offerAll: !added(what), from, to: until, gone: () => over });
     choosing = false;
-    if (over || !got?.length) return;
-    const ticked = new Set(got.map((one) => one.id));
-    // "A line each": all there are. One of the row that the list does not have (nothing written of it yet) stays in it.
-    const things = ticked.has('each') ? [...all.keys()] : [...ticked].filter((id) => all.has(id) || held.has(id));
-    for (const id of things) if (all.has(id)) names.set(`${m.kind}:${id}`, all.get(id));
-    if (things.length > IDS) toast(`At most ${IDS} ${kind.many.toLowerCase()} can be in one row: ${IDS} of ${things.length} were taken.`);
-    // "As one line" ticked beside single ones is a row of its own.
-    place([ticked.has('all') ? { what, of: null } : null, things.length ? { what, of: things.slice(0, IDS) } : null].filter(Boolean), old);
+    if (over || !got) return;
+    for (const [id, name] of got.names) names.set(`${kind}:${id}`, name);
+    place(got.sources, old);
   }
 
-  function menu(e) {
-    const r = e.currentTarget.getBoundingClientRect();
-    const groups = [...new Set(Object.values(MEASURES).map((m) => m.group))];
-    menuAt(r.left, r.bottom + 4, groups.map((group) => ({
-      label: group,
-      // A measure of the system has one row only; one of cameras, servers or storages can have several.
-      items: Object.entries(MEASURES).filter(([what, m]) => m.group === group && (m.kind || !added(what))).map(([what, m]) => ({ label: m.name, hint: m.hint, run: () => (m.kind ? choose(what) : place([{ what, of: null }])) })),
-    })).filter((g) => g.items.length), 'Add data');
-  }
+  const menu = (e) => addMenu(e.currentTarget, added, (what) => (MEASURES[what].kind ? choose(what) : place([{ what, of: null }])));
 
   const adder = h('button', { type: 'button', class: 'st-add', 'aria-haspopup': 'menu', onclick: menu }, '+ Add data');
   const clear = h('button', { type: 'button', class: 'st-clear', onclick: () => changed([]) }, 'Remove all');
@@ -1123,9 +1211,7 @@ export function statisticsPage(main, { chrome }) {
   /** The names a reading holds, and the rows without the things it says are switched off or gone: whether any goes. */
   function learn() {
     for (const d of data.values()) {
-      for (const x of d.recorders || []) names.set(`rec:${x.id}`, x.name);
-      for (const x of d.storages || []) names.set(`sto:${x.id}`, `${x.recorder} · ${x.name}`);
-      for (const x of [...(d.cameras || []), ...(d.each || [])]) names.set(`cam:${x.id}`, x.name);
+      for (const [key, name] of namesIn(d)) names.set(key, name);
     }
     let any = false;
     const list = sources.flatMap((source) => {

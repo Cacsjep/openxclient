@@ -3966,6 +3966,7 @@ pub fn routes() -> Router<App> {
         .route("/api/viewing/dashboards/{id}", get(dashboards::seen_one))
         .route("/api/viewing/dashboards/{id}/points", get(dashboards::seen_points))
         .route("/api/viewing/dashboards/{id}/history", get(dashboards::seen_history))
+        .route("/api/viewing/dashboards/{id}/statistics/{part}", get(dashboards::seen_statistics))
         .route("/api/viewitems/dashboards", get(dashboards::list).post(dashboards::create))
         .route("/api/viewitems/dashboards/{id}", get(dashboards::one).put(dashboards::change).delete(dashboards::remove))
         .route("/api/viewitems/dashboards/{id}/copy", post(dashboards::copy))
@@ -12652,6 +12653,19 @@ mod tests {
         assert_eq!((status, &told["points"]), (200, &json!([])), "{told}");
         let audit: Vec<bool> = app.store.audit_page("Data storage changed", 0, 20).0.into_iter().rev().map(|a| a.success).collect();
         assert_eq!(audit, [true, false, false, true, true, true]);
+        // A switch and a text are written at every change: nothing else is kept for them, whatever is asked.
+        let mut rev = 4;
+        for kind in ["switch", "text"] {
+            let (status, made) = ask_json(at, "POST", "/api/points", &me, &json!({ "name": format!("A {kind}"), "kind": kind }).to_string()).await;
+            assert_eq!(status, 200, "{made}");
+            let (status, told) = ask_json(at, "POST", "/api/xrules/storage/points", &me, &json!({ "rev": rev, "ids": [made["id"]] }).to_string()).await;
+            rev += 1;
+            assert_eq!((status, &told["rev"]), (200, &json!(rev)), "{told}");
+            let one = format!("/api/xrules/storage/points/{}", made["id"].as_str().unwrap());
+            let (status, told) = ask_json(at, "PUT", &one, &me, &json!({ "rev": rev, "every": 60 }).to_string()).await;
+            let every: Vec<&Value> = told["points"].as_array().unwrap().iter().map(|p| &p["every"]).collect();
+            assert!(status == 200 && told["rev"] == json!(rev) && every.iter().all(|e| **e == json!(0)), "{told}");
+        }
     }
 
     #[tokio::test]
@@ -14293,6 +14307,61 @@ mod tests {
         assert_eq!(ask(at, "GET", &own, &[("Cookie", "oxc_session=viewer")], "").await, (403, ADMIN_ONLY.into()));
         assert_eq!(ask_json(at, "GET", &own, &admin, "").await.0, 200);
         assert_eq!(ask(at, "GET", "/api/xrules/storage/history?ids=cars", &admin, "").await.0, 400);
+    }
+
+    #[tokio::test]
+    async fn who_sees_a_dashboard_reads_of_the_statistics_what_its_charts_name_and_nothing_else() {
+        use crate::statistics::{Point, Sample, Val};
+        let (base, _milestone) = views_milestone();
+        let (app, at) = served("chart-statistics", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        // An administrator of its own: the changes a minute are counted by the user's name, over all tests.
+        sign_in(&app, "grapher", "grapher", true, &base);
+        let admin = [("Cookie", "oxc_session=grapher"), ("Content-Type", "application/json")];
+        let anna = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+        app.statistics.delete_all().unwrap(); // what an earlier run left
+        let now = chrono::Utc::now().timestamp();
+        let point = |key: &str, fine: bool| Point { key: key.into(), label: String::new(), fine, sums: true, val: Val::Gauge(3.0) };
+        let states = Some(vec![("cam:aaaa".to_string(), "Gate".to_string(), "on".to_string()), ("cam:bbbb".to_string(), "Vault".to_string(), "off".to_string())]);
+        app.statistics.write(now - now % 30 - 60, Sample { points: vec![point("svc.people", true), point("svc.live", true), point("cam:aaaa.bps", false), point("cam:bbbb.bps", false)], states });
+
+        let mut shown = vec![];
+        for (name, role) in [("Figures", XV_GUARDS), ("Night figures", XV_NIGHT)] {
+            let body = json!({ "name": name, "roles": [role], "widgets": [{ "kind": "chart", "stats": [{ "what": "people", "of": null }, { "what": "bps", "of": ["aaaa"] }] }] });
+            let (status, made) = ask_json(at, "POST", "/api/viewitems/dashboards", &admin, &body.to_string()).await;
+            assert_eq!(status, 200, "{made}");
+            shown.push(format!("/api/viewing/dashboards/{}/statistics", made["id"].as_str().unwrap()));
+        }
+        let range = format!("from={}&to={}", (now - 3600) * 1000, now * 1000);
+        let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<_>>();
+        let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<std::collections::BTreeSet<_>>();
+
+        let (status, told) = ask_json(at, "GET", &format!("{}/service?{range}", shown[0]), &anna, "").await;
+        assert_eq!((status, keys(&told)), (200, set(&["people", "step", "t"])), "{told}");
+        assert!(told["people"].as_array().unwrap().contains(&json!(3.0)), "{told}");
+        assert_eq!(ask(at, "GET", &format!("{}/milestone?{range}", shown[0]), &anna, "").await, (403, "No chart of this dashboard shows these statistics.".into()));
+        assert_eq!(ask(at, "GET", &format!("{}/recorders?{range}", shown[0]), &anna, "").await.0, 403);
+        assert_eq!(ask(at, "GET", &format!("{}/service?{range}", shown[1]), &anna, "").await.0, 403);
+        assert_eq!(ask(at, "GET", &format!("{}/service?from=NaN", shown[0]), &anna, "").await.0, 400);
+
+        // Of the cameras only the one named, for the measure it is named for; no list to choose from.
+        let cameras = format!("{}/cameras?{range}", shown[0]);
+        let (status, told) = ask_json(at, "GET", &format!("{cameras}&each=bps&ids=aaaa,bbbb&one=bbbb"), &anna, "").await;
+        assert_eq!((status, told["each"].as_array().unwrap().len(), &told["each"][0]["id"], &told["each"][0]["name"]), (200, 1, &json!("aaaa"), &json!("Gate")), "{told}");
+        assert!(!told.to_string().contains("Vault") && !told.to_string().contains("bbbb"), "{told}");
+        assert_eq!(ask_json(at, "GET", &format!("{cameras}&each=fps&ids=aaaa"), &anna, "").await.1["each"], json!([]));
+        assert_eq!(ask_json(at, "GET", &format!("{cameras}&camera=bbbb"), &anna, "").await.1["chosen"], Value::Null);
+        let (_, one) = ask_json(at, "GET", &format!("{cameras}&camera=aaaa"), &anna, "").await;
+        assert_eq!(keys(&one["chosen"]), set(&["bps", "id", "name", "streams"]), "{one}");
+        let (status, all) = ask_json(at, "GET", &cameras, &anna, "").await;
+        assert_eq!((status, keys(&all)), (200, set(&["off", "step", "t"])), "{all}");
+        assert_eq!(all["off"], json!([]));
+
+        // The administrators' own routes are as before, and stay theirs.
+        assert_eq!(ask(at, "GET", "/api/statistics/service", &anna, "").await, (403, ADMIN_ONLY.into()));
+        let (_, told) = ask_json(at, "GET", &format!("/api/statistics/cameras?{range}&each=bps&ids=aaaa,bbbb"), &admin, "").await;
+        assert_eq!(told["each"].as_array().unwrap().len(), 2, "{told}");
+        app.statistics.delete_all().unwrap();
     }
 
     #[tokio::test]

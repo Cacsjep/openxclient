@@ -46,6 +46,7 @@ In the Viewing mode, the tree lists the ones shared with you under **Visuals**. 
   **Bar** a thin bar under the value fills from its lowest to its highest value (0 to 100 at first), and the ranges lie
   between these two.
 - **Moving items** show where a [position](../../guide/xrules/#positions) is, on geographic maps. See [Moving items](#moving-items).
+- **Look back** shows a map with data points or moving items as it was, see [Looking back](#looking-back).
 - **Saved positions** are behind the pin button on the left, when the map has any. After a jump, the arrow below it leads back
   to the last position.
 - **Search** lists everything on the map, finds it by name and, on a geographic map, your other maps.
@@ -82,7 +83,8 @@ vehicle, a person or a drone.
 
 1. Make a data point of the kind **Position**.
 2. In the map's page, press the plus and **Moving item…** and choose the data point.
-3. Press the marker to choose its **icon** (Pin, Person, Vehicle, Drone or Camera) and, if you like, a **camera**.
+3. Press the marker to choose its **icon** (Pin, Person, Vehicle, Drone or Camera), if you like a **camera**, and its **Tail**:
+   **No tail**, **1 minute**, **5 minutes** (at first), **15 minutes** or **1 hour**.
 4. Press **Save**.
 
 In the Viewing mode the marker moves when the position changes, checked every second. A press opens the live picture of its
@@ -90,7 +92,22 @@ camera; without one it shows the name, the position and when it was read. Whoeve
 without it.
 
 Without a position there is no marker. A position that is no longer current stays, dimmed. A map holds up to 50 moving
-items. Floor plans have none, and no track or direction is shown. Dashboards and overlays do not show positions.
+items. Floor plans have none, and no direction is shown. Dashboards and overlays do not show positions.
+
+The **tail** is a line behind the marker along the way it came, fading towards its old end. For a position in
+[Data storage](../../guide/data-storage/) it is there when the map opens; for another one it grows while the map is open.
+
+## Looking back
+
+In a tab of its own, a map with a data point or a moving item has the button **Look back** among its buttons. It opens
+the [time bar of the dashboards](../dashboards/#looking-back). A map in a cell of a view has none.
+
+- Data points show the value that held at the moment, and a dash where nothing is stored.
+- Moving items stand where they were at the moment. One of which nothing is known then has no marker.
+- Each moving item draws its track over the time of the bar, strong up to the moment and faint after it. Drag the
+  handle, with 1H or 1D, to play the movement. A longer time shows the track of the day that ends at the moment.
+- Tracks reach back 30 days.
+- Cameras, inputs, outputs and the rest of the map stay live.
 
 ## CAD drawings (DXF)
 

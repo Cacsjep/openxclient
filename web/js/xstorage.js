@@ -112,7 +112,9 @@ export function storageView() {
       const p = known.get(lower(e.id));
       const name = p ? shownName(p) : e.name;
       const key = !p ? '' : p.source ? `xrules/connectors/${p.source.connector}/${p.id}` : `xrules/points/${p.id}`;
-      return { e, id: e.id, key, name, kind: kindWords(kindOf(e)), every: e.every, values: e.values, oldest: e.oldest };
+      // A switch or a text is stored at every change, whatever is chosen.
+      const fixed = ['switch', 'text'].includes(kindOf(e));
+      return { e, id: e.id, key, name, kind: kindWords(kindOf(e)), fixed, every: fixed ? 0 : e.every, values: e.values, oldest: e.oldest };
     }).sort(byNameOf);
   }
 
@@ -135,9 +137,9 @@ export function storageView() {
       ? h('button', { class: 'link', type: 'button', 'data-tip': name, onclick: () => go(key) }, name)
       : h('span', { 'data-tip': name }, name)) },
     { key: 'kind', label: 'Kind', sort: true },
-    { key: 'every', label: 'Keep', sort: true, render: ({ e, name }) => {
-      const choices = [...new Set([0, ...(xstorage()?.choices || []), e.every])].sort((a, b) => a - b);
-      const select = h('ak-select', { class: 'xr-keep', value: String(e.every), 'aria-label': `Keep of ${name}`, dataset: { keep: e.id } },
+    { key: 'every', label: 'Keep', sort: true, render: ({ e, name, fixed, every }) => {
+      const choices = [...new Set([0, ...(xstorage()?.choices || []), every])].sort((a, b) => a - b);
+      const select = h('ak-select', { class: 'xr-keep', value: String(every), disabled: fixed || null, 'aria-label': `Keep of ${name}`, dataset: { keep: e.id } },
         choices.map((c) => h('option', { value: String(c) }, keepWords(c))));
       select.addEventListener('change', () => setEvery(e.id, select));
       cells.set(e.id, select);

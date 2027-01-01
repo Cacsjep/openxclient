@@ -101,6 +101,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Rules and events', slug: 'guide/rules-events' },
 						{ label: 'XRules', slug: 'guide/xrules' },
+						{ label: 'Data storage', slug: 'guide/data-storage' },
 						{ label: 'XVideo-Wall', slug: 'guide/video-wall' },
 					],
 				},

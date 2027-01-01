@@ -177,6 +177,8 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Connectors: tests | 30 |
 | Data points: new, changed, deleted | 30 |
 | Data points of a connector: added, changed, removed, together (counted apart from the line above) | 240 |
+| Data storage: changes | 30 |
+| History of data points and statistics of charts (charts, overlays over recordings, tracks of maps) | 120 |
 | Maps: positions of the moving items of a map (an open map asks every second) | 300 |
 | Bookmarks and evidence locks of a part of the timeline, read | 120 each |
 | Every evidence lock of the cameras played (the button with their number) | 20 |
@@ -272,6 +274,7 @@ More than this is refused, not cut:
 | | |
 | --- | --- |
 | Statistics | 1 GB at first (100 MB to 100 GB, System › OpenXClient › Statistics); the oldest days go first. Points of 30 seconds for 7 days, of 5 minutes for 30 days, then hourly; a range of at most 366 days; the recording span of at most 5000 cameras, each asked once an hour; four streams of a camera drawn |
+| [Data storage](../../guide/data-storage/) | 200 data points; 2 GB at first (100 MB to 100 GB) and 365 days (1 to 3660), the oldest values go first. Every value and a position 30 days, 5-minute values 366 days, hourly values, switches and texts until the limits; a Chart widget shows 1 to 8 lines, data points and statistics together |
 | Log files | 30 days and 500 MB together at first; a new file after 20 MB and with every day (General page) |
 | Detailed logging | Switches itself off after an hour |
 | Activity | Until it reaches 100 MB; then the oldest tenth goes |

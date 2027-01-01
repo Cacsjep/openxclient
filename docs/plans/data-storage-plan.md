@@ -1,7 +1,7 @@
 # Plan: data storage, charts and replay
 
-State: decided with the owner on 2027-01-01. Steps 1, 2, 4, 5 and 6 of the order of building are built (the store and the
-page "Data storage"; the reading route and the Chart widget with data points; the time bar of a dashboard and data point
+State: decided with the owner on 2027-01-01. All steps of the order of building are built (the store and the
+page "Data storage"; the reading route and the Chart widget with data points and system statistics; the time bar of a dashboard and data point
 widgets at a moment, 4.5.10.f; overlays over recordings, 4.5.17; map tail, track and time, 4.5.13.f; in the guide: the rows of `datastore.rs`,
 `api\datastore.rs`, `api\dashboards.rs`, `xstorage.js`, `chart.js`, `timebar.js` and `maptracks.js`, 2.4.3, 2.4.4, 4.5.10.d, 4.5.16.k). This file is
 the plan of one feature and is deleted when the feature is built; what stays is in the guide (`docs\agents\`).
@@ -12,7 +12,7 @@ Left by step 1 for the steps that read:
   its size the oldest days of all finenesses go together. Measured sizes and whether the values of every second
   should go before the rest: open, with "what 2 GB hold".
 - "Stored" on the page counts the rows of every fineness, and is counted once a minute.
-- The drawing of the statistics page and `chart.js` hold the same code twice until step 3 moves the page.
+- The drawing of the statistics page and `chart.js` hold the same code twice: the page is not moved (owner).
 - Thresholds of the gauge as lines in a chart are not built.
 - A chart with bars asks as many values as a line does, so dense bars read as an area.
 
@@ -28,8 +28,8 @@ Left by step 6:
 - Positions are kept as raw values only, so tracks reach back 30 days.
 - A gap in a track carries no time, so during a drag a marker stays at the last position before it until the moment rests.
 
-Open: step 3 (system statistics in the chart, the statistics page on the same drawing code) and step 7 (site docs,
-feature list, changelog line).
+Step 3 is built as "Chart only" (owner, 2027-01-01): system statistics in the Chart widget; the Statistics page is not
+moved to the chart's drawing code.
 
 ## What is wanted
 

@@ -11,7 +11,7 @@ which stay as they are.
 
 ## The page
 
-The folder holds **Data points**, [**Connectors**](#connectors) and [**Sounds**](#sounds), the first two with their own under them, and your rules; a rule that is off is dimmed. Press a
+The folder holds **Data points**, [**Data storage**](../data-storage/), [**Connectors**](#connectors), [**Sounds**](#sounds) and your rules, data points and connectors with their own under them; a rule that is off is dimmed. Press a
 rule to see its canvas; beside the name and the switch stand the number of nodes and the last run. Below is the [log](#the-log) of the events that come in from
 Milestone and the runs of the rules; drag the line between to give one of the two more room. Right-click a rule, a data point or a connector in the tree
 to change or delete it.
@@ -699,6 +699,8 @@ and maps show the last one dimmed with the time, and **Compare a data point** is
 [dashboard](../../viewing/dashboards/) or a [map](../../viewing/maps/), where whoever sees it sees the live value;
 deleting it says where it was shown. A position is not shown this way, see below.
 
+A data point keeps only its latest value, unless it is in [Data storage](../data-storage/).
+
 ### Positions
 
 A **position** is a latitude (-90 to 90) and a longitude (-180 to 180). A [map](../../viewing/maps/#moving-items) shows it as a
@@ -722,8 +724,8 @@ Both numbers are written together or not at all. When one is missing, is no numb
 run log says which, and the position stays as it was.
 
 A position is shown only on a geographic map. Dashboards, overlays and fixed data points of a map do not take it, and
-**Compare a data point**, **Data point changes** and `{point:Name}` do not read it. Only the latest position is kept, there
-is no track.
+**Compare a data point**, **Data point changes** and `{point:Name}` do not read it. A stored position has a
+[tail and a track](../../viewing/maps/#moving-items) on the map.
 
 ## Limits
 

@@ -198,6 +198,10 @@ version `0.1.0`.
 | XRules follow metadata live with the node "Metadata arrives", its values picked from recordings; an object starts a rule "When it begins", not at each packet; a new rule starts empty; a paused rule says until when and why beside its switch | Owner approved (2026-12-29). A camera sends about 10 packets a second, so a rule that starts at each is paused after 60 runs. Once per person (`ObjectId`), counting, areas and lines are open |
 | A data point may hold an object of a built-in, strongly typed type, with a table of where it may be used; Position is the first. Not a free bag of fields, not two number points, no editor for own types, and no general transformer node in XRules: the action "Data point" takes one input per field | Owner's decision (2027-01-01). |
 | Which data points keep their values over time is chosen on a page "Data storage" under XRules: one table, one limit of size and one of time for the whole store, not a setting on each data point and not a node of a rule; the history is a file of its own on the store of the statistics; 2 GB and a year unless set, 200 points, the fastest every second; the file is not in a backup, the setting is | Owner's decision (2027-01-01) for the place; the limits as set unless changed are the lead's, not objected to. |
+| One Chart widget for stored data points and for the system statistics: one reading route, one chart code; the statistics are its second step | Owner's decision (2027-01-01). |
+| System statistics are offered in the Chart widget by the names of the Statistics page, and the Statistics page keeps its own drawing | Owner's decision (2027-01-01): "Chart only"; moving the page onto the chart's drawing code was the risky part. |
+| Each chart has a default range; a dashboard has one time bar that all its charts follow | Owner's decision (2027-01-01). |
+| Replay is in the first version everywhere: overlays in the Archive, maps (tail and track of a position) and the other widgets of a dashboard | Owner's decision (2027-01-01). |
 
 ### 9.10 The assistant
 

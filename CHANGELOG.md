@@ -9,6 +9,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
+- **Data storage**: Data points keep their values over time, shown as charts on dashboards, and dashboards, maps and the Archive can look back at them; see the docs for the limits.
 - **Coloured values on live pictures**: An overlay shows a number in the colour of the range it is in, and with a bar; see the docs for the limits.
 - **Coloured values on maps**: A number on a map is shown in the colour of its range, and with a bar; see the docs for the limits.
 - **Time in seconds**: A rule of XRules can start every few seconds; see the docs for the limits.

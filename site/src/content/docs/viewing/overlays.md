@@ -1,9 +1,9 @@
 ---
 title: Overlays
-description: The value of a data point over the live picture of cameras in OpenXClient. Who makes one and who sees it, its place, when it shows, and the limits.
+description: The value of a data point over the picture of cameras in OpenXClient, live and in recordings. Who makes one and who sees it, its place, when it shows, and the limits.
 ---
 
-An **overlay** shows the value of a [data point](../../guide/xrules/#data-points) on the live picture of one or more
+An **overlay** shows the value of a [data point](../../guide/xrules/#data-points) on the picture of one or more
 cameras: the pressure on the camera of the boiler room, the state of a door on the camera beside it.
 
 ## Making one
@@ -33,13 +33,18 @@ Each value is a small dark label. A number in a range has its value, its icon an
 because its connector lost the connection, is muted, and where there is room it says since when.
 
 The labels keep clear of the camera's name, its buttons and the count of [Object Tools](../object-tools/). They are
-away while you steer a camera, play back in its picture or draw an area. On a small picture they move together at
+away while you steer a camera or draw an area. On a small picture they move together at
 the left or right; **+2** says that two more find no room, so open the camera larger to see them.
+
+## Over recordings
+
+In the **Archive**, and in a live cell that plays its recordings, each label shows the value that held at the playback
+time and follows it. A dash stands where nothing is known, also for a data point that is not in
+[Data storage](../../guide/data-storage/).
 
 ## Limits
 
 - 200 overlays, up to 200 cameras in one.
 - The values are read every 5 seconds.
-- Somebody sees an overlay only on cameras they may watch live.
-- Overlays are on live pictures of the Viewing mode only: not in the Archive, on alarm views, in snapshots or in
-  exports.
+- Somebody sees an overlay only on cameras they may watch live, over recordings too.
+- Overlays are on the pictures of the Viewing mode only: not on alarm views, in snapshots or in exports.

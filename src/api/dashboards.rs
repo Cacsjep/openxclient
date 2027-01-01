@@ -4,7 +4,8 @@
 //! whose members see them; administrators see every one. A viewer opens one in a tab of its own, or
 //! sees it in a cell of a view of XProtect, which holds only its id (`item`, `reference`). A dashboard
 //! grants nothing: its widgets act with the viewer's own login. The values of the data points on it are
-//! our own and go to everybody who sees it (`seen_points`), the history of those of its charts too (`seen_history`).
+//! our own and go to everybody who sees it (`seen_points`), the history of those of its charts too (`seen_history`),
+//! and of the statistics what its charts name (`seen_statistics`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,6 +19,7 @@ use uuid::Uuid;
 
 use super::datastore::{history_of, moment_at, values_then, wanted, HISTORY};
 use super::points::{values_of, VALUES_A_MINUTE};
+use super::statistics::{self, Of};
 use super::{bad, changed_meanwhile, conflict, fail, from_to, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::datastore::READ_AT_MOST;
 use crate::models::{counted, cut, Dashboard};
@@ -176,6 +178,43 @@ pub(super) fn coloured(w: &Map<String, Value>, least: f64, most: f64) -> Result<
     Ok(kept.into_iter().map(|(from, colour)| json!({ "from": from, "colour": colour })).collect())
 }
 
+fn lines_refused() -> String {
+    format!("A chart shows 1 to {READ_AT_MOST} lines: data points and statistics together.")
+}
+
+/// A list of a Chart widget: empty when left out, no longer than the lines of a chart.
+fn chart_list<'a>(w: &'a Map<String, Value>, key: &str) -> Result<&'a [Value], String> {
+    match w.get(key) {
+        None | Some(Value::Null) => Ok(&[]),
+        Some(v) => v.as_array().filter(|a| a.len() <= READ_AT_MOST).map(Vec::as_slice).ok_or_else(lines_refused),
+    }
+}
+
+/// One source of statistics of a chart, `{what, of}`: `of` none for all together, else ids, each once.
+fn source(s: &Value) -> Result<(&'static str, Option<Vec<String>>), String> {
+    let s = s.as_object().ok_or("A source of statistics is an object.")?;
+    let measure = s.get("what").and_then(Value::as_str).and_then(statistics::measure).ok_or("These statistics are not known.")?;
+    let of = match s.get("of") {
+        None | Some(Value::Null) => None,
+        Some(_) if measure.of == Of::Nothing => return Err("These statistics are of the whole system: there is nothing to choose.".into()),
+        Some(v) => {
+            let named = v.as_array().filter(|a| !a.is_empty()).ok_or("A source of statistics names its things, or all of them.")?;
+            if named.len() > READ_AT_MOST {
+                return Err(lines_refused());
+            }
+            let mut ids: Vec<String> = vec![];
+            for id in named {
+                let id = id.as_str().and_then(|id| measure.of.id(id)).ok_or("A chart names the things of its statistics by their ids.")?;
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            Some(ids)
+        }
+    };
+    Ok((measure.what, of))
+}
+
 /// One widget as it is kept: only the keys of its kind.
 fn widget(w: &Value, own_host: Option<&str>) -> Result<Value, String> {
     let w = w.as_object().ok_or("A widget is an object.")?;
@@ -272,15 +311,35 @@ fn widget(w: &Value, own_host: Option<&str>) -> Result<Value, String> {
             }
         }
         "chart" => {
-            let named = w.get("points").and_then(Value::as_array).filter(|p| (1..=READ_AT_MOST).contains(&p.len())).ok_or_else(|| format!("A chart shows 1 to {READ_AT_MOST} data points."))?;
             let mut points: Vec<String> = vec![];
-            for p in named {
+            for p in chart_list(w, "points")? {
                 let point = p.as_str().and_then(|s| Uuid::parse_str(s.trim()).ok()).ok_or("A chart names its data points by their ids.")?.to_string();
                 if !points.contains(&point) {
                     points.push(point);
                 }
             }
+            // A line each: a data point, all together of a measure, and each thing of a list.
+            let mut lines = points.len();
+            let (mut stats, mut seen) = (vec![], vec![]);
+            for s in chart_list(w, "stats")? {
+                let (what, of) = source(s)?;
+                let mut sorted = of.clone();
+                if let Some(ids) = &mut sorted {
+                    ids.sort();
+                }
+                if !seen.contains(&(what, sorted.clone())) {
+                    seen.push((what, sorted));
+                    lines += of.as_ref().map_or(1, Vec::len);
+                    stats.push(json!({ "what": what, "of": of }));
+                }
+            }
+            if !(1..=READ_AT_MOST).contains(&lines) {
+                return Err(lines_refused());
+            }
             put("points", json!(points));
+            if !stats.is_empty() {
+                put("stats", json!(stats));
+            }
             for (key, offered, refused) in [("look", &CHART_LOOKS[..], "A chart is drawn as a line, steps, an area or bars."), ("range", &CHART_RANGES[..], "A chart shows an hour, a day, a week, a month or a year.")] {
                 let chosen = match w.get(key) {
                     None | Some(Value::Null) => offered[0],
@@ -445,6 +504,14 @@ pub async fn seen_history(State(app): State<App>, Extension(me): Extension<Me>, 
     let charted: HashSet<Uuid> = d.widgets.iter().filter(|w| w["kind"] == "chart").flat_map(|w| named_points(std::slice::from_ref(w))).filter_map(|p| Uuid::parse_str(p).ok()).collect();
     asked.ids.retain(|p| charted.contains(p));
     history_of(&app, asked).await
+}
+
+/// `GET /api/viewing/dashboards/{id}/statistics/{part}`: as `GET /api/statistics/{part}`, for who sees the
+/// dashboard, of what its charts name alone. Counted with the readings of the history of data points.
+pub async fn seen_statistics(State(app): State<App>, Extension(me): Extension<Me>, Path((id, part)): Path<(Uuid, String)>, Query(q): Query<HashMap<String, String>>) -> R {
+    not_too_often(&me.user, HISTORY, VALUES_A_MINUTE)?;
+    let d = shared_to(&app, &me, id).await?;
+    statistics::of_charts(&app, &d.widgets, &part, &q).await
 }
 
 /// The data points the widgets name: of a Data point widget its one, of a Chart widget its list.
@@ -858,6 +925,34 @@ mod tests {
             let mut w = json!({ "kind": "chart" });
             w.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
             assert!(one(w).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_chart_widget_names_statistics_beside_or_instead_of_data_points_eight_lines_at_most() {
+        const POINT: &str = "55555555-0000-4000-8000-000000000001";
+        let id = |i: usize| format!("66666666-0000-4000-8000-{i:012}");
+        let chart = |more: Value| {
+            let mut w = json!({ "kind": "chart" });
+            w.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            one(w).map(|d| d["widgets"][0].clone())
+        };
+        let storage = format!("{}:{}", id(1), id(2));
+        let made = chart(json!({ "stats": [
+            { "what": "people", "of": null, "more": 1 }, { "what": "people" },
+            { "what": "bps", "of": [id(1).to_uppercase(), id(2), id(1)] }, { "what": "bps", "of": [id(2), id(1)] },
+            { "what": "usage", "of": [storage] }] })).unwrap();
+        assert_eq!(made["stats"], json!([{ "what": "people", "of": null }, { "what": "bps", "of": [id(1), id(2)] }, { "what": "usage", "of": [storage] }]), "each once, only its keys");
+        assert_eq!(made["points"], json!([]));
+        assert_eq!(chart(json!({ "points": [POINT], "stats": [] })).unwrap().get("stats"), None, "kept as before");
+        let seven = (0..7).map(id).collect::<Vec<_>>();
+        assert!(chart(json!({ "points": [POINT], "stats": [{ "what": "bps", "of": seven }] })).is_ok(), "8 lines");
+        let said = "A chart shows 1 to 8 lines: data points and statistics together.".to_string();
+        for many in [json!({ "points": [POINT], "stats": [{ "what": "bps", "of": seven }, { "what": "people" }] }), json!({ "stats": [{ "what": "bps", "of": (0..9).map(id).collect::<Vec<_>>() }] }), json!({ "stats": vec![json!({ "what": "people" }); 9] }), json!({ "stats": [] })] {
+            assert_eq!(chart(many.clone()), Err(said.clone()), "{many}");
+        }
+        for bad in [json!("people"), json!({}), json!({ "what": "nothing" }), json!({ "what": "people", "of": [id(1)] }), json!({ "what": "bps", "of": [] }), json!({ "what": "bps", "of": id(1) }), json!({ "what": "bps", "of": ["x y"] }), json!({ "what": "bps", "of": [storage] }), json!({ "what": "usage", "of": [id(1)] })] {
+            assert!(chart(json!({ "stats": [bad] })).is_err(), "{bad}");
         }
     }
 

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::models::cut;
+use crate::points::PointKind;
 use crate::datastore::{default_every, tidy, valid_every, Settings, Stored, DAYS_MOST, DEFAULT_DAYS, DEFAULT_MB, EVERY_CHOICES, FINE_FOR, MB_LEAST, MB_MOST, READ_AT_MOST, STORED_AT_MOST, TRACK_DEFAULT, TRACK_LEAST, TRACK_MOST, TRACK_STRETCH, VALUES_DEFAULT, VALUES_LEAST, VALUES_MOST};
 
 const CHANGES_A_MINUTE: u32 = 30;
@@ -214,18 +215,20 @@ pub(super) async fn change(State(app): State<App>, Extension(Who(who)): Extensio
         note_refused(&app, &who, CHANGED, &name, &e);
         e
     };
-    if !valid_every(asked.every) {
+    // A switch and a text are written at every change, whatever is asked (`Writer::tick`).
+    let every = if app.points.get(id).is_some_and(|p| matches!(p.kind, PointKind::Switch | PointKind::Text)) { 0 } else { asked.every };
+    if !valid_every(every) {
         return Err(refused(bad("A data point is stored on change, every 1, 5, 10 or 30 seconds, every 1, 5 or 15 minutes, or every hour.")));
     }
     {
         let _editing = app.store.editing();
         let mut settings = changing(&app, asked.rev).map_err(refused)?;
         let Some(row) = settings.points.iter_mut().find(|p| p.id == id) else { return Err(refused(not_found(NO_ENTRY))) };
-        let was = std::mem::replace(&mut row.every, asked.every);
-        if was != asked.every {
+        let was = std::mem::replace(&mut row.every, every);
+        if was != every {
             settings.rev = settings.rev.saturating_add(1);
             let written = kept(settings.write(&app.store));
-            note(&app, &who, CHANGED, &format!("{name}: keep: {} -> {}", every_words(was), every_words(asked.every)), &written);
+            note(&app, &who, CHANGED, &format!("{name}: keep: {} -> {}", every_words(was), every_words(every)), &written);
             written?;
         }
     }

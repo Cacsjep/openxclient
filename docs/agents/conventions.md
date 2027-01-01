@@ -1098,9 +1098,18 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
 
 ##### 4.5.10.d The Chart widget
 
-- It shows 1 to 8 stored data points (numbers, switches and texts; no position), chosen in the one picker; "Look": Line,
-  Steps, Area, Bars; "Time": Last hour, Last day, Last week, Last 30 days, Last year; a label. A save needs a point. At
-  least 6 × 6 squares.
+- It shows 1 to 8 lines: stored data points (numbers, switches and texts; no position) and system statistics, together.
+  A data point is a line; a measure of all together is a line, of chosen cameras, recording servers or storages a line
+  each. "Look": Line, Steps, Area, Bars; "Time": Last hour, Last day, Last week, Last 30 days, Last year; a label. A save
+  needs one line. At least 6 × 6 squares.
+- Data points are chosen in the one picker; "Add statistics…" opens the menu and the chooser of the Statistics page. A
+  line of statistics is named by the measure and, where it is of a kind, of what, in the words of that page.
+- The axis is in the measure's unit (bit rates in Mbit/s, used space in GB, recording span in days); the tip says a value
+  in the measure's words. Outages or the connection of one thing are a band, on while it is offline or not connected; of
+  all together a line of how many are.
+- Statistics follow the chart's range, dragged stretch and time bar, and are read as often as their step comes, at most
+  every 30 s and at least every 5 minutes. A thing that is switched off or gone has no line. In the Viewing mode a chart
+  never calls the administrators' statistics routes.
 - A range ends now and names no end to the service. It is read as often as a new step comes, at most every 15 s and at
   least every 5 minutes, while in sight, and a minute after a 429.
 - A drag reads that stretch finer until "Back to live" or a double click; nothing of it is kept. The editor takes no drag
@@ -2188,7 +2197,8 @@ and watched.
   a dialog of the size (GB) and the time (days). A limit below what is stored shows the service's sentence and asks
   before it is sent again with `confirm`.
 - The table: data point (leads to it), Kind, Keep, Stored (values), Oldest value, "Remove…". Keep is a select in the row
-  and is stored at once; these writes go one after another, each with the `rev` of the last answer. After a refusal the
+  and is stored at once; these writes go one after another, each with the `rev` of the last answer. A switch or a text is
+  stored at every change: its Keep shows "On change" and cannot be changed. After a refusal the
   state is read again. "Add data points…" is the one picker with several ticked, those stored already left out.
 - "Remove…" asks whether what was stored stays until the limits remove it or is deleted now.
 - A stored data point carries the mark "Values are stored" in the table of data points and in a connector's table of

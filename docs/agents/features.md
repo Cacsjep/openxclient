@@ -116,6 +116,14 @@ is kept in line with the code; keep it there.
   maps the page was seen with invented data in headless Chrome. A position (latitude, longitude; from MQTT or a rule) moves
   as a marker on a geographic map (4.5.13); not tried: an MQTT position against a real broker, a real tracker, a viewer who is
   no administrator in the page, a map with many moving items.
+- Data storage (4.5.10.d, 4.5.10.f, 4.5.13.f, 4.5.16.k, 4.5.17): chosen data points keep their values over time; the Chart
+  widget (data points and system statistics), looking back at a dashboard and at a map, tails of moving items, and overlays over recordings. Tried in a headless
+  browser against the dev instance with a test system's data points: dashboard charts, looking back with all six looks of a
+  data point, overlays in the Archive while playing, a map's tail and track with a position moved by a script, charts of statistics (this
+  service, cameras together, recording servers together). **Never**
+  tried: statistics of chosen single things, the editor's chooser of statistics, a viewer who is no administrator, lower limits with the confirmation, pruning on real data, 200 points every second,
+  fast playing or time-lapse with overlays, several moving items, a floor plan looked back at.
+
 ### 8.5 Built: assistant, masks, bookmarks, Visuals, maps, the service, Object Tools
 
 - Installable as an app (no service worker).
@@ -135,7 +143,7 @@ is kept in line with the code; keep it there.
 - Dashboards (4.5): OpenXClient's own under Visuals, seen by the roles chosen, in a tab or named by a cell of an XProtect
   view. A cell of a view that names one was made, read back and deleted against a real system (2026-12-17, as a whole
   dashboard then); no button was pressed there.
-- Data point overlays (4.5.17): the value of a data point over live pictures, under Visuals. Looked at with invented cameras and
+- Data point overlays (4.5.17): the value of a data point over live and recorded pictures, under Visuals. Looked at with invented cameras and
   values (sizes of a cell from 190×230, zoom, PTZ, replay and the object watch, dark and light) and with invented values over
   real video; not tried: a value of a real device, a user of a role in the page, a phone.
 - Forums (4.5.18): threads, to-dos, pictures, links and mentions for the roles of a forum, under Visuals. Routes, rights,

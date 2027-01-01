@@ -2062,7 +2062,7 @@
   .dash-head > ak-field { width: 280px; } .dash-col { display: flex; flex-direction: column; } .dash-who { min-height: var(--ctl); } .dash-head > .grow { flex: 1; } .dash-head > :last-child { margin-right: 272px; } /* the end of the canvas: the settings beside it are 260 px and a gap of 12 */
   .dash-who { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .dash-target { align-self: stretch; min-width: 0; justify-content: flex-start; } .dash-target .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dash-side > * { min-width: 0; } .dash-gap { gap: 8px; } .dash-col > .pill { align-self: flex-start; }
+  .dash-side > * { min-width: 0; } .dash-adds { display: flex; flex-wrap: wrap; gap: 8px; } .dash-gap { gap: 8px; } .dash-col > .pill { align-self: flex-start; }
 }
 
 /* ---------- maps: floor plans (floorplan.js, mapview.js, maps.js) ---------- */

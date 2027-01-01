@@ -62,10 +62,10 @@ nothing is translated.
 
 | In it | Not in it |
 | --- | --- |
-| User groups, work schedules, XRules, data points and their values, connectors, sounds | Milestone's own configuration and recordings |
+| User groups, work schedules, XRules, data points and their values, connectors, sounds, the settings of Data storage | Milestone's own configuration and recordings |
 | Dashboards, alarm views, overlays, forums and maps with their pictures, tile servers, AI assistants | The password of the Milestone service account |
 | Passwords and keys of connectors, HTTP nodes, tile servers and assistants | The certificate and its key |
-| Settings, the model of Object Tools | Statistics, Activity, logs, the run log of XRules, exports, reports |
+| Settings, the model of Object Tools | The history of [Data storage](../data-storage/), statistics, Activity, logs, the run log of XRules, exports, reports |
 | The local map file, if switched on | What each browser keeps (object watches, layout, client settings) |
 
 ## A lost password
