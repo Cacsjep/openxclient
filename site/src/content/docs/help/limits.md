@@ -129,7 +129,7 @@ A watch uses a live stream of its camera and counts among the streams and viewer
 | One answer | 5 minutes, 16 steps of the model, 40 lookups |
 | Silence of the model | 120 seconds; 5 seconds to connect |
 | One talk | 200 messages and about 1.5 MB; the oldest questions are let go |
-| What the model is given of one lookup | 64 KB; an answer over 256 KB is refused |
+| What the model is given of one lookup | 64 KB for Claude, 40 KB for another model; an answer over 256 KB is refused |
 | Things shown as rows at a time | 64 |
 | Cameras opened by it | 16 |
 | Changes on one card | 200; a card holds ten minutes and is pressed once; 10 presses a minute per person |

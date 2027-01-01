@@ -12,7 +12,8 @@ only when you press them.
 
 OpenXClient brings no model. You give it the address of a server that speaks the OpenAI chat API with tools, or Claude's: a
 service in a cloud, or a model on your own computer or network. Until an administrator sets one up, the smart
-bar is as it is without it. [Models for the assistant](../assistant-models/) lists local models from the community.
+bar is as it is without it. [Models for the assistant](../assistant-models/) says which local model was tried and what
+to expect of it, and lists local models from the community.
 
 ## Set it up
 
@@ -153,6 +154,6 @@ yourself.
 | Answers at once | One for each person, four for everybody |
 | One answer | At most 5 minutes, 16 steps and 40 lookups |
 | One talk | About 200 messages; the oldest questions are let go, and earlier lookups are shortened |
-| One lookup | 64 KB given to the model; a very large answer is refused and the model is told to ask for less |
+| One lookup | 64 KB given to Claude, 40 KB to another model; a very large answer is refused and the model is told to ask for less |
 
 All limits are on [Limits and settings](../../help/limits/#ai-assistant).
