@@ -177,6 +177,7 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Connectors: tests | 30 |
 | Data points: new, changed, deleted | 30 |
 | Data points of a connector: added, changed, removed, together (counted apart from the line above) | 240 |
+| Maps: positions of the moving items of a map (an open map asks every second) | 300 |
 | Bookmarks and evidence locks of a part of the timeline, read | 120 each |
 | Every evidence lock of the cameras played (the button with their number) | 20 |
 | Dashboards shown: the list and each one opened, together | 120 |
@@ -228,6 +229,7 @@ More than this is refused, not cut:
 | Cameras in the tree and on the Cameras page | 5000; a line says how many are left out |
 | Comment on an alarm | 1000 characters |
 | XRules | 200 rules, 40 nodes in a rule, 500 data points of your own and 500 values of connectors; 8 values picked by a node, 200 characters each; 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus and 32 MQTT connectors; MQTT topic 300 characters, message sent 8 KB, received 128 KB; 32 email connectors, an email to 20 recipients with 4 pictures and a text of 8 KB, and the emails an hour set on the connector; the newest 200 lines of the run log of each rule (40,000 in all); 4 pages of one user watch at once |
+| Maps: moving items | 50 on a geographic map |
 | XVideo-Wall | In one node 500 users and user groups and 16 cameras, 64 sources of an event; 8 open pages of one user follow it |
 | Reason before recordings are opened or exported | 500 characters, one line; more is cut |
 | A bookmark | A header of 100 characters, a description of 2000; at most a day long |

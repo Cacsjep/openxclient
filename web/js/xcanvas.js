@@ -218,6 +218,13 @@ export function nodeWords(node, nodes = []) {
     }
     case 'point': {
       chosen(node.point, 'Choose the data point');
+      if (node.fields?.length) {
+        // An object is set all at once, one input per field.
+        node.fields.forEach((x, i) => chosen(!!x.from || !!x.point || x.value !== undefined, `Choose the ${(node.typeFields?.[i]?.name || 'value').toLowerCase()}`));
+        const inputs = node.fields.map((x, i) => x.from || (x.point ? node.inputNames?.[i] || 'a data point' : x.value ?? '…'));
+        const name = node.pointName || label;
+        return say(name ? `Set “${name}” to ${inputs.join(', ')}` : 'Set a data point', node.onDevice ? node.connectorName : '');
+      }
       const value = node.value ?? (node.op === 'set' ? 0 : 1);
       // One that is written to a device says which value, and below it of which connector.
       const at = node.onDevice ? ` ${node.pointName}` : '';

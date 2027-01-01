@@ -582,6 +582,7 @@ fn said_values(points: &Points) -> serde_json::Map<String, Value> {
             Now::Number(v) => ("value", json!(v)),
             Now::Switch(on) => ("value", json!(u8::from(on))),
             Now::Text(text) => ("text", json!(text)),
+            Now::Object(_, fields) => ("fields", json!(fields)),
         };
         match p.source {
             Some(_) => json!({ word: value, "state": p.state, "since": p.since }),

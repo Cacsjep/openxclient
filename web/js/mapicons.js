@@ -66,6 +66,7 @@ const DRAW = {
   thermometer: '<path d="M6.4 9.4V3.2a1.6 1.6 0 0 1 3.2 0v6.2a3.2 3.2 0 1 1-3.2 0zM8 7v4.8"/><circle cx="8" cy="11.9" r="1" fill="currentColor" stroke="none"/>',
   drop: '<path d="M8 1.8c2.6 3.2 4.4 5.700 4.4 8a4.4 4.4 0 0 1-8.8 0c0-2.3 1.8-4.800 4.4-8z"/>',
   gauge: '<path d="M2.700 12.400a6.2 6.2 0 1 1 10.600 0zM8 9l3-3"/><circle cx="8" cy="9" r="1" fill="currentColor" stroke="none"/>',
+  drone: '<circle cx="3.6" cy="3.6" r="2.1"/><circle cx="12.4" cy="3.6" r="2.1"/><circle cx="3.6" cy="12.4" r="2.1"/><circle cx="12.4" cy="12.4" r="2.1"/><path d="m5.1 5.1 5.8 5.8M10.9 5.1l-5.8 5.8"/>',
   // The choice of no icon.
   none: '<circle cx="8" cy="8" r="5.4"/><path d="m4.2 11.8 7.6-7.6"/>',
   cam: PLAIN,

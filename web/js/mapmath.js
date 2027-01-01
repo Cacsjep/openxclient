@@ -87,6 +87,12 @@ export function boundsOf(places) {
   return [[Math.min(...ok.map((p) => p.x)), Math.min(...ok.map((p) => p.y))], [Math.max(...ok.map((p) => p.x)), Math.max(...ok.map((p) => p.y))]];
 }
 
+/** Where a position data point ({ fields: [latitude, longitude] }) lies on a geographic map, as { x, y }; null while it has no value. */
+export function positionOf(point) {
+  const [lat, lon] = point?.fields || [];
+  return Number.isFinite(lat) && Number.isFinite(lon) ? { x: lon, y: lat } : null;
+}
+
 /**
  * The style of a raster entry: its tiles, as the service passes them on (`tiles` is an absolute address with {z}, {x}, {y}). `file` is
  * { minZoom, maxZoom } of what has tiles only there (the local file): deeper the map enlarges its deepest ones.

@@ -11,7 +11,7 @@ import { view as openInViewing } from './nav.js';
 import { onReset } from './state.js';
 import { POINT_GONE, kindOf, pickPoint, pointsById, markOld, shownName } from './xpoints.js';
 import { readPoints } from './xstore.js';
-import { missed, asOld } from './xwords.js';
+import { missed, asOld, mayUse, refusedSays } from './xwords.js';
 import { drawPoint, fitLook, lookFields, lookProblem } from './xlooks.js';
 
 export const COLS = 48;
@@ -451,10 +451,10 @@ function settingsOf(w, changed) {
     const target = h('button', { type: 'button', class: 'pill dash-target' }, icon('database'), name);
     const named = (text) => { name.textContent = text; target.dataset.tip = text; };
     const looks = h('div', {});
-    const offer = (p) => looks.replaceChildren(...(p ? [lookFields(w, kindOf(p), changed)] : []));
+    const offer = (p) => looks.replaceChildren(...(!p ? [] : mayUse(kindOf(p), 'dashboard') ? [lookFields(w, kindOf(p), changed)] : [h('div', { class: 'dw-sub dw-said' }, refusedSays(kindOf(p), shownName(p)))]));
     if (w.point) readPoints().then((list) => { const p = list.find((x) => String(x.id).toLowerCase() === w.point); named(shownName(p) || POINT_GONE); offer(p); }, () => {});
     target.addEventListener('click', async () => {
-      const p = await pickPoint(w.point);
+      const p = await pickPoint(w.point, { use: 'dashboard' });
       if (!p) return;
       w.point = p.id;
       named(shownName(p));

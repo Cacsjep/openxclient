@@ -8,7 +8,7 @@ import { S, onReset } from './state.js';
 import { control, names as linkNames, learn, choiceWords, thingsOf, pickLinks, filler, formRow, chooser, ALL_GROUPS } from './fields.js';
 import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
 import { nodeWords, SIGN_INS, ICONS } from './xcanvas.js';
-import { lower, ruleDay, nodeKind, pickNames, playWords, RELATIONS, QOS } from './xwords.js';
+import { lower, ruleDay, nodeKind, pickNames, playWords, RELATIONS, QOS, typeOf, isObject, mayUse, refusedSays } from './xwords.js';
 import { isValue } from './xrows.js';
 import { connectorName, kindOf, pickPlace, pickPoint, shownName, writable } from './xpoints.js';
 import { keeps, typedInto } from './xsecret.js';
@@ -58,7 +58,11 @@ export function headWords(node) {
 /** What the list knows of the data point a node names; nothing while it is not there. Never stored. */
 function pointFacts(node) {
   const p = node.point && pointOf(node.point);
-  return p ? { pointName: p.name, connectorName: connectorName(p), of: kindOf(p), sourced: !!p.source, built: p.source?.what, onDevice: isValue(p), writable: writable(p) } : {};
+  if (!p) return {};
+  const inputs = (node.fields || []).map((x) => (x.point ? pointOf(x.point) : null));
+  return { pointName: p.name, connectorName: connectorName(p), of: kindOf(p), sourced: !!p.source, built: p.source?.what, onDevice: isValue(p), writable: writable(p),
+    refused: mayUse(p.kind, 'rules') ? '' : refusedSays(p.kind, shownName(p)),
+    typeFields: typeOf(p.kind)?.fields, inputKinds: inputs.map((q) => q && kindOf(q)), inputNames: inputs.map((q) => q && shownName(q)) };
 }
 
 /** The node with the names the lists have, for the canvas and the menus; never stored. */
@@ -601,12 +605,15 @@ const HEADERS_AT_MOST = 10;
 const PICKS_AT_MOST = 8;
 const PICKED_FROM = [['json', 'JSON path'], ['field', 'Field'], ['text', 'Whole body']];
 
-/** A field whose text takes places in braces, with the button that chooses one and puts it where the cursor is. `names`: the values the rule picks. */
-function filled(el, names) {
+/**
+ * A field whose text takes places in braces, with the button that chooses one and puts it where the cursor is. `names`: the
+ * values the rule picks. `numbers`: a field that takes one number; what is chosen is all of it (`pickPlace`).
+ */
+function filled(el, names, { numbers = false } = {}) {
   const insert = async () => {
     const input = el.querySelector('input, textarea');
-    const { selectionStart: from, selectionEnd: to } = input;
-    const place = await pickPlace(names);
+    const [from, to] = numbers ? [0, input.value.length] : [input.selectionStart, input.selectionEnd];
+    const place = await pickPlace(names, { numbers });
     if (!place || !input.isConnected) return;
     // The browser holds only typing to the length.
     if (input.maxLength > 0 && input.value.length - (to - from) + place.length > input.maxLength) { toast(`No room for it: at most ${input.maxLength} characters.`, { kind: 'warn' }); return; }
@@ -799,14 +806,14 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
       /** Whether what is waited for fits the point; unknown, all of them are offered. */
       const offered = (on, pt) => (on === 'on' || on === 'off' ? !pt || kindOf(pt) === 'switch' : on === 'value' || !pt || !!pt.source);
       const choose = async () => {
-        const got = await pickPoint(lower(n.point));
+        const got = await pickPoint(lower(n.point), { use: 'rules' });
         if (!got || !alive()) return;
         set({ point: got.id, on: offered(now().on, got) ? now().on : 'value' });
         draw();
       };
       const ons = [['value', 'The value changes'], ['on', 'It goes on'], ['off', 'It goes off'], ['lost', 'Its value is no longer current'], ['back', 'Its value is current again']];
       put(sect(null, nameRow(ui, now, set),
-        row('Data point', chooser(p ? pointWords(p) : n.point ? 'Gone' : 'None', 'Choose the data point', choose)),
+        row('Data point', chooser(p ? pointWords(p) : n.point ? 'Gone' : 'None', 'Choose the data point', choose), ui.noted('point')),
         choice('Starts when', ons.filter(([on]) => offered(on, p)), n.on || 'value', (on) => set({ on }), ui.noted('on')),
         row('Value name', ui.mark('valueName', field('Value name', n.name, (v) => set({ name: v }), { maxlength: '24' })))));
     };
@@ -818,7 +825,31 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
     let chosen = null; // the words of the chosen data point, in the form
     const find = () => points().find((p) => lower(p.id) === lower(now().point));
     /** All that the rows go by of the data point: while it stays, only its words are written anew. */
-    const shape = () => { const p = find(); return JSON.stringify(p ? [kindOf(p), writable(p), !!p.source, p.source?.what] : null); };
+    const numbers = () => points().filter((p) => kindOf(p) === 'number');
+    const shape = () => { const p = find(); return JSON.stringify(p ? [kindOf(p), writable(p), !!p.source, p.source?.what, isObject(p.kind) ? numbers().map(shownName) : null] : null); };
+    // An input of an object, one per field, is written as the places of the other fields are: a number, "{name}" of a
+    // picked value or "{point:name}" of a number data point.
+    const inputWords = (x) => {
+      if (x?.from !== undefined) return `{${x.from}}`;
+      if (x?.point === undefined) return String(x?.value ?? '');
+      const p = points().find((q) => lower(q.id) === lower(x.point));
+      return `{point:${p ? shownName(p) : 'Gone'}}`;
+    };
+    /** What was written as the input it is sent as; {} where it is none. */
+    const inputOf = (text) => {
+      const t = text.trim();
+      const point = /^\{point:(.*)\}$/.exec(t);
+      if (point) { const p = numbers().find((q) => lower(shownName(q)) === lower(point[1])); return p ? { point: p.id } : {}; }
+      const from = /^\{([^{}:]+)\}$/.exec(t);
+      if (from) return { from: from[1] };
+      return t && Number.isFinite(Number(t.replace(',', '.'))) ? { value: Number(t.replace(',', '.')) } : {};
+    };
+    const inputRow = (fields, f, i, names) => {
+      const el = field(f.name, inputWords(now().fields?.[i]), (text) => set({ op: 'set', value: undefined, text: undefined, from: undefined,
+        fields: fields.map((_, j) => (j === i ? inputOf(text) : now().fields?.[j] || {})) }), { maxlength: '200' });
+      const marked = ui.mark(`field:${i}`, el, () => (el.value.trim() && !Object.keys(inputOf(el.value)).length ? 'Write a number, or insert a value.' : ''));
+      return row(f.name, filled(marked, names, { numbers: true }));
+    };
     const wordsOf = (p) => (p ? `${pointWords(p)}${p.unit ? `, ${p.unit}` : ''}` : now().point ? 'Gone' : 'None');
     const draw = () => {
       shown = shape();
@@ -828,9 +859,12 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
       const of = picked ? kindOf(picked) : nodeKind(n); // the kind of the point decides what may be done with it
       const choose = async () => {
         // One of a connector that is only read is not offered to be changed.
-        const p = await pickPoint(lower(now().point), kind === 'point' ? { fits: writable, none: 'There is no data point that a rule may change yet.' } : {});
+        const p = await pickPoint(lower(now().point), kind === 'point' ? { fits: writable, none: 'There is no data point that a rule may change yet.' } : { use: 'rules' });
         if (!p || !alive()) return;
-        set({ point: p.id, label: cut(shownName(p)), ...(kindOf(p) !== nodeKind(now()) ? FRESH[kind][kindOf(p)] : {}) });
+        const had = find() ? kindOf(find()) : nodeKind(now());
+        const fresh = !isObject(p.kind) ? { ...FRESH[kind][kindOf(p)], fields: undefined }
+          : kind === 'point' ? { op: 'set', fields: (typeOf(p.kind)?.fields || []).map(() => ({})), value: undefined, text: undefined, from: undefined } : {};
+        set({ point: p.id, label: cut(shownName(p)), ...(kindOf(p) !== had ? fresh : {}) });
         draw();
       };
       const pointRow = (...more) => {
@@ -857,10 +891,15 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
           });
           return put(sect(null, subject, pickRow(n.pick, 'pick'), is, n.is === 'missing' ? null : n.is === 'exactly' ? textRow('Text') : number(ui, 'Value', 'value', n.value, (v) => set({ value: v }))));
         }
+        if (!mayUse(of, 'rules')) return put(sect(null, subject, pointRow(ui.noted('point'))));
         if (of === 'switch') return put(sect(null, subject, pointRow(), choice('Is', [['on', 'On'], ['off', 'Off']], n.is, (v) => set({ is: v }))));
         if (of === 'text') return put(sect(null, subject, pointRow(), textRow('Is exactly')));
         return put(sect(null, subject, pointRow(), choice('Is', Object.entries(RELATIONS), n.is, (v) => set({ is: v })),
           number(ui, 'Value', 'value', n.value, (v) => set({ value: v }))));
+      }
+      if (isObject(of)) {
+        const fields = typeOf(of)?.fields || [];
+        return put(sect(null, pointRow(ui.noted('point')), fields.map((f, i) => inputRow(fields, f, i, names))));
       }
       const fromPick = n.from !== undefined;
       /** "Set" takes what is written here, or a picked value. */

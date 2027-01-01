@@ -26,7 +26,7 @@ use crate::connectors::{Connector, Connectors, Doing};
 use crate::events::Event;
 use crate::milestone::Milestone;
 use crate::models::cut;
-use crate::points::{Change, Now, Point, PointKind, Points, Reads, Refused as PointRefused, State, What};
+use crate::points::{Change, Now, Point, PointKind, Points, Reads, Refused as PointRefused, State, Type, Use, What};
 use crate::ptz::UserToken;
 use crate::recorders::Recorders;
 use crate::store::Store;
@@ -37,7 +37,7 @@ use crate::xmail;
 use crate::xmeta;
 use crate::xmodbus::{self, Fault};
 use crate::xmqtt;
-use crate::xrules::{applied, as_number, is_action, new_event, point_of, set_from, title, words, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
+use crate::xrules::{applied, as_number, is_action, new_event, point_of, points_of, set_from, title, words, FieldInput, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
 
 mod metadata;
 mod modbus;
@@ -341,6 +341,7 @@ fn picked_value(kind: PointKind, from: &str, picks: &[Picked]) -> Result<Now, St
         PointKind::Number => as_number(picked).map(Now::Number).ok_or_else(|| format!("“{from}” is not a number")),
         PointKind::Switch => set_from(&Now::Switch(false), picked).map_err(|why| format!("“{from}” {why}")),
         PointKind::Text => Ok(Now::Text(picked.to_string())),
+        PointKind::Object(_) => Err(UNFIT.to_string()),
     }
 }
 
@@ -478,7 +479,8 @@ fn missing(name: &str) -> String {
 /// else why it is not carried out.
 fn all_there(values: &xhttp::Values, uses: impl Fn(&str) -> bool) -> Result<(), String> {
     values.missing(&uses).map_or(Ok(()), |name| Err(missing(name)))?;
-    values.unread(&uses).map_or(Ok(()), |name| Err(format!("The data point “{name}” has no value yet")))
+    values.unread(&uses).map_or(Ok(()), |name| Err(format!("The data point “{name}” has no value yet")))?;
+    values.refused.iter().find(|(name, _)| uses(&format!("{{point:{name}}}"))).map_or(Ok(()), |(_, why)| Err(why.clone()))
 }
 
 /// A data point's value as a place and a picked value have it: a text without quotes.
@@ -886,7 +888,7 @@ impl XRules {
 
     /// The name of a rule that writes, compares or waits for the data point, when one does.
     pub fn uses_point(&self, id: Uuid) -> Option<String> {
-        self.list().into_iter().find(|r| r.nodes.iter().any(|n| point_of(n) == Some(id))).map(|r| r.name)
+        self.list().into_iter().find(|r| r.nodes.iter().any(|n| points_of(n).any(|p| p == id))).map(|r| r.name)
     }
 
     /// The rules, on or off, with a node that plays the sound, by name.
@@ -905,7 +907,7 @@ impl XRules {
     /// The names of the rules, on or off, with a node that names the connector or one of its data points.
     pub fn uses_connector(&self, id: Uuid) -> Vec<String> {
         let points = self.points.ids_of(id);
-        let uses_it = |n: &Node| uses(n, id) || point_of(n).is_some_and(|p| points.contains(&p));
+        let uses_it = |n: &Node| uses(n, id) || points_of(n).any(|p| points.contains(&p));
         let mut names: Vec<String> = self.held().values().filter(|l| l.rule.nodes.iter().any(uses_it)).map(|l| l.rule.name.clone()).collect();
         names.sort_by(|a, b| crate::report::natural(a, b));
         names
@@ -1809,8 +1811,20 @@ impl XRules {
                     Some(pages) => format!("{pages} pages were told"),
                 })
             }
-            Kind::Point { point, op, value, text, from } => {
+            Kind::Point { point, op, value, text, from, fields } => {
                 let id = Uuid::parse_str(point).map_err(|_| NOTHING_CHOSEN.to_string())?;
+                if let Some((of, point)) = self.points.get(id).and_then(|p| match p.kind {
+                    PointKind::Object(of) => Some((of, p)),
+                    _ => None,
+                }) {
+                    if *op != Op::Set || value.is_some() || text.is_some() || from.is_some() {
+                        return Err(UNFIT.to_string());
+                    }
+                    return self.set_object(of, &point, fields, picks);
+                }
+                if !fields.is_empty() {
+                    return Err(UNFIT.to_string());
+                }
                 let number = value.unwrap_or(if *op == Op::Set { 0.0 } else { 1.0 });
                 // A value of a device is written to the device, and read back from there.
                 if let Some(point) = self.points.get(id).filter(|p| p.source.is_some()) {
@@ -2110,6 +2124,45 @@ impl XRules {
         }
     }
 
+    /// A "Data point" action on a point that holds an object: every field is taken from its input, and written only
+    /// when all of them are there and within their limits.
+    fn set_object(&self, of: &'static Type, point: &Point, inputs: &[FieldInput], picks: &[Picked]) -> Result<String, String> {
+        if point.source.is_some() {
+            return Err(READ_ONLY.to_string());
+        }
+        if inputs.len() != of.fields.len() {
+            return Err(UNFIT.to_string());
+        }
+        let mut values = vec![];
+        for (field, input) in of.fields.iter().zip(inputs) {
+            let named = format!("{} of “{}”", field.name, point.shown);
+            let value = if let Some(from) = &input.from {
+                let picked = picks.iter().find(|(name, _)| name == from).and_then(|(_, v)| v.as_deref());
+                as_number(picked.ok_or_else(|| format!("{named}: “{from}” is missing in what arrived."))?).ok_or_else(|| format!("{named} is not a number."))?
+            } else if let Some(source) = &input.point {
+                let source = Uuid::parse_str(source).ok().and_then(|id| self.points.get(id)).ok_or_else(|| format!("{named}: its data point no longer exists."))?;
+                if source.state != State::Good {
+                    return Err(format!("{named}: its data point has no current value."));
+                }
+                match source.now() {
+                    Now::Number(v) => v,
+                    _ => return Err(format!("{named} is not a number.")),
+                }
+            } else {
+                input.value.ok_or_else(|| format!("{named} is not a number."))?
+            };
+            if !(field.min..=field.max).contains(&value) {
+                return Err(format!("{named} is a number from {} to {}.", field.min, field.max));
+            }
+            values.push(value);
+        }
+        let new = self.points.change(point.id, |_| Some(Now::Object(of, values))).map_err(|why| match why {
+            PointRefused::Gone => "This data point no longer exists".to_string(),
+            _ => UNFIT.to_string(),
+        })?;
+        Ok(format!("Now {new}"))
+    }
+
     /// A "Data point" action on a value of a device: what it asks is written to the device; the point is not set here,
     /// it is read at once. A device is not Milestone: Activity says what was written, with a picked value as its
     /// place. What is refused before it is sent is in the run log only.
@@ -2235,13 +2288,15 @@ impl XRules {
         // Every value the rule picks is a place; `all_there` refuses one this run does not have.
         values.picks = rule.pick_names().into_iter().map(|name| (name.to_string(), picks.iter().find(|(n, _)| n == name).and_then(|(_, v)| v.clone()))).collect();
         let points = if uses("{point:") { self.points.list() } else { vec![] };
-        let (unread, known): (Vec<_>, Vec<_>) = points.into_iter().partition(|p| p.state == State::Waiting);
+        let (readable, refused): (Vec<_>, Vec<_>) = points.into_iter().partition(|p| p.kind.may(Use::Rules));
+        let (unread, known): (Vec<_>, Vec<_>) = readable.into_iter().partition(|p| p.state == State::Waiting);
         let known: Vec<(String, String)> = known.into_iter().map(|p| {
             let value = text_of(&p.now());
             (p.shown, value)
         }).collect();
         // Of two of the same name the one that has a value is meant: the internal one.
         values.waiting = unread.into_iter().map(|p| p.shown).filter(|name| !known.iter().any(|(n, _)| n == name)).collect();
+        values.refused = refused.into_iter().filter(|p| !known.iter().any(|(n, _)| *n == p.shown)).map(|p| (p.shown.clone(), p.kind.refusal(&p.shown))).collect();
         values.points = Some(known);
         let Some(came) = &how.came else { return values };
         if let Some((event, source)) = &came.said {
@@ -2514,6 +2569,27 @@ mod tests {
         assert!(log[0].outcome.starts_with("Stopped at \"Only if\""), "{}", log[0].outcome);
         assert_eq!((log[1].outcome.as_str(), log[3].outcome.as_str()), ("Ran: 1 action ok", "Ran: 1 action ok"));
         assert_eq!((points.values().get(&door), points.values().get(&note), points.values().get(&cars)), (Some(&Now::Switch(true)), Some(&Now::Text("open".into())), Some(&Now::Number(1.0))));
+    }
+
+    #[tokio::test]
+    async fn a_position_is_written_from_picked_values_data_points_and_numbers_and_not_at_all_when_one_is_bad() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-position"));
+        let drone = points.add("Drone 1".into(), String::new(), Now::Object(&crate::points::POSITION, vec![])).unwrap().id;
+        let east = points.add("East".into(), String::new(), 16.5).unwrap().id;
+        let picked = |value: &str| vec![("lat".to_string(), Some(value.to_string()))];
+        let done = async |fields: Value, picks: Vec<Picked>| {
+            let rule = then(json!({ "kind": "point", "point": drone.to_string(), "op": "set", "fields": fields }));
+            hub.action(&rule, &rule.node("p").unwrap().clone(), &How { at: 0, test: false, act: true, came: None }, &picks).await
+        };
+        let is = || points.get(drone).unwrap().fields;
+        let both = json!([{ "from": "lat" }, { "point": east.to_string() }]);
+        for (picks, said) in [(picked("north"), "Latitude of “Drone 1” is not a number."), (picked("91"), "Latitude of “Drone 1” is a number from -90 to 90."), (vec![], "Latitude of “Drone 1”: “lat” is missing in what arrived.")] {
+            assert_eq!((done(both.clone(), picks).await, is()), (Err(said.to_string()), Some(vec![])));
+        }
+        assert_eq!(done(both.clone(), picked("48.5")).await, Ok("Now 48.5, 16.5".to_string()));
+        assert_eq!(done(json!([{ "value": -1 }, { "value": 2 }]), vec![]).await, Ok("Now -1, 2".to_string()));
+        points.remove(east).unwrap();
+        assert_eq!((done(both, picked("3")).await, is()), (Err("Longitude of “Drone 1”: its data point no longer exists.".to_string()), Some(vec![-1.0, 2.0])));
     }
 
     #[tokio::test]

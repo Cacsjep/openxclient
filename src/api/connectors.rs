@@ -413,6 +413,7 @@ fn takes_of(c: &Connector, modbus: Option<Value>, mqtt: Option<Value>, opcua: Op
         Kind::Email(_) => Err(bad(NO_POINTS)),
         Kind::Modbus { .. } if mqtt.is_some() => Err(bad("A data point of a Modbus connector reads a register, it hears no topic.")),
         Kind::Modbus { .. } if opcua.is_some() => Err(bad("A data point of a Modbus connector reads a register, it reads no node.")),
+        Kind::Modbus { .. } if matches!(kind, PointKind::Object(_)) => Err(bad("A data point of a Modbus connector holds a number or is on or off.")),
         Kind::Modbus { .. } => {
             let mut register: Register = modbus.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
             register.tidy_and_check(name).map_err(bad)?;
@@ -424,9 +425,16 @@ fn takes_of(c: &Connector, modbus: Option<Value>, mqtt: Option<Value>, opcua: Op
             let mut topic: Topic = mqtt.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
             topic.fit(kind);
             topic.tidy_and_check(name).map_err(bad)?;
+            if let PointKind::Object(of) = kind {
+                if topic.paths.len() != of.fields.len() {
+                    let named: Vec<String> = of.fields.iter().map(|f| f.name.to_lowercase()).collect();
+                    return Err(bad(format!("\"{name}\" needs a path for the {}.", named.join(" and one for the "))));
+                }
+            }
             Ok(Takes::mqtt(kind, topic))
         }
         Kind::OpcUa(_) if modbus.is_some() || mqtt.is_some() => Err(bad("A data point of an OPC UA connector reads a node, no register and no topic.")),
+        Kind::OpcUa(_) if matches!(kind, PointKind::Object(_)) => Err(bad("A data point of an OPC UA connector holds a number, on or off, or a text.")),
         Kind::OpcUa(_) => {
             let mut node: xopcua::Node = opcua.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
             node.fit(kind);
@@ -454,6 +462,7 @@ fn point_refusal(why: PointRefused, shown: &str) -> ApiError {
 /// What a new point reads, in words for Activity.
 fn read_words(p: &Point) -> String {
     match &p.reads {
+        Some(Reads::Mqtt(t)) if !t.paths.is_empty() => format!("topic {}, paths {}", t.topic, t.paths.join(", ")),
         Some(Reads::Mqtt(t)) if t.path.is_empty() => format!("topic {}", t.topic),
         Some(Reads::Mqtt(t)) => format!("topic {}, path {}", t.topic, t.path),
         Some(Reads::OpcUa(n)) => format!("node {}", n.node),
@@ -519,6 +528,10 @@ fn changed_point(app: &App, c: &Connector, before: &Point, asked: PointAsked) ->
     let takes = takes_of(c, asked.modbus, asked.mqtt, asked.opcua, kind, &name)?;
     // A node of a rule fits what the point holds, and nothing else.
     if takes.kind != before.kind {
+        // What shows a point is made for what it holds: a map moves a position and a dashboard draws the rest.
+        if let Some(PointKind::Object(of)) = [before.kind, takes.kind].into_iter().find(|k| matches!(k, PointKind::Object(_))) {
+            return Err(conflict(format!("A data point does not change to or from a {}. Make a new one.", of.name.to_lowercase())));
+        }
         if let Some(rule) = app.xrules.uses_point(before.id) {
             return Err(conflict(format!("This data point is used by the rule “{rule}”, so what it holds stays as it is. Take it out of the rule first.")));
         }

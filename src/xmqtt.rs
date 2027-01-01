@@ -112,6 +112,9 @@ pub struct Topic {
     pub qos: u8,
     /// Where in a JSON message the value is; empty: it is the whole message.
     pub path: String,
+    /// Of an object, in place of `path`: where each of its fields is, in the order of its type.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
     /// Minutes without a message after which the value is not current; 0: never.
     pub stale: u32,
     /// A number is what the message says times this, and is divided by it when it is sent.
@@ -125,7 +128,7 @@ pub struct Topic {
 
 impl Default for Topic {
     fn default() -> Topic {
-        Topic { topic: String::new(), qos: 0, path: String::new(), stale: 0, factor: 1.0, on: String::new(), off: String::new(), to: String::new() }
+        Topic { topic: String::new(), qos: 0, path: String::new(), paths: vec![], stale: 0, factor: 1.0, on: String::new(), off: String::new(), to: String::new() }
     }
 }
 
@@ -238,6 +241,11 @@ impl Topic {
         if kind != PointKind::Switch {
             (self.on, self.off) = (String::new(), String::new());
         }
+        if matches!(kind, PointKind::Object(_)) {
+            (self.path, self.to) = (String::new(), String::new());
+        } else {
+            self.paths.clear();
+        }
     }
 
     /// What makes a value: with another of it the value starts over.
@@ -265,6 +273,10 @@ impl Topic {
         if !self.path.is_empty() {
             xhttp::check_pick_path("value", &self.path, name)?;
         }
+        for path in &mut self.paths {
+            *path = path.trim().to_string();
+            xhttp::check_pick_path("value", path, name)?;
+        }
         if self.stale > 10_080 {
             return Err(format!("\"{name}\" is old after 0 to 10080 minutes without a message."));
         }
@@ -291,18 +303,33 @@ impl Topic {
             Now::Number(v) => Some(v / self.factor).filter(|v| v.is_finite()).map(|v| crate::xmodbus::round(v).to_string())?,
             Now::Switch(on) => if *on { self.words().0 } else { self.words().1 }.to_string(),
             Now::Text(text) => text.clone(),
+            // A point of an object is never sent: `fit` leaves it no topic to send to.
+            Now::Object(..) => return None,
         };
         Some(Message { topic: self.to.clone(), payload: text.into_bytes(), qos: self.qos, retain: false })
     }
 
     /// Whether a JSON message says nothing of the value: many devices send only what changed.
     pub fn left_out(&self, message: &Arrived) -> bool {
-        !self.path.is_empty() && message.json.as_ref().is_some_and(|json| xhttp::json_value(json, &self.path).is_none())
+        message.json.as_ref().is_some_and(|json| std::iter::once(&self.path).filter(|p| !p.is_empty()).chain(&self.paths).any(|p| xhttp::json_value(json, p).is_none()))
     }
 
     /// The value of a data point of `kind` out of a message; else what the message is not, never what it says.
     pub fn value(&self, message: &Arrived, kind: PointKind) -> Result<Now, String> {
         let text = message.text.ok_or("The message is empty or not text")?;
+        if let PointKind::Object(of) = kind {
+            if self.paths.len() != of.fields.len() {
+                return Err(format!("A {} needs a path for each of its fields", of.name.to_lowercase()));
+            }
+            let json = message.json.as_ref().ok_or("The message is not JSON")?;
+            let mut values = vec![];
+            for (field, path) in of.fields.iter().zip(&self.paths) {
+                let found = xhttp::json_value(json, path).ok_or_else(|| format!("The message has no “{path}”"))?;
+                values.push(as_number(&found).ok_or_else(|| format!("The {} of the message is not a number", field.name.to_lowercase()))?);
+            }
+            of.check(&values).map_err(|why| why.trim_end_matches('.').to_string())?;
+            return Ok(Now::Object(of, values));
+        }
         let found = if self.path.is_empty() {
             xhttp::picked(text)
         } else {
@@ -313,6 +340,7 @@ impl Topic {
             PointKind::Number => Now::Number(0.0),
             PointKind::Switch => Now::Switch(false),
             PointKind::Text => Now::Text(String::new()),
+            PointKind::Object(of) => Now::Object(of, vec![]),
         };
         if let (PointKind::Number, Some(said)) = (kind, as_number(&found)) {
             let value = if self.factor == 1.0 { said } else { crate::xmodbus::round(said * self.factor) };
@@ -1395,6 +1423,26 @@ pub(crate) mod tests {
             [("b.low".into(), Now::Switch(false)), ("b.level".into(), Now::Number(87.0)), ("list[0]".into(), Now::Number(1.0)), ("list[1].x".into(), text("y"))]);
         assert!(of("").is_empty() && of("{}").is_empty() && values_in("a", &[0xff, 0xfe]).is_empty());
         assert_eq!(of(&format!("[{}1]", "1,".repeat(300))).len(), FOUND_IN_ONE);
+    }
+
+    #[test]
+    fn a_position_is_taken_from_a_message_only_with_both_fields_there_and_within_their_limits() {
+        let kind = PointKind::Object(&crate::points::POSITION);
+        let mut topic = Topic { topic: "site/d".into(), paths: vec![" at.lat".into(), "at.lon ".into()], path: "x".into(), to: "y".into(), factor: 2.0, ..Topic::default() };
+        topic.fit(kind);
+        topic.tidy_and_check("Drone").unwrap();
+        assert_eq!((topic.path.as_str(), topic.to.as_str(), topic.factor, topic.paths.join(" ")), ("", "", 1.0, "at.lat at.lon".to_string()));
+        let of = |payload: &str| {
+            let message = Arrived::new("site/d", payload.as_bytes());
+            (topic.value(&message, kind), topic.left_out(&message))
+        };
+        assert_eq!(of(r#"{"at":{"lat":48.5,"lon":"16.25"}}"#), (Ok(Now::Object(&crate::points::POSITION, vec![48.5, 16.25])), false));
+        assert_eq!(of(r#"{"at":{"lat":48.5}}"#), (Err("The message has no “at.lon”".to_string()), true));
+        assert_eq!(of(r#"{"at":{"lat":91,"lon":1}}"#), (Err("Latitude is a number from -90 to 90".to_string()), false));
+        assert_eq!(of(r#"{"at":{"lat":1,"lon":"east"}}"#), (Err("The longitude of the message is not a number".to_string()), false));
+        assert!(of("48.5").0.is_err() && of("").0.is_err());
+        topic.fit(PointKind::Number);
+        assert!(topic.paths.is_empty());
     }
 
     #[tokio::test]

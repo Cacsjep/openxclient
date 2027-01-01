@@ -12756,6 +12756,16 @@ mod tests {
         let (_, listed) = ask_json(at, "GET", "/api/points", &[admin], "").await;
         assert!(listed["points"].as_array().unwrap().iter().any(|p| p["mqtt"]["path"] == "level"), "{listed}");
 
+        // A position takes one path for each of its fields, and is held by no Modbus connector.
+        let position = |name: &str, mqtt: Value| json!({ "name": name, "kind": "position", "mqtt": mqtt }).to_string();
+        let (status, drone) = ask_json(at, "POST", &points, &me, &position("Drone", json!({ "topic": "site/d", "paths": [" at.lat ", "at.lon"], "path": "x", "to": "y" }))).await;
+        assert_eq!((status, &drone["kind"], &drone["fields"], &drone["mqtt"]["paths"], &drone["mqtt"]["path"], &drone["mqtt"]["to"]), (200, &json!("position"), &json!([]), &json!(["at.lat", "at.lon"]), &json!(""), &json!("")), "{drone}");
+        assert_eq!(ask(at, "POST", &points, &me, &position("Odd", json!({ "topic": "a", "paths": ["lat"] }))).await, (400, "\"Odd\" needs a path for the latitude and one for the longitude.".into()));
+        assert_eq!(ask(at, "POST", &other, &me, &json!({ "name": "Odd", "kind": "position", "modbus": {} }).to_string()).await, (400, "A data point of a Modbus connector holds a number or is on or off.".into()));
+        let as_number = json!({ "name": "Drone", "kind": "number", "mqtt": { "topic": "site/d" }, "modified": drone["modified"] }).to_string();
+        assert_eq!(ask(at, "PUT", &format!("{points}/{}", drone["id"].as_str().unwrap()), &me, &as_number).await, (409, "A data point does not change to or from a position. Make a new one.".into()));
+        assert_eq!(ask(at, "DELETE", &format!("{points}/{}", drone["id"].as_str().unwrap()), &me, "").await.0, 200);
+
         // Read once, by hand: the message comes with the answer, also when it does not fit.
         let tell = |nth: usize| {
             let stand = stand.clone();
@@ -12782,7 +12792,7 @@ mod tests {
 
         assert_eq!(ask(at, "DELETE", &path, &[admin], "").await.0, 200);
         let audit: Vec<String> = app.store.audit_page("Data point ", 0, 20).0.into_iter().rev().filter(|a| a.success && a.detail.starts_with("Broker / ")).map(|a| a.detail).collect();
-        assert_eq!(audit, ["Broker / Battery: topic site/a, path battery", "Broker / Battery: unit: \"%\" -> \"\"; holds: \"number\" -> \"switch\"", "Broker / Battery: unit: \"\" -> \"%\"; holds: \"switch\" -> \"number\"; path: \"battery\" -> \"level\"", "Broker / Battery"]);
+        assert_eq!(audit, ["Broker / Battery: topic site/a, path battery", "Broker / Battery: unit: \"%\" -> \"\"; holds: \"number\" -> \"switch\"", "Broker / Battery: unit: \"\" -> \"%\"; holds: \"switch\" -> \"number\"; path: \"battery\" -> \"level\"", "Broker / Drone: topic site/d, paths at.lat, at.lon", "Broker / Drone", "Broker / Battery"]);
     }
 
     #[tokio::test]
@@ -13098,7 +13108,7 @@ mod tests {
         let (status, note) = ask_json(at, "POST", "/api/points", &me, &json!({ "name": "Note", "kind": "text", "text": " shut " }).to_string()).await;
         assert_eq!((status, note["kind"].as_str(), note["value"].as_f64(), note["text"].as_str()), (200, Some("text"), Some(0.0), Some("shut")), "{note}");
         for (body, said) in [
-            (json!({ "name": "A", "kind": "colour" }), "A data point holds a number, on or off, or a text."),
+            (json!({ "name": "A", "kind": "colour" }), "A data point holds a number, on or off, a text, or a position."),
             (json!({ "name": "A", "kind": "switch", "value": 2 }), "A data point that is on or off has the value 1 or 0."),
             (json!({ "name": "A", "kind": "switch", "text": "on" }), "This value does not fit the kind of the data point."),
             (json!({ "name": "A", "kind": "text", "value": 3 }), "This value does not fit the kind of the data point."),
@@ -14145,6 +14155,77 @@ mod tests {
             assert_eq!(left["points"].as_object().unwrap().keys().collect::<Vec<_>>(), [&vans.to_string()], "{left}");
         }
         assert_eq!(ask_json(at, "DELETE", &format!("/api/points/{other}"), &admin, "").await, (200, json!({ "ok": true })), "on none");
+    }
+
+    #[tokio::test]
+    async fn a_position_is_a_moving_item_of_a_geographic_map_and_refused_everywhere_else() {
+        let (base, _milestone) = views_milestone();
+        let (app, at) = served("positions", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        // An administrator of its own: the changes a minute are counted by the user's name, over all tests.
+        sign_in(&app, "mover", "mover", true, &base);
+        let admin = [("Cookie", "oxc_session=mover"), ("Content-Type", "application/json")];
+        let anna = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+
+        let (status, drone) = ask_json(at, "POST", "/api/points", &admin, &json!({ "name": "Drone", "kind": "position" }).to_string()).await;
+        assert_eq!((status, &drone["kind"], &drone["fields"]), (200, &json!("position"), &json!([])), "{drone}");
+        let (drone, made) = (drone["id"].as_str().unwrap().to_string(), drone["modified"].clone());
+        assert_eq!(ask(at, "POST", "/api/points", &admin, &json!({ "name": "Bad", "kind": "position", "fields": [91, 0] }).to_string()).await, (400, "Latitude is a number from -90 to 90.".into()));
+        let one = format!("/api/points/{drone}");
+        assert_eq!(ask(at, "PUT", &one, &admin, &json!({ "name": "Drone", "fields": [], "modified": made }).to_string()).await, (400, "A position is a latitude and a longitude.".into()));
+        let (_, set) = ask_json(at, "PUT", &one, &admin, &json!({ "name": "Drone", "fields": [48.2082, 16.3738], "modified": made }).to_string()).await;
+        assert_eq!(set["fields"], json!([48.2082, 16.3738]), "{set}");
+        let (_, listed) = ask_json(at, "GET", "/api/points", &admin, "").await;
+        assert_eq!(listed["types"], json!([{ "kind": "position", "name": "Position", "fields": [{ "key": "lat", "name": "Latitude", "min": -90.0, "max": 90.0 }, { "key": "lon", "name": "Longitude", "min": -180.0, "max": 180.0 }], "uses": ["map"] }]));
+        let audit = app.store.audit_page("Data point", 0, 10).0;
+        assert!(audit.iter().any(|e| e.detail == "Drone: no position yet"), "{audit:?}");
+        assert!(audit.iter().any(|e| e.detail == "Drone: position: none -> 48.2082, 16.3738"), "{audit:?}");
+
+        // Refused wherever a position has no use.
+        let said = "“Drone” is a position. It is shown on a geographic map as a moving item.";
+        let widgets = json!([{ "kind": "point", "point": drone }]);
+        assert_eq!(ask(at, "POST", "/api/viewitems/dashboards", &admin, &json!({ "name": "Lobby", "widgets": widgets }).to_string()).await, (400, said.into()));
+        assert_eq!(ask(at, "POST", "/api/viewitems/overlays", &admin, &json!({ "name": "Over", "point": drone }).to_string()).await, (400, said.into()));
+        let fixed = json!({ "points": [{ "id": "a", "point": drone, "x": 16.0, "y": 48.0 }] });
+        assert_eq!(ask(at, "POST", "/api/viewitems/maps", &admin, &json!({ "name": "Pill", "kind": "geo", "items": fixed }).to_string()).await, (400, said.into()));
+
+        let create = |name: &str, kind: &str, movers: Value| json!({ "name": name, "kind": kind, "roles": [XV_GUARDS], "items": { "movers": movers } }).to_string();
+        assert_eq!(ask(at, "POST", "/api/viewitems/maps", &admin, &create("Plan", "floorplan", json!([{ "point": drone }]))).await, (400, "Moving items are on a geographic map only.".into()));
+        assert_eq!(ask_json(at, "POST", "/api/viewitems/maps", &admin, &create("Plan", "floorplan", json!([]))).await.0, 200);
+        let cars = app.points.add("Cars".into(), String::new(), 1.0).unwrap().id;
+        assert_eq!(ask(at, "POST", "/api/viewitems/maps", &admin, &create("Yard", "geo", json!([{ "point": cars }]))).await, (400, "“Cars” is a number. A moving item shows a position.".into()));
+        assert_eq!(ask(at, "POST", "/api/viewitems/maps", &admin, &create("Yard", "geo", json!([{ "point": Uuid::new_v4() }]))).await, (400, "This data point is gone. Choose another.".into()));
+        let many: Vec<Value> = (0..51).map(|_| json!({ "point": drone })).collect();
+        assert_eq!(ask(at, "POST", "/api/viewitems/maps", &admin, &create("Yard", "geo", json!(many))).await, (400, "A map holds at most 50 moving items.".into()));
+        let twice = json!([{ "id": "a", "point": drone }, { "id": "a", "point": drone }]);
+        assert_eq!(ask(at, "POST", "/api/viewitems/maps", &admin, &create("Yard", "geo", twice)).await, (400, "Two items of a map have the same id.".into()));
+
+        let hidden = "cccccccc-0000-4000-8000-00000000000f";
+        let movers = json!([{ "id": "m1", "point": drone, "icon": "drone", "camera": XV_CAM, "label": "top", "hideName": true, "x": 1, "y": 2 }, { "id": "m2", "point": drone, "camera": hidden }]);
+        let (status, made) = ask_json(at, "POST", "/api/viewitems/maps", &admin, &create("Yard", "geo", movers)).await;
+        assert_eq!(status, 200, "{made}");
+        let kept = json!([{ "id": "m1", "point": drone, "icon": "drone", "camera": XV_CAM, "label": "top", "hideName": true }, { "id": "m2", "point": drone, "icon": "pin", "camera": hidden }]);
+        assert_eq!(made["items"]["movers"], kept);
+        let yard = made["id"].as_str().unwrap().to_string();
+        assert_eq!(ask_json(at, "GET", &format!("/api/viewitems/maps/{yard}"), &admin, "").await.1["limits"]["movers"], 50);
+        assert!(app.store.audit_page("Map created", 0, 10).0.iter().any(|e| e.detail.starts_with("Yard:") && e.detail.ends_with("2 moving items")));
+
+        // The viewer keeps both items, without a camera their login may not see (which cameras those are: the test of `for_viewer`).
+        let (_, seen) = ask_json(at, "GET", &format!("/api/viewing/maps/{yard}"), &anna, "").await;
+        assert_eq!((seen["items"]["movers"].as_array().map(Vec::len), seen["items"]["movers"][1].get("camera")), (Some(2), None), "{seen}");
+
+        // The values of the moving items are asked apart from those of the fixed ones.
+        let values = format!("/api/viewing/maps/{yard}/points");
+        assert_eq!(ask_json(at, "GET", &values, &anna, "").await, (200, json!({ "points": {} })));
+        let (status, moving) = ask_json(at, "GET", &format!("{values}?moving"), &anna, "").await;
+        assert_eq!((status, &moving["points"][&drone]["kind"], &moving["points"][&drone]["fields"]), (200, &json!("position"), &json!([48.2082, 16.3738])), "{moving}");
+
+        // Deleting it names the map; the map can still be saved with the item that is gone.
+        assert_eq!(ask_json(at, "DELETE", &one, &admin, "").await, (200, json!({ "ok": true, "shown": ["Map “Yard”"] })));
+        let path = format!("/api/viewitems/maps/{yard}");
+        let (status, saved) = ask_json(at, "PUT", &path, &admin, &json!({ "modified": made["modified"], "items": { "movers": [kept[0]] } }).to_string()).await;
+        assert_eq!(status, 200, "{saved}");
+        assert!(app.store.audit_page("Map changed", 0, 10).0.iter().any(|e| e.detail.contains("2 moving items -> 1 moving item")));
     }
 
     /// One request with a body of bytes; answers the status, the head of the answer and its body.

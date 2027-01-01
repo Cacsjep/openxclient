@@ -649,6 +649,8 @@ pub struct Values {
     pub points: Option<Vec<(String, String)>>,
     /// The data points that were never read: a text that names one is not sent.
     pub waiting: Vec<String>,
+    /// The data points that no rule reads, each with why: a text that names one is not sent.
+    pub refused: Vec<(String, String)>,
 }
 
 impl Values {

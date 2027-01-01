@@ -29,6 +29,9 @@ export const sameKind = (a, b) => a.type === b.type && (a.type !== 'mipItems' ||
 export const ITEM_ICONS = [['camera', 'Camera'], ['input', 'Input'], ['output', 'Output'], ['event', 'Event'], ['microphone', 'Microphone'], ['speaker', 'Speaker'], ['server', 'Server'], ['plugin', 'Plug-in'],
   ['door', 'Door'], ['barrier', 'Barrier'], ['light', 'Light'], ['alarm', 'Alarm'], ['building', 'Building'], ['stairs', 'Stairs'], ['note', 'Note'], ['pin', 'Pin']];
 
+/** The icons of a moving item: what moves; "pin" when none is given. */
+export const MOVER_ICONS = [['pin', 'Pin'], ['person', 'Person'], ['car', 'Vehicle'], ['drone', 'Drone'], ['camera', 'Camera']];
+
 /**
  * The choice of an icon. `value` the icon in use, `all` whether a box "Apply for all items of this kind" stands below it (ticked),
  * `pick(icon, forAll)` is told of a choice.

@@ -1,4 +1,4 @@
-// XRules, the data points: numbers, on/off values and texts the service keeps, which rules change and compare. A table with
+// XRules, the data points: numbers, on/off values, texts and objects of a built-in type (a position) the service keeps, which rules change and compare. A table with
 // their values as the socket of the page tells them, changed by hand there, and what is done to one from the table and the
 // tree (xstore.js has the list). Dashboards and maps show them too: the words of a value and the choice of one are here.
 import { h, fill, icon, when, toast, matches, findToggle, kept, keep, byNameOf } from './util.js';
@@ -7,7 +7,7 @@ import { formDialog, confirmDialog, menuAt, working } from './ui.js';
 import { pickDialog } from './picker.js';
 import { rekey } from './nav.js';
 import { readPoints, loadPoints, xpointsList, xpointsError, whenXPointsChange, freeName, shownName, connectorWords } from './xstore.js';
-import { KIND_WORDS } from './xwords.js';
+import { KIND_WORDS, pointTypes, isObject, kindWords, mayUse, objectWords, limitSays } from './xwords.js';
 import { writable } from './xrows.js';
 import { row, sect } from './xnode.js';
 
@@ -19,12 +19,13 @@ export const POINT_GONE = 'This data point is gone.';
 const SORT = 'oxc.sort.xrules.points'; // as the sort of a plain table is kept (`sortable`)
 /** A value with as many decimals as asked for, else with those it has (six at most). */
 export const numberWords = (v, decimals = null) => Number(v ?? 0).toLocaleString(undefined, decimals === null ? { maximumFractionDigits: 6 } : { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
-export const kindOf = (p) => (p?.kind === 'switch' || p?.kind === 'text' ? p.kind : 'number');
+export const kindOf = (p) => p?.kind || 'number';
 /** A value in words: a number with its unit, "On" or "Off", the text (a dash when it is empty); one of a connector that was never read says so. */
 export function valueWords(p) {
   if (p.state === 'waiting') return 'Not read yet';
   if (kindOf(p) === 'switch') return p.value ? 'On' : 'Off';
   if (kindOf(p) === 'text') return p.text || '–';
+  if (isObject(p.kind)) return objectWords(p);
   return `${numberWords(p.value)}${p.unit ? ` ${p.unit}` : ''}`;
 }
 /** "14:03", with the day when it was not today; '' when unknown. */
@@ -59,14 +60,18 @@ const FEW = 20; // so many data points at most are all shown at the opening
 
 /** The places of every text of a rule, with what they stand for. */
 const PLACES = [['event', 'Event'], ['eventId', 'Event id'], ['rule', 'Rule'], ['source', 'Source'], ['sourceId', 'Source id'], ['sourceType', 'Source type'], ['time', 'Time']];
-/** A place in braces chosen in the one picker, as it is written ("{point:Meter / Power}"), or null. `names`: the values the rule picks. */
-export async function pickPlace(names) {
+/**
+ * A place in braces chosen in the one picker, as it is written ("{point:Meter / Power}"), or null. `names`: the values the rule
+ * picks; `numbers`: only they and the number data points, for an input that takes a number.
+ */
+export async function pickPlace(names, { numbers = false } = {}) {
   let list = [];
   try { list = await readPoints(); } catch (e) { toast(e.message, { kind: 'bad' }); }
   list = list.filter((p) => !/[{}]/.test(shownName(p))); // the service finds no place with braces in its name
+  list = list.filter((p) => mayUse(p.kind, 'rules') && (!numbers || kindOf(p) === 'number'));
   const shown = new Map(list.map((p) => [String(p.id).toLowerCase(), shownName(p)]));
   const place = (icon) => ([name, words]) => ({ id: `place\n${name}`, name: words, sub: `{${name}}`, icon });
-  const own = [{ id: 'folder\nrun', name: 'This run', icon: 'folder', kids: PLACES.map(place('bolt')) },
+  const own = [...(numbers ? [] : [{ id: 'folder\nrun', name: 'This run', icon: 'folder', kids: PLACES.map(place('bolt')) }]),
     ...(names.length ? [{ id: 'folder\npicked', name: 'Picked values', icon: 'folder', kids: names.map((n) => place('braces')([n, n])) }] : [])];
   const folders = pointFolders(list);
   const got = await pickDialog({ title: 'Insert a value', primary: 'Insert', many: false, need: 'Choose one.', placeholder: 'Search values and data points…', empty: 'Nothing matches.', label: 'Values',
@@ -79,11 +84,14 @@ export async function pickPlace(names) {
 /**
  * One data point chosen in the one picker, a folder per connector and one for the internal ones, as { id, name, shown, kind, unit, value, text, source };
  * null when none was. `now`: the id chosen before; `fits(p)`: which are offered, `none` what is said where none does.
+ * `use` ('rules', 'dashboard', 'overlay', 'pill', 'map'): only points that may be used so are offered (`mayUse`); with
+ * 'map', a moving item, only objects whose type has it.
  */
-export async function pickPoint(now = '', { fits = () => true, none = 'There are no data points yet. Make one under XRules.' } = {}) {
+export async function pickPoint(now = '', { fits = () => true, use = '', none = use === 'map' ? 'There is no data point that a map can show as a moving item yet. Make one under XRules.' : 'There are no data points yet. Make one under XRules.' } = {}) {
   let list;
   try { list = await readPoints(); } catch (e) { toast(e.message, { kind: 'bad' }); return null; }
-  list = list.filter((p) => fits(p) || String(p.id).toLowerCase() === now);
+  const usable = (p) => !use || mayUse(p.kind, use);
+  list = list.filter((p) => (fits(p) && usable(p)) || String(p.id).toLowerCase() === now);
   if (!list.length) { toast(none, { kind: 'warn' }); return null; }
   const by = new Map(list.map((p) => [String(p.id).toLowerCase(), p]));
   const items = pointFolders(list);
@@ -112,6 +120,7 @@ const sent = (p, more) => ({ name: p.name, ...(kindOf(p) === 'number' ? { unit: 
 
 /** The dialog of a new point (`p` null) or of the name and unit of one. */
 export async function editPoint(p) {
+  if (!xpointsList()) await loadPoints(); // the object types come with the points
   const text = (label, value, more = {}) => h('ak-field', { label, value: String(value ?? ''), maxlength: '60', ...more });
   const name = text('Name', p?.name || '');
   const unit = text('Unit', p?.unit || '', { maxlength: '16' }); // the service's UNIT_MOST
@@ -120,24 +129,44 @@ export async function editPoint(p) {
   const first = p ? {} : { number: text('Value', '0'), switch: onOff(false, { label: 'Value' }), text: text('Text', '', { maxlength: '200' }) };
   const unitRow = row('Unit', unit);
   const valueRows = Object.entries(first).map(([of, el]) => [of, row(of === 'text' ? 'Text' : 'Value', el)]);
-  const seg = p ? null : h('ak-seg', { label: 'Kind', value: kind }, Object.entries(KIND_WORDS).map(([v, t]) => h('option', { value: v }, t)));
+  const seg = p ? null : h('ak-seg', { label: 'Kind', value: kind }, [...Object.entries(KIND_WORDS), ...pointTypes().map((t) => [t.kind, t.name])].map(([v, t]) => h('option', { value: v }, t)));
+  // An object has one number per field of its type, also when it is changed; all empty: no value yet.
+  const parts = pointTypes().flatMap((t) => t.fields.map((f, i) => {
+    const was = p?.kind === t.kind && p.fields?.length ? String(p.fields[i]) : '';
+    const el = text(f.name, was, { inputmode: 'decimal' });
+    return { kind: t.kind, f, was, el, row: row(f.name, el) };
+  }));
+  /** What the fields of the chosen type say, as it is sent; undefined when nothing is to be sent. */
+  const fieldsTyped = () => {
+    const mine = parts.filter((x) => x.kind === kind);
+    const typed = mine.map((x) => String(x.el.value ?? '').trim());
+    if (p ? mine.every((x, i) => typed[i] === x.was) : typed.every((t) => !t)) return undefined;
+    return mine.map(({ f }, i) => {
+      const n = Number(typed[i].replace(',', '.'));
+      if (!typed[i] || !(n >= f.min && n <= f.max)) throw new Error(limitSays(f));
+      return n;
+    });
+  };
   // Shown and hidden, not drawn anew: what is pressed keeps the focus.
   const show = () => {
     unitRow.hidden = kind !== 'number';
     for (const [of, el] of valueRows) el.hidden = of !== kind;
+    for (const x of parts) x.row.hidden = x.kind !== kind;
   };
   seg?.addEventListener('change', (e) => { kind = String(e.detail ?? seg.value); show(); });
   show();
-  const body = h('div', { class: 'xr-register' }, sect(null, row('Name', name), seg ? row('Kind', seg) : null, unitRow, valueRows.map(([, el]) => el)));
+  const body = h('div', { class: 'xr-register' }, sect(null, row('Name', name), seg ? row('Kind', seg) : null, unitRow, valueRows.map(([, el]) => el), parts.map((x) => x.row)));
   const done = await formDialog({ title: p ? `Data point “${p.name}”` : 'New data point', body, primary: { label: p ? 'Save' : 'Create', run: async () => {
     const n = String(name.value || '').trim();
     if (!n) throw new Error('A name is needed.');
     const u = kind === 'number' ? { unit: String(unit.value || '').trim() } : {};
-    if (p) await put(`points/${p.id}`, { name: n, ...u, modified: p.modified });
+    const fields = isObject(kind) ? fieldsTyped() : undefined;
+    if (p) await put(`points/${p.id}`, { name: n, ...u, ...(fields ? { fields } : {}), modified: p.modified });
     else {
       const value = first[kind];
       let begins = {};
-      if (kind === 'switch') begins = { value: value.checked ? 1 : 0 };
+      if (isObject(kind)) begins = fields ? { fields } : {};
+      else if (kind === 'switch') begins = { value: value.checked ? 1 : 0 };
       else if (kind === 'text') begins = { text: String(value.value ?? '') };
       else { const v = numberOf(value, true); if (v !== undefined) begins = { value: v }; }
       await post('points', { name: n, kind, ...u, ...begins });
@@ -171,6 +200,9 @@ async function duplicatePoint(p) {
   }, `Created data point “${name}”`);
 }
 
+/** What opens `editPoint`: of an object it changes the value too. */
+const editWords = (kind) => (isObject(kind) ? 'Edit…' : 'Rename…');
+
 /** The menu of a data point, in the table and in the tree. Each entry acts on the point as it is then: the list may be old. */
 export function pointActions({ id, kind }) {
   const on = (run) => async () => {
@@ -181,7 +213,7 @@ export function pointActions({ id, kind }) {
   };
   return [
     kindOf({ kind }) === 'number' && { label: 'Set value…', icon: 'tune', run: on(setPointValue) },
-    { label: 'Rename…', icon: 'edit', run: on(editPoint) },
+    { label: editWords(kind), icon: 'edit', run: on(editPoint) },
     { label: 'Duplicate', icon: 'copy', run: on(duplicatePoint) },
     { label: 'Delete…', icon: 'trash', danger: true, run: on(removePoint) },
   ];
@@ -199,7 +231,7 @@ export function pointsView({ told }) {
   const internal = () => points().filter((p) => !p.source); // those of a connector are on its page
 
   const changedAt = (p) => when(p.changed || p.modified) || '';
-  const valueOf = (p) => (kindOf(p) === 'text' ? p.text || '' : Number(p.value ?? 0));
+  const valueOf = (p) => (isObject(p.kind) ? valueWords(p) : kindOf(p) === 'text' ? p.text || '' : Number(p.value ?? 0));
 
   async function change(p, more) {
     try { await put(`points/${p.id}`, sent(p, more)); } catch (e) { toast(e.message, { kind: 'bad' }); }
@@ -242,7 +274,7 @@ export function pointsView({ told }) {
     } },
     { key: 'id', label: '', align: 'end', render: ({ p }) => h('span', { class: 'xr-acts', dataset: { id: p.id } },
       kindOf(p) === 'number' ? h('button', { class: 'pill tiny', type: 'button', onclick: () => setPointValue(p) }, 'Set value…') : null,
-      h('button', { class: 'pill tiny', type: 'button', onclick: () => editPoint(p) }, 'Rename…'),
+      h('button', { class: 'pill tiny', type: 'button', onclick: () => editPoint(p) }, editWords(p.kind)),
       h('button', { class: 'pill tiny icon danger', type: 'button', 'data-tip': 'Delete', 'aria-label': `Delete ${p.name}`, onclick: () => removePoint(p) }, icon('trash'))) },
   ];
   table.addEventListener('sort', () => keep(SORT, table.getAttribute('sort') || ''));
@@ -267,7 +299,7 @@ export function pointsView({ told }) {
       return fill(body, h('ak-empty', { heading: 'No data points yet' }, h('button', { class: 'pill small', type: 'button', onclick: () => editPoint(null) }, 'New data point')));
     }
     for (const p of internal().sort(byNameOf)) {
-      if (matches(p.name, term)) rows.set(String(p.id), { p, id: p.id, name: p.name, kind: KIND_WORDS[kindOf(p)], value: valueOf(p), changed: Date.parse(p.changed || p.modified) });
+      if (matches(p.name, term)) rows.set(String(p.id), { p, id: p.id, name: p.name, kind: kindWords(kindOf(p)), value: valueOf(p), changed: Date.parse(p.changed || p.modified) });
     }
     if (body.firstChild !== table) fill(body, table);
     table.rows = [...rows.values()];
@@ -314,8 +346,9 @@ export function pointsView({ told }) {
       for (const [id, v] of Object.entries(map || {})) {
         const p = points().find((x) => String(x.id) === id);
         if (!p) { unknown = true; continue; }
-        const now = v !== null && typeof v === 'object' ? { value: v.value ?? p.value, text: v.text ?? p.text, state: v.state ?? p.state, since: v.since } : typeof v === 'string' ? { value: p.value, text: v } : { value: v, text: p.text };
-        const same = p.value === now.value && p.text === now.text;
+        // An object comes as its numbers, of a connector as { fields, state }.
+        const now = Array.isArray(v) ? { value: p.value, text: p.text, fields: v, state: p.state } : v !== null && typeof v === 'object' ? { value: v.value ?? p.value, text: v.text ?? p.text, state: v.state ?? p.state, since: v.since, ...(v.fields ? { fields: v.fields } : {}) } : typeof v === 'string' ? { value: p.value, text: v } : { value: v, text: p.text };
+        const same = p.value === now.value && p.text === now.text && (!now.fields || String(now.fields) === String(p.fields));
         if (same && p.state === now.state) continue;
         Object.assign(p, now);
         if (!same) p.changed = new Date().toISOString(); // another state alone is no change

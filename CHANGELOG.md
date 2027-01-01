@@ -12,6 +12,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Coloured values on live pictures**: An overlay shows a number in the colour of the range it is in, and with a bar; see the docs for the limits.
 - **Coloured values on maps**: A number on a map is shown in the colour of its range, and with a bar; see the docs for the limits.
 - **Time in seconds**: A rule of XRules can start every few seconds; see the docs for the limits.
+- **Moving items on maps**: A data point that holds a position, fed by MQTT or a rule, moves as a marker on a geographic map; see the docs for the limits.
 
 ### Changed
 

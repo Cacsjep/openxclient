@@ -4,7 +4,7 @@
 // `completeness`), xhttp.rs (`Request`, `Hook`, `tidy_sign_in`), xmodbus.rs (`Register`), xmqtt.rs
 // (`Waiting`, `Sending`, `Topic`), connectors.rs, xmail.rs (`Sending`),
 // wall.rs, xmeta.rs (`Watch::tidy_and_check`). What is still to be chosen or written is not here: `nodeWords` says that. `node tools\xrules-check.mjs` runs it.
-import { pickNames, lower, onBits } from './xwords.js';
+import { pickNames, lower, onBits, limitSays } from './xwords.js';
 
 const VALUE_MOST = 1e12; // points.rs
 const BUILT_IN = ['rule', 'time', 'event', 'source', 'eventId', 'sourceId', 'sourceType']; // xhttp.rs
@@ -181,14 +181,22 @@ export function registerProblems(m) {
 /** The topic of a new data point of an MQTT connector (xmqtt.rs `Topic`). */
 export const TOPIC = { topic: '', qos: 0, path: '', stale: 0, factor: 1, on: '', off: '', to: '' };
 
-/** What is wrong with the topic of the data point `name`, in the service's words: [{ field, said }], `field` as in `TOPIC`. */
-export function topicProblems(m, name = '') {
+/**
+ * What is wrong with the topic of the data point `name`, in the service's words: [{ field, said }], `field` as in `TOPIC`.
+ * `fields`: those of the type of an object, each read by its own path of `m.paths`, `field` then "paths:<key>".
+ */
+export function topicProblems(m, name = '', fields = null) {
   const out = [];
   const topic = trim(m.topic);
   const path = trim(m.path);
   if (!topic || !line(topic, MQTT.topic) || /[+#]/.test(topic)) out.push({ field: 'topic', said: `The topic of "${name}" is one topic of 1 to ${MQTT.topic} characters, without + and #.` });
   else if (topic.split('/')[0] === '$share') out.push({ field: 'topic', said: `The topic of "${name}" cannot begin with $share.` });
-  if (path && !pathOk(path)) out.push({ field: 'path', said: `The path of “value” of "${name}" is written like sensors.temp or items[0].id, at most 200 characters and 16 steps.` });
+  const pathSays = (of) => `The path of “${of}” of "${name}" is written like sensors.temp or items[0].id, at most 200 characters and 16 steps.`;
+  if (path && !pathOk(path)) out.push({ field: 'path', said: pathSays('value') });
+  (fields || []).forEach((f, i) => {
+    const at = trim(m.paths?.[i]);
+    if (!pathOk(at)) out.push({ field: `paths:${f.key}`, said: at ? pathSays(f.name) : `"${name}" needs a path for ${f.name}.` });
+  });
   if (!(Number.isInteger(m.stale) && m.stale >= 0 && m.stale <= MQTT.stale)) out.push({ field: 'stale', said: `"${name}" is old after 0 to ${MQTT.stale} minutes without a message.` });
   if (!(Number.isFinite(m.factor) && m.factor !== 0)) out.push({ field: 'factor', said: `The factor of "${name}" is a number other than 0.` });
   const [on, off, to] = [trim(m.on), trim(m.off), trim(m.to)];
@@ -331,8 +339,9 @@ export function problems(node, nodes = [], stored) {
   switch (node.kind) {
     case 'changed': {
       const title = titled('Data point changes');
-      // `of`, `sourced` and `writable` are what the page knows of the point (xnode.js `pointFacts`); unknown, nothing is judged.
-      if ((node.on === 'on' || node.on === 'off') && node.of && node.of !== 'switch') bad('on', `The data point of "${title}" is a ${node.of}: it is waited for to go on or off.`);
+      // `of`, `sourced`, `writable` and `refused` are what the page knows of the point (xnode.js `pointFacts`); unknown, nothing is judged.
+      if (node.refused) bad('point', node.refused);
+      else if ((node.on === 'on' || node.on === 'off') && node.of && node.of !== 'switch') bad('on', `The data point of "${title}" is a ${node.of}: it is waited for to go on or off.`);
       else if ((node.on === 'lost' || node.on === 'back') && node.sourced === false) bad('on', `The data point of "${title}" belongs to no connector: its value is always current.`);
       const name = trim(node.name);
       bad('valueName', !name || pickNameOk(name) ? '' : `The name of the value cannot be used: ${NAME_RULE}`);
@@ -367,6 +376,7 @@ export function problems(node, nodes = [], stored) {
       break;
     }
     case 'compare':
+      if (node.refused) { bad('point', node.refused); break; }
       if (node.pick !== undefined) picked('pick', node.pick);
       if (node.is === 'exactly') text('text', node.text);
       else if (!['on', 'off', 'missing'].includes(node.is)) number('value', node.value);
@@ -376,6 +386,16 @@ export function problems(node, nodes = [], stored) {
       if (node.sourced && !node.writable) bad('point', `The data point of "${title}" belongs to a connector and is only read.`);
       const waited = node.point && nodes.some((n) => n.kind === 'changed' && n.point && lower(n.point) === lower(node.point) && ['value', 'on', 'off'].includes(n.on || 'value'));
       bad('point', waited ? `"${title}" changes a data point this rule waits for, so it would never end.` : '');
+      if (node.fields?.length) {
+        // An object: one input per field. What is still to be chosen `nodeWords` says.
+        node.fields.forEach((x, i) => {
+          const f = node.typeFields?.[i];
+          if (x.from !== undefined) picked(`field:${i}`, x.from);
+          else if (x.point && node.inputKinds?.[i] && node.inputKinds[i] !== 'number') bad(`field:${i}`, `${f?.name || 'A value'} is taken from a number data point.`);
+          else if (f && x.value !== undefined && !(x.value >= f.min && x.value <= f.max)) bad(`field:${i}`, limitSays(f));
+        });
+        break;
+      }
       if (node.from !== undefined) { picked('from', node.from); break; }
       if (node.op === 'set' && typeof node.text === 'string') {
         text('text', node.text);

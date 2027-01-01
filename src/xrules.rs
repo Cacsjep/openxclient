@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::certificates::Shown;
-use crate::points::{Happened, Now, PointKind, Shape, Topics, TEXT_MOST, VALUE_MOST};
+use crate::points::{Happened, Now, PointKind, Shape, Topics, Type, Use, TEXT_MOST, VALUE_MOST};
 use crate::xhttp::{self, Picked};
 use crate::xmail;
 use crate::xmeta;
@@ -35,6 +35,8 @@ pub const ACTS_AT_MOST: usize = 60;
 const STORM_MS: i64 = 60_000;
 const PLACE_AT_MOST: i32 = 100_000;
 const LABEL_AT_MOST: usize = 60;
+/// Inputs of a "Data point" action, above what any type has fields.
+const INPUTS_AT_MOST: usize = 8;
 /// Inputs of "All within", "Any of" and "In order".
 const JOINED_AT_MOST: u32 = 8;
 /// Conditions of "Only if", in the inputs 1 to this.
@@ -169,6 +171,9 @@ pub enum Kind {
         /// With "set": what a text is set to.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+        /// With "set" of a point that holds an object: one input for each of its fields, in their order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fields: Vec<FieldInput>,
     },
     Compare {
         #[serde(default)]
@@ -233,6 +238,40 @@ pub enum Kind {
     },
 }
 
+/// Where a field of an object comes from: exactly one of the three.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct FieldInput {
+    /// The name of a picked value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// A data point that is a number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+}
+
+impl FieldInput {
+    fn tidy(&mut self, node: &str) -> Result<(), String> {
+        if let Some(from) = &mut self.from {
+            picked_name(from, node)?;
+        }
+        if let Some(point) = &mut self.point {
+            chosen(point, "data point", node)?;
+        }
+        if let Some(value) = self.value {
+            number(value, node)?;
+        }
+        let given = [self.from.as_deref().is_some_and(|f| !f.is_empty()), self.point.as_deref().is_some_and(|p| !p.is_empty()), self.value.is_some()];
+        // None of them yet: a rule that is not finished (`lacks`).
+        if given.into_iter().filter(|g| *g).count() > 1 {
+            return Err(format!("Each input of \"{node}\" is a picked value, a data point or a number."));
+        }
+        Ok(())
+    }
+}
+
 /// Which change of its data point a "Data point changes" node waits for.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -271,6 +310,15 @@ pub(crate) fn point_of(node: &Node) -> Option<Uuid> {
         Kind::Point { point, .. } | Kind::Compare { point, .. } | Kind::Changed { point, .. } => Uuid::parse_str(point).ok(),
         _ => None,
     }
+}
+
+/// The data points a node names: its own and those its inputs take their numbers from.
+pub(crate) fn points_of(node: &Node) -> impl Iterator<Item = Uuid> + '_ {
+    let inputs = match &node.kind {
+        Kind::Point { fields, .. } => fields.as_slice(),
+        _ => &[],
+    };
+    point_of(node).into_iter().chain(inputs.iter().filter_map(|i| Uuid::parse_str(i.point.as_deref()?).ok()))
 }
 
 /// What a "Data point" action does: up, down and set a number; on, off and over (toggle) a
@@ -339,6 +387,7 @@ pub fn set_from(old: &Now, picked: &str) -> Result<Now, &'static str> {
             _ => Err("is not on or off"),
         },
         Now::Text(_) => Ok(Now::Text(picked.to_string())),
+        Now::Object(..) => Err("cannot be set from one value"),
     }
 }
 
@@ -672,6 +721,19 @@ fn picked_name(pick: &mut String, node: &str) -> Result<(), String> {
     Err(format!("The picked value of \"{node}\" is not valid."))
 }
 
+/// Whether a "Data point" action on a point that holds an object is one: "set", one input for each field and nothing
+/// else (`alone`), a data point among them a number.
+fn fits_object(node: &Node, of: &Type, points: &HashMap<Uuid, Shape>, (op, alone, fields): (Op, bool, &[FieldInput])) -> Result<(), String> {
+    if op != Op::Set || !alone || fields.len() != of.fields.len() {
+        return Err(format!("The data point of \"{}\" is a {}: it is set from one input for each of its fields.", title(node), of.name.to_lowercase()));
+    }
+    let other = fields.iter().filter_map(|i| points.get(&Uuid::parse_str(i.point.as_deref()?).ok()?)).find(|s| s.kind != PointKind::Number);
+    match other {
+        Some(shape) => Err(format!("An input of \"{}\" takes a number data point, and “{}” is none.", title(node), shape.name)),
+        None => Ok(()),
+    }
+}
+
 /// The first thing still to be chosen or written in a node; `completeness` asks for it.
 fn lacks(kind: &Kind) -> Option<&'static str> {
     match kind {
@@ -697,6 +759,7 @@ fn lacks(kind: &Kind) -> Option<&'static str> {
         Kind::Record { camera, .. } => (camera.is_empty(), "a camera"),
         Kind::Compare { pick: Some(pick), .. } => (pick.is_empty(), "a picked value"),
         Kind::Point { point, from: Some(from), .. } if !point.is_empty() => (from.is_empty(), "a picked value"),
+        Kind::Point { point, fields, .. } if !point.is_empty() && !fields.is_empty() => (fields.iter().any(|i| i.from.as_deref().is_none_or(str::is_empty) && i.point.as_deref().is_none_or(str::is_empty) && i.value.is_none()), "an input for each field"),
         Kind::Point { point, .. } | Kind::Compare { point, .. } => (point.is_empty(), "a data point"),
         Kind::Changed { point, .. } if point.is_empty() => (true, "a data point"),
         Kind::Changed { name, .. } => (name.is_empty(), "a name for its value"),
@@ -810,8 +873,14 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
             for_s.map_or(Ok(()), |s| seconds(s, 1, 86_400, name))
         }
         // Only what the action or the relation goes by is kept.
-        Kind::Point { point, op, value, text, from } => {
+        Kind::Point { point, op, value, text, from, fields } => {
             chosen(point, "data point", name)?;
+            if !fields.is_empty() {
+                if *op != Op::Set || from.is_some() || value.is_some() || text.is_some() || fields.len() > INPUTS_AT_MOST {
+                    return Err(format!("\"{name}\" sets a data point from one input for each of its fields, and nothing else."));
+                }
+                return fields.iter_mut().try_for_each(|input| input.tidy(name));
+            }
             if *op != Op::Set {
                 *from = None;
             }
@@ -1170,6 +1239,14 @@ impl Rule {
             let shape = point_of(node).and_then(|id| points.get(&id));
             match (&node.kind, shape) {
                 (Kind::Point { .. }, Some(shape)) if shape.source && !shape.writable => return Err(format!("The data point of \"{}\" belongs to a connector and is only read.", title(node))),
+                (Kind::Point { op, value, text, from, fields, .. }, Some(shape)) if matches!(shape.kind, PointKind::Object(_)) => {
+                    let PointKind::Object(of) = shape.kind else { continue };
+                    fits_object(node, of, points, (*op, value.is_none() && text.is_none() && from.is_none(), fields))?;
+                    continue;
+                }
+                (Kind::Point { fields, .. }, Some(_)) if !fields.is_empty() => return Err(format!("The data point of \"{}\" holds one value: it takes no inputs for fields.", title(node))),
+                // "Data point changes" and "Compare" read the point.
+                (Kind::Changed { .. } | Kind::Compare { .. }, Some(shape)) if !shape.kind.may(Use::Rules) => return Err(shape.kind.refusal(&shape.name)),
                 (Kind::Changed { on: Edge::On | Edge::Off, .. }, Some(shape)) if shape.kind != PointKind::Switch => {
                     let is = if shape.kind == PointKind::Number { "a number" } else { "a text" };
                     return Err(format!("The data point of \"{}\" is {is}: it is waited for to go on or off.", title(node)));
@@ -1182,6 +1259,8 @@ impl Rule {
             let (point, asked, compares) = match &node.kind {
                 // A picked value is read by the kind its point has when the rule runs.
                 Kind::Point { from: Some(_), .. } => continue,
+                // Nor the inputs of an object whose point is gone or not chosen.
+                Kind::Point { fields, .. } if !fields.is_empty() => continue,
                 Kind::Point { point, op, text, .. } => (point, match op {
                     Op::On | Op::Off | Op::Toggle => PointKind::Switch,
                     Op::Set if text.is_some() => PointKind::Text,
@@ -1201,6 +1280,8 @@ impl Rule {
                 continue;
             }
             let (is, does) = match (kind, compares) {
+                // Judged above, by its type.
+                (PointKind::Object(_), _) => continue,
                 (PointKind::Number, false) => ("a number", "it is counted up, down or set to a number"),
                 (PointKind::Switch, false) => ("on or off", "it is switched on, off or over"),
                 (PointKind::Text, false) => ("a text", "it is set to a text"),
@@ -1227,12 +1308,12 @@ impl Rule {
             if let Some(what) = lacks(&node.kind) {
                 return Err(format!("\"{name}\" needs {what}."));
             }
-            let named = match &node.kind {
-                Kind::Compare { pick, .. } => pick.as_ref(),
-                Kind::Point { from, .. } => from.as_ref(),
-                _ => None,
+            let named: Vec<&String> = match &node.kind {
+                Kind::Compare { pick, .. } => pick.iter().collect(),
+                Kind::Point { from, fields, .. } => from.iter().chain(fields.iter().filter_map(|i| i.from.as_ref())).collect(),
+                _ => vec![],
             };
-            if let Some(pick) = named {
+            for pick in named {
                 if !self.pick_names().contains(&pick.as_str()) {
                     let mut givers = vec!["\"HTTP request arrives\""];
                     if self.nodes.iter().any(|n| matches!(n.kind, Kind::Metadata(_))) {
@@ -2498,7 +2579,7 @@ mod tests {
             let mut r = rule(vec![event("a"), node("p", 0, body)], &[]);
             r.enabled = false;
             r.tidy_and_check().unwrap();
-            r.fits(&value.map(|v| (id, Shape { kind: v.kind(), source: false, writable: false })).into_iter().collect())
+            r.fits(&value.map(|v| (id, Shape { kind: v.kind(), name: "P".into(), source: false, writable: false })).into_iter().collect())
         };
         let act = |op: &str| json!({ "kind": "point", "point": POINT, "op": op });
         let set_text = json!({ "kind": "point", "point": POINT, "op": "set", "text": "a" });
@@ -2520,6 +2601,39 @@ mod tests {
     }
 
     #[test]
+    fn a_point_that_holds_a_position_is_only_written_from_an_input_for_each_field() {
+        let id = Uuid::parse_str(POINT).unwrap();
+        let number = Uuid::new_v4();
+        let shape = |kind, name: &str| Shape { kind, name: name.into(), source: false, writable: false };
+        let points = HashMap::from([(id, shape(PointKind::Object(&crate::points::POSITION), "Drone")), (number, shape(PointKind::Number, "Alt"))]);
+        let check = |body: Value| {
+            let mut r = rule(vec![event("a"), node("p", 0, body)], &[]);
+            r.enabled = false;
+            r.tidy_and_check().and_then(|()| r.fits(&points))
+        };
+        let set = |fields: Value| json!({ "kind": "point", "point": POINT, "op": "set", "fields": fields });
+        assert_eq!(check(set(json!([{ "from": "lat" }, { "point": number.to_string() }]))), Ok(()));
+        assert_eq!(check(set(json!([{ "value": 1 }, { "value": 2 }]))), Ok(()));
+        let one_each = Err("The data point of \"Data point\" is a position: it is set from one input for each of its fields.".to_string());
+        assert_eq!(check(set(json!([{ "value": 1 }]))), one_each);
+        assert_eq!(check(json!({ "kind": "point", "point": POINT, "op": "set", "value": 1 })), one_each);
+        assert_eq!(check(json!({ "kind": "point", "point": POINT, "op": "up" })), one_each);
+        assert_eq!(check(set(json!([{ "value": 1, "from": "x" }, { "value": 1 }]))), Err("Each input of \"Data point\" is a picked value, a data point or a number.".to_string()));
+        // An input that is not chosen yet is kept in a rule that is off, and named when it is switched on.
+        for draft in [json!([{}, { "value": 1 }]), json!([{ "from": "" }, { "value": 1 }])] {
+            assert_eq!(check(set(draft.clone())), Ok(()), "{draft}");
+            let mut r = rule(vec![event("a"), node("p", 0, set(draft.clone()))], &[]);
+            assert_eq!(r.tidy_and_check().and_then(|()| r.completeness()), Err("\"Data point\" needs an input for each field.".to_string()), "{draft}");
+        }
+        assert_eq!(check(set(json!([{ "point": POINT }, { "value": 1 }]))), Err("An input of \"Data point\" takes a number data point, and “Drone” is none.".to_string()));
+        assert!(check(json!({ "kind": "point", "point": POINT, "op": "up", "fields": [{ "value": 1 }, { "value": 1 }] })).is_err());
+        assert!(check(json!({ "kind": "point", "point": number.to_string(), "op": "set", "fields": [{ "value": 1 }, { "value": 1 }] })).is_err());
+        let refused = Err("“Drone” is a position. It is shown on a geographic map as a moving item.".to_string());
+        assert_eq!(check(json!({ "kind": "compare", "point": POINT, "is": "above", "value": 1 })), refused);
+        assert_eq!(check(json!({ "kind": "changed", "point": POINT })), refused);
+    }
+
+    #[test]
     fn a_data_point_changes_node_starts_a_rule_and_asks_what_fits_its_point() {
         let id = Uuid::parse_str(POINT).unwrap();
         let waits = |on: &str| json!({ "kind": "changed", "point": POINT, "on": on });
@@ -2532,12 +2646,12 @@ mod tests {
         assert_eq!(acts(&mut Memory::default(), &good, "w", 0), ["m"]);
         let mut empty = rule(vec![node("w", 0, json!({ "kind": "changed" })), mark("m", 90)], &[("w", "m", 0)]);
         assert_eq!(empty.tidy_and_check(), Err("\"Data point changes\" needs a data point.".to_string()));
-        let fits = |on: &str, kind, source| rule(vec![node("w", 0, waits(on))], &[]).fits(&HashMap::from([(id, Shape { kind, source, writable: false })]));
+        let fits = |on: &str, kind, source| rule(vec![node("w", 0, waits(on))], &[]).fits(&HashMap::from([(id, Shape { kind, name: "P".into(), source, writable: false })]));
         assert_eq!((fits("value", PointKind::Text, false), fits("on", PointKind::Switch, false), fits("lost", PointKind::Number, true)), (Ok(()), Ok(()), Ok(())));
         assert_eq!(fits("off", PointKind::Number, false), Err("The data point of \"Data point changes\" is a number: it is waited for to go on or off.".to_string()));
         assert_eq!(fits("back", PointKind::Switch, false), Err("The data point of \"Data point changes\" belongs to no connector: its value is always current.".to_string()));
         let write = rule(vec![node("p", 0, json!({ "kind": "point", "point": POINT, "op": "set", "from": "x" }))], &[]);
-        let of_a_device = |writable| write.fits(&HashMap::from([(id, Shape { kind: PointKind::Number, source: true, writable })]));
+        let of_a_device = |writable| write.fits(&HashMap::from([(id, Shape { kind: PointKind::Number, name: "P".into(), source: true, writable })]));
         assert_eq!(of_a_device(false), Err("The data point of \"Data point\" belongs to a connector and is only read.".to_string()));
         // A value of a device that rules may write is written as one of our own.
         assert_eq!(of_a_device(true), Ok(()));

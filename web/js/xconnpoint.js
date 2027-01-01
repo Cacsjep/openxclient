@@ -5,11 +5,11 @@ import { h, toast } from './util.js';
 import { post, put } from './api.js';
 import { formDialog, suggest } from './ui.js';
 import { seenTopics } from './xfind.js';
-import { loadPoints, xconnectorsList } from './xstore.js';
+import { loadPoints, xpointsList, xconnectorsList } from './xstore.js';
 import { row, sect, field, choice, toggle } from './xnode.js';
 import { REGISTER, registerProblems, TOPIC, topicProblems, NODE, NODE_MOST, nodeProblems } from './xcheck.js';
 import { kindOf, KIND_WORDS } from './xpoints.js';
-import { onBits, QOS } from './xwords.js';
+import { onBits, QOS, pointTypes, typeOf, isObject } from './xwords.js';
 import { TABLES, TYPES, ORDERS, WRITTEN, sourceOf, topicOf, nodeOf, isWide, comesBy, blockOf, sendTopics } from './xrows.js';
 
 /** The part of the form for a register: see PARTS. */
@@ -38,14 +38,14 @@ function registerPart({ m, number, show, unitRow }) {
 }
 
 /** What a value holds, chosen where the server does not say it. */
-function holdsSeg(kind, set) {
-  const seg = h('ak-seg', { label: 'Holds', value: kind }, Object.entries(KIND_WORDS).map(([v, words]) => h('option', { value: v }, words)));
+function holdsSeg(kind, set, types = []) {
+  const seg = h('ak-seg', { label: 'Holds', value: kind }, [...Object.entries(KIND_WORDS), ...types.map((t) => [t.kind, t.name])].map(([v, words]) => h('option', { value: v }, words)));
   seg.addEventListener('change', (e) => set(String(e.detail ?? seg.value)));
   return seg;
 }
 
 /** The part of the form for a topic: see PARTS. */
-function topicPart({ p, m, named, connector, input, number, fields, show, unitRow }) {
+function topicPart({ p, m, named, connector, input, number, fields, check, show, unitRow }) {
   let kind = kindOf(p);
   // The message that came, to write the path from.
   const came = h('pre', { class: 'xr-snip xr-came', hidden: true, tabindex: '0', 'aria-label': 'The message that came' });
@@ -53,28 +53,44 @@ function topicPart({ p, m, named, connector, input, number, fields, show, unitRo
     came.textContent = text;
     came.hidden = !text;
   };
-  const seg = holdsSeg(kind, (v) => { kind = v; show(); });
+  const seg = holdsSeg(kind, (v) => { kind = v; show(); }, pointTypes());
+  // An object is read by one path per field of its type, in place of the one path.
+  m.paths = [...(m.paths || [])];
+  const paths = pointTypes().flatMap((t) => t.fields.map((f, i) => {
+    const label = `${f.name} path`;
+    const el = field(label, m.paths[i] || '', (v) => { m.paths[i] = v; el.error = ''; }, { maxlength: '200', placeholder: f.key });
+    el.addEventListener('change', () => { el.error = check(`paths:${f.key}`); });
+    fields[`paths:${f.key}`] = el;
+    return { kind: t.kind, row: row(label, el) };
+  }));
   const topicRow = input('Topic', 'topic', { maxlength: '300', placeholder: 'site/sensor/temperature' });
   fields.topic.addEventListener('input', () => message()); // that was of another topic
   const factorRow = number('Factor', 'factor');
   const onRow = input('Word for on', 'on', { maxlength: '40', placeholder: 'on, true or 1' });
   const offRow = input('Word for off', 'off', { maxlength: '40', placeholder: 'off, false or 0' });
+  const pathRow = input('JSON path', 'path', { maxlength: '200', placeholder: 'battery', hint: 'Empty: the whole message.' });
+  const toRow = input('Send to', 'to', { maxlength: '300', placeholder: 'site/lamp/set', hint: 'The topic a rule’s change goes to. Empty: it is only read.' });
   return {
     holds: row('Holds', seg),
-    part: sect('Topic', topicRow,
-      input('JSON path', 'path', { maxlength: '200', placeholder: 'battery', hint: 'Empty: the whole message.' }),
+    part: sect('Topic', topicRow, pathRow, paths.map((x) => x.row),
       choice('QoS', QOS, String(m.qos), (v) => { m.qos = Number(v); }),
       factorRow, onRow, offRow,
       number('Old after', 'stale', { min: '0', unit: 'min', hint: '0: never' }),
-      input('Send to', 'to', { maxlength: '300', placeholder: 'site/lamp/set', hint: 'The topic a rule’s change goes to. Empty: it is only read.' })),
+      toRow),
     below: came,
-    problems: () => topicProblems(topicOf(m, kind), named()),
+    problems: () => topicProblems(topicOf(m, kind), named(), typeOf(kind)?.fields),
     numbers: () => kind === 'number',
     show() {
       unitRow.hidden = factorRow.hidden = kind !== 'number';
       onRow.hidden = offRow.hidden = kind !== 'switch';
+      pathRow.hidden = toRow.hidden = isObject(kind);
+      for (const x of paths) x.row.hidden = x.kind !== kind;
     },
-    source: () => ({ kind, mqtt: { ...topicOf(m, kind), topic: m.topic.trim(), path: m.path.trim(), on: m.on.trim(), off: m.off.trim(), to: m.to.trim() } }),
+    source: () => {
+      const s = topicOf(m, kind);
+      if (s.paths) s.paths = (typeOf(kind)?.fields || []).map((_, i) => (s.paths[i] || '').trim());
+      return { kind, mqtt: { ...s, topic: s.topic.trim(), path: s.path.trim(), on: s.on.trim(), off: s.off.trim(), to: s.to.trim() } };
+    },
     reading: 'Waiting for a message…',
     message,
     ready: () => suggest(fields.to, () => sendTopics(m.topic, seenTopics(connector))),
@@ -109,6 +125,7 @@ const PARTS = { modbus: { fresh: REGISTER, form: registerPart }, mqtt: { fresh: 
 
 /** The dialog of a new point of `connector` (its id), or of `p` to change. */
 export async function editConnectorPoint(connector, p = null) {
+  if (!xpointsList()) await loadPoints(); // the object types come with the points
   const by = comesBy(p) || xconnectorsList()?.find((c) => String(c.id) === String(connector))?.kind;
   if (!PARTS[by]) return;
   const m = { ...PARTS[by].fresh, ...p?.[blockOf(by)] };
@@ -131,7 +148,7 @@ export async function editConnectorPoint(connector, p = null) {
   };
   const unitRow = row('Unit of the value', field('Unit of the value', unit, (v) => { unit = v; }, { maxlength: '16', placeholder: 'kWh' }));
   const nameRow = row('Name', field('Name', name, (v) => { name = v; }, { maxlength: '60' }));
-  const its = PARTS[by].form({ p, m, named: () => name.trim(), connector, input, number, fields, unitRow, show: () => its.show() });
+  const its = PARTS[by].form({ p, m, named: () => name.trim(), connector, input, number, fields, check, unitRow, show: () => its.show() });
   const body = h('div', { class: 'xr-register' }, sect(null, nameRow, its.holds, unitRow), its.part, its.below);
   its.show();
 

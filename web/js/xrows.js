@@ -2,7 +2,7 @@
 // choices of a register, what a cell can be changed to and what is then sent, and the rows that "Add row" makes. No page and no
 // service, so that node can test it.
 import { REGISTER, registerProblems, TOPIC, topicProblems, NODE, NODE_MOST, nodeProblems } from './xcheck.js';
-import { onBits, QOS, KIND_WORDS } from './xwords.js';
+import { onBits, QOS, KIND_WORDS, typeOf, isObject, kindWords } from './xwords.js';
 
 export const TABLES = [['coil', 'Coil'], ['input', 'Discrete input'], ['holding', 'Holding register'], ['inputRegister', 'Input register']];
 export const TYPES = ['uint16', 'int16', 'uint32', 'int32', 'float32'].map((t) => [t, t]);
@@ -16,14 +16,16 @@ const NAME_MOST = 60; // NAME_AT_MOST of xstore.js, which cannot be imported her
 const LAST = 65535;
 /** Whether a register takes two registers. */
 export const isWide = (m) => !onBits(m.table) && WIDE.includes(m.type);
-const isNumber = (p) => p.kind !== 'switch' && p.kind !== 'text';
-const holdsOf = (p) => (isNumber(p) ? 'number' : p.kind);
+const isNumber = (p) => !p.kind || p.kind === 'number';
+const holdsOf = (p) => p.kind || 'number';
 
 /** What is sent of a register: what a table has no use for is as in a new one. */
 export const sourceOf = (m) => ({ ...m, ...(onBits(m.table) ? { type: REGISTER.type, order: REGISTER.order, factor: REGISTER.factor } : {}), writable: !!m.writable && WRITTEN.includes(m.table) });
 
 /** What is sent of a topic whose value is of `kind`: what that has no use for is as in a new one. */
-export const topicOf = (m, kind) => ({ ...m, ...(kind === 'number' ? {} : { factor: TOPIC.factor }), ...(kind === 'switch' ? {} : { on: TOPIC.on, off: TOPIC.off }) });
+export const topicOf = ({ paths, ...m }, kind) => ({ ...m, ...(kind === 'number' ? {} : { factor: TOPIC.factor }), ...(kind === 'switch' ? {} : { on: TOPIC.on, off: TOPIC.off }),
+  // An object is read by one path per field, and not written.
+  ...(isObject(kind) ? { path: TOPIC.path, to: TOPIC.to, paths: paths || [] } : {}) });
 
 /** The same of a node of an OPC UA server. */
 export const nodeOf = (m, kind) => (kind === 'number' ? m : { ...m, factor: NODE.factor });
@@ -80,11 +82,13 @@ const SOURCES = {
     editor(p, key) {
       const m = p.mqtt;
       switch (key) {
-        case 'holds': return pick(holdsOf(p), HOLDS);
+        // An object is made so in its dialog, which asks for the paths, and stays one here.
+        case 'holds': return pick(holdsOf(p), isObject(p.kind) ? [[p.kind, kindWords(p.kind)]] : HOLDS);
         case 'factor': return isNumber(p) ? number(m.factor) : null;
         case 'on': case 'off': return p.kind === 'switch' ? text(m[key], 40) : null;
-        case 'topic': case 'to': return text(m[key], 300);
-        case 'path': return text(m.path, 200);
+        case 'topic': return text(m.topic, 300);
+        case 'to': return isObject(p.kind) ? null : text(m.to, 300);
+        case 'path': return isObject(p.kind) ? null : text(m.path, 200);
         case 'qos': return pick(m.qos, QOS);
         case 'stale': return number(m.stale);
         default: return null;
@@ -92,13 +96,14 @@ const SOURCES = {
     },
     change(p, key, raw, body) {
       if (key === 'holds') {
+        if (isObject(p.kind)) return ''; // set for several rows
         body.kind = raw;
         if (raw !== 'number') body.unit = '';
         body.mqtt = topicOf(p.mqtt, raw);
         return '';
       }
       body.mqtt = { ...p.mqtt, [key]: key === 'qos' || key === 'stale' || key === 'factor' ? numberOf(raw) : String(raw).trim() };
-      return wrong(topicProblems(body.mqtt, body.name), key);
+      return wrong(topicProblems(body.mqtt, body.name, typeOf(p.kind)?.fields), key);
     },
     body: (p) => ({ kind: holdsOf(p), mqtt: p.mqtt }),
     next(prev) {
@@ -269,7 +274,7 @@ const foundId = (v) => `${v.topic}\n${v.path}`;
 
 /** Them as items of the picker: a topic with one value is one, a JSON message is a folder with its values. What a point of `own` has already is locked. */
 export function foundItems(values, own) {
-  const have = new Set(own.filter((p) => p.mqtt).map((p) => foundId(p.mqtt)));
+  const have = new Set(own.filter((p) => p.mqtt && !isObject(p.kind)).map((p) => foundId(p.mqtt)));
   const item = (v, name) => ({ id: foundId(v), name, sub: v.said, search: `${v.topic} ${v.path}`, icon: 'database', ...(have.has(foundId(v)) ? { locked: 'Already there' } : {}) });
   const topics = new Map();
   for (const v of values) topics.set(v.topic, [...(topics.get(v.topic) || []), v]);

@@ -18,6 +18,7 @@ use super::maps::point_look;
 use super::points::{values_of, VALUES_A_MINUTE};
 use super::{bad, changed_meanwhile, conflict, fail, from_to, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::models::{counted, cut, Overlay};
+use crate::points::Use;
 
 const OVERLAYS_AT_MOST: usize = 200;
 /// Cameras one overlay names.
@@ -214,6 +215,7 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let refused = |e: ApiError| { note_refused(&app, &who, "Overlay created", &named, &e); e };
     let names = role_names(&app, &me).await.map_err(refused)?;
     let mut o = shaped(asked, &Overlay::default(), &names, |id| app.points.get(id).is_some()).map_err(refused)?;
+    app.points.may_show(o.point.into_iter(), Use::Overlay).map_err(bad).map_err(refused)?;
     let written = {
         let _editing = app.store.editing();
         let all = app.store.overlays();
@@ -236,6 +238,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     super::unchanged_since(asked.modified, before.modified, WHAT, OPEN_AGAIN).map_err(refused)?;
     let names = role_names(&app, &me).await.map_err(refused)?;
     let mut o = shaped(asked, &before, &names, |id| app.points.get(id).is_some()).map_err(refused)?;
+    app.points.may_show(o.point.into_iter(), Use::Overlay).map_err(bad).map_err(refused)?;
     let parts = changes(&app, &before, &o, &names);
     if parts.is_empty() {
         return Ok(Json(json!(before)));

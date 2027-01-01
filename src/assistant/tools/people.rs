@@ -502,14 +502,14 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "points_list",
         area: "rules",
-        about: "All data points with their value now: named values of OpenXClient that rules write and compare. The one way to read the value of a data point. `kind` says what one holds: number (`value`, `unit`), switch (on or off: `value` 1 or 0) or text (`text`). One with a `source` belongs to a connector (\"Connected\", \"Last error\", or a value read from a Modbus device, an OPC UA server or heard at an MQTT broker, whose `modbus`, `opcua` or `mqtt` says which; topic and node are left out, and what \"Last error\" says is in connectors_list), and its `state` says whether the value is current; rules write one only when its `modbus` or `opcua` is `writable`. Administrators only.",
+        about: "All data points with their value now: named values of OpenXClient that rules write and compare. The one way to read the value of a data point. `kind` says what one holds: number (`value`, `unit`), switch (on or off: `value` 1 or 0), text (`text`) or position (`fields`: latitude, longitude; empty: no position yet). One with a `source` belongs to a connector (\"Connected\", \"Last error\", or a value read from a Modbus device, an OPC UA server or heard at an MQTT broker, whose `modbus`, `opcua` or `mqtt` says which; topic, paths and node are left out, and what \"Last error\" says is in connectors_list), and its `state` says whether the value is current; rules write one only when its `modbus` or `opcua` is `writable`. Administrators only.",
         says: "Data points read",
         class: Read,
         method: "GET",
         path: "/api/points",
         takes: &[],
         // A topic is an address at a broker, a node one in a server.
-        hide: &["topic", "node"],
+        hide: &["topic", "node", "paths"],
         core: true,
     },
     Tool {

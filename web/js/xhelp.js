@@ -356,7 +356,7 @@ export const HELP = {
     doc: 'data-points',
     does: () => [{ p: 'Changes a data point: counts a number up or down or sets it, switches an on/off point, or sets a text. A value of a Modbus device is a data point of its connector, and one that may be written is written to the device. A value of an MQTT topic with a **Send to** topic is sent there. A node of an OPC UA server that rules may write is written to the server.' }],
     use: () => [
-      { ul: ['**Set** takes what is written here, or a value the event picked.', 'A picked value must suit the data point: a number for a number, `on`, `true`, `1`, `off`, `false` or `0` for a switch. Else the action is not carried out, and the run log says so.'] },
+      { ul: ['**Set** takes what is written here, or a value the event picked.', 'A position is set as a whole: latitude and longitude each take a number, a picked value or a number data point.', 'A picked value must suit the data point: a number for a number, `on`, `true`, `1`, `off`, `false` or `0` for a switch. Else the action is not carried out, and the run log says so.'] },
       { quiet: 'Data points are kept by the service. A rule’s “Compare” asks about them, and you can show one on a dashboard or a map.' },
     ],
     limits: () => [{ lim: `Up to ${N.points} data points · a text of up to ${N.text} characters.` }],

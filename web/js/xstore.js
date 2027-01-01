@@ -6,9 +6,10 @@ import { S, readStore } from './state.js';
 import { byName, byNameOf, toast, treeNote } from './util.js';
 import { confirmDialog } from './ui.js';
 import { go } from './nav.js';
-import { copyOf } from './xwords.js';
+import { copyOf, useTypes } from './xwords.js';
 import { unstored } from './xsecret.js';
 
+export { pointTypes, typeOf, mayUse } from './xwords.js';
 export const NAME_AT_MOST = 60;
 const POINTS_AT_MOST = 500; // of the internal ones: the service keeps no more
 /** How a data point is called everywhere: one of a connector with the connector's name. */
@@ -27,8 +28,12 @@ export const pointWords = (p) => (p?.source ? `${connectorWords(p)} / ${p.name}`
 const written = new Set();
 const deleting = new Set();
 const rules = readStore(() => get('xrules'), { take: (r) => (r.rules || []).sort(byNameOf) });
-/** Every data point, by name (administrators). */
-export const readPoints = async () => ((await get('points')).points || []).sort((a, b) => byName(shownName(a), shownName(b)));
+/** Every data point, by name (administrators); the object types come with them (`typeOf`). */
+export const readPoints = async () => {
+  const r = await get('points');
+  useTypes(r.types);
+  return (r.points || []).sort((a, b) => byName(shownName(a), shownName(b)));
+};
 const points = readStore(readPoints, { take: (all) => { let own = 0; return all.filter((p) => p.source || own++ < POINTS_AT_MOST); } });
 export const readConnectors = async () => ((await get('connectors')).connectors || []).sort(byNameOf);
 // Listeners hear only of a change: the page of the connectors asks every few seconds.

@@ -45,6 +45,7 @@ In the Viewing mode, the tree lists the ones shared with you under **Visuals**. 
   ranges (**Add range**), each from a number on: its value and icon take the colour of the range it is in. With the look
   **Bar** a thin bar under the value fills from its lowest to its highest value (0 to 100 at first), and the ranges lie
   between these two.
+- **Moving items** show where a [position](../../guide/xrules/#positions) is, on geographic maps. See [Moving items](#moving-items).
 - **Saved positions** are behind the pin button on the left, when the map has any. After a jump, the arrow below it leads back
   to the last position.
 - **Search** lists everything on the map, finds it by name and, on a geographic map, your other maps.
@@ -73,6 +74,23 @@ In the Viewing mode, the tree lists the ones shared with you under **Visuals**. 
 
 When two administrators change one map at the same time, the second save is refused, and so is another picture: open the map
 again to see it as it is now, and make the change there.
+
+## Moving items
+
+A **moving item** is a marker on a geographic map that follows a [position](../../guide/xrules/#positions), for example of a
+vehicle, a person or a drone.
+
+1. Make a data point of the kind **Position**.
+2. In the map's page, press the plus and **Moving item…** and choose the data point.
+3. Press the marker to choose its **icon** (Pin, Person, Vehicle, Drone or Camera) and, if you like, a **camera**.
+4. Press **Save**.
+
+In the Viewing mode the marker moves when the position changes, checked every second. A press opens the live picture of its
+camera; without one it shows the name, the position and when it was read. Whoever may not see the camera sees the marker
+without it.
+
+Without a position there is no marker. A position that is no longer current stays, dimmed. A map holds up to 50 moving
+items. Floor plans have none, and no track or direction is shown. Dashboards and overlays do not show positions.
 
 ## CAD drawings (DXF)
 

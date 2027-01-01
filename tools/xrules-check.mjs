@@ -10,7 +10,8 @@ import { wiringLacks, unfinished, unpaced, rangeSays, nextRange, rangeAt, shareO
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
 import { nodeWords } from '../web/js/xcanvas.js';
 import { problems, connectorProblems, addressOk, MAIL, registerProblems, REGISTER, topicProblems, TOPIC, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches, nodeProblems, NODE, opcProblems } from '../web/js/xcheck.js';
-import { newRows, nextName, cellChange, editorOf, foundItems, foundRows, sendTopics, comesBy, blockOf, writable, nodeItems, nodeRows } from '../web/js/xrows.js';
+import { useTypes, typeOf, mayUse, objectWords, refusedSays } from '../web/js/xwords.js';
+import { topicOf, newRows, nextName, cellChange, editorOf, foundItems, foundRows, sendTopics, comesBy, blockOf, writable, nodeItems, nodeRows } from '../web/js/xrows.js';
 import { pickNames, liveStatus, runStatus, changeWords, CHANGES } from '../web/js/xwords.js';
 import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
@@ -333,6 +334,27 @@ assert.deepEqual(bad({ ...set, sourced: true, writable: true }), []);
 
 console.log('XRules data point changes: in order.');
 
+// ---------- a data point of an object type
+
+useTypes([{ kind: 'position', name: 'Position', fields: [{ key: 'lat', name: 'Latitude', min: -90, max: 90 }, { key: 'lon', name: 'Longitude', min: -180, max: 180 }], uses: ['map'] }]);
+assert.deepEqual([mayUse('number', 'rules'), mayUse('number', 'map'), mayUse('position', 'rules'), mayUse('position', 'map')], [true, false, false, true]);
+assert.deepEqual([objectWords({ kind: 'position', fields: [48.2082, 16.3738] }), objectWords({ kind: 'position', fields: [] })], ['48.2082, 16.3738', 'no position yet']);
+const refused = refusedSays('position', 'Drone 1');
+assert.equal(refused, '“Drone 1” is a position. It is shown on a geographic map as a moving item.');
+for (const kind of ['compare', 'changed']) assert.deepEqual(problems({ kind, point: 'p1', is: 'atleast', value: 1, name: 'value', on: 'value', refused }), [{ field: 'point', said: refused }], kind);
+const moves = (fields, more) => ({ kind: 'point', point: 'p1', op: 'set', fields, typeFields: typeOf('position').fields, pointName: 'Drone 1', ...more });
+assert.deepEqual(problems(moves([{ from: 'lat' }, { value: 181 }])).map((p) => p.field), ['field:0', 'field:1']);
+assert.deepEqual(problems(moves([{ point: 'n' }, { value: 0 }], { inputKinds: ['switch', null] })).map((p) => p.field), ['field:0']);
+assert.deepEqual(nodeWords(moves([{ from: 'lat' }, { value: 0 }]), [changed({ point: 'p2', name: 'lat' })]), { title: 'Set “Drone 1” to lat, 0', lines: [], missing: false });
+assert.deepEqual(nodeWords(moves([{}, {}])).lines, ['Choose the latitude', 'Choose the longitude']);
+// A path per field, in place of the one path; of one value none is sent.
+const both = topicOf({ ...TOPIC, topic: 'site/a', path: 'x', to: 'a/set', factor: 2, paths: ['lat', ''] }, 'position');
+assert.deepEqual(both, { ...TOPIC, topic: 'site/a', paths: ['lat', ''] });
+assert.deepEqual(topicProblems(both, 'Drone 1', typeOf('position').fields), [{ field: 'paths:lon', said: '"Drone 1" needs a path for Longitude.' }]);
+assert.ok(!('paths' in topicOf(both, 'number')));
+
+console.log('XRules object data points: in order.');
+
 // ---------- MQTT: topics, the two nodes, the connector
 
 const listens = (topic) => topicSays(topic, 'X', true);
@@ -600,10 +622,10 @@ assert.deepEqual([...struct[1].matchAll(/^\s*pub (\w+):/gm)].map((m) => (m[1] ==
 assert.equal(rust('register', /impl Default for Register \{[\s\S]*?\bevery: (\d+)/), REGISTER.every);
 assert.deepEqual(MQTT, { topic: N.mqttTopic, stale: N.mqttStale, word: constant('src/xmqtt.rs', 'WORD_AT_MOST') });
 assert.deepEqual(MAIL, { to: N.recipients, subject: N.subject, pictures: N.pictures, address: constant('src/xmail.rs', 'ADDRESS_AT_MOST'), fromName: constant('src/connectors.rs', 'FROM_NAME_AT_MOST'), perHour: N.mailsAnHour });
-// And a new topic of a data point: the same fields.
+// And a new topic of a data point: the same fields, "paths" only of an object.
 const topicStruct = /struct Topic \{([\s\S]*?)\n\}/.exec(sources['src/xmqtt.rs']);
 assert.ok(topicStruct, 'no struct Topic');
-assert.deepEqual([...topicStruct[1].matchAll(/^\s*pub (\w+):/gm)].map((m) => m[1]).sort(), Object.keys(TOPIC).sort());
+assert.deepEqual([...topicStruct[1].matchAll(/^\s*pub (\w+):/gm)].map((m) => m[1]).sort(), [...Object.keys(TOPIC), 'paths'].sort());
 assert.deepEqual(META, { where: N.metaWhere, path: N.metaPath, steps: N.metaSteps, value: N.metaValue, picks: N.picks, topic: N.metaTopic });
 
 // Every "Read more" goes to a heading the documentation has.

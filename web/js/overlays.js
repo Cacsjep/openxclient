@@ -9,7 +9,7 @@ import { askName, confirmDialog, tag, tags, said, cardsPage, roleTags } from './
 import { pickDialog } from './picker.js';
 import { pageEdits } from './rules.js';
 import { share } from './dashboard.js';
-import { asOld } from './xwords.js';
+import { asOld, mayUse, refusedSays } from './xwords.js';
 import { lookProblem, mapLookFields } from './xlooks.js';
 import { POINT_GONE, kindOf, pickPoint, pointsById, shownName } from './xpoints.js';
 import { cameraList, cameraName, loadCameraNames } from './mapdata.js';
@@ -160,7 +160,7 @@ export function overlayPage(main, { chrome, param: id }) {
 
     const pointText = h('span', { class: 'grow' });
     const pointButton = h('button', { class: 'pill small', type: 'button', onclick: async () => {
-      const got = await pickPoint(String(now().point || '').toLowerCase());
+      const got = await pickPoint(String(now().point || '').toLowerCase(), { use: 'overlay' });
       if (!got || over) return;
       values ||= new Map();
       values.set(got.id, got);
@@ -173,6 +173,7 @@ export function overlayPage(main, { chrome, param: id }) {
     const drawLooks = (p) => {
       if (!p || looksOf === kindOf(p)) return;
       looksOf = kindOf(p);
+      if (!mayUse(looksOf, 'overlay')) { fill(looks); return; }
       const style = structuredClone(now().style || {});
       const keep = () => { edits.set('style', ordered(style)); drawPlaces(); };
       const before = JSON.stringify(ordered(style));
@@ -228,7 +229,7 @@ export function overlayPage(main, { chrome, param: id }) {
     sync = () => {
       const p = pointNow();
       const of = now().point;
-      fill(pointText, !of ? said('warn', 'None chosen', 'off') : p ? shownName(p) : values ? said('warn', POINT_GONE, 'warn') : 'Reading…');
+      fill(pointText, !of ? said('warn', 'None chosen', 'off') : p ? (mayUse(kindOf(p), 'overlay') ? shownName(p) : said('warn', refusedSays(kindOf(p), shownName(p)), 'warn')) : values ? said('warn', POINT_GONE, 'warn') : 'Reading…');
       drawLooks(p);
       drawPlaces();
     };

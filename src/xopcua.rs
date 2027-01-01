@@ -166,6 +166,7 @@ impl Node {
         let variant = data.value.as_ref().filter(|v| !matches!(v, Variant::Empty)).ok_or("The server gives no value")?;
         let shown = text(variant).ok_or("The value is a list or a structure, which a data point cannot hold")?;
         match kind {
+            PointKind::Object(_) => Err("A node cannot give an object".to_string()),
             PointKind::Text => Ok(Now::Text(xhttp::picked(&shown))),
             PointKind::Switch => numeric(variant).map(|n| Now::Switch(n != 0.0)).ok_or_else(|| "The value is not on or off".to_string()),
             PointKind::Number => {
@@ -184,6 +185,7 @@ impl Node {
                 Now::Number(v) => Some(v / self.factor).filter(|v| v.is_finite()).map(crate::xmodbus::round).ok_or_else(|| "The number cannot be written".to_string()),
                 Now::Switch(on) => Ok(f64::from(u8::from(*on))),
                 Now::Text(text) => as_number(text).ok_or_else(|| "The value is not a number".to_string()),
+                Now::Object(..) => Err("The value is not a number".to_string()),
             }
         };
         /// The nearest whole number within the bounds of the type.
@@ -206,6 +208,7 @@ impl Node {
                 Now::Switch(on) => *on,
                 Now::Number(v) => *v != 0.0,
                 Now::Text(text) => set_from(&Now::Switch(false), text).map(|v| v == Now::Switch(true)).map_err(|why| format!("The value {why}"))?,
+                Now::Object(..) => return Err("The value is not on or off".to_string()),
             }),
             2 => Variant::SByte(whole(number()?, f64::from(i8::MIN), f64::from(i8::MAX))? as i8),
             3 => Variant::Byte(whole(number()?, 0.0, f64::from(u8::MAX))? as u8),

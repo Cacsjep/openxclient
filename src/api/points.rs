@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::{bad, conflict, fail, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, OPEN_AGAIN, R};
 use crate::models::cut;
-use crate::points::{valid, Now, Point, PointKind, Refused, NAME_MOST, POINTS_AT_MOST, TEXT_MOST, UNIT_MOST, VALUE_BOUNDS};
+use crate::points::{valid, Now, Point, PointKind, Refused, NAME_MOST, POINTS_AT_MOST, TEXT_MOST, TYPES, UNIT_MOST, VALUE_BOUNDS};
 use crate::store::Store;
 
 /// Changes of data points a user may make in a minute.
@@ -42,6 +42,8 @@ pub struct Asked {
     /// Read as they came, so that what does not fit the kind is refused with a sentence of our own.
     value: Option<Value>,
     text: Option<Value>,
+    /// Of an object.
+    fields: Option<Value>,
     modified: Option<DateTime<Utc>>,
 }
 
@@ -55,21 +57,21 @@ pub(super) fn unit_of(asked: &str) -> Result<String, ApiError> {
 
 pub(super) fn kind_of(asked: Option<&str>) -> Result<PointKind, ApiError> {
     match asked {
-        None | Some("number") => Ok(PointKind::Number),
-        Some("switch") => Ok(PointKind::Switch),
-        Some("text") => Ok(PointKind::Text),
-        Some(_) => Err(bad("A data point holds a number, on or off, or a text.")),
+        None => Ok(PointKind::Number),
+        Some(word) => PointKind::of(word).ok_or_else(|| bad("A data point holds a number, on or off, a text, or a position.")),
     }
 }
 
 /// The value asked for, for a point of this kind; none: none was asked.
-fn value_of(kind: PointKind, value: Option<&Value>, text: Option<&Value>) -> Result<Option<Now>, ApiError> {
+fn value_of(kind: PointKind, value: Option<&Value>, text: Option<&Value>, fields: Option<&Value>) -> Result<Option<Now>, ApiError> {
+    if !matches!(kind, PointKind::Object(_)) && fields.is_some_and(|f| f.as_array().is_none_or(|a| !a.is_empty())) {
+        return Err(bad(NOT_ITS_KIND));
+    }
     let not_text = || bad(format!("A text has at most {TEXT_MOST} characters, on one line."));
-    if kind != PointKind::Text {
-        if text.is_some_and(|t| t.as_str() != Some("")) {
-            return Err(bad(NOT_ITS_KIND));
-        }
-    } else if value.is_some_and(|v| v.as_f64() != Some(0.0)) {
+    if kind != PointKind::Text && text.is_some_and(|t| t.as_str() != Some("")) {
+        return Err(bad(NOT_ITS_KIND));
+    }
+    if matches!(kind, PointKind::Text | PointKind::Object(_)) && value.is_some_and(|v| v.as_f64() != Some(0.0)) {
         return Err(bad(NOT_ITS_KIND));
     }
     match kind {
@@ -89,6 +91,14 @@ fn value_of(kind: PointKind, value: Option<&Value>, text: Option<&Value>) -> Res
                 Ok(Now::Text(t.to_string()))
             })
             .transpose(),
+        PointKind::Object(of) => fields
+            .map(|f| {
+                // What is no number is refused by the sentence of its field.
+                let values: Vec<f64> = f.as_array().map(|all| all.iter().take(of.fields.len() + 1).map(|v| v.as_f64().unwrap_or(f64::NAN)).collect()).unwrap_or_default();
+                of.check(&values).map_err(bad)?;
+                Ok(Now::Object(of, values))
+            })
+            .transpose(),
     }
 }
 
@@ -105,10 +115,13 @@ fn refusal(why: Refused, name: &str) -> ApiError {
 }
 
 /// What who looks at a dashboard or a map gets of the data points on it (`ids`): `{points: {<id>: {name, unit, kind, value, text}}}`,
-/// of a point of a connector also `state` and `since` (when it got old). The name is the one it is shown by. One that is gone is left out.
+/// of an object also `fields`, of a point of a connector also `state` and `since` (when it got old). The name is the one it is shown by. One that is gone is left out.
 pub(super) fn values_of<'a>(app: &App, ids: impl Iterator<Item = &'a str>) -> Json<Value> {
     let said = |p: Point| {
         let mut said = json!({ "name": p.shown, "unit": p.unit, "kind": p.kind, "value": p.value, "text": p.text });
+        if let Some(fields) = &p.fields {
+            said["fields"] = json!(fields);
+        }
         if p.source.is_some() {
             (said["state"], said["since"]) = (json!(p.state), json!(p.since));
         }
@@ -122,7 +135,8 @@ pub(super) fn values_of<'a>(app: &App, ids: impl Iterator<Item = &'a str>) -> Js
 pub(super) fn showing(store: &Store, ids: &[Uuid]) -> Vec<String> {
     let ids: Vec<Value> = ids.iter().map(|id| json!(id.to_string())).collect();
     let dashboards = store.dashboards().into_iter().filter(|d| d.widgets.iter().any(|w| ids.contains(&w["point"]))).map(|d| format!("Dashboard “{}”", d.name));
-    let maps = store.map_heads().into_iter().filter(|(map, ..)| store.map(*map).is_some_and(|m| m.items["points"].as_array().is_some_and(|all| all.iter().any(|p| ids.contains(&p["point"]))))).map(|(_, name, ..)| format!("Map “{name}”"));
+    let on_map = |items: &Value| ["points", "movers"].into_iter().any(|list| items[list].as_array().is_some_and(|all| all.iter().any(|p| ids.contains(&p["point"]))));
+    let maps = store.map_heads().into_iter().filter(|(map, ..)| store.map(*map).is_some_and(|m| on_map(&m.items))).map(|(_, name, ..)| format!("Map “{name}”"));
     let overlays = store.overlays().into_iter().filter(|o| o.point.is_some_and(|p| ids.contains(&json!(p.to_string())))).map(|o| format!("Overlay “{}”", o.name));
     dashboards.chain(maps).chain(overlays).take(SHOWING_AT_MOST).collect()
 }
@@ -153,12 +167,14 @@ fn said(p: &Point) -> String {
         Now::Number(v) => format!("{}: value {v}{}{}", p.name, if p.unit.is_empty() { "" } else { " " }, p.unit),
         Now::Switch(_) => format!("{}: {}", p.name, p.now()),
         Now::Text(text) => format!("{}: text {}", p.name, json!(text)),
+        Now::Object(of, fields) if fields.is_empty() => format!("{}: no {} yet", p.name, of.name.to_lowercase()),
+        now @ Now::Object(of, _) => format!("{}: {} {now}", p.name, of.name.to_lowercase()),
     }
 }
 
-/// `GET /api/points`: every point, by the name it is shown by.
+/// `GET /api/points`: every point, by the name it is shown by, and the types of object there are.
 pub async fn list(State(app): State<App>) -> R {
-    Ok(Json(json!({ "points": app.points.list().iter().map(told).collect::<Vec<_>>() })))
+    Ok(Json(json!({ "points": app.points.list().iter().map(told).collect::<Vec<_>>(), "types": TYPES })))
 }
 
 /// `POST /api/points`: a new point.
@@ -169,10 +185,11 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let kind = kind_of(asked.kind.as_deref()).map_err(refused)?;
     // Only a number has a unit.
     let unit = if kind == PointKind::Number { unit_of(asked.unit.as_deref().unwrap_or("")).map_err(refused)? } else { String::new() };
-    let value = value_of(kind, asked.value.as_ref(), asked.text.as_ref()).map_err(refused)?.unwrap_or_else(|| match kind {
+    let value = value_of(kind, asked.value.as_ref(), asked.text.as_ref(), asked.fields.as_ref()).map_err(refused)?.unwrap_or_else(|| match kind {
         PointKind::Number => Now::Number(0.0),
         PointKind::Switch => Now::Switch(false),
         PointKind::Text => Now::Text(String::new()),
+        PointKind::Object(of) => Now::Object(of, vec![]),
     });
     let _editing = app.store.editing();
     let p = app.points.add(name.clone(), unit, value).map_err(|why| refused(refusal(why, &name)))?;
@@ -201,7 +218,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         Some(unit) if before.kind == PointKind::Number => unit_of(unit).map_err(refused)?,
         _ => before.unit.clone(),
     };
-    let value = value_of(before.kind, asked.value.as_ref(), asked.text.as_ref()).map_err(refused)?.filter(|v| *v != before.now());
+    let value = value_of(before.kind, asked.value.as_ref(), asked.text.as_ref(), asked.fields.as_ref()).map_err(refused)?.filter(|v| *v != before.now());
     let mut parts = vec![];
     if before.name != name {
         parts.push(format!("name: {} -> {}", json!(before.name), json!(name)));
@@ -215,6 +232,13 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
             Now::Number(v) => format!("value: {} -> {v}", before.value),
             Now::Switch(_) => format!("state: {} -> {v}", before.now()),
             Now::Text(text) => format!("text: {} -> {}", json!(before.text), json!(text)),
+            Now::Object(of, _) => {
+                let old = match before.now() {
+                    Now::Object(_, fields) if fields.is_empty() => "none".to_string(),
+                    old => old.to_string(),
+                };
+                format!("{}: {old} -> {v}", of.name.to_lowercase())
+            }
         });
     }
     if parts.is_empty() {

@@ -10,7 +10,7 @@ import { valueWords, markOld, oldSays, kindOf, removePoint } from './xpoints.js'
 import { editConnectorPoint } from './xconnpoint.js';
 import { findTopics, findNodes, seenTopics } from './xfind.js';
 import { comesBy, blockOf, isValue, editorOf, cellWords, cellChange, newRows, sendTopics, HOLDS, TABLES, TYPES } from './xrows.js';
-import { QOS } from './xwords.js';
+import { QOS, isObject } from './xwords.js';
 
 // The width is fixed, so that nothing moves when a value changes or a cell is opened; wider than their sum they share the rest.
 const col = (key, label, width, cls = '') => ({ key, label, width, cls });
@@ -135,6 +135,10 @@ export function pointTable() {
       } else if (ed) {
         const words = cellWords(p, c.key, typed);
         content = c.key === 'topic' || c.key === 'path' || c.key === 'to' || c.key === 'node' ? h('span', { class: 'xr-topic', 'data-tip': words }, words) : h('span', {}, words);
+      } else if (c.key === 'path' && isObject(p.kind) && p.mqtt?.paths?.length) {
+        // One path for each field: read here, changed in "Edit…".
+        const words = p.mqtt.paths.join(', ');
+        content = h('span', { class: 'xr-topic', 'data-tip': words }, words);
       }
       const inside = td !== document.activeElement && td.contains(document.activeElement);
       fill(td, content, bad ? h('span', { class: 'xr-said', role: 'alert' }, bad.said) : null);
@@ -159,7 +163,7 @@ export function pointTable() {
     if (span.textContent !== words) span.textContent = words;
     markOld(span, p); // dimmed, the reason as its tip
     if (words.length > 15 && !oldSays(p)) span.dataset.tip = words; // it may be cut
-    value.dataset.value = String(kindOf(p) === 'text' ? p.text || '' : p.value ?? '');
+    value.dataset.value = String(isObject(p.kind) ? words : kindOf(p) === 'text' ? p.text || '' : p.value ?? '');
     // "Off" would say a mail server is down that has not been spoken to yet.
     if (!row.check && kind === 'email' && p.source?.what !== 'error') {
       const c = (xconnectorsList() || []).find((x) => String(x.id) === id);

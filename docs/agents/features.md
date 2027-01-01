@@ -99,9 +99,11 @@ is kept in line with the code; keep it there.
 - XRules "Metadata arrives" (4.5.15, 4.5.16): a metadata device is followed live and starts a rule at a matching object
   or event, with values picked from its recorded metadata. The page was not seen; the live stream of a real camera was
   measured (6.12), the node not run against it.
-- Data points (4.5.15): numbers, on/off values and texts the service keeps, which rules change and compare, and which dashboards and maps
+- Data points (4.5.15): numbers, on/off values, texts and positions the service keeps, which rules change and compare, and which dashboards and maps
   show with their live value (4.5.10, 4.5.13). Built, not yet seen working against a real system; on dashboards and
-  maps the page was seen with invented data in headless Chrome.
+  maps the page was seen with invented data in headless Chrome. A position (latitude, longitude; from MQTT or a rule) moves
+  as a marker on a geographic map (4.5.13); not tried: an MQTT position against a real broker, a real tracker, a viewer who is
+  no administrator in the page, a map with many moving items.
 - Installable as an app (no service worker).
 - Alarm statistics (4.5), read, counted and saved against a real system (2026-12-17).
 - Smart bar (Ctrl+K, key a Client Setting) in both modes.

@@ -2115,6 +2115,9 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .mp-lk.denied .mp-ico { box-shadow: inset 0 0 0 1.5px var(--sep); color: var(--sec); opacity: .85; } .mp-lk.denied:hover .mp-ico { background: var(--group); color: var(--sec); }
 .mp-lk.broken .mp-ico { box-shadow: inset 0 0 0 1.5px var(--red); color: var(--red); } .mp-lk.broken:hover .mp-ico { background: var(--group); color: var(--red); }
 .mp-lk.broken .mp-lbl small { color: var(--red); }
+/* A moving item is a round badge as another item is; it stands where its data point says, so it is not dragged, and glides from one position to the next. */
+.editing .mp-mv { cursor: pointer; } .mp-pm.glide { transition: left 1s linear, top 1s linear; }
+@media (prefers-reduced-motion: reduce) { .mp-pm.glide { transition: none; } }
 .mp-rcol { position: absolute; z-index: 6; top: 52px; right: 12px; bottom: 12px; width: 300px; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
 .mp-rcol > * { pointer-events: auto; position: relative; }
 .mp-stage.side:not(.geo) .mp-canvas { right: 324px; }
@@ -2148,7 +2151,7 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .mp-hph { display: grid; place-items: center; color: var(--sec); } .mp-hph svg.mi { width: 34px; height: 34px; stroke-width: 1.3; }
 .mp-hpic .live:not([data-shows='pic']) { background: transparent; } .mp-hpic :is(.live-name, .live-wait) { display: none !important; } .mp-hpic:has(.live[data-shows='card']) .mp-hph { display: none; }
 .pt-old:is(.xr-ptv, .mp-ptv), .mp-hb .pt-old, .pt-old .dw-num, .pt-old .dw-tval, .pt-old .dw-onoff, .dw-waiting { color: var(--sec); } .pt-old .dw-gauge text { fill: var(--sec); }
-.dw-list.pt-old, .dw-tiles.pt-old, .pt-old .dw-gauge, .pt-old .dw-bar, .pt-old .dw-onoff > :first-child, .mp-pt.pt-old :is(b, .mp-lamp, .mic) { opacity: .5; } .mp-pt.pt-old b { color: var(--sec); }
+.dw-list.pt-old, .dw-tiles.pt-old, .pt-old .dw-gauge, .pt-old .dw-bar, .pt-old .dw-onoff > :first-child, .mp-pt.pt-old :is(b, .mp-lamp, .mic), .mp-mv.pt-old .mp-ico { opacity: .5; } .mp-pt.pt-old b { color: var(--sec); }
 .mp-hb { display: grid; gap: 2px; min-width: 0; padding: 0 4px 2px; } .mp-hb b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-st { display: flex; align-items: center; gap: 6px; font-size: 12px; } .mp-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); } .mp-st.warn .mp-dot { background: var(--orange); } .mp-st.down .mp-dot { background: var(--red); }
 .mp-trail { top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; max-width: calc(100% - 420px); min-width: 200px; }

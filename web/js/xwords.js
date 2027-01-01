@@ -33,6 +33,23 @@ export const ruleDay = (d, how) => dayWord(d % 7, how);
 export const daysList = (days) => (days?.length ? [...days].sort((a, b) => a - b).map((d) => ruleDay(d)).join(', ') : '');
 /** What a data point holds. */
 export const KIND_WORDS = { number: 'Number', switch: 'On or off', text: 'Text' };
+
+// The built-in object types, { kind, name, fields: [{ key, name, min, max }], uses }, as `GET /api/points` answers them
+// (points.rs); xstore.js hands them in at every reading. A viewer has none: then the kind word stands for the name.
+let types = [];
+export const useTypes = (list) => { types = list || []; };
+export const pointTypes = () => types;
+export const typeOf = (kind) => types.find((t) => t.kind === kind) || null;
+/** Whether a data point of this kind holds an object and not one value. */
+export const isObject = (kind) => !!kind && !KIND_WORDS[kind];
+export const kindWords = (kind) => KIND_WORDS[kind] || typeOf(kind)?.name || kind;
+/** Whether a point of this kind may be used for `use` ('map', 'dashboard', 'overlay', 'pill', 'rules'); one value everywhere but as a moving item ('map'). */
+export const mayUse = (kind, use) => (isObject(kind) ? !!typeOf(kind)?.uses.includes(use) : use !== 'map');
+/** Why the point called `name` is not taken where its type has no use. */
+export const refusedSays = (kind, name) => `“${name}” is a ${kindWords(kind).toLowerCase()}.${typeOf(kind)?.uses.includes('map') ? ' It is shown on a geographic map as a moving item.' : ''}`;
+export const limitSays = (f) => `${f.name} is a number from ${f.min} to ${f.max}.`;
+/** The value of an object point: "48.2082, 16.3738", "no position yet" before the first. */
+export const objectWords = (p) => (p.fields?.length ? p.fields.map((v) => String(Number(Number(v).toFixed(6)))).join(', ') : `no ${kindWords(p.kind).toLowerCase()} yet`);
 export const RELATIONS = { above: 'Above', below: 'Below', equal: 'Equal to', atleast: 'At least', atmost: 'At most' };
 /** The values "A certificate ends" hands on (xrules.rs). */
 const CERTIFICATE_VALUES = ['certificates', 'certificateDays'];
@@ -55,6 +72,7 @@ export const quoted = (text, most = 30) => `"${String(text ?? '').length > most 
 /** The kind of the data point of a node: as the page knows the point (`of`), else as what the node holds says. */
 export function nodeKind(n) {
   if (n.of) return n.of;
+  if (n.fields?.length) return 'object'; // which one, only the point says
   if (n.is === 'on' || n.is === 'off' || ['on', 'off', 'toggle'].includes(n.op)) return 'switch';
   if (n.is === 'exactly' || (n.op === 'set' && typeof n.text === 'string' && (n.value ?? null) === null)) return 'text';
   return 'number';

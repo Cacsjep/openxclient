@@ -1,5 +1,5 @@
-//! Data points: named values that are OpenXClient's own, each a number, on or off, or a text
-//! (its kind, chosen when it is made and never changed). A rule of XRules writes one and
+//! Data points: named values that are OpenXClient's own, each a number, on or off, a text, or an object of a
+//! built-in type (`TYPES`) (its kind, chosen when it is made and never changed). A rule of XRules writes one and
 //! compares it. They are held in memory: a value may change many times a second, so
 //! what was counted is written to the database every few seconds and at the stop of the service.
 //! What is made, renamed, set by hand or deleted is written at once.
@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
@@ -37,6 +37,73 @@ pub const VALUE_BOUNDS: &str = "from -1000000000000 to 1000000000000";
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 /// Changes that wait for who hears them.
 const CHANGES_AT_MOST: usize = 1024;
+
+/// Where a data point of a type may be used. A rule that writes it is always allowed and is none of these.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Use {
+    /// A moving item on a geographic map.
+    Map,
+    Dashboard,
+    /// Over a live picture.
+    Overlay,
+    /// A fixed badge on a map or plan.
+    Pill,
+    /// A rule reads it or waits for it.
+    Rules,
+}
+
+/// A number of an object, with the limits it is within.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Field {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub min: f64,
+    pub max: f64,
+}
+
+/// A built-in type of object a data point may hold: a row of `TYPES`.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Type {
+    /// The word of its kind.
+    pub kind: &'static str,
+    pub name: &'static str,
+    pub fields: &'static [Field],
+    pub uses: &'static [Use],
+    /// What a refusal of a use says after what the point is.
+    #[serde(skip)]
+    instead: &'static str,
+}
+
+pub static POSITION: Type = Type {
+    kind: "position",
+    name: "Position",
+    fields: &[Field { key: "lat", name: "Latitude", min: -90.0, max: 90.0 }, Field { key: "lon", name: "Longitude", min: -180.0, max: 180.0 }],
+    uses: &[Use::Map],
+    instead: "It is shown on a geographic map as a moving item.",
+};
+
+pub static TYPES: [&Type; 1] = [&POSITION];
+
+impl Type {
+    /// Whether these are its fields, each within its limits; else the sentence that says what is.
+    pub fn check(&self, values: &[f64]) -> Result<(), String> {
+        if values.len() != self.fields.len() {
+            let named: Vec<String> = self.fields.iter().map(|f| format!("a {}", f.name.to_lowercase())).collect();
+            return Err(format!("A {} is {}.", self.name.to_lowercase(), named.join(" and ")));
+        }
+        match self.fields.iter().zip(values).find(|(f, v)| !(v.is_finite() && (f.min..=f.max).contains(*v))) {
+            Some((f, _)) => Err(f.limits()),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Field {
+    pub fn limits(&self) -> String {
+        format!("{} is a number from {} to {}.", self.name, self.min, self.max)
+    }
+}
 
 /// What of its connector a point with a source holds.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -168,23 +235,71 @@ pub struct Topics {
 }
 
 /// What a rule asks about a point before it runs.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Shape {
     pub kind: PointKind,
+    /// As it is read.
+    pub name: String,
     /// It belongs to a connector.
     pub source: bool,
     /// Rules may write it all the same, through the device.
     pub writable: bool,
 }
 
-/// What a data point holds. One stored without a kind is a number.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
+/// What a data point holds. One stored without a kind is a number. Written as its word.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum PointKind {
     #[default]
     Number,
     Switch,
     Text,
+    Object(&'static Type),
+}
+
+impl PointKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            PointKind::Number => "number",
+            PointKind::Switch => "switch",
+            PointKind::Text => "text",
+            PointKind::Object(of) => of.kind,
+        }
+    }
+
+    pub fn of(word: &str) -> Option<PointKind> {
+        [PointKind::Number, PointKind::Switch, PointKind::Text].into_iter().chain(TYPES.into_iter().map(PointKind::Object)).find(|k| k.word() == word)
+    }
+
+    /// Whether a point of this kind may be used so: a number, a switch and a text everywhere but as a moving item.
+    pub fn may(self, used: Use) -> bool {
+        match self {
+            PointKind::Number | PointKind::Switch | PointKind::Text => used != Use::Map,
+            PointKind::Object(of) => of.uses.contains(&used),
+        }
+    }
+
+    /// Why the point `name` is refused where `may` says no.
+    pub fn refusal(self, name: &str) -> String {
+        match self {
+            PointKind::Number => format!("“{name}” is a number. A moving item shows a position."),
+            PointKind::Switch => format!("“{name}” is on or off. A moving item shows a position."),
+            PointKind::Text => format!("“{name}” is a text. A moving item shows a position."),
+            PointKind::Object(of) => format!("“{name}” is a {}. {}", of.name.to_lowercase(), of.instead),
+        }
+    }
+}
+
+impl Serialize for PointKind {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(self.word())
+    }
+}
+
+impl<'de> Deserialize<'de> for PointKind {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<PointKind, D::Error> {
+        let word = String::deserialize(from)?;
+        PointKind::of(&word).ok_or_else(|| serde::de::Error::custom("a kind of data point that is not known"))
+    }
 }
 
 /// The value of a data point, with its kind.
@@ -193,6 +308,8 @@ pub enum Now {
     Number(f64),
     Switch(bool),
     Text(String),
+    /// The fields of an object, in the order of its type; none: no value yet.
+    Object(&'static Type, Vec<f64>),
 }
 
 impl Now {
@@ -201,6 +318,7 @@ impl Now {
             Now::Number(_) => PointKind::Number,
             Now::Switch(_) => PointKind::Switch,
             Now::Text(_) => PointKind::Text,
+            Now::Object(of, _) => PointKind::Object(of),
         }
     }
 }
@@ -218,6 +336,8 @@ impl fmt::Display for Now {
             Now::Number(v) => write!(f, "{v}"),
             Now::Switch(on) => f.write_str(if *on { "on" } else { "off" }),
             Now::Text(text) => write!(f, "“{text}”"),
+            Now::Object(_, fields) if fields.is_empty() => f.write_str("no value"),
+            Now::Object(_, fields) => f.write_str(&fields.iter().map(f64::to_string).collect::<Vec<_>>().join(", ")),
         }
     }
 }
@@ -237,6 +357,9 @@ pub struct Point {
     /// Of a text; else empty.
     #[serde(default)]
     pub text: String,
+    /// Of an object, empty while it has no value; else none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<f64>>,
     /// The last change of name or unit: what two people who edit are compared by.
     pub modified: DateTime<Utc>,
     /// The last change of the value.
@@ -296,6 +419,7 @@ fn fits(value: &Now) -> bool {
         Now::Number(v) => valid(*v),
         Now::Switch(_) => true,
         Now::Text(t) => t.chars().count() <= TEXT_MOST && !t.chars().any(char::is_control),
+        Now::Object(of, fields) => fields.is_empty() || of.check(fields).is_ok(),
     }
 }
 
@@ -310,7 +434,14 @@ impl Point {
             PointKind::Number => Now::Number(self.value),
             PointKind::Switch => Now::Switch(self.value != 0.0),
             PointKind::Text => Now::Text(self.text.clone()),
+            PointKind::Object(of) => Now::Object(of, self.fields.clone().unwrap_or_default()),
         }
+    }
+
+    /// No value, as its kind has none.
+    fn blank(&mut self) {
+        (self.value, self.text) = (0.0, String::new());
+        self.fields = matches!(self.kind, PointKind::Object(_)).then(Vec::new);
     }
 
     /// The register it reads, of a Modbus device.
@@ -334,6 +465,8 @@ impl Point {
             (PointKind::Number, Now::Number(v)) => self.value = clamped(v, self.value),
             (PointKind::Switch, Now::Switch(on)) => self.value = f64::from(u8::from(on)),
             (PointKind::Text, Now::Text(t)) => self.text = one_line(&t),
+            // A value is never taken away.
+            (PointKind::Object(of), Now::Object(other, fields)) if of == other && of.check(&fields).is_ok() => self.fields = Some(fields),
             _ => return false,
         }
         true
@@ -344,9 +477,13 @@ impl Point {
         self.value = match self.kind {
             PointKind::Number => clamped(self.value, 0.0),
             PointKind::Switch => f64::from(u8::from(self.value == 1.0)),
-            PointKind::Text => 0.0,
+            PointKind::Text | PointKind::Object(_) => 0.0,
         };
         self.text = if self.kind == PointKind::Text { one_line(&self.text) } else { String::new() };
+        self.fields = match self.kind {
+            PointKind::Object(of) => Some(self.fields.take().filter(|f| of.check(f).is_ok()).unwrap_or_default()),
+            _ => None,
+        };
     }
 }
 
@@ -452,7 +589,17 @@ impl Points {
 
     /// What every point is, whatever its state.
     pub fn kinds(&self) -> HashMap<Uuid, Shape> {
-        self.held().points.values().map(|p| (p.id, Shape { kind: p.kind, source: p.source.is_some(), writable: p.reads.as_ref().is_some_and(Reads::writable) })).collect()
+        let held = self.held();
+        held.points.values().map(|p| (p.id, Shape { kind: p.kind, name: held.shown(p), source: p.source.is_some(), writable: p.reads.as_ref().is_some_and(Reads::writable) })).collect()
+    }
+
+    /// Whether each of these points may be used so; else why the first may not. One that is gone passes.
+    pub fn may_show(&self, ids: impl Iterator<Item = Uuid>, used: Use) -> Result<(), String> {
+        let held = self.held();
+        match ids.filter_map(|id| held.points.get(&id)).find(|p| !p.kind.may(used)) {
+            Some(p) => Err(p.kind.refusal(&held.shown(p))),
+            None => Ok(()),
+        }
     }
 
     /// Every change from now on.
@@ -513,7 +660,8 @@ impl Points {
         let now = Utc::now();
         let kind = value.kind();
         let unit = if kind == PointKind::Number { unit } else { String::new() };
-        let mut p = Point { id: Uuid::new_v4(), shown: name.clone(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source: None, reads: None, read: false, state: State::Good, fresh: true, since: None };
+        let mut p = Point { id: Uuid::new_v4(), shown: name.clone(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source: None, reads: None, read: false, state: State::Good, fresh: true, since: None, fields: None };
+        p.blank();
         p.put(value);
         self.store.try_save_point(&p).map_err(Refused::Store)?;
         self.held().points.insert(p.id, p.clone());
@@ -563,7 +711,7 @@ impl Points {
             if by_hand {
                 dirty.remove(&id);
             } else {
-                (p.value, p.text, p.changed) = (held_now.value, held_now.text.clone(), held_now.changed);
+                (p.value, p.text, p.fields, p.changed) = (held_now.value, held_now.text.clone(), held_now.fields.clone(), held_now.changed);
             }
             p.shown = p.name.clone();
             *held_now = p.clone();
@@ -633,6 +781,7 @@ impl Points {
             fresh: kept,
             since: None,
             shown: String::new(),
+            fields: None,
         };
         self.store.try_save_point(&p)?;
         let id = p.id;
@@ -684,7 +833,8 @@ impl Points {
                     return Err((at, Refused::Full));
                 }
                 let unit = if kind == PointKind::Number { unit } else { String::new() };
-                let mut p = Point { id: Uuid::new_v4(), shown: String::new(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source, reads: Some(reads), read: false, state: State::Waiting, fresh: false, since: None };
+                let mut p = Point { id: Uuid::new_v4(), shown: String::new(), name, kind, unit, value: 0.0, text: String::new(), modified: now, changed: now, source, reads: Some(reads), read: false, state: State::Waiting, fresh: false, since: None, fields: None };
+                p.blank();
                 p.shown = held.shown(&p);
                 if held.taken(None, &p.shown) || made.iter().any(|other| same_name(&other.shown, &p.shown)) {
                     return Err((at, Refused::Name));
@@ -719,7 +869,8 @@ impl Points {
                     return Err((at, Refused::Name));
                 }
                 if another {
-                    (p.value, p.text, p.read, p.state, p.fresh, p.since, p.changed) = (0.0, String::new(), false, State::Waiting, false, None, p.modified);
+                    p.blank();
+                    (p.read, p.state, p.fresh, p.since, p.changed) = (false, State::Waiting, false, None, p.modified);
                 }
                 edited.push((p, another));
             }
@@ -736,7 +887,7 @@ impl Points {
                 if another {
                     dirty.remove(&p.id);
                 } else {
-                    (p.value, p.text, p.changed, p.read, p.state, p.fresh, p.since) = (held_now.value, held_now.text.clone(), held_now.changed, held_now.read, held_now.state, held_now.fresh, held_now.since);
+                    (p.value, p.text, p.fields, p.changed, p.read, p.state, p.fresh, p.since) = (held_now.value, held_now.text.clone(), held_now.fields.clone(), held_now.changed, held_now.read, held_now.state, held_now.fresh, held_now.since);
                 }
                 *held_now = p.clone();
                 out.push(p);
@@ -872,16 +1023,16 @@ impl Points {
             return;
         }
         let _editing = self.store.editing();
-        let due: Vec<(Uuid, f64, String, DateTime<Utc>, bool)> = {
+        let due: Vec<Point> = {
             let mut held = self.held();
             let ids = std::mem::take(&mut held.dirty);
-            ids.iter().filter_map(|id| held.points.get(id).map(|p| (p.id, p.value, p.text.clone(), p.changed, p.read))).collect()
+            ids.iter().filter_map(|id| held.points.get(id).cloned()).collect()
         };
         let mut stored: HashMap<Uuid, Point> = self.store.points().into_iter().map(|p| (p.id, p)).collect();
         let mut written = vec![];
-        for (id, value, text, changed, read) in due {
-            let Some(mut p) = stored.remove(&id) else { continue };
-            (p.value, p.text, p.changed, p.read) = (value, text, changed, read);
+        for now in due {
+            let Some(mut p) = stored.remove(&now.id) else { continue };
+            (p.value, p.text, p.fields, p.changed, p.read) = (now.value, now.text, now.fields, now.changed, now.read);
             written.push(p);
         }
         // Not taken (the store said so in the log): tried again with the next round.
@@ -1033,6 +1184,46 @@ mod tests {
     }
 
     #[test]
+    fn a_position_is_stored_and_read_again_and_a_point_without_a_kind_stays_a_number() {
+        let (store, points) = hub();
+        let kind = PointKind::Object(&POSITION);
+        let drone = points.add("Drone".into(), "m".into(), Now::Object(&POSITION, vec![])).unwrap();
+        assert_eq!((drone.kind, drone.fields.clone(), drone.unit.as_str(), drone.value, drone.now().to_string()), (kind, Some(vec![]), "", 0.0, "no value".to_string()));
+        let bike = points.add("Bike".into(), String::new(), Now::Object(&POSITION, vec![48.2082, 16.3738])).unwrap();
+        assert_eq!((bike.now().to_string(), serde_json::to_value(&bike).unwrap()["kind"].clone()), ("48.2082, 16.3738".to_string(), serde_json::json!("position")));
+        assert_eq!(points.change(drone.id, |_| Some(Now::Object(&POSITION, vec![-90.0, 180.0]))), Ok(Now::Object(&POSITION, vec![-90.0, 180.0])));
+        points.persist();
+        let again = Points::new(store);
+        assert_eq!(again.get(drone.id).unwrap().fields, Some(vec![-90.0, 180.0]));
+        assert_eq!(again.get(bike.id).unwrap().now(), Now::Object(&POSITION, vec![48.2082, 16.3738]));
+        let number = points.add("Cars".into(), String::new(), 1.0).unwrap();
+        assert!(serde_json::to_value(&number).unwrap().get("fields").is_none());
+        let mut plain = serde_json::to_value(&number).unwrap();
+        plain.as_object_mut().unwrap().remove("kind");
+        assert_eq!(serde_json::from_value::<Point>(plain).unwrap().kind, PointKind::Number);
+    }
+
+    #[test]
+    fn the_fields_of_a_position_are_within_their_limits_and_a_value_is_never_taken_away() {
+        let (_store, points) = hub();
+        for (refused, said) in [(vec![90.5, 0.0], "Latitude is a number from -90 to 90."), (vec![0.0, -180.5], "Longitude is a number from -180 to 180."), (vec![f64::NAN, 0.0], "Latitude is a number from -90 to 90."), (vec![1.0], "A position is a latitude and a longitude.")] {
+            assert_eq!(POSITION.check(&refused), Err(said.to_string()), "{refused:?}");
+            assert_eq!(points.add("Drone".into(), String::new(), Now::Object(&POSITION, refused)), Err(Refused::Value));
+        }
+        let id = points.add("Drone".into(), String::new(), Now::Object(&POSITION, vec![1.0, 2.0])).unwrap().id;
+        assert_eq!(points.change(id, |_| Some(Now::Object(&POSITION, vec![]))), Err(Refused::Kind));
+        assert_eq!(points.change(id, |_| Some(Now::Number(1.0))), Err(Refused::Kind));
+        assert_eq!(points.get(id).unwrap().fields, Some(vec![1.0, 2.0]));
+        assert_eq!(points.may_show([id].into_iter(), Use::Map), Ok(()));
+        for used in [Use::Dashboard, Use::Overlay, Use::Pill, Use::Rules] {
+            assert_eq!(points.may_show([id].into_iter(), used), Err("“Drone” is a position. It is shown on a geographic map as a moving item.".to_string()));
+        }
+        let cars = points.add("Cars".into(), String::new(), 1.0).unwrap().id;
+        assert_eq!(points.may_show([cars].into_iter(), Use::Map), Err("“Cars” is a number. A moving item shows a position.".to_string()));
+        assert_eq!(points.may_show([cars, Uuid::new_v4()].into_iter(), Use::Dashboard), Ok(()));
+    }
+
+    #[test]
     fn names_are_unique_without_regard_to_case() {
         let (_store, points) = hub();
         points.add("Äpfel".into(), String::new(), 0.0).unwrap();
@@ -1089,7 +1280,7 @@ mod tests {
         assert_eq!(points.make(connector, What::Connected), Ok(id));
         let p = points.get(id).unwrap();
         assert_eq!((p.shown.as_str(), p.state, p.kind, points.values().get(&id)), ("Meter room / Connected", State::Waiting, PointKind::Switch, None));
-        assert_eq!(points.kinds()[&id], Shape { kind: PointKind::Switch, source: true, writable: false });
+        assert_eq!(points.kinds()[&id], Shape { kind: PointKind::Switch, name: "Meter room / Connected".into(), source: true, writable: false });
         let mut rx = points.changes();
         points.tell_value(id, Now::Switch(true));
         assert_eq!((heard(&mut rx), points.get(id).unwrap().state, points.values()[&id].clone()), (vec![], State::Good, Now::Switch(true)));

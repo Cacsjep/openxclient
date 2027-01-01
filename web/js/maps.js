@@ -366,8 +366,20 @@ export function mapPage(main, { chrome, param: id }) {
       if (got && !over) plan.addThings(got);
     };
     const addPoint = async () => {
-      const got = await pickPoint();
+      const got = await pickPoint('', { use: 'pill' });
       if (got && !over) plan.addPoint(got);
+    };
+    // A position data point, for a moving item; `now` the one it has.
+    const choosePoint = (now = '') => pickPoint(now, { use: 'map' });
+    const addMover = async () => {
+      const got = await choosePoint();
+      if (got && !over) plan.addMover(got);
+    };
+    const chooseCamera = async (now) => {
+      await loadCameraNames();
+      const got = await pickDialog({ title: 'Camera', many: false, need: 'Choose one.', placeholder: 'Search cameras…', empty: 'No camera matches.', label: 'Cameras', picked: new Set(now ? [now.toLowerCase()] : []),
+        items: cameraList().map((c) => ({ id: c.id, name: c.name || c.id, icon: 'cctv' })) });
+      return over ? null : got?.[0] || null;
     };
     const savePosition = () => {
       const field = h('ak-field', { label: 'Name', maxlength: '100', placeholder: 'Vienna' });
@@ -386,10 +398,11 @@ export function mapPage(main, { chrome, param: id }) {
       { label: 'Add a link', icon: 'link', run: () => plan.addLink({ id: plan.newId(), name: 'Link', icon: 'link', target: '', x: 0.5, y: 0.5 }) },
       { label: 'Add other item', icon: 'shapes', items: THINGS.map(([type, , many, , glyph]) => ({ label: `${many}…`, icon: glyph, run: () => addOther(type) })) },
       { label: 'Data point…', icon: 'database', run: addPoint },
+      ...(item.kind === 'geo' ? [{ label: 'Moving item…', icon: 'send', run: addMover }] : []),
       { label: 'Save this position…', icon: 'star', run: savePosition },
     ];
     plan = floorPlan({
-      map: { ...item, ...more, items: now.items || item.items }, editing: true, limits, adds, placesOf, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
+      map: { ...item, ...more, items: now.items || item.items }, editing: true, limits, adds, choosePoint, chooseCamera, placesOf, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
       known: placesInMilestone, knownDevices: devicesInMilestone, changed: (items) => edits.set('items', items), maps: () => mapList()?.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) || null,
     });
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });

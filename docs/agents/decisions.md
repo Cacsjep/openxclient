@@ -219,6 +219,8 @@
 | Only what happens inside forums is told there, no changes of the system | Owner, 2026-12-30. |
 | Forum texts link to things, not to recordings | Owner, 2026-12-30. |
 | No chat or private messages in the forums | Owner, 2026-12-30: something else. |
+| A data point may hold an object of a built-in, strongly typed type, with a table of where it may be used; Position is the first. Not a free bag of fields, not two number points, no editor for own types, and no general transformer node in XRules: the action "Data point" takes one input per field | Owner's decision (2027-01-01). |
+| A position is shown on a geographic map alone, as a marker of its own that may name a camera (the camera marker itself does not move), with no track and no direction for now; the page asks every second, nothing is pushed | Owner's decision (2027-01-01): a push belongs to a later store of all data points, which the owner wants for charts and tracks. |
 
 Settled with the owner: GitHub owner `Cacsjep`, copyright holder "OpenXClient contributors", first
 version `0.1.0`. Still open: the install test on a test computer, the date of the first tag, code

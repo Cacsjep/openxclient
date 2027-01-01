@@ -20,7 +20,7 @@ use super::points::{values_of, VALUES_A_MINUTE};
 use super::{bad, changed_meanwhile, conflict, fail, from_to, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::dxf;
 use crate::models::{counted, cut, Map};
-use crate::points::VALUE_MOST;
+use crate::points::{Use, VALUE_MOST};
 
 /// The sides a name may stand on beside the right one, which is not written down.
 const LABELS: [&str; 3] = ["top", "left", "bottom"];
@@ -61,6 +61,11 @@ const AREAS_AT_MOST: usize = 500;
 const THINGS_AT_MOST: usize = 2000;
 /// The data points placed on one map.
 const POINTS_AT_MOST: usize = 50;
+const MOVERS_AT_MOST: usize = 50;
+/// Icons a moving item has beside those of the other items.
+const MOVER_ICONS: [&str; 3] = ["person", "car", "drone"];
+/// Asked of the moving items of a map by one user a minute: every second, from more than one page.
+const MOVING_A_MINUTE: u32 = 300;
 /// The saved positions of one map.
 const PLACES_AT_MOST: usize = 500;
 /// The corners of a polygon area: 3 to this many.
@@ -218,6 +223,10 @@ pub(super) fn point_look(o: &serde_json::Map<String, Value>, out: &mut Value) ->
             out["ranges"] = json!(ranges);
         }
     }
+    hide_name(o, out)
+}
+
+fn hide_name(o: &serde_json::Map<String, Value>, out: &mut Value) -> Result<(), String> {
     match o.get("hideName") {
         None | Some(Value::Null | Value::Bool(false)) => {}
         Some(Value::Bool(true)) => out["hideName"] = json!(true),
@@ -334,7 +343,28 @@ fn area(v: &Value, kind: &str) -> Result<Value, String> {
     Ok(out)
 }
 
-/// The items of a map as they are kept: `{v: 1, cameras, links, areas, things, points, places, view, layers, metre}`, every item checked, only its keys. A map
+/// A moving item of a geographic map: a data point that holds a position, where the map draws it. It has no place of
+/// its own.
+fn mover(v: &Value) -> Result<Value, String> {
+    let o = v.as_object().ok_or("A moving item of a map is an object.")?;
+    let point = o.get("point").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s.trim()).ok()).ok_or("A data point of a map is named by its id.")?;
+    let icon = match o.get("icon") {
+        None | Some(Value::Null) => "pin",
+        Some(v) => v.as_str().filter(|i| MOVER_ICONS.contains(i) || ICONS.contains(i)).ok_or("Choose the icon of a moving item from the list.")?,
+    };
+    let mut out = json!({ "id": short_id(o), "point": point.to_string(), "icon": icon });
+    if let Some(camera) = o.get("camera").filter(|c| !c.is_null()) {
+        let camera = camera.as_str().and_then(|s| Uuid::parse_str(s.trim()).ok()).ok_or("A camera of a map is named by its id.")?;
+        out["camera"] = json!(camera.to_string());
+    }
+    if let Some(l) = label(o)? {
+        out["label"] = json!(l);
+    }
+    hide_name(o, &mut out)?;
+    Ok(out)
+}
+
+/// The items of a map as they are kept: `{v: 1, cameras, links, areas, things, points, places, movers, view, layers, metre}`, every item checked, only its keys. A map
 /// made before a kind of item was there has none: it keeps loading. A later version adds more kinds of item under their own keys; `v` says which this is.
 pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
     if !v.is_object() {
@@ -359,6 +389,10 @@ pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
     let things: Vec<Value> = list("things", THINGS_AT_MOST, "other items")?.iter().map(|t| thing(t, kind)).collect::<Result<_, _>>()?;
     let points: Vec<Value> = list("points", POINTS_AT_MOST, "data points")?.iter().map(|p| data_point(p, kind)).collect::<Result<_, _>>()?;
     let places: Vec<Value> = list("places", PLACES_AT_MOST, "saved positions")?.iter().map(|p| position(p, kind)).collect::<Result<_, _>>()?;
+    let movers: Vec<Value> = list("movers", MOVERS_AT_MOST, "moving items")?.iter().map(mover).collect::<Result<_, _>>()?;
+    if kind != "geo" && !movers.is_empty() {
+        return Err("Moving items are on a geographic map only.".into());
+    }
     // Where a floor plan opens, and what its zoom goes back to; none is the whole plan.
     let view = match v.get("view") {
         Some(o) if kind == "floorplan" && !o.is_null() => {
@@ -378,10 +412,13 @@ pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
         Some(m) => Some(m.as_f64().filter(|m| (1e-6..=1e6).contains(m)).ok_or("The scale of a drawing is the metres in one of its units.")?),
     };
     let mut seen = HashSet::new();
-    if !cameras.iter().chain(&links).chain(&areas).chain(&things).chain(&points).chain(&places).all(|i| seen.insert(i["id"].as_str().unwrap_or("").to_string())) {
+    if !cameras.iter().chain(&links).chain(&areas).chain(&things).chain(&points).chain(&places).chain(&movers).all(|i| seen.insert(i["id"].as_str().unwrap_or("").to_string())) {
         return Err("Two items of a map have the same id.".into());
     }
     let mut out = json!({ "v": 1, "cameras": cameras, "links": links, "areas": areas, "things": things, "points": points, "places": places });
+    if !movers.is_empty() {
+        out["movers"] = json!(movers);
+    }
     if let Some(view) = view {
         out["view"] = view;
     }
@@ -399,7 +436,7 @@ pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
 
 /// The most items of each kind, for the editor.
 fn limits() -> Value {
-    json!({ "cameras": CAMERAS_AT_MOST, "links": LINKS_AT_MOST, "areas": AREAS_AT_MOST, "things": THINGS_AT_MOST, "points": POINTS_AT_MOST, "places": PLACES_AT_MOST })
+    json!({ "cameras": CAMERAS_AT_MOST, "links": LINKS_AT_MOST, "areas": AREAS_AT_MOST, "things": THINGS_AT_MOST, "points": POINTS_AT_MOST, "places": PLACES_AT_MOST, "movers": MOVERS_AT_MOST })
 }
 
 fn count_of(m: &Map, key: &str) -> usize {
@@ -541,10 +578,16 @@ async fn shared_to(app: &App, me: &Me, id: Uuid) -> Result<(Map, Option<HashSet<
 }
 
 /// `GET /api/viewing/maps/{id}/points`: the values of the data points placed on it, for who sees it.
-pub async fn seen_points(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
-    not_too_often(&me.user, "data point values of maps", VALUES_A_MINUTE)?;
+/// With `?moving`: those of its moving items only, which are asked much more often.
+pub async fn seen_points(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Query(query): Query<HashMap<String, String>>) -> R {
+    let moving = query.contains_key("moving");
+    if moving {
+        not_too_often(&me.user, "moving item values of maps", MOVING_A_MINUTE)?;
+    } else {
+        not_too_often(&me.user, "data point values of maps", VALUES_A_MINUTE)?;
+    }
     let (m, _) = shared_to(&app, &me, id).await?;
-    Ok(values_of(&app, m.items["points"].as_array().into_iter().flatten().filter_map(|p| p["point"].as_str())))
+    Ok(values_of(&app, m.items[if moving { "movers" } else { "points" }].as_array().into_iter().flatten().filter_map(|p| p["point"].as_str())))
 }
 
 /// `GET /api/viewing/maps/{id}`: one map to draw. 404 when it is gone, 403 when it is not shared with this user.
@@ -580,6 +623,14 @@ pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path
 fn for_viewer(mut items: Value, seen: Option<&crate::milestone::Visible>, roles: &Option<HashSet<String>>, maps: &HashMap<String, Vec<String>>, places: &HashMap<String, Value>) -> Value {
     if let (Some(seen), Some(cameras)) = (seen, items.get_mut("cameras").and_then(Value::as_array_mut)) {
         cameras.retain(|c| c["camera"].as_str().is_some_and(|id| seen.cameras.contains(&id.to_lowercase())));
+    }
+    // A moving item stays; its camera is only for who may see it.
+    if let (Some(seen), Some(movers)) = (seen, items.get_mut("movers").and_then(Value::as_array_mut)) {
+        for m in movers.iter_mut().filter_map(Value::as_object_mut) {
+            if m.get("camera").and_then(Value::as_str).is_some_and(|id| !seen.cameras.contains(&id.to_lowercase())) {
+                m.remove("camera");
+            }
+        }
     }
     if let (Some(seen), Some(things)) = (seen, items.get_mut("things").and_then(Value::as_array_mut)) {
         things.retain(|t| {
@@ -675,7 +726,7 @@ fn kind_words(kind: &str) -> &'static str {
 /// A map in words, for Activity: "floor plan, seen by Guards; 3 cameras, 1 link".
 fn words(m: &Map, names: &HashMap<String, String>) -> String {
     let mut said = format!("{}, seen by {}; {}, {}, {}", kind_words(&m.kind), seen_by(&m.roles, names), counted(count_of(m, "cameras"), "camera"), counted(count_of(m, "links"), "link"), counted(count_of(m, "areas"), "area"));
-    for (key, word) in [("things", "other item"), ("points", "data point")] {
+    for (key, word) in [("things", "other item"), ("points", "data point"), ("movers", "moving item")] {
         if count_of(m, key) > 0 {
             said += &format!(", {}", counted(count_of(m, key), word));
         }
@@ -696,7 +747,7 @@ fn changes(before: &Map, after: &Map, names: &HashMap<String, String>) -> Vec<St
         let n = |k: &str| (count_of(before, k), count_of(after, k));
         let (c, l, a) = (n("cameras"), n("links"), n("areas"));
         parts.push(format!("items: {} -> {}, {} -> {}, {} -> {}", counted(c.0, "camera"), counted(c.1, "camera"), counted(l.0, "link"), counted(l.1, "link"), counted(a.0, "area"), counted(a.1, "area")));
-        for (key, word) in [("things", "other item"), ("points", "data point"), ("places", "saved position")] {
+        for (key, word) in [("things", "other item"), ("points", "data point"), ("movers", "moving item"), ("places", "saved position")] {
             let (old, new) = n(key);
             if old != new {
                 parts.push(format!("{} -> {}", counted(old, word), counted(new, word)));
@@ -713,6 +764,17 @@ fn changes(before: &Map, after: &Map, names: &HashMap<String, String>) -> Vec<St
         }
     }
     parts
+}
+
+/// Whether the data points of the items may be shown where they are; a new moving item names one that is there.
+fn points_fit(app: &App, m: &Map, before: &Map) -> Result<(), ApiError> {
+    let named = |m: &Map, list: &str| -> Vec<Uuid> { m.items[list].as_array().into_iter().flatten().filter_map(|i| i["point"].as_str()?.parse().ok()).collect() };
+    app.points.may_show(named(m, "points").into_iter(), Use::Pill).map_err(bad)?;
+    let (moving, were) = (named(m, "movers"), named(before, "movers"));
+    if moving.iter().any(|id| !were.contains(id) && app.points.get(*id).is_none()) {
+        return Err(bad("This data point is gone. Choose another."));
+    }
+    app.points.may_show(moving.into_iter(), Use::Map).map_err(bad)
 }
 
 /// Writes a new map, unless there are as many as there may be or one has its name. With a picture (a copy): the room the pictures take is asked here, under the same lock that writes it, and the map and
@@ -768,6 +830,7 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let refused = |e: ApiError| { note_refused(&app, &who, "Map created", &named, &e); e };
     let names = role_names(&app, &me).await.map_err(refused)?;
     let mut m = shaped(asked, &Map::default(), &names, true).map_err(refused)?;
+    points_fit(&app, &m, &Map::default()).map_err(refused)?;
     let written = write_new(&app.store, &mut m, None);
     note(&app, &who, "Map created", &format!("{}: {}", m.name, words(&m, &names)), &written);
     written?;
@@ -786,6 +849,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     super::unchanged_since(Some(super::must_name_modified(asked.modified).map_err(refused)?), before.modified, WHAT, OPEN_AGAIN).map_err(refused)?;
     let names = role_names(&app, &me).await.map_err(refused)?;
     let mut m = shaped(asked, &before, &names, false).map_err(refused)?;
+    points_fit(&app, &m, &before).map_err(refused)?;
     let parts = changes(&before, &m, &names);
     if parts.is_empty() {
         return Ok(Json(json!(before)));
@@ -1336,6 +1400,16 @@ mod tests {
         // One id across cameras, links and areas.
         assert!(checked(&json!({ "cameras": [{ "id": "a", "camera": CAM, "x": 0.5, "y": 0.5 }], "areas": [{ "id": "a", "name": "A", "colour": "#8bd450", "shape": "circle", "x": 0.5, "y": 0.5, "r": 0.1 }] }), "floorplan").is_err());
         assert!(checked(&json!({ "areas": "x" }), "floorplan").is_err());
+    }
+
+    #[test]
+    fn a_viewer_keeps_a_moving_item_and_loses_only_a_camera_they_may_not_read() {
+        let items = json!({ "movers": [{ "id": "m1", "point": CAM, "icon": "pin", "camera": CAM }, { "id": "m2", "point": CAM, "icon": "pin", "camera": "cccccccc-0000-4000-8000-000000000002" }, { "id": "m3", "point": CAM, "icon": "pin" }] });
+        let may = crate::milestone::Visible { cameras: HashSet::from([CAM.to_string()]), ..Default::default() };
+        let shown = for_viewer(items.clone(), Some(&may), &None, &HashMap::new(), &HashMap::new());
+        assert_eq!(shown["movers"], json!([{ "id": "m1", "point": CAM, "icon": "pin", "camera": CAM }, { "id": "m2", "point": CAM, "icon": "pin" }, { "id": "m3", "point": CAM, "icon": "pin" }]));
+        // An administrator gets them as they are.
+        assert_eq!(for_viewer(items.clone(), None, &None, &HashMap::new(), &HashMap::new())["movers"], items["movers"]);
     }
 
     #[test]

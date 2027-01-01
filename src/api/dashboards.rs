@@ -19,7 +19,7 @@ use uuid::Uuid;
 use super::points::{values_of, VALUES_A_MINUTE};
 use super::{bad, changed_meanwhile, conflict, fail, from_to, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::models::{counted, cut, Dashboard};
-use crate::points::{valid, VALUE_BOUNDS};
+use crate::points::{valid, Use, VALUE_BOUNDS};
 
 /// The type of the plug-in's view item manager the cell names. No plug-in has it: measured on
 /// 2026 R2, Milestone keeps such a cell whole (6.13).
@@ -493,6 +493,12 @@ fn shaped(asked: Asked, before: &Dashboard, names: &HashMap<String, String>, own
     Ok(Dashboard { id: before.id, name, roles, widgets, modified: before.modified, grid: Dashboard::GRID })
 }
 
+/// Whether the data points its widgets show may be shown on a dashboard.
+fn points_fit(app: &App, d: &Dashboard) -> Result<(), ApiError> {
+    let named = d.widgets.iter().filter(|w| w["kind"] == "point").filter_map(|w| w["point"].as_str()?.parse().ok());
+    app.points.may_show(named, Use::Dashboard).map_err(bad)
+}
+
 /// A widget in words, for Activity: "button “Gate”", "image from example.com".
 fn widget_words(w: &Value) -> String {
     let s = |k: &str| w[k].as_str().unwrap_or("").to_string();
@@ -572,6 +578,7 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let refused = |e: ApiError| { note_refused(&app, &who, "Dashboard created", &named, &e); e };
     let names = role_names(&app, &me).await.map_err(refused)?;
     let mut d = shaped(asked, &Dashboard::default(), &names, own_host(&uri, &headers).as_deref()).map_err(refused)?;
+    points_fit(&app, &d).map_err(refused)?;
     let written = write_new(&app, &mut d);
     note(&app, &who, "Dashboard created", &format!("{}: {}", d.name, words(&d, &names)), &written);
     written?;
@@ -586,6 +593,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     super::unchanged_since(asked.modified, before.modified, WHAT, OPEN_AGAIN).map_err(refused)?;
     let names = role_names(&app, &me).await.map_err(refused)?;
     let mut d = shaped(asked, &before, &names, own_host(&uri, &headers).as_deref()).map_err(refused)?;
+    points_fit(&app, &d).map_err(refused)?;
     let parts = changes(&before, &d, &names);
     if parts.is_empty() {
         return Ok(Json(json!(before)));

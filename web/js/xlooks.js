@@ -20,7 +20,7 @@ const WORDS = { number: 'Number', gauge: 'Gauge', bar: 'Bar', lamp: 'Lamp', icon
 const RANGES_AT_MOST = 4;
 const LOOK_KEYS = ['look', 'least', 'most', 'ranges', 'onColour', 'offColour', 'onWord', 'offWord', 'icon'];
 
-export const lookFits = (look, kind) => LOOKS[kind].some(([v]) => v === (look || 'number'));
+export const lookFits = (look, kind) => !!LOOKS[kind]?.some(([v]) => v === (look || 'number'));
 
 /** Gives a widget the keys of one look and no others; the number is the look that is left out. */
 export function setLook(w, look) {
@@ -33,7 +33,7 @@ export function setLook(w, look) {
 }
 
 /** A widget chosen for a data point of another kind gets the first look of that kind. */
-export const fitLook = (w, kind) => { if (!lookFits(w.look, kind)) setLook(w, LOOKS[kind][0][0]); };
+export const fitLook = (w, kind) => { if (LOOKS[kind] && !lookFits(w.look, kind)) setLook(w, LOOKS[kind][0][0]); };
 
 /** Why the look of a widget, a map item or an overlay cannot be kept, or ''. */
 export function lookProblem(w) {
@@ -107,10 +107,12 @@ function onOff(w, p) {
 export function drawPoint(w, p) {
   const kind = kindOf(p);
   const look = w.look || 'number';
-  if (!lookFits(look, kind)) return [h('div', { class: 'dw-sub dw-said' }, `The look “${WORDS[look] || look}” does not fit this data point.`)];
   const since = sinceWords(p);
   // Beside the name, so that nothing moves when a value gets old.
   const name = h('div', { class: 'dw-sub dw-name' }, w.label || shownName(p), since ? h('span', {}, ` · ${since}`) : null);
+  // A kind without looks (an object, which a dashboard is not saved with) shows its words.
+  if (!LOOKS[kind]) return [h('div', { class: 'dw-tval' }, valueWords(p)), name];
+  if (!lookFits(look, kind)) return [h('div', { class: 'dw-sub dw-said' }, `The look “${WORDS[look] || look}” does not fit this data point.`)];
   if (p.state === 'waiting') return [h('div', { class: 'dw-tval dw-waiting' }, valueWords(p)), name];
   if (look === 'gauge') return [gauge(w, p), name];
   if (look === 'bar') return [...bar(w, p), name];

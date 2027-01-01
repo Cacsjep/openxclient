@@ -115,7 +115,7 @@ Actions:
 - **Play a sound**: plays one of your [sounds](#sounds) on one or several speakers.
 - **Record a camera**: starts or stops its recording, or records for some seconds and stops by itself, see
   [Recording a camera](#recording-a-camera).
-- **Change a data point**: counts a number up or down or sets it, switches an on/off data point on, off or over, or sets a text.
+- **Change a data point**: counts a number up or down or sets it, switches an on/off data point on, off or over, sets a text, or sets a [position](#positions).
   It can set any of them from a value picked [from an HTTP request](#values-from-a-request) or
   [from metadata](#metadata-arrives). One of a [Modbus](#modbus) device or an [OPC UA](#opc-ua) server is written to it.
 - **Send an HTTP request**: a GET or POST to an address, see [HTTP requests](#http-requests).
@@ -448,6 +448,18 @@ For a topic nothing comes on yet, right-click the connector and choose **New dat
 is on. A message the broker kept (retained) fills it, but starts no rule. When the connection is lost, the values are
 no longer current until their next message.
 
+### A position from a topic
+
+A device that sends its place in a JSON message gives a [position](#positions). Right-click the connector, choose **New data
+point…**, set **Holds** to **Position** and fill in **Latitude path** and **Longitude path**. For this message:
+
+```json
+{"gps": {"lat": 48.2082, "lon": 16.3738}, "battery": 87}
+```
+
+the paths are `gps.lat` and `gps.lon`. A message changes the position only when both numbers are there and in range. Such a
+position is only read: rules cannot change it. To change the paths, right-click its row and choose **Edit…**.
+
 ### Change a value
 
 Give the data point the topic its device takes commands on under **Send to**, such as `site/lamp/set`. Most devices
@@ -569,17 +581,44 @@ The pictures leave your system by email: whoever gets or forwards it sees them, 
 
 **Data points** are values the service keeps. Its page lists them, with a search by name and
 **New data point** at the bottom; a press on a column head sorts the list, and pressing a point in the tree marks it there. A data point is a **number** (with a unit if
-you like), **on or off**, or a **text** of one line with up to 200 characters. Which of the three is chosen when it is made
+you like), **on or off**, a **text** of one line with up to 200 characters, or a [**position**](#positions). Which of the four is chosen when it is made
 and cannot be changed, but for a value of an [MQTT](#values-of-topics) or [OPC UA](#values-of-nodes) connector. Rules change and compare them (**Choose…** in a node opens a list with a search, grouped by connector), and you can set a value by hand: a number with **Set value…**, the
 others in their row. A data point that a rule uses cannot be deleted. A rule cannot change a data point whose change starts it.
 [Connectors](#is-it-connected) have data points too, named as `Meter room / Connected`. When the value of one is not current, dashboards
 and maps show the last one dimmed with the time, and **Compare a data point** is never true for it. You can also show one on a
 [dashboard](../../viewing/dashboards/) or a [map](../../viewing/maps/), where whoever sees it sees the live value;
-deleting it says where it was shown.
+deleting it says where it was shown. A position is not shown this way, see below.
+
+### Positions
+
+A **position** is a latitude (-90 to 90) and a longitude (-180 to 180). A [map](../../viewing/maps/#moving-items) shows it as a
+marker that moves. To make one, press **New data point**, choose **Position** and write both numbers, such as `48.2082` and
+`16.3738`. Leave both empty and it has no position yet. **Edit…** changes the name and the position.
+
+A position gets its value in one of these ways:
+
+- **By hand**, with **Edit…**.
+- **From an MQTT broker**, see [A position from a topic](#a-position-from-a-topic).
+- **From a rule**, with **Change a data point**. It has one field for the latitude and one for the longitude. Each takes a
+  number, a [value from a request](#values-from-a-request) such as `{lat}`, or a number data point such as
+  `{point:Tracker / Latitude}`. The button **{ }** inserts them.
+
+For example, a phone or a tracker calls a rule's address with `?lat=48.2082&lon=16.3738`. **HTTP request arrives** picks the
+values `lat` and `lon`, and **Change a data point** sets the position from `{lat}` and `{lon}`. An OPC UA server gives two
+numbers: make a data point for each, start the rule with **Data point changes** on one of them, and set the position from
+both.
+
+Both numbers are written together or not at all. When one is missing, is no number, is out of range or is not current, the
+run log says which, and the position stays as it was.
+
+A position is shown only on a geographic map. Dashboards, overlays and fixed data points of a map do not take it, and
+**Compare a data point**, **Data point changes** and `{point:Name}` do not read it. Only the latest position is kept, there
+is no track.
 
 ## Limits
 
 - 200 rules, 40 nodes in a rule, 500 data points of your own and 500 values of connectors.
+- A position comes from a rule, from a hand or from MQTT, not directly from Modbus or OPC UA. A map shows up to 50 moving items.
 - 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus, 32 MQTT and 32 OPC UA connectors.
 - MQTT: a topic of 300 characters, a sent message of 8 KB, an arriving one of 128 KB.
 - OPC UA: only single values that are a number, on or off, or a text (no arrays, no structures). No events or alarms of
