@@ -24,6 +24,7 @@ Labels used for facts in the guide:
 | 6 Milestone API knowledge base (6.1 to 6.20) | `docs\agents\milestone-api.md` |
 | 8 Feature status | `docs\agents\features.md` (and `site\src\data\features.json`) |
 | 9 Decisions log | `docs\agents\decisions.md` |
+| The detail of this file's rules: 0.4.1 dependencies, 0.7.1 what a change has to answer, 0.10.1 reviewing, 1.1 names, 3.3 less common commands, 3.4 the dev instance and the arguments, 7.1 tools, 7.2 what a part of a rule did | `docs\agents\working.md` |
 
 ---
 
@@ -33,7 +34,7 @@ They hold for people and for coding agents alike. An agent that cannot keep one 
 
 ### 0.1 Before you start
 
-- **Read what your change needs, by section and never a whole topic file** (they are up to 150 KB): `tools\guide.ps1 4.5.5 6.13 view.js` prints those sections and the row of a module, a number with parts their list, nothing at all the list of everything. `grep` finds the rest.
+- **Read what your change needs, by part and never a whole topic file or a whole large section** (the files are up to 280 KB): `tools\guide.ps1 4.5.5 6.13.7 view.js` prints a part and the row of a module; a number that has parts prints their list with sizes (pick from it), nothing at all the list of everything. `grep` finds the rest.
 
   | You change | Read |
   | --- | --- |
@@ -44,6 +45,10 @@ They hold for people and for coding agents alike. An agent that cannot keep one 
   | data folder, installer, release | 2.4, 10, `RELEASING.md` |
   | `services\` (what is done in .NET) | 2.10, 6.20, 5.6 |
   | `site\` | 2.1 (its row), 8 |
+  | a dependency, a lock file | 0.4.1 |
+  | a route, a socket, a write, an outbound call, a page, a file name or XML, CSV, SQL from data | 0.7.1 |
+  | you review a pull request | 0.10.1 |
+  | you run the service, the installer, the site or the sub services | 3.3, 3.4 |
 
 - Search before you write: the code, the table of 0.6, the decisions of section 9. A decision is not reopened by a change; ask.
 - Start from a clean tree on a branch of your own; changes you did not make belong to somebody: leave them.
@@ -67,12 +72,7 @@ Installing or building a package runs its code with your rights.
 
 - **npm scripts are off globally on every computer that works here**: `npm config set ignore-scripts true --location=user`; `npm config get ignore-scripts`, asked outside this repository, says `true`. `npm ci --ignore-scripts`, never `npm install`, and cargo with `--locked`, except to change a dependency on purpose; no `npx` of a package not in the lock file.
 - **cargo has no such switch**: `build.rs` and procedural macros run at `cargo check` already, and when an editor opens the folder. Read the diff of `Cargo.toml`, `Cargo.lock`, `build.rs` and `.cargo\` of somebody else's branch **before**.
-- **A new dependency is the last resort**: first the standard library, then a crate in `Cargo.lock`, then a few lines of our own (not for cryptography, TLS or parsers of hostile input). `web\` takes none but MapLibre GL JS (`web\vendor\maplibre\`) and ONNX Runtime Web (`web\vendor\onnxruntime\`), the owner's two exceptions (`docs\agents\decisions.md`, notices in `THIRD-PARTY-NOTICES.md`). It comes in a pull request of its own: what for, why not without it, licence, maintainer, what it brings (`cargo tree -p <crate>`), whether it has a `build.rs` or is a procedural macro (then you have read it). The owner decides.
-- **Check the package is real and the right one** (suggested names may not exist, or be a registered mistake): follow the link from the project's repository to the registry, not a search; age, downloads, owner (`cargo info`, `npm view`).
-- Licences of what ships: MIT, BSD, ISC, Apache-2.0, Zlib, Unicode; MPL-2.0 for the crate `async-opcua` alone (the owner's exception, used unchanged); anything else: ask; no GPL. Copied code needs a compatible licence and its notice.
-- **A version is taken when it has been out for 7 days**: `.cargo\config.toml` (cargo 1.100 or newer), `min-release-age` in `site\.npmrc` (npm 11.10 or newer), `cooldown` of Dependabot. An urgent security fix goes past it on purpose, for one command, and the pull request says so.
-- Lock files are committed with the change and never edited by hand. Only crates.io and registry.npmjs.org: no git, path or URL dependency. npm versions are exact. The packages of `services\` (NuGet) are the owner's exception for Milestone's .NET library: exact versions, `packages.lock.json`, nuget.org only (`nuget.config`), only the files of `files.txt` shipped. GitHub actions are pinned to a commit with the version as a comment. (All checked.)
-- A change of either lock file: `cargo audit` in the root, `npm audit` and `npm audit signatures` in `site\`. An advisory is fixed by an update, or the pull request says why it does not reach us; never switched off.
+- **Before you add, update or audit a dependency, read 0.4.1**: a new one is the last resort, comes in a pull request of its own and is the owner's decision; how to check that a package is real; the licences; the 7 days; lock files and registries; the audits.
 
 ### 0.5 Secrets and private data
 
@@ -90,15 +90,7 @@ Installing or building a package runs its code with your rights.
 
 ### 0.7 Security: what a change has to answer
 
-| You add | Before it is done |
-| --- | --- |
-| a route | Behind the guard (its test finds it by itself). Own data: in `admin_only` (5.4). Milestone's things: the user's own login, or filtered with `Me::sees` (5.2). Input checked against an allow-list, lists capped (2.5), costly calls under `not_too_often`. A tool of the assistant, or listed in `NOT_TOOLS` with why (checked by a test); what a model must not see of its answer is in the tool's `hide` (5.10). No secret in answer, log, Activity; a route that takes one is added to the test of 2.7. |
-| a socket | `same_origin` before the upgrade, the right asked again while it runs (5.1), a limit per user, an end at sign-out and at the stop of the service (2.6), open and close lines (2.7). |
-| a write to Milestone | Section 7 first. Only listed properties; never retried blindly; read back where Milestone is known to say yes and mean no (6); `app.conn.invalidate()`; one Activity entry per outcome, refusals too (4.4). |
-| a write of our own data | Read, changed and written under `store.editing()`; `modified` compared where two people edit the same thing (2.9). A new table is listed in `backup::TABLES`, a secret is stored so that a backup finds it (5.15). |
-| an outbound call | Address from the settings or from Milestone, never from a request (the owner's one exception: the checks of a device, 5.11); no redirects; certificate checked as the connection says; time limit; a shared client. |
-| a page | `stop()`, `onReset`, rights (4.5), a name with `<b>` and quotes in it shown as text, dark and light, keyboard. |
-| a file name, XML, CSV, SQL from data | The one escape function of 0.6, with a test that tries to break out. |
+Before you add a route, a socket, a write to Milestone, a write of our own data, an outbound call, a page, or a file name, XML, CSV or SQL made from data: read its row in the table of 0.7.1 and answer it.
 
 ### 0.8 Tests and truth
 
@@ -116,9 +108,7 @@ Installing or building a package runs its code with your rights.
 
 ### 0.10 Reviewing a pull request, written by an agent or not
 
-- Read the diff on GitHub before you check it out, and these **first**, because they run with rights or steer the next agent: `.github\`, `AGENTS.md`, `docs\agents\`, `CLAUDE.md`, `tools\`, `build.rs`, `Cargo.*`, `site\package*.json`, `site\.npmrc`, `site\scripts\`, `installer\`. A change there that the description does not explain is refused.
-- No workflow of an outsider's pull request runs before that. No `pull_request_target`; no text of an issue or pull request (`${{ github.event.… }}`) inside a `run:` (it goes through `env:`).
-- Ask of AI-written code: does the function it calls exist; is the same thing there already; does the test test anything; was an error swallowed; is it longer than the problem; is the comment true. An agent may review too, but its "looks good" is no approval. The owner merges.
+Before you read or check out somebody else's pull request, read 0.10.1: the files that are read first, what never runs, what to ask of AI-written code. An agent may review too, but its "looks good" is no approval. The owner merges.
 
 ### 0.11 What the machine checks
 
@@ -134,8 +124,7 @@ Installing or building a package runs its code with your rights.
 - **Supported Milestone version: XProtect 2026 only.** No compatibility work for older versions. Where an older system lacks a route the page says so in one sentence (for example "Device permissions need Milestone XProtect 2025 R3 or newer.") and nothing is emulated.
 - **Licence:** MIT (`LICENSE`). The vendored UI kit in `web\kit\` is MIT too (`web\kit\LICENSE`); MapLibre GL JS in `web\vendor\maplibre\` is BSD-3-Clause, ONNX Runtime Web in `web\vendor\onnxruntime\` MIT (each with its `LICENSE`, and `THIRD-PARTY-NOTICES.md`).
 - **Not affiliated with Milestone Systems.** "Milestone" and "XProtect" are their trademarks; the product talks to their documented APIs and protocols.
-- **Names.** One name in three spellings: `OpenXClient` (what a person reads, the Windows service, the folders, the MSI `OpenXClient-<version>-win-x64.msi`), `openxclient` (crate, program `openxclient.exe`, repository, `openxclient.db`, `openxclient.log`) and the prefix `OXC_` / `oxc` (environment variables `OXC_LISTEN` and `OXC_DATA`, cookie `oxc_session`, `__Host-oxc_session` over HTTPS, browser storage keys `oxc.*`). Service account `NT SERVICE\OpenXClient`, data folder `%ProgramData%\OpenXClient`, registry key `HKLM\SOFTWARE\OpenXClient`, firewall rule "OpenXClient".
-- **The earlier name** ("Milestone Commander", never released) remains on purpose in exactly these places: `src\migrate.rs` (taking over `%ProgramData%\MilestoneCommander` with `commander.db`, section 2.4; `commander*.log` files are pruned with the own ones), the SID of the earlier service account in `win.rs` (`EARLIER_SERVICE`), `MC_LISTEN` / `MC_DATA` (still read, with a WARN line), `mc_session` in `log::scrub`, `commander.theme` and `mc.user` in `web\theme.js` (carried over once), and the sentences about it in `CHANGELOG.md` and the installer's comment. The installer has an upgrade code of its own and **never changes it again**: it does not upgrade an installed "Milestone Commander".
+- **Names.** One name in three spellings, `OpenXClient`, `openxclient` and the prefix `OXC_` / `oxc`; which is used where, and where the earlier name ("Milestone Commander") remains on purpose: 1.1.
 - **Repository:** `https://github.com/Cacsjep/openxclient`, public, with the website at `https://cacsjep.github.io/openxclient/`; copyright holder "OpenXClient contributors". The local folder may still have the old (misspelt) name.
 
 ---
@@ -152,9 +141,6 @@ cargo test --locked
 cargo run -- --listen 127.0.0.1:5291 --data "$env:TEMP\oxc-dev"   # dev instance (recommended form)
 cargo build --release                       # web\ is embedded
 
-# sub services (.NET SDK; 2.10): into services\<name>\dist, where a debug build finds them; -Audit asks for known holes
-powershell -ExecutionPolicy Bypass -File tools\build-services.ps1
-
 # page: syntax check of every own module (no build step exists)
 Get-ChildItem web\js\*.js | ForEach-Object { node --check $_.FullName }
 node tools\saytext-check.mjs               # the reader of a model's words (saytext.js)
@@ -164,34 +150,13 @@ node tools\xrules-check.mjs                # XRules nodes in the page: typed sec
 node tools\editor-check.mjs                # the text of a forum post: blocks and back (editor.js)
 node tools\speak-check.mjs                 # the microphone's samples made into what a speaker takes (speak.js)
 
-# site (documentation); scripts of dependencies never run
-cd site; npm ci --ignore-scripts; npm audit --audit-level=high; npm run build; npm run build:offline; cd ..
-
-# installer
-dotnet tool install --global wix --version 5.0.2
-wix extension add -g WixToolset.Util.wixext/5.0.2
-installer\build.ps1                         # installer\out\OpenXClient-<version>-win-x64.msi, unsigned
-installer\build.ps1 -NoDocs                 # the same without the documentation in web\docs (a test build)
-installer\build.ps1 -NoDocs -Version 0.1.1  # the same program as another version, to try an upgrade
-
 # the guide against the tree, and the dependencies
 powershell -ExecutionPolicy Bypass -File tools\check-agents.ps1
 cargo install cargo-audit --locked; cargo audit
 ```
 
-**The dev instance.** A debug build reads `web\` from disk (reload the page after an edit of `web\`). Run it with **its own port and its own data folder**: `cargo run -- --listen 127.0.0.1:5291 --data <own folder>`. Plain `cargo run` serves `https://127.0.0.1:5290` from `%ProgramData%\OpenXClient`, the folder of an installed service (section 2.4): use it only on a computer without one. An empty data folder shows the first-setup card; first setup works only from the computer of the service (5.1). **Never reset the data of a working instance for a test**: use another folder. **A stored connection belongs to the Windows account that stored it**: an instance run by hand and the installed service cannot read each other's sealed password, so a copied `openxclient.db` starts into first setup with one ERROR line.
+**Less common commands** (sub services, site, installer): 3.3. **The dev instance**: always with its own port and its own data folder, as the line above starts it; plain `cargo run` serves the folder of an installed service; never reset the data of a working instance for a test. The arguments and the rest: 3.4.
 
-| Argument | Environment | Default |
-| --- | --- | --- |
-| `--listen <addr>` | `OXC_LISTEN` | `127.0.0.1:5290` (the installed service uses `0.0.0.0:<port>`); a port set in the page stands in for its port (2.4) |
-| `--data <folder>` | `OXC_DATA` | `%ProgramData%\OpenXClient` |
-| `--http` | | serve without encryption, for development |
-| `--reset-connection` | | forget the stored service account, say what to do next and end (with `--service`: then start): first setup is asked at the next start |
-| `--reset-port` | | forget the port set in the page, say what to do next and end (with `--service`: then start): the next start is on the port of `--listen` |
-| `--open [docs]` | | open the page (the documentation) of the installed service in the browser and end; what the shortcuts start |
-| `--service` | | run under the Windows service manager (set by the installer) |
-
-`MC_LISTEN` and `MC_DATA` (the names before the rename) are still read when the new ones are not set, with one WARN line each.
 
 **CI** and **documentation in the product**: 3.1 and 3.2 in `docs\agents\architecture.md`.
 
@@ -241,27 +206,19 @@ A test system is somebody's working video system. These rules are not optional.
    process you started.
 10. Do not restart the installed service, reset its connection or replace its certificate for a test:
     use a second instance with its own data folder (section 3).
-11. **Never send a rule a part of its structure.** [M] 2026 R2:
-    `PATCH rules/<id> {"stopRuleType":"Timer","timerTime":5}` on a rule without a stop action answered
-    200 and stored a rule Milestone could not read back: from then on **every** read of `rules` (the
-    whole list, REST and the SOAP Configuration API, so most likely the Management Client too) answered
-    400 "Value cannot be null. Parameter name: source", and a REST `DELETE` of it failed the same way.
-    Only the SOAP Configuration API removed it (`InvokeMethod` on `/RuleFolder`, method `RemoveRule`,
-    `RemoveRulePath` = `Rule[<id>]`). A write to a rule always carries a complete start or stop block,
+11. **Never send a rule a part of its structure.** A write to a rule always carries a complete start or stop block,
     and is followed by a read of that rule. **A look-ahead is a POST**: `POST <kind>?definitions` with
     everything the template asks makes the item. A rule look-ahead never carries `stopRuleType`, so it
-    can never be complete.
+    can never be complete. What a part of a rule did to a system [M]: 7.2.
 12. **Rules and events act.** A rule that is on runs its actions (outputs, PTZ, recording, e-mails,
     plug-ins); a notification profile sends e-mail once a rule uses it; triggering a user-defined event
     raises the alarms of the definitions that use it and runs the rules that do. Test rules have
     harmless actions only (a log entry, a bookmark on a camera nobody watches) and are made switched
     off; delete them, their definitions and events afterwards, and check that `GET rules?disabled` still
     answers 200.
-13. Tools: `tools\probe.ps1`, `tools\probe-camera.ps1` and `tools\probe-mobile.ps1` (Connect, LogIn, one GetServerStatus, Disconnect of the mobile server) only read. `tools\probe-smartmap.ps1` (where Smart Map keeps its background, locations and overlays; a value named like a secret is written as its length) only reads; its report names cameras and places and is never committed. `tools\probe-mask.ps1` only reads (a token, the
-    SOAP `Login`, GETs and two ImageServer `connect` / `live`, with the capability `privacymask` only when asked, 6.12) and saves the
-    pictures and their headers in a folder under `%TEMP%`, never in the tree. `tools\userrolesadd.ps1` writes.
-    `tools\shifttest.ps1` writes through the product. `tools\loadramp.ps1`: see rule 5, and so is
-    `tools\mprod.ps1` (the same failure in as few lines as possible, for Milestone). `tools\modbus_sim.py` is a Modbus TCP test device on loopback and touches no Milestone. `tools\onvif_sim.py` is an ONVIF test device with metadata streams on loopback (6.7) and touches no Milestone by itself; adding it as hardware is a write as every other (rule 6).
+13. Tools: which scripts of `tools\` only read, which write and which are test devices on loopback is in 7.1; read it
+    before you run one. `tools\loadramp.ps1` and `tools\mprod.ps1`: rule 5. Adding a test device as hardware is a write
+    as every other (rule 6).
 
 ---
 
@@ -277,7 +234,7 @@ A test system is somebody's working video system. These rules are not optional.
 ## 11. Keeping the guide current
 
 - **Same change, always.** New or changed behaviour, route, flag, command, Milestone API fact, safety rule or decision: edit the matching section **in the file of its topic** (table at the top) in that change. A fact you measured gets its label ([M] with the version) and replaces the [U] it settles.
-- **Say each thing once**, in the section it belongs to, and point there from elsewhere ("(6.13)"). Section numbers stay as they are: a new part gets the next free number in its section and file. Write the rule as it is, not how it came to be: no "used to", "now", "since the fix".
+- **Say each thing once**, in the section it belongs to, and point there from elsewhere ("(6.13)"). Section numbers stay as they are: a new part gets the next free number in its section and file. **A part stays small enough to read whole**: one that grows past about 7 KB is cut into numbered parts (`6.13.14`; under a section of three numbers a letter, `4.5.15.l`, since four numbers read as a network address). Write the rule as it is, not how it came to be: no "used to", "now", "since the fix".
 - **This file stays a register** of rules, commands and where things are; detail goes into the topic files. **`CLAUDE.md` stays the import** of this file (a comment and one line); never put content there.
 - **New module** in `src\` or `web\js\`: add it to the tables of `docs\agents\architecture.md` (2.2, 2.3).
 - **New page of the tree**: add its row to `PAGES` of `src\api\find.rs`.

@@ -2,6 +2,8 @@
 
 ## 8. Feature status
 
+### 8.1 The public sheet and its figures
+
 The public sheet is **`site\src\data\features.json`**: update it in the same change as the feature. It
 is kept in line with the code; keep it there.
 
@@ -18,6 +20,8 @@ is kept in line with the code; keep it there.
   rows with `plan` `planned` only). Built and differ count 1, missing 0 (extreme too); impossible rows are left out of both, and
   `extras` and `service` never count. The page states the rule in one sentence under the bars; the start page shows Overall.
 - **Coming next**: above the table, the missing rows with `plan` `planned`, one line each linked to its row (a sentence when there is none), then that the plan is open with a link to the issues on GitHub (not offline).
+
+### 8.2 Built: sign-in, Configuration, devices, servers, licences
 
 **Built**
 
@@ -53,6 +57,8 @@ is kept in line with the code; keep it there.
 - Licence pages, system status, live view (tiles, WebCodecs, JPEG fallback), Activity, own log (2.7),
   server report for administrators (2.8), Milestone audit and system logs, the rule log (6.14), Milestone's event log for administrators (6.14), own
   certificate, installer.
+### 8.3 Built: Viewing mode, Archive, PTZ, export, alarms
+
 - Viewing mode: tree of cameras, camera groups and the views of XProtect in their folders (views changed, made, moved and deleted,
   folders made, renamed and deleted where the user may: 6.13); grid with a layout editor, drag from the tree; tabs and a sequence through them; Live
   or Archive; links by hash; digital zoom (also by a rectangle); Smart Map and hotspot cells of XProtect views (6.19), a hotspot made by a right click, a map of ours or a dashboard in a cell of a view; stream statistics; settings of the browser.
@@ -73,6 +79,8 @@ is kept in line with the code; keep it there.
   of a new alarm (seen 4 s after a test alarm on a real system), dialog with history and the alarm's
   cameras (live or from the moment of the alarm), acknowledge, hold, close (reason, comment), assign to me, to
   somebody else or to nobody, change of the priority and comment for one alarm or several.
+### 8.4 Built: rules and events, XVideo-Wall, XRules, data points
+
 - Rules and events (6.17): rules (event, interval, recurring; the page as a card When → If → Then → Until; the list grouped by
   Group by; copy, delete, several deleted together, made off without ever being live; an unreadable rule removed by an administrator), alarm definitions
   (three parts, wizard, copy, delete), user-defined events (with Trigger), time profiles (with the calendar
@@ -104,6 +112,8 @@ is kept in line with the code; keep it there.
   maps the page was seen with invented data in headless Chrome. A position (latitude, longitude; from MQTT or a rule) moves
   as a marker on a geographic map (4.5.13); not tried: an MQTT position against a real broker, a real tracker, a viewer who is
   no administrator in the page, a map with many moving items.
+### 8.5 Built: assistant, masks, bookmarks, Visuals, maps, the service, Object Tools
+
 - Installable as an app (no service worker).
 - Alarm statistics (4.5), read, counted and saved against a real system (2026-12-17).
 - Smart bar (Ctrl+K, key a Client Setting) in both modes.
@@ -152,6 +162,8 @@ is kept in line with the code; keep it there.
   live cells (area alert, line counter, count in an area) with our own alerts in the alarm panel (4.5.5, 4.5.11). Seen in
   the page. **Not** tried: a watch in a hidden or minimised tab, H.265 and 4K key frames, an integrated graphics chip.
 
+### 8.6 Not exercised
+
 **Not exercised (built, but never run against a real system; for whoever looks into a report about one of them)**
 
 - Video of a camera in AV1: live, playback and export (6.12, 6.13).
@@ -185,6 +197,8 @@ is kept in line with the code; keep it there.
   the installed service's own account.
 - Exercised in a browser against a real system (2026-12): stream add and remove from the page, drag of
   a multi-selection onto a device group, a tick made just before Save in the role editor.
+
+### 8.7 Planned
 
 **Planned** (chosen by the owner, 2026-12-16; the next plan 2026-12-17)
 
@@ -220,6 +234,8 @@ Not wanted for now: weekly and monthly schedules of an archive, a reserved PTZ s
 profiles, buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), load of the
 recording servers, a list of recordings with pictures, passwords of several devices at once, tries of moving
 hardware to another recording server and of hot standby.
+
+### 8.8 Known limitations
 
 **Known limitations** (each is explained in the section named)
 

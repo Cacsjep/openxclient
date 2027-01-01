@@ -4,6 +4,8 @@
 
 ### 5.1 Signing in
 
+#### 5.1.1 First setup, whose login is taken, viewing only and dual authorization
+
 - **First setup** (once): management server address and a **service account** that must be in the
   Administrators role. Allowed only from the computer of the service: the peer must be loopback
   **and** the `Host` localhost or loopback, **and** the request carries no forwarding header
@@ -32,6 +34,9 @@
   nobody is signed in. One such role is enough, whatever the others say (how Milestone's clients weigh several: [U]). Not told: a role held
   through a Windows group; sessions that are there stay. The role's switches for Smart Client, Web Client and Mobile and a missing
   Management Server "Connect" are not enforced by the API either [M], nor by us: none of them names this client.
+
+#### 5.1.2 Windows account or basic user: what the typed name means
+
 - **The typed name says which of the two it is** (`whose_login`): with a backslash (`DOMAIN\name`,
   `.\name` for an account of the management server) a Windows account, `name@domain` too, unless Milestone has a
   basic user of just that name (looked up with the service account after the attempt is counted; when it
@@ -49,6 +54,9 @@
   The handshake goes to the management server of the settings only. The service account may be a Windows
   account as well and is kept as `DOMAIN\name` (`kept_as`).
 - Administrators through a Windows group are untested at sign-in [U].
+
+#### 5.1.3 Sessions, the password in memory, guessing limits and `admin` asked again
+
 - The user's **password is kept in memory only**, to renew the Milestone token; never stored, logged or
   sent back.
 - Sessions: cookie `__Host-oxc_session` over HTTPS (`Path=/`, `Secure`, no `Domain`), `oxc_session`
@@ -86,6 +94,8 @@
 
 ### 5.2 Whose login does what
 
+#### 5.2.1 Configuration, shared data, background work, XRules and status
+
 | Work | Login |
 | --- | --- |
 | Reads and writes a signed-in user asks for (devices, hardware, roles and the overall security of all roles, servers, licences, rules and events, alarms, Milestone logs) | the user's own (`Me.client`): Milestone decides what is allowed |
@@ -101,13 +111,18 @@
 | Names of plug-in items and kinds (`plugin_things`, 6.17) | the user's own, kept per login |
 | Smart Map for our maps (`viewitems/smartmap`, 6.19): the placed cameras, microphones, speakers, inputs and outputs, the tile servers of the Smart Client profiles, making, changing and deleting locations; administrators only. Where the cameras and devices of a geographic map stand now, and the locations of Smart Map (`maps.rs`), for everyone who sees the map | the user's own login; cameras, inputs and outputs filtered by `Me::sees` |
 | Members of the roles an alarm may be assigned to (6.16) | service account; which roles these are is asked with the user's own login |
-| Bookmarks: read, add, change, delete | the user's own token of `Login` (`Me::vms_token`) on the management server's `ServerCommandService`; the four rights of the camera asked first. One bookmark by its id (a link, a change, a deletion) is refused in the same words when it is gone, when Milestone refuses it and when the user may not see it (`NOT_YOURS`): no camera, time or existence is told |
-| Evidence locks: read, set, change, lift | the same token and service; the three rights of each camera asked first |
-| Recordings retrieved from a camera's own storage | the user's own login; Read and Retrieve remote recordings of the camera asked first (`Visible.retrieve`); the task record cleaned up with the service account |
 | The status of the mobile servers and who uses them (`status/mobile`, 6.10) | service account, signed in to each mobile server as `Basic` or, a Windows account, `ActiveDirectory`; administrators only |
 | The oldest recording of each camera, for the recording span of the statistics (administrators only) | service account and its recorder token |
 | The check of a device before it is added (`recorders/{id}/check/…`, 5.11) | the user's own login says whether the recording server is theirs to add hardware to; the device gets the typed login, never one of Milestone |
 | States of inputs and outputs (`status/io`, a dashboard widget) | service account and its recorder token, kept 10 s for everybody; then filtered to the inputs and outputs the user's own login may read (`Me::sees`) |
+
+#### 5.2.2 Bookmarks, playback, live, sound, metadata, searches and PTZ
+
+| Work | Login |
+| --- | --- |
+| Bookmarks: read, add, change, delete | the user's own token of `Login` (`Me::vms_token`) on the management server's `ServerCommandService`; the four rights of the camera asked first. One bookmark by its id (a link, a change, a deletion) is refused in the same words when it is gone, when Milestone refuses it and when the user may not see it (`NOT_YOURS`): no camera, time or existence is told |
+| Evidence locks: read, set, change, lift | the same token and service; the three rights of each camera asked first |
+| Recordings retrieved from a camera's own storage | the user's own login; Read and Retrieve remote recordings of the camera asked first (`Visible.retrieve`); the task record cleaned up with the service account |
 | Recorder token for live view | SOAP login of the service, as one connection serves every viewer of a camera; the user's right is checked first and again every 20 s |
 | Archive, playback in a live cell, timeline and sequences, export | the user's own recorder token (`Me::vms_token`, `recorders::OwnToken`), so the recording server refuses what the user may not play; our own check stays |
 | Export in the XProtect format (`xprotect.rs`) | the user's own access token of the identity server, handed to the sub service (2.10): Milestone's library reads what that user may; never the service account. The *Export* permission of every camera is checked as for any export |
@@ -120,6 +135,8 @@
 | PTZ, where a camera stands | the user's own VMS token (6.13) |
 | PTZ presets: list, make, change, default, delete | the user's own login; the right is asked first (`Visible.preset`, `preset_edit`, `preset_lock`) |
 | Patrolling profiles: list, make, change, delete; start and stop | the user's own login, and their own VMS token for start, stop and what runs; `Visible.preset` to start and stop, `preset_edit` to change (Milestone has one right for presets and patrolling profiles) |
+
+#### 5.2.3 The service never breaks its own login
 
 **The service never breaks its own login.** Refused before anything is sent, with a sentence that says why and what to do instead, and an entry in Activity (`ok=false`): deleting the basic user that is the login of the service (also deleting the user one is signed in with), a new password for it (the password is changed in Management Client, then entered under General; its description may be changed), taking it out of a role that is not user-defined (Administrators). "New password at the next sign-in" and deactivating are refused for it and for who asks too. Recognised in one place, `service_login` / `ServiceLogin::is` (`api.rs`): by the name of the connection (a basic user's name, also as a role lists it, `[BASIC]\name`) or by the SID of the service's own token, whichever fits; without a token (the service is not connected) by the name only. A password or the flag for a basic user whose name Milestone does not give is refused: it may be that login. Not covered: a service login that is an administrator only through a Windows group (removing that group from the role), and whatever is done in Management Client.
 
@@ -344,24 +361,34 @@ hourly while an XRules rule that is on asks about them (4.5.15).
 
 ### 5.9 Outbound calls to tile providers
 
+#### 5.9.1 Which calls go out, the address checks, the test and the clients
+
 - **The only outbound calls that are not to Milestone** (beside the checks of a device, 5.11, and the requests, the Modbus and MQTT connections and the emails of XRules, 5.12, 5.13, 5.14, 5.16) are those of `tiles.rs`, the geocoder among them, the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit), and the calls to the address of an assistant (5.10). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
 - **Every address is checked twice**, when it is saved and again before each call (`tileservers::may_be_called`): http or https, no user name or password, never the service itself (`Own`: the name the page was opened with, and `localhost` or any loopback address, on the port it was opened with or the port the service listens on), never an address that is link-local (169.254/16, fe80::/10: where clouds answer with their secrets), multicast, reserved or names no single computer, also inside an IPv6 form that carries an IPv4 address (mapped, IPv4-compatible, NAT64, 6to4) and in any spelling of an IPv4 address. **A server of the customer's own network or of this computer, `localhost` with another port, may be named** (owner's decision, 2026-12-19: an administrator sets it). A **name** is resolved by the service's own resolver (`tiles::Reachable`), which leaves out the addresses that may not be called (loopback too, unless the name is `localhost`: its port was checked), and the call goes to what it answered. What keeps a provider's name that begins to answer with an address of the own network harmless: nothing but a tile, a glyph, a sprite or parsed JSON is passed on, and over https the certificate must be valid for that name. Over http, or with "Allow untrusted certificate", only the first holds, and over http the key of the entry crosses the network readable: the administrator's choice.
 - **The test of an entry** (`viewitems/tileservers/test`, administrators only, 30 a minute) calls an address of the request, as `settings/assistant/test` does (5.10): it passes the same checks as a save (`shaped`, `may_be_called`, `Reachable`) and the same client, keeps nothing, and answers a sentence of ours for each part and, for a raster tile, the picture as a `data:` address (PNG, JPEG, WebP or AVIF by its declared type, at most 2 MiB), never the key, a text of the provider or a part of a style. The page shows it in an `img` only. A save does not trust it and tests again.
 - **Two shared clients** (`CLIENTS`), no redirect followed (a 3xx is an error), one that checks the certificate and one that takes any: the second only for an entry with "Allow untrusted certificate" (`allow_untrusted`, off by default, in Activity; the setting "Accept untrusted certificates" belongs to Milestone alone), 10 s for a call and 5 s to connect, an answer of at most 2 MiB (refused while it is read, not after; a gzip answer is unpacked here and counts unpacked too, another `Content-Encoding` is refused), no system proxy (`no_proxy`, which would resolve the name itself and go past `Reachable`), a generic client name (`OpenXClient`) and nothing of the user in the call but an `If-None-Match` the browser sent.
+
+#### 5.9.2 What is passed on, the geocoder, MapLibre, limits, log and terms
+
 - **Nothing is stored or fetched ahead** (owner's decision, 2026-12-18): each request is one call; the provider's `Cache-Control` (of its directives only `private`, `no-cache`, `no-store`, `max-age` and `s-maxage` are passed on, `public` made `private`, `max-age` and `s-maxage` at most one hour and 0 where they are no number of seconds, all others (`immutable`, `stale-while-revalidate`, `stale-if-error`) dropped, because the page address is keyed only by the entry and an entry may change; `no-store` where it sent none) and `ETag` are passed on so the browser may keep a tile as the provider allows. The answer is passed on only as what was asked for (a raster tile as PNG, JPEG, WebP or AVIF, a vector tile as protobuf, a style or sprite index as JSON that was parsed and written again, a style without the addresses of its sources, glyphs and sprite (`without_addresses`: the page puts its own there), sprites as PNG; a provider's 204 is an empty vector or raster tile and goes on as an empty 204) and with `Content-Security-Policy: default-src 'none'; sandbox`: a provider cannot put a page on the origin of the service. Provider cookies and other headers are dropped.
 - **The geocoder** (`viewing/mapsearch`) is a call of the same client to the `{q}` address of the first base map that has one: the text is percent-encoded into the address and never anywhere else, at most 200 characters on one line, 30 searches a minute for a user, at most 8 places passed on, each with a one-line name and coordinates in range (anything else is dropped), nothing of the user in the call, no redirect, the same address checks and caps. The log line of the request shows `q=(given)`, not the text. The page asks only when Enter is pressed.
 - **MapLibre** (`web\vendor\maplibre\`) is the CSP build, so the CSP stays `default-src 'self'` with no `blob:`; the worker is a file of the page. Every address in a style is rewritten to the service before MapLibre sees it (`mapmath.restyle`), and the page only asks through the service routes. What the CSP says is `img-src 'self' data: https:` and `default-src 'self'` (`connect-src` and the rest fall back to it), so a fetch to a provider is refused, but an image address from https would not be: the rewrite, not the CSP, is what keeps every tile and sprite on the service.
 - **Limits**: `not_too_often` (2.5), 16 calls at once for a user and 64 for all (`Slot`): a request waits in turn (tokio semaphores, per user and global) for a place up to 5 s, then 429. A key that the entry's address needs and the service cannot read is a 502 without a call. A glyph font stack or a search text of dots only is refused (it would be read as `.` or `..` in the provider's path). Spawned with `log::spawn`; the task is aborted when the request is dropped (the browser went away), which gives the place back. A provider's 404 or 410 is not trouble in the log, and a call that works clears it (`log::recovered`).
+- **What the log says**: once per entry and until it works again (`log::trouble`), the name of the entry and a word of why (not reached, no answer in time, status n, not a tile); never the address, which may hold the key, and never the provider's text. The test of an entry that is not kept is not in it, and what is remembered of an entry goes when it is removed.
+- Whether a provider's terms allow passing its tiles through a server is the customer's own responsibility (said in the docs).
+
+#### 5.9.3 Items, areas and floor-plan pictures of a map
+
 - **Other items of a map** (`api\maps.rs` `thing`): for a viewer inputs, outputs and recording servers are left out when their own login may not read them; user-defined events, microphones, speakers and plug-in items are on the map for everybody it is shared with, under the name the administrator gave them there, because the service knows no right to read one of them. A press carries no right: it calls the route of the output or of the event with the user's own login, and Milestone refuses who may not. A saved position of another map reaches a viewer as a place and only when they may see that map.
 - **Areas of a map** (`api\maps.rs` `area`): a map holds at most 500 (`AREAS_AT_MOST`), a polygon 3 to 64 corners, every number finite and inside the places of the map's kind, a circle's radius inside 0 to 1.0 (plan) or 100 km (map), a name of up to 100 characters without control characters, the colour one of six fixed values (never a free CSS string); the name is kept as written and shown as text. They carry no right: the cameras listed in an area are the ones the service already left on the map for this user, and the live grid they open is the Viewing mode's own, with its own checks.
 - **Pictures of floor plans** (`api\maps.rs`): upload only by administrators (`PUT viewitems/maps/{id}/picture`, body of raw bytes, `Content-Type: application/octet-stream`, else 415); the type is decided by the content (PNG signature or a JPEG with a frame header), never by the name or the header; SVG, GIF, WebP and everything else is refused, because a picture that can carry script is never served from our own origin. What is no picture is read as a DXF drawing (`dxf.rs`: limits on layers, points, texts and elements, so that a small file of nested blocks cannot stand for billions of lines; one is read at a time); the file is not kept or passed on, only our own list of lines and texts, sent as JSON with the same headers and drawn on a canvas. Size limits are in 2.2 (413 above 6 MiB, a drawing above 32 MiB). Served to a signed-in user only for a map shared with one of their roles (`viewing/maps/{id}/picture`, 403 otherwise, one rate "map pictures" of 120 a minute for uploads, removals and views), with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-cache` and an ETag that is the random token of the picture. Set and removed pictures are audited, refusals too (a refusal by the rate limit is not).
-- **What the log says**: once per entry and until it works again (`log::trouble`), the name of the entry and a word of why (not reached, no answer in time, status n, not a tile); never the address, which may hold the key, and never the provider's text. The test of an entry that is not kept is not in it, and what is remembered of an entry goes when it is removed.
-- Whether a provider's terms allow passing its tiles through a server is the customer's own responsibility (said in the docs).
 
 ### 5.10 The assistant
 
 A language model behind an address an administrator enters, asked from the smart bar (4.5.8). **A model changes nothing**: a change is
 made by the service after a press on a card (below).
+
+#### 5.10.1 Who may use it, proposals and the apply of a card
 
 - **Who may use it** is chosen per entry (Configuration, System, AI Assistant; `settings/assistant`, administrators
   only): each entry is switched on or off by itself and names the Administrators, user groups of OpenXClient and single
@@ -392,6 +419,9 @@ made by the service after a press on a card (below).
   sentences of errors are scrubbed. Activity marks its entries "assistant" (4.4): the mark is
   an extension of the requests the service makes itself (`assistant::Through`), which no browser can send. The log has
   "proposal made / applied / expired" with counts and tool names, never names, values or the talk.
+
+#### 5.10.2 The talk, the tools and what a model gets to see
+
 - **The talk** is kept in the open page only, while the smart bar is open: closing the bar forgets it and ends a running
   answer, as do Clear, sign-out and another user (4.5.8); not in browser storage. The service keeps nothing of it.
 - **Disabled devices** (the switch "Include disabled devices", off while nothing was stored): while off, the service adds
@@ -427,6 +457,9 @@ made by the service after a press on a card (below).
 - **The reader of a model's words** (`saytext.js`, 4.5.8) reads hostile text: its blocks hold only text, bold, italics,
   code, lists and tables, built with `h()`; it has no link, picture or HTML to make, its nesting, columns and rows are
   capped, and it is linear in the length (`tools\saytext-check.mjs`). A chip comes only from a row the page itself looked up.
+
+#### 5.10.3 The address of the model: entry, model list, Claude and limits
+
 - **The entry**: http or https, no login, query or fragment in the address, checked at the save and before each call by the
   rules of a tile server's (5.9: never link-local; at the save and the test not the service itself), a name resolved as
   the tiles resolve one (`tiles::resolve`). No redirect is followed and **no proxy is used** (`no_proxy`). The

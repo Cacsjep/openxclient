@@ -2,7 +2,8 @@
 # Reads files only. From anywhere, several at once:
 #   powershell -ExecutionPolicy Bypass -File tools/guide.ps1 4.5.5 6.13 view.js api/maps.rs
 # A number gives that section; one that has numbered parts gives what stands before them and the list of the parts with
-# their size. A file name gives the row of the module in architecture.md. Nothing gives the list of all sections.
+# their size. The parts of a section with three numbers carry a letter (4.5.15.a): four numbers
+# read as a network address, which the guide may not hold. A file name gives the row of the module in architecture.md. Nothing gives the list of all sections.
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
 $root = Split-Path -Parent $PSScriptRoot
@@ -10,7 +11,7 @@ $sections = @(); $rows = @()
 foreach ($file in @('AGENTS.md') + @(Get-ChildItem (Join-Path $root 'docs/agents') -Filter *.md | Sort-Object Name | ForEach-Object { "docs/agents/$($_.Name)" })) {
   $current = $null
   foreach ($line in [IO.File]::ReadAllLines((Join-Path $root $file))) { # UTF-8, also in Windows PowerShell
-    if ($line -match '^#{2,4} (\d+(?:\.\d+)*)\.? ') {
+    if ($line -match '^#{2,5} (\d+(?:\.\d+)*(?:\.[a-z])?)\.? ') {
       $current = [pscustomobject]@{ Number = $Matches[1]; Title = $line.TrimStart('#', ' '); File = $file; Lines = New-Object Collections.Generic.List[string] }
       $sections += $current
     }

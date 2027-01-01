@@ -70,6 +70,8 @@ GenericByteData, ServerCommandService, recorder SOAP) at
 
 ### 6.2 Config REST basics (`/api/rest/v1/`)
 
+#### 6.2.1 Envelopes, errors, `?disabled`, `?definitions`, `?tasks`, things that do not exist
+
 - [M] Envelopes: collection `{"array":[…]}`; item `{"data":{…}}`; create or task start
   `{"result":{…}}`; DELETE answers bare `{"state":"Success"}` or
   `{"state":"Idle","path":{"type":"tasks","id":"<n>"}}`. Every item has `relations.self` and
@@ -91,6 +93,12 @@ GenericByteData, ServerCommandService, recorder SOAP) at
 - [M] `?tasks`: the item plus `tasks:[{id,displayName}]`. **The list is not reliable**: a camera lists
   `ChangeRecordingStorage`, which answers "Task not found"; the working name is
   `ChangeDeviceRecordingStorage`. Live names can also differ from the OpenAPI text.
+- Things that do not exist: [C] `fisheyeLenses` (404), `hardware/<id>/settings` (parts are
+  `hardwareDriverSettings`, `hardwarePtzSettings`, `hardwareDeviceEvents`); [M] `mobileServers` (404), `storages` without a recorder (400),
+  `storages/<id>/storageInformation` (400: use top-level `storageInformation/<storage-id>`).
+
+#### 6.2.2 `includeChildren`: projections and traps
+
 - `includeChildren`:
   - [C] Projection syntax `child(prop,prop)`:
     `hardware/<id>?includeChildren=cameras(id,name,enabled,channel),microphones(id,name)&disabled`
@@ -120,6 +128,9 @@ GenericByteData, ServerCommandService, recorder SOAP) at
   - **Trap** [M]: `failoverGroups?includeChildren=failoverRecorders` on the list gives empty children;
     ask per group.
   - **Trap** [C]: for licence parts it was slower than four parallel requests.
+
+#### 6.2.3 Paging: a list is read whole
+
 - Paging, ordering, filters (`page`, `size`, `orderBy`, `name=contains:…`): [U] not used by the code
   for configuration lists and not measured with kept results (alarms use them, 6.16). [M] The full
   camera list of a small system (66 items, 76 KB) took 55 ms without paging.
@@ -138,6 +149,9 @@ GenericByteData, ServerCommandService, recorder SOAP) at
   `Milestone::page_of` (the alarm list, the alarm statistics, the event log) or `poll` (changes of alarms, the lookups
   of alarms): one page as Milestone gave it, with its `_links`. `look_up`, the reads of tasks with values and
   `effectivePermissions` are no lists and are not followed either.
+
+#### 6.2.4 Load limit, breakers, polling, refused logins
+
 - [C] **Load: at most 6 parallel calls** (`MAX_PARALLEL`), one limit for the whole service and every
   user together, served in the order of asking. A burst of hundreds emptied the management server's SQL
   pool. **No login holds more than 4 of the 6** (`PER_LOGIN`; the sessions of one user are one login),
@@ -176,9 +190,6 @@ GenericByteData, ServerCommandService, recorder SOAP) at
 - [M] A management server out of breath (its database connections used up) answers nothing for a minute
   per request and then HTTP 500 with an HTML page; `error_text` turns such a page into "the server
   answered with an error page: <its title>".
-- Things that do not exist: [C] `fisheyeLenses` (404), `hardware/<id>/settings` (parts are
-  `hardwareDriverSettings`, `hardwarePtzSettings`, `hardwareDeviceEvents`); [M] `mobileServers` (404), `storages` without a recorder (400),
-  `storages/<id>/storageInformation` (400: use top-level `storageInformation/<storage-id>`).
 
 ### 6.3 Writing items and parts
 
@@ -256,6 +267,8 @@ GenericByteData, ServerCommandService, recorder SOAP) at
 
 ### 6.5 Permissions
 
+#### 6.5.1 Namespaces, camera masks and `effectivePermissions`
+
 **Namespaces.** [M] `GET securitynamespaces` lists every namespace with its actions
 `{name, displayName, visible, securityMask}` and its `resourceType`. Edit, Delete and Admin actions are
 `visible:false`. The ids of the built-in namespaces are product constants in `src\catalog.rs` (for
@@ -286,6 +299,8 @@ them.
   whether groups or the namespace itself appear in the list is [U].
 - [C] The route does not exist before 2025 R3 (404).
 
+#### 6.5.2 `ChangeSecurityPermissions`: read, write, playback time limits, Edit
+
 **`ChangeSecurityPermissions`** (the way to write, and to read what is set on one object):
 
 - Called on the object: `POST cameras/<id>?task=ChangeSecurityPermissions` (or `cameraGroups/<id>`).
@@ -312,6 +327,9 @@ them.
 - [C] **Edit cannot be set per device**: `GENERIC_WRITE` in the task answers 200 and sets nothing. Edit
   on devices comes only from the role's overall security (`ChangeOverallSecurityPermissions`). The
   service refuses such a key instead of pretending.
+
+#### 6.5.3 Pacing of permission tasks, overall security of all roles
+
 - **Pacing** [C] and [M]: each permission task keeps a SQL connection of the management server busy for
   about a minute after it answered; a hundred in a row empty the pool and the server answers nobody.
   **One a second holds, two a second do not** (`PERMISSION_EVERY` = 1000 ms, one pacer for the whole
@@ -343,6 +361,8 @@ them.
   the keys are those Milestone names for it (written back in its spelling), the values `Allow`, `Deny`
   or `None`, and everything is checked before the first write.
 
+#### 6.5.4 Permissions on items that are no devices (Smart Wall, view groups, plug-in items)
+
 **Permissions on items that are no devices** (2026 R2, 2026-12-19, reads with an ordinary role; tab Items, `api\roleitems.rs`):
 
 - [D] The public reference names `ChangeSecurityPermissions` for `videoWalls`, `viewGroups`, `userDefinedEvents`, `matrix`,
@@ -366,6 +386,8 @@ them.
 - [D] Access control units: no system with units was there.
 - [M] `DEVICEPTZPRIORITY` of a camera is a yes or no (`valueType` bool, false without it). [U] The number: presumably a second
   value that is named only while it is on, as the limits of Playback.
+
+#### 6.5.5 Inheritance, the two Clear tasks, what a non-administrator needs
 
 **Inheritance in 2026 R2** [M]: a device's effective mask is the OR of what is set on the device, on
 every device group it is in, on all groups above those, and of the role's overall security. A camera in
@@ -410,6 +432,8 @@ Administrators; the camera list is filtered to what the caller may read.
 
 ### 6.7 Hardware
 
+#### 6.7.1 Scan, express scan, `AddHardware`, drivers
+
 - [M] **Scan**: `POST recordingServers/<id>?task=HardwareScan {hardwareAddress, hardwareDriverIds, userName, password, useDefaultCredentials}`;
   driver numbers joined with ";". The record has `hardwareScanValidated`, `macAddress`,
   `macAddressExistsGlobal`, `macAddressExistsLocal`, `hardwareDriverPath`.
@@ -426,6 +450,9 @@ Administrators; the camera list is filtered to what the caller may read.
   After about a second the record names the new hardware. It and all its devices are **switched off**
   and named "<driver> (<address>)"; the wizard enables and names them.
 - [M] Drivers: `recordingServers/<id>/hardwareDrivers`.
+
+#### 6.7.2 Device inventory, settings, password, replace, move, update, removal, factory login
+
 - **Device inventory** (`report\devices.rs`): the hardware of `hardware?disabled&includeChildren=…` (6.2), `inputEvents` and
   `outputs` (their `relations.parent` is the hardware), the drivers of each recording server, and one
   `hardware/<id>/hardwareDriverSettings` a hardware, whose values `macAddress` and `firmwareVersion` the device page shows.
@@ -450,6 +477,9 @@ Administrators; the camera list is filtered to what the caller may read.
   answer 404. Recordings of its devices are lost with it.
 - [U] Adding over HTTPS is untested. The factory-default login (`useDefaultCredentials`) is in the
   routes but **the page does not offer it** (owner's decision): the wizard asks for a typed login.
+
+#### 6.7.3 Universal driver, ONVIF driver, a second hardware at one address
+
 - [M] 2026 R2 (26.2), 2026-12-23: **the Universal driver** (RTSP sources). The recording server lists the drivers 421
   (1 channel, model `Universal1ChAdv`), 409 (16), 410 (64), 411 (512) and 402 "ONVIF Conformant Device". The 1 channel
   driver gives one camera with four video streams and one microphone.
@@ -481,6 +511,12 @@ Administrators; the camera list is filtered to what the caller may read.
 - [D] Of the ONVIF driver: it conforms to Profiles S, T, G and M, uses Media 2 when the device offers it (H.265 needs
   it), reads events by pull point, ignores the host of a stream address, and PTZ is switched on by hand after adding.
   No tolerance for the device's clock is documented.
+- [M] 2026 R2 (26.2), 2026-12-23: both checks of 5.11 were tried through the page on one real camera (an AXIS dome,
+  H.264, no PTZ, no audio). [U] A PTZ device, audio, H.265, `rtsps` and https, a device that takes only the user token,
+  a device that gives its details without a login and asks for digest later, a sub-administrator.
+
+#### 6.7.4 ONVIF driver and a device with metadata alone (`tools\onvif_sim.py`)
+
 - [M] 2026 R2 (26.2), 2027-01-01, `tools\onvif_sim.py` at loopback, added through the product: **the ONVIF driver takes
   no media profile without a video source configuration, so no device with metadata alone.** Such a device is refused
   by `AddHardware` after a second (`VMO60281`, "It was not possible to connect to or receive information from the
@@ -500,11 +536,10 @@ Administrators; the camera list is filtered to what the caller may read.
   three switches counted, whether it is one a hardware whatever its channels, what it reads after an activation,
   whether Milestone reads the boxes (`metadata_packets` gave none, nothing was looked at in Smart Client), and a device
   with no media service at all (an I/O module).
-- [M] 2026 R2 (26.2), 2026-12-23: both checks of 5.11 were tried through the page on one real camera (an AXIS dome,
-  H.264, no PTZ, no audio). [U] A PTZ device, audio, H.265, `rtsps` and https, a device that takes only the user token,
-  a device that gives its details without a login and asks for digest later, a sub-administrator.
 
 ### 6.8 Cameras
+
+#### 6.8.1 Camera page, streams, recording storage
 
 - The page of several cameras needs 6 a camera (`?many`; [M] 2026 R2: 206 cameras in about 3.5 s, four at a time).
 - [C] The camera page needs 13 requests; parts `streams`, `settings`, `motionDetections`,
@@ -530,6 +565,9 @@ Administrators; the camera list is filtered to what the caller may read.
 - [C] Storage: `ChangeDeviceRecordingStorage {"itemSelection":"storages/<id>","moveData":bool}` starts a
   task. `moveData` does nothing: [D] documented as ignored, [M] with true the recordings stayed in the old storage (playable
   there) and were gone when that storage was removed (2026-12-19). So the product offers no such switch.
+
+#### 6.8.2 Motion detection, privacy mask, failover setting, recordings on the camera's own storage
+
 - [C] Motion detection: `excludeRegions` is a grid painted cell by cell, one character per cell, on
   grids of 8, 16, 32 or 64 (`regions.js`). Detection resolutions Fast / Optimized / Normal correspond to
   12 %, 25 %, 100 % in the Management Client.
@@ -571,6 +609,8 @@ Administrators; the camera list is filtered to what the caller may read.
     whether it retrieves the recordings" (504). Nothing kept of the configuration changes, so no `invalidate()`.
   - [U] what the record holds while a retrieval runs, how long it takes, what Milestone says of a camera without recordings
     there, and whether a task left `Idle` goes on once its camera is online again.
+
+#### 6.8.3 Microphones, speakers, metadata, inputs and outputs, outputs switched by hand
 
 **Microphones, speakers, metadata, inputs and outputs** [M] (2026 R2, 2026-12-16; the writes through the product on the
 devices of an own simulated hardware, each read back):
@@ -633,6 +673,8 @@ devices of an own simulated hardware, each read back):
 
 ### 6.10 Servers
 
+#### 6.10.1 Recording server settings, storages, removing a storage
+
 - [M] Recorder, settable: `enabled`, `name`, `description`, `synchronizationTime`,
   `publicAccessEnabled`, `publicWebserverHostName`, `publicWebserverPort`, `multicastServerAddress`,
   `shutdownOnStorageFailure`. Read-only: `hostName`, `portNumber`, `webServerUri`, `version`,
@@ -651,6 +693,9 @@ devices of an own simulated hardware, each read back):
 - **Removing a storage** [M] (2026 R2, empty ones): `DELETE` answers at once; Milestone removes **its archives with it,
   without a word**, and deletes the folder `<path>\<storage id>` (and those of the archives) within a minute; the
   folder above stays. So the product names the archives first (409 `needsConfirm`).
+
+#### 6.10.2 Archives; storages moved and encrypted
+
 - **Archives** [M] (2026 R2, measured through the product on an own storage without cameras):
   - `GET` / `POST storages/<id>/archiveStorages`, `GET` / `PATCH archiveStorages/<id>`,
     `DELETE storages/<id>/archiveStorages/<id>`, `archiveStorageInformation/<id>` (`anyTablesWithData`, `usedSpace`,
@@ -679,6 +724,23 @@ devices of an own simulated hardware, each read back):
   - [D] The retention time counts from the recording; what passes the size goes to the next archive or is deleted.
   - [U] A run of the schedule, a reduced frame rate and what Milestone does with recordings (evidence locks too) in a
     deleted archive: no recordings were ever in the test archives.
+- **Storages moved and encrypted** (`api\storagetasks.rs`; 2026 R2, 2026-12-19, through the product, on a storage of our own with one camera):
+  - [D] `POST storages/<id>?task=MoveRecordingStorage` and `POST archiveStorages/<id>?task=MoveArchiveStorage` with `{"diskPath"}`: another
+    folder of the same recording server; no other server can be named. On storages `EnableEncryption` and `ChangeEncryptionMethod`
+    `{"encryptionMethod": "Light" | "Strong", "password"}`, `ChangePasswordStorageEncryption` `{"oldPassword","newPassword"}`,
+    `DisableEncryption` `{"password"}`. An archive has no encryption of its own. Encryption needs XProtect Expert or Corporate.
+  - [M] A move takes the recordings along and recording goes on: about 100 MB in 3 s, no gap on the timeline. `taskType`
+    `MoveRecordingStorage` ("Moving storage"). An empty storage and an empty archive end at once.
+  - [M] Encrypted, method changed, decrypted with recordings in it: each answered within 2 s, and the same 30 s exported before, between
+    and after had the same pictures byte for byte. A task record `SetEncryptionPassword` ("Applying encryption password changes") shows
+    for a moment when the password changes. The archive run (a storage encrypted with Strong) and the move of a filled archive
+    (`taskType` `MoveArchive`, 191 MB in 4 s) left the same pictures too. A wrong password is refused at once (400 "Incorrect password specified").
+  - [U] Whether recordings made before are encrypted too (the 2 s speak against it, the files were not looked at); a full target; a stop
+    in the middle: so the product offers none, reads `diskPath` / `encryptionMethod` back, and leaves the storage alone meanwhile.
+- Left out on purpose: truncating storages and archives.
+
+#### 6.10.3 Registered services, failover groups and failover servers
+
 - [M] 2026 R2: `GET registeredServices` answers `array` of `name`, `description`, `id`, `enabled`, `trusted`, `serviceType`,
   `customData`, `dataCollectorId`, `endpoints`, `uris`: API Gateway, Alarms Service, Incident Manager, Open Network Bridge (its
   `name` is only that of the computer). The management server, recording servers and mobile servers were not in it: Certificate
@@ -698,6 +760,9 @@ devices of an own simulated hardware, each read back):
   failover server at work, in blue ("Stands in for <name>"). A recording server that does not answer has its address asked of
   Milestone again within 30 s (`address_doubted` of `sysstatus.rs`), and one at a new address starts without the waits of before.
   [M] Milestone's failover item has no version, and its service on 8990 answers a bare 404, so no version is shown for it.
+
+#### 6.10.4 Mobile server: settings, its own status, 2-step verification
+
 - [M] **Mobile server** is not a REST resource but a MIP item:
   `mipKinds/9947f340-397c-483b-9e03-f27253f7f403/mipItems/<item-id>`, about 80 flat text properties,
   all `canSet:true` without types, two of them secrets (5.5). [M] A `PATCH` with a flat body of the
@@ -721,6 +786,9 @@ devices of an own simulated hardware, each read back):
   user or group on the server's tab, Windows groups cannot have one, and it asks who signs in through the mobile server (Mobile,
   Web Client). [M] 2026 R2: while nobody has a method the item has the general keys only. [U] the form of the keys per user: the plug-in's files
   name `TwoStepsVerificationUserConfig.`, `…UsersConfigSid`, `…Type`, `…SelectedProvider`, `…ProviderData`; never written.
+
+#### 6.10.5 Video Push channels of the mobile server
+
 - **Video Push channels of the mobile server** (measured with Video Push switched off):
   - [M] No resource and no task for channels: `mipKinds` has one kind of the mobile plug-in (the mobile
     server), the item has no `?resources` and `?tasks` is empty (no "add channel", no "find cameras").
@@ -754,6 +822,9 @@ devices of an own simulated hardware, each read back):
     channels (`MOBILE`: `VideoUploadEnbled` as a switch, `VideoUploadCameraCount` shown, not editable).
     Adding, changing and removing channels and "Find cameras" are **not built**: no `VideoUpload…<n>`
     key is in the allow-list. Channels are made in the Management Client.
+
+#### 6.10.6 The site, a recording server deleted
+
 - **The site** [M] (2026 R2): `GET sites` lists one, the own; `sites/<id>?definitions` has `canSet` for `name` and `description`
   only; read only `version`, `computerName`, `domainName`, `timeZone` (a Windows zone id), `serviceAccount` (a SID; the
   product says Local System, Local Service, Network Service for Windows' own), `lastStatusHandshake`, `lastModified`,
@@ -762,20 +833,6 @@ devices of an own simulated hardware, each read back):
   `UploadFileChunk`, never called. The product changes the name only (owner's decision, 2026-12-18: the Management Client
   shows no description), through `change_item` (`SITE`); [M] tried by the owner in the page, the name was taken. It
   shows version, computer and time zone and hands nothing else over.
-- **Storages moved and encrypted** (`api\storagetasks.rs`; 2026 R2, 2026-12-19, through the product, on a storage of our own with one camera):
-  - [D] `POST storages/<id>?task=MoveRecordingStorage` and `POST archiveStorages/<id>?task=MoveArchiveStorage` with `{"diskPath"}`: another
-    folder of the same recording server; no other server can be named. On storages `EnableEncryption` and `ChangeEncryptionMethod`
-    `{"encryptionMethod": "Light" | "Strong", "password"}`, `ChangePasswordStorageEncryption` `{"oldPassword","newPassword"}`,
-    `DisableEncryption` `{"password"}`. An archive has no encryption of its own. Encryption needs XProtect Expert or Corporate.
-  - [M] A move takes the recordings along and recording goes on: about 100 MB in 3 s, no gap on the timeline. `taskType`
-    `MoveRecordingStorage` ("Moving storage"). An empty storage and an empty archive end at once.
-  - [M] Encrypted, method changed, decrypted with recordings in it: each answered within 2 s, and the same 30 s exported before, between
-    and after had the same pictures byte for byte. A task record `SetEncryptionPassword` ("Applying encryption password changes") shows
-    for a moment when the password changes. The archive run (a storage encrypted with Strong) and the move of a filled archive
-    (`taskType` `MoveArchive`, 191 MB in 4 s) left the same pictures too. A wrong password is refused at once (400 "Incorrect password specified").
-  - [U] Whether recordings made before are encrypted too (the 2 s speak against it, the files were not looked at); a full target; a stop
-    in the middle: so the product offers none, reads `diskPath` / `encryptionMethod` back, and leaves the storage alone meanwhile.
-- Left out on purpose: truncating storages and archives.
 - **A recording server deleted**: [D] `DELETE recordingServers/<id>`; its settings and all its hardware go with it, the login needs
   the delete right on the recording server (and on its hardware), and one whose devices have evidence locks can be deleted only while
   it is offline (Milestone's manual, "Remove a recording server"). [U] never executed (one recording server on the test system): whether
@@ -814,6 +871,8 @@ devices of an own simulated hardware, each read back):
 
 ### 6.12 ImageServer live protocol (in the code)
 
+#### 6.12.1 Live connection, `connect`, `transcode`, adaptive streaming
+
 - [M] TCP to the recorder (port 7563, TLS when its address is https). Requests are XML `<methodcall>`
   blocks ended by an empty line.
 - [M] `connect` with `<connectparam>id=<camera-id>&amp;connectiontoken=<TOKEN#…></connectparam>`,
@@ -838,6 +897,9 @@ devices of an own simulated hardware, each read back):
   Configuration and of the alarm dialog (`size: 'tile'`) ask the same way by their own element, whatever the Client Setting
   (`streamFor` of `live.js`, shared with the grid). [U] how the
   recording server chooses where no stream covers the hint, or where two do.
+
+#### 6.12.2 Privacy masks on live and playback, lifting and approval
+
 - **Privacy masks** (`privacy.rs`, `privacy.js`; owner's decisions 2026-12-18):
   - [M] 2026 R2 (`tools\probe-mask.ps1`, a simulated camera with a permanent solid area and a liftable blurred one):
     **without client capabilities** the reply to `connect` lists `<privacymask>no</privacymask><privacymaskversion>0</privacymaskversion>`
@@ -882,6 +944,9 @@ devices of an own simulated hardware, each read back):
     user's own right. A wrong password is a 403 (the asking page stays signed in). Nobody approves their own lift: the name and SID
     the approver's token gives are compared with the session's user (so `CORP\anna` may approve for the basic user `anna`), never
     the name as typed. Each outcome is an Activity entry "Privacy mask lift approved" (4.4). [U] all of it against Milestone.
+
+#### 6.12.3 Frames and codecs, status items, motion level, the relay
+
 - [M] Frames: `ImageResponse` headers for JPEG; for video a 32-byte GenericByteData header with codec
   code 0x0001 JPEG, 0x000A H.264, 0x000E H.265, 0x000F AV1 [D].
   **AV1** [D]: a packet is one temporal unit in the low-overhead format, with a sequence header in every key frame; XProtect
@@ -897,6 +962,8 @@ devices of an own simulated hardware, each read back):
   and falls back to JPEG. A codec changed while somebody watches is a new `config` with the next generation. A view on JPEG
   because its browser cannot decode the codec asks every two minutes, on a short second connection, what the video is now
   (`lookAgain` in `live.js`) and goes back to it.
+
+#### 6.12.4 Sound of a microphone, talking to speakers, sounds on several speakers
 
 **Sound of a microphone (`sound.rs`)** [D] (Milestone's public pages "ImageServer - requests and responses" and "Audio
 sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded sound of a real microphone (8 kHz, 20 ms a packet live) was heard by the owner:
@@ -924,15 +991,17 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   (one without is refused), how long `initialize` takes (it has the 5 s of a dial), how fast sound may be sent, what a rule's Play
   audio does to a talk. Which speaker: `related` of the camera's client settings, entries of the type `speakers`. [M] 2026 R2: the
   security namespace of speakers has the action `SPEAK` ("Speak"), asked with `GENERIC_READ`.
-
-**Recorded metadata (`metadata.rs`)** [M] 2026 R2, 2026-12-20, an AXIS camera:
-
 - **A sound on several speakers (`xsounds.rs`)**: `initialize` and `beginspeak` name every speaker of one recording server in
   `<devices>`, one `<device>` each ([D] the same page), with the token of the service account; the sound goes in pieces of 320
   samples, one each 40 ms. [M] 2026 R2, 2026-12-31: a rule of the owner played an uploaded sound on a real speaker. [U] several
   speakers in one request against a real recording server (seen against the stand-in of the tests only); whether after a 409
   that names one device the others are spoken to (the whole connection is taken as refused); how much sound a recording server
   buffers.
+
+#### 6.12.5 Recorded and live metadata (`metadata.rs`)
+
+**Recorded metadata (`metadata.rs`)** [M] 2026 R2, 2026-12-20, an AXIS camera:
+
 - The same protocol with the id of the **metadata device** in `connect` (with `multipartdata`) and `goto`. An answer is a group
   of packets as for video: here 11 in 1.1 s while something moved, else one or two every 2 s. `Prev`, `Current`, `Next` as for
   video; at the newest group `Next` equals `Current`. `next` works too.
@@ -959,6 +1028,8 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
 
 ### 6.13 Playback, sequences, timeline, PTZ, export (in the code)
 
+#### 6.13.1 Playback: `goto` and `next`, speed of searching key frames
+
 **Playback (`imageserver.rs`, `archive.rs`)**
 
 - [M] Playback is `connect` **with the multipart capability and never `live`** on that connection.
@@ -982,6 +1053,9 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   process. Without the network, cut straight into the input of a run: about 500 a second with 400 KB key frames whatever the model,
   and 650 (Tiny) to 970 (Nano) with 1 KB ones. So the 86,400 key frames of a day take a browser 1.5 minutes at the very best and 3
   with heavy ones: a faster search has to look at fewer pictures, or to have looked before.
+
+#### 6.13.2 Motion search (`SmartSearch`) and metadata search
+
 - [D] Motion search in a part of the picture: `RecorderCommandService` has `SmartSearchStart`, `SmartSearchGetStatus`,
   `SmartSearchGetResult` and `SmartSearchCancel` (camera, period, sensitivity, interval, mask of the area; the result is a time and the
   areas with motion). Not tried. Milestone's forum: the mask names the area to leave out, and the areas of the result are in a grid of 64 × 64.
@@ -999,6 +1073,9 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   style of trousers is spelt `FornalPants`; clothes, vehicles and hair have each their own list of colours; a licence plate comes in three ways (`LicensePlateInfo`,
   `Property`, the AXIS event `ALPV.AllPlates`); `NavigationalData` is where the camera itself was. [M] 24 hours of one quiet camera were searched in 0.5 s. [U] busy scenes, several cameras with metadata at once, vehicles.
   `saveSearches` of Config REST (with `FindSaveSearches`, `GetSaveSearch`, `UpdateSaveSearch`) only keeps Smart Client's saved searches and runs none.
+
+#### 6.13.3 Playback relay, `/api/archive`, WebCodecs decoder, session limits
+
 - [M] The recorder does not pace: the relay does. Above 4×, in reverse and while the timeline is
   dragged only key frames are sent. A gap in the recordings is a jump in the times, not an error. A
   group is taken up to 128 MiB and 4096 pictures, then the connection is given up. A cell keeps the
@@ -1025,6 +1102,8 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   only a part of its span is outside. The start time must lie between 2000-01-01 and a day ahead; the cameras are camera ids, at
   most 64. Live, archive and PTZ ask Milestone about the viewer's right **beside** the socket loop
   (`live::Recheck`): the last answer holds while Milestone is slow, and nothing waits for it.
+
+#### 6.13.4 Timeline, sequences, manual recording, oldest and newest recording
 
 **Timeline and sequences (`command.rs`)**
 
@@ -1065,6 +1144,8 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   zoom comes into sight (120 ms after the last move) and every 30 s near the present ([M] ten seconds
   of dragging sixteen cameras: 0 to 1 request). There is no route for one camera.
 
+#### 6.13.5 PTZ moves (`ptz.rs`)
+
 **PTZ (`ptz.rs`)**
 
 - [M] PTZ goes out **with the user's own VMS token**, so Milestone applies their PTZ permission and
@@ -1087,6 +1168,8 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   The rights check never holds the dead man back. A PTZ call and its token get 4 s each. At the stop of
   the service every moving camera is stopped.
 - No reserve.
+
+#### 6.13.6 PTZ presets and patrolling profiles
 
 **PTZ presets (`api\presets.rs`)** [M] 2026 R2 (2026-12-16, through the product, on an own preset):
 
@@ -1146,6 +1229,8 @@ every write answers at once, no task record):
   `PTZGetSessionInfo` says `IsPatrolling`, `ManualPatrollingProfileId` and `PatrollingProfileId` [D]; [M] it answered
   "does not patrol" in 6 ms with the camera offline. The Config REST tasks `PTZStartPatrolling` / `PTZStopPatrolling` are not used.
 
+#### 6.13.7 Export: formats, the job, AV1, Matroska, MP4, still images, files, several cameras
+
 **Export (`export.rs`)**
 
 - **What Milestone's Smart Client offers** [D]: the XProtect format (database with the Smart Client
@@ -1199,6 +1284,9 @@ every write answers at once, no task record):
   `export.txt` names it with the reason; when none could be read the export fails. A camera that fails
   after it wrote something leaves nothing: its files go, it is named as not exported (`Status.missed`;
   Activity, 4.4), and its codec is taken out of the status again (`Status::before` / `back_to`).
+
+#### 6.13.8 Export: time-lapse, XProtect format, Smart Client Player
+
 - **Time-lapse** (`lapse.rs`; `lapse` in the body of `POST /api/exports`: `every`, `mode`, `most`, `daily`, `fps` 5, 10
   (default) or 25). *Moments*: the recorded marks of the timelines of all cameras, joined, in marks of `grain` ms
   (a second at least, at most 6 calls of 4000 marks a camera; four cameras at a time). `continuous` takes one every
@@ -1242,6 +1330,9 @@ every write answers at once, no task record):
   the exports. [D] That is how a Smart Client's own export with the Player is laid out. [U] **The Player opening an export
   made this way was never seen** (the Player 2026 R2 needs .NET Framework 4.8.1, which the test computer cannot have), so
   neither whether the Player asks for more files than these.
+
+#### 6.13.9 Export: playing a video, download, deletion, privacy masks, limits
+
 - **Playing a finished video**: `GET /api/exports/{id}/video` is the first video file of the caller's own finished
   export (`video/mp4` or `video/x-matroska`, `inline`), read from the disk in pieces, whole or one range (`bytes=a-b`,
   `a-`, `-n`; 206 with `Content-Range`, 416 outside the file, `Accept-Ranges: bytes`; several ranges or one not
@@ -1288,6 +1379,9 @@ every write answers at once, no task record):
   together at most `exportsMaxTotalGb` (20); nothing starts, and a running job fails, while the disk
   has less than 2 GiB free (checked at the start and once a second). Needs the **Export** permission of
   the camera for the signed-in user.
+
+#### 6.13.10 Export: sound, measured speeds, checks of the files
+
 - **Sound** (`soundtrack.rs`; field `sound`, kept in the browser as `oxc.export.sound`): the microphone the user hears with the
   camera (6.12) is read over a connection of its own, `goto` by the time each answer names for the next piece, as far as the group of
   pictures at hand reaches, and goes into the file as track 2. AAC loses its ADTS headers and stays as it is (`mp4a` / `A_AAC`); G.711 and PCM
@@ -1308,6 +1402,8 @@ every write answers at once, no task record):
   of the tests.
 - Verified by parsing back: the tests walk the EBML tree (`read_back`), the MP4 boxes (`read_mp4`) and
   the ZIP (`unzip`, with ZIP64).
+
+#### 6.13.11 Bookmarks
 
 **Bookmarks (`api\bookmarks.rs`)** [M] 2026 R2 (2026-12-17; three set by a throwaway rule with `SetBookmark` on a
 user-defined event, one added, changed and deleted through the product):
@@ -1331,6 +1427,8 @@ user-defined event, one added, changed and deleted through the product):
 - Rights of the camera: `CREATE_BOOKMARKS` 1024, `READ_BOOKMARKS` 2048, `EDIT_BOOKMARKS` 4096, `DELETE_BOOKMARKS` 8192.
   [U] what Milestone itself refuses without them (measured as an administrator only), and the limits of a header and
   a description (the product takes 100 and 2000 characters).
+
+#### 6.13.12 Evidence locks
 
 **Evidence locks (`api\locks.rs`)** [M] 2026 R2 (2026-12-17; set and lifted through the product on test cameras, a minute
 or two of their recordings each, one of two cameras, every one lifted again and none left):
@@ -1369,6 +1467,8 @@ or two of their recordings each, one of two cameras, every one lifted again and 
   `DELETE_EVIDENCE_LOCK` 65536 ("Delete and reduce", not visible). [U] what Milestone refuses without them and what the
   evidence lock profile of a role limits (measured as an administrator only), and what an unlicensed system answers
   (`FeatureNotLicensed` [D]). The product takes 16 cameras, 31 days, a header of 100 and a description of 2000 characters.
+
+#### 6.13.13 Views and view folders (view groups)
 
 **Views**
 
@@ -1486,6 +1586,8 @@ through Config REST and the API Gateway.
 
 Config REST `alarms` (needs the Alarm Manager), with the signed-in user's own login (`Me.client`).
 
+#### 6.16.1 Alarm list and filters, states, changes, reading one alarm, definitions and close reasons
+
 - [M] **Two filters of `time` do not work together**: `time=gt:…&time=lt:…` is a 400, `time=lt:…&time=gt:…` a 200 that keeps
   only the first **without a word**. So a range is read with `time=lt:'<end>'&orderBy=desc:time` and stops at its begin. `size` is at
   most 2000 (else 400), further pages by `page` from 0. The statistics read 10 pages (20,000 alarms) and say when there are more.
@@ -1520,6 +1622,9 @@ Config REST `alarms` (needs the Alarm Manager), with the signed-in user's own lo
   `data.enabled` and the list. [M] With `requireReasonOnClose` true and reasons switched off Milestone
   closes without a reason (202): the product asks for a reason only when the definition wants one
   **and** reasons are on, and for a comment when the definition wants one.
+
+#### 6.16.2 History, changing an alarm, accept and give back, who it may be assigned to
+
 - [M] `GET alarms/<id>/history`: oldest first, each with `time`, `modifiedBy`
   (`"<user> ([basic]\<user>)"`, of a Windows user `"<user> (<domain>\<user>)"`, null for the system), `modifiedFields` (`state`, `priority`,
   `assignedTo.displayName`, `reasonForClosing`) and `comment`. A comment alone is an entry with empty
@@ -1552,6 +1657,9 @@ Config REST `alarms` (needs the Alarm Manager), with the signed-in user's own lo
   a Windows group is left out, nobody says who is in it) from the service account's reading, and leaves every administrator
   out where the definition does not allow them or is not known. For several alarms: who may see all. `act` checks the person
   against that list for each alarm; free text is refused; oneself always goes.
+
+#### 6.16.3 Rights of non-administrators, new roles, `Bulk`, making test alarms
+
 - [M] **What a user who is no administrator needs to see an alarm**: View of the Alarms area, View of its definition **and** Read
   of the item it came from (a role with the first two saw none of the alarms of a user-defined event, with Read of User-defined
   Events all of them, about a second later). The other way is slow: with that right taken away again the alarm was still listed
@@ -1592,6 +1700,8 @@ user-defined events `d4ff31cd-d9ac-46df-8e92-5b545d191baf`; `may` of `/api/sessi
 `alarmDefinitions`, `userEvents` (their `GENERIC_WRITE`) and `trigger` (TRIGGER of user-defined
 events). [U] what each right lets a user who is not an administrator do: measured as an administrator
 only.
+
+#### 6.17.1 Templates, look-aheads and the keys of a rule
 
 **Templates and look-aheads.**
 
@@ -1645,6 +1755,9 @@ only.
   `enabled` or the whole conditions block works. **A `PATCH` cannot add an action with devices that the
   rule does not have**: 404 "Element group not found"; the product offers to make the rule anew (409
   `replace`; a new id, after a question).
+
+#### 6.17.2 Rules: partial writes, the unreadable rule, unknown events and links ([M] unless said)
+
 - **A `PATCH` of a part of a rule's structure made every reading of the rules fail** (section 7, rule
   11); the SOAP `RemoveRule` removed it. So the product never sends a stop type in a look-ahead, sends a
   structure only whole and checked (`checked_rule`), and reads the rule back after each write
@@ -1694,6 +1807,9 @@ only.
   their save is refused with a sentence. Create, copy and import remove nothing. [U]
   whether Milestone takes a kept `unknown` link in a write or a look-ahead; [U] a plug-in that was uninstalled while its
   rules stayed reads like a deleted item, so its sources would be removed.
+
+#### 6.17.3 Rules: the list, export and import ([M] unless said)
+
 - `GET /api/rules` (the list) hands every rule over as stored (without `relations` and keys named
   like a secret) with `names` (one `names_and_why` over the links of all rules), `events` (the start and
   stop event types of all rules from the kept `eventTypes`; one it does not list is "Unknown event",
@@ -1742,6 +1858,9 @@ only.
     cannot read stops the import (the rest `not done`), as does the stop of the service; what was written stays.
   - [U] the whole of it against Milestone: a file exported from one system and imported into another, and how many look-aheads a
     file of 200 rules costs a busy management server.
+
+#### 6.17.4 Rule actions: stop actions, devices, video wall, Matrix ([M] unless said)
+
 - Stop actions: a look-ahead with any start action and a stop action named the stop action's
   parameters for every stop action Milestone offers (no tie to the start action was seen); the 18
   built-in ones are kept in `rule_stops.json`. [U] whether a stop action that does not belong to the
@@ -1772,6 +1891,9 @@ only.
   through the product, read back with its names and deleted; `rules?disabled` answered 200 afterwards. The picker listed the
   archive of a throwaway storage made and removed through the product. [U] a rule with `ActivateArchiving` and `SetMatrixView`
   written (no Matrix recipient at hand; that list is tested with a stand-in).
+
+#### 6.17.5 Rules: plug-in actions and items, sources of an event, made switched off ([M] unless said)
+
 - **Plug-in actions** (`MIPAction:<id>`, `MIPAction2:<id>`): the 11 of the test system were offered at
   start and stop alike, with the same parameters and definitions (`start.<a>.Delay` / `stop.<a>.Delay`,
   `.Items`, `.Items2`). So the product offers as stop actions the plug-in actions the start offers, with
@@ -1818,6 +1940,8 @@ only.
 - [U] whether the Management Client shows rules made this way exactly as its own (not at hand).
   Written to the test system: `CreateLogEntry` (also through the wizard) and `SetBookmark` (a rule with
   it made, 201, and its header changed, 200). The other actions: above.
+
+#### 6.17.6 Alarm definitions
 
 **Alarm definitions** [M]:
 
@@ -1870,12 +1994,24 @@ only.
   dialog of an alarm shows the alarm's `data.description` as "Instructions" when it is filled ([U] that Milestone copies the
   definition's text there for every kind of alarm).
 
+#### 6.17.7 User-defined events, notification profiles, analytics and generic events
+
 **User-defined events** [M]: `POST events {"type":"<id>"}` without a source triggers one (202). A new
 event is refused with 400 "Unknown source…" for a long time: one made through REST was still refused 72
 minutes after it was made (another after 25 minutes), while one made through the product on 2026-12-16 was taken 51 s
 after it was made; [U] when the event service learns of it (perhaps when its configuration is read again). The Management Client refuses the same event meanwhile ("The management server is adding the event to the event server database. Please try again in a few minutes", seen 2026 R2), so the wait is Milestone's own. The product says "Milestone is still adding this event to its event server. Try again in a few minutes."
 Built-in ones (`subtype` other than `UserDefined`, such as `RequestPlayAudioMessage`) are listed and can
 be triggered, not changed or deleted.
+
+**The other kinds** [M]: notification profiles (subject, message, recipients, images, AVI; sending
+is Milestone's, the product sends nothing, no test e-mail), analytics events (name, description, a
+read-only list of source kinds), generic events (`dataSource` an enum of
+`genericEventDataSources/<id>` that the template leaves empty, `expression`, `expressionType` "0" Search
+/ "1" Match / "2" Regular expression, `priority`; alarm definitions name a generic event by its
+`shadowId`). **2026 R2 refuses every expression with the types Search and Match** ("Expression is out of
+range"); a regular expression is taken.
+
+#### 6.17.8 Time profiles
 
 **Time profiles** [M] (2026 R2, measured on a throwaway profile; the raw answers were kept in the
 working notes of the change):
@@ -1920,14 +2056,6 @@ working notes of the change):
   the old entry is gone by then.
 - Deleting a profile that has appointments: 200. Exceptions of one occurrence of a series
   (`AddRecurringVariance`) exist in the SOAP Configuration API only and are not built.
-
-**The other kinds** [M]: notification profiles (subject, message, recipients, images, AVI; sending
-is Milestone's, the product sends nothing, no test e-mail), analytics events (name, description, a
-read-only list of source kinds), generic events (`dataSource` an enum of
-`genericEventDataSources/<id>` that the template leaves empty, `expression`, `expressionType` "0" Search
-/ "1" Match / "2" Regular expression, `priority`; alarm definitions name a generic event by its
-`shadowId`). **2026 R2 refuses every expression with the types Search and Match** ("Expression is out of
-range"); a regular expression is taken.
 
 ### 6.18 The events socket (XRules, XVideo-Wall)
 

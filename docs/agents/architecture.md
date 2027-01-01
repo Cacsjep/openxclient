@@ -330,6 +330,8 @@ default as the installed service**: on a computer with the service installed alw
 and neither can unseal the other's stored password. At the start the service writes a WARN line when
 anybody else may read the folder (`win::readable_by_others`).
 
+#### 2.4.1 The installer: data folder rights, firewall rule, port and shortcuts
+
 **Installer** (WiX 5.0.2; installed, upgraded, repaired and removed by `release.yml` on a clean Windows runner; a build
 of the day before 0.1.0 was installed by the owner and set up with a real Milestone system; the full list is in `RELEASING.md`):
 
@@ -374,15 +376,20 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
   `DESKTOPSHORTCUT=1` is given). All go at a removal; the release workflow checks the files after an
   installation and a removal.
 
+#### 2.4.2 The database `openxclient.db` and its tables
+
 **Contents:**
 
 - `openxclient.db` (+ WAL files): SQLite, in WAL mode, opened twice by the service (one connection writes, one cannot and is for the long readings: row of `store.rs`). Tables `groups`, `audit`, `settings`,
-  `work_schedules`, `open_tasks`, `walls` (XVideo-Wall entries of earlier versions, carried over into `xrules` and removed at each start), `forums` (one JSON value a row), `forum_threads`, `forum_posts`, `forum_pictures`, `forum_links` (the links and mentions of a post), `forum_seen` (what each user has seen and follows), `forum_notes` (all of 4.5.18; a backup holds them), `points` (data points, one JSON value a row), `connectors` (the connections of XRules, one JSON value a row), `sounds` (the sounds of XRules: id, name, when changed, and the samples as a blob that a list does not read; `xsounds.rs`), `xrules` (the rules of XRules, one JSON value a row), `xrule_log` (their run log: id, time in ms, the rule's id and name at that time, whether a test, the outcome in a sentence, the detail as JSON with what the run passed, did and was started by (4.5.15); the newest 2000 rows are kept, older ones go with the insert; a removed rule's rows stay until then), `alarm_views` (alarm views, one JSON value a row, 2.5), `overlays` (data point overlays, one JSON value a row, 4.5.17), `dashboards` (dashboards, one JSON value a row, 4.5), `maps`, `tile_servers` and `assistants` (one JSON value a row each; the picture of a floor plan is a row of `map_pictures`, by the id of its map; the key of an entry is a row of `settings`, `tilekey:<id>`, sealed like the service account's password, 5.5) (a database of an early version may also hold `managed_members`, read
+  `work_schedules`, `open_tasks`, `walls` (XVideo-Wall entries of earlier versions, carried over into `xrules` and removed at each start), `forums` (one JSON value a row), `forum_threads`, `forum_posts`, `forum_pictures`, `forum_links` (the links and mentions of a post), `forum_seen` (what each user has seen and follows), `forum_notes` (all of 4.5.18; a backup holds them), `points` (data points, one JSON value a row), `connectors` (the connections of XRules, one JSON value a row), `sounds` (the sounds of XRules: id, name, when changed, and the samples as a blob that a list does not read; `xsounds.rs`), `xrules` (the rules of XRules, one JSON value a row), `xrule_log` (their run log: id, time in ms, the rule's id and name at that time, whether a test, the outcome in a sentence, the detail as JSON with what the run passed, did and was started by (4.5.15); the newest 200 rows of a rule are kept and 40000 of all (`LOG_KEPT_OF_A_RULE`, `LOG_KEPT`), older ones go with the insert; a removed rule's rows stay until then), `alarm_views` (alarm views, one JSON value a row, 2.5), `overlays` (data point overlays, one JSON value a row, 4.5.17), `dashboards` (dashboards, one JSON value a row, 4.5), `maps`, `tile_servers` and `assistants` (one JSON value a row each; the picture of a floor plan is a row of `map_pictures`, by the id of its map; the key of an entry is a row of `settings`, `tilekey:<id>`, sealed like the service account's password, 5.5) (a database of an early version may also hold `managed_members`, read
   once). `views` held the own views of an earlier version: it is still made, and never read or written (owner's decision,
   2026-12-18: they were not moved to Milestone). No schema version table: `CREATE TABLE IF NOT EXISTS` plus `pragma_table_info` checks and
   `ALTER TABLE ADD COLUMN`; add columns the same way (`audit.via`: "assistant" for what was done through it, else empty). A row of `groups`, `walls` and `work_schedules`
   is one JSON value: a new field is a serde-default field (for example a user group's `askReason`),
   not a column.
+
+#### 2.4.3 Settings keys
+
 - **Settings keys:**
   - `assistant`: what the assistant may do, for every entry (`models::AssistantUse`: `answers`, `changes`); whether an
     entry is on and who may use it is in its row of `assistants` (`on`, `usedBy`); `assistantkey:<id>`: the key of an entry of `assistants`, sealed as the key
@@ -431,6 +438,9 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
     XProtect Smart Client whose Player goes with an export in the XProtect format (6.13).
   - `logLevel` (`{level, parts}`; Detailed and parts are never stored) and `logLimits`
     (`{fileMb, keepDays, totalMb}`, defaults 20 MB a file, 30 days, 500 MB together).
+
+#### 2.4.4 The other files and folders: statistics, tiles, backup, log, TLS, exports, reports
+
 - `statistics.db` (+ WAL files): the statistics (`statistics.rs`), a SQLite file of its own so that its size is its
   own: series, points at 30 s (7 days), 5 minutes (30 days) and an hour (until the size), states of recording servers
   and cameras when they change. At most the size of the setting `statistics` (`{keep, maxMb}`, default on and 1024 MB,
@@ -456,6 +466,8 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
   request workers; a file that cannot be deleted goes into `left` for the next tidy (30 s later).
 - `reports\` (or the folder chosen on the Reports page: a folder on a drive of this computer; a share,
   a mapped network drive or a device path is refused, and `/api/folders` lists none).
+
+#### 2.4.5 Data of the earlier name: what is taken over and when
 
 **Data of the earlier name** (`migrate.rs`, `take_over`), looked for at every start until this
 installation has something of its own:
@@ -505,6 +517,8 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
                     └ path check, origin rule, session, administrators-only areas, no-store, nosniff
 ```
 
+#### 2.5.1 The guard, the handler and the files of the page
+
 1. `guard`: refuses path tricks (400 "This address is not valid": any `%`, `..` or `\` in an `/api/`
    address, so no spelling of an administrators-only area gets past `admin_only`), cross-site reads and
    writes (5.3), requests without a session (401 "Sign in first"), and administrators-only areas for
@@ -534,10 +548,16 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    One file has more: the worker `js/objects-worker.js` is answered with the same policy plus
    `script-src 'self' 'wasm-unsafe-eval'` (`policy` in `main.rs`), as a worker takes its policy from the answer of its own
    script; the page itself may compile no WebAssembly.
+
+#### 2.5.2 Caps on the lists in a request
+
 5. Fairness: lists in a request are capped before they are looked at (500 members or devices, 64
    cameras, 100 drivers, 3 express logins, 16 cameras of an export (of a time-lapse preview the cells of the archive), 200 rules of an imported file, 2000 of its ids replaced and 500 rules of an export; 500 data points; XRules: 200 rules, 40 nodes each, 100 events waiting in a "Wait", 500 values of connectors, 32 connectors of a kind, an email of 20 recipients, 4 cameras, 8 KB of text and 1 to 1000 emails an hour a connector, 60 runs with actions a minute and rule, 32 runs being carried out, 500 rows waiting for the log, 32 pages with the feed of 50 events a second, 4 live sockets of the rules a user with messages of 1 KiB, 200 rows of the run log an answer; an action of a rule: 64 sources, 500 users
-   and groups, 16 cameras; XVideo-Wall: 8 page sockets a user; dashboards: 200, 40 widgets and 500 roles each; alarm views: 200, 500 roles and 500 alarm definitions each; overlays: 200, 200 cameras and 500 roles each; forums: 200, group 60 characters, 50 tags of 30 characters, kept for good or 7 to 3650 days, 500 roles in each of the two lists; 20,000 threads a forum, 5,000 posts a thread, title 200 characters, 40 uploaded pictures of a user that are in no post; a post 20,000 characters, 400 blocks, 1,000 list entries, 5,000 runs, 100 links (a link name 500 characters), 20 pictures; a picture 2 MB, 4096 pixels on a side, 1 GB of pictures together; maps: 200, 5000 cameras, 500 links, 2000 other items, 500 areas, 500 saved positions, 50 moving items and 500 roles each; tile servers: 20; assistants: 20, each for at most 200 user groups and 500 users; 64 cameras named to `/api/streams`; more is refused, not cut; but of `statistics/cameras?each=` the ids past 300 are left out and counted). What
-   costs Milestone or a recorder is limited per user and minute with `not_too_often` (429 "Too many
+   and groups, 16 cameras; XVideo-Wall: 8 page sockets a user; dashboards: 200, 40 widgets and 500 roles each; alarm views: 200, 500 roles and 500 alarm definitions each; overlays: 200, 200 cameras and 500 roles each; forums: 200, group 60 characters, 50 tags of 30 characters, kept for good or 7 to 3650 days, 500 roles in each of the two lists; 20,000 threads a forum, 5,000 posts a thread, title 200 characters, 40 uploaded pictures of a user that are in no post; a post 20,000 characters, 400 blocks, 1,000 list entries, 5,000 runs, 100 links (a link name 500 characters), 20 pictures; a picture 2 MB, 4096 pixels on a side, 1 GB of pictures together; maps: 200, 5000 cameras, 500 links, 2000 other items, 500 areas, 500 saved positions, 50 moving items and 500 roles each; tile servers: 20; assistants: 20, each for at most 200 user groups and 500 users; 64 cameras named to `/api/streams`; more is refused, not cut; but of `statistics/cameras?each=` the ids past 300 are left out and counted).
+
+#### 2.5.3 Request limits a minute, and `invalidate()` after a write
+
+   What costs Milestone or a recorder is limited per user and minute with `not_too_often` (429 "Too many
    requests of this kind. Wait a moment"):
 
    | Limit a minute | What |
@@ -578,6 +598,8 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    of devices, of groups, Clear), device groups and their members, hardware, devices or servers calls
    `app.conn.invalidate()` itself** (but the failover setting of a device, which no shared reading has), also
    when only a part was saved. Everything kept is listed in 2.9.
+
+#### 2.5.4 Contract for the page: alarm views and data point overlays
 
 **Alarm views and the wall (contract for the page).** Errors are `{"error": "<sentence>"}`, with the statuses of 4.3; every
 route needs a session (401 "Sign in first"), and `viewitems/…` is for administrators (403 "Only members of the
@@ -627,6 +649,8 @@ sentences); a badge has no scale, so its ranges begin at any value a data point 
 overlays of the user's roles, each only with the cameras this user may watch live (`Me::sees`); one without a data point that
 exists or without such a camera is left out. A data point that is deleted names the overlays that show it.
 
+#### 2.5.5 Contract for the page: forums
+
 **Forums (contract for the page).** Times are ms since 1970; a forum id is a UUID, thread, post and note ids are integers
 never used again. **The SID of an author never reaches the page** (`mine`, `name`). A forum, thread, post or picture that is
 not there or not to be seen is 404 with one sentence (5.17).
@@ -665,6 +689,8 @@ not there or not to be seen is 404 with one sentence (5.17).
 - `GET …/live`: a socket on which only the service speaks: `{"forums":true}` (read the list anew), `{"thread", "forum",
   "what": "new"|"post"|"edit"|"tick"|"head"|"gone", "post"}`, `{"note": id}`. Closing codes as `xrules/live`.
 
+#### 2.5.6 Contract for the page: the alarms of the wall and `POST alarms/act`
+
 The alarms of the wall come from `GET /api/alarms?state=open` and `GET /api/alarms/changes` (also `GET /api/alarms/{id}`
 and the statistics). Each alarm has `id`, `localId`, `name`, `message`, `source`, `time`, `updated`,
 `priority{id,level,name}`, `state{level,name}` (1 New, 4 In progress, 9 On hold, 11 Closed), `assignedTo` (the name in
@@ -693,6 +719,8 @@ After any 409 or 502 read the alarms again.
 
 ### 2.6 Background work
 
+#### 2.6.1 The worker, how background work is started and how it logs
+
 - **Worker (`sync.rs`)**, with the service account: every 60 s by default (clamped 10 to 3600), 30 s
   while not connected; wakes at the next shift edge + 1 s and 1.5 s after an edit. It locks and
   unlocks basic users for work schedules (`status` `LockedOutByAdmin` / `Enabled`). Our locks are
@@ -718,6 +746,12 @@ After any 409 or 502 read the alarms again.
   it does not end every request after it; the streams and viewers of `live.rs` are changed in several steps and keep `unwrap`.
 - **The login of the service after a refusal**: not sent again for 1, 2, 5, then 10 minutes at a time, whoever asks
   (`LoginHold`, 6.2).
+- Background work logs with `rid=-`. What repeats is written with `log::trouble(part, key, text)`: WARN
+  the first time, DEBUG while it lasts, and `log::recovered` writes one INFO line when it works again
+  (`log::forget` where the thing itself is removed).
+
+#### 2.6.2 Daily report, tidying, exports, update check, backup, restore and forums
+
 - **Daily report (`Reports::run`)**: 06:00 by default, kept at most 365 days. A failure is one Activity
   entry per day and reason, tried again every 10 minutes through `log::trouble`. `Reports::check_folder`
   (at the start and every hour) tries to write into the report folder; when it cannot: one WARN line,
@@ -744,6 +778,15 @@ After any 409 or 502 read the alarms again.
   Activity entry a day.
 - **A restore ends the service** (`AppState.restart`): the ordinary stop, then `run` ends with an error, which is `End::Died` under the
   service manager, so Windows starts it again after 30 s (twice a day, below). By hand the program ends and says so.
+- **Forums** (`forums.rs`, `api\forums.rs`): no task of their own. `keep_tidy` calls `forums::tidy` hourly: threads older
+  than the `keep` days of their forum after their last post (not pinned), with their posts and pictures; pictures in no
+  post after a day; notes after 90 days and beyond 200 a user. The live socket (`GET /api/viewing/forums/live`): at most 8
+  pages a user; session and readable forums asked again every 20 s (`Recheck`; after a change of forums nothing of one is
+  said until they are known again); ping every 20 s, ended after 60 s without an answer, a send of 10 s, or a lag of 1024
+  words; messages of the page over 1 KB end it. It says only threads of forums its user reads and their own notes.
+
+#### 2.6.3 Start and stop of the service, change of the port, closing a socket
+
 - **Change of the port** (`port.rs`, `PUT settings/port`): the new port is bound first, then stored, then the same
   router and TLS settings are served on it and the old listener is let go. A request on its way is answered; sockets
   that are open (live, archive, PTZ) run on at the old port until they end by themselves, and the stop of the service
@@ -762,12 +805,6 @@ After any 409 or 502 read the alarms again.
   tried three times within about a minute and stays down. An installation or upgrade whose service cannot start (the port of
   `--listen` is taken) fails in `StartServices` and is rolled back. A stop that was asked is told as "stopped" (exit code 1
   when it ended with an error). The death of the worker ends the process the same way.
-- **Forums** (`forums.rs`, `api\forums.rs`): no task of their own. `keep_tidy` calls `forums::tidy` hourly: threads older
-  than the `keep` days of their forum after their last post (not pinned), with their posts and pictures; pictures in no
-  post after a day; notes after 90 days and beyond 200 a user. The live socket (`GET /api/viewing/forums/live`): at most 8
-  pages a user; session and readable forums asked again every 20 s (`Recheck`; after a change of forums nothing of one is
-  said until they are known again); ping every 20 s, ended after 60 s without an answer, a send of 10 s, or a lag of 1024
-  words; messages of the page over 1 KB end it. It says only threads of forums its user reads and their own notes.
 - **Stop of the service**: `close_all` of `Ptz`, `Archive`, `Sounds`, `Searches`, `ObjectSearches`, `Live`, `Wall`, `XRules` and `forums::Hub` ends every socket through its own
   closing path (a moving camera is told to stop, a view gets its Activity entry; reason "the service is
   stopping", WebSocket code 1001), at most 10 s; then requests that change something get what is left
@@ -775,9 +812,9 @@ After any 409 or 502 read the alarms again.
   one when the computer shuts down). Meanwhile the service reports a checkpoint every second (wait hint 30 s). A
   running export is ended; its files are removed at the next start. An import of rules starts no further rule once the stop is
   asked (`api::stopping`) and answers with what it did.
-- **Overall security of all roles** (`api\overall.rs`): read while somebody asks for it, one reading per login, 4 a
-  second for the whole service, paused after 2 minutes without a question, ended at its next step once the
-  session that began it is over (it holds the client only weakly: `ended=signed out`) (6.5).
+
+#### 2.6.4 XRules and the events of Milestone
+
 - **Events of Milestone** (`wall.rs` `run`, 6.18): one events socket of the management server with the service account,
   open only while a rule that is on has an "Event" node with its event chosen, or a page wants the feed, subscribed
   to the event types those nodes name, or to `*` while the feed is wanted; taken up again after a break (session resumed within
@@ -811,6 +848,12 @@ After any 409 or 502 read the alarms again.
   wait. Each live socket of the rules' page (`api\xrules.rs`, 4.5.15) is
   pinged and its session and right asked about every 20 s, ends when the page answers nothing for a minute, when the
   session is over (code 4401) and at the stop (1001).
+
+#### 2.6.5 Role security, configuration changes, system status, mobile servers, who is connected
+
+- **Overall security of all roles** (`api\overall.rs`): read while somebody asks for it, one reading per login, 4 a
+  second for the whole service, paused after 2 minutes without a question, ended at its next step once the
+  session that began it is over (it holds the client only weakly: `ended=signed out`) (6.5).
 - **Configuration changes** (`changes.rs` `run`, 6.18): one more events socket with the service account, subscribed
   to "System configuration changed" only, open while the service keeps something of the configuration (2.9) and ten minutes after; opened through the breaker and one of the six slots, anew before the token's hour,
   after a failure 1 s doubling to 5 minutes, also when Milestone closes it within 10 s. Every such event, and every opening (a change may have come while no
@@ -824,15 +867,6 @@ After any 409 or 502 read the alarms again.
 - **System status**: collected only while somebody looked at it in the last 90 s (and while a Viewing
   mode is open, 4.5), **and all the time while statistics are kept**. The warnings of the licence are read with its lists
   (`licenses::warnings_now`) and stand among its `problems` (kind `licence`); ones that cannot be read stay as they were.
-- **How long a recording server gets for one request** (`recorders.rs`, `Patience`, named with every call of `post_to`, the one
-  place): 3 s to take a connection whatever the call, 3 s for `GetRecorderStatus` (`check`, the quick question that finds one that
-  is down), 15 s for every other call (the storages, the state and the figures of the cameras, a timeline, sequences, PTZ and the
-  other commands of `command.rs`); live video asks about its one camera in 3 s (`live.rs`, `device`). A call that fails says
-  nothing about the recording server by itself: `soap` asks the quick question then, and only one that fails that too is noted as
-  not reached (`reach`, the waits of 10, 20, 60, 300 s). A round of the status (`sysstatus.rs`, `poll`) shows a recording server
-  down only then; else what was read before stays and the call is made again when it is due. A round ends for a recording server
-  with the first call that gives nothing, so one that answers nothing costs a round 15 s and 3 s; four are asked at once
-  (`MAX_PARALLEL`), and the next round begins when all of this one are through.
 - **Mobile servers** (`mobilestatus::run`, 6.10): while `status/mobile` was asked in the last 90 s, every 15 s the service
   account is signed in to each mobile server Milestone names (at most 32; the list read again every 5 minutes or when
   `changes` moved) and `GetServerStatus` asked; the session is kept between readings (the mobile server ends one after
@@ -849,6 +883,18 @@ After any 409 or 502 read the alarms again.
   nothing. A list older than 150 s is not shown. Who uses OpenXClient is added to each answer, also without a list of Milestone:
   the sessions with a request in the last 150 s (`HERE_FOR`, `note_seen` in the guard, with the address it came from); every open
   page asks for `/api/session` once a minute, hidden ones too, and a session that is only remembered is not counted.
+
+#### 2.6.6 Waiting for recording servers: time limits and retries
+
+- **How long a recording server gets for one request** (`recorders.rs`, `Patience`, named with every call of `post_to`, the one
+  place): 3 s to take a connection whatever the call, 3 s for `GetRecorderStatus` (`check`, the quick question that finds one that
+  is down), 15 s for every other call (the storages, the state and the figures of the cameras, a timeline, sequences, PTZ and the
+  other commands of `command.rs`); live video asks about its one camera in 3 s (`live.rs`, `device`). A call that fails says
+  nothing about the recording server by itself: `soap` asks the quick question then, and only one that fails that too is noted as
+  not reached (`reach`, the waits of 10, 20, 60, 300 s). A round of the status (`sysstatus.rs`, `poll`) shows a recording server
+  down only then; else what was read before stays and the call is made again when it is due. A round ends for a recording server
+  with the first call that gives nothing, so one that answers nothing costs a round 15 s and 3 s; four are asked at once
+  (`MAX_PARALLEL`), and the next round begins when all of this one are through.
 - **Waiting for a group of recordings** (`imageserver.rs`, `Client::group(id, silence)`, the one place): the limit is how
   long the recording server may say nothing, counted anew from everything that comes, so a long group that is still
   coming is waited for; in all at most a minute (`GROUP_WITHIN`), 128 MiB and 4096 pictures. Nothing at all in that
@@ -865,6 +911,9 @@ After any 409 or 502 read the alarms again.
   the browser is gone, when pictures instead of video are asked for or no longer, and when the user asks for something
   (another time, play, pause, a step: `Clock::asked`), then not sooner than 1 s after the failure and with the count at
   none. The line "archive camera not shown … again_in_s=" says the wait.
+
+#### 2.6.7 Statistics, and a turn of the assistant
+
 - **Statistics** (`statistics::run`): every 30 s on the mark, what the service learned (Milestone calls and their
   answer times, recorder status calls, the snapshot of the system status, people, live, archive and export figures,
   bytes sent to browsers, memory and processor of the process, warnings and errors of the log) is written on a
@@ -885,15 +934,14 @@ After any 409 or 502 read the alarms again.
   writes nothing to Milestone, so it may be dropped anywhere. A turn has five minutes (5.10). **The apply of a card** is a
   task too, but holds a `Job` and runs to its end when the page leaves; at the stop of the service it starts no further
   item.
-- Background work logs with `rid=-`. What repeats is written with `log::trouble(part, key, text)`: WARN
-  the first time, DEBUG while it lasts, and `log::recovered` writes one INFO line when it works again
-  (`log::forget` where the thing itself is removed).
 
 ### 2.7 The log
 
 The owner's rule: **from the log alone it must be possible to say who did what, on which item,
 through which route, with which Milestone calls, how long it took and how it ended.** New code keeps
 to it.
+
+#### 2.7.1 Line format, request id, route lines and Milestone call lines
 
 - **One line per event**, fields in a fixed order:
   `2026-12-10T17:23:14.940+01:00 INFO  api rid=1a2b3c4d5e6f POST /api/login status=200 ms=191 user=anna`
@@ -920,6 +968,9 @@ to it.
 - **Milestone calls**: one line each (`METHOD path status ms wait_ms retries as`; `as` is the user or
   `service`; `said` on failure). Never a body. Background reads are DEBUG. SOAP and ImageServer
   connections log their login once and failures through `trouble`.
+
+#### 2.7.2 What XRules, forums, sockets, the assistant and the searches write
+
 - **XRules and the events of Milestone**: "events socket open" (`resumed`, `event_types`, `rules`, `feed`, `ms`),
   "events socket subscribed anew" (the same figures), "events socket closed" (`s`, `events`, `matched`, `reason`);
   "rule fired" per run an event starts (`rule`, `event`, `source`, `id`, `lag_ms`; for a request that arrived at a
@@ -950,6 +1001,9 @@ to it.
   their own lines, with the turn's `rid`. The query of `/api/find` is logged with `kinds`, `limit`, `disabled`, `after` and `q=(given)` only.
 - **Metadata search**: "metadata search begins" (times, user), "metadata search ended" (`ms`, `finds`, `sent`, `bytes`, `reason`), "metadata search refused: too many at once"; never what was found.
 - **Object search**: "object search begins" (camera, times, user), "object search ended" (`ms`, `pictures`, `bytes`, `reason`), "object search refused" (`said`), "object search stopped" (`said`: what the recording server or the mask refused).
+
+#### 2.7.3 Start and stop, levels, files, faults of the page and secrets
+
 - **Start and stop**: version, build, pid, Windows, computer, data folder, address, certificate
   (subject, names, days left, SHA-256), settings in force, "listening"; at the end what was still
   running and whether the stop was clean. A panic is one ERROR line with its place.
@@ -1022,44 +1076,76 @@ One counter for all of them: a notice of Milestone is taken as "something change
 names is not measured, 6.18), so every copy is read again after any of them. A write that changes nothing any
 copy holds does not call it: a user's own new password at the sign-in (`set_own_password`).
 
+#### 2.9.1 Service: sessions, rights, sign-in and counters
+
 | Service | Key | Kept | Forgotten by |
 | --- | --- | --- | --- |
 | Sessions | token | 12 h sliding (5.1), 10 a user | sign-out, login refused, timer, another server |
 | `admin`, `may` | session | 5 min (silence 15 min); `may` 60 s after its reading ended (given up after 120 s: "not known" for 15 s) | a refusal as no administrator asks again; `may` also when `admin` changed, and with the session. Not by changes. **`may` is read in the background** (`Me::may_read`, `log::spawn`): one reading per session at a time, twelve `effectivePermissions` requests (each namespace once, `Milestone::may_edit`); who asks waits 5 s and gets "not known" (null per kind: the page then hides nothing), the reading runs to its end, and a session that is over by then gets nothing stored (the task holds it weakly). The page has it at its next `/api/session` (once a minute) |
-| Roles, users, members (`Directory`) | login | 5 min | changes |
 | What a user sees (`Me::sees`) | session | 5 min | changes |
+| External sign-ins on their way | state | 10 min, 20 an address, 500 in all; good once | its use, time, another server |
+| Providers, issuer and keys of Milestone's identity server | one | 60 s (a failure too); a redirect address it takes 60 s | own writes, another server |
+| Counters (sign-in, `not_too_often`, page faults, PTZ) | user or address | 1 min | time |
+
+#### 2.9.2 Service: what is kept of Milestone's lists, status and servers, and `forget_kept`
+
+| Service | Key | Kept | Forgotten by |
+| --- | --- | --- | --- |
+| Roles, users, members (`Directory`) | login | 5 min | changes |
 | Recording servers (`Conn::recorders`) | one | 5 min | changes |
 | Inputs and outputs with their recording servers; what a recording server said of each (`iostatus.rs`) | one; recording server and device | 5 min (a failure: tried again after 30 s); 10 s, 5000 at most | changes, time; dropped at the next request after 10 s |
 | System status | one | lists 5 min, storage sizes 30 min, states 15 to 60 s | changes (lists, sizes), another client, 90 s unwatched (never while statistics are kept) |
-| Statistics: the window of calls, the failover hosts | one | 30 s; 5 min | the sample, time |
-| Statistics: the running 5-minute and hourly point of each series (`Acc`), the whole point with what the file held of it (samples added up, lowest and highest of both, answer times added), not in the file until its five minutes are over; who reads gets it from memory (`read_rows`) | series and fineness | until its five minutes or hour is over: at most two for each series a sample of this hour named | written and forgotten with the first sample of other five minutes (later, or earlier after the clock was set back: each point is written once and read again from the file when it goes on), when statistics are switched off and at the stop; dropped unwritten by "Delete all statistics" and by a hard end |
-| Statistics: ids of the series, the last state of each recording server and camera | key | the ids a sample named within the last hour (`SERIES_FOR`, looked at when the five minutes change; an id forgotten is asked of the file); states of things there | time, "Delete all statistics", a state of a thing gone |
-| Statistics: the recording spans (`Spans`) | camera | what was read 2 h, the time of its turn 1 h; 5000 cameras | time, a camera that is off or gone, statistics switched off (what was read) |
 | Event types, plug-in things, event groups (`rules.rs` `KEPT`) | login, what | 5 min, a failure 1 min | `forget_kept` (below) |
 | Archives of every storage for the rule picker (`rules.rs` `ARCHIVES`, in `KEPT`) | login | 1 min | `forget_kept` (below) |
 | Alarm book | login | 5 min, a failure 15 s | `forget_kept` |
 | Overall security of roles; values of a device group | login; user, role, group | 30 min; 5 min | own writes of that role only |
 | Device licence use | server | 60 s | changes |
+| Reach of failover and mobile servers | address | 60 s, dropped after 10 min | time |
+| Mobile servers: the list, the sessions, the last reading of each, camera names (`mobilestatus.rs`) | one; server | list 5 min (a failure 30 s); a session while watched; a reading until the next; camera names 5 min | changes (list), 90 s unwatched (sessions), another connection (all), the stop |
+| Who is connected to the Event Server (`mip.rs`): the last list | connection | until the next | another connection, 10 min unwatched |
+| Names of recording servers looked up (`RESOLVED`, `recorders.rs`), failed lookups too | name and port | 5 min, 256 names | time |
+| Breaker, slots, HTTP clients, site id, log field names | server or host | run of the service | (few) |
+
+`forget_kept(base)` is called by `changes.rs` and by every route that writes events, time or notification
+profiles and alarm definitions. The database holds the rest (2.4).
+
+#### 2.9.3 Service: statistics
+
+| Service | Key | Kept | Forgotten by |
+| --- | --- | --- | --- |
+| Statistics: the window of calls, the failover hosts | one | 30 s; 5 min | the sample, time |
+| Statistics: the running 5-minute and hourly point of each series (`Acc`), the whole point with what the file held of it (samples added up, lowest and highest of both, answer times added), not in the file until its five minutes are over; who reads gets it from memory (`read_rows`) | series and fineness | until its five minutes or hour is over: at most two for each series a sample of this hour named | written and forgotten with the first sample of other five minutes (later, or earlier after the clock was set back: each point is written once and read again from the file when it goes on), when statistics are switched off and at the stop; dropped unwritten by "Delete all statistics" and by a hard end |
+| Statistics: ids of the series, the last state of each recording server and camera | key | the ids a sample named within the last hour (`SERIES_FOR`, looked at when the five minutes change; an id forgotten is asked of the file); states of things there | time, "Delete all statistics", a state of a thing gone |
+| Statistics: the recording spans (`Spans`) | camera | what was read 2 h, the time of its turn 1 h; 5000 cameras | time, a camera that is off or gone, statistics switched off (what was read) |
+
+#### 2.9.4 Service: live pictures, sound, metadata, streams and privacy masks
+
+| Service | Key | Kept | Forgotten by |
+| --- | --- | --- | --- |
 | Camera places, pictures (`live.rs`) | camera | 5 min, 10 min | an unreachable recorder (places) |
 | Microphones related to a camera; whether a user may read one, and its name (`sound.rs`) | camera; user and microphone | 5 min, 4096 each | changes |
 | Speakers related to a camera; whether a user may read one, and its name (`speak.rs`) | camera; user and speaker | 5 min, 4096 each | changes |
 | Metadata devices related to a camera; whether a user may play one, whether it is enabled and recorded; devices a recording server has nothing of (`metasearch.rs`) | camera; user and device; device | 5 min, 4096 each | changes |
 | Privacy masks of Config REST (`privacy::Masks`, `Live::stored_mask`); the one a live or archive connection holds (`live::Stored`) | camera; connection | 5 min (a failure 15 s), 4096 cameras; 60 s (`mask_recheck`), then read anew | changes |
 | Lifts of a privacy mask approved by another user (`privacy::Approvals`) | session and camera | 31 min (`APPROVED_FOR`), 1000 at most (the oldest go first) | time (a sign-out leaves it unused: keyed by the session) |
-| Reach of failover and mobile servers | address | 60 s, dropped after 10 min | time |
-| Mobile servers: the list, the sessions, the last reading of each, camera names (`mobilestatus.rs`) | one; server | list 5 min (a failure 30 s); a session while watched; a reading until the next; camera names 5 min | changes (list), 90 s unwatched (sessions), another connection (all), the stop |
-| Who is connected to the Event Server (`mip.rs`): the last list | connection | until the next | another connection, 10 min unwatched |
+| Streams of cameras for `/api/streams` (`streams.rs` `KEPT`) | login and camera | 30 s, 5000 at most; only what both requests answered | time, changes, the login's client gone; a write of a camera's parts or streams through the service drops that camera for every login (`streams::forget_kept`), without counting `changes` up. After a change in the Management Client the figures may be up to 30 s old |
+
+#### 2.9.5 Service: exports, backup, alarms, server reports and the Player
+
+| Service | Key | Kept | Forgotten by |
+| --- | --- | --- | --- |
 | Checksums of the Smart Client Player's files (`xprotect::Player`), one set | folder, number of files, their bytes, newest time of change | while the key holds | another key |
-| Names of recording servers looked up (`RESOLVED`, `recorders.rs`), failed lookups too | name and port | 5 min, 256 names | time |
 | Factory logins of a scan; server report waiting | task; id | 30 min; 10 min | time, its use |
-| External sign-ins on their way | state | 10 min, 20 an address, 500 in all; good once | its use, time, another server |
-| Providers, issuer and keys of Milestone's identity server | one | 60 s (a failure too); a redirect address it takes 60 s | own writes, another server |
 | Exports | id | 24 h, 10 a user | download, owner, timer |
-| Counters (sign-in, `not_too_often`, page faults, PTZ) | user or address | 1 min | time |
+| Alarms being accepted or given back (`IN_WORK`, `api\alarms.rs`) | management server and alarm id, 1000 at most | while the request runs | its end, however it ends |
+| Backup (`backup.rs` `Backups`): the job that runs, which one by hand failed last and why; how the restore of this start ended; a backup made by hand; the upload and what its check made | one of each | until the next; until the restart; 10 min; an hour after the last step | time (looked at every minute), "Cancel", restart |
+
+#### 2.9.6 Service: XRules, connectors and data points
+
+| Service | Key | Kept | Forgotten by |
+| --- | --- | --- | --- |
 | Events of Milestone: group members of sources; event ids; an action shown | group; id; rule and node | 5 min; 512; 2 s | time |
 | XRules hooks (`api\xrules.rs`): requests to hooks from each caller's address | address; 1000, the rest share one | 1 minute | age, restart |
-| Tiles for Smart Client (`api\smarttiles.rs`): requests from each caller's address | address; 1000, the rest share one | 1 minute | age, restart |
-| Tiles for Smart Client: the setting; the blocks drawn (`Smart`) | one; time of upload, look, zoom, block (160, and 176 drawn ahead) | the setting as long as the service runs; a block while it is among the last of its kind | own writes; a replaced or deleted file, the switch off, restart |
 | XRules hooks (`xhttp.rs`): the digest nonces given out, each with its address and highest count | nonce; 1000 | 5 minutes | age, the oldest for a new one, restart |
 | XRules Modbus connections (`xmodbus.rs`) | host:port; 32 | open while used | 60 s unused, anything but an answer, restart |
 | XRules MQTT connections (`xengine\mqtt.rs`), with what is subscribed and what is not confirmed yet | connector, 32; 64 messages waiting to be sent, 32 to be confirmed | while the connector is on | its switching off or deletion, another broker or sign-in, a lost connection, restart |
@@ -1070,16 +1156,18 @@ copy holds does not call it: a user's own new password at the sign-in (`set_own_
 | Emails begun in the last hour, for the limit of an email connector (`connectors.rs`) | connector; its limit, 1000 at most | 1 hour | age, deletion of the connector, restart |
 | Connectors (`connectors.rs` `Connectors`); of each what the last exchange with each unit said, the last errors and the troubles that go on | id, 32 of a kind; unit; 20 errors of each, 500 troubles of all | as long as the service runs; all but the connectors in memory only | a deletion; the state: a change of the connector, restart |
 | Data points with their values (`points.rs` `Points`; of an object its `fields`, stored as the value is); those whose value is not saved yet; the changes the rules have not heard | id; 500 internal ones and two of each connector; 1024 changes | as long as the service runs; a counted value is in memory only for up to 5 s (the database has the rest) | a deletion; saved every 5 s while there is something to save and at the stop (a hard end loses the last seconds of counting) |
-| Streams of cameras for `/api/streams` (`streams.rs` `KEPT`) | login and camera | 30 s, 5000 at most; only what both requests answered | time, changes, the login's client gone; a write of a camera's parts or streams through the service drops that camera for every login (`streams::forget_kept`), without counting `changes` up. After a change in the Management Client the figures may be up to 30 s old |
+
+#### 2.9.7 Service: tiles for Smart Client, the assistant and forums
+
+| Service | Key | Kept | Forgotten by |
+| --- | --- | --- | --- |
+| Tiles for Smart Client (`api\smarttiles.rs`): requests from each caller's address | address; 1000, the rest share one | 1 minute | age, restart |
+| Tiles for Smart Client: the setting; the blocks drawn (`Smart`) | one; time of upload, look, zoom, block (160, and 176 drawn ahead) | the setting as long as the service runs; a block while it is among the last of its kind | own writes; a replaced or deleted file, the switch off, restart |
 | The assistant: the turns that run (`RUNNING`, `api\assistant.rs`) | user | while the turn runs | its end, however it ends. **Nothing of a talk is kept**: the page sends it with every turn |
 | Forums (`forums.rs` `Hub`): the linked things of one kind as one user may open them, read by one request at a time. For a link shown, cameras, hardware and recording servers come from the status snapshot (`sysstatus`), filtered by `Me::sees`, and from here only while it holds nothing | SID and kind; 500 | 60 s, a failed reading 10 s | age, `Conn::changes`, sign-out, the oldest for room; read anew when the user became or stopped being an administrator |
 | Proposals of the assistant (`assistant\proposals.rs` `OPEN`) | id; owner by SID | 10 minutes; 200 items each, 20 a user, 200 in all | pressed, dismissed, sign-out, time (at the next look), the oldest for room |
-| Alarms being accepted or given back (`IN_WORK`, `api\alarms.rs`) | management server and alarm id, 1000 at most | while the request runs | its end, however it ends |
-| Backup (`backup.rs` `Backups`): the job that runs, which one by hand failed last and why; how the restore of this start ended; a backup made by hand; the upload and what its check made | one of each | until the next; until the restart; 10 min; an hour after the last step | time (looked at every minute), "Cancel", restart |
-| Breaker, slots, HTTP clients, site id, log field names | server or host | run of the service | (few) |
 
-`forget_kept(base)` is called by `changes.rs` and by every route that writes events, time or notification
-profiles and alarm definitions. The database holds the rest (2.4).
+#### 2.9.8 Page: Configuration, tree, assistant, XRules and forums
 
 | Page | Kept | Forgotten by |
 | --- | --- | --- |
@@ -1087,40 +1175,46 @@ profiles and alarm definitions. The database holds the rest (2.4).
 | `S.data` (users, roles, groups, schedules) | until read again | own write; every 10 s when `changes` of `/api/status` moved (the shifts + `Conn::changes` + writes of groups and schedules), behind an open dialog once it is closed; every 5 min in any case |
 | The talk with the assistant (`assistant.js`): the messages (cut and trimmed to fit a request) and the nodes of at most 100 turns | while the smart bar is open | closing the bar, Clear (icon, Alt+Delete), sign-out, another user |
 | The assistant's entries of the person (`assistant.js`; the pick is in `localStorage`, `oxc.assistant.entry.<user>`) | read at each opening of the smart bar | sign-out, another user |
-| What Object search was told (`asking` of `objectsearch.js`: `viewing/objecttools`) | until sign-out or a change on the settings page | `onReset`, `forgetObjectTools` |
-| The areas drawn for Object search, the key-frame interval found per camera, the sureness; the finds, their small pictures and the boxes of the pictures looked at, 100,000 at most (`objectsearch.js`) | while the Viewing mode lives; finds, pictures and boxes until the search ends | `onReset`, leaving the Viewing mode; a find's picture at `forget` |
 | Tree: recording servers, cameras; failover and mobile servers | 30 s | own write, F5 |
 | Device groups; lists of "Rules and events"; dashboards (`viewitems.js`) | until read again | own write, F5, opening the page |
 | Lists of the link picker (`thingsOf`) | 60 s | any reading of a list of "Rules and events" |
 | Smart bar lists | 15 s to 2 min | age |
 | Readings of dashboard widgets (`readings` of `dashboard.js`, one per address) | 30 s after the last widget that uses it | `onReset` |
 | Tasks Milestone is working on (`shown` of `tasks.js`) | 10 s | `stopTasks` |
+| Definitions, event lists of a wizard | while it lives | closing it |
+| Stop actions, link names, view names, words of event groups (`rulewiz.js`), `oxc.page` (per user) | until sign-out | `resetAll` (2.3) |
+| Forums of the Configuration (`forums.js`) | until read again | own write, F5, opening the list; `onReset` |
+| The forums this user reads and the notes (`forumnews.js`) | from sign-in to sign-out, read again on a word of the socket (without it every 30 s while the page is seen; who reads none, every 5 min) | `stopForums`, `onReset` |
+| A reply being typed, per thread; search and tag of each list of threads (`forumview.js`) | while the page is loaded | sending, deleting the thread, discarding it when its tab closes; `onReset` |
+| Overlays of the Configuration (`overlays.js`) | until read again | own write, F5, opening the page; `onReset` |
+| Alarm views of the Configuration (`alarmviews.js`); those of the Viewing tree (`view.js`) | until read again; 5 min in sight | own write, F5, opening the page; `onReset`; leaving the Viewing mode |
+
+#### 2.9.9 Page: Viewing mode, Object Tools, Object watch and browser storage
+
+| Page | Kept | Forgotten by |
+| --- | --- | --- |
+| What Object search was told (`asking` of `objectsearch.js`: `viewing/objecttools`) | until sign-out or a change on the settings page | `onReset`, `forgetObjectTools` |
+| The areas drawn for Object search, the key-frame interval found per camera, the sureness; the finds, their small pictures and the boxes of the pictures looked at, 100,000 at most (`objectsearch.js`) | while the Viewing mode lives; finds, pictures and boxes until the search ends | `onReset`, leaving the Viewing mode; a find's picture at `forget` |
 | Alerts of Object watch as the alarm panel has them (`objectalerts.js`): the last 200 with New or Closed; their small pictures | `localStorage` `oxc.alerts.<user>` for good, without the pictures (every field checked when read); the pictures in memory until the page is loaded again or `stopAlerts` | the user (the list); `stopAlerts`, `onReset` (the memory) |
 | The things of Object watch (camera, name, use, shape, kinds, sureness, speed, whether it runs, counters) and the switch Boxes, per user (`oxc.watch.<user>`, `objectwatch.js`); every field is checked when read | for good (counters written at most every 5 s); the tabs of a browser follow each other by the `storage` event | the user (Remove) |
 | The alerts of Object watch in the page (the last 200 with their small pictures), the sureness chosen last (`objectwatch.js`) | until sign-out or a reload | `stopWatches`, `onReset` |
 | Calls to tile providers at once (`BUSY` of `tiles.rs`, a semaphore per user in small letters, and one for all) | while a call lasts or waits; an unused entry is removed at the next call | the end of the call (`Slot` dropped, or the task aborted when the request is dropped) |
 | Evidence locks of the cameras played (`allLocks` of `view.js`) | until the cameras change | leaving the Viewing mode |
-| Definitions, event lists of a wizard | while it lives | closing it |
-| Stop actions, link names, view names, words of event groups (`rulewiz.js`), `oxc.page` (per user) | until sign-out | `resetAll` (2.3) |
 | Shape of each camera's live picture (`aspects`, `view.js`); the dashboards the user sees (`dashes`); whether a camera's recordings may be retrieved from it (`retrievable`) | while the Viewing mode lives | leaving it |
-| Forums of the Configuration (`forums.js`) | until read again | own write, F5, opening the list; `onReset` |
-| The forums this user reads and the notes (`forumnews.js`) | from sign-in to sign-out, read again on a word of the socket (without it every 30 s while the page is seen; who reads none, every 5 min) | `stopForums`, `onReset` |
-| A reply being typed, per thread; search and tag of each list of threads (`forumview.js`) | while the page is loaded | sending, deleting the thread, discarding it when its tab closes; `onReset` |
-| Overlays of the Configuration (`overlays.js`) | until read again | own write, F5, opening the page; `onReset` |
 | Overlays with their values over the live pictures (`overlaylive.js`, by `share` of `dashboard.js`) | 5 s while a live picture is in sight | 30 s after the last live cell; `onReset` |
-| Alarm views of the Configuration (`alarmviews.js`); those of the Viewing tree (`view.js`) | until read again; 5 min in sight | own write, F5, opening the page; `onReset`; leaving the Viewing mode |
 | Stills of the moments of alarms on a wall (`alarmwall.js`), by camera and time, 200 at most | while the page lives | `onReset`, the oldest for room |
 | Views, dashboards and maps of the Viewing tree (`view.js`) | 5 min in sight | own write, coming back to the window, "Sync views" (4.5.7) |
 | Which cameras have a microphone (`mics` of `view.js`) | 5 min, read when the grid is built | leaving the Viewing mode |
 | Which live cameras shown are recorded by hand (`recording` of `view.js`) | until read again: the grid built, a press, every 15 s in sight | leaving the Viewing mode |
 | `localStorage` `oxc.*`: looks, filters (never their values), the column a table is sorted by (`oxc.sort.*`), how the list of rules is grouped (`oxc.rules.group`), the device group used last per kind by "RTSP source" and "ONVIF device" (`oxc.add.group.<kind>`), the span of time and the sources of the Statistics (`oxc.stats.span`, `oxc.stats.sources`, both forgotten at sign-out too), whether geographic maps are a globe (`oxc.map.globe`), the base map of geographic maps (`oxc.basemap`), the choices of a time-lapse (`oxc.lapse`, forgotten at sign-out too), the kinds Object search looks for, per user (`oxc.objects.chosen.<user>`), and the looks a second this browser reached in its last search (`oxc.objects.speed`), the layers of a drawing shown other than the administrator set them (`oxc.layers`: by the token of the drawing and the number of a layer, never its name; 30 drawings), last view, tabs and recent picks per user, the last 200 alarms a sound was played for | for good | the user |
 
+#### 2.9.10 Two people at once (`modified`, `rev`)
+
 **Two people at once.** The service reads, changes and writes its own things under `store.editing()` (nothing is
 awaited while it is held). User groups, work schedules, the rules of XRules, data points (their name and unit), connectors, dashboards, alarm views, overlays, forums, maps, tile servers and assistants carry `modified`: the page sends
 the one it read, and a save over somebody else's newer state is 409 "… was changed by somebody else meanwhile. …"
 (`unchanged_since`); without `modified` it is taken. A thread carries `rev`, a post `rev` and `ticks` (2.5). Settings and Milestone's things but views (6.13) and
 calendars (6.17) go by the last save.
-
 
 ### 2.10 Sub services
 
