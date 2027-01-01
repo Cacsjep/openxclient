@@ -1,9 +1,9 @@
-// The XRules, connectors, data points and sounds as last read, for the tree and the page (xrules.js, xconnectors.js, xpoints.js, xsounds.js), their folder in the tree
+// The XRules, connectors, data points, sounds and the data storage as last read, for the tree and the page (xrules.js, xconnectors.js, xpoints.js, xsounds.js, xstorage.js), their folder in the tree
 // under "Rules and events", and what is done to a rule from the tree and the page alike. Read when the folder is first
 // opened or the page is, and again after every change; administrators only.
 import { get, put, del } from './api.js';
 import { S, readStore } from './state.js';
-import { byName, byNameOf, toast, treeNote } from './util.js';
+import { h, icon, byName, byNameOf, toast, treeNote } from './util.js';
 import { confirmDialog } from './ui.js';
 import { go } from './nav.js';
 import { copyOf, useTypes } from './xwords.js';
@@ -48,6 +48,17 @@ export const whenXSoundsChange = sounds.when;
 export const loadSounds = sounds.load;
 /** The first reading, for who only names a sound: null while it is read or after it failed. */
 export const needSounds = () => (sounds.missing ? sounds.load() : null);
+// The answer of "Data storage" whole: the stored data points and the limits. Every write answers it again.
+const storage = readStore(() => get('xrules/storage'), { onlyChanged: true });
+export const xstorage = () => storage.value;
+export const xstorageError = () => storage.error;
+export const whenXStorageChange = storage.when;
+export const loadStorage = storage.load;
+export const takeStorage = storage.put;
+/** The ids (small letters) of the data points whose values are kept, as last read. */
+export const storedIds = () => new Set((storage.value?.points || []).map((p) => String(p.id).toLowerCase()));
+/** The mark of a stored data point in a table: it leads to the page where that is set. */
+export const storedMark = (more = {}) => h('button', { class: 'link xr-stored', type: 'button', 'data-tip': 'Values are stored', 'aria-label': 'Values are stored', onclick: () => go('xrules/storage'), ...more }, icon('history'));
 export const xrulesList = () => rules.value;
 export const xrulesError = () => rules.error;
 export const xpointsList = () => points.value;
@@ -157,7 +168,7 @@ export const connectorsStale = () => (connectors.error ? `Not current: ${connect
 /** Of the icon of a connector: green while connected, red while not; plain until the first result and while that is not current. */
 export const connectorTone = (c) => (!c?.enabled ? 'off' : !c.state || connectors.error ? '' : c.state.ok ? 'ok' : 'bad');
 
-/** The folder "XRules": "Data points", "Connectors", "Sounds" and then the rules; one that is off is shown as a rule of Milestone that is off. */
+/** The folder "XRules": "Data points", "Data storage", "Connectors", "Sounds" and then the rules; one that is off is shown as a rule of Milestone that is off. */
 
 export function xrulesNode() {
   const list = rules.value;
@@ -176,6 +187,7 @@ export function xrulesNode() {
   const links = read ? read.map((c) => ({ key: `xrules/connectors/${c.id}`, kind: 'xconnector', title: c.name, icon: 'link', tone: connectorTone(c), why: c.state?.said, tip: [c.name, c.enabled ? connectorsStale() || c.state?.said : 'Switched off'].filter(Boolean).join('\n'), connector: c, ...(pointsOf(c).length ? { kids: pointsOf(c) } : {}) }))
     : connectors.error ? [failed('xrules/noconnectors', connectors.error)] : [];
   return { key: 'xrules', kind: 'xrfolder', title: 'XRules', icon: 'flow', kids: [{ key: 'xrules/points', kind: 'xpoints', title: 'Data points', icon: 'database', kids: data },
+    { key: 'xrules/storage', kind: 'xstorage', title: 'Data storage', icon: 'history' },
     { key: 'xrules/connectors', kind: 'xconnectors', title: 'Connectors', icon: 'link', kids: links },
     { key: 'xrules/sounds', kind: 'xsounds', title: 'Sounds', icon: 'sound' }, ...kids] };
 }

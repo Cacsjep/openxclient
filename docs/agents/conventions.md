@@ -142,6 +142,7 @@ some failed; the page must show them.
 | Connectors (4.5.15) | "Connector created" (`<name>: <host>:502`), "Connector changed" (`<name before>: name: "old" -> "new"; host: "a" -> "b"; port: 502 -> 503`; of a broker also encryption, untrusted certificate, user, status topic and "password changed", never the password), "Connector switched on" / "Connector switched off" (a change of nothing but the switch), "Connector deleted"; refused ones too. A test writes none. Of an SNMP connector: host, port, version, "community changed" (never the community) and trap port; a value of it in "Data point created" as `OID <oid>`, what a rule wrote to it as "SNMP written" (`<connector> (<host>:161) <oid>: 21.5`), counted as "Modbus written" is. |
 | Sounds of XRules (`api\xsounds.rs`) | "Sound added", "Sound renamed" (`name: "old" -> "new"`), "Sound deleted" (the name); refused ones too. Hearing one in the page writes none. |
 | Data points | "Data point created" (`<name>: value 0 cars`; a switch `<name>: off`, a text `<name>: text "…"`; a position `<name>: position 48.2082, 16.3738` or `<name>: no position yet`), "Data point changed" (`<name before>: name: "old" -> "new"; unit: "" -> "cars"; value: 0 -> 7`), "Data point value set" (only the value: `<name>: value: 0 -> 7`, `<name>: state: off -> on`, `<name>: text: "a" -> "b"`, `<name>: position: 48.2082, 16.3738 -> 48.21, 16.37`, before the first value `none -> …`), "Data point deleted" (`<name>`, with `; shown on Dashboard “X”, Map “Y”` where dashboards or maps show it). One of a connector with the name it is shown by: created `<connector> / <name>: unit 1, holding 5`, changed also `address: 5 -> 6`, `Modbus unit: 1 -> 2`; a position of a broker `topic <topic>, paths <lat>, <lon>`. A value a rule writes writes no entry. |
+| Data storage (`api\datastore.rs`) | "Data storage changed": `added: <point> (every minute), <point> (on change)`; `<point>: keep: every minute -> on change`; `at most: 2048 MB -> 4096 MB; kept: 365 days -> 30 days`; `<point>: no longer stored, history deleted` or `… kept`; refused ones too. A save that changes nothing writes none, nor does the service taking out the row of a deleted data point. |
 | AI Assistant | "Assistant added" (`<name>: <host>, "<model>", apiKey: (changed), untrusted certificate allowed`, the last two as they apply), "Assistant changed" (`<name before>: name: "old" -> "new"; address: "host" -> "host"` or `address changed`; `model`; `untrusted certificate: allowed / not allowed`; `apiKey: (changed)` or `(removed)`; `on -> off` or `off -> on`; last `used by: nobody -> Administrators, groups “A”, “B”, users “x”`, by names; "Assistant added" ends with `used by: …` and `on` as they apply), "Assistant removed" (`<name>: <host>`), "Assistant settings changed" (`answer and open things: off -> on; propose changes: …`). Of an address only the host. A save that changes nothing and a test write none; a turn writes none of its own (what a tool's route writes, it writes: a read of Milestone's logs, the question to the recording servers). A card of the assistant that is pressed writes the entries of the routes it sends to, each marked `via` "assistant" (a tag "Assistant" in the list, the column "Through" of the CSV), never words in the text; a failed item always has its entry: one that no route wrote gets a failed "Camera changed" / "Device changed" |
 
 #### 4.4.4 Entries: Viewing and Object Tools
@@ -1859,12 +1860,12 @@ crate), the following in `xengine\snmp.rs`.
 #### 4.5.16 The XRules page
 
 **XRules** (under "Rules and events", administrators only; `xrules.js`, `xstore.js`, `xdialog.js`, `xnode.js`, `xhelp.js`, `xbottom.js`,
-`xpoints.js`, `xwords.js`, `xcheck.js`, `xsecret.js`, the canvas `xcanvas.js` with `xadd.js`, styles `xr-` in `app.css`) is where rules of 4.5.15 are built
+`xpoints.js`, `xstorage.js`, `xwords.js`, `xcheck.js`, `xsecret.js`, the canvas `xcanvas.js` with `xadd.js`, styles `xr-` in `app.css`) is where rules of 4.5.15 are built
 and watched.
 
 ##### 4.5.16.a The tree, the page and the canvas
 
-- The rules are items of the tree (owner): the folder "XRules" holds "Data points", "Connectors" and then the rules in natural order,
+- The rules are items of the tree (owner): the folder "XRules" holds "Data points", "Data storage", "Connectors", "Sounds" and then the rules in natural order,
   one that is off as a switched-off rule of Milestone; no mark for a failed run. "Data points" holds the data points in
   natural order (icon of a switch for on or off, else of a data point). Menus: "New rule" on the folder; on a rule
   Switch on or off, Duplicate and Delete…; "New data point" on "Data points"; on a data point, as on its row of the
@@ -1872,7 +1873,7 @@ and watched.
   too (which shows no log: one heading, "No rules yet" with the button "New rule", or "No rule chosen"), and the toolbar of a rule has "Delete…" (of one never saved: discard it); "New data point" is in the cut-out beside the data points. Keys: `xrules` (the
   start), `xrules/<id>`, `xrules/new`, `xrules/add` (the menu's "New rule") and `xrules/copy/<id>` (a copy of that rule),
   which both become `xrules/new`,
-  `xrules/points`, `xrules/points/<id>` (that row marked and scrolled into view), `xrules/connectors` (their table), `xrules/connectors/<id>` (the page of one), `xrules/sounds` (their table); the page stays from one to another, so
+  `xrules/points`, `xrules/points/<id>` (that row marked and scrolled into view), `xrules/storage` (4.5.16.k), `xrules/connectors` (their table), `xrules/connectors/<id>` (the page of one), `xrules/sounds` (their table); the page stays from one to another, so
   its socket and the events that came in stay too.
 - The page: above, the chosen rule's toolbar (name, On and Off, one quiet line "3 nodes · last run 15.03. 07:45:
   Ran: 1 action ok", cut with the whole as tip, then Test, Save, Delete…) and the canvas as wide as the page,
@@ -2122,6 +2123,20 @@ and watched.
 - "A trap arrives" has the connector, "Trap OID" (empty: every trap) and up to 8 picked values as rows of name and OID; the picked values are offered
   wherever those of "MQTT message arrives" are. The most of an OID and a community (`SNMP`, `xcheck.js`) are the service's (`xsnmp.rs`), compared by
   `tools\xrules-check.mjs`.
+
+##### 4.5.16.k Data storage
+
+- The tree node "Data storage" (key `xrules/storage`) stands after "Data points" and has no kids. Its menu and the
+  smart bar ("Add data points to the storage") have "Add data points…"; the cut-out has the search and that button.
+- Above the table: how full the store is, as text and a bar, since when and for how long values are kept, and "Limits…",
+  a dialog of the size (GB) and the time (days). A limit below what is stored shows the service's sentence and asks
+  before it is sent again with `confirm`.
+- The table: data point (leads to it), Kind, Keep, Stored (values), Oldest value, "Remove…". Keep is a select in the row
+  and is stored at once; these writes go one after another, each with the `rev` of the last answer. After a refusal the
+  state is read again. "Add data points…" is the one picker with several ticked, those stored already left out.
+- "Remove…" asks whether what was stored stays until the limits remove it or is deleted now.
+- A stored data point carries the mark "Values are stored" in the table of data points and in a connector's table of
+  points; it leads to this page, nothing is set there.
 
 #### 4.5.17 Data point overlays
 

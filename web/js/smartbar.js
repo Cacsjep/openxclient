@@ -27,6 +27,7 @@ import { needXRules, whenXRulesChange, whenXPointsChange, whenXConnectorsChange 
 import { editPoint } from './xpoints.js';
 import { editConnector } from './xconnectors.js';
 import { addSound } from './xsounds.js';
+import { addStored } from './xstorage.js';
 import { kindIcon } from './maps.js';
 import { formDialog, momentField } from './ui.js';
 import { AI, ask, attachTalk, chooseEntry, chosenEntry, forgetTalk, offer, offeredEntries, outsideMark, readEntries, talking, talkNode, talkRows, stepTurn, thingNamed, turnSeen, turnTo, working } from './assistant.js';
@@ -119,7 +120,7 @@ function configItems() {
         : n.kind === 'devgroup' ? 'devgroup' : n.kind === 'server' ? 'server' : n.kind === 'group' ? 'usergroup'
           : n.kind === 'status' ? (n.key === 'overview' ? 'page' : 'recorder') : n.kind === 'rxitem' ? n.rxKind
             : n.kind === 'xrule' || n.kind === 'xpoint' || n.kind === 'xconnector' ? n.kind
-            : ['page', 'roles', 'groups', 'works', 'devkind', 'rxkind', 'serverfolder', 'fogroup', 'xrfolder', 'xpoints', 'xconnectors', 'xsounds', 'dashboards', 'dash', 'alarmviews', 'alarmview', 'overlays', 'overlay', 'forums', 'forum', 'mapsroot', 'maplist', 'tiles'].includes(n.kind) || (n.kind === 'category' && n.key.startsWith('users:'))
+            : ['page', 'roles', 'groups', 'works', 'devkind', 'rxkind', 'serverfolder', 'fogroup', 'xrfolder', 'xpoints', 'xconnectors', 'xsounds', 'xstorage', 'dashboards', 'dash', 'alarmviews', 'alarmview', 'overlays', 'overlay', 'forums', 'forum', 'mapsroot', 'maplist', 'tiles'].includes(n.kind) || (n.kind === 'category' && n.key.startsWith('users:'))
               || (n.kind === 'category' && !path.length && (n.key !== 'system' || S.admin)) ? 'page' : null; // an area's own page (areas.js)
       if (kind) {
         const id = kind === 'cam' ? n.camera?.id : kind === 'user' ? n.user?.sid : n.key;
@@ -256,6 +257,7 @@ function commands() {
       S.admin && cmd('New XRule', ic('plus'), () => go('xrules/add'), 'add create rule automation'),
       S.admin && cmd('New data point', ic('plus'), () => editPoint(null), 'add create value xrules'),
       S.admin && cmd('Add sound', ic('plus'), () => addSound(), 'add upload new sound audio speaker wav mp3 xrules'),
+      S.admin && cmd('Add data points to the storage', ic('plus'), () => addStored(), 'store keep history values data storage chart xrules'),
       S.admin && cmd('New connector', ic('plus'), () => editConnector(null), 'add create modbus mqtt opc ua opcua snmp broker device server email smtp mail xrules'),
     ].filter(Boolean).map((x) => ({ ...x, typed: true })),
     S.docs ? cmd('Documentation', ic('help'), () => window.open('docs/index.html', '_blank', 'noopener'), 'help manual') : null,

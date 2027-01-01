@@ -10,11 +10,13 @@
 //! memory and written when its five minutes are over, so a hard end of the service loses at most those. The file has an upper end (`maxMb` of the setting `statistics`, 1 GB by default): the oldest go first.
 //! While statistics are kept the system status is read all the time, not only while somebody looks at it, and every
 //! enabled camera is asked once an hour how far back its recordings reach (`Spans`).
+//! The store of series (`Statistics`) also keeps the history of data points, as an instance of its own with its
+//! own file and `Keeping` (`datastore.rs`).
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -32,6 +34,10 @@ pub const MIDDLE_FOR: i64 = 30 * 86400;
 pub const DEFAULT_MB: u64 = 1024;
 pub const MB_LEAST: u64 = 100;
 pub const MB_MOST: u64 = 100 * 1024;
+/// Rows of points one step of `forget` deletes at most.
+const FORGET_ROWS: i64 = 50_000;
+/// Free pages one step of `forget` gives back at most.
+const FORGET_PAGES: u32 = 2000;
 /// Kinds of Milestone requests kept apart in one window; more are not counted by kind.
 const RECORDERS_AT_MOST: usize = 500;
 /// The failover servers are read this often, to know which recording server one stands in for.
@@ -190,12 +196,14 @@ pub enum Val {
     Hist(Hist),
 }
 
-/// One value of a series. `fine`: written every 30 s too.
+/// One value of a series. `fine`: written as a point of the finest fineness.
 #[derive(Debug, Clone)]
 pub struct Point {
     pub key: String,
     pub label: String,
     pub fine: bool,
+    /// Added to the 5-minute and hourly point of its series.
+    pub sums: bool,
     pub val: Val,
 }
 
@@ -209,12 +217,12 @@ pub struct Sample {
 impl Sample {
     fn gauge(&mut self, key: impl Into<String>, label: impl Into<String>, fine: bool, v: f64) {
         if v.is_finite() {
-            self.points.push(Point { key: key.into(), label: label.into(), fine, val: Val::Gauge(v) });
+            self.points.push(Point { key: key.into(), label: label.into(), fine, sums: true, val: Val::Gauge(v) });
         }
     }
 
     fn hist(&mut self, key: impl Into<String>, label: impl Into<String>, fine: bool, h: Hist) {
-        self.points.push(Point { key: key.into(), label: label.into(), fine, val: Val::Hist(h) });
+        self.points.push(Point { key: key.into(), label: label.into(), fine, sums: true, val: Val::Hist(h) });
     }
 }
 
@@ -239,6 +247,20 @@ impl Settings {
 
 // ---------- the store
 
+/// What an instance of the store keeps, and how it is named in the log.
+#[derive(Clone, Copy, Debug)]
+pub struct Keeping {
+    /// As the log lines name it: "statistics", "data storage".
+    pub name: &'static str,
+    /// Seconds of the finest points: what `Point::fine` is written at. Less than 300.
+    pub fine: i64,
+    /// The finest points are kept this long, the 5-minute ones this long, in seconds.
+    pub fine_for: i64,
+    pub middle_for: i64,
+    /// Everything older than this goes, in seconds; none: only the size ends it.
+    pub all_for: Option<i64>,
+}
+
 /// Running aggregate of a 5-minute or hourly point: kept here while its five minutes run and written when they
 /// are over (`settle`), so what a hard end of the service loses is at most those five minutes. It holds the
 /// whole point, also what the file had of it (`stored`), so writing it replaces the row.
@@ -249,6 +271,8 @@ struct Acc {
     sum: f64,
     lo: f64,
     hi: f64,
+    /// The value written last.
+    last: f64,
     hist: Hist,
     /// Answer times (`hist`), not a value.
     timed: bool,
@@ -260,9 +284,9 @@ impl Acc {
     fn put(&self, c: &Connection, id: i64, res: i64) -> rusqlite::Result<()> {
         let mut q = c.prepare_cached(PUT)?;
         if self.timed {
-            q.execute(params![id, res, self.t, self.hist.total() as f64, Option::<f64>::None, f64::from(self.hist.max), self.hist.bytes(), self.n])
+            q.execute(params![id, res, self.t, self.hist.total() as f64, Option::<f64>::None, f64::from(self.hist.max), self.hist.bytes(), self.n, Option::<f64>::None])
         } else {
-            q.execute(params![id, res, self.t, self.sum / f64::from(self.n.max(1)), self.lo, self.hi, Option::<Vec<u8>>::None, self.n])
+            q.execute(params![id, res, self.t, self.sum / f64::from(self.n.max(1)), self.lo, self.hi, Option::<Vec<u8>>::None, self.n, self.last])
         }
         .map(|_| ())
     }
@@ -272,9 +296,9 @@ impl Acc {
         let n = f64::from(self.n.max(1));
         if self.timed {
             let v = self.hist.total() as f64;
-            Row { t: self.t, v, lo: v, hi: f64::from(self.hist.max), hist: Some(self.hist.clone()), n }
+            Row { t: self.t, v, lo: v, hi: f64::from(self.hist.max), last: v, hist: Some(self.hist.clone()), n }
         } else {
-            Row { t: self.t, v: self.sum / n, lo: self.lo, hi: self.hi, hist: None, n }
+            Row { t: self.t, v: self.sum / n, lo: self.lo, hi: self.hi, last: self.last, hist: None, n }
         }
     }
 }
@@ -315,12 +339,15 @@ struct Db {
 pub struct Statistics {
     path: PathBuf,
     db: Mutex<Db>,
+    keeping: Keeping,
+    /// `Keeping::all_for` as it is now (`keep_for`); negative: only the size ends it.
+    all_for: AtomicI64,
 }
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS series(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS points(series INTEGER NOT NULL, res INTEGER NOT NULL, t INTEGER NOT NULL, v REAL, lo REAL, hi REAL, hist BLOB, n INTEGER, PRIMARY KEY(series, res, t)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS points(series INTEGER NOT NULL, res INTEGER NOT NULL, t INTEGER NOT NULL, v REAL, lo REAL, hi REAL, hist BLOB, n INTEGER, last REAL, PRIMARY KEY(series, res, t)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS states(series INTEGER NOT NULL, t INTEGER NOT NULL, v TEXT NOT NULL, PRIMARY KEY(series, t)) WITHOUT ROWID;
 ";
 
@@ -332,6 +359,8 @@ struct Row {
     v: f64,
     lo: f64,
     hi: f64,
+    /// The value written last into the point; `v` where the file has none.
+    pub last: f64,
     hist: Option<Hist>,
     /// Samples behind the point: 1 for a point of 30 s.
     n: f64,
@@ -345,8 +374,25 @@ impl Row {
 }
 
 impl Statistics {
+    /// The statistics of the page Statistics.
     pub fn new(path: PathBuf) -> Statistics {
-        Statistics { path, db: Mutex::new(Db::default()) }
+        Statistics::with(path, Keeping { name: "statistics", fine: EVERY, fine_for: FINE_FOR, middle_for: MIDDLE_FOR, all_for: None })
+    }
+
+    /// An instance with a file of its own.
+    pub fn with(path: PathBuf, keeping: Keeping) -> Statistics {
+        let all_for = AtomicI64::new(keeping.all_for.map_or(-1, |s| s.max(0)));
+        Statistics { path, db: Mutex::new(Db::default()), keeping, all_for }
+    }
+
+    /// Changes how long everything is kept; the next `prune` goes by it.
+    pub fn keep_for(&self, all_for: Option<i64>) {
+        self.all_for.store(all_for.map_or(-1, |s| s.max(0)), Relaxed);
+    }
+
+    /// The part of `log::trouble` for this instance: one word, as a line of the log has it.
+    fn log_part(&self) -> String {
+        self.keeping.name.replace(' ', "")
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Db> {
@@ -362,10 +408,12 @@ impl Statistics {
                 c.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")?;
                 c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
                 c.execute_batch(SCHEMA)?;
-                // A file of a build before `n` (samples behind a point) was there.
-                let has_n: bool = c.query_row("SELECT COUNT(*) FROM pragma_table_info('points') WHERE name = 'n'", [], |r| r.get::<_, i64>(0))? > 0;
-                if !has_n {
-                    c.execute_batch("ALTER TABLE points ADD COLUMN n INTEGER;")?;
+                // A file of a build before `n` (samples behind a point) or `last` (the value written last) was there.
+                for (column, kind) in [("n", "INTEGER"), ("last", "REAL")] {
+                    let has: bool = c.query_row("SELECT COUNT(*) FROM pragma_table_info('points') WHERE name = ?1", params![column], |r| r.get::<_, i64>(0))? > 0;
+                    if !has {
+                        c.execute_batch(&format!("ALTER TABLE points ADD COLUMN {column} {kind};"))?;
+                    }
                 }
                 Ok(c)
             };
@@ -376,7 +424,7 @@ impl Statistics {
                 }
                 Err(e) if !db.failed_said => {
                     db.failed_said = true;
-                    crate::error!("the statistics cannot be kept {} {}", crate::log::kv("file", &self.path.display().to_string()), crate::log::kv("said", &e.to_string()));
+                    crate::error!("the {} cannot be kept {} {}", self.keeping.name, crate::log::kv("file", &self.path.display().to_string()), crate::log::kv("said", &e.to_string()));
                 }
                 Err(_) => {}
             }
@@ -425,24 +473,25 @@ impl Statistics {
         let Some(o) = db.conn.as_mut() else { return };
         match Self::settle(o) {
             Ok(()) => o.acc.clear(),
-            Err(e) => crate::error!("the running statistics were not written {}", crate::log::kv("said", &e.to_string())),
+            Err(e) => crate::error!("the running {} were not written {}", self.keeping.name, crate::log::kv("said", &e.to_string())),
         }
     }
 
-    /// Writes one sample taken at `at` (seconds since 1970, a multiple of `EVERY`).
+    /// Writes one sample taken at `at` (seconds since 1970, a multiple of the instance's fine seconds).
     pub fn write(&self, at: i64, sample: Sample) {
         let mut db = self.lock();
         if self.open(&mut db).is_none() {
             return;
         }
-        if let Err(e) = Self::write_in(&mut db, at, sample) {
-            crate::log::trouble("statistics", "write", &format!("statistics not written {}", crate::log::kv("said", &e.to_string())));
+        let (name, part) = (self.keeping.name, self.log_part());
+        if let Err(e) = Self::write_in(&mut db, self.keeping.fine, at, sample) {
+            crate::log::trouble(&part, "write", &format!("{name} not written {}", crate::log::kv("said", &e.to_string())));
         } else {
-            crate::log::recovered("statistics", "write", "statistics written");
+            crate::log::recovered(&part, "write", &format!("{name} written"));
         }
     }
 
-    fn write_in(db: &mut Db, at: i64, sample: Sample) -> rusqlite::Result<()> {
+    fn write_in(db: &mut Db, fine: i64, at: i64, sample: Sample) -> rusqlite::Result<()> {
         let five = at - at.rem_euclid(300);
         if db.five != Some(five) {
             // Other five minutes than the last sample's (later, or earlier when the clock was set back): the
@@ -464,7 +513,10 @@ impl Statistics {
                 let id = Self::series_id(db, &p.key, &p.label, at)?;
                 let Some(Open { conn: c, acc }) = db.conn.as_mut() else { break };
                 if p.fine {
-                    put(c, id, at, &p.val)?;
+                    put(c, id, fine, at, &p.val)?;
+                }
+                if !p.sums {
+                    continue;
                 }
                 for res in [300, 3600] {
                     let t = at - at.rem_euclid(res);
@@ -480,6 +532,7 @@ impl Statistics {
                             a.sum += v;
                             a.lo = a.lo.min(*v);
                             a.hi = a.hi.max(*v);
+                            a.last = *v;
                         }
                         Val::Hist(h) => {
                             a.hist.merge(h);
@@ -564,10 +617,15 @@ impl Statistics {
         c.execute("INSERT INTO pad VALUES (zeroblob(?1))", params![bytes as i64]).unwrap();
     }
 
-    /// What is too old for its fineness goes, then the oldest of all while the file is over `max_bytes`.
+    /// What is too old for its fineness goes, then the oldest of all while it is older than `all_for` or the file
+    /// is over `max_bytes`.
     /// Each step is one transaction and lets the lock go after it, so that a sample or a reading waits for one
     /// step only, never for the whole work.
     pub fn prune(&self, now: i64, max_bytes: u64) {
+        let Keeping { name, fine, fine_for, middle_for, .. } = self.keeping;
+        // What is older than this goes whatever the size.
+        let all_for = self.all_for.load(Relaxed);
+        let old = (all_for >= 0).then(|| now.saturating_sub(all_for));
         // One step under the lock, in a transaction: `Ok(false)` when there is nothing more to do.
         let step = |work: &dyn Fn(&Connection) -> rusqlite::Result<bool>| -> rusqlite::Result<bool> {
             let mut db = self.lock();
@@ -592,25 +650,31 @@ impl Statistics {
             for part in ids.chunks(200) {
                 step(&|c| {
                     for id in part {
-                        c.execute("DELETE FROM points WHERE series = ?1 AND res = ?2 AND t < ?3", params![id, EVERY, now - FINE_FOR])?;
-                        c.execute("DELETE FROM points WHERE series = ?1 AND res = 300 AND t < ?2", params![id, now - MIDDLE_FOR])?;
+                        c.execute("DELETE FROM points WHERE series = ?1 AND res = ?2 AND t < ?3", params![id, fine, now - fine_for])?;
+                        c.execute("DELETE FROM points WHERE series = ?1 AND res = 300 AND t < ?2", params![id, now - middle_for])?;
                     }
                     Ok(true)
                 })?;
             }
-            let mut days = 0;
+            // `smaller`: the days the size took, which the log names; what only its age took is as it should be.
+            let (mut days, mut smaller) = (0, 0);
             while days < 400 {
+                let by_age = std::cell::Cell::new(false);
                 let more = step(&|c| {
                     let since: i64 = c.query_row("SELECT value FROM meta WHERE key = 'since'", [], |r| r.get::<_, String>(0)).optional()?.and_then(|t| t.parse().ok()).unwrap_or(now);
-                    if used(c) <= max_bytes || since >= now - EVERY {
+                    let full = used(c) > max_bytes;
+                    let aged = old.filter(|old| since < *old);
+                    if (!full && aged.is_none()) || since >= now - fine {
                         return Ok(false);
                     }
-                    let cut = (since + 86400).min(now);
+                    by_age.set(!full);
+                    // For its age alone nothing newer than that goes.
+                    let cut = (since + 86400).min(aged.filter(|_| !full).unwrap_or(now));
                     // By series, as the key of `points` begins with it (a delete by time alone reads the whole table); the ids are
                     // read here, so that a series made since the loop began is pruned too.
                     let ids: Vec<i64> = c.prepare("SELECT id FROM series")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
                     for id in ids {
-                        for res in [EVERY, 300, 3600] {
+                        for res in [fine, 300, 3600] {
                             c.execute("DELETE FROM points WHERE series = ?1 AND res = ?2 AND t < ?3", params![id, res, cut])?;
                         }
                     }
@@ -622,23 +686,24 @@ impl Statistics {
                 if !more {
                     break;
                 }
-                // Out of the transaction: the pages freed are given back, so that the size reads right.
-                let mut db = self.lock();
-                if let Some(c) = self.open(&mut db) {
-                    c.execute_batch("PRAGMA incremental_vacuum;")?;
-                }
+                // Out of the transaction: the pages freed are given back, so that the file gets smaller.
+                self.give_back()?;
                 days += 1;
+                if !by_age.get() {
+                    smaller += 1;
+                }
             }
+            self.give_back()?;
             let mut db = self.lock();
             if let Some(c) = self.open(&mut db) {
-                c.execute_batch("PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);")?;
+                c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
             }
-            Ok(days)
+            Ok(smaller)
         })();
         match pruned {
-            Ok(days) if days > 0 => crate::info!("statistics made smaller days={days} {}", crate::log::kv("bytes", &self.usage().0.to_string())),
+            Ok(days) if days > 0 => crate::info!("{name} made smaller days={days} {}", crate::log::kv("bytes", &self.usage().0.to_string())),
             Ok(_) => {}
-            Err(e) => crate::log::trouble("statistics", "prune", &format!("statistics not made smaller {}", crate::log::kv("said", &e.to_string()))),
+            Err(e) => crate::log::trouble(&self.log_part(), "prune", &format!("{name} not made smaller {}", crate::log::kv("said", &e.to_string()))),
         }
     }
 
@@ -649,10 +714,130 @@ impl Statistics {
         for end in ["", "-wal", "-shm"] {
             let file = PathBuf::from(format!("{}{end}", self.path.display()));
             if file.exists() {
-                std::fs::remove_file(&file).map_err(|e| format!("The statistics could not be deleted: {e}"))?;
+                std::fs::remove_file(&file).map_err(|e| format!("The {} could not be deleted: {e}", self.keeping.name))?;
             }
         }
         Ok(())
+    }
+
+    // ---------- the series of an instance
+
+    /// Runs `work` on the file under the lock. While there is no file, none is made and the answer is empty.
+    fn with_file<T: Default>(&self, work: impl FnOnce(&Open) -> rusqlite::Result<T>) -> Result<T, String> {
+        let mut db = self.lock();
+        if !self.path.exists() {
+            return Ok(T::default());
+        }
+        let Some(c) = self.open(&mut db) else { return Err(format!("the {} cannot be opened", self.keeping.name)) };
+        work(c).map_err(|e| self.failed(e))
+    }
+
+    fn failed(&self, e: rusqlite::Error) -> String {
+        format!("the {} did not answer: {e}", self.keeping.name)
+    }
+
+    /// The keys of every series in the file.
+    pub fn keys(&self) -> Result<Vec<String>, String> {
+        self.with_file(|c| {
+            let mut q = c.prepare("SELECT key FROM series ORDER BY key")?;
+            let rows = q.query_map([], |r| r.get(0))?;
+            rows.collect()
+        })
+    }
+
+    /// How many points and states the series whose key begins with `prefix` hold together, and the time of the oldest
+    /// value among them: as the file has them, without the running points that are not written yet. A 5-minute or
+    /// hourly point begins before the values in it: it names an older time only when it ended before the oldest
+    /// that is known otherwise (its finer points are gone).
+    pub fn size_of(&self, prefix: &str) -> Result<(u64, Option<i64>), String> {
+        let (mut rows, mut oldest) = (0u64, None::<i64>);
+        // The lock is taken for one series at a time.
+        for (id, _, _) in self.with_file(|c| Self::series(c, prefix))? {
+            // Of the states, then of the points of each fineness, the finest first: how many and the first time.
+            let found: Vec<(i64, i64, Option<i64>)> = self.with_file(|c| {
+                let mut found = vec![c.query_row("SELECT 0, COUNT(*), MIN(t) FROM states WHERE series = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?];
+                let mut q = c.prepare_cached("SELECT res, COUNT(*), MIN(t) FROM points WHERE series = ?1 GROUP BY res ORDER BY res")?;
+                found.extend(q.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?);
+                Ok(found)
+            })?;
+            for (res, n, first) in found {
+                rows = rows.saturating_add(u64::try_from(n).unwrap_or(0));
+                let Some(first) = first else { continue };
+                let long = if res > self.keeping.fine { res } else { 0 };
+                if oldest.is_none_or(|known| first.saturating_add(long) <= known) {
+                    oldest = Some(first);
+                }
+            }
+        }
+        Ok((rows, oldest))
+    }
+
+    /// What memory holds of the series under `prefix` is dropped, their running points unwritten.
+    fn let_go(db: &mut Db, prefix: &str, series: &[(i64, String, String)]) {
+        if let Some(o) = db.conn.as_mut() {
+            let ids: HashSet<i64> = series.iter().map(|(id, _, _)| *id).collect();
+            o.acc.retain(|(id, _), _| !ids.contains(id));
+        }
+        db.ids.retain(|key, _| !key.starts_with(prefix));
+        db.states.retain(|key, _| !key.starts_with(prefix));
+    }
+
+    /// Deletes the series whose key begins with `prefix` with everything they hold, a piece at a time with the lock
+    /// let go between. The caller stops writing them first: a sample between two pieces names a series again.
+    pub fn forget(&self, prefix: &str) -> Result<(), String> {
+        let series = self.with_file(|c| Self::series(c, prefix))?;
+        Self::let_go(&mut self.lock(), prefix, &series);
+        for (id, _, _) in &series {
+            for res in [self.keeping.fine, 300, 3600] {
+                // Whole pieces only: the rest goes with the series.
+                loop {
+                    let more = self.with_file(|c| {
+                        let end: Option<i64> = c.query_row("SELECT t FROM points WHERE series = ?1 AND res = ?2 ORDER BY t LIMIT 1 OFFSET ?3", params![id, res, FORGET_ROWS - 1], |r| r.get(0)).optional()?;
+                        if let Some(end) = end {
+                            c.execute("DELETE FROM points WHERE series = ?1 AND res = ?2 AND t <= ?3", params![id, res, end])?;
+                        }
+                        Ok(end.is_some())
+                    })?;
+                    if !more {
+                        break;
+                    }
+                }
+            }
+        }
+        for one in &series {
+            let id = one.0;
+            let mut db = self.lock();
+            let Some(c) = self.open(&mut db) else { return Err(format!("the {} cannot be opened", self.keeping.name)) };
+            (|| -> rusqlite::Result<()> {
+                let t = c.unchecked_transaction()?;
+                t.execute("DELETE FROM points WHERE series = ?1", params![id])?;
+                t.execute("DELETE FROM states WHERE series = ?1", params![id])?;
+                t.execute("DELETE FROM series WHERE id = ?1", params![id])?;
+                t.commit()
+            })()
+            .map_err(|e| self.failed(e))?;
+            // Under the same lock: the id of a deleted series may be given to the next new one.
+            Self::let_go(&mut db, prefix, std::slice::from_ref(one));
+        }
+        self.give_back().map_err(|e| self.failed(e))
+    }
+
+    /// Gives the pages nothing uses back to the disk, some at a time with the lock let go between. The pragma
+    /// gives back one page at each step, so it is stepped to its end.
+    fn give_back(&self) -> rusqlite::Result<()> {
+        loop {
+            let mut db = self.lock();
+            let Some(c) = self.open(&mut db) else { return Ok(()) };
+            let mut q = c.prepare(&format!("PRAGMA incremental_vacuum({FORGET_PAGES})"))?;
+            let mut rows = q.query([])?;
+            let mut freed = 0;
+            while rows.next()?.is_some() {
+                freed += 1;
+            }
+            if freed < FORGET_PAGES {
+                return Ok(());
+            }
+        }
     }
 
     // ---------- reading
@@ -660,14 +845,15 @@ impl Statistics {
     /// The points of a series as they are in the file, and its running point as it is in memory: whoever reads
     /// reads here, so nobody sees whether the last five minutes are written yet.
     fn read_rows(c: &Open, id: i64, res: i64, from: i64, to: i64) -> rusqlite::Result<Vec<Row>> {
-        let mut q = c.prepare_cached("SELECT t, v, lo, hi, hist, n FROM points WHERE series = ?1 AND res = ?2 AND t >= ?3 AND t < ?4 ORDER BY t")?;
+        let mut q = c.prepare_cached("SELECT t, v, lo, hi, hist, n, last FROM points WHERE series = ?1 AND res = ?2 AND t >= ?3 AND t < ?4 ORDER BY t")?;
         let rows = q.query_map(params![id, res, from, to], |r| {
             let v: Option<f64> = r.get(1)?;
             let lo: Option<f64> = r.get(2)?;
             let hi: Option<f64> = r.get(3)?;
             let hist: Option<Vec<u8>> = r.get(4)?;
             let n: Option<i64> = r.get(5)?;
-            Ok(Row { t: r.get(0)?, v: v.unwrap_or(0.0), lo: lo.or(v).unwrap_or(0.0), hi: hi.or(v).unwrap_or(0.0), hist: hist.as_deref().and_then(Hist::from_bytes), n: n.unwrap_or(1).max(1) as f64 })
+            let last: Option<f64> = r.get(6)?;
+            Ok(Row { t: r.get(0)?, v: v.unwrap_or(0.0), lo: lo.or(v).unwrap_or(0.0), hi: hi.or(v).unwrap_or(0.0), last: last.or(v).unwrap_or(0.0), hist: hist.as_deref().and_then(Hist::from_bytes), n: n.unwrap_or(1).max(1) as f64 })
         })?;
         let mut rows: Vec<Row> = rows.collect::<rusqlite::Result<_>>()?;
         if let Some(a) = c.acc.get(&(id, res)).filter(|a| a.t >= from && a.t < to) {
@@ -850,29 +1036,30 @@ fn used(c: &Connection) -> u64 {
 
 /// The running sums of a point as stored, or empty.
 fn stored(c: &Connection, id: i64, res: i64, t: i64) -> rusqlite::Result<Acc> {
-    let mut q = c.prepare_cached("SELECT v, lo, hi, hist, n FROM points WHERE series = ?1 AND res = ?2 AND t = ?3")?;
+    let mut q = c.prepare_cached("SELECT v, lo, hi, hist, n, last FROM points WHERE series = ?1 AND res = ?2 AND t = ?3")?;
     let found = q.query_row(params![id, res, t], |r| {
         let (v, lo, hi): (Option<f64>, Option<f64>, Option<f64>) = (r.get(0)?, r.get(1)?, r.get(2)?);
         let hist: Option<Vec<u8>> = r.get(3)?;
         let n: Option<i64> = r.get(4)?;
         let n = u32::try_from(n.unwrap_or(1).max(1)).unwrap_or(1);
+        let last: Option<f64> = r.get(5)?;
         Ok(match hist.as_deref().and_then(Hist::from_bytes) {
-            Some(hist) => Acc { t, n, sum: 0.0, lo: f64::MAX, hi: f64::MIN, hist, timed: true, unwritten: false },
-            None => Acc { t, n, sum: v.unwrap_or(0.0) * f64::from(n), lo: lo.or(v).unwrap_or(f64::MAX), hi: hi.or(v).unwrap_or(f64::MIN), hist: Hist::default(), timed: false, unwritten: false },
+            Some(hist) => Acc { t, n, sum: 0.0, lo: f64::MAX, hi: f64::MIN, last: 0.0, hist, timed: true, unwritten: false },
+            None => Acc { t, n, sum: v.unwrap_or(0.0) * f64::from(n), lo: lo.or(v).unwrap_or(f64::MAX), hi: hi.or(v).unwrap_or(f64::MIN), last: last.or(v).unwrap_or(0.0), hist: Hist::default(), timed: false, unwritten: false },
         })
     }).optional()?;
-    Ok(found.unwrap_or(Acc { t, n: 0, sum: 0.0, lo: f64::MAX, hi: f64::MIN, hist: Hist::default(), timed: false, unwritten: false }))
+    Ok(found.unwrap_or(Acc { t, n: 0, sum: 0.0, lo: f64::MAX, hi: f64::MIN, last: 0.0, hist: Hist::default(), timed: false, unwritten: false }))
 }
 
-const PUT: &str = "INSERT OR REPLACE INTO points(series, res, t, v, lo, hi, hist, n) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
+const PUT: &str = "INSERT OR REPLACE INTO points(series, res, t, v, lo, hi, hist, n, last) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
 
-/// One value as its point of 30 s (a running point: `Acc::put`).
-fn put(c: &Connection, id: i64, t: i64, val: &Val) -> rusqlite::Result<()> {
+/// One value as its point of the finest fineness (a running point: `Acc::put`). Its last value is its `v`.
+fn put(c: &Connection, id: i64, res: i64, t: i64, val: &Val) -> rusqlite::Result<()> {
     let mut q = c.prepare_cached(PUT)?;
     let none = Option::<f64>::None;
     match val {
-        Val::Gauge(v) => q.execute(params![id, EVERY, t, v, none, none, Option::<Vec<u8>>::None, 1]),
-        Val::Hist(h) => q.execute(params![id, EVERY, t, h.total() as f64, none, f64::from(h.max), h.bytes(), 1]),
+        Val::Gauge(v) => q.execute(params![id, res, t, v, none, none, Option::<Vec<u8>>::None, 1, none]),
+        Val::Hist(h) => q.execute(params![id, res, t, h.total() as f64, none, f64::from(h.max), h.bytes(), 1, none]),
     }
     .map(|_| ())
 }
@@ -1015,6 +1202,8 @@ impl Frame {
                     m.v += if r.hist.is_none() { r.total() } else { r.v };
                     m.lo = m.lo.min(r.lo);
                     m.hi = m.hi.max(r.hi);
+                    // Rows come oldest first.
+                    m.last = r.last;
                     if let (Some(a), Some(b)) = (m.hist.as_mut(), r.hist.as_ref()) {
                         a.merge(b);
                     }
@@ -1853,12 +2042,19 @@ fn failover_hosts(all: &Value) -> Vec<(String, String)> {
 mod tests {
     use super::*;
 
-    fn temp(name: &str) -> Statistics {
+    fn temp_file(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("oxc-stats-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        Statistics::new(dir.join("statistics.db"))
+        dir.join("statistics.db")
     }
+
+    fn temp(name: &str) -> Statistics {
+        Statistics::new(temp_file(name))
+    }
+
+    /// An instance with points of any second, kept long enough that only `all_for` and the size take them.
+    const SECONDS: Keeping = Keeping { name: "data storage", fine: 1, fine_for: 30 * 86400, middle_for: 30 * 86400, all_for: None };
 
     fn hist(times: &[u64]) -> Hist {
         let mut h = Hist::default();
@@ -1882,7 +2078,20 @@ mod tests {
     }
 
     fn point(key: &str, fine: bool, v: f64) -> Point {
-        Point { key: key.into(), label: key.into(), fine, val: Val::Gauge(v) }
+        Point { key: key.into(), label: key.into(), fine, sums: true, val: Val::Gauge(v) }
+    }
+
+    /// A point of the finest fineness only.
+    fn raw(key: &str, v: f64) -> Point {
+        Point { sums: false, ..point(key, true, v) }
+    }
+
+    /// Time and last value of the points of a series as a reading sees them.
+    fn lasts(s: &Statistics, key: &str, res: i64) -> Vec<(i64, f64)> {
+        let db = s.lock();
+        let c = db.conn.as_ref().unwrap();
+        let id = c.query_row("SELECT id FROM series WHERE key = ?1", [key], |r| r.get::<_, i64>(0)).unwrap();
+        Statistics::read_rows(c, id, res, 0, i64::MAX).unwrap().iter().map(|r| (r.t, r.last)).collect()
     }
 
     #[test]
@@ -2082,7 +2291,7 @@ mod tests {
     #[test]
     fn the_worst_state_within_a_point_counts_and_names_who_had_it() {
         let frame = Frame { from: 0, to: 300, res: 30, step: 100 };
-        let alive: Vec<Row> = [0, 100, 200].iter().map(|t| Row { t: *t, v: 1.0, lo: 1.0, hi: 1.0, hist: None, n: 1.0 }).collect();
+        let alive: Vec<Row> = [0, 100, 200].iter().map(|t| Row { t: *t, v: 1.0, lo: 1.0, hi: 1.0, last: 1.0, hist: None, n: 1.0 }).collect();
         let entities = vec![
             ("cam:a".to_string(), "Gate".to_string(), vec![(0, "on".to_string()), (150, "off".to_string()), (160, "on".to_string())]),
             ("cam:b".to_string(), "Yard".to_string(), vec![(0, "on".to_string())]),
@@ -2096,7 +2305,7 @@ mod tests {
     #[test]
     fn a_point_where_every_state_is_unknown_is_null_and_not_a_count_of_nothing_offline() {
         let frame = Frame { from: 0, to: 200, res: 30, step: 100 };
-        let alive: Vec<Row> = [0, 100].iter().map(|t| Row { t: *t, v: 1.0, lo: 1.0, hi: 1.0, hist: None, n: 1.0 }).collect();
+        let alive: Vec<Row> = [0, 100].iter().map(|t| Row { t: *t, v: 1.0, lo: 1.0, hi: 1.0, last: 1.0, hist: None, n: 1.0 }).collect();
         let entities = vec![
             ("cam:a".to_string(), "Gate".to_string(), vec![(0, "unk".to_string())]),
             ("cam:b".to_string(), "Yard".to_string(), vec![(0, "unk".to_string()), (100, "on".to_string())]),
@@ -2126,7 +2335,7 @@ mod tests {
     #[test]
     fn the_time_without_a_sample_is_what_the_points_leave_free_but_not_the_newest_minute_or_one_late_sample() {
         let frame = Frame { from: 0, to: 300, res: 30, step: 30 };
-        let alive: Vec<Row> = [0, 60, 150].iter().map(|t| Row { t: *t, v: 1.0, lo: 1.0, hi: 1.0, hist: None, n: 1.0 }).collect();
+        let alive: Vec<Row> = [0, 60, 150].iter().map(|t| Row { t: *t, v: 1.0, lo: 1.0, hi: 1.0, last: 1.0, hist: None, n: 1.0 }).collect();
         // Missing: 30 (one, a late sample), 90 and 120, 180 to 300 (of which the last minute does not count).
         assert_eq!(unsampled(&frame, &alive, 300), vec![(90, 150), (180, 240)]);
     }
@@ -2238,7 +2447,7 @@ mod tests {
         let keys = [("ms.wait", 12.0), ("ms.held", 2.0), ("svc.people", 3.0), ("svc.archive", 2.0), ("svc.exports", 1.0), ("svc.sent", 500.0), ("svc.cpu", 7.0), ("svc.warnings", 1.0), ("svc.errors", 3.0), ("rs:a.online", 4.0), ("rs:a.offline", 1.0)];
         let mut points: Vec<Point> = keys.iter().map(|(k, v)| point(k, true, *v)).collect();
         for key in ["ms.answer", "svc.route", "rs:a.answer"] {
-            points.push(Point { key: key.into(), label: key.into(), fine: true, val: Val::Hist(hist(&[10, 10])) });
+            points.push(Point { key: key.into(), label: key.into(), fine: true, sums: true, val: Val::Hist(hist(&[10, 10])) });
         }
         s.write(t0, Sample { points, states: Some(vec![("rs:a".to_string(), "One".to_string(), "ok".to_string())]) });
         let ask = |part| s.answer(&Ask { part, from: t0, to: t0 + 3600, camera: None, each: None }, t0 + 3600).unwrap();
@@ -2337,7 +2546,7 @@ mod tests {
     #[test]
     fn the_newest_requests_a_minute_are_not_read_low_from_a_step_that_is_not_over() {
         let frame = Frame { from: 0, to: 600, res: 300, step: 300 };
-        let row = |t: i64| Row { t, v: 10.0, lo: 0.0, hi: 0.0, hist: Some(hist(&[10; 10])), n: 1.0 };
+        let row = |t: i64| Row { t, v: 10.0, lo: 0.0, hi: 0.0, last: 10.0, hist: Some(hist(&[10; 10])), n: 1.0 };
         assert_eq!(per_minute(&frame, &[row(0), row(300)], 330, Hist::total), vec![Some(2.0), None]);
     }
 
@@ -2380,6 +2589,7 @@ mod tests {
             let c = db.conn.as_ref().unwrap();
             let older: i64 = c.query_row("SELECT COUNT(*) FROM points WHERE t < ?1", [since.unwrap()], |r| r.get(0)).unwrap();
             assert_eq!(older, 0, "nothing of any fineness is left before the cut");
+            assert_eq!(c.query_row("PRAGMA freelist_count", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "what was freed is given back to the disk");
             let left = Statistics::states_of(c, "cam:", t0, t0 + 5 * day).unwrap();
             assert_eq!(left[0].2, vec![(t0 + day, "off".to_string())], "the state at the cut stays as the beginning of what follows");
         }
@@ -2419,5 +2629,114 @@ mod tests {
         let f = Frame::of(now - 200 * 86400, now, now);
         assert_eq!(f.res, 3600);
         assert!(f.count() <= POINTS as usize + 1);
+    }
+
+    #[test]
+    fn an_instance_of_seconds_writes_a_value_of_any_second_raw_and_into_its_five_minute_and_hourly_point() {
+        let s = Statistics::with(temp_file("seconds"), SECONDS);
+        let t0: i64 = 1_800_000_000; // a whole hour
+        s.write(t0 + 7, Sample { points: vec![point("dp:a", true, 3.0)], states: None });
+        s.write_running();
+        assert_eq!(in_file(&s, "dp:a", 1), vec![(t0 + 7, 3.0, None, None, 1)]);
+        assert_eq!(in_file(&s, "dp:a", 300), vec![(t0, 3.0, Some(3.0), Some(3.0), 1)]);
+        assert_eq!(in_file(&s, "dp:a", 3600), vec![(t0, 3.0, Some(3.0), Some(3.0), 1)]);
+    }
+
+    #[test]
+    fn a_raw_point_has_no_five_minute_point_and_a_summed_one_no_raw_point() {
+        let s = Statistics::with(temp_file("raw-or-summed"), SECONDS);
+        let t0: i64 = 1_800_000_000; // a whole hour
+        s.write(t0 + 7, Sample { points: vec![raw("dp:raw", 1.0), point("dp:sum", false, 2.0)], states: None });
+        s.write_running();
+        assert_eq!((in_file(&s, "dp:raw", 1).len(), in_file(&s, "dp:raw", 300).len(), in_file(&s, "dp:raw", 3600).len()), (1, 0, 0));
+        assert_eq!((in_file(&s, "dp:sum", 1).len(), in_file(&s, "dp:sum", 300).len(), in_file(&s, "dp:sum", 3600).len()), (0, 1, 1));
+    }
+
+    #[test]
+    fn the_last_value_of_a_five_minute_point_is_the_newest_one_written_also_across_a_restart() {
+        let path = temp_file("last");
+        let t0: i64 = 1_800_000_000; // a whole hour
+        let sample = |v: f64| Sample { points: vec![point("dp:a", false, v)], states: None };
+        let s = Statistics::with(path.clone(), SECONDS);
+        s.write(t0, sample(10.0));
+        s.write(t0 + 7, sample(30.0));
+        s.write(t0 + 11, sample(20.0));
+        assert_eq!(lasts(&s, "dp:a", 300), vec![(t0, 20.0)], "the running point");
+        s.write_running();
+        assert_eq!(lasts(&s, "dp:a", 300), vec![(t0, 20.0)], "as written");
+        drop(s);
+        let s = Statistics::with(path, SECONDS);
+        s.write(t0 + 40, sample(5.0));
+        assert_eq!(lasts(&s, "dp:a", 300), vec![(t0, 5.0)]);
+        s.write_running();
+        assert_eq!(lasts(&s, "dp:a", 3600), vec![(t0, 5.0)]);
+        assert_eq!(in_file(&s, "dp:a", 300), vec![(t0, 16.25, Some(5.0), Some(30.0), 4)]);
+    }
+
+    #[test]
+    fn what_is_older_than_all_for_goes_whatever_the_size() {
+        let s = Statistics::with(temp_file("age"), SECONDS);
+        let day = 86400;
+        let t0: i64 = 1_800_000_000; // a whole hour
+        for d in [0, 2, 5] {
+            s.write(t0 + d * day, Sample { points: vec![point("dp:a", true, 1.0)], states: None });
+        }
+        s.write_running();
+        let now = t0 + 5 * day + 60;
+        s.prune(now, u64::MAX);
+        assert_eq!(in_file(&s, "dp:a", 1).len(), 3, "without a limit of time all stay");
+        s.keep_for(Some(2 * day));
+        s.prune(now, u64::MAX);
+        for res in [1, 300, 3600] {
+            assert_eq!(in_file(&s, "dp:a", res).iter().map(|r| r.0).collect::<Vec<_>>(), vec![t0 + 5 * day], "{res}");
+        }
+        assert_eq!(s.usage().1, Some(now - 2 * day), "nothing newer than the limit went");
+    }
+
+    #[test]
+    fn the_size_of_a_prefix_counts_its_points_and_states_and_names_the_oldest() {
+        let s = Statistics::with(temp_file("size-of"), SECONDS);
+        assert_eq!((s.keys(), s.size_of("dp:")), (Ok(vec![]), Ok((0, None))), "no file yet");
+        let t0: i64 = 1_800_000_000; // a whole hour
+        s.write(t0 + 5, Sample { points: vec![raw("dp:a", 1.0), raw("other", 1.0)], states: Some(vec![("dp:s".to_string(), "S".to_string(), "on".to_string())]) });
+        s.write(t0 + 9, Sample { points: vec![raw("dp:a", 2.0), raw("dp:b", 3.0)], states: None });
+        assert_eq!(s.size_of("dp:"), Ok((4, Some(t0 + 5))));
+        assert_eq!(s.size_of("dp:b"), Ok((1, Some(t0 + 9))));
+        assert_eq!(s.size_of("none:"), Ok((0, None)));
+        assert_eq!(s.keys().unwrap(), ["dp:a", "dp:b", "dp:s", "other"]);
+        // A 5-minute and an hourly point begin before the values in them: they name no older time.
+        s.write(t0 + 30, Sample { points: vec![point("sum:a", true, 1.0)], states: None });
+        s.write(t0 + 7240, Sample { points: vec![point("sum:a", true, 2.0)], states: None });
+        s.write_running();
+        assert_eq!(s.size_of("sum:"), Ok((6, Some(t0 + 30))));
+        // Once the finer points of the first hour are gone, its hourly point is the oldest there is.
+        s.lock().conn.as_ref().unwrap().execute("DELETE FROM points WHERE res < 3600 AND t < ?1 AND series = (SELECT id FROM series WHERE key = 'sum:a')", params![t0 + 3600]).unwrap();
+        assert_eq!(s.size_of("sum:"), Ok((4, Some(t0))));
+    }
+
+    #[test]
+    fn forgetting_a_prefix_removes_its_series_leaves_the_others_and_writes_no_running_point_of_them() {
+        let s = Statistics::with(temp_file("forget"), SECONDS);
+        let t0: i64 = 1_800_000_000; // a whole hour
+        let states = Some(vec![("dp:a".to_string(), "A".to_string(), "on".to_string())]);
+        s.write(t0, Sample { points: vec![point("dp:a", true, 1.0), point("dp:b", true, 2.0), point("x:c", true, 3.0)], states });
+        // More than two pieces of a forgetting.
+        {
+            let db = s.lock();
+            let c = db.conn.as_ref().unwrap();
+            c.execute("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1) INSERT INTO points(series, res, t, v, n) SELECT (SELECT id FROM series WHERE key = 'dp:a'), 1, i, 1.0, 1 FROM n", params![2 * FORGET_ROWS + 5]).unwrap();
+        }
+        s.forget("dp:").unwrap();
+        assert_eq!(s.keys().unwrap(), ["x:c"]);
+        s.write_running();
+        let left = |sql: &str| s.lock().conn.as_ref().unwrap().query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(left("SELECT COUNT(*) FROM points WHERE series NOT IN (SELECT id FROM series)"), 0);
+        assert_eq!(left("SELECT COUNT(*) FROM states"), 0);
+        assert_eq!(left("PRAGMA freelist_count"), 0, "the pages are given back");
+        assert_eq!((in_file(&s, "x:c", 1).len(), in_file(&s, "x:c", 300).len()), (1, 1));
+        // A series that is named again starts anew.
+        s.write(t0 + 1, Sample { points: vec![point("dp:a", true, 4.0)], states: None });
+        s.write_running();
+        assert_eq!(in_file(&s, "dp:a", 300), vec![(t0, 4.0, Some(4.0), Some(4.0), 1)]);
     }
 }

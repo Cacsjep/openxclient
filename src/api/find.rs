@@ -57,6 +57,7 @@ const PAGES: &[(&str, &str, &str, bool)] = &[
     ("rx:alarmdefs", "Alarm definitions", "Rules and events", false),
     ("xrules", "XRules", "Rules and events", true),
     ("xrules/points", "Data points", "Rules and events › XRules", true),
+    ("xrules/storage", "Data storage", "Rules and events › XRules", true),
     ("xrules/connectors", "Connectors", "Rules and events › XRules", true),
     ("xrules/sounds", "Sounds", "Rules and events › XRules", true),
     ("viewitems", "Visuals", "", true),
@@ -658,7 +659,7 @@ mod tests {
     #[test]
     fn pages_of_our_own_are_for_administrators() {
         let of = |admin: bool| pages(admin).into_iter().map(|t| t.id).collect::<Vec<_>>();
-        for own in ["groups", "activity", "connection", "xrules", "xrules/points", "xrules/connectors", "xrules/sounds", "dashboards", "alarmviews", "forums", "overlays", "mslog:events", "assistants", "objecttools", "backup"] {
+        for own in ["groups", "activity", "connection", "xrules", "xrules/points", "xrules/storage", "xrules/connectors", "xrules/sounds", "dashboards", "alarmviews", "forums", "overlays", "mslog:events", "assistants", "objecttools", "backup"] {
             assert!(of(true).iter().any(|k| k == own), "{own}");
             assert!(!of(false).iter().any(|k| k == own), "{own}");
         }

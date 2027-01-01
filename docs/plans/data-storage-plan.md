@@ -1,7 +1,19 @@
 # Plan: data storage, charts and replay
 
-State: decided with the owner on 2027-01-01, nothing built. This file is the plan of one feature and is deleted when
-the feature is built; what stays is in the guide (`docs\agents\`).
+State: decided with the owner on 2027-01-01. Step 1 of the order of building is built (the store and the page
+"Data storage"; in the guide: the rows of `datastore.rs`, `api\datastore.rs` and `xstorage.js`, 2.4.3, 2.4.4, 4.5.16.k);
+nothing reads the history yet. This file is the plan of one feature and is deleted when the feature is built; what
+stays is in the guide (`docs\agents\`).
+
+Left by step 1 for the steps that read:
+
+- The time the service did not run is not marked in the file: the last state of a point (a switch "on") stands until
+  the first write after the start. The reading has to take that stretch as not known (a mark of being alive written
+  with the values, as the statistics have one, or "not known" written at the stop).
+- Every value is kept 30 days, the 5-minute points 366 days, the hourly ones until the limits; when the file is over
+  its size the oldest days of all finenesses go together. Measured sizes and whether the values of every second
+  should go before the rest: open, with "what 2 GB hold".
+- "Stored" on the page counts the rows of every fineness, and is counted once a minute.
 
 ## What is wanted
 

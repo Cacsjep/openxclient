@@ -1,0 +1,517 @@
+//! Data storage: the history of the data points an administrator chose (setting `dataStorage`), in a file of
+//! its own, `datastorage.db`, through an instance of the engine of the statistics. Every second the value that
+//! holds is taken from the hub of data points: a point stored on change is written when its value differs from
+//! the one written last, one stored every N seconds when a multiple of N has passed. Whether a value is known,
+//! and what a switch or a text is, is a state under the key of the point, written when it changes.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::api::AppState;
+use crate::points::{Now, Point, PointKind, State};
+use crate::statistics::{Keeping, Point as Figure, Sample, Statistics, Val};
+use crate::store::Store;
+
+/// The setting: `{rev, maxMb, days, points: [{id, every}]}`.
+const KEY: &str = "dataStorage";
+pub const STORED_AT_MOST: usize = 200;
+/// The intervals in seconds a point may be stored at; 0 beside them is on change.
+pub const EVERY_CHOICES: [u32; 8] = [1, 5, 10, 30, 60, 300, 900, 3600];
+pub const MB_LEAST: u64 = 100;
+pub const MB_MOST: u64 = 100 * 1024;
+pub const DEFAULT_MB: u64 = 2048;
+pub const DAYS_MOST: u32 = 3660;
+pub const DEFAULT_DAYS: u32 = 365;
+/// Every value as it was written is kept this long, the 5-minute points this long; hourly ones as the limits say.
+const FINE_FOR: i64 = 30 * 86400;
+const MIDDLE_FOR: i64 = 366 * 86400;
+const TIDY_EVERY: Duration = Duration::from_secs(600);
+/// What each stored point takes is counted this often, and never for more than a twentieth of the time.
+const COUNT_EVERY: Duration = Duration::from_secs(60);
+
+/// One data point that is stored.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stored {
+    pub id: Uuid,
+    /// Seconds between two values; 0: on change.
+    pub every: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    /// Goes up with every change a person makes: a write names the one it read.
+    pub rev: u64,
+    pub max_mb: u64,
+    pub days: u32,
+    pub points: Vec<Stored>,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings { rev: 0, max_mb: DEFAULT_MB, days: DEFAULT_DAYS, points: vec![] }
+    }
+}
+
+/// How a data point is stored when it is added.
+pub fn default_every(kind: PointKind) -> u32 {
+    if kind == PointKind::Number { 60 } else { 0 }
+}
+
+pub fn valid_every(every: u32) -> bool {
+    every == 0 || EVERY_CHOICES.contains(&every)
+}
+
+impl Settings {
+    /// The setting as stored, kept within the bounds; what is not one is the setting of a new installation.
+    fn parse(text: &str) -> Settings {
+        let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+        let mut seen = HashSet::new();
+        let points = v["points"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                let id = Uuid::parse_str(p["id"].as_str()?).ok()?;
+                let every = p["every"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| valid_every(*n)).unwrap_or(0);
+                seen.insert(id).then_some(Stored { id, every })
+            })
+            .take(STORED_AT_MOST)
+            .collect();
+        let days = v["days"].as_u64().map_or(DEFAULT_DAYS, |d| u32::try_from(d.clamp(1, u64::from(DAYS_MOST))).unwrap_or(DEFAULT_DAYS));
+        Settings { rev: v["rev"].as_u64().unwrap_or(0), max_mb: v["maxMb"].as_u64().unwrap_or(DEFAULT_MB).clamp(MB_LEAST, MB_MOST), days, points }
+    }
+
+    /// An error is a database that did not give it: never taken for "nothing is stored".
+    pub fn read(store: &Store) -> Result<Settings, String> {
+        Ok(store.try_setting(KEY)?.map_or_else(Settings::default, |text| Settings::parse(&text)))
+    }
+
+    /// Called with `store.editing()` held.
+    pub fn write(&self, store: &Store) -> Result<(), String> {
+        let points: Vec<Value> = self.points.iter().map(|p| json!({ "id": p.id.to_string(), "every": p.every })).collect();
+        store.try_set_setting(KEY, &json!({ "rev": self.rev, "maxMb": self.max_mb, "days": self.days, "points": points }).to_string())
+    }
+
+    /// The limit of time in seconds.
+    fn all_for(&self) -> i64 {
+        i64::from(self.days) * 86400
+    }
+}
+
+/// `p:` and the 36 characters of an id.
+const KEY_LONG: usize = 38;
+
+/// The key of the states of a point; its other series begin with it. Of a fixed length.
+fn series(id: Uuid) -> String {
+    format!("p:{id}")
+}
+
+/// The key of the point a series is of.
+fn series_of(key: &str) -> Option<&str> {
+    key.get(..KEY_LONG).filter(|k| k.starts_with("p:"))
+}
+
+/// The value that holds; none while it is not known.
+fn known(p: &Point) -> Option<Now> {
+    if p.state != State::Good {
+        return None;
+    }
+    match p.now() {
+        Now::Object(_, fields) if fields.is_empty() => None,
+        now => Some(now),
+    }
+}
+
+fn state_of(p: &Point) -> String {
+    match known(p) {
+        None => "unk".to_string(),
+        Some(Now::Switch(on)) => (if on { "on" } else { "off" }).to_string(),
+        Some(Now::Text(text)) => format!("={text}"),
+        Some(Now::Number(_) | Now::Object(..)) => "ok".to_string(),
+    }
+}
+
+fn figure(p: &Point, end: &str, value: f64, fine: bool, sums: bool) -> Figure {
+    Figure { key: format!("{}{end}", series(p.id)), label: p.shown.clone(), fine, sums, val: Val::Gauge(value) }
+}
+
+/// What a value that is due writes: of a switch or a text the state alone says it.
+fn figures(to: &mut Vec<Figure>, p: &Point, value: &Now) {
+    match value {
+        Now::Number(v) => to.push(figure(p, ".v", *v, true, true)),
+        Now::Object(_, fields) => {
+            if let [lat, lon] = fields[..] {
+                to.push(figure(p, ".lat", lat, true, false));
+                to.push(figure(p, ".lon", lon, true, false));
+            }
+        }
+        Now::Switch(_) | Now::Text(_) => {}
+    }
+}
+
+/// What the writer remembers from one second to the next; of the stored points only.
+#[derive(Default)]
+pub struct Writer {
+    seen: HashMap<Uuid, Seen>,
+    /// The second of the tick before.
+    at: Option<i64>,
+    /// The second of the last write.
+    wrote: i64,
+}
+
+#[derive(Default)]
+struct Seen {
+    /// The value written last; none before the first and while it is not known.
+    last: Option<Now>,
+    state: String,
+}
+
+impl Writer {
+    /// What the second `at` writes, of the stored rows and the points of the hub as they are now; none: nothing.
+    pub fn tick(&mut self, at: i64, rows: &[Stored], points: &HashMap<Uuid, Point>) -> Option<Sample> {
+        let before = self.at.replace(at);
+        // Whether a multiple of `n` was reached since the tick before, also one a late tick went over.
+        let passed = |n: i64| before.is_some_and(|b| b.div_euclid(n) != at.div_euclid(n));
+        let there: HashSet<Uuid> = rows.iter().map(|r| r.id).filter(|id| points.contains_key(id)).collect();
+        let held = self.seen.len();
+        self.seen.retain(|id, _| there.contains(id));
+        // A point that is not stored any more is a change too: its state is written as gone.
+        let mut changed = self.seen.len() != held;
+        let mut sample = Sample::default();
+        let mut states = vec![];
+        for row in rows {
+            let Some(p) = points.get(&row.id) else { continue };
+            let seen = self.seen.entry(row.id).or_default();
+            let state = state_of(p);
+            if seen.state != state {
+                changed = true;
+                seen.state.clone_from(&state);
+            }
+            states.push((series(p.id), p.shown.clone(), state));
+            let Some(value) = known(p) else {
+                seen.last = None;
+                continue;
+            };
+            // The first value, and the first after a time it was not known, is written at once: what follows has a beginning.
+            let due = if row.every == 0 { seen.last.as_ref() != Some(&value) } else { seen.last.is_none() || passed(i64::from(row.every)) };
+            if due {
+                figures(&mut sample.points, p, &value);
+                seen.last = Some(value);
+            } else if let (0, Now::Number(v), true) = (row.every, &value, passed(60)) {
+                // So that the average of a number that changes rarely is right.
+                sample.points.push(figure(p, ".v", *v, false, true));
+            }
+        }
+        let write = !sample.points.is_empty() || changed || (!states.is_empty() && at.abs_diff(self.wrote) >= 60);
+        write.then(|| {
+            self.wrote = at;
+            sample.states = Some(states);
+            sample
+        })
+    }
+}
+
+pub struct DataStore {
+    /// The file of the history. Its calls block.
+    pub file: Statistics,
+    /// Held while the file is written and while a history is forgotten: nothing is written of what was just forgotten.
+    gate: Mutex<()>,
+    /// Of every stored point the rows and the oldest time, as counted last; at most `STORED_AT_MOST`.
+    sizes: Mutex<HashMap<Uuid, (u64, Option<i64>)>>,
+}
+
+impl DataStore {
+    pub fn new(path: PathBuf, days: u32) -> DataStore {
+        let keeping = Keeping { name: "data storage", fine: 1, fine_for: FINE_FOR, middle_for: MIDDLE_FOR, all_for: Some(i64::from(days) * 86400) };
+        DataStore { file: Statistics::with(path, keeping), gate: Mutex::new(()), sizes: Mutex::new(HashMap::new()) }
+    }
+
+    fn gate(&self) -> MutexGuard<'_, ()> {
+        self.gate.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn counted(&self) -> MutexGuard<'_, HashMap<Uuid, (u64, Option<i64>)>> {
+        self.sizes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn sizes(&self) -> HashMap<Uuid, (u64, Option<i64>)> {
+        self.counted().clone()
+    }
+
+    /// The row of a point went: what was counted of it goes with it.
+    pub fn uncount(&self, id: Uuid) {
+        self.counted().remove(&id);
+    }
+
+    /// Deletes the history of a point whose row is gone from the stored setting. Blocks.
+    pub fn forget(&self, id: Uuid) -> Result<(), String> {
+        let _gate = self.gate();
+        self.uncount(id);
+        self.file.forget(&series(id))
+    }
+
+    /// Writes what is still of a stored point: a row may have gone since the sample was made. Blocks.
+    fn write(&self, store: &Store, at: i64, mut sample: Sample) {
+        let _gate = self.gate();
+        if let Ok(now) = Settings::read(store) {
+            let stored: HashSet<String> = now.points.iter().map(|p| series(p.id)).collect();
+            sample.points.retain(|f| series_of(&f.key).is_some_and(|k| stored.contains(k)));
+            if let Some(states) = &mut sample.states {
+                states.retain(|(key, ..)| stored.contains(key));
+            }
+        }
+        self.file.write(at, sample);
+    }
+}
+
+/// One second of the writer. A row whose data point is gone goes with its history.
+fn second(app: &AppState, writer: &mut Writer, at: i64) {
+    let settings = match Settings::read(&app.store) {
+        Ok(settings) => settings,
+        Err(said) => return crate::log::trouble("datastore", "settings", &format!("the data storage writes nothing {}", crate::log::kv("said", &said))),
+    };
+    crate::log::recovered("datastore", "settings", "the setting of the data storage");
+    let points: HashMap<Uuid, Point> = settings.points.iter().filter_map(|r| app.points.get(r.id).map(|p| (r.id, p))).collect();
+    if points.len() < settings.points.len() {
+        drop_gone(app);
+    }
+    if let Some(sample) = writer.tick(at, &settings.points, &points) {
+        app.datastore.write(&app.store, at, sample);
+    }
+}
+
+fn drop_gone(app: &AppState) {
+    let gone: Vec<Uuid> = {
+        let _editing = app.store.editing();
+        let Ok(mut settings) = Settings::read(&app.store) else { return };
+        let gone: Vec<Uuid> = settings.points.iter().map(|p| p.id).filter(|id| app.points.get(*id).is_none()).collect();
+        settings.points.retain(|p| !gone.contains(&p.id));
+        // The store said why in the log: tried again with the next second.
+        if gone.is_empty() || settings.write(&app.store).is_err() {
+            return;
+        }
+        gone
+    };
+    for id in gone {
+        forget_said(app, id);
+    }
+}
+
+fn forget_said(app: &AppState, id: Uuid) {
+    if let Err(said) = app.datastore.forget(id) {
+        crate::error!("the history of a data point was not deleted {} {}", crate::log::kv("point", &id.to_string()), crate::log::kv("said", &said));
+    }
+}
+
+/// Keeps the file within its limits, forgets the history of data points that are no more and counts what each
+/// stored point takes. Blocks.
+pub fn tidy(app: &AppState) {
+    let Ok(settings) = Settings::read(&app.store) else { return };
+    let store = &app.datastore;
+    store.file.keep_for(Some(settings.all_for()));
+    store.file.prune(chrono::Utc::now().timestamp(), settings.max_mb.saturating_mul(1048576));
+    match store.file.keys() {
+        Ok(keys) => {
+            let gone: HashSet<Uuid> = keys.iter().filter_map(|k| Uuid::parse_str(series_of(k)?.get(2..)?).ok()).filter(|id| app.points.get(*id).is_none()).collect();
+            for id in gone {
+                forget_said(app, id);
+            }
+        }
+        Err(said) => crate::error!("the series of the data storage could not be read {}", crate::log::kv("said", &said)),
+    }
+    count(app);
+}
+
+/// Counts what each stored point takes. Blocks.
+fn count(app: &AppState) {
+    let Ok(settings) = Settings::read(&app.store) else { return };
+    let store = &app.datastore;
+    let mut sizes = HashMap::new();
+    for row in &settings.points {
+        match store.file.size_of(&series(row.id)) {
+            Ok(size) => {
+                sizes.insert(row.id, size);
+            }
+            Err(said) => crate::error!("the size of the data storage could not be read {}", crate::log::kv("said", &said)),
+        }
+    }
+    *store.counted() = sizes;
+}
+
+/// Writes the running points when it is dropped.
+struct AtTheEnd(Arc<AppState>);
+
+impl Drop for AtTheEnd {
+    fn drop(&mut self) {
+        self.0.datastore.file.write_running();
+    }
+}
+
+/// Just past the next full second.
+fn until_next() -> Duration {
+    Duration::from_millis(u64::from(1005 - chrono::Utc::now().timestamp_subsec_millis().min(999)))
+}
+
+async fn writing(app: &Arc<AppState>) {
+    let mut writer = Writer::default();
+    loop {
+        tokio::time::sleep(until_next()).await;
+        let at = chrono::Utc::now().timestamp();
+        let (app, mut held) = (app.clone(), std::mem::take(&mut writer));
+        let done = tokio::task::spawn_blocking(move || {
+            second(&app, &mut held, at);
+            held
+        })
+        .await;
+        match done {
+            Ok(held) => writer = held,
+            Err(e) => crate::error!("the data storage was not written {}", crate::log::kv("said", &e.to_string())),
+        }
+    }
+}
+
+async fn tidying(app: &Arc<AppState>) {
+    let mut tidied: Option<Instant> = None;
+    loop {
+        let began = Instant::now();
+        let whole = tidied.is_none_or(|t| t.elapsed() >= TIDY_EVERY);
+        if whole {
+            tidied = Some(began);
+        }
+        let held = app.clone();
+        if let Err(e) = tokio::task::spawn_blocking(move || if whole { tidy(&held) } else { count(&held) }).await {
+            crate::error!("the data storage was not tidied {}", crate::log::kv("said", &e.to_string()));
+        }
+        tokio::time::sleep(COUNT_EVERY.max(began.elapsed().saturating_mul(20))).await;
+    }
+}
+
+/// The writer and the tidying, for as long as the service runs.
+pub async fn run(app: Arc<AppState>) {
+    // Dropped with this task when the service stops.
+    let _at_the_end = AtTheEnd(app.clone());
+    // Apart, so that a long tidying takes no seconds from the writer; both in this one task, ended together.
+    tokio::join!(writing(&app), tidying(&app));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::points::{Points, What, POSITION};
+
+    fn hub() -> Arc<Points> {
+        let path = std::env::temp_dir().join(format!("oxc-datastore-{}.db", Uuid::new_v4().simple()));
+        Points::new(Arc::new(Store::open(&path).unwrap()))
+    }
+
+    fn all(points: &Points) -> HashMap<Uuid, Point> {
+        points.list().into_iter().map(|p| (p.id, p)).collect()
+    }
+
+    /// End of the key, fine, sums, value.
+    type Figured = (String, bool, bool, f64);
+
+    /// The figures of a sample and its states.
+    fn said(sample: Option<Sample>) -> Option<(Vec<Figured>, Vec<String>)> {
+        sample.map(|s| {
+            let figures = s.points.iter().map(|f| (f.key.get(38..).unwrap().to_string(), f.fine, f.sums, match f.val { Val::Gauge(v) => v, Val::Hist(_) => f64::NAN })).collect();
+            (figures, s.states.unwrap().into_iter().map(|(_, _, state)| state).collect())
+        })
+    }
+
+    fn one(end: &str, fine: bool, sums: bool, v: f64) -> Figured {
+        (end.to_string(), fine, sums, v)
+    }
+
+    #[test]
+    fn the_setting_is_kept_within_its_bounds_and_read_as_it_was_written() {
+        assert_eq!(Settings::parse("nonsense"), Settings { rev: 0, max_mb: 2048, days: 365, points: vec![] });
+        let id = Uuid::new_v4();
+        let text = json!({ "rev": 3, "maxMb": 1, "days": 9999, "points": [{ "id": id.to_string(), "every": 7 }, { "id": id.to_string(), "every": 5 }, { "id": "x", "every": 5 }] }).to_string();
+        assert_eq!(Settings::parse(&text), Settings { rev: 3, max_mb: 100, days: 3660, points: vec![Stored { id, every: 0 }] });
+        let many: Vec<Value> = (0..250).map(|_| json!({ "id": Uuid::new_v4().to_string(), "every": 60 })).collect();
+        assert_eq!(Settings::parse(&json!({ "maxMb": 999999999, "days": 0, "points": many }).to_string()).points.len(), STORED_AT_MOST);
+        assert_eq!(Settings::parse(r#"{"maxMb":999999999,"days":0}"#), Settings { rev: 0, max_mb: MB_MOST, days: 1, points: vec![] });
+        let path = std::env::temp_dir().join(format!("oxc-datastore-{}.db", Uuid::new_v4().simple()));
+        let store = Store::open(&path).unwrap();
+        let written = Settings { rev: 7, max_mb: 500, days: 30, points: vec![Stored { id, every: 900 }] };
+        written.write(&store).unwrap();
+        assert_eq!(Settings::read(&store), Ok(written));
+    }
+
+    #[test]
+    fn a_number_is_stored_every_minute_by_default_and_everything_else_on_change() {
+        let kinds = [PointKind::Number, PointKind::Switch, PointKind::Text, PointKind::Object(&POSITION)];
+        assert_eq!(kinds.map(default_every), [60, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_number_on_change_is_written_when_it_differs_and_once_a_minute_for_the_average() {
+        let points = hub();
+        let id = points.add("Cars".into(), String::new(), 1.0).unwrap().id;
+        let rows = [Stored { id, every: 0 }];
+        let mut w = Writer::default();
+        assert_eq!(said(w.tick(100, &rows, &all(&points))), Some((vec![one(".v", true, true, 1.0)], vec!["ok".to_string()])));
+        assert_eq!(said(w.tick(101, &rows, &all(&points))), None);
+        assert_eq!(said(w.tick(120, &rows, &all(&points))), Some((vec![one(".v", false, true, 1.0)], vec!["ok".to_string()])));
+        points.change(id, |_| Some(Now::Number(2.0))).unwrap();
+        assert_eq!(said(w.tick(180, &rows, &all(&points))), Some((vec![one(".v", true, true, 2.0)], vec!["ok".to_string()])));
+    }
+
+    #[test]
+    fn every_n_seconds_writes_the_value_that_holds_then_and_nothing_between() {
+        let points = hub();
+        let id = points.add("Cars".into(), String::new(), 1.0).unwrap().id;
+        let rows = [Stored { id, every: 10 }];
+        let mut w = Writer::default();
+        assert!(w.tick(103, &rows, &all(&points)).is_some(), "its history has a beginning");
+        points.change(id, |_| Some(Now::Number(2.0))).unwrap();
+        assert!(w.tick(104, &rows, &all(&points)).is_none());
+        assert_eq!(said(w.tick(110, &rows, &all(&points))), Some((vec![one(".v", true, true, 2.0)], vec!["ok".to_string()])));
+        assert!(w.tick(111, &rows, &all(&points)).is_none());
+        // A tick that came late still writes what was due.
+        assert_eq!(said(w.tick(121, &rows, &all(&points))).unwrap().0, [one(".v", true, true, 2.0)]);
+    }
+
+    #[test]
+    fn a_switch_a_text_and_a_position_say_their_state_and_only_a_position_has_figures() {
+        let points = hub();
+        let door = points.add("A door".into(), String::new(), Now::Switch(true)).unwrap().id;
+        let note = points.add("B note".into(), String::new(), Now::Text("Gate 2".into())).unwrap().id;
+        let drone = points.add("C drone".into(), String::new(), Now::Object(&POSITION, vec![])).unwrap().id;
+        let rows = [door, note, drone].map(|id| Stored { id, every: 0 });
+        let mut w = Writer::default();
+        assert_eq!(said(w.tick(1, &rows, &all(&points))), Some((vec![], vec!["on".to_string(), "=Gate 2".to_string(), "unk".to_string()])));
+        points.change(drone, |_| Some(Now::Object(&POSITION, vec![1.0, 2.0]))).unwrap();
+        assert_eq!(said(w.tick(2, &rows, &all(&points))).unwrap().0, [one(".lat", true, false, 1.0), one(".lon", true, false, 2.0)]);
+    }
+
+    #[test]
+    fn a_value_that_is_not_known_writes_the_state_unknown_and_no_figure() {
+        let points = hub();
+        let id = points.make(Uuid::new_v4(), What::Connected).unwrap();
+        let rows = [Stored { id, every: 1 }];
+        let mut w = Writer::default();
+        assert_eq!(said(w.tick(1, &rows, &all(&points))), Some((vec![], vec!["unk".to_string()])));
+        assert!(w.tick(2, &rows, &all(&points)).is_none());
+        points.tell_value(id, Now::Switch(false));
+        assert_eq!(said(w.tick(3, &rows, &all(&points))), Some((vec![], vec!["off".to_string()])));
+        points.not_current(id, false);
+        assert_eq!(said(w.tick(4, &rows, &all(&points))), Some((vec![], vec!["unk".to_string()])));
+    }
+
+    #[test]
+    fn a_point_that_is_not_stored_any_more_is_written_once_more_so_that_its_state_ends() {
+        let points = hub();
+        let id = points.add("Cars".into(), String::new(), 1.0).unwrap().id;
+        let mut w = Writer::default();
+        assert!(w.tick(1, &[Stored { id, every: 0 }], &all(&points)).is_some());
+        assert_eq!(said(w.tick(2, &[], &all(&points))), Some((vec![], vec![])));
+        assert!(w.tick(120, &[], &all(&points)).is_none());
+    }
+}

@@ -603,6 +603,11 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("PUT", "/api/xrules/sounds/{id}", "a change: stage 3"),
     ("DELETE", "/api/xrules/sounds/{id}", "a change: stage 3"),
     ("GET", "/api/xrules/sounds/{id}/audio", "a file"),
+    ("GET", "/api/xrules/storage", "the page where a person chooses what is stored and sees how full the store is"),
+    ("PUT", "/api/xrules/storage", "a change: stage 3"),
+    ("POST", "/api/xrules/storage/points", "a change: stage 3"),
+    ("PUT", "/api/xrules/storage/points/{id}", "a change: stage 3"),
+    ("DELETE", "/api/xrules/storage/points/{id}", "a change: stage 3"),
     // Data points
     ("POST", "/api/points", "a change: stage 3"),
     ("PUT", "/api/points/{id}", "a change: stage 3"),

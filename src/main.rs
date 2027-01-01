@@ -12,6 +12,7 @@ mod changes;
 mod command;
 mod connectors;
 mod datafolder;
+mod datastore;
 mod dxf;
 mod events;
 mod export;
@@ -438,6 +439,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         tls,
         place: api::Place::new(data.clone(), page_port),
         statistics: Arc::new(statistics::Statistics::new(data.join("statistics.db"))),
+        datastore: Arc::new(datastore::DataStore::new(data.join("datastorage.db"), datastore::Settings::read(&store).map_or(datastore::DEFAULT_DAYS, |s| s.days))),
         local_tiles: api::LocalTiles::new(&data),
         object_model: api::ObjectModel::new(&data),
         backups: Arc::new(backups),
@@ -483,6 +485,8 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     log::background("system status", move || sysstatus::run(app.clone()));
     let app = state.clone();
     log::background("statistics", move || statistics::run(app.clone()));
+    let app = state.clone();
+    log::background("data storage", move || datastore::run(app.clone()));
     let app = state.clone();
     log::background("XRules health", move || xengine::run_health(app.clone()));
     let app = state.clone();

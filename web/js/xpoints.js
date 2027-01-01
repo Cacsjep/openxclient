@@ -6,7 +6,7 @@ import { post, put, del } from './api.js';
 import { formDialog, confirmDialog, menuAt, working } from './ui.js';
 import { pickDialog } from './picker.js';
 import { rekey } from './nav.js';
-import { readPoints, loadPoints, xpointsList, xpointsError, whenXPointsChange, freeName, shownName, connectorWords } from './xstore.js';
+import { readPoints, loadPoints, xpointsList, xpointsError, whenXPointsChange, freeName, shownName, connectorWords, loadStorage, whenXStorageChange, storedIds, storedMark } from './xstore.js';
 import { KIND_WORDS, pointTypes, isObject, kindWords, mayUse, objectWords, limitSays } from './xwords.js';
 import { writable } from './xrows.js';
 import { row, sect } from './xnode.js';
@@ -85,9 +85,10 @@ export async function pickPlace(names, { numbers = false } = {}) {
  * One data point chosen in the one picker, a folder per connector and one for the internal ones, as { id, name, shown, kind, unit, value, text, source };
  * null when none was. `now`: the id chosen before; `fits(p)`: which are offered, `none` what is said where none does.
  * `use` ('rules', 'dashboard', 'overlay', 'pill', 'map'): only points that may be used so are offered (`mayUse`); with
- * 'map', a moving item, only objects whose type has it.
+ * 'map', a moving item, only objects whose type has it. With `many` several are ticked (a folder as a whole) and the list of
+ * them is answered; `run(ids)` is what the dialog does before it closes, `title` and `primary` its words.
  */
-export async function pickPoint(now = '', { fits = () => true, use = '', none = use === 'map' ? 'There is no data point that a map can show as a moving item yet. Make one under XRules.' : 'There are no data points yet. Make one under XRules.' } = {}) {
+export async function pickPoint(now = '', { fits = () => true, use = '', none = use === 'map' ? 'There is no data point that a map can show as a moving item yet. Make one under XRules.' : 'There are no data points yet. Make one under XRules.', many = false, title = 'Data point', primary, run } = {}) {
   let list;
   try { list = await readPoints(); } catch (e) { toast(e.message, { kind: 'bad' }); return null; }
   const usable = (p) => !use || mayUse(p.kind, use);
@@ -96,8 +97,11 @@ export async function pickPoint(now = '', { fits = () => true, use = '', none = 
   const by = new Map(list.map((p) => [String(p.id).toLowerCase(), p]));
   const items = pointFolders(list);
   const open = items.filter((f) => list.length <= FEW || items.length === 1 || f.kids.some((k) => k.id === now)).map((f) => f.id);
-  const got = await pickDialog({ title: 'Data point', many: false, need: 'Choose one.', placeholder: 'Search data points…', empty: 'No data point matches.', label: 'Data points', picked: new Set(by.has(now) ? [now] : []), items, open, sort: false });
-  return got?.length ? { ...by.get(got[0].id), id: got[0].id } : null;
+  const chosen = (list) => list.map((c) => ({ ...by.get(c.id), id: c.id }));
+  const got = await pickDialog({ title, primary, many, tickFolders: many, need: many ? 'Choose at least one.' : 'Choose one.', placeholder: 'Search data points…', empty: 'No data point matches.', label: 'Data points', picked: new Set(by.has(now) ? [now] : []), items, open, sort: false,
+    run: run && ((ticked) => run(ticked.map((c) => by.get(c.id).id))) });
+  if (!got?.length) return null;
+  return many ? chosen(got) : chosen(got)[0];
 }
 
 const field = (label, value, more = {}) => h('ak-field', { label, value: String(value ?? ''), maxlength: '60', ...more });
@@ -225,6 +229,7 @@ export function pointsView({ told }) {
   let seek = false; // its row is still to be scrolled into view
   let term = '';
   let field = null; // the search field of the page actions
+  let stored = storedIds(); // those whose values are kept, marked beside their name
   const rows = new Map(); // id → its row of the table: what each column is sorted by
   const cells = new Map(); // id → { show(point), changed }
   const points = () => xpointsList() || [];
@@ -260,7 +265,10 @@ export function pointsView({ told }) {
   const table = h('ak-table', { density: 'compact', empty: 'Nothing matches', label: 'Data points', sort: kept(SORT) || 'name' });
   table.columns = [
     // The mark is in the cell, so that it stays when the table draws itself anew in another order.
-    { key: 'name', label: 'Name', width: '30%', sort: true, render: ({ p }) => h('span', { class: p.id === marked ? 'xr-marked' : null, 'data-tip': p.name }, p.name) },
+    { key: 'name', label: 'Name', width: '30%', sort: true, render: ({ p }) => {
+      const name = h('span', { class: p.id === marked ? 'xr-marked' : null, 'data-tip': p.name }, p.name);
+      return stored.has(String(p.id).toLowerCase()) ? h('span', {}, name, storedMark()) : name; // the table takes one node
+    } },
     { key: 'kind', label: 'Kind', sort: true },
     { key: 'value', label: 'Value', sort: true, render: ({ p }) => {
       const value = valueCell(p);
@@ -322,10 +330,21 @@ export function pointsView({ told }) {
     paint();
   });
 
+  // Drawn anew only when another one is stored: the counts of the store move all the time.
+  const unmarked = whenXStorageChange(() => {
+    const now = storedIds();
+    if (String([...now]) === String([...stored])) return;
+    stored = now;
+    paint();
+  });
+
   paint();
   return {
     el,
-    load: loadPoints,
+    load() {
+      loadPoints();
+      loadStorage();
+    },
     /** The search for the page actions, empty each time it is put there. */
     finder() {
       term = '';
@@ -361,6 +380,9 @@ export function pointsView({ told }) {
       // One that is new, or one that is gone (all of them are told).
       if (xpointsList() && (unknown || Object.keys(map || {}).length < points().length)) loadPoints();
     },
-    stop: unlisten,
+    stop() {
+      unlisten();
+      unmarked();
+    },
   };
 }

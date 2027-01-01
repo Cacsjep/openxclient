@@ -2578,6 +2578,11 @@ ak-dialog.xr-meta dialog.ak-dialog { width: min(1100px, calc(100vw - 32px)); }
 .xr-textval { display: block; width: 100%; min-width: 120px; max-width: 260px; }
 .xr-acts { white-space: nowrap; }
 .xr-acts .pill { margin-left: 6px; vertical-align: middle; }
+/* Data storage: how full it is over the table, and the mark of a stored data point in the tables of data points. */
+.xr-store { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 8px; } .xr-store[hidden] { display: none; } .xr-store > .share-bar { flex: none; width: 160px; }
+.xr-keep { width: 170px; }
+.xr-stored { display: inline-flex; flex: none; margin-left: 6px; vertical-align: middle; color: var(--sec); } .xr-stored svg { width: 14px; height: 14px; }
+.xr-grid td > span.xr-named { display: flex; align-items: center; } .xr-named > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .xr-connectors { container-type: inline-size; }
 .xr-connectors td { padding: 0 10px; white-space: nowrap; }
 .xr-connectors td:first-child > .link { display: block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }

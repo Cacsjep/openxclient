@@ -76,6 +76,7 @@ mod logcsv;
 mod overall;
 mod patrols;
 mod connectors;
+mod datastore;
 mod points;
 mod port;
 mod presets;
@@ -515,6 +516,8 @@ pub struct AppState {
     pub place: Place,
     /// Statistics over time, in a database of their own.
     pub statistics: Arc<crate::statistics::Statistics>,
+    /// The history of the chosen data points, in a database of its own.
+    pub datastore: Arc<crate::datastore::DataStore>,
     /// The uploaded map file of the Local tile server.
     pub local_tiles: LocalTiles,
     /// The uploaded model of Object Tools.
@@ -4087,6 +4090,9 @@ pub fn routes() -> Router<App> {
         .route("/api/xrules/sounds", get(xsounds::list).post(xsounds::create).layer(axum::extract::DefaultBodyLimit::max(xsounds::BODY_AT_MOST)))
         .route("/api/xrules/sounds/{id}", put(xsounds::rename).delete(xsounds::remove))
         .route("/api/xrules/sounds/{id}/audio", get(xsounds::audio))
+        .route("/api/xrules/storage", get(datastore::list).put(datastore::put_limits))
+        .route("/api/xrules/storage/points", post(datastore::add))
+        .route("/api/xrules/storage/points/{id}", put(datastore::change).delete(datastore::remove))
         .route("/api/hook/{key}", get(xrules::hook).post(xrules::hook))
         .route("/api/tiles/{key}/{look}/{z}/{x}/{file}", get(smarttiles::tile))
         .route("/api/points", get(points::list).post(points::create))
@@ -4430,6 +4436,7 @@ mod tests {
             tls: None,
             place: Place::new(std::env::temp_dir().join(format!("oxc-test-data-{name}")), port),
             statistics: Arc::new(crate::statistics::Statistics::new(std::env::temp_dir().join(format!("oxc-test-statistics-{name}.db")))),
+            datastore: Arc::new(crate::datastore::DataStore::new(std::env::temp_dir().join(format!("oxc-test-datastore-{name}-{}.db", uuid::Uuid::new_v4().simple())), crate::datastore::DEFAULT_DAYS)),
             local_tiles: LocalTiles::new(&std::env::temp_dir().join(format!("oxc-test-data-{name}"))),
             object_model: ObjectModel::new(&std::env::temp_dir().join(format!("oxc-test-data-{name}"))),
             backups: Arc::new(crate::backup::Backups::new(&std::env::temp_dir().join(format!("oxc-test-data-{name}")))),
@@ -6741,7 +6748,7 @@ mod tests {
         let (status, read, _) = ask_cookie(at, "GET", "/api/statistics/service", &admin, "").await;
         assert_eq!((status, &read["empty"]), (200, &json!(true)), "{read}");
         let now = chrono::Utc::now().timestamp();
-        app.statistics.write(now - now % 30 - 60, Sample { points: vec![Point { key: "svc.people".into(), label: String::new(), fine: true, val: Val::Gauge(3.0) }, Point { key: "svc.live".into(), label: String::new(), fine: true, val: Val::Gauge(2.0) }], states: None });
+        app.statistics.write(now - now % 30 - 60, Sample { points: vec![Point { key: "svc.people".into(), label: String::new(), fine: true, sums: true, val: Val::Gauge(3.0) }, Point { key: "svc.live".into(), label: String::new(), fine: true, sums: true, val: Val::Gauge(2.0) }], states: None });
         let (status, read, _) = ask_cookie(at, "GET", &format!("/api/statistics/service?from={}&to={}", (now - 3600) * 1000, now * 1000), &admin, "").await;
         assert!(status == 200 && read["viewing"]["live"].as_array().is_some_and(|l| l.contains(&json!(2.0))), "{read}");
         assert_eq!(ask(at, "GET", "/api/statistics/nothing", &admin, "").await.0, 400);
@@ -6773,7 +6780,7 @@ mod tests {
         let now = chrono::Utc::now().timestamp();
         let old = now - now % 30 - 3 * 86400;
         app.statistics.delete_all().unwrap(); // what an earlier run that failed left
-        app.statistics.write(old, Sample { points: vec![Point { key: "svc.people".into(), label: String::new(), fine: false, val: Val::Gauge(3.0) }], states: None });
+        app.statistics.write(old, Sample { points: vec![Point { key: "svc.people".into(), label: String::new(), fine: false, sums: true, val: Val::Gauge(3.0) }], states: None });
         // 130 MB are taken.
         app.statistics.pad(130 * 1048576);
         let since = |said: &Value| said["since"].as_i64().unwrap_or(0) / 1000;
@@ -12618,6 +12625,29 @@ mod tests {
         for (action, ok) in [("Sound added", 2), ("Sound renamed", 1), ("Sound deleted", 1)] {
             assert_eq!(app.store.audit_page(action, 0, 100).0.iter().filter(|a| a.success).count(), ok, "{action}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_data_storage_is_for_administrators_and_every_change_of_it_is_checked_and_audited() {
+        let (app, at) = served("storage-routes", None, true).await;
+        sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let plain = [("Cookie", "oxc_session=plain"), ("Content-Type", "application/json")];
+        assert_eq!(ask(at, "GET", "/api/xrules/storage", &plain, "").await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask(at, "POST", "/api/xrules/storage/points", &plain, r#"{"rev":0,"ids":[]}"#).await, (403, ADMIN_ONLY.into()));
+        let id = app.points.add("Cars".into(), "cars".into(), 0.0).unwrap().id;
+        let (status, told) = ask_json(at, "POST", "/api/xrules/storage/points", &me, &json!({ "rev": 0, "ids": [id] }).to_string()).await;
+        assert_eq!((status, &told["rev"], &told["points"][0]["name"], &told["points"][0]["every"]), (200, &json!(1), &json!("Cars"), &json!(60)), "{told}");
+        let one = format!("/api/xrules/storage/points/{id}");
+        assert_eq!(ask(at, "PUT", &one, &me, r#"{"rev":0,"every":0}"#).await.0, 409);
+        assert_eq!(ask(at, "PUT", &one, &me, r#"{"rev":1,"every":7}"#).await.0, 400);
+        assert_eq!(ask_json(at, "PUT", &one, &me, r#"{"rev":1,"every":0}"#).await.1["points"][0]["every"], json!(0));
+        let (status, told) = ask_json(at, "PUT", "/api/xrules/storage", &me, r#"{"rev":2,"maxMb":4096,"days":30}"#).await;
+        assert_eq!((status, &told["maxMb"], &told["days"], &told["rev"]), (200, &json!(4096), &json!(30), &json!(3)), "{told}");
+        let (status, told) = ask_json(at, "DELETE", &format!("{one}?rev=3&history=delete"), &me[..1], "").await;
+        assert_eq!((status, &told["points"]), (200, &json!([])), "{told}");
+        let audit: Vec<bool> = app.store.audit_page("Data storage changed", 0, 20).0.into_iter().rev().map(|a| a.success).collect();
+        assert_eq!(audit, [true, false, false, true, true, true]);
     }
 
     #[tokio::test]

@@ -4,7 +4,7 @@
 import { h, fill, icon, when, toast, matches } from './util.js';
 import { post, put } from './api.js';
 import { confirmDialog, formDialog, menuAt, suggest, isMenuKey, sortable } from './ui.js';
-import { loadPoints, xpointsList, xpointsError, xconnectorsList, connectorTone, connectorsStale } from './xstore.js';
+import { loadPoints, xpointsList, xpointsError, xconnectorsList, connectorTone, connectorsStale, whenXStorageChange, storedIds, storedMark } from './xstore.js';
 import { pointsOf, stateOf } from './xconnectors.js';
 import { valueWords, markOld, oldSays, kindOf, removePoint } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
@@ -132,7 +132,11 @@ export function pointTable() {
       td.classList.toggle('xr-can', !!ed);
       delete td.dataset.value;
       let content;
-      if (c.key === 'name') content = h('span', { class: pid === marked ? 'xr-marked' : null, 'data-tip': p.name.length > 20 ? p.name : null }, typed ?? p.name);
+      if (c.key === 'name') {
+        content = h('span', { class: pid === marked ? 'xr-marked' : null, 'data-tip': p.name.length > 20 ? p.name : null }, typed ?? p.name);
+        // The grid has one tab stop: the mark takes none of its own.
+        if (storedIds().has(pid.toLowerCase())) content = h('span', { class: 'xr-named' }, content, storedMark({ tabindex: '-1' }));
+      }
       else if (ed?.type === 'switch') {
         const on = typed === undefined ? ed.value : typed;
         content = h('ak-switch', { checked: on ? true : null, label: `Rules may write ${p.name}` });
@@ -192,6 +196,7 @@ export function pointTable() {
     const list = pointsOf(id);
     const seen = new Set();
     const focused = table.contains(document.activeElement) ? document.activeElement : null;
+    const kept = storedIds();
     for (const listed of list) {
       const pid = String(listed.id);
       if (Date.parse(listed.modified) >= Date.parse(latest.get(pid)?.modified)) latest.delete(pid); // the list has it now
@@ -204,7 +209,7 @@ export function pointTable() {
         if (isValue(p)) body.append(row.tr);
         else body.insertBefore(row.tr, [...body.rows].find((tr) => tr.dataset.pinned === undefined) || null);
       }
-      const sign = JSON.stringify([p.name, p.unit, p.kind, p[blockOf(comesBy(p))], pid === marked]);
+      const sign = JSON.stringify([p.name, p.unit, p.kind, p[blockOf(comesBy(p))], pid === marked, kept.has(pid.toLowerCase())]);
       if (row.sign !== sign) { row.sign = sign; unsorted = true; drawRow(row, p); } else paintLive(row, listed);
       row.tr.hidden = !matches(p.name, term);
       if (row.tr.hidden) selected.delete(pid);
@@ -455,7 +460,7 @@ export function pointTable() {
 
   function click(e) {
     const td = e.target.closest('tbody td');
-    if (!td || editing?.td === td) return;
+    if (!td || editing?.td === td || e.target.closest('.xr-stored')) return;
     const tr = td.parentElement;
     if (td.classList.contains('xr-tick')) {
       if (e.target.closest('ak-check')) { // it has flipped itself
@@ -470,6 +475,7 @@ export function pointTable() {
 
   function keys(e) {
     if (e.defaultPrevented) return; // the list of a select took it
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.xr-stored')) return; // the mark is pressed
     if (editing?.td.contains(e.target)) {
       const { pid, key, td, control } = editing;
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
@@ -642,6 +648,7 @@ export function pointTable() {
     toOpen = '';
   }
 
+  const unmarked = whenXStorageChange(paint); // a row whose mark moved is drawn anew
   return {
     el: box,
     /** The search field, which the page puts above the table. */
@@ -667,6 +674,7 @@ export function pointTable() {
       paint();
     },
     stop() {
+      unmarked();
       if (id) giveUp();
       id = '';
     },

@@ -25,6 +25,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 - **XRules**: A link is deleted from its right-click menu, and the plus on a link and below a node is easier to see and to reach.
 - **Exports in Activity**: The entry of an export says when the export stopped early, is not complete, or has recordings with a signature fault.
+- **Statistics**: The file of the statistics gets smaller on the disk when old statistics are removed.
 
 ## [1.7.0] - 2026-12-31
 
