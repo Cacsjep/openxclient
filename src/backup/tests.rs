@@ -54,6 +54,10 @@ fn fill(store: &Store) -> Ids {
     secret.seal().unwrap();
     let server = crate::connectors::OpcUa { address: "opc.tcp://vms.example:4840".into(), user: "device".into(), secret, ..Default::default() };
     store.try_save_connector(&Connector { id: Uuid::new_v4(), name: "Server".into(), enabled: true, modified: Utc::now(), kind: Kind::OpcUa(Box::new(server)) }).unwrap();
+    let mut secret = Secret { value: "Community-8".into(), ..Default::default() };
+    secret.seal().unwrap();
+    let device = crate::connectors::Snmp { host: "vms.example".into(), port: 161, secret, ..Default::default() };
+    store.try_save_connector(&Connector { id: Uuid::new_v4(), name: "Switch".into(), enabled: true, modified: Utc::now(), kind: Kind::Snmp(Box::new(device)) }).unwrap();
     let mut rule: crate::xrules::Rule = serde_json::from_value(serde_json::json!({ "name": "R", "enabled": true, "nodes": [
         { "id": "a", "x": 0, "y": 0, "kind": "hook", "auth": "basic", "user": "device", "secret": { "value": "Hook-Pw-4" } },
         { "id": "b", "x": 0, "y": 0, "kind": "http", "method": "POST", "url": "https://vms.example/a", "auth": "bearer", "secret": { "value": "Http-Token-5" } } ], "wires": [] })).unwrap();
@@ -90,6 +94,7 @@ fn secrets_of(store: &Store, ids: &Ids) -> Vec<String> {
             Kind::Mqtt(m) => all.push(m.secret.open().unwrap()),
             Kind::Email(e) => all.push(e.secret.open().unwrap()),
             Kind::OpcUa(o) => all.push(o.secret.open().unwrap()),
+            Kind::Snmp(s) => all.push(s.secret.open().unwrap()),
             Kind::Modbus { .. } => {}
         }
     }
@@ -103,7 +108,7 @@ fn secrets_of(store: &Store, ids: &Ids) -> Vec<String> {
     all
 }
 
-const SECRETS: [&str; 7] = ["Tile-Key-1", "Assistant-Key-2", "Mqtt-Pw-3", "Mail-Pw-6", "Opc-Pw-7", "Hook-Pw-4", "Http-Token-5"];
+const SECRETS: [&str; 8] = ["Tile-Key-1", "Assistant-Key-2", "Mqtt-Pw-3", "Mail-Pw-6", "Opc-Pw-7", "Community-8", "Hook-Pw-4", "Http-Token-5"];
 
 fn holds(bytes: &[u8], text: &str) -> bool {
     bytes.windows(text.len()).any(|w| w == text.as_bytes())

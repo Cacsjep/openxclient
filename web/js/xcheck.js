@@ -2,7 +2,7 @@
 // and the node on the canvas warns with it (`nodeWords`). The service is the judge and checks everything again; this is
 // only a help, so where a rule changes in Rust, change it here: xrules.rs (`tidy_node`, `check_own_trigger`,
 // `completeness`), xhttp.rs (`Request`, `Hook`, `tidy_sign_in`), xmodbus.rs (`Register`), xmqtt.rs
-// (`Waiting`, `Sending`, `Topic`), connectors.rs, xmail.rs (`Sending`),
+// (`Waiting`, `Sending`, `Topic`), connectors.rs, xmail.rs (`Sending`), xsnmp.rs,
 // wall.rs, xmeta.rs (`Watch::tidy_and_check`). What is still to be chosen or written is not here: `nodeWords` says that. `node tools\xrules-check.mjs` runs it.
 import { pickNames, lower, onBits, limitSays } from './xwords.js';
 
@@ -210,6 +210,38 @@ export function topicProblems(m, name = '', fields = null) {
   return out;
 }
 
+/** The limits of SNMP (xsnmp.rs): an OID and the community. */
+export const SNMP = { numbers: 64, oid: 255, community: 64 };
+/** The data point of a new value of an SNMP connector. */
+export const SNMP_VALUE = { oid: '', every: 30, factor: 1, writable: false };
+/** An OID as it is kept: without the dot it may begin with. */
+export const oidOf = (oid) => trim(oid).replace(/^\./, '');
+export function oidOk(oid) {
+  const text = oidOf(oid);
+  const numbers = text.split('.');
+  return text.length <= SNMP.oid && numbers.length >= 2 && numbers.length <= SNMP.numbers && numbers.every((n) => /^\d+$/.test(n)) && Number(numbers[0]) <= 2;
+}
+const OID_RULE = `is 2 to ${SNMP.numbers} numbers with dots, the first 0, 1 or 2, such as 1.3.6.1.2.1.1.3.0.`;
+
+/** What is wrong with the value of the data point `name`: [{ field: 'oid', 'every' or 'factor', said }]. */
+export function snmpProblems(m, name = '') {
+  const out = [];
+  if (!oidOk(m.oid)) out.push({ field: 'oid', said: `The OID of "${name}" ${OID_RULE}` });
+  if (!(Number.isInteger(m.every) && m.every >= 1 && m.every <= 3600)) out.push({ field: 'every', said: 'It is read every 1 to 3600 seconds.' });
+  if (!(Number.isFinite(m.factor) && m.factor !== 0)) out.push({ field: 'factor', said: `The factor of "${name}" is a number other than 0.` });
+  return out;
+}
+
+/** What an SNMP connector has besides host and port: [{ field: 'community' or 'trapPort', said }]. `secret` as it is sent. */
+export function snmpConnectorProblems({ secret, trapPort }) {
+  const out = [];
+  const typed = secret?.value;
+  if (!typed && !secret?.set) out.push({ field: 'community', said: 'A connector needs a community.' });
+  else if (typed && [...typed].length > SNMP.community) out.push({ field: 'community', said: `The community of a connector is 1 to ${SNMP.community} characters.` });
+  if (trapPort !== null && !(Number.isInteger(trapPort) && trapPort >= 1 && trapPort <= 65535)) out.push({ field: 'trapPort', said: 'Traps are taken at a port from 1 to 65535.' });
+  return out;
+}
+
 /** The data point of a new node of an OPC UA connector, and how long its node id may be. */
 export const NODE = { node: '', factor: 1, writable: false };
 export const NODE_MOST = 256;
@@ -307,12 +339,12 @@ export function problems(node, nodes = [], stored) {
   const text = (field, value) => bad(field, line(trim(value), 200) ? '' : 'The text is at most 200 characters, on one line.');
   /** A picked value that is used has to be one the rule picks (`completeness`). */
   const picked = (field, name) => bad(field, name && !names.includes(name) ? `No node of this rule picks “${name}”.` : '');
-  /** The names of the values a node picks, and whatever `path` says of where each is taken from. */
-  const picksOf = (path) => {
+  /** The names of the values a node picks, and whatever `path` says of where each is taken from (`where`: its field). */
+  const picksOf = (path, where = 'path') => {
     const seen = new Set();
     (node.picks || []).forEach((p, i) => {
       const name = trim(p.name);
-      const at = p.from === 'text' ? '' : trim(p.path);
+      const at = p.from === 'text' ? '' : trim(p[where]);
       if (!name && !at) return; // a row added and left empty says nothing
       if (!pickNameOk(name)) bad(`pickName:${i}`, `This name cannot be used: ${NAME_RULE}`);
       else if (seen.has(name)) bad(`pickName:${i}`, `Two values are called “${name}”.`);
@@ -434,6 +466,13 @@ export function problems(node, nodes = [], stored) {
         if (p.from === 'json' && !pathOk(path)) bad(`pickPath:${i}`, jsonSays);
         else if (p.from === 'topic' && !(/^\d{1,3}$/.test(path) && Number(path) > 0)) bad(`pickPath:${i}`, `“${name}” of "${title}" names a level of the topic by its number, from 1.`);
       });
+      break;
+    }
+    case 'snmpTrap': {
+      const title = trim(node.label) || 'A trap arrives';
+      if (trim(node.oid)) bad('oid', oidOk(node.oid) ? '' : `The trap OID of "${title}" ${OID_RULE}`);
+      bad('picks', (node.picks || []).length > META.picks ? `"${title}" picks at most ${META.picks} values.` : '');
+      picksOf((p, oid, i, name) => bad(`pickOid:${i}`, oidOk(oid) ? '' : `The OID of “${name}” of "${title}" ${OID_RULE}`), 'oid');
       break;
     }
     case 'mqttSend': {

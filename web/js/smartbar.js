@@ -256,7 +256,7 @@ function commands() {
       S.admin && cmd('New XRule', ic('plus'), () => go('xrules/add'), 'add create rule automation'),
       S.admin && cmd('New data point', ic('plus'), () => editPoint(null), 'add create value xrules'),
       S.admin && cmd('Add sound', ic('plus'), () => addSound(), 'add upload new sound audio speaker wav mp3 xrules'),
-      S.admin && cmd('New connector', ic('plus'), () => editConnector(null), 'add create modbus mqtt opc ua opcua broker device server email smtp mail xrules'),
+      S.admin && cmd('New connector', ic('plus'), () => editConnector(null), 'add create modbus mqtt opc ua opcua snmp broker device server email smtp mail xrules'),
     ].filter(Boolean).map((x) => ({ ...x, typed: true })),
     S.docs ? cmd('Documentation', ic('help'), () => window.open('docs/index.html', '_blank', 'noopener'), 'help manual') : null,
     cmd(`Sign out ${S.user || ''}`.trim(), ic('logout'), () => shell.signOut(), 'log out leave'),

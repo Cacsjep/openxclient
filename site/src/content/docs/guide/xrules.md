@@ -70,7 +70,8 @@ Events:
 - **HTTP request arrives**: another program or a device calls the address of the node, see
   [HTTP requests](#http-requests).
 - **MQTT message arrives**: a message of a topic at a broker, see [MQTT](#mqtt).
-- **Data point changes**: the value of a [data point](#data-points), also one of a [Modbus](#modbus) device, an [MQTT](#mqtt) topic or an [OPC UA](#opc-ua) server, changes, an on/off one goes on or off, or the value of
+- **A trap arrives**: a device sends an SNMP trap, see [SNMP](#snmp).
+- **Data point changes**: the value of a [data point](#data-points), also one of a [Modbus](#modbus) device, an [MQTT](#mqtt) topic, an [OPC UA](#opc-ua) server or an [SNMP](#snmp) device, changes, an on/off one goes on or off, or the value of
   a point of a connector is lost or there again. It gives the value under a name of your choice.
 - **Metadata arrives**: follows a metadata device and starts when it sends an object or an event you chose, see
   [Metadata arrives](#metadata-arrives).
@@ -119,7 +120,7 @@ Actions:
   [Recording a camera](#recording-a-camera).
 - **Change a data point**: counts a number up or down or sets it, switches an on/off data point on, off or over, sets a text, or sets a [position](#positions).
   It can set any of them from a value picked [from an HTTP request](#values-from-a-request) or
-  [from metadata](#metadata-arrives). One of a [Modbus](#modbus) device or an [OPC UA](#opc-ua) server is written to it.
+  [from metadata](#metadata-arrives). One of a [Modbus](#modbus) device, an [OPC UA](#opc-ua) server or an [SNMP](#snmp) device is written to it.
 - **Send an HTTP request**: a GET or POST to an address, see [HTTP requests](#http-requests).
 - **Send MQTT message**: sends a message to a broker, see [MQTT](#mqtt).
 - **Send an email**: an email, with pictures of cameras if you like, see [Email](#email).
@@ -277,12 +278,13 @@ for secrets: every administrator can read them.
 A **connector** is a connection to a device, an MQTT broker, an OPC UA server or a mail server that rules use: it is set up once, and the nodes choose it from a list.
 **Connectors** in the folder lists them; **New connector** makes one, and so does **New connector…** in the list of a node.
 It has a name, the **Host** (a name or an IP address) and the **Port**: for [Modbus](#modbus) usually 502, for
+[SNMP](#snmp) 161, for
 [MQTT](#connect-to-a-broker) 1883, or 8883 with encryption, for [Email](#connect-to-a-mail-server) 587, 465 or 25. An [OPC UA](#connect-to-a-server)
 connector has an **Address** instead. A change of a connector holds for all rules at once.
 A number above 1,000,000,000,000 that comes from a connector is refused with an error.
 
 - **State** says whether the last exchange worked (**Connected**, else **Not connected**, for email **Failed**); point at it for why, and since when. In the tree its icon is
-  green while it is connected and red while it is not. A Modbus device nothing is read from is tried every 30 seconds.
+  green while it is connected and red while it is not. A Modbus or SNMP device nothing is read from is tried every 30 seconds.
 - **Test** connects, for MQTT, OPC UA and email with the sign-in, and closes the connection again. Nothing is read, written or sent.
 - The switch in the list, or **Enabled** under **Edit**, turns a connector off: nothing is read or arrives, its actions fail, and the nodes say so. The rules stay on.
 - **Used by** says how many rules use it or one of its data points. Such a connector cannot be deleted.
@@ -581,6 +583,71 @@ For a node you know, right-click the connector and choose **New data point…**,
 
 **Read now** reads the node once and shows what it got, before you save.
 
+## SNMP
+
+**SNMP** is how network devices tell how they are: a UPS that runs on its battery, a port of a switch that went down, a
+device that reports a fault by itself. XRules reads and writes values of such a device and starts rules at its traps.
+It speaks versions 1 and 2c. Version 3 is not supported.
+
+Versions 1 and 2c have no real sign-in and no encryption: the **community**, a word the device is set to, is sent in
+clear, and so are the values. Whoever is on the way can read them. Keep such devices on a network you trust.
+
+### Connect to a device
+
+An SNMP [connector](#connectors) names the device:
+
+- **Host** and **Port**: usually 161.
+- **Version**: 2c, or 1 for an old device.
+- **Community**: what the device is set to, such as the one it gives for reading, or for writing when rules may write. It
+  is stored encrypted and never shown again; type it again when you change the host or the port.
+- **Take traps at port**: the port of this computer the device sends its traps to, usually 162. Empty means that no traps
+  are taken.
+
+**Test** asks the device once how long it has been running.
+
+### Values of a device
+
+A value is a [data point](#data-points) of the connector. Open the page of the connector and press **Find values**: it
+walks the device from the **Start OID** (`1.3.6.1.2.1` when it is empty) and shows what it finds. Tick the ones you want
+and press **Add**. To see more, type another start, such as `1.3.6.1.2.1.33` for a UPS, and press **Read again**; what
+was found stays. A walk shows at most 500 values and takes at most 10 seconds. A data point is named by its OID: rename
+it to something you understand.
+
+For a value you know, right-click the connector and choose **New data point…**, which asks for:
+
+- **Holds**: a number or a text. It can be changed as long as no rule uses the data point.
+- **OID**: numbers with dots, such as `1.3.6.1.2.1.1.3.0`, as the maker of the device names it.
+- **Factor**: a number is what the device says times this. With 0.1 a device that says 2301 shows 230.1.
+- **Every**: how often it is read, 1 to 3600 seconds, 30 at first.
+- **Rules may write it**: see below.
+
+**Read now** reads the value once and shows what it got, before you save. Times are numbers in hundredths of a second.
+Values that are due together are asked for in one request.
+
+### Change a value
+
+Switch **Rules may write it** on for the data point. The action **Change a data point** then sets it, or counts it up or
+down. The value goes to the device once and is read again at once. A counter or a time cannot be written. The community
+needs the right to write.
+
+### A trap arrives
+
+A **trap** is a message a device sends by itself when something happens. "A trap arrives" names the connector, and the
+**Trap OID**: empty takes every trap, else the trap with that OID or under it. The node can pick up to 8 values: give each
+a name and an OID, and it takes the first variable of the trap whose OID is that one or lies under it. They are used like
+[values from a request](#values-from-a-request). `{event}` is the OID of the trap, `{source}` the name of the connector. A
+version 1 trap gets the OID the standard (RFC 3584) gives it. Informs are not answered and start nothing.
+
+A trap starts a rule only when it comes from the address of the connector's host and carries its community. Set the device
+to send its traps to this computer. The **firewall** of this computer must let that UDP port in. Where Windows' own
+**SNMP Trap** service runs, it holds port 162: stop that service or take another port. The node says **Listening on port
+162**, or why not.
+
+An example, a UPS on battery: make a connector for the UPS with **Take traps at port** 162, and a mail server connector
+(see [Email](#email)). Add "A trap arrives" with the OID of the "on battery" trap from the manual of the UPS (of the
+standard UPS traps it is `1.3.6.1.2.1.33.2.1`), and behind it **Send an email** with the subject `{source}: on battery`.
+Put **Once in** between them, so that a flickering supply does not fill a mailbox.
+
 ## Email
 
 XRules sends emails through a mail server you have, such as the one of your company or of your provider.
@@ -661,8 +728,9 @@ is no track.
 ## Limits
 
 - 200 rules, 40 nodes in a rule, 500 data points of your own and 500 values of connectors.
-- A position comes from a rule, from a hand or from MQTT, not directly from Modbus or OPC UA. A map shows up to 50 moving items.
-- 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus, 32 MQTT and 32 OPC UA connectors.
+- A position comes from a rule, from a hand or from MQTT, not directly from Modbus, OPC UA or SNMP. A map shows up to 50 moving items.
+- 200 "MQTT message arrives" nodes in rules that are on; 32 Modbus, 32 MQTT, 32 OPC UA and 32 SNMP connectors.
+- SNMP: versions 1 and 2c, no version 3, no informs, no MIB files or tables; a walk of 500 values and 10 seconds at most.
 - MQTT: a topic of 300 characters, a sent message of 8 KB, an arriving one of 128 KB.
 - OPC UA: only single values that are a number, on or off, or a text (no arrays, no structures). No events or alarms of
   the server, no method calls, no sign-in with a user certificate and no security policies with elliptic curves. The

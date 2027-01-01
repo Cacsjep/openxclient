@@ -49,11 +49,14 @@ export function typedInto(field, value, Observer = globalThis.MutationObserver) 
 }
 
 /** The fields of a connector besides its name, as the service takes them; a stored password stays where it is. */
-const signIn = (c) => ({ user: c.user || '', secret: c.secret?.value ? { value: c.secret.value } : c.secret?.set ? { set: true } : {} });
+const secretOf = (c) => (c.secret?.value ? { value: c.secret.value } : c.secret?.set ? { set: true } : {});
+const signIn = (c) => ({ user: c.user || '', secret: secretOf(c) });
 const FIELDS = {
   modbus: (c) => ({ host: c.host, port: c.port }),
   mqtt: (c) => ({ host: c.host, port: c.port, tls: !!c.tls, anyCertificate: !!(c.tls && c.anyCertificate), ...signIn(c), statusTopic: c.statusTopic || '' }),
   opcUa: (c) => ({ address: c.address, security: c.security, anyCertificate: !!((encrypted(c) || c.user) && c.anyCertificate), ...signIn(c) }),
+  // The community is kept as the password of a broker is.
+  snmp: (c) => ({ host: c.host, port: c.port, version: c.version, secret: secretOf(c), trapPort: c.trapPort ?? null }),
   email: (c) => ({ host: c.host, port: c.port, security: c.security, anyCertificate: !!(encrypted(c) && c.anyCertificate), ...signIn(c), from: c.from || '', fromName: c.fromName || '', perHour: c.perHour }),
 };
 export const connectorFields = (c) => FIELDS[c.kind](c);
@@ -66,8 +69,10 @@ const lowered = (stored, now) => (stored.kind === 'opcUa' ? LEVEL[now.security] 
 
 export const RETYPE = 'Type the password again: it is kept for the server, the user and the certificate check it was typed for.';
 
-/** Whether the password `stored` has must be typed again for the connector as it is now (the service's `keep`). */
-export const retype = (stored, now) => !!stored?.secret?.set && !!now.user && !now.secret?.value
+export const RETYPE_COMMUNITY = 'Type the community again: it is kept for the host and port it was typed for.';
+
+/** Whether the password (an SNMP community) `stored` has must be typed again for the connector as it is now (the service's `keep`). */
+export const retype = (stored, now) => !!stored?.secret?.set && (stored.kind === 'snmp' || !!now.user) && !now.secret?.value
   && (stored.address !== now.address || stored.host !== now.host || stored.port !== now.port || stored.user !== now.user || lowered(stored, now) || !!(now.anyCertificate && !stored.anyCertificate));
 
 /**

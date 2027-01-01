@@ -8,8 +8,8 @@ import { loadPoints, xpointsList, xpointsError, xconnectorsList, connectorTone, 
 import { pointsOf, stateOf } from './xconnectors.js';
 import { valueWords, markOld, oldSays, kindOf, removePoint } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
-import { findTopics, findNodes, seenTopics } from './xfind.js';
-import { comesBy, blockOf, isValue, editorOf, cellWords, cellChange, newRows, sendTopics, HOLDS, TABLES, TYPES } from './xrows.js';
+import { findTopics, findNodes, findValues, seenTopics } from './xfind.js';
+import { comesBy, blockOf, isValue, editorOf, cellWords, cellChange, newRows, sendTopics, HOLDS, SNMP_HOLDS, TABLES, TYPES } from './xrows.js';
 import { QOS, isObject } from './xwords.js';
 
 // The width is fixed, so that nothing moves when a value changes or a cell is opened; wider than their sum they share the rest.
@@ -36,6 +36,11 @@ const TABLES_OF = {
     columns: [...NAME, col('node', 'Node', 260), col('holds', 'Holds', 95), col('factor', 'Factor', 70), col('writable', 'Write', 65), CHANGED],
     many: [['holds', 'Set holds…', setChoice('Holds', HOLDS)], ['factor', 'Set factor…', setNumber('Factor')]],
     finds: { label: 'Find nodes', open: findNodes },
+  },
+  snmp: {
+    columns: [...NAME, col('oid', 'OID', 260), col('holds', 'Holds', 95), col('factor', 'Factor', 70), col('every', 'Every (s)', 80), col('writable', 'Write', 65), CHANGED],
+    many: [['holds', 'Set holds…', setChoice('Holds', SNMP_HOLDS)], ['factor', 'Set factor…', setNumber('Factor')], ['every', 'Set interval…', setNumber('Every', { unit: 's' })]],
+    finds: { label: 'Find values', open: findValues },
   },
   email: { columns: [...NAME, CHANGED], many: [], fixed: true }, // "Connected" and "Last error" alone: no row is added
 };
@@ -134,7 +139,7 @@ export function pointTable() {
         td.dataset.value = on ? '1' : '0';
       } else if (ed) {
         const words = cellWords(p, c.key, typed);
-        content = c.key === 'topic' || c.key === 'path' || c.key === 'to' || c.key === 'node' ? h('span', { class: 'xr-topic', 'data-tip': words }, words) : h('span', {}, words);
+        content = c.key === 'topic' || c.key === 'path' || c.key === 'to' || c.key === 'node' || c.key === 'oid' ? h('span', { class: 'xr-topic', 'data-tip': words }, words) : h('span', {}, words);
       } else if (c.key === 'path' && isObject(p.kind) && p.mqtt?.paths?.length) {
         // One path for each field: read here, changed in "Edit…".
         const words = p.mqtt.paths.join(', ');
@@ -611,7 +616,7 @@ export function pointTable() {
       const shown = valueRows();
       const listed = shown.length ? shown : [...body.rows].filter((tr) => tr.dataset.pinned === undefined);
       const last = (from && now(from)) || (listed.length ? now(listed[listed.length - 1].dataset.id) : null);
-      // The first one of a broker or an OPC UA server has nothing to copy.
+      // The first one of a broker, an OPC UA server or an SNMP device has nothing to copy.
       if (!last && TABLES_OF[kind].finds) { await TABLES_OF[kind].finds.open(of, () => pointsOf(of)); return; }
       const made = newRows(last, own, count);
       if (made.said) { toast(made.said, { kind: 'bad' }); return; }

@@ -65,6 +65,7 @@ mod xmeta;
 mod xmodbus;
 mod xmqtt;
 mod xopcua;
+mod xsnmp;
 mod xprotect;
 mod xrecord;
 

@@ -43,6 +43,7 @@ const KINDS = {
   event: { name: 'Event', help: 'Starts when Milestone reports the chosen event.', family: 'event', in: null, out: 'event', make: () => ({ group: '', event: '', sources: [] }) },
   hook: { name: 'HTTP request arrives', help: 'Starts when another program calls the address of this node.', family: 'event', in: null, out: 'event', make: () => ({ key: '', auth: 'none', secret: {} }) },
   mqtt: { name: 'MQTT message arrives', help: 'Starts when a message comes on a topic of an MQTT broker.', family: 'event', in: null, out: 'event', make: () => ({ connector: '', topic: '', qos: 0 }) },
+  snmpTrap: { name: 'A trap arrives', help: 'Starts when a device sends an SNMP trap.', family: 'event', in: null, out: 'event', make: () => ({ connector: '', oid: '' }) },
   metadata: { name: 'Metadata arrives', help: 'Starts when a metadata device sends what is chosen, live.', family: 'event', in: null, out: 'event', make: () => ({ device: '', what: 'object', where: [], picks: [], fires: 'begins' }) },
   changed: { name: 'Data point changes', help: 'Starts when the value of a data point changes, or one of a connector is lost.', family: 'event', in: null, out: 'event', make: () => ({ point: '', on: 'value', name: 'value' }) },
   health: { name: 'System health', help: 'Starts when a server, camera, storage or recording has a problem, and when it is over.', family: 'event', in: null, out: 'event', make: () => ({ what: 'camera', sources: [], for: 5, on: 'both' }) },
@@ -69,7 +70,7 @@ const KINDS = {
   email: { name: 'Send an email', help: 'Sends an email, with pictures of cameras if you like.', family: 'action', in: 'one', out: null, make: () => ({ connector: '', to: [], subject: '', body: '', cameras: [] }) },
   http: { name: 'Send an HTTP request', help: 'Sends a GET or POST to an address.', family: 'action', in: 'one', out: null, make: () => ({ method: 'GET', url: '', content: 'json', auth: 'none', anyCertificate: false, secret: {} }) },
 };
-export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', certificates: 'shield', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', playsound: 'sound', record: 'radioon', point: 'database', changed: 'sync', hook: 'inbound', http: 'send', mqtt: 'server', mqttSend: 'server', email: 'mail', button: 'play', metadata: 'shapes', health: 'pulse' };
+export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', certificates: 'shield', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', playsound: 'sound', record: 'radioon', point: 'database', changed: 'sync', hook: 'inbound', http: 'send', mqtt: 'server', mqttSend: 'server', snmpTrap: 'server', email: 'mail', button: 'play', metadata: 'shapes', health: 'pulse' };
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
@@ -127,6 +128,11 @@ export function nodeWords(node, nodes = []) {
       chosen(node.topic, 'Type a topic');
       if ((node.picks || []).some((p) => (p.name || p.path) && (!p.name || (p.from === 'json' && !p.path)))) need.push('Finish the values');
       return say(label || 'MQTT message', node.topic, node.connectorName);
+    }
+    case 'snmpTrap': {
+      chosen(node.connector, 'Choose the connector');
+      if ((node.picks || []).some((p) => !p.name !== !p.oid)) need.push('Finish the values');
+      return say(label || 'SNMP trap', node.oid || 'Every trap', node.connectorName);
     }
     case 'mqttSend': {
       chosen(node.connector, 'Choose the connector');

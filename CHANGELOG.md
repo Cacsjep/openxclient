@@ -14,6 +14,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Time in seconds**: A rule of XRules can start every few seconds; see the docs for the limits.
 - **System health in XRules**: A rule can start when a recording server, a camera, a storage or recordings have a problem, and when it is over; see the docs for the limits.
 - **Moving items on maps**: A data point that holds a position, fed by MQTT or a rule, moves as a marker on a geographic map; see the docs for the limits.
+- **SNMP connector**: Values of UPS, switches and other devices are read as data points, written by a rule, and a trap can start a rule (SNMP versions 1 and 2c); see the docs for the limits.
 
 ### Changed
 

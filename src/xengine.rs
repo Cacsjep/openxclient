@@ -38,6 +38,7 @@ use crate::xmail;
 use crate::xmeta;
 use crate::xmodbus::{self, Fault};
 use crate::xmqtt;
+use crate::xsnmp;
 use crate::xrules::{applied, as_number, is_action, new_event, point_of, points_of, set_from, title, words, FieldInput, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
 
 mod health;
@@ -46,6 +47,7 @@ mod modbus;
 mod mqtt;
 mod opcua;
 mod session;
+mod snmp;
 
 pub use health::run as run_health;
 use mqtt::{Following, Outgoing};
@@ -251,7 +253,7 @@ struct How {
 
 /// What started a run, for the places in braces of an HTTP request and for its row in the log.
 /// `said`: what the event and its source are called where Milestone has no item for them. `kind`:
-/// "event", "hook", "button", "point", "mqtt", "metadata" or "health". `id`: the event's, as the feed has it; empty where none.
+/// "event", "hook", "button", "point", "mqtt", "snmpTrap", "metadata" or "health". `id`: the event's, as the feed has it; empty where none.
 struct Came {
     kind: &'static str,
     id: String,
@@ -304,15 +306,19 @@ enum Followed {
     Broker(Uuid),
     Server(Uuid),
     Modbus(String),
+    Agent(Uuid),
+    /// The listening at a port for SNMP traps.
+    Traps(u16),
     Metadata(String),
 }
 
-/// The connector an MQTT or email node names.
+/// The connector an MQTT, email or SNMP trap node names.
 fn connector_of(node: &Node) -> Option<Uuid> {
     let connector = match &node.kind {
         Kind::Mqtt(waiting) => &waiting.connector,
         Kind::MqttSend(sending) => &sending.connector,
         Kind::Email(sending) => &sending.connector,
+        Kind::SnmpTrap(waiting) => &waiting.connector,
         _ => return None,
     };
     Uuid::parse_str(connector).ok()
@@ -660,6 +666,9 @@ fn carry_over(store: &Store) {
     }
 }
 
+/// By data point of an SNMP device: when the point and its connector were last changed, and the type of its value.
+type Sorts = HashMap<Uuid, ([DateTime<Utc>; 2], xsnmp::Sort)>;
+
 /// The hub. `save`, `remove` and `follow_view` are called with `store.editing()` held; it is
 /// always taken before the hub's own lock. Nothing is waited for while that lock is held.
 pub struct XRules {
@@ -692,6 +701,11 @@ pub struct XRules {
     sockets: crate::live::Sockets,
     /// The connections to Modbus devices.
     modbus: xmodbus::Devices,
+    /// The requests to SNMP devices.
+    snmp: xsnmp::Agents,
+    /// By data point of an SNMP device, as the point and its connector were then, the type its value had when last
+    /// read.
+    sorts: Mutex<Sorts>,
     /// The points that were written and are to be read at once.
     again: Mutex<HashSet<Uuid>>,
     /// Who sends: by connector the way to the connection that is held to its broker.
@@ -757,6 +771,8 @@ impl XRules {
             pages: Mutex::new(HashMap::new()),
             sockets,
             modbus: xmodbus::Devices::default(),
+            snmp: xsnmp::Agents::default(),
+            sorts: Mutex::new(HashMap::new()),
             again: Mutex::new(HashSet::new()),
             links: Mutex::new(HashMap::new()),
             writers: Mutex::new(HashMap::new()),
@@ -845,7 +861,13 @@ impl XRules {
                 }
                 // Each of the kind the node is for.
                 let gone = rule.nodes.iter().find(|n| {
-                    connector_of(n).is_some_and(|id| self.connectors.get(id).is_none_or(|c| if matches!(n.kind, Kind::Email(_)) { c.email().is_none() } else { c.mqtt().is_none() }))
+                    connector_of(n).is_some_and(|id| {
+                        self.connectors.get(id).is_none_or(|c| match n.kind {
+                            Kind::Email(_) => c.email().is_none(),
+                            Kind::SnmpTrap(_) => c.snmp().is_none(),
+                            _ => c.mqtt().is_none(),
+                        })
+                    })
                 });
                 if let Some(node) = gone {
                     return Err(Refused::Invalid(format!("The connector of \"{}\" no longer exists. Choose another.", title(node))));
@@ -1517,6 +1539,19 @@ impl XRules {
                     followed.insert(tasks.spawn(self.clone().follow_device(device)).id(), of);
                 }
             }
+            for id in self.wanted_agents() {
+                let of = Followed::Agent(id);
+                if !followed.values().any(|f| *f == of) {
+                    followed.insert(tasks.spawn(self.clone().follow_agent(id)).id(), of);
+                }
+            }
+            for port in self.wanted_trap_ports() {
+                let of = Followed::Traps(port);
+                if !followed.values().any(|f| *f == of) {
+                    followed.insert(tasks.spawn(self.clone().follow_traps(port)).id(), of);
+                }
+            }
+            self.say_of_no_port();
             for device in self.followed_devices() {
                 let of = Followed::Metadata(device.clone());
                 let room = followed.values().filter(|f| matches!(f, Followed::Metadata(_))).count() < FOLLOWED_AT_MOST;
@@ -1571,6 +1606,7 @@ impl XRules {
             let picks = match rule.node(node).map(|n| &n.kind) {
                 Some(Kind::Hook(hook)) => hook.pick(&xhttp::Arrived::default()),
                 Some(Kind::Mqtt(waiting)) => waiting.picks.iter().map(|p| (p.name.clone(), None)).collect(),
+                Some(Kind::SnmpTrap(waiting)) => waiting.picks.iter().map(|p| (p.name.clone(), None)).collect(),
                 Some(Kind::Metadata(watch)) => watch.picks.iter().map(|p| (p.name.clone(), None)).collect(),
                 // A data point has its value also without a change.
                 Some(Kind::Changed { name, .. }) => {
@@ -1653,8 +1689,8 @@ impl XRules {
                 }
             } else {
                 let event = if by.kind == "hook" { "http" } else { by.kind };
-                // A request of a hook or a message of a broker is a row of the feed too.
-                if let (true, Some((_, label))) = (matches!(by.kind, "hook" | "mqtt"), &by.said) {
+                // A request of a hook, a message of a broker or a trap of a device is a row of the feed too.
+                if let (true, Some((_, label))) = (matches!(by.kind, "hook" | "mqtt" | "snmpTrap"), &by.said) {
                     self.pass(Seen { id: by.id.clone(), time: Utc::now().to_rfc3339(), event: event.to_string(), source_kind: by.kind.to_string(), source_id: label.clone(), left_out: 0 });
                 }
                 crate::debug!("rule fired {rule} event={event} node={node}");
@@ -1842,6 +1878,7 @@ impl XRules {
                         Some(Reads::Modbus(_)) => self.write_point(rule, node, how, picks, point, (*op, number, from.as_deref())).await,
                         Some(Reads::Mqtt(_)) => self.send_point(rule, node, how, picks, point, (*op, number, text.as_deref(), from.as_deref())).await,
                         Some(Reads::OpcUa(_)) => self.set_node(rule, node, how, picks, point, (*op, number, text.as_deref(), from.as_deref())).await,
+                        Some(Reads::Snmp(_)) => self.set_snmp(rule, node, how, picks, point, (*op, number, text.as_deref(), from.as_deref())).await,
                         // "Connected" and "Last error".
                         None => Err(READ_ONLY.to_string()),
                     };
@@ -4066,6 +4103,116 @@ mod tests {
     /// A rule whose "MQTT message arrives" node "a" counts the data point up.
     fn hearing(point: Uuid, broker: &str, topic: &str) -> Rule {
         counting(point, json!({ "kind": "mqtt", "connector": broker, "topic": topic }), None)
+    }
+
+    /// A connector to the stand-in SNMP agent at `port`: its id as a node names it.
+    fn to_agent(hub: &XRules, name: &str, port: u16, trap_port: Option<u32>) -> String {
+        let secret = xhttp::Secret { value: "public".into(), ..Default::default() };
+        let device = crate::connectors::Snmp { host: "127.0.0.1".into(), port: port.into(), secret, trap_port, ..Default::default() };
+        let _editing = hub.store.editing();
+        hub.connectors.add(name.into(), true, crate::connectors::Kind::Snmp(Box::new(device))).unwrap().id.to_string()
+    }
+
+    #[tokio::test]
+    async fn a_value_of_an_snmp_device_is_read_and_a_rule_writes_it_with_the_type_that_was_read() {
+        let device = crate::xsnmp::tests::stand_in().await;
+        let at = "1.3.6.1.4.1.9999.1.0";
+        device.hold(at, xsnmp::Val::Gauge32(215));
+        let (_, _, points, hub) = hub_on(temp_store("xrules-snmp"));
+        let connector = Uuid::parse_str(&to_agent(&hub, "Switch", device.port, None)).unwrap();
+        let item = xsnmp::Item { oid: at.into(), every: 1, factor: 0.1, writable: true };
+        let level = {
+            let _editing = hub.store.editing();
+            hub.points.add_read_points(connector, vec![("Level".into(), String::new(), Takes::snmp(PointKind::Number, item))]).unwrap().remove(0).id
+        };
+        tokio::spawn(hub.clone().run());
+        until("read", || points.values().get(&level) == Some(&Now::Number(21.5))).await;
+        let connected = points.of(connector, What::Connected).unwrap();
+        until("connected", || points.values().get(&connected) == Some(&Now::Switch(true))).await;
+        let go = points.add("Go".into(), String::new(), 0.0).unwrap().id;
+        let mut rule = counting(level, json!({ "kind": "changed", "point": go.to_string() }), None);
+        rule.nodes[1] = serde_json::from_value(json!({ "id": "p", "x": 0, "y": 0, "kind": "point", "point": level.to_string(), "op": "set", "value": 30 })).unwrap();
+        hub.save(rule).unwrap();
+        points.change(go, |_| Some(Now::Number(1.0))).unwrap();
+        let log = rows(&hub, 1).await;
+        assert_eq!(log[0].outcome, "Ran: 1 action ok", "{log:?}");
+        assert_eq!(device.values.lock().unwrap()[&crate::xsnmp::tests::oid(at)], xsnmp::Val::Gauge32(300));
+        assert_eq!(device.asked(xsnmp::SET), 1);
+        until("read back", || points.values().get(&level) == Some(&Now::Number(30.0))).await;
+        let entry = &hub.store.audit_page("SNMP written", 0, 5).0[0];
+        assert!(entry.success && entry.detail.contains(at) && !entry.detail.contains("public"), "{}", entry.detail);
+    }
+
+    #[tokio::test]
+    async fn values_an_snmp_device_finds_too_many_for_one_answer_are_asked_for_one_by_one() {
+        let device = crate::xsnmp::tests::stand_in().await;
+        let at = ["1.3.6.1.4.1.9999.1.0", "1.3.6.1.4.1.9999.2.0"];
+        at.iter().for_each(|at| device.hold(at, xsnmp::Val::Integer(7)));
+        *device.mood.lock().unwrap() = crate::xsnmp::tests::Mood::TooBig;
+        let (_, _, points, hub) = hub_on(temp_store("xrules-snmp-too-big"));
+        let connector = Uuid::parse_str(&to_agent(&hub, "Switch", device.port, None)).unwrap();
+        let made: Vec<Uuid> = {
+            let _editing = hub.store.editing();
+            let new = at.iter().map(|at| (at.to_string(), String::new(), Takes::snmp(PointKind::Number, xsnmp::Item { oid: at.to_string(), every: 1, ..Default::default() }))).collect();
+            hub.points.add_read_points(connector, new).unwrap().into_iter().map(|p| p.id).collect()
+        };
+        tokio::spawn(hub.clone().run());
+        until("both read", || made.iter().all(|id| points.values().get(id) == Some(&Now::Number(7.0)))).await;
+        let asked: Vec<usize> = device.got.lock().unwrap().iter().map(|p| p.vars.len()).collect();
+        assert!(asked.contains(&2) && asked.contains(&1), "together first, then each: {asked:?}");
+    }
+
+    #[tokio::test]
+    async fn a_trap_with_the_community_of_its_connector_starts_a_rule_and_another_one_nothing() {
+        let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let device = crate::xsnmp::tests::stand_in().await;
+        let (_, _, points, hub) = hub_on(temp_store("xrules-snmp-trap"));
+        let connector = to_agent(&hub, "Switch", device.port, Some(free.into()));
+        let note = points.add("Note".into(), String::new(), Now::Text(String::new())).unwrap().id;
+        let mut rule = counting(note, json!({ "kind": "snmpTrap", "connector": connector, "oid": "1.3.6.1.6.3.1.1.5", "picks": [{ "name": "port", "oid": "1.3.6.1.2.1.2.2.1.1" }] }), None);
+        rule.nodes[1] = serde_json::from_value(json!({ "id": "p", "x": 0, "y": 0, "kind": "point", "point": note.to_string(), "op": "set", "text": "{port} {source} {event}" })).unwrap();
+        tokio::spawn(hub.clone().run());
+        let id = hub.save(rule).unwrap().id;
+        says(&hub, id, &format!("Listening on port {free}")).await;
+
+        let from = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let send = |community: &str, trap: &str| {
+            let vars = vec![
+                xsnmp::Var { oid: crate::xsnmp::tests::oid("1.3.6.1.2.1.1.3.0"), value: xsnmp::Val::TimeTicks(1) },
+                xsnmp::Var { oid: crate::xsnmp::tests::oid("1.3.6.1.6.3.1.1.4.1.0"), value: xsnmp::Val::Oid(crate::xsnmp::tests::oid(trap)) },
+                xsnmp::Var { oid: crate::xsnmp::tests::oid("1.3.6.1.2.1.2.2.1.1.3"), value: xsnmp::Val::Integer(3) },
+            ];
+            // 0xA7: a trap of version 2.
+            let packet = xsnmp::encode(1, community.as_bytes(), &xsnmp::Pdu { kind: 0xA7, request: 1, status: 0, index: 0, vars });
+            from.send_to(&packet, ("127.0.0.1", free)).unwrap();
+        };
+        send("private", "1.3.6.1.6.3.1.1.5.4");
+        send("public", "1.3.6.1.4.1.9999.0.1");
+        send("public", "1.3.6.1.6.3.1.1.5.3");
+        let log = rows(&hub, 1).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(rows(&hub, 1).await.len(), 1, "neither the other community nor the other trap: {log:?}");
+        assert_eq!((&log[0].detail["cause"]["kind"], &log[0].detail["cause"]["source"]), (&json!("snmpTrap"), &json!("Switch")));
+        assert_eq!(points.get(note).unwrap().text, "3 Switch 1.3.6.1.6.3.1.1.5.3");
+    }
+
+    #[tokio::test]
+    async fn a_trap_port_another_program_holds_is_said_and_taken_once_it_is_free() {
+        let held = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        let device = crate::xsnmp::tests::stand_in().await;
+        let (_, _, _, hub) = hub_on(temp_store("xrules-snmp-port"));
+        let connector = to_agent(&hub, "Switch", device.port, Some(port.into()));
+        let mut rule = counting(Uuid::new_v4(), json!({ "kind": "snmpTrap", "connector": connector }), None);
+        rule.nodes[1] = serde_json::from_value(json!({ "id": "p", "x": 0, "y": 0, "kind": "trigger", "event": Uuid::new_v4().to_string() })).unwrap();
+        tokio::spawn(hub.clone().run());
+        let id = hub.save(rule).unwrap().id;
+        let taken = format!("Port {port} cannot be opened: another program uses it (Windows’ own SNMP Trap service holds 162 where it runs). It is tried again every 30 s");
+        says(&hub, id, &taken).await;
+        let connector = Uuid::parse_str(&connector).unwrap();
+        assert!(hub.connectors.errors(connector).iter().any(|e| e.doing == Doing::Listen && e.said == taken));
+        drop(held);
+        says(&hub, id, &format!("Listening on port {port}")).await;
     }
 
     async fn until(what: &str, holds: impl Fn() -> bool) {

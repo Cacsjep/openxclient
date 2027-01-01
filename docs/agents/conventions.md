@@ -139,7 +139,7 @@ some failed; the page must show them.
 | --- | --- |
 | XRules (the page) | "XRule created", "XRule changed" (`<name before>: name: "old" -> "new"; off -> on; nodes or wires changed`, the parts that apply), "XRule switched on" / "XRule switched off" (a change of nothing but the switch), "XRule deleted", "XRule tested" (`<name>: with its actions` / `without its actions`), "XRule action run" (`<name>`), "XRule button pressed" (`<name>`), "XRules run log cleared" (`412 rows`): each also refused (`ok=false`); a save that changes nothing writes none. A deletion of a data point a rule uses is "Data point deleted", refused. Milestone's own rules are "Rule …". |
 | XRules (`xengine.rs`) | What a rule changed at Milestone, under who = `XRules: <rule>`, the failure too (with Milestone's reason): "User-defined event triggered" (the event), "Output activated" / "Output deactivated" (the output), "Bookmark added" (`<camera>: “<header>”, <begin> to <end>`), "Recording started" (`<camera>`, or `<camera>, for 30 s`; none when somebody recorded by hand already) / "Recording stopped" (`<camera>`, or `<camera>, its time was over`). Not every one of these is entered (a rule may act at every event): as for a device write below, per node, with the same count and the same words. A request a rule sends, and one that arrives, write none. A write to a Modbus device is "Modbus written" (`<connector> (<host>:502) unit 1, holding register 7: 21.5`, a picked value as its place `{value}`), the failure too, but not every write (a rule may write at every change): per node an entry is written when the outcome differs from the node's last entry (the first after a start or a save, a failure after a success, a success after a failure, another sentence), else the writes are counted until that entry is an hour old; the next entry ends "; 412 writes like the one before were not entered since <moment>" (before the reason of a failure). "Run now" and a test with actions are always entered and not counted. The count is kept in memory with the rule. A change of an MQTT data point is "MQTT written" (`<connector> (<host>:1883) site/lamp/set: on`; a text with its places unfilled), a change of an OPC UA data point "OPC UA written" (`<connector> (<address>) ns=2;s=Level: 21.5`), by the same rule. What is refused before it is sent is in the run log only, but for a write refused because the connector is not connected, which is a failed write; readings write none. What a rule shows on XVideo-Wall or writes to a data point writes no entry: the run log has it. Once, at the start: "XVideo-Wall entries moved to XRules" (the rules' names, without a user). |
-| Connectors (4.5.15) | "Connector created" (`<name>: <host>:502`), "Connector changed" (`<name before>: name: "old" -> "new"; host: "a" -> "b"; port: 502 -> 503`; of a broker also encryption, untrusted certificate, user, status topic and "password changed", never the password), "Connector switched on" / "Connector switched off" (a change of nothing but the switch), "Connector deleted"; refused ones too. A test writes none. |
+| Connectors (4.5.15) | "Connector created" (`<name>: <host>:502`), "Connector changed" (`<name before>: name: "old" -> "new"; host: "a" -> "b"; port: 502 -> 503`; of a broker also encryption, untrusted certificate, user, status topic and "password changed", never the password), "Connector switched on" / "Connector switched off" (a change of nothing but the switch), "Connector deleted"; refused ones too. A test writes none. Of an SNMP connector: host, port, version, "community changed" (never the community) and trap port; a value of it in "Data point created" as `OID <oid>`, what a rule wrote to it as "SNMP written" (`<connector> (<host>:161) <oid>: 21.5`), counted as "Modbus written" is. |
 | Sounds of XRules (`api\xsounds.rs`) | "Sound added", "Sound renamed" (`name: "old" -> "new"`), "Sound deleted" (the name); refused ones too. Hearing one in the page writes none. |
 | Data points | "Data point created" (`<name>: value 0 cars`; a switch `<name>: off`, a text `<name>: text "…"`; a position `<name>: position 48.2082, 16.3738` or `<name>: no position yet`), "Data point changed" (`<name before>: name: "old" -> "new"; unit: "" -> "cars"; value: 0 -> 7`), "Data point value set" (only the value: `<name>: value: 0 -> 7`, `<name>: state: off -> on`, `<name>: text: "a" -> "b"`, `<name>: position: 48.2082, 16.3738 -> 48.21, 16.37`, before the first value `none -> …`), "Data point deleted" (`<name>`, with `; shown on Dashboard “X”, Map “Y”` where dashboards or maps show it). One of a connector with the name it is shown by: created `<connector> / <name>: unit 1, holding 5`, changed also `address: 5 -> 6`, `Modbus unit: 1 -> 2`; a position of a broker `topic <topic>, paths <lat>, <lon>`. A value a rule writes writes no entry. |
 | AI Assistant | "Assistant added" (`<name>: <host>, "<model>", apiKey: (changed), untrusted certificate allowed`, the last two as they apply), "Assistant changed" (`<name before>: name: "old" -> "new"; address: "host" -> "host"` or `address changed`; `model`; `untrusted certificate: allowed / not allowed`; `apiKey: (changed)` or `(removed)`; `on -> off` or `off -> on`; last `used by: nobody -> Administrators, groups “A”, “B”, users “x”`, by names; "Assistant added" ends with `used by: …` and `on` as they apply), "Assistant removed" (`<name>: <host>`), "Assistant settings changed" (`answer and open things: off -> on; propose changes: …`). Of an address only the host. A save that changes nothing and a test write none; a turn writes none of its own (what a tool's route writes, it writes: a read of Milestone's logs, the question to the recording servers). A card of the assistant that is pressed writes the entries of the routes it sends to, each marked `via` "assistant" (a tag "Assistant" in the list, the column "Through" of the CSV), never words in the text; a failed item always has its entry: one that no route wrote gets a failed "Camera changed" / "Device changed" |
@@ -1546,6 +1546,10 @@ and named by the nodes with its id (`connector`, `""` while none is chosen).
   IP address, no port) and `port` (502); `mqtt` those two (1883, 8883 with `tls`), `tls`, `anyCertificate` (only with
   `tls`), `user` (empty: no sign-in), `secret` (as that of an HTTP node) and `statusTopic`. `name`: 1 to 60 characters, unique without regard to case. The kind is chosen
   when made. At most 32 of a kind.
+- `snmp` (a device, SNMP 1 or 2c, 4.5.15.m, 5.19) has `host`, `port` (UDP, 161), `version` (`"1"` or `"2c"`, `2c` when
+  none is said), `secret` (the community: kept and shown as a password, 1 to 64 characters, required; asked for again,
+  400, when host or port change) and `trapPort` (the UDP port its traps are taken at, 1 to 65535; `null` or left out when
+  made: none; left out of a change: as it is).
 - A rule that is on is refused at save when it names one that is gone or of another kind; one that is off is allowed
   (the node says so). One that any rule names, or whose data point any rule uses, on or off, is not deleted; its data points go with it, and the
   answer and Activity name the dashboards and maps that showed them.
@@ -1806,6 +1810,49 @@ One kind watches the system itself (`xhealth.rs` judges, `xengine\\health.rs` fo
   for the first time", or why not (the system status cannot be read, the camera groups cannot be read). Nothing is
   written to Milestone, and there is no Activity entry of its own. A restart forgets what was known and read.
 
+##### 4.5.15.m SNMP values and traps
+
+A connector `snmp` (`connectors.rs`, 5.19) and what goes by it: the protocol in `xsnmp.rs` (versions 1 and 2c, BER, no
+crate), the following in `xengine\snmp.rs`.
+
+- **A value** (data point, `source.what` `value`, field `snmp`): `oid` (numbers with dots, a leading dot dropped; 2 to
+  64 numbers, 255 characters, the first 0 to 2, the second under 40 where the first is 0 or 1), `every` (1 to 3600 s,
+  30), `factor` (a number read is multiplied by it; finite, not 0; 1; 1 for a text), `writable` (false). The kind is
+  **number** or **text**, chosen when it is made (409 to change while a rule uses it).
+- **What a value is taken as.** Number: INTEGER, Counter32, Gauge32, TimeTicks (hundredths, as sent), Counter64, and an
+  OCTET STRING that is a written number. Text: an OCTET STRING as it is where it is UTF-8 without control characters
+  (line breaks and tabs become spaces, zeros at the end are left out), else as hexadecimal pairs; an OID and an
+  IpAddress dotted; cut to what a text data point holds. What does not fit the kind, `noSuchObject`, `noSuchInstance`,
+  `endOfMibView` and an error status fail the reading of that value, with a sentence.
+- **Reading.** One task a connector that is on. Values that are due together (due within half their `every`) go into one
+  GET of at most 20; a device that answers an error status to such a request is asked for each by itself for 10 minutes
+  (`tooBig` too). A request is tried once more; 3 s for the look-up and 3 s for each answer; requests to one
+  `host:port` go one after another, and one waits at most 10 s for its turn. After a silent reading the next try is
+  after 5 s, after three in a row every 30 s, and the values are old. A device nothing is read from is asked for
+  `sysUpTime.0` every 30 s, so that "Connected" is known.
+- **Writing** is the "Data point" action on a `writable` value, sent once and never again. A number goes with the type the
+  value had when it was last read (never read since the start, an edit of the point or of the connector: read first),
+  divided by `factor` and, as INTEGER or Gauge32, rounded; into an OCTET STRING it goes written out, with its decimals. A
+  text goes as OCTET STRING. Counter and TimeTicks values are not written. `up` and `down` read and then write with the
+  device held in between. The value is read again at once. No answer: "The device did not answer in time. It may have
+  been written all the same".
+- **By hand**, keeping nothing: "Test" asks `sysUpTime.0` once (it does not count for the state). "Read now"
+  (`POST /api/connectors/{id}/points/read`, `{oid}` or a whole `{kind, snmp}`) answers the value with its type in words.
+  "Find values" (`POST /api/connectors/{id}/nodes` `{oid?}`, the route of "Find nodes", from `mib-2` without one, `xsnmp::WALK_FROM`) walks under the OID, by
+  GETBULK of 20 (version 1: GETNEXT), and answers `{ok, rows: [{oid, type, value}], cut}` with `value` as text of at most
+  100 characters: at most 500 rows and 10 s, and it stops where the OIDs no longer grow.
+- **`snmpTrap`, "A trap arrives"** (starts a rule, as an event): `connector` (`""` while none is chosen), `oid` (empty:
+  every trap; else the trap's OID is it or lies under it), `picks` (at most 8, `{name, oid}`, the name as that of a hook's
+  picked value: the first variable of the trap whose OID is it or lies under gives its value as text). `{event}` is the
+  OID of the trap, `{source}` the name of the connector; `cause.kind` and the feed's event and source kind are
+  `snmpTrap`. A trap of version 1 has the OID of RFC 3584 (the six generic ones are those of `snmpTraps` in SNMPv2-MIB, one of an
+  enterprise `<enterprise>.0.<specific>`). Informs are not answered and start nothing. A test by hand picks nothing.
+- **Listening** (5.19): one UDP socket for each different `trapPort` of the connectors that are on, only while a rule
+  that is on has such a node of a connector with that port. The node says "Listening on port 162", "The connector takes no
+  traps: it has no port for them", "The host of the connector could not be looked up", "Port 162 cannot be opened: another
+  program uses it (Windows’ own SNMP Trap service holds 162 where it runs). It is tried again every 30 s" (or "… Windows
+  did not allow it …"), which is also "Last error" of the connector. A host is looked up anew each minute.
+
 #### 4.5.16 The XRules page
 
 **XRules** (under "Rules and events", administrators only; `xrules.js`, `xstore.js`, `xdialog.js`, `xnode.js`, `xhelp.js`, `xbottom.js`,
@@ -2060,6 +2107,18 @@ and watched.
 - The canvas says the choice and whom it watches (`healthWhom`: the name of a single source, else the count). `state`, `count`, `names` and `first` are
   offered as picked values (`pickNames`). The node has "Test", and under it the service's sentence ("Watching") with the time since.
 - The most of its numbers and sources (`HEALTH_MOST`, `xcheck.js`) are the service's (`xhealth.rs`), compared by `tools\xrules-check.mjs`.
+
+##### 4.5.16.j SNMP in the page
+
+- An SNMP connector has Host, Port (161), Version (2c or 1), Community (a secret field as the password of a broker, asked again when host or port
+  change) and "Take traps at port" (empty: none), with the one sentence that versions 1 and 2c have no real sign-in and no encryption.
+- Its table of values is that of Modbus with OID, Holds (number or text), Factor, Every and Write. "Find values" (`findValues`, `xfind.js`; `walkItems`
+  and `walkRows` of `xrows.js`) walks from "Start OID" (empty: the usual start); what was found and ticked stays over further walks; a new point is
+  named by its OID, and is a number where the type the device gives is one. A copied row counts the last number of the OID up, but for `.0`; a copy
+  of the same OID is not writable. "Read now" sends the OID alone.
+- "A trap arrives" has the connector, "Trap OID" (empty: every trap) and up to 8 picked values as rows of name and OID; the picked values are offered
+  wherever those of "MQTT message arrives" are. The most of an OID and a community (`SNMP`, `xcheck.js`) are the service's (`xsnmp.rs`), compared by
+  `tools\xrules-check.mjs`.
 
 #### 4.5.17 Data point overlays
 

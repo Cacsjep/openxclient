@@ -1,5 +1,6 @@
 //! Connectors: a connection to a device that is set up once and that the nodes of XRules choose
-//! from a list: Modbus TCP (xmodbus.rs), MQTT brokers (xmqtt.rs), OPC UA servers (xopcua.rs) and mail servers (xmail.rs). How a connector is comes from real use only (`said`,
+//! from a list: Modbus TCP (xmodbus.rs), MQTT brokers (xmqtt.rs), OPC UA servers (xopcua.rs), mail servers (xmail.rs)
+//! and SNMP devices (xsnmp.rs). How a connector is comes from real use only (`said`,
 //! `state`); nothing of that is kept in the database, but for its two data points (points.rs): "Connected" and "Last
 //! error". The values of a Modbus device and of a broker's topics are data points of its connector too. The troubles of the last hours are in memory.
 
@@ -20,6 +21,7 @@ use crate::xmail;
 use crate::xmodbus::{device_of, Target};
 use crate::xmqtt;
 use crate::xopcua;
+use crate::xsnmp;
 
 pub const AT_MOST_OF_A_KIND: usize = 32;
 pub const NAME_MOST: usize = 60;
@@ -30,6 +32,7 @@ pub const MQTTS_PORT: u32 = 8883;
 pub const SMTP_PORT: u32 = 25;
 pub const SUBMISSION_PORT: u32 = 587;
 pub const SMTPS_PORT: u32 = 465;
+pub const SNMP_PORT: u32 = 161;
 /// The hour of the limit of an email connector.
 const HOUR: Duration = Duration::from_secs(3600);
 /// Emails an hour a new email connector sends at most, and the most it may be set to.
@@ -44,6 +47,7 @@ const ERRORS_AT_MOST: usize = 20;
 const GOING_AT_MOST: usize = 2_000;
 /// What a test email that fails is kept under, as a node is under its rule and id.
 pub const TEST_EMAIL: &str = "test";
+const COMMUNITY_AGAIN: &str = "Type the community again: it is kept for the device it was typed for.";
 const PASSWORD_AGAIN: &str = "Type the password again: it is kept for the server, the user and the certificate check it was typed for.";
 
 /// What a connector is of, with the fields of that kind.
@@ -54,6 +58,39 @@ pub enum Kind {
     Mqtt(Box<Mqtt>),
     Email(Box<Email>),
     OpcUa(Box<OpcUa>),
+    Snmp(Box<Snmp>),
+}
+
+/// A device that speaks SNMP 1 or 2c.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Snmp {
+    pub host: String,
+    pub port: u32,
+    pub version: xsnmp::Version,
+    /// The community.
+    pub secret: xhttp::Secret,
+    /// The UDP port the device's traps are taken at; none: they are not.
+    pub trap_port: Option<u32>,
+}
+
+impl Snmp {
+    fn kept_for(&self) -> KeptFor<'_, String> {
+        KeptFor { server: device_of(&self.host, self.port), user: "", encrypted: false, any_certificate: false }
+    }
+
+    /// As `Mqtt::keep`, of the community, which every connector has.
+    fn keep(&mut self, old: Option<&Snmp>) -> Result<(), &'static str> {
+        let old = old.filter(|o| !o.secret.sealed.is_empty());
+        if self.secret.value.is_empty() && old.is_some_and(|o| !o.kept_for().allows(&self.kept_for())) {
+            return Err(COMMUNITY_AGAIN);
+        }
+        self.secret.keep(old.map(|o| &o.secret));
+        if !self.secret.there() {
+            return Err("A connector needs a community.");
+        }
+        Ok(())
+    }
 }
 
 /// An OPC UA server.
@@ -179,6 +216,7 @@ impl Kind {
             Kind::Mqtt(_) => "mqtt",
             Kind::Email(_) => "email",
             Kind::OpcUa(_) => "opcUa",
+            Kind::Snmp(_) => "snmp",
         }
     }
 
@@ -189,6 +227,7 @@ impl Kind {
             Kind::Mqtt(_) => "MQTT",
             Kind::Email(_) => "email",
             Kind::OpcUa(_) => "OPC UA",
+            Kind::Snmp(_) => "SNMP",
         }
     }
 
@@ -196,7 +235,7 @@ impl Kind {
     /// unit is asked by itself, and one may answer where another does not.
     fn held_open(&self) -> bool {
         match self {
-            Kind::Modbus { .. } => false,
+            Kind::Modbus { .. } | Kind::Snmp(_) => false,
             // A mail server gives no values; its one connection answers or it does not.
             Kind::Mqtt(_) | Kind::Email(_) | Kind::OpcUa(_) => true,
         }
@@ -220,8 +259,20 @@ impl Connector {
     pub fn modbus(&self) -> Option<Target> {
         match &self.kind {
             Kind::Modbus { host, port } => Some(Target { host: host.clone(), port: *port }),
-            Kind::Mqtt(_) | Kind::Email(_) | Kind::OpcUa(_) => None,
+            Kind::Mqtt(_) | Kind::Email(_) | Kind::OpcUa(_) | Kind::Snmp(_) => None,
         }
+    }
+
+    /// The device of an SNMP connector.
+    pub fn snmp(&self) -> Option<xsnmp::Agent> {
+        let Kind::Snmp(s) = &self.kind else { return None };
+        Some(xsnmp::Agent { host: s.host.clone(), port: s.port, version: s.version, community: s.secret.clone() })
+    }
+
+    /// The port the traps of an SNMP connector are taken at.
+    pub fn trap_port(&self) -> Option<u16> {
+        let Kind::Snmp(s) = &self.kind else { return None };
+        s.trap_port.and_then(|port| u16::try_from(port).ok())
     }
 
     /// The server of an OPC UA connector.
@@ -249,6 +300,7 @@ impl Connector {
             Kind::Mqtt(m) => device_of(&m.host, m.port),
             Kind::Email(e) => device_of(&e.host, e.port),
             Kind::OpcUa(o) => o.address.clone(),
+            Kind::Snmp(s) => device_of(&s.host, s.port),
         }
     }
 }
@@ -431,6 +483,16 @@ fn tidy(kind: &mut Kind) -> Result<(), &'static str> {
             o.any_certificate &= o.security != xopcua::Security::None || !o.user.trim().is_empty();
             tidy_login(&mut o.user, &mut o.secret)
         }
+        Kind::Snmp(s) => {
+            tidy_host(&mut s.host, s.port)?;
+            if !xhttp::line(&s.secret.value, xsnmp::COMMUNITY_AT_MOST) {
+                return Err("The community of a connector is at most 64 characters, on one line.");
+            }
+            if s.trap_port.is_some_and(|port| !(1..=65_535).contains(&port)) {
+                return Err("The trap port of a connector is from 1 to 65535.");
+            }
+            Ok(())
+        }
     }
 }
 
@@ -471,7 +533,7 @@ fn tidy_host(host: &mut String, port: u32) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The password of a broker, a mail server or an OPC UA server: kept where none was typed, and sealed.
+/// The password of a broker, a mail server or an OPC UA server, or the community of an SNMP device: kept where none was typed, and sealed.
 fn settle(kind: &mut Kind, old: Option<&Kind>) -> Result<(), Refused> {
     let secret = match kind {
         Kind::Modbus { .. } => return Ok(()),
@@ -498,6 +560,14 @@ fn settle(kind: &mut Kind, old: Option<&Kind>) -> Result<(), Refused> {
             };
             server.keep(old).map_err(Refused::Invalid)?;
             &mut server.secret
+        }
+        Kind::Snmp(device) => {
+            let old = match old {
+                Some(Kind::Snmp(old)) => Some(old.as_ref()),
+                _ => None,
+            };
+            device.keep(old).map_err(Refused::Invalid)?;
+            &mut device.secret
         }
     };
     secret.seal().map_err(Refused::Store)

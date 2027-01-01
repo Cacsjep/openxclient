@@ -22,6 +22,7 @@ use crate::store::Store;
 use crate::xmodbus::Register;
 use crate::xmqtt::Topic;
 use crate::xopcua::Node;
+use crate::xsnmp::Item;
 
 pub const POINTS_AT_MOST: usize = 500;
 /// The points that read a value of a connector; "Connected" and "Last error" are not counted.
@@ -149,6 +150,7 @@ pub enum Reads {
     Modbus(Register),
     Mqtt(Topic),
     OpcUa(Node),
+    Snmp(Item),
 }
 
 /// What such a point is to be: where its value comes from and what it holds.
@@ -171,6 +173,10 @@ impl Takes {
     pub fn opcua(kind: PointKind, node: Node) -> Takes {
         Takes { kind, reads: Reads::OpcUa(node) }
     }
+
+    pub fn snmp(kind: PointKind, item: Item) -> Takes {
+        Takes { kind, reads: Reads::Snmp(item) }
+    }
 }
 
 impl Reads {
@@ -181,6 +187,7 @@ impl Reads {
             Reads::Modbus(register) => register.writable,
             Reads::Mqtt(topic) => !topic.to.is_empty(),
             Reads::OpcUa(node) => node.writable,
+            Reads::Snmp(item) => item.writable,
         }
     }
 
@@ -190,7 +197,8 @@ impl Reads {
             (Reads::Modbus(a), Reads::Modbus(b)) => a.same_thing(b),
             (Reads::Mqtt(a), Reads::Mqtt(b)) => a.heard_as() == b.heard_as(),
             (Reads::OpcUa(a), Reads::OpcUa(b)) => a.read_as() == b.read_as(),
-            (Reads::Modbus(_) | Reads::Mqtt(_) | Reads::OpcUa(_), _) => false,
+            (Reads::Snmp(a), Reads::Snmp(b)) => a.same_thing(b),
+            (Reads::Modbus(_) | Reads::Mqtt(_) | Reads::OpcUa(_) | Reads::Snmp(_), _) => false,
         }
     }
 }
@@ -457,6 +465,11 @@ impl Point {
     /// The node it reads, of an OPC UA server.
     pub fn node(&self) -> Option<&Node> {
         if let Some(Reads::OpcUa(node)) = &self.reads { Some(node) } else { None }
+    }
+
+    /// Of a point of an SNMP device.
+    pub fn item(&self) -> Option<&Item> {
+        if let Some(Reads::Snmp(item)) = &self.reads { Some(item) } else { None }
     }
 
     /// Takes a value of its own kind, kept within the bounds; false: it is of another kind.

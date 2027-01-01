@@ -363,7 +363,7 @@ hourly while an XRules rule that is on asks about them (4.5.15).
 
 #### 5.9.1 Which calls go out, the address checks, the test and the clients
 
-- **The only outbound calls that are not to Milestone** (beside the checks of a device, 5.11, and the requests, the Modbus and MQTT connections and the emails of XRules, 5.12, 5.13, 5.14, 5.16) are those of `tiles.rs`, the geocoder among them, the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit), and the calls to the address of an assistant (5.10). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
+- **The only outbound calls that are not to Milestone** (beside the checks of a device, 5.11, and the requests, the Modbus and MQTT connections, the SNMP requests and the emails of XRules, 5.12, 5.13, 5.14, 5.16, 5.19) are those of `tiles.rs`, the geocoder among them, the question for the latest release (`api\updates.rs`: one fixed address at GitHub, no redirects, a time limit), and the calls to the address of an assistant (5.10). The browser never calls a provider (`connect-src` falls back to `default-src 'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request (one exception: the test of a new entry, below).
 - **Every address is checked twice**, when it is saved and again before each call (`tileservers::may_be_called`): http or https, no user name or password, never the service itself (`Own`: the name the page was opened with, and `localhost` or any loopback address, on the port it was opened with or the port the service listens on), never an address that is link-local (169.254/16, fe80::/10: where clouds answer with their secrets), multicast, reserved or names no single computer, also inside an IPv6 form that carries an IPv4 address (mapped, IPv4-compatible, NAT64, 6to4) and in any spelling of an IPv4 address. **A server of the customer's own network or of this computer, `localhost` with another port, may be named** (owner's decision, 2026-12-19: an administrator sets it). A **name** is resolved by the service's own resolver (`tiles::Reachable`), which leaves out the addresses that may not be called (loopback too, unless the name is `localhost`: its port was checked), and the call goes to what it answered. What keeps a provider's name that begins to answer with an address of the own network harmless: nothing but a tile, a glyph, a sprite or parsed JSON is passed on, and over https the certificate must be valid for that name. Over http, or with "Allow untrusted certificate", only the first holds, and over http the key of the entry crosses the network readable: the administrator's choice.
 - **The test of an entry** (`viewitems/tileservers/test`, administrators only, 30 a minute) calls an address of the request, as `settings/assistant/test` does (5.10): it passes the same checks as a save (`shaped`, `may_be_called`, `Reachable`) and the same client, keeps nothing, and answers a sentence of ours for each part and, for a raster tile, the picture as a `data:` address (PNG, JPEG, WebP or AVIF by its declared type, at most 2 MiB), never the key, a text of the provider or a part of a style. The page shows it in an `img` only. A save does not trust it and tests again.
 - **Two shared clients** (`CLIENTS`), no redirect followed (a 3xx is an error), one that checks the certificate and one that takes any: the second only for an entry with "Allow untrusted certificate" (`allow_untrusted`, off by default, in Activity; the setting "Accept untrusted certificates" belongs to Milestone alone), 10 s for a call and 5 s to connect, an answer of at most 2 MiB (refused while it is read, not after; a gzip answer is unpacked here and counts unpacked too, another `Content-Encoding` is refused), no system proxy (`no_proxy`, which would resolve the name itself and go past `Reachable`), a generic client name (`OpenXClient`) and nothing of the user in the call but an `If-None-Match` the browser sent.
@@ -710,5 +710,32 @@ The data points of an OPC UA connector (`xopcua.rs`, 4.5.15) and the connector.
   and it is told not to connect again by itself (`disable_reconnects`); its task is ended with the session.
 - Nothing a model of the assistant can call makes, tries or uses a connector (`NOT_TOOLS`), and it is given no address
   and no node of one.
+
+### 5.19 SNMP devices
+
+The values and traps of an SNMP connector (`xsnmp.rs`, `xengine\snmp.rs`, 4.5.15.m). **Versions 1 and 2c have no sign-in
+worth the name and no encryption**: the community travels readable with every request, answer and trap, and whoever knows
+it and reaches the device can do what it allows; whoever is on the way can read and change what is sent. The docs say so.
+
+- The community is a secret all the same: sealed for the account of the service (`xhttp::Secret`), never in an answer,
+  the log, Activity or an error, and not taken along to another host or port.
+- The address is always the saved connector's, never a request's ("Test", "Read now" and "Find values" take the id of a
+  connector). The host is checked as that of a Modbus device (5.13), written and resolved. An OID is checked before it is
+  sent. A rule writes only a data point an administrator made writable, once, never retried.
+- **A reply is hostile input**: the socket of a request is connected to the address and port asked, so nothing else
+  reaches it; version, community, request id and, of a read and a write, the OIDs must be those of the request; at most
+  8 KB; only definite lengths, each checked; at most 32 variables; integers of at most 64 bits; anything else is no
+  answer. Version 1 and 2c cannot tell a forged reply from a true one on the same network path.
+- **A trap is hostile input and anyone who can send UDP to the port can try to start a rule.** A packet starts something
+  only when it comes from an address that the host of a connector of that port resolves to **and** carries that
+  connector's community (compared in a time that says nothing of it). The source address of UDP can be forged, and the
+  community can be read on the way: a rule a trap starts should not be one whose wrong run does harm. Everything else is
+  dropped without an answer and without a line each (one counted line a minute at most). At most 8 KB a packet and 50
+  packets a second a socket, counted before the sender is looked at, so a flood at the port can crowd out true traps.
+  Informs are not answered. The socket is open, at all addresses of the computer (IPv4), only while a rule that is on
+  waits for traps of it; the service adds no firewall rule.
+- Upper ends: 32 SNMP connectors, 20 values a request, 500 rows and 10 s a walk (a walk takes the device one request at a
+  time). Nothing a model of the assistant can call reads, walks or writes a device (`NOT_TOOLS`), and it is given no
+  address, trap port or OID of a data point.
 
 End of the guide.

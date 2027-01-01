@@ -7,14 +7,14 @@ import { loadConnectors, loadPoints, xpointsList, xconnectorsList, xconnectorsEr
 import { go } from './nav.js';
 import { onOff } from './xpoints.js';
 import { editConnectorPoint } from './xconnpoint.js';
-import { connectorProblems, opcProblems, addressOk } from './xcheck.js';
-import { connectorFields, retype, RETYPE } from './xsecret.js';
+import { connectorProblems, opcProblems, addressOk, snmpConnectorProblems, SNMP } from './xcheck.js';
+import { connectorFields, retype, RETYPE, RETYPE_COMMUNITY } from './xsecret.js';
 import { isValue } from './xrows.js';
 import { row, sect } from './xnode.js';
 
 export const CONNECTOR_GONE = 'This connector is gone.';
 const SORT = 'oxc.sort.xrules.connectors';
-export const KINDS = { modbus: 'Modbus TCP', mqtt: 'MQTT', opcUa: 'OPC UA', email: 'Email' };
+export const KINDS = { modbus: 'Modbus TCP', mqtt: 'MQTT', opcUa: 'OPC UA', snmp: 'SNMP', email: 'Email' };
 const MQTT_PORTS = { false: 1883, true: 8883 }; // the usual ones, by whether it is encrypted
 const MAIL_PORTS = { starttls: 587, tls: 465, none: 25 }; // and those of a mail server, by its encryption
 /** The address of an OPC UA server; else `host:port`, an IPv6 address in brackets. */
@@ -65,17 +65,22 @@ export async function editConnector(c, kind) {
   const user = text('User', c?.user, { maxlength: '100' });
   const password = unfilled(text('Password', '', { type: 'password', maxlength: '500', placeholder: c?.secret?.set ? 'Set. Type a new one to replace it.' : '' }));
   const statusTopic = text('Status topic', c?.statusTopic, { maxlength: '300', hint: 'Optional. “online” is kept there while connected, “offline” when not.' });
+  const snmpPort = text('Port', String((c?.kind === 'snmp' && c.port) || 161), { type: 'number' });
+  const version = h('ak-select', { label: 'Version', value: (c?.kind === 'snmp' && c.version) || '2c' }, h('option', { value: '2c' }, '2c'), h('option', { value: '1' }, '1'));
+  const community = unfilled(text('Community', '', { type: 'password', maxlength: String(SNMP.community), placeholder: c?.secret?.set ? 'Set. Type a new one to replace it.' : '' }));
+  const trapPort = text('Take traps at port', String((c?.kind === 'snmp' && c.trapPort) || ''), { type: 'number', placeholder: '162' });
 
   const trustRow = row('Allow untrusted certificate', anyCertificate);
   const signRows = [row('User', user), row('Password', password)];
   const hostRow = row('Host', host);
   const secured = () => String(security.value || 'starttls');
-  /** What the kinds differ in: the field of the port, the sections below the name, the fields of them with a check (and the check, where the server is not a host and a port), an example of a host (and what the field is called, where not "Host"), whether there is a password; of one that can be encrypted whether it is, what says how where that is a choice, and what is on the way. */
+  /** What the kinds differ in: the field of the port, the sections below the name, the fields of them with a check (and the check, where the server is not a host and a port), an example of a host (and what the field is called, where not "Host"), the field of the password or community where there is one; of one that can be encrypted whether it is, what says how where that is a choice, and what is on the way. */
   const KIND_PARTS = {
     modbus: { port: modbusPort, rest: [['Device', hostRow, row('Port', modbusPort)]], example: '192.0.2.10' },
-    mqtt: { port: mqttPort, rest: [['Broker', hostRow, row('Encryption (TLS)', tls), row('Port', mqttPort), trustRow, trusting], ['Sign-in', signRows], ['Messages', row('Status topic', statusTopic)]], checked: { statusTopic }, secret: true, example: '192.0.2.20', encrypted: () => !!tls.checked, sent: 'messages' },
-    opcUa: { rest: [['Server', row('Address', address), row('Security', policy), trustRow, trusting], ['Sign-in', signRows]], checked: { address }, check: (now) => opcProblems(now.address), secret: true, select: policy, encrypted: () => String(policy.value) !== 'none' || !!String(user.value || '').trim(), sent: 'values' },
-    email: { port: mailPort, rest: [['Server', hostRow, row('Encryption', security), row('Port', mailPort), trustRow, trusting], ['Sign-in', signRows], ['Email', row('Sender', from), row('Sender name', fromName), row('Emails per hour at most', perHour)]], checked: { from, fromName, perHour }, secret: true, hostLabel: 'SMTP server', example: 'smtp.vms.example', encrypted: () => secured() !== 'none', sent: 'emails' },
+    mqtt: { port: mqttPort, rest: [['Broker', hostRow, row('Encryption (TLS)', tls), row('Port', mqttPort), trustRow, trusting], ['Sign-in', signRows], ['Messages', row('Status topic', statusTopic)]], checked: { statusTopic }, secret: password, example: '192.0.2.20', encrypted: () => !!tls.checked, sent: 'messages' },
+    opcUa: { rest: [['Server', row('Address', address), row('Security', policy), trustRow, trusting], ['Sign-in', signRows]], checked: { address }, check: (now) => opcProblems(now.address), secret: password, select: policy, encrypted: () => String(policy.value) !== 'none' || !!String(user.value || '').trim(), sent: 'values' },
+    snmp: { port: snmpPort, rest: [['Device', hostRow, row('Port', snmpPort), row('Version', version), row('Community', community), row('Take traps at port', trapPort), h('p', { class: 'xr-note sec' }, 'SNMP versions 1 and 2c have no real sign-in and no encryption: whoever is on the way can read the community and the values.')]], checked: { community, trapPort }, check: (now) => [...connectorProblems(now.host, now.port), ...snmpConnectorProblems(now)], secret: community, example: '192.0.2.10' },
+    email: { port: mailPort, rest: [['Server', hostRow, row('Encryption', security), row('Port', mailPort), trustRow, trusting], ['Sign-in', signRows], ['Email', row('Sender', from), row('Sender name', fromName), row('Emails per hour at most', perHour)]], checked: { from, fromName, perHour }, secret: password, hostLabel: 'SMTP server', example: 'smtp.vms.example', encrypted: () => secured() !== 'none', sent: 'emails' },
   };
   const port = () => KIND_PARTS[of].port;
   /** The fields of the kind as they are typed. */
@@ -85,8 +90,10 @@ export async function editConnector(c, kind) {
     return connectorFields({
       kind: of, host: String(host.value || '').trim(), port: at === '' ? NaN : Number(at), address: String(address.value || '').trim(),
       tls: !!tls.checked, security: String((KIND_PARTS[of].select || security).value || 'starttls'), anyCertificate: !!anyCertificate.checked, user: String(user.value || '').trim(),
-      secret: !signedIn ? {} : password.value ? { value: String(password.value) } : c?.secret,
+      // A community is no part of a sign-in with a user.
+      secret: of === 'snmp' ? (community.value ? { value: String(community.value) } : c?.secret) : !signedIn ? {} : password.value ? { value: String(password.value) } : c?.secret,
       statusTopic: String(statusTopic.value || '').trim(),
+      version: String(version.value || '2c'), trapPort: trapPort.value === '' ? null : Number(trapPort.value),
       from: String(from.value || '').trim(), fromName: String(fromName.value || '').trim(), perHour: perHour.value === '' ? NaN : Number(perHour.value),
     });
   };
@@ -94,13 +101,16 @@ export async function editConnector(c, kind) {
   const check = () => (KIND_PARTS[of].check || serverCheck)(typed());
   const marked = () => ({ ...(port() ? { host, port: port() } : {}), ...KIND_PARTS[of].checked });
   const mark = (key) => { marked()[key].error = check().find((p) => p.field === key)?.said || ''; };
-  for (const [key, el] of [['host', host], ['port', modbusPort], ['port', mqttPort], ['port', mailPort], ['statusTopic', statusTopic], ['from', from], ['fromName', fromName], ['perHour', perHour], ['address', address]]) {
+  for (const [key, el] of [['host', host], ['port', modbusPort], ['port', mqttPort], ['port', mailPort], ['port', snmpPort], ['statusTopic', statusTopic], ['from', from], ['fromName', fromName], ['perHour', perHour], ['address', address], ['community', community], ['trapPort', trapPort]]) {
     el.addEventListener('input', () => { el.error = ''; });
     el.addEventListener('change', () => mark(key));
   }
-  /** A stored password is for the server it was typed for. */
-  const markPassword = () => { password.error = KIND_PARTS[of].secret && retype(c, typed()) ? RETYPE : ''; };
-  for (const el of [host, mqttPort, mailPort, address, user, anyCertificate]) el.addEventListener('change', markPassword);
+  /** A stored password or community is for the server it was typed for. */
+  const markPassword = () => {
+    const field = KIND_PARTS[of].secret;
+    if (field) field.error = retype(c, typed()) ? (field === community ? RETYPE_COMMUNITY : RETYPE) : '';
+  };
+  for (const el of [host, mqttPort, mailPort, snmpPort, address, user, anyCertificate]) el.addEventListener('change', markPassword);
   password.addEventListener('input', () => { password.error = ''; });
 
   const rest = h('div', { class: 'xr-rest' });
@@ -153,7 +163,7 @@ export async function editConnector(c, kind) {
       : await post('connectors', { name: n, kind: of, ...typed() });
     await reload();
   } } });
-  password.value = ''; // the field of a kind that is not shown is not in the dialog, which empties its own
+  password.value = community.value = ''; // the field of a kind that is not shown is not in the dialog, which empties its own
   if (!done) return null;
   if (!c) {
     toast(`Created connector “${stored.name}”`);

@@ -1,13 +1,15 @@
 // XRules: what is reckoned for the table of a connector's data points (xpointtable.js) and its dialog (xconnpoint.js): the
 // choices of a register, what a cell can be changed to and what is then sent, and the rows that "Add row" makes. No page and no
 // service, so that node can test it.
-import { REGISTER, registerProblems, TOPIC, topicProblems, NODE, NODE_MOST, nodeProblems } from './xcheck.js';
+import { REGISTER, registerProblems, TOPIC, topicProblems, NODE, NODE_MOST, nodeProblems, SNMP, SNMP_VALUE, snmpProblems, oidOf } from './xcheck.js';
 import { onBits, QOS, KIND_WORDS, typeOf, isObject, kindWords } from './xwords.js';
 
 export const TABLES = [['coil', 'Coil'], ['input', 'Discrete input'], ['holding', 'Holding register'], ['inputRegister', 'Input register']];
 export const TYPES = ['uint16', 'int16', 'uint32', 'int32', 'float32'].map((t) => [t, t]);
 /** What a topic or a node may hold. */
 export const HOLDS = Object.entries(KIND_WORDS);
+/** What a value of an SNMP device may hold. */
+export const SNMP_HOLDS = HOLDS.filter(([kind]) => kind !== 'switch');
 export const ORDERS = [['high', 'High word first'], ['low', 'Low word first']];
 /** The tables a rule can write. */
 export const WRITTEN = ['coil', 'holding'];
@@ -29,6 +31,9 @@ export const topicOf = ({ paths, ...m }, kind) => ({ ...m, ...(kind === 'number'
 
 /** The same of a node of an OPC UA server. */
 export const nodeOf = (m, kind) => (kind === 'number' ? m : { ...m, factor: NODE.factor });
+
+/** The same of a value of an SNMP device, its OID as it is kept. */
+export const snmpOf = (m, kind) => ({ ...m, oid: oidOf(m.oid), ...(kind === 'number' ? {} : { factor: SNMP_VALUE.factor }) });
 
 const text = (value, most) => ({ type: 'text', value: String(value ?? ''), most });
 const number = (value) => ({ type: 'number', value: String(value) });
@@ -144,6 +149,38 @@ const SOURCES = {
     },
     writable: (p) => !!p.opcua.writable,
   },
+  snmp: {
+    unit: isNumber,
+    editor(p, key) {
+      const m = p.snmp;
+      switch (key) {
+        case 'oid': return text(m.oid, SNMP.oid);
+        case 'holds': return pick(holdsOf(p), SNMP_HOLDS);
+        case 'factor': return isNumber(p) ? number(m.factor) : null;
+        case 'every': return number(m.every);
+        case 'writable': return { type: 'switch', value: !!m.writable };
+        default: return null;
+      }
+    },
+    change(p, key, raw, body) {
+      if (key === 'holds') {
+        body.kind = raw;
+        if (raw !== 'number') body.unit = '';
+        body.snmp = snmpOf(p.snmp, raw);
+        return '';
+      }
+      body.snmp = { ...p.snmp, [key]: key === 'writable' ? !!raw : key === 'oid' ? oidOf(raw) : numberOf(raw) };
+      return wrong(snmpProblems(body.snmp, body.name), key);
+    },
+    body: (p) => ({ kind: holdsOf(p), snmp: p.snmp }),
+    next(prev) {
+      const { oid, writable } = prev.snmp;
+      // The last number is the row of a table and counts up; .0 is a single value and stays. A copied row never writes what it is copied from.
+      const next = oid.endsWith('.0') ? oid : nextTopic(oid);
+      return { kind: holdsOf(prev), snmp: { ...prev.snmp, oid: next, writable: writable && next !== oid } };
+    },
+    writable: (p) => !!p.snmp.writable,
+  },
 };
 /** The field of a point where the source of a value of a connector of `kind` stands. */
 export const blockOf = (kind) => SOURCES[kind]?.block || kind;
@@ -236,7 +273,7 @@ export function freeAddress(m, from, points) {
 
 /**
  * `count` new data points after `last` (null: there is no value yet, Modbus only), among the points `own` of the connector:
- * { add: [{ name, kind (MQTT, OPC UA), unit, modbus | mqtt | opcua }] } as the service takes them, or { said } why they cannot be.
+ * { add: [{ name, kind (MQTT, OPC UA, SNMP), unit, modbus | mqtt | opcua | snmp }] } as the service takes them, or { said } why they cannot be.
  */
 export function newRows(last, own, count) {
   const add = [];
@@ -329,5 +366,27 @@ export function nodeRows(nodes, own) {
     if (names.some((x) => x.toLowerCase() === name.toLowerCase())) name = nextName(name, names);
     names.push(name);
     return { name, kind: n.type, unit: '', opcua: { ...NODE, node: n.node } };
+  });
+}
+
+// ---------- what "Find values" found: rows { oid, type, value } of a walk through an SNMP device
+
+// The types a number data point takes; every other one is a text.
+const NUMERIC = /integer|counter|gauge|unsigned|time ?ticks/i;
+
+/** Them as items of the picker, by their OID; what a point of `own` has already is locked. */
+export function walkItems(rows, own) {
+  const have = new Set(own.map((p) => p.snmp?.oid));
+  return rows.map((r) => ({ id: r.oid, name: r.oid, sub: r.value ?? '', search: `${r.oid} ${r.value ?? ''}`, tip: r.type, icon: 'database', ...(have.has(r.oid) ? { locked: 'Already there' } : {}) }));
+}
+
+/** The new points for the chosen rows. A device names nothing, so a point is named by its OID, of a long one by its end. */
+export function walkRows(rows, own) {
+  const names = own.map((p) => p.name);
+  return rows.map((r) => {
+    let name = r.oid.length <= NAME_MOST ? r.oid : `…${r.oid.slice(1 - NAME_MOST)}`;
+    if (names.some((n) => n.toLowerCase() === name.toLowerCase())) name = nextName(name, names);
+    names.push(name);
+    return { name, kind: NUMERIC.test(r.type) ? 'number' : 'text', unit: '', snmp: { ...SNMP_VALUE, oid: r.oid } };
   });
 }

@@ -86,8 +86,8 @@ export function healthWhom(node) {
   if (list.length === 1) return node.sourceName || `1 ${sort}`;
   return `${list.length} ${sort}s`;
 }
-/** The names of the values the "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and the "Data point changes", "System health" and "A certificate ends" nodes give, each once. */
-export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (['hook', 'mqtt', 'metadata'].includes(n.kind) ? (n.picks || []).map((p) => p.name) : n.kind === 'changed' ? [n.name] : n.kind === 'certificates' ? CERTIFICATE_VALUES : n.kind === 'health' ? HEALTH_VALUES : [])).filter(Boolean))];
+/** The names of the values the "HTTP request arrives", "MQTT message arrives", "A trap arrives" and "Metadata arrives" nodes pick and the "Data point changes", "System health" and "A certificate ends" nodes give, each once. */
+export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (['hook', 'mqtt', 'snmpTrap', 'metadata'].includes(n.kind) ? (n.picks || []).map((p) => p.name) : n.kind === 'changed' ? [n.name] : n.kind === 'certificates' ? CERTIFICATE_VALUES : n.kind === 'health' ? HEALTH_VALUES : [])).filter(Boolean))];
 /** What "Data point changes" waits for, as it stands after the name of the point. */
 export const CHANGES = { value: 'changes', on: 'goes on', off: 'goes off', lost: 'has no current value', back: 'is current again' };
 /** What a "Data point changes" node waits for, once its data point is known: of the two points every connector has, by the connector's name. */
@@ -157,8 +157,8 @@ export function liveStatus(rule, status, now, { title, time, point }) {
     }
   }
   for (const [id, a] of Object.entries(status?.actions || {})) {
-    // Of a "MQTT message arrives", "Metadata arrives" or "System health" node the time is since when it says this.
-    const since = ['mqtt', 'metadata', 'health'].includes(rule.nodes.find((n) => n.id === id)?.kind) ? ' since' : ',';
+    // Of a "MQTT message arrives", "A trap arrives", "Metadata arrives" or "System health" node the time is since when it says this.
+    const since = ['mqtt', 'snmpTrap', 'metadata', 'health'].includes(rule.nodes.find((n) => n.id === id)?.kind) ? ' since' : ',';
     put(id, { text: `${saidWords({ ...a, node: id }, point).replace(/\.$/, '')}${since} ${time(a.time)}`, tone: a.ok ? 'ok' : 'bad' });
   }
   return out;

@@ -24,6 +24,7 @@ use crate::xmail;
 use crate::xmeta;
 use crate::xmodbus;
 use crate::xmqtt;
+use crate::xsnmp;
 use crate::wall::{tidy_for, Show, When, Who};
 
 pub const NAME_AT_MOST: usize = 100;
@@ -210,6 +211,9 @@ pub enum Kind {
     Hook(xhttp::Hook),
     /// Starts when an MQTT broker sends a message of a topic (xmqtt.rs).
     Mqtt(Box<xmqtt::Waiting>),
+    /// Starts when a trap of an SNMP device arrives (xsnmp.rs).
+    #[serde(rename = "snmpTrap")]
+    SnmpTrap(Box<xsnmp::Waiting>),
     /// Sends a message to an MQTT broker.
     #[serde(rename = "mqttSend")]
     MqttSend(Box<xmqtt::Sending>),
@@ -474,6 +478,7 @@ fn kind_name(kind: &Kind) -> &'static str {
         Kind::Http(_) => "Send HTTP request",
         Kind::Hook(_) => "HTTP request arrives",
         Kind::Mqtt(_) => "MQTT message arrives",
+        Kind::SnmpTrap(_) => "A trap arrives",
         Kind::MqttSend(_) => "Send MQTT message",
         Kind::Email(_) => "Send email",
         Kind::PlaySound { .. } => "Play a sound",
@@ -547,7 +552,7 @@ fn is_state(kind: &Kind) -> bool {
 /// How many inputs a kind has.
 fn slots(kind: &Kind) -> u32 {
     match kind {
-        Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => 0,
+        Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::SnmpTrap(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => 0,
         Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => JOINED_AT_MOST,
         Kind::Only {} => 1 + CONDITIONS_AT_MOST,
         _ => 1,
@@ -749,6 +754,7 @@ fn lacks(kind: &Kind) -> Option<&'static str> {
         Kind::Http(request) => return request.lacks(),
         Kind::Hook(hook) => return hook.lacks(),
         Kind::Mqtt(waiting) => return waiting.lacks(),
+        Kind::SnmpTrap(waiting) => return waiting.lacks(),
         Kind::MqttSend(sending) => return sending.lacks(),
         Kind::Email(sending) => return sending.lacks(),
         Kind::Metadata(watch) => return watch.lacks(),
@@ -951,6 +957,7 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
         Kind::Http(request) => request.tidy_and_check(name),
         Kind::Hook(hook) => hook.tidy_and_check(name),
         Kind::Mqtt(waiting) => waiting.tidy_and_check(name),
+        Kind::SnmpTrap(waiting) => waiting.tidy_and_check(name),
         Kind::MqttSend(sending) => sending.tidy_and_check(name),
         Kind::Email(sending) => sending.tidy_and_check(name),
         Kind::Metadata(watch) => watch.tidy_and_check(name),
@@ -971,6 +978,7 @@ impl Rule {
             let given: Vec<&str> = match &node.kind {
                 Kind::Hook(hook) => hook.picks.iter().map(|pick| pick.name.as_str()).collect(),
                 Kind::Mqtt(waiting) => waiting.picks.iter().map(|pick| pick.name.as_str()).collect(),
+                Kind::SnmpTrap(waiting) => waiting.picks.iter().map(|pick| pick.name.as_str()).collect(),
                 Kind::Metadata(watch) => watch.picks.iter().map(|pick| pick.name.as_str()).collect(),
                 Kind::Changed { name, .. } => vec![name.as_str()],
                 Kind::Health(_) => xhealth::PICKS.to_vec(),
@@ -1333,6 +1341,9 @@ impl Rule {
                     if self.nodes.iter().any(|n| matches!(n.kind, Kind::Mqtt(_))) {
                         givers.push("\"MQTT message arrives\"");
                     }
+                    if self.nodes.iter().any(|n| matches!(n.kind, Kind::SnmpTrap(_))) {
+                        givers.push("\"A trap arrives\"");
+                    }
                     if self.nodes.iter().any(|n| matches!(n.kind, Kind::Changed { .. })) {
                         givers.push("\"Data point changes\"");
                     }
@@ -1346,7 +1357,7 @@ impl Rule {
             }
             match &node.kind {
                 Kind::Event(when) if when.event.is_empty() => return Err(format!("Choose the event of \"{name}\".")),
-                Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => {}
+                Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::SnmpTrap(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => {}
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } if inputs.len() < 2 => return Err(format!("\"{name}\" needs at least two events.")),
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => {}
                 Kind::Only {} if !inputs.contains(&0) => return Err(format!("\"{name}\" needs an event.")),
@@ -1536,17 +1547,17 @@ fn wait_for(rule: &Rule, node: &Node, missing: &[u32], run: &mut Run) {
 }
 
 impl Memory {
-    /// The event of the "Event", "HTTP request arrives", "MQTT message arrives", "Metadata arrives", "System health",
+    /// The event of the "Event", "HTTP request arrives", "MQTT message arrives", "A trap arrives", "Metadata arrives", "System health",
     /// "Data point changes" or "Button" node `node` came; none when the rule has no such node.
     pub fn fire(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. }))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::SnmpTrap(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. }))?;
         Some(self.follow(rule, node, now))
     }
 
     /// For a test by hand: as if the "Event", "HTTP request arrives", "Metadata arrives", "Data point changes", "Button" or
     /// "Time" node `node` had fired now; none when the rule has no such node. What the run leaves behind in the memory stays.
     pub fn pretend(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. }))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::SnmpTrap(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. }))?;
         Some(self.follow(rule, node, now))
     }
 
@@ -1754,7 +1765,7 @@ impl Memory {
     fn arrive<'a>(&mut self, rule: &'a Rule, node: &Node, slot: u32, now: Moment, run: &mut Run, line: &mut VecDeque<&'a Wire>) {
         let said = words(node);
         match &node.kind {
-            Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => {}
+            Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::SnmpTrap(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => {}
             Kind::Any {} => send(rule, node, run, line),
             Kind::All { within } => {
                 // One event newly fills one input at most, and does not begin the round after the one it completed.

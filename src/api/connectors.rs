@@ -5,13 +5,13 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::points::{kind_of, showing, told, unit_of};
 use super::{bad, conflict, fail, kept, must_name_modified, name_of, not_found, not_too_often, note, note_refused, unchanged_since, ApiError, App, Me, Who, OPEN_AGAIN, R};
-use crate::connectors::{Connector, Doing, Email, Kind, Mqtt, OpcUa, Refused, AT_MOST_OF_A_KIND, MODBUS_PORT, MQTTS_PORT, MQTT_PORT, NAME_MOST, SMTPS_PORT, SMTP_PORT, SUBMISSION_PORT, TEST_EMAIL};
+use crate::connectors::{Connector, Doing, Email, Kind, Mqtt, OpcUa, Refused, Snmp, AT_MOST_OF_A_KIND, MODBUS_PORT, MQTTS_PORT, MQTT_PORT, NAME_MOST, SMTPS_PORT, SMTP_PORT, SNMP_PORT, SUBMISSION_PORT, TEST_EMAIL};
 use crate::models::cut;
 use crate::points::{Point, PointKind, Reads, Refused as PointRefused, Source, Takes, What, CONNECTOR_POINTS_AT_MOST, NAME_MOST as POINT_NAME_MOST};
 use crate::xhttp::Secret;
@@ -19,6 +19,7 @@ use crate::xengine::text_of;
 use crate::xmail::{self, Security};
 use crate::xmodbus::Register;
 use crate::xmqtt::{Arrived, Topic};
+use crate::xsnmp::{self, Item, Oid};
 use crate::{xmodbus, xmqtt, xopcua};
 
 /// Changes of connectors, and apart from those tries of them, by a user in a minute.
@@ -58,6 +59,16 @@ pub struct Asked {
     from: Option<String>,
     from_name: Option<String>,
     per_hour: Option<u32>,
+    /// Of an SNMP device, `1` or `2c`.
+    version: Option<String>,
+    /// Of an SNMP device; left out: as it is, null: no traps are taken.
+    #[serde(default, deserialize_with = "given")]
+    trap_port: Option<Option<u32>>,
+}
+
+/// A field that was sent, also as null.
+fn given<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Option<u32>>, D::Error> {
+    Option::<u32>::deserialize(from).map(Some)
 }
 
 /// The fields of `before` with what was asked for in their place.
@@ -107,6 +118,20 @@ fn asked_kind(asked: &Asked, before: &Kind) -> Result<Kind, ApiError> {
             o.secret = asked.secret.clone().unwrap_or_default();
             Kind::OpcUa(Box::new(o))
         }
+        Kind::Snmp(old) => {
+            let mut s = Snmp::clone(old);
+            s.host = asked.host.clone().unwrap_or(s.host);
+            s.port = asked.port.unwrap_or(match s.port {
+                0 => SNMP_PORT,
+                port => port,
+            });
+            if let Some(said) = &asked.version {
+                s.version = serde_json::from_value(Value::String(said.clone())).map_err(|_| bad("SNMP is spoken in version 1 or 2c."))?;
+            }
+            s.trap_port = asked.trap_port.unwrap_or(s.trap_port);
+            s.secret = asked.secret.clone().unwrap_or_default();
+            Kind::Snmp(Box::new(s))
+        }
     })
 }
 
@@ -136,6 +161,10 @@ fn same_fields(old: &Kind, new: &Kind) -> bool {
             let tidied = OpcUa { address: new.address.trim().to_string(), user: new.user.trim().to_string(), any_certificate: new.any_certificate && protected, secret: old.secret.clone(), ..(**new).clone() };
             new.secret.value.is_empty() && tidied == **old
         }
+        (Kind::Snmp(old), Kind::Snmp(new)) => {
+            let tidied = Snmp { host: new.host.trim().to_string(), secret: old.secret.clone(), ..(**new).clone() };
+            new.secret.value.is_empty() && tidied == **old
+        }
         _ => false,
     }
 }
@@ -157,6 +186,7 @@ fn shown(app: &App, c: &Connector) -> Value {
         Kind::Mqtt(m) => m.secret.hide(),
         Kind::Email(e) => e.secret.hide(),
         Kind::OpcUa(o) => o.secret.hide(),
+        Kind::Snmp(s) => s.secret.hide(),
         Kind::Modbus { .. } => {}
     }
     let mut out = json!(hidden);
@@ -182,7 +212,8 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         Some("mqtt") => Kind::Mqtt(Default::default()),
         Some("email") => Kind::Email(Default::default()),
         Some("opcUa") => Kind::OpcUa(Default::default()),
-        _ => return Err(refused(bad("A connector is of the kind Modbus, MQTT, email or OPC UA."))),
+        Some("snmp") => Kind::Snmp(Default::default()),
+        _ => return Err(refused(bad("A connector is of the kind Modbus, MQTT, email, OPC UA or SNMP."))),
     };
     let kind = asked_kind(&asked, &blank).map_err(refused)?;
     let word = kind.word();
@@ -284,6 +315,15 @@ fn changed_fields(before: &Kind, after: &Kind, parts: &mut Vec<String>) {
                 parts.push("password changed".to_string());
             }
         }
+        (Kind::Snmp(old), Kind::Snmp(new)) => {
+            said(parts, "host", json!(old.host), json!(new.host));
+            said(parts, "port", json!(old.port), json!(new.port));
+            said(parts, "version", json!(old.version), json!(new.version));
+            if old.secret != new.secret {
+                parts.push("community changed".to_string());
+            }
+            said(parts, "trap port", json!(old.trap_port), json!(new.trap_port));
+        }
         _ => {}
     }
 }
@@ -314,24 +354,26 @@ pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>,
 }
 
 /// `POST /api/connectors/{id}/test`: connects to the device or signs in at the broker, the mail
-/// or the OPC UA server and closes again; nothing is read, written, published or sent there. `{ok, said}`.
+/// or the OPC UA server and closes again; nothing is read, written, published or sent there. Of an SNMP device it
+/// asks how long it is up, as there is nothing to connect to. `{ok, said}`.
 pub async fn test(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "connector tests", TESTS_A_MINUTE)?;
     let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
     let gone = || not_found(WHAT);
     let tried = match &c.kind {
-        Kind::Modbus { .. } => xmodbus::reach(&c.modbus().ok_or_else(gone)?).await.map(|()| "The device can be reached"),
-        Kind::Mqtt(m) => xmqtt::once(&c.mqtt().ok_or_else(gone)?, None).await.map(|()| if m.user.is_empty() { "The broker can be reached" } else { "The broker can be reached and took the sign-in" }),
+        Kind::Modbus { .. } => xmodbus::reach(&c.modbus().ok_or_else(gone)?).await.map(|()| "The device can be reached".to_string()),
+        Kind::Mqtt(m) => xmqtt::once(&c.mqtt().ok_or_else(gone)?, None).await.map(|()| if m.user.is_empty() { "The broker can be reached".to_string() } else { "The broker can be reached and took the sign-in".to_string() }),
         Kind::Email(e) => {
             let tried = xmail::check(&c.email().ok_or_else(gone)?).await;
             // A mail connector may not be used for days: what a try finds is how it is.
             app.connectors.said(c.id, c.modified, 0, tried.as_ref().err().and_then(|f| f.miss.map(|miss| (miss, f.said.as_str()))));
-            tried.map(|()| if e.user.is_empty() { "The mail server can be reached" } else { "The mail server can be reached and took the sign-in" }).map_err(|f| f.said)
+            tried.map(|()| if e.user.is_empty() { "The mail server can be reached".to_string() } else { "The mail server can be reached and took the sign-in".to_string() }).map_err(|f| f.said)
         }
-        Kind::OpcUa(o) => xopcua::test(app.store.folder(), o).await.map(|()| if o.user.is_empty() { "The server can be reached" } else { "The server can be reached and took the sign-in" }),
+        Kind::OpcUa(o) => xopcua::test(app.store.folder(), o).await.map(|()| if o.user.is_empty() { "The server can be reached".to_string() } else { "The server can be reached and took the sign-in".to_string() }),
+        Kind::Snmp(_) => app.xrules.test_agent(&c.snmp().ok_or_else(gone)?).await,
     };
     let (ok, said) = match tried {
-        Ok(said) => (true, said.to_string()),
+        Ok(said) => (true, said),
         Err(said) => (false, said),
     };
     Ok(Json(json!({ "ok": ok, "said": said })))
@@ -396,6 +438,9 @@ pub struct PointAsked {
     modbus: Option<Value>,
     mqtt: Option<Value>,
     opcua: Option<Value>,
+    snmp: Option<Value>,
+    /// To read an OID of an SNMP device once, without saying what a point would make of it.
+    oid: Option<String>,
     modified: Option<DateTime<Utc>>,
 }
 
@@ -407,10 +452,19 @@ fn has_points(c: &Connector) -> Result<(), ApiError> {
 }
 
 /// What the point is to be, checked: the block of the kind of its connector and no other. `name` is in the sentences.
-fn takes_of(c: &Connector, modbus: Option<Value>, mqtt: Option<Value>, opcua: Option<Value>, kind: PointKind, name: &str) -> Result<Takes, ApiError> {
+fn takes_of(c: &Connector, modbus: Option<Value>, mqtt: Option<Value>, opcua: Option<Value>, snmp: Option<Value>, kind: PointKind, name: &str) -> Result<Takes, ApiError> {
     let unfilled = || bad("What this data point reads is not filled in as it must be.");
     match &c.kind {
         Kind::Email(_) => Err(bad(NO_POINTS)),
+        Kind::Modbus { .. } | Kind::Mqtt(_) | Kind::OpcUa(_) if snmp.is_some() => Err(bad("Only a data point of an SNMP connector reads an OID.")),
+        Kind::Snmp(_) if modbus.is_some() || mqtt.is_some() || opcua.is_some() => Err(bad("A data point of an SNMP connector reads an OID, no register, topic or node.")),
+        Kind::Snmp(_) if !matches!(kind, PointKind::Number | PointKind::Text) => Err(bad("A data point of an SNMP connector holds a number or a text.")),
+        Kind::Snmp(_) => {
+            let mut item: Item = snmp.and_then(|v| serde_json::from_value(v).ok()).ok_or_else(unfilled)?;
+            item.fit(kind);
+            item.tidy_and_check(name).map_err(bad)?;
+            Ok(Takes::snmp(kind, item))
+        }
         Kind::Modbus { .. } if mqtt.is_some() => Err(bad("A data point of a Modbus connector reads a register, it hears no topic.")),
         Kind::Modbus { .. } if opcua.is_some() => Err(bad("A data point of a Modbus connector reads a register, it reads no node.")),
         Kind::Modbus { .. } if matches!(kind, PointKind::Object(_)) => Err(bad("A data point of a Modbus connector holds a number or is on or off.")),
@@ -466,6 +520,7 @@ fn read_words(p: &Point) -> String {
         Some(Reads::Mqtt(t)) if t.path.is_empty() => format!("topic {}", t.topic),
         Some(Reads::Mqtt(t)) => format!("topic {}, path {}", t.topic, t.path),
         Some(Reads::OpcUa(n)) => format!("node {}", n.node),
+        Some(Reads::Snmp(item)) => format!("OID {}", item.oid),
         Some(Reads::Modbus(register)) => {
             let read = json!(register);
             format!("unit {}, {} {}", read["unit"], read["table"].as_str().unwrap_or(""), read["address"])
@@ -490,6 +545,7 @@ fn changes_of(before: &Point, after: &Point) -> String {
         Some(Reads::Modbus(register)) => json!(register),
         Some(Reads::Mqtt(topic)) => json!(topic),
         Some(Reads::OpcUa(node)) => json!(node),
+        Some(Reads::Snmp(item)) => json!(item),
         None => Value::Null,
     };
     let (old, new) = (read(before), read(after));
@@ -501,6 +557,7 @@ fn changes_of(before: &Point, after: &Point) -> String {
                 "on" => "word for on",
                 "off" => "word for off",
                 "to" => "sent to",
+                "oid" => "OID",
                 key => key,
             };
             parts.push(format!("{what}: {} -> {value}", old[key]));
@@ -514,7 +571,7 @@ fn new_point(c: &Connector, asked: PointAsked) -> Result<(String, String, Takes)
     let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST)?;
     let kind = kind_of(asked.kind.as_deref())?;
     let unit = unit_of(asked.unit.as_deref().unwrap_or(""))?;
-    let takes = takes_of(c, asked.modbus, asked.mqtt, asked.opcua, kind, &name)?;
+    let takes = takes_of(c, asked.modbus, asked.mqtt, asked.opcua, asked.snmp, kind, &name)?;
     Ok((name, unit, takes))
 }
 
@@ -525,7 +582,7 @@ fn changed_point(app: &App, c: &Connector, before: &Point, asked: PointAsked) ->
     let name = name_of(asked.name.as_deref(), "A data point", POINT_NAME_MOST)?;
     let unit = asked.unit.as_deref().map_or_else(|| Ok(before.unit.clone()), unit_of)?;
     let kind = asked.kind.as_deref().map_or(Ok(before.kind), |kind| kind_of(Some(kind)))?;
-    let takes = takes_of(c, asked.modbus, asked.mqtt, asked.opcua, kind, &name)?;
+    let takes = takes_of(c, asked.modbus, asked.mqtt, asked.opcua, asked.snmp, kind, &name)?;
     // A node of a rule fits what the point holds, and nothing else.
     if takes.kind != before.kind {
         // What shows a point is made for what it holds: a map moves a position and a dashboard draws the rest.
@@ -745,7 +802,10 @@ pub async fn read_point(State(app): State<App>, Extension(me): Extension<Me>, Pa
         Ok(value) => json!({ "ok": true, "said": value }),
         Err(said) => json!({ "ok": false, "said": said }),
     };
-    let takes = takes_of(&c, asked.modbus, asked.mqtt, asked.opcua, kind, name)?;
+    // An OID by itself is shown as the device has it.
+    let as_kind = asked.kind.is_some().then_some(kind);
+    let snmp = asked.snmp.or_else(|| asked.oid.map(|oid| json!({ "oid": oid })));
+    let takes = takes_of(&c, asked.modbus, asked.mqtt, asked.opcua, snmp, kind, name)?;
     Ok(Json(match takes.reads {
         Reads::Modbus(register) => answer(app.xrules.read_now(id, &register).await),
         Reads::Mqtt(topic) => match app.xrules.hear_now(id, &topic).await {
@@ -757,6 +817,7 @@ pub async fn read_point(State(app): State<App>, Extension(me): Extension<Me>, Pa
             Err(said) => answer(Err(said)),
         },
         Reads::OpcUa(node) => answer(app.xrules.node_now(app.store.folder(), id, &node, kind).await.map(|value| text_of(&value))),
+        Reads::Snmp(item) => answer(app.xrules.snmp_now(id, &item, as_kind).await),
     }))
 }
 
@@ -764,14 +825,25 @@ pub async fn read_point(State(app): State<App>, Extension(me): Extension<Me>, Pa
 pub struct Under {
     /// The node whose children are asked for; none: the Objects folder.
     node: Option<String>,
+    /// Of an SNMP device: where its values are walked from; none: `xsnmp::WALK_FROM`.
+    oid: Option<String>,
 }
 
 /// `POST /api/connectors/{id}/nodes` `{node?}`: asks the OPC UA server for the nodes under one and keeps nothing.
-/// `{ok, nodes: [{node, name, folder, type, value}], cut}`, or `{ok: false, said}` why there are none.
+/// `{ok, nodes: [{node, name, folder, type, value}], cut}`, or `{ok: false, said}` why there are none. Of an SNMP device
+/// `{oid?}` walks its values under an OID: `{ok, rows: [{oid, type, value}], cut}`.
 pub async fn find_nodes(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Under>) -> R {
     not_too_often(&me.user, "XRules value readings", READINGS_A_MINUTE)?;
     let c = app.connectors.get(id).ok_or_else(|| not_found(WHAT))?;
     has_points(&c)?;
+    if c.snmp().is_some() {
+        let start = asked.oid.as_deref().map(str::trim).filter(|oid| !oid.is_empty()).unwrap_or(xsnmp::WALK_FROM);
+        let start = Oid::parse(start).ok_or_else(|| bad("An OID is numbers with dots, such as 1.3.6.1.2.1."))?;
+        return Ok(Json(match app.xrules.walk_now(id, &start).await {
+            Ok(found) => json!({ "ok": true, "rows": found.rows, "cut": found.cut }),
+            Err(said) => json!({ "ok": false, "said": said }),
+        }));
+    }
     if c.opcua().is_none() {
         return Err(bad("Only an OPC UA connector has nodes."));
     }

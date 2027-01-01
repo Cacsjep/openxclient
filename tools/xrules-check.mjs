@@ -9,9 +9,9 @@ import { differs, switched, connectorShape, clockOffset, missed, asOld, OLD_AFTE
 import { wiringLacks, unfinished, unpaced, rangeSays, nextRange, rangeAt, shareOf, HEALTH_MOST } from '../web/js/xcheck.js';
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
 import { nodeWords } from '../web/js/xcanvas.js';
-import { problems, connectorProblems, addressOk, MAIL, registerProblems, REGISTER, topicProblems, TOPIC, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches, nodeProblems, NODE, opcProblems } from '../web/js/xcheck.js';
+import { problems, connectorProblems, addressOk, MAIL, registerProblems, REGISTER, topicProblems, TOPIC, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches, nodeProblems, NODE, opcProblems, SNMP, SNMP_VALUE, snmpProblems, snmpConnectorProblems, oidOk } from '../web/js/xcheck.js';
 import { useTypes, typeOf, mayUse, objectWords, refusedSays } from '../web/js/xwords.js';
-import { topicOf, newRows, nextName, cellChange, editorOf, foundItems, foundRows, sendTopics, comesBy, blockOf, writable, nodeItems, nodeRows } from '../web/js/xrows.js';
+import { topicOf, newRows, nextName, cellChange, editorOf, foundItems, foundRows, sendTopics, comesBy, blockOf, writable, nodeItems, nodeRows, snmpOf, walkItems, walkRows } from '../web/js/xrows.js';
 import { pickNames, liveStatus, runStatus, changeWords, CHANGES, HEALTH, healthPatch, healthWhom } from '../web/js/xwords.js';
 import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
@@ -473,6 +473,68 @@ console.log('XRules MQTT: in order.');
 
 console.log('XRules OPC UA: in order.');
 
+// ---------- SNMP: OIDs, the connector, the cells and new rows, what "Find values" makes of an answer, the node "A trap arrives"
+
+{
+  for (const good of ['1.3.6.1.2.1.1.3.0', '.1.3.6.1', '0.0', '2.999.1', Array(64).fill(1).join('.')]) assert.ok(oidOk(good), good);
+  for (const wrong of ['', '1', '3.1', '1.3.', '1..3', '..1.3', '1.3.a', '1.3 6', 'sysUpTime.0', Array(65).fill(1).join('.'), `1.${'9'.repeat(254)}`]) assert.ok(!oidOk(wrong), wrong);
+  const said = (patch) => snmpProblems({ ...SNMP_VALUE, oid: '1.3.6.1', ...patch }).map((p) => p.field);
+  assert.deepEqual(said({}), []);
+  for (const every of [0, 1.5, 3601, NaN]) assert.deepEqual(said({ every }), ['every'], String(every));
+  assert.deepEqual(said({ oid: 'x', factor: 0 }), ['oid', 'factor']);
+  assert.equal(snmpProblems({ ...SNMP_VALUE }, 'Load')[0].said, 'The OID of "Load" is 2 to 64 numbers with dots, the first 0, 1 or 2, such as 1.3.6.1.2.1.1.3.0.');
+
+  const fields = (patch) => snmpConnectorProblems({ secret: { value: 'Typed-Secret-6' }, trapPort: null, ...patch }).map((p) => p.field);
+  assert.deepEqual([fields({}), fields({ secret: { set: true }, trapPort: 162 })], [[], []]);
+  assert.deepEqual([fields({ secret: {} }), fields({ secret: undefined }), fields({ secret: { value: 'x'.repeat(65) } })], [['community'], ['community'], ['community']]);
+  for (const trapPort of [0, 65536, 1.5, NaN]) assert.deepEqual(fields({ trapPort }), ['trapPort'], String(trapPort));
+
+  // The community is kept for the host and port it was typed for.
+  const agent = { kind: 'snmp', host: 'ups.example', port: 161, version: '2c', secret: { set: true }, trapPort: 162 };
+  assert.deepEqual(connectorFields({ ...agent, id: 'c', name: 'n', user: 'x', state: {} }), { host: 'ups.example', port: 161, version: '2c', secret: { set: true }, trapPort: 162 });
+  assert.equal(connectorFields({ ...agent, trapPort: undefined }).trapPort, null);
+  assert.equal(retype(agent, agent), false);
+  assert.equal(retype(agent, { ...agent, version: '1', trapPort: null }), false);
+  for (const patch of [{ host: '192.0.2.5' }, { port: 1161 }]) {
+    assert.equal(retype(agent, { ...agent, ...patch }), true, JSON.stringify(patch));
+    assert.equal(retype(agent, { ...agent, ...patch, secret: { value: 'Typed-Secret-6' } }), false);
+  }
+
+  const p = { name: 'A', kind: 'number', unit: 'V', source: {}, snmp: { ...SNMP_VALUE, oid: '1.3.6.1.2.1.2.2.1.8.1', factor: 0.1 } };
+  assert.deepEqual([comesBy(p), blockOf('snmp'), writable(p)], ['snmp', 'snmp', false]);
+  assert.deepEqual(cellChange(p, 'oid', '.1.3.6.1.4').body.snmp, { ...p.snmp, oid: '1.3.6.1.4' });
+  assert.deepEqual(cellChange(p, 'holds', 'text').body, { name: 'A', kind: 'text', unit: '', snmp: { ...p.snmp, factor: 1 } });
+  assert.deepEqual(editorOf(p, 'holds').options.map(([v]) => v), ['number', 'text']);
+  assert.ok(cellChange(p, 'oid', 'x').said && cellChange(p, 'every', '0').said && editorOf(p, 'node') === null && editorOf({ ...p, kind: 'text' }, 'factor') === null);
+  // The row of a table counts up, a single value (.0) stays and is not written twice.
+  const copy = (oid) => newRows({ ...p, snmp: { ...p.snmp, oid, writable: true } }, [], 1).add[0].snmp;
+  assert.deepEqual([copy('1.3.6.1.9').oid, copy('1.3.6.1.9').writable], ['1.3.6.1.10', true]);
+  assert.deepEqual([copy('1.3.6.1.0').oid, copy('1.3.6.1.0').writable], ['1.3.6.1.0', false]);
+  assert.equal(snmpOf({ ...SNMP_VALUE, oid: ' .1.3 ', factor: 2 }, 'text').oid, '1.3');
+
+  const row = (oid, type, value) => ({ oid, type, value });
+  const long = `1.3.6.1.4.1.${'7.'.repeat(40)}5`;
+  assert.deepEqual(walkItems([row('1.3.6.1.9', 'INTEGER', '1'), row(p.snmp.oid, 'Gauge32', '2')], [p]).map((i) => [i.id, i.sub, i.locked]), [['1.3.6.1.9', '1', undefined], [p.snmp.oid, '2', 'Already there']]);
+  const made = walkRows([row('1.1.1', 'Counter64', '1'), row('1.1.2', 'TimeTicks', '1'), row('1.1.3', 'OCTET STRING', 'on'), row('1.1.4', 'IpAddress', '192.0.2.1'), row(long, 'Unsigned32', '1')], [{ name: '1.1.1' }]);
+  assert.deepEqual(made.map((r) => r.kind), ['number', 'number', 'text', 'text', 'number']);
+  assert.equal(made[0].name, '1.1.2');
+  assert.ok(made[4].name.length === 60 && long.endsWith(made[4].name.slice(1)));
+  assert.deepEqual(made[2].snmp, { ...SNMP_VALUE, oid: '1.1.3' });
+
+  const trap = (patch) => ({ kind: 'snmpTrap', connector: 'c1', oid: '', ...patch });
+  assert.deepEqual(bad(trap({})), []);
+  assert.deepEqual(bad(trap({ oid: '1.3.6.1.6.3.1.1.5', picks: [{ name: 'port', oid: '.1.3.6.1.2.1.2.2.1.1' }, { name: '', oid: '' }] })), []);
+  assert.deepEqual(bad(trap({ oid: 'x', picks: [{ name: 'rule', oid: '1.3' }, { name: 'a', oid: '' }, { name: 'a', oid: 'x' }] })), ['oid', 'pickName:0', 'pickName:2', 'pickOid:2']);
+  assert.deepEqual(bad(trap({ picks: [{ name: 'a', oid: '1' }] })), ['pickOid:0']);
+  assert.deepEqual(bad(trap({ picks: Array.from({ length: 9 }, (_, i) => ({ name: `v${i}`, oid: '1.3' })) })), ['picks']);
+  assert.deepEqual(pickNames([trap({ picks: [{ name: 'port', oid: '1.3' }] })]), ['port']);
+  assert.deepEqual(nodeWords({ id: 'n1', ...trap({ connector: '', picks: [{ name: 'a', oid: '' }] }) }).lines.slice(0, 2), ['Choose the connector', 'Finish the values']);
+  assert.deepEqual(nodeWords({ id: 'n1', ...trap({}), connectorName: 'UPS' }), { title: 'SNMP trap', lines: ['Every trap', 'UPS'], missing: false });
+  assert.deepEqual(wiringLacks({ id: 'n1', ...trap({}) }, []), '');
+}
+
+console.log('XRules SNMP: in order.');
+
 // ---------- email: the node, its connector
 
 const mail = (patch) => ({ kind: 'email', connector: 'c1', to: ['ops@vms.example'], subject: 'Door', body: '', cameras: [], ...patch });
@@ -600,7 +662,7 @@ console.log('XRules system health: in order.');
 // ---------- the help
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-const sources = Object.fromEntries(['src/xhttp.rs', 'src/api.rs', 'src/api/xrules.rs', 'src/xrules.rs', 'src/xmodbus.rs', 'src/xengine.rs', 'src/wall.rs', 'src/points.rs', 'src/xmeta.rs', 'src/connectors.rs', 'src/xmqtt.rs', 'src/xmail.rs', 'src/xhealth.rs'].map((f) => [f, read(f)]));
+const sources = Object.fromEntries(['src/xhttp.rs', 'src/api.rs', 'src/api/xrules.rs', 'src/xrules.rs', 'src/xmodbus.rs', 'src/xengine.rs', 'src/wall.rs', 'src/points.rs', 'src/xmeta.rs', 'src/connectors.rs', 'src/xmqtt.rs', 'src/xmail.rs', 'src/xhealth.rs', 'src/xsnmp.rs'].map((f) => [f, read(f)]));
 // The register of a Modbus data point and the most of them, in whichever of these files the service has them.
 sources.register = sources['src/xmodbus.rs'] + sources['src/points.rs'] + sources['src/connectors.rs'];
 /** The number a pattern finds in a Rust file; `8 * 1024` and `86_400` are read as written. */
@@ -628,6 +690,7 @@ const service = {
   around: rust('src/xrules.rs', /seconds\(\*before, 0, ([\d_]+),/),
   modbusEvery: rust('register', /\(1\.\.=(\d+)\)\.contains\(&self\.every\)/),
   mqttStale: rust('src/xmqtt.rs', /self\.stale > ([\d_]+)/),
+  snmpEvery: rust('src/xsnmp.rs', /\(1\.\.=(\d+)\)\.contains\(&self\.every\)/),
   devicePoints: constant('register', 'CONNECTOR_POINTS_AT_MOST'),
   connectors: constant('src/connectors.rs', 'AT_MOST_OF_A_KIND'),
   mqttTopic: constant('src/xmqtt.rs', 'TOPIC_AT_MOST'), mqttPacketKb: constant('src/xmqtt.rs', 'PACKET_AT_MOST') / 1024, listened: constant('src/xengine.rs', 'LISTENED_AT_MOST'),
@@ -642,6 +705,8 @@ const service = {
   mailsAnHour: constant('src/connectors.rs', 'PER_HOUR_AT_MOST'),
 };
 assert.deepEqual(N, service);
+// So are those of an OID and a community of SNMP.
+assert.deepEqual(SNMP, { numbers: constant('src/xsnmp.rs', 'OID_ARCS_AT_MOST'), oid: constant('src/xsnmp.rs', 'OID_CHARS_AT_MOST'), community: constant('src/xsnmp.rs', 'COMMUNITY_AT_MOST') });
 // The most of "System health" are the service's.
 assert.deepEqual(HEALTH_MOST, { sources: constant('src/xhealth.rs', 'SOURCES_AT_MOST'), for: constant('src/xhealth.rs', 'MINUTES_MOST'), below: constant('src/xhealth.rs', 'BELOW_MOST'), days: constant('src/xhealth.rs', 'DAYS_MOST'), hours: constant('src/xhealth.rs', 'HOURS_MOST') });
 // A new register of the page is one of the service: the same fields, the same seconds.

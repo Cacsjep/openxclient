@@ -12,7 +12,7 @@ import { lower, ruleDay, nodeKind, pickNames, playWords, RELATIONS, QOS, typeOf,
 import { isValue } from './xrows.js';
 import { connectorName, kindOf, pickPlace, pickPoint, shownName, writable } from './xpoints.js';
 import { keeps, typedInto } from './xsecret.js';
-import { problems, META, MQTT, MAIL, HEALTH_MOST } from './xcheck.js';
+import { problems, META, MQTT, MAIL, HEALTH_MOST, SNMP } from './xcheck.js';
 import { pickFromRecordings } from './xmeta.js';
 import { xconnectorsList, xconnectorsError, xsoundsList, xsoundsError, loadSounds, needSounds, pointWords } from './xstore.js';
 import { addressOf, editConnector } from './xconnectors.js';
@@ -75,7 +75,7 @@ export function named(node) {
     case 'output': return as(node.output && nameById(node.output));
     case 'record': return as(node.camera && nameById(node.camera));
     case 'playsound': return as(playSays(node));
-    case 'mqtt': case 'mqttSend': { const c = node.connector && connectorOf(node.connector); return c ? { ...node, connectorName: c.name } : node; }
+    case 'mqtt': case 'mqttSend': case 'snmpTrap': { const c = node.connector && connectorOf(node.connector); return c ? { ...node, connectorName: c.name } : node; }
     case 'metadata': { const name = node.device && nameById(node.device); return name ? { ...node, deviceName: name } : node; }
     case 'health': {
       const only = node.sources?.length === 1 ? nameOf(node.sources[0]) : '';
@@ -493,6 +493,31 @@ function mqttRows(kind, now, set, put, names, ui, connectors, alive) {
   return { redraw: draw };
 }
 
+// ---------- "A trap arrives"
+
+function trapRows(now, set, put, ui, connectors, alive) {
+  const change = (list) => set({ picks: list.length ? list : undefined });
+  const alter = (i, patch) => change((now().picks || []).map((x, at) => (at === i ? { ...x, ...patch } : x)));
+  const draw = () => {
+    const node = now();
+    const picks = node.picks || [];
+    put(
+      sect('Node', nameRow(ui, now, set)),
+      sect('Device', connectorRows('snmp', now, set, connectors, alive, draw)),
+      sect('Trap', row('Trap OID', ui.mark('oid', field('Trap OID', node.oid, (v) => set({ oid: v }), { maxlength: String(SNMP.oid + 1), placeholder: '1.3.6.1.6.3.1.1.5' })),
+        h('p', { class: 'xr-note sec' }, 'Empty: every trap.'))),
+      sect('Values', table(['Name', 'OID'], picks.map((x, i) => ({
+        key: `value-${i}`,
+        cells: [ui.mark(`pickName:${i}`, field(`Name of value ${i + 1}`, x.name, (v) => alter(i, { name: v }), { maxlength: '24', placeholder: 'Name' })),
+          ui.mark(`pickOid:${i}`, field(`OID of value ${i + 1}`, x.oid, (v) => alter(i, { oid: v }), { maxlength: String(SNMP.oid + 1), placeholder: '1.3.6.1.2.1.2.2.1.1' })),
+          removeButton(`value ${i + 1}`, () => { change(now().picks.filter((_, at) => at !== i)); draw(); })],
+      }))), ui.noted('picks'),
+      picks.length < PICKS_AT_MOST ? addOne('Add a value', () => { change([...(now().picks || []), { name: '', oid: '' }]); draw(); }) : null));
+  };
+  draw();
+  return { redraw: draw };
+}
+
 // ---------- "Metadata arrives"
 
 const WHATS = [['object', 'Object'], ['event', 'Event']];
@@ -799,6 +824,7 @@ function wiredRows(nodes, wires, id, pick, empty) {
 /** The rows of one kind; `put(...rows)` fills the card, keeping the focus where it was. */
 function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, stored, ui }) {
   if (kind === 'mqtt' || kind === 'mqttSend') return mqttRows(kind, now, set, put, pickNames(nodes()), ui, connectors, alive);
+  if (kind === 'snmpTrap') return trapRows(now, set, put, ui, connectors, alive);
   if (kind === 'playsound') return soundRows(now, set, put, alive, ui);
   if (kind === 'email') return emailRows(now, set, put, pickNames(nodes()), ui, connectors, alive);
   if (kind === 'metadata') return metadataRows(now, set, put, alive, ui);

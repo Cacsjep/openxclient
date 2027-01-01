@@ -1052,6 +1052,12 @@ mod tests {
         let mut plant = json!({ "connectors": [{ "name": "Plant", "kind": "opcUa", "address": "opc.tcp://192.0.2.9:4840", "security": "sign", "user": "u", "secret": { "set": true } }] });
         hide(&mut plant, super::tools::tool("connectors_list").unwrap().hide);
         assert_eq!(plant, json!({ "connectors": [{ "name": "Plant", "kind": "opcUa", "security": "sign" }] }));
+        let mut agent = json!({ "connectors": [{ "name": "Switch", "kind": "snmp", "host": "192.0.2.9", "port": 161, "version": "2c", "secret": { "set": true }, "trapPort": 162 }] });
+        hide(&mut agent, super::tools::tool("connectors_list").unwrap().hide);
+        assert_eq!(agent, json!({ "connectors": [{ "name": "Switch", "kind": "snmp", "version": "2c" }] }));
+        let mut item = json!({ "points": [{ "name": "Load", "snmp": { "oid": "1.3.6.1.4.1.9999.1.0", "every": 30 } }] });
+        hide(&mut item, super::tools::tool("points_list").unwrap().hide);
+        assert_eq!(item, json!({ "points": [{ "name": "Load", "snmp": { "every": 30 } }] }));
         let mut value = json!({ "points": [{ "name": "Door", "mqtt": { "topic": "site/door", "path": "open" } }, { "name": "Last error", "source": { "what": "error" }, "text": "Listen “site/door”: refused" }, { "name": "Note", "text": "shut" }] });
         hide(&mut value, super::tools::tool("points_list").unwrap().hide);
         without_error_texts(&mut value);

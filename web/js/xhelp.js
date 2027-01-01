@@ -40,6 +40,7 @@ export const N = {
   recordFor: 86400, // xrules.rs (tidy_node, Record)
   modbusEvery: 3600, // xmodbus.rs (Register)
   mqttStale: 10080, // xmqtt.rs (Topic)
+  snmpEvery: 3600, // xsnmp.rs
   devicePoints: 500, // points.rs CONNECTOR_POINTS_AT_MOST
   connectors: 32, // connectors.rs AT_MOST_OF_A_KIND
   mqttTopic: 300, // xmqtt.rs TOPIC_AT_MOST
@@ -248,13 +249,13 @@ export const HELP = {
   },
   changed: {
     doc: 'data-points',
-    does: () => [{ p: 'Starts when a **data point** changes: by a rule, by hand or told by its connector. A value of a Modbus device, of an MQTT topic or of a node of an OPC UA server is a data point of its connector.' }],
+    does: () => [{ p: 'Starts when a **data point** changes: by a rule, by hand or told by its connector. A value of a Modbus device, of an MQTT topic, of a node of an OPC UA server or of an SNMP device is a data point of its connector.' }],
     use: (node) => [
       { ul: ['A number or a text is waited for to change, a switch also to go on or off.', 'A data point of a connector can also be waited for to be no longer current, or current again.'] },
       { p: ['The new value goes by the name in **Value name**: write ', { code: `{${node.name || 'value'}}` }, ' in a text or ask about it in “Compare”.'] },
       { quiet: 'The first value after the service starts or a connector is edited is no change.' },
     ],
-    limits: () => [{ lim: `A rule acts ${N.acts} times a minute, all nodes together · up to ${N.devicePoints} data points of Modbus, MQTT and OPC UA connectors together · a Modbus one is read every 1 to ${N.modbusEvery} s · an MQTT one can be old after up to ${N.mqttStale} minutes without a message · ${N.connectors} connectors of each kind.` }],
+    limits: () => [{ lim: `A rule acts ${N.acts} times a minute, all nodes together · up to ${N.devicePoints} data points of Modbus, MQTT, OPC UA and SNMP connectors together · a Modbus one is read every 1 to ${N.modbusEvery} s, an SNMP one every 1 to ${N.snmpEvery} s · an MQTT one can be old after up to ${N.mqttStale} minutes without a message · ${N.connectors} connectors of each kind.` }],
   },
   mqtt: {
     doc: 'mqtt',
@@ -282,6 +283,28 @@ export const HELP = {
     },
     wiring: () => [{ h: 'Good to know' }, { ul: ['With QoS 1 a message may come twice.', 'What is sent while the service is not connected to the broker is not seen later.'] }],
     limits: () => [{ lim: `A topic up to ${N.mqttTopic} characters · a message with its topic up to ${N.mqttPacketKb} KB · up to ${N.picks} values of ${N.picked} characters · ${N.listened} such nodes in rules that are on, ${N.connectors} MQTT connectors · a rule acts ${N.acts} times a minute.` }],
+  },
+  snmpTrap: {
+    doc: 'a-trap-arrives',
+    does: () => [
+      { p: 'Starts when a device sends an **SNMP trap**: a message it sends by itself when something happens, such as a UPS that goes on battery, a switch port that goes down or a fault it reports.' },
+      { quiet: 'For a value to show, compare and wait for, make a **data point** of the connector. Informs are not answered and start nothing.' },
+    ],
+    use: () => [
+      { h: 'What the device and this computer need' },
+      { ul: ['Set the device to send its traps to this computer, at the port of the connector (usually 162), with the community of the connector.', 'The firewall of this computer must let that UDP port in.', 'Where Windows’ own “SNMP Trap” service runs, it holds port 162: stop it, or take another port.'] },
+      { quiet: 'Versions 1 and 2c send the community in clear: whoever is on the way can read it and send a trap of their own.' },
+    ],
+    values: (node) => {
+      const name = (node.picks || []).find((p) => p.name)?.name || 'port';
+      return [
+        { h: 'Values: take something out of the trap' },
+        { p: 'Each value has a name and an OID. It takes the first variable of the trap whose OID is that one or lies under it, as text.' },
+        { p: ['Write ', { code: `{${name}}` }, ' where a text takes places, or ask about it in “Compare”. `{event}` is the OID of the trap, `{source}` the name of the connector.'] },
+        { quiet: 'A variable the trap does not have is missing. “Test” has no values.' },
+      ];
+    },
+    limits: () => [{ lim: `Up to ${N.picks} values · ${N.connectors} SNMP connectors · a rule acts ${N.acts} times a minute.` }],
   },
   mqttSend: {
     doc: 'mqtt',
@@ -379,7 +402,7 @@ export const HELP = {
   },
   point: {
     doc: 'data-points',
-    does: () => [{ p: 'Changes a data point: counts a number up or down or sets it, switches an on/off point, or sets a text. A value of a Modbus device is a data point of its connector, and one that may be written is written to the device. A value of an MQTT topic with a **Send to** topic is sent there. A node of an OPC UA server that rules may write is written to the server.' }],
+    does: () => [{ p: 'Changes a data point: counts a number up or down or sets it, switches an on/off point, or sets a text. A value of a Modbus device is a data point of its connector, and one that may be written is written to the device. A value of an MQTT topic with a **Send to** topic is sent there. A node of an OPC UA server that rules may write is written to the server, and a value of an SNMP device that rules may write is written to the device, such as a switch port to be turned off.' }],
     use: () => [
       { ul: ['**Set** takes what is written here, or a value the event picked.', 'A position is set as a whole: latitude and longitude each take a number, a picked value or a number data point.', 'A picked value must suit the data point: a number for a number, `on`, `true`, `1`, `off`, `false` or `0` for a switch. Else the action is not carried out, and the run log says so.'] },
       { quiet: 'Data points are kept by the service. A rule’s “Compare” asks about them, and you can show one on a dashboard or a map.' },

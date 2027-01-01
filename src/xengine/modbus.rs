@@ -316,7 +316,7 @@ impl XRules {
     }
 
     /// Whether the device of a connector nothing is read from takes a connection.
-    fn only_reached(&self, connector: &Connector, fault: Option<&Fault>) {
+    pub(super) fn only_reached(&self, connector: &Connector, fault: Option<&Fault>) {
         self.connectors.in_use(connector.id, &HashSet::from([0]));
         self.reached(connector.id, connector.modified, 0, fault);
     }
