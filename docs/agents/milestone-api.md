@@ -481,6 +481,19 @@ Administrators; the camera list is filtered to what the caller may read.
 - [D] Of the ONVIF driver: it conforms to Profiles S, T, G and M, uses Media 2 when the device offers it (H.265 needs
   it), reads events by pull point, ignores the host of a stream address, and PTZ is switched on by hand after adding.
   No tolerance for the device's clock is documented.
+- [M] 2026 R2 (26.2), 2027-01-01, `tools\onvif_sim.py` at loopback, added through the product: **the ONVIF driver takes
+  no device without a video source.** A device whose profiles hold a metadata configuration alone is refused by
+  `AddHardware` after a second (`VMO60281`, "It was not possible to connect to or receive information from the
+  hardware"); the driver had asked `GetServices`, `GetServiceCapabilities` of device and media, `GetVideoSources`, the
+  audio lists, `GetMetadataConfigurations` and `GetProfiles`, with `GetNetworkInterfaces` before each. The same device
+  with a video source, a video source configuration and an H.264 encoder configuration in each profile is taken in
+  2.5 s: as many cameras and as many metadata devices as video sources (2 and 2), nothing else, all switched off.
+  With the hardware and the metadata devices switched on and the cameras left off, the recording server holds one RTSP
+  connection a metadata device (`DESCRIBE`, `SETUP` of the metadata track alone, RTP over that connection, `PLAY`, an
+  `OPTIONS` every 5 s) and asks for no picture. A device that asks for no login is never sent one. Licences, cameras
+  off: "activated" and "used" stayed 13 of 25, "changes without activation" went from 0 to 1 of 10. [U] which of the
+  three switches counted, whether it is one a hardware whatever its channels, what it reads after an activation, and
+  whether Milestone reads the boxes (`metadata_packets` gave none, nothing was looked at in Smart Client).
 - [M] 2026 R2 (26.2), 2026-12-23: both checks of 5.11 were tried through the page on one real camera (an AXIS dome,
   H.264, no PTZ, no audio). [U] A PTZ device, audio, H.265, `rtsps` and https, a device that takes only the user token,
   a device that gives its details without a login and asks for digest later, a sub-administrator.

@@ -261,7 +261,7 @@ A test system is somebody's working video system. These rules are not optional.
     SOAP `Login`, GETs and two ImageServer `connect` / `live`, with the capability `privacymask` only when asked, 6.12) and saves the
     pictures and their headers in a folder under `%TEMP%`, never in the tree. `tools\userrolesadd.ps1` writes.
     `tools\shifttest.ps1` writes through the product. `tools\loadramp.ps1`: see rule 5, and so is
-    `tools\mprod.ps1` (the same failure in as few lines as possible, for Milestone). `tools\modbus_sim.py` is a Modbus TCP test device on loopback and touches no Milestone.
+    `tools\mprod.ps1` (the same failure in as few lines as possible, for Milestone). `tools\modbus_sim.py` is a Modbus TCP test device on loopback and touches no Milestone. `tools\onvif_sim.py` is an ONVIF test device with metadata streams on loopback (6.7) and touches no Milestone by itself; adding it as hardware is a write as every other (rule 6).
 
 ---
 
