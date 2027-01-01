@@ -36,6 +36,7 @@ const OPEN: &[(&str, &str)] = &[
     ("GET", "/api/viewing/maps"),
     ("GET", "/api/viewing/maps/{id}"),
     ("GET", "/api/viewing/maps/{id}/points"),
+    ("GET", "/api/viewing/maps/{id}/tracks"),
     ("GET", "/api/viewing/maps/{id}/picture"),
     ("GET", "/api/viewing/maptiles/{server}/{z}/{x}/{y}"),
     ("GET", "/api/viewing/mapassets/{server}/{*asset}"),

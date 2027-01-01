@@ -12,7 +12,9 @@ import { pickDialog } from './picker.js';
 import { mi, camGlyph, cameraKind, linkIcon, CAMERA_KINDS, LINK_ICONS, STATE_WORDS } from './mapicons.js';
 import { dragged } from './tree.js';
 import { get } from './api.js';
-import { share } from './dashboard.js';
+import { share, once } from './dashboard.js';
+import { lookBack } from './timebar.js';
+import { record, trim, spotAt, pathsOf } from './maptracks.js';
 import { asOld } from './xwords.js';
 import { POINT_GONE, kindOf, pointsById, valueWords, markOld, oldSays, shownName } from './xpoints.js';
 import { colourVar, iconOf, mapLookFields, valueLook } from './xlooks.js';
@@ -48,6 +50,14 @@ const CLUSTER_CELL = 56;
 const ROUND_SIGHT = 240;
 /** A marker of a moving item that has further than this to go on the screen is put there at once, without gliding. */
 const GLIDE_AT_MOST = 300;
+/** How far back the tail of a moving item reaches, in minutes. */
+const TAILS = [[0, 'No tail'], [1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [60, '1 hour']];
+const MINUTE = 60_000;
+/** The longest stretch of tracks the service reads at once, how long it keeps them, and the fixes asked of a tail and of a window. */
+const TRACK_AT_MOST = 24 * 60 * MINUTE;
+const TRACKS_KEPT = 30 * TRACK_AT_MOST;
+const TAIL_FIXES = 1000;
+const WINDOW_FIXES = 2000;
 /** With more markers than this the names find their sides when the movement rests, not at every frame. */
 const LABELS_AT_ONCE = 300;
 const worstOf = (states) => (states.includes('down') ? 'down' : states.includes('warn') ? 'warn' : '');
@@ -87,6 +97,20 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   let moversRead = 0;
   let stopMovers = null;
   let moversSaid = ''; // what their markers showed at the last reading: one that brings nothing new draws nothing
+  const tails = new Map(); // data point id -> the fixes of the way it came lately (maptracks.js)
+  let tailsAsked = 0; // which reading of them counts
+  let tailsWait = false; // it is under way: live readings add once it is there
+  let past = null; // { from, to, span, end, moment } of the time bar; null: live
+  let pastTracks = new Map(); // data point id -> the fixes of the window looked back at
+  let trackReach = 0; // until when they were read
+  let trackKey = ''; // what was asked last
+  let trackAsked = 0;
+  let atStops = []; // what ends the readings of the values at the moment
+  let atMoment = null; // the moment they are of
+  let moversAt = null; // the moment the moving items were last answered for
+  let lookedBack = null; // the button "Look back" at work
+  let glideFrame = 0;
+  let glideUntil = 0;
   let opened = ''; // geo: the view the map opened with while nothing on it had a place yet; the first positions are brought into it
   let cardTimer = 0;
   let card = null;
@@ -117,10 +141,11 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   const blank = h('div', { class: 'mp-blank' });
   const overlay = sv('svg', { class: 'mp-svg', 'aria-hidden': 'true' });
   const areaLayer = sv('g');
+  const trackLayer = sv('g'); // the ways the moving items came, under the cones and the markers
   const coneLayer = sv('g');
   const draftLayer = sv('g');
   const handleLayer = sv('g');
-  overlay.append(areaLayer, coneLayer, draftLayer, handleLayer);
+  overlay.append(areaLayer, trackLayer, coneLayer, draftLayer, handleLayer);
   const markers = h('div', { class: 'mp-markers', hidden: geo }); // of a geographic map: shown by the first layout, without which no marker has a place
   if (geo) {
     // A map that is moved takes its markers with it at once: a glide is only for a position that changed.
@@ -527,11 +552,12 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     b.classList.toggle('gone', lost);
     b.classList.toggle('sym', !!sym);
     b.classList.toggle('off', !!sym && !p?.value);
+    b.classList.toggle('unknown', p?.state === 'unknown'); // nothing is known of it at the moment looked back at
     markOld(b, p || {});
     const { colour, bar } = p && !sym ? valueLook(i, p) : { colour: '', bar: null };
     b.classList.toggle('ranged', !!colour);
     b.classList.toggle('barred', !!bar);
-    b.style.setProperty('--lc', colour || colourVar(!p || p.state === 'waiting' ? 'grey' : p.value ? i.onColour || 'green' : i.offColour || 'grey'));
+    b.style.setProperty('--lc', colour || colourVar(!p || p.state === 'waiting' || p.state === 'unknown' ? 'grey' : p.value ? i.onColour || 'green' : i.offColour || 'grey'));
     if (sym) b.replaceChildren(sym === 'icon' ? mi(iconOf(i.icon), 'mp-pico') : h('i', { class: 'mp-lamp' }), ...(i.hideName ? [] : [nameEl({}, shownName(p) || 'Data point')]));
     else {
       const words = p ? [h('b', {}, valueWords(p), bar), ...(i.hideName ? [] : [h('span', {}, shownName(p))])] : [h('span', {}, lost ? POINT_GONE : '…')];
@@ -559,12 +585,13 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     pointsRead = stale ? stale.since : Date.now();
     for (const i of items.points) { const b = boxes.get(i.id)?.firstElementChild; if (b) paintPoint(b, i); }
     if (selected?.type === 'point') panel?.sync();
-    if (editing) moversChanged();
+    if (editing) { grow(); moversChanged(); drawTracks(); }
     card?.sync?.();
     queueLabels();
   }
   /** Reads the values while there is a data point on the map. The editor reads the list: one just added is not in the saved map. */
   function watchPoints() {
+    if (past) return; // what is looked back at is read for its moment (readThen)
     const wanted = items.points.length || (editing && items.movers.length);
     if (wanted && !stopPoints) stopPoints = share(editing ? 'points' : `viewing/maps/${encodeURIComponent(map.id)}/points`, 5000, takePoints, stage);
     else if (!wanted && stopPoints) { stopPoints(); stopPoints = null; }
@@ -576,7 +603,13 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
 
   const moverValuesNow = () => (editing ? pointValues : moverValues);
   const moverPoint = (i) => moverValuesNow()?.get(String(i.point).toLowerCase());
-  const spotOf = (i) => positionOf(moverPoint(i));
+  /** Where a moving item stands: where its data point says, or, looked back at, where its track says it was at the moment. */
+  const spotOf = (i) => {
+    const p = moverPoint(i);
+    if (!past) return positionOf(p);
+    if (moversAt === past.moment && p?.state === 'unknown') return null;
+    return spotAt(pastTracks.get(String(i.point).toLowerCase()), past.moment) || positionOf(p); // a drag goes along the track without a reading
+  };
   /** The moving items that have a position, each with it as `x` and `y`, as the other items have theirs. */
   const moving = () => items.movers.flatMap((i) => { const s = spotOf(i); return s ? [{ ...i, ...s }] : []; });
 
@@ -621,10 +654,12 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       if (!s) continue;
       const [px, py] = surface.project(s.x, s.y);
       const far = Math.hypot(px - parseFloat(box.style.left), py - parseFloat(box.style.top));
-      if (far > 0.5) box.classList.toggle('glide', far <= GLIDE_AT_MOST);
+      if (far > 0.5) box.classList.toggle('glide', !past && far <= GLIDE_AT_MOST); // a moment that jumps is no movement
+      if (far > 0.5 && box.classList.contains('glide')) glideUntil = performance.now() + 1100;
       paintMover(box.firstElementChild, i);
     }
     layout();
+    followGlide();
     if (opened && surface.isReady() && moving().length) {
       if (JSON.stringify(viewNow()) === opened) fitAll(false); // not after the user went somewhere else
       opened = '';
@@ -634,8 +669,171 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     if (dead || !got) return;
     moverValues = stale ? asOld(pointsById(got), stale) : pointsById(got);
     moversRead = stale ? stale.since : Date.now();
+    grow();
     moversChanged();
+    drawTracks(); // a tail gets shorter also where nothing moved
     card?.sync?.();
+  }
+
+  // ---------- the ways the moving items came: a tail behind each while live, the track of the window while looked back
+
+  const readTracks = (from, to, fixes) => get(`viewing/maps/${encodeURIComponent(map.id)}/tracks?from=${from}&to=${to}&points=${fixes}`)
+    .then((r) => new Map(Object.entries(r.tracks || {}).map(([id, fixes]) => [id.toLowerCase(), fixes])));
+
+  /** The tails as they are so far, read once; without an answer they grow from now. The editor reads the longest: any may be chosen. */
+  function readTails() {
+    const minutes = !items.movers.length ? 0 : editing ? TAILS[TAILS.length - 1][0] : Math.max(...items.movers.map((i) => i.tail || 0));
+    const mine = ++tailsAsked;
+    tails.clear();
+    tailsWait = !!minutes;
+    if (!minutes) return;
+    const now = Date.now();
+    readTracks(now - minutes * MINUTE, now, TAIL_FIXES).then((read) => {
+      if (dead || mine !== tailsAsked) return;
+      for (const [id, fixes] of read) tails.set(id, fixes);
+      tailsWait = false;
+      grow();
+      drawTracks();
+    }, () => { if (mine === tailsAsked) tailsWait = false; });
+  }
+
+  /** A live reading adds where each moving item is now, and what is older than the longest tail falls off. */
+  function grow() {
+    if (past || tailsWait) return;
+    const now = Date.now();
+    for (const i of items.movers) {
+      const id = String(i.point).toLowerCase();
+      const p = moverPoint(i);
+      if (!p) continue;
+      if (!tails.has(id)) tails.set(id, []);
+      record(tails.get(id), p.state === 'old' ? null : positionOf(p), now);
+      trim(tails.get(id), now - TAILS[TAILS.length - 1][0] * MINUTE);
+    }
+  }
+
+  function drawTracks() {
+    if (!geo || dead || !surface.isReady()) return;
+    const pixel = (f) => surface.project(f[2], f[1]);
+    const now = Date.now();
+    const drawn = [];
+    for (const i of items.movers) {
+      const fixes = (past ? pastTracks : tails).get(String(i.point).toLowerCase());
+      if (!fixes?.length) continue;
+      let paths;
+      if (past) paths = pathsOf(fixes, pixel, (a, b) => (b < past.from || a > past.to ? null : b <= past.moment ? 'done' : 'ahead'));
+      else {
+        const long = (i.tail || 0) * MINUTE;
+        const spot = long && spotOf(i);
+        if (!spot) continue;
+        const box = boxes.get(i.id);
+        const head = box?.classList.contains('glide') ? [parseFloat(getComputedStyle(box).left), parseFloat(getComputedStyle(box).top)] : surface.project(spot.x, spot.y); // under the marker on its way
+        paths = pathsOf(fixes, pixel, (a, b) => (now - b > long ? null : `a${clamp(Math.floor((1 - (now - b) / long) * 4), 0, 3)}`), head);
+      }
+      for (const [band, d] of paths) {
+        const g = sv('g', { class: `mp-trk ${band}` });
+        g.append(sv('path', { class: 'mp-trk-e', d }), sv('path', { class: 'mp-trk-l', d }));
+        drawn.push(g);
+      }
+    }
+    trackLayer.replaceChildren(...drawn);
+  }
+
+  /** While a marker glides, the end of its tail goes with it. */
+  function followGlide() {
+    if (glideFrame || !trackLayer.firstChild || performance.now() >= glideUntil) return;
+    glideFrame = requestAnimationFrame(() => { glideFrame = 0; if (!dead) { drawTracks(); followGlide(); } });
+  }
+
+  // ---------- looking back (timebar.js): values and positions as they were at a moment, the tracks of its window
+
+  function stopReadings() {
+    for (const end of atStops) end();
+    atStops = [];
+    atMoment = null;
+    stage.classList.remove('mp-turning');
+  }
+
+  /** The values of the data points and of those the moving items stand on, at the moment. */
+  function readThen() {
+    const at = past.moment;
+    if (at === atMoment) return;
+    stopReadings();
+    atMoment = at;
+    const path = `viewing/maps/${encodeURIComponent(map.id)}/points`;
+    let waits = (items.points.length ? 1 : 0) + (items.movers.length ? 1 : 0);
+    stage.classList.add('mp-turning'); // what the badges say is of another moment until the answer has come
+    const take = (use) => {
+      let first = true;
+      return (got, why) => {
+        if (why) { toast(why, { kind: 'bad' }); return; }
+        use(got);
+        if (first && !--waits) stage.classList.remove('mp-turning');
+        first = false;
+      };
+    };
+    if (items.points.length) atStops.push(share(`${path}?at=${at}`, once, take(takePoints), stage));
+    if (items.movers.length) atStops.push(share(`${path}?moving&at=${at}`, once, take((got) => { moversAt = at; takeMovers(got); }), stage));
+  }
+
+  /** The tracks of the window, of a window longer than a day those of the day that ends at the moment; none read twice. */
+  function readWindow() {
+    if (!items.movers.length) return;
+    const long = past.span > TRACK_AT_MOST;
+    const [from, to] = long ? [past.moment - TRACK_AT_MOST, past.moment] : [past.from, past.to];
+    const key = long ? `at/${past.moment}` : `${past.end}/${past.span}`;
+    // A window that ends now has moved on since: a moment after what was read is read anew.
+    if (key === trackKey && (long || past.moment <= trackReach)) return;
+    trackKey = key;
+    trackReach = to;
+    const mine = ++trackAsked;
+    const kept = Math.max(from, Date.now() - TRACKS_KEPT); // the service refuses what is older than it keeps
+    if (kept >= to) { pastTracks = new Map(); moversChanged(); drawTracks(); return; }
+    readTracks(kept, to, WINDOW_FIXES).then((read) => {
+      if (dead || mine !== trackAsked) return;
+      pastTracks = read;
+      moversChanged();
+      drawTracks();
+    }, (e) => {
+      if (dead || mine !== trackAsked) return;
+      trackKey = '';
+      toast(e.message, { kind: 'bad' });
+    });
+  }
+
+  /** The moment or the window changed: what is read already follows at once. */
+  function momentIs(value) {
+    past = value;
+    moversChanged();
+    drawTracks();
+    card?.sync?.();
+  }
+
+  /** The window and moment of the time bar, read; null: live again. */
+  function showAt(value) {
+    if (value) {
+      if (!past) {
+        stopPoints?.();
+        stopMovers?.();
+        stopPoints = stopMovers = null;
+        tailsAsked += 1;
+        tails.clear();
+        moverValues = null; // where they are now is not where they were
+      }
+      momentIs(value);
+      readThen();
+      readWindow();
+      return;
+    }
+    past = null;
+    stopReadings();
+    trackAsked += 1;
+    trackKey = '';
+    pastTracks = new Map();
+    pointValues = moverValues = moversAt = null;
+    moversSaid = '';
+    trackLayer.replaceChildren();
+    readTails();
+    drawMarkers();
   }
 
   /**
@@ -738,6 +936,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const sc = surface.scale();
     scaleEl.replaceChildren(h('i', { style: `width:${Math.round(sc.pixels)}px` }), sc.text);
     drawPin();
+    drawTracks();
     drawCones();
     queueLabels();
   }
@@ -856,7 +1055,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const el = h('div', { class: 'mp-panel mp-hcard', role: 'tooltip' }, body);
     const sync = () => {
       const p = of(i);
-      fill(body, ...(p ? [h('b', {}, shownName(p)), h('span', { class: oldSays(p) ? 'pt-old' : null }, valueWords(p)), oldSays(p) ? h('span', { class: 'mp-note' }, oldSays(p)) : null, h('span', { class: 'mp-note' }, `Read ${when(readAt(), 'time')}`)] : [h('span', {}, read() ? POINT_GONE : 'Reading…')]));
+      fill(body, ...(p ? [h('b', {}, shownName(p)), h('span', { class: oldSays(p) ? 'pt-old' : null }, valueWords(p)), oldSays(p) ? h('span', { class: 'mp-note' }, oldSays(p)) : null, h('span', { class: 'mp-note' }, past ? when(past.moment, 'short') : `Read ${when(readAt(), 'time')}`)] : [h('span', {}, read() ? POINT_GONE : 'Reading…')]));
     };
     sync();
     stage.append(el);
@@ -1009,7 +1208,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   function addMover(point) {
     const most = limits.movers ?? 50;
     if (items.movers.length >= most) { toast(`A map holds at most ${most} moving items.`, { kind: 'bad' }); return; }
-    const item = { id: newId(), point: point.id };
+    const item = { id: newId(), point: point.id, tail: 5 };
     pointValues?.set(point.id, point);
     items.movers.push(item);
     drawMarkers();
@@ -1306,11 +1505,13 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const icons = iconField(MOVER_ICONS, i.icon || 'pin', (v) => { if (v === 'pin') delete i.icon; else i.icon = v; head.replaceChildren(mi(v)); drawMarkers(); tell(); });
     const named = h('ak-check', { checked: i.hideName ? null : true }, 'Show the name');
     named.addEventListener('change', () => { if (named.checked) delete i.hideName; else i.hideName = true; drawMarkers(); tell(); });
+    const tail = h('ak-select', { 'aria-label': 'Tail', value: String(i.tail || 0) }, TAILS.map(([v, t]) => h('option', { value: String(v) }, t)));
+    tail.addEventListener('change', () => { i.tail = Number(tail.value); drawTracks(); tell(); });
     sync();
     syncCamera();
     const close = h('button', { type: 'button', class: 'mp-x', 'aria-label': 'Close', 'data-tip': 'Close', onclick: () => choose(null) }, mi('close'));
     const el = h('div', { class: 'mp-panel mp-ap', role: 'region', 'aria-label': 'Moving item' }, h('h4', {}, head, title, close), value,
-      row('Data point', source, choosePosition), icons, row('Camera', camera, otherCamera, noCamera), sideField(i), h('div', { class: 'mp-f' }, named),
+      row('Data point', source, choosePosition), icons, row('Camera', camera, otherCamera, noCamera), sideField(i), h('div', { class: 'mp-f' }, h('span', {}, 'Tail'), tail), h('div', { class: 'mp-f' }, named),
       h('button', { type: 'button', class: 'pill small danger', onclick: remove }, icon('trash'), 'Remove from the map'));
     return { el, sync, focus: () => {} };
   }
@@ -1767,6 +1968,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   }, { 'aria-haspopup': 'menu' });
   const placesChanged = () => { spotsBtn.hidden = !items.places.length; };
   placesChanged();
+  const historyBtn = h('button', { type: 'button', class: 'mp-tb', hidden: true }, icon('history'));
   if (editing) {
     selectBtn = tool('select', 'Select', () => setTool(null), { 'aria-pressed': 'true' });
     plusBtn = tool('plus', 'Add', () => {
@@ -1776,7 +1978,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
         { label: 'Polygon', run: () => setTool('polygon') }, { label: 'Rectangle', run: () => setTool('rect') }, { label: 'Circle', run: () => setTool('circle') }] }], 'Add');
     }, { 'aria-haspopup': 'menu' });
     fill(toolsEl, selectBtn, plusBtn, h('hr'), fit, viewBtn, scaleBtn, layersBtn, baseBtn, spotsBtn, backBtn);
-  } else fill(toolsEl, fit, layersBtn, baseBtn, globeBtn, spotsBtn, backBtn);
+  } else fill(toolsEl, fit, layersBtn, baseBtn, globeBtn, spotsBtn, backBtn, historyBtn);
   if (globeBtn && kept('oxc.map.globe')) surface.ready.then((ok) => { if (ok) { surface.globe(true); globeBtn.setAttribute('aria-pressed', 'true'); } });
   // The wheel zooms a plan towards the pointer and a drag of the empty ground moves it, as on a map, which does both itself.
   if (!geo) {
@@ -1891,6 +2093,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   }
 
   setPicture();
+  readTails();
   drawMarkers();
   drawCones();
   if (editing) drawPanel();
@@ -1901,6 +2104,12 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     /** What the editor holds now (a copy). */
     items: () => copyOf(items),
     addLink, addThings, addPoint, addMover, savePlace, newId, look, go,
+    /** The Viewing mode, a map in a tab of its own: with a data point on it, it can be looked back at; the bar goes into `host`. */
+    history(host, kept) {
+      if (editing || !(items.points.length || items.movers.length)) return;
+      historyBtn.hidden = false;
+      lookedBack = lookBack(historyBtn, host, kept, { moment: momentIs, show: showAt });
+    },
     /** The states of the inputs and outputs, by id. */
     showIo(states) {
       ioStates = states;
@@ -1950,6 +2159,6 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     },
     /** Names became known: the labels again. */
     redraw() { drawMarkers(); drawCones(); drawPanel(); },
-    stop() { dead = true; stopPoints?.(); stopMovers?.(); drawing?.stop(); cancelAnimationFrame(moveFrame); cancelAnimationFrame(labelFrame); cancelAnimationFrame(sightFrame); clearTimeout(labelTimer); watch.disconnect(); sideWatch.disconnect(); hideCard(); surface?.stop(); finder.stop(); for (const t of timers) clearTimeout(t); timers.clear(); for (const up of [...ending]) up(); },
+    stop() { dead = true; stopPoints?.(); stopMovers?.(); stopReadings(); lookedBack?.stop(); cancelAnimationFrame(glideFrame); drawing?.stop(); cancelAnimationFrame(moveFrame); cancelAnimationFrame(labelFrame); cancelAnimationFrame(sightFrame); clearTimeout(labelTimer); watch.disconnect(); sideWatch.disconnect(); hideCard(); surface?.stop(); finder.stop(); for (const t of timers) clearTimeout(t); timers.clear(); for (const up of [...ending]) up(); },
   };
 }

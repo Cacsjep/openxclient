@@ -239,7 +239,7 @@ version `0.1.0`.
 | Geographic maps are seen from straight above, north up: no tilted 3D view for now | Owner's decision (2026-12-22): MapLibre can draw it, but view cones, round areas and the editor reckon with a flat map. |
 | A geographic map can be shown as a globe in the Viewing mode (button "Globe", kept in the browser); the editor stays flat | Owner's decision (2026-12-23), after trying it: MapLibre's own globe projection, nothing added. It is still seen from above; MapLibre draws it flat again when zoomed in. Items on the far side are not placed. Cones, areas and drawings are reckoned flat, so far out they may lie slightly off: accepted. |
 | On a map in the Viewing mode an output's Activate, Deactivate and Trigger and the Trigger of a user-defined event act at once from the marker's menu, without a question | Owner's decision (2026-12-21): a map is the operator's tool, and marker plus menu entry are two deliberate presses. Everywhere else they ask first (4.5.1). |
-| A position is shown on a geographic map alone, as a marker of its own that may name a camera (the camera marker itself does not move), with no track and no direction for now; the page asks every second, nothing is pushed | Owner's decision (2027-01-01): a push belongs to a later store of all data points, which the owner wants for charts and tracks. |
+| A position is shown on a geographic map alone, as a marker of its own that may name a camera (the camera marker itself does not move), with no direction for now (its tail and track: 4.5.13.f); the page asks every second, nothing is pushed | Owner's decision (2027-01-01): a push belongs to a later store of all data points, which the owner wants for charts and tracks. |
 
 ### 9.12 Tile servers, the base map and the Local map
 

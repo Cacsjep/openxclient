@@ -31,7 +31,7 @@ pub const DEFAULT_DAYS: u32 = 365;
 /// The finest points of the file: every value as it was written.
 const FINE: i64 = 1;
 /// Every value as it was written is kept this long, the 5-minute points this long; hourly ones as the limits say.
-const FINE_FOR: i64 = 30 * 86400;
+pub const FINE_FOR: i64 = 30 * 86400;
 const MIDDLE_FOR: i64 = 366 * 86400;
 const TIDY_EVERY: Duration = Duration::from_secs(600);
 /// What each stored point takes is counted this often, and never for more than a twentieth of the time.
@@ -49,6 +49,14 @@ pub const VALUES_MOST: usize = 1000;
 pub const VALUES_DEFAULT: usize = 600;
 /// Stretches of a switch or a text in one answer at most; the newest.
 const SPANS_AT_MOST: usize = 2000;
+/// Positions whose tracks one reading answers at most.
+const TRACKS_AT_MOST: usize = 50;
+/// About how many positions of each track a reading may ask for.
+pub const TRACK_LEAST: usize = 50;
+pub const TRACK_MOST: usize = 2000;
+pub const TRACK_DEFAULT: usize = 1000;
+/// The longest stretch of a track, in seconds.
+pub const TRACK_STRETCH: i64 = 24 * 3600;
 
 /// One data point that is stored.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -421,6 +429,14 @@ fn silent(alive: &[Kept], res: i64, from: i64, to: i64, now: i64) -> Vec<(i64, i
     joined(out)
 }
 
+/// The stretches from `from` to `to` without a mark of the service writing, for a reading in points of `res` seconds.
+fn gaps(file: &Statistics, res: i64, from: i64, to: i64, now: i64) -> Result<Vec<(i64, i64)>, String> {
+    // The 5-minute marks are kept as long as the 5-minute points: before that the hourly ones say it.
+    let mark = if res < 3600 || from >= now - MIDDLE_FOR { 300 } else { 3600 };
+    let alive = file.kept(ALIVE, mark, from - from.rem_euclid(mark) - mark, to, usize::MAX)?;
+    Ok(silent(&alive, mark, from, to, now))
+}
+
 /// When nothing is known of a point: before its first state, while its state is unknown or it was gone, while the
 /// service did not write and after now.
 fn unknown(changes: &[(i64, String)], silent: &[(i64, i64)], now: i64) -> Vec<(i64, i64)> {
@@ -530,10 +546,7 @@ pub fn read(app: &AppState, ids: &[Uuid], from: i64, to: i64, most: usize, now: 
 
 fn history(file: &Statistics, settings: &Settings, points: &[Point], from: i64, to: i64, most: usize, now: i64) -> Result<Value, String> {
     let frame = Frame::of(from, to, most, now);
-    // The 5-minute marks are kept as long as the 5-minute points: before that the hourly ones say it.
-    let mark = if frame.res < 3600 || frame.from >= now - MIDDLE_FOR { 300 } else { 3600 };
-    let alive = file.kept(ALIVE, mark, frame.from - frame.from.rem_euclid(mark) - mark, to, usize::MAX)?;
-    let silent = silent(&alive, mark, frame.from, to, now);
+    let silent = gaps(file, frame.res, frame.from, to, now)?;
     let mut all = serde_json::Map::new();
     for p in points {
         let key = series(p.id);
@@ -578,8 +591,73 @@ pub fn values_at(app: &AppState, ids: &[Uuid], t: i64, now: i64) -> Result<Value
     moment(&app.datastore.file, &settings, points, t, now)
 }
 
-/// Read as a chart reads the one second of `t`: the same says what is known. A moment just after now (the clock of
-/// who asks) is read as now.
+/// The latitude and longitude that held at `at`: the ones stored last at or before it, if the point is known then.
+/// Only raw values are kept of a position.
+fn position_at(file: &Statistics, id: Uuid, at: i64, now: i64) -> Result<Option<[f64; 2]>, String> {
+    if at < now - FINE_FOR {
+        return Ok(None);
+    }
+    let (key, to) = (series(id), at.saturating_add(1));
+    let (changes, _) = file.changes(&key, at, to, usize::MAX)?;
+    if all_unknown(&unknown(&changes, &gaps(file, FINE, at, to, now)?, now), at, to) {
+        return Ok(None);
+    }
+    let Some(lat) = file.kept_before(&format!("{key}.lat"), FINE, to, FINE_FOR)? else { return Ok(None) };
+    let lon = file.kept_before(&format!("{key}.lon"), FINE, to, FINE_FOR)?;
+    Ok(lon.filter(|lon| lon.t == lat.t).map(|lon| [lat.last, lon.last]))
+}
+
+/// The line of one position: `held` at `from`, then every latitude that has a longitude of the same second (both
+/// oldest first), with a null where the position was not known in between. More than `most` positions are thinned
+/// evenly, the first and the last kept.
+fn track(held: Option<[f64; 2]>, lats: &[Kept], lons: &[Kept], unknown: &[(i64, i64)], from: i64, most: usize) -> Vec<Value> {
+    // Time, latitude, longitude and whether the line is broken before it.
+    let mut all: Vec<(i64, f64, f64, bool)> = held.map(|[lat, lon]| (from, lat, lon, false)).into_iter().collect();
+    for lat in lats {
+        let Ok(at) = lons.binary_search_by_key(&lat.t, |k| k.t) else { continue };
+        let broken = all.last().is_some_and(|p| unknown.get(unknown.partition_point(|u| u.1 <= p.0)).is_some_and(|u| u.0 < lat.t));
+        all.push((lat.t, lat.last, lons[at].last, broken));
+    }
+    let (n, most) = (all.len(), most.max(2));
+    let picked: Vec<usize> = if n <= most { (0..n).collect() } else { (0..most).map(|k| k * (n - 1) / (most - 1)).collect() };
+    let (mut out, mut next) = (vec![], 0);
+    for i in picked {
+        // Also a break before a position that was thinned away.
+        if all[next..=i].iter().any(|p| p.3) {
+            out.push(Value::Null);
+        }
+        let (t, lat, lon, _) = all[i];
+        out.push(json!([t * 1000, lat, lon]));
+        next = i + 1;
+    }
+    out
+}
+
+/// Where these position data points were from `from` to `to` (seconds), oldest first. Blocks.
+pub fn tracks(app: &AppState, ids: &[Uuid], from: i64, to: i64, most: usize, now: i64) -> Result<Value, String> {
+    let mut seen = HashSet::new();
+    let points: Vec<Point> = ids.iter().filter(|id| seen.insert(**id)).filter_map(|id| app.points.get(*id)).take(TRACKS_AT_MOST).collect();
+    tracks_of(&app.datastore.file, &points, from, to, most.clamp(TRACK_LEAST, TRACK_MOST), now)
+}
+
+fn tracks_of(file: &Statistics, points: &[Point], from: i64, to: i64, most: usize, now: i64) -> Result<Value, String> {
+    // With what was written in the second `to`.
+    let (after, end) = (from.saturating_add(1), to.saturating_add(1));
+    let silent = gaps(file, FINE, from, end, now)?;
+    let mut all = serde_json::Map::new();
+    for p in points.iter().filter(|p| matches!(p.kind, PointKind::Object(_))) {
+        let key = series(p.id);
+        let (changes, _) = file.changes(&key, from, end, usize::MAX)?;
+        let lats = file.kept(&format!("{key}.lat"), FINE, after, end, usize::MAX)?;
+        let lons = file.kept(&format!("{key}.lon"), FINE, after, end, usize::MAX)?;
+        let held = position_at(file, p.id, from, now)?;
+        all.insert(p.id.to_string(), json!(track(held, &lats, &lons, &unknown(&changes, &silent, now), from, most)));
+    }
+    Ok(json!({ "from": from * 1000, "to": to * 1000, "tracks": all }))
+}
+
+/// Read as a chart reads the one second of `t`: the same says what is known. A position has `fields`, its latitude
+/// and longitude (`position_at`). A moment just after now (the clock of who asks) is read as now.
 fn moment(file: &Statistics, settings: &Settings, mut points: Vec<Point>, t: i64, now: i64) -> Result<Value, String> {
     // At most as many are read as can be stored, the stored ones first; the others are not known.
     points.sort_by_key(|p| !settings.points.iter().any(|r| r.id == p.id));
@@ -587,7 +665,7 @@ fn moment(file: &Statistics, settings: &Settings, mut points: Vec<Point>, t: i64
     let read = history(file, settings, &points[..points.len().min(STORED_AT_MOST)], at, at.saturating_add(1), 1, now)?;
     let ms = at.saturating_mul(1000);
     let mut all = serde_json::Map::new();
-    for p in &points {
+    for (n, p) in points.iter().enumerate() {
         let id = p.id.to_string();
         let one = &read["series"][&id];
         let held: Option<(f64, String)> = match p.kind {
@@ -604,6 +682,12 @@ fn moment(file: &Statistics, settings: &Settings, mut points: Vec<Point>, t: i64
         let mut said = json!({ "name": p.shown, "unit": p.unit, "kind": p.kind, "state": "unknown", "at": t.saturating_mul(1000) });
         if let Some((value, text)) = held {
             (said["state"], said["value"], said["text"]) = (json!(State::Good), json!(value), json!(text));
+        }
+        if matches!(p.kind, PointKind::Object(_)) && n < STORED_AT_MOST {
+            // As the values of now give one: no number and no text beside its fields.
+            if let Some(fields) = position_at(file, p.id, at, now)? {
+                (said["state"], said["value"], said["text"], said["fields"]) = (json!(State::Good), json!(0.0), json!(""), json!(fields));
+            }
         }
         all.insert(id, said);
     }
@@ -887,13 +971,15 @@ mod tests {
         let door = points.add("Door".into(), String::new(), Now::Switch(true)).unwrap().id;
         let note = points.add("Note".into(), String::new(), Now::Text("Gate 2".into())).unwrap().id;
         let other = points.add("Other".into(), String::new(), 5.0).unwrap().id;
-        let rows = [cars, door, note].map(|id| Stored { id, every: 0 });
+        let drone = points.add("Drone".into(), String::new(), Now::Object(&POSITION, vec![1.0, 2.0])).unwrap().id;
+        let rows = [cars, door, note, drone].map(|id| Stored { id, every: 0 });
         let mut w = Writer::default();
         for at in BASE..BASE + 600 {
             if at == BASE + 300 {
                 points.change(cars, |_| Some(Now::Number(2.0))).unwrap();
                 points.change(door, |_| Some(Now::Switch(false))).unwrap();
                 points.change(note, |_| Some(Now::Text("Gate 3".into()))).unwrap();
+                points.change(drone, |_| Some(Now::Object(&POSITION, vec![3.0, 4.0]))).unwrap();
             }
             if let Some(sample) = w.tick(at, &rows, &all(&points)) {
                 store.file.write(at, sample);
@@ -919,6 +1005,55 @@ mod tests {
         // Before the first value, and while the service did not write.
         assert_eq!(at(-10), [unknown(), unknown(), unknown(), unknown()]);
         assert_eq!(at(1200), [unknown(), unknown(), unknown(), unknown()]);
+        // A position between two stored ones is the earlier.
+        let flown = |s: i64| moment(&store.file, &settings, vec![points.get(drone).unwrap()], BASE + s, BASE + 2100).unwrap()["points"][drone.to_string()].clone();
+        assert_eq!(flown(299), json!({ "name": "Drone", "unit": "", "kind": "position", "state": "good", "value": 0.0, "text": "", "fields": [1.0, 2.0], "at": (BASE + 299) * 1000 }));
+        assert_eq!(flown(300)["fields"], json!([3.0, 4.0]));
+        for s in [-10, 1200] {
+            let one = flown(s);
+            assert_eq!((&one["state"], one.get("fields"), one.get("value")), (&json!("unknown"), None, None), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_track_begins_with_the_position_that_held_and_is_broken_where_the_service_did_not_write() {
+        let (points, store) = (hub(), file());
+        let drone = points.add("Drone".into(), String::new(), Now::Object(&POSITION, vec![1.0, 2.0])).unwrap().id;
+        let cars = points.add("Cars".into(), String::new(), 1.0).unwrap().id;
+        let rows = [drone, cars].map(|id| Stored { id, every: 0 });
+        let mut w = Writer::default();
+        for at in BASE..BASE + 600 {
+            if at == BASE + 300 {
+                points.change(drone, |_| Some(Now::Object(&POSITION, vec![3.0, 4.0]))).unwrap();
+            }
+            if let Some(sample) = w.tick(at, &rows, &all(&points)) {
+                store.file.write(at, sample);
+            }
+        }
+        run_for(&store, &rows, &points, BASE + 1800, BASE + 2100);
+        let asked = [drone, cars].map(|id| points.get(id).unwrap());
+        let of = |from: i64, to: i64| tracks_of(&store.file, &asked, BASE + from, BASE + to, TRACK_DEFAULT, BASE + 2100).unwrap();
+        let at = |s: i64, lat: f64, lon: f64| json!([(BASE + s) * 1000, lat, lon]);
+        let said = of(100, 2000);
+        assert_eq!(said["tracks"], json!({ drone.to_string(): [at(100, 1.0, 2.0), at(300, 3.0, 4.0), null, at(1800, 3.0, 4.0)] }), "a number has no track: {said}");
+        assert_eq!((&said["from"], &said["to"]), (&json!((BASE + 100) * 1000), &json!((BASE + 2000) * 1000)));
+        // Not known at its beginning: no break before the first position, and none after the last.
+        assert_eq!(of(1200, 2000)["tracks"][drone.to_string()], json!([at(1800, 3.0, 4.0)]));
+        assert_eq!(of(100, 1200)["tracks"][drone.to_string()], json!([at(100, 1.0, 2.0), at(300, 3.0, 4.0)]));
+        // Nothing stored of it.
+        let new = points.add("Other drone".into(), String::new(), Now::Object(&POSITION, vec![5.0, 6.0])).unwrap();
+        assert_eq!(tracks_of(&store.file, std::slice::from_ref(&new), BASE, BASE + 600, TRACK_DEFAULT, BASE + 2100).unwrap()["tracks"][new.id.to_string()], json!([]));
+    }
+
+    #[test]
+    fn a_track_of_too_many_positions_is_thinned_evenly_with_its_ends_and_its_breaks_kept() {
+        let row = |t: i64, v: f64| Kept { t, avg: v, lo: v, hi: v, last: v, n: 1.0 };
+        let rows: Vec<Kept> = (0..=100).map(|t| row(t, t as f64)).collect();
+        let at = |t: i64| json!([t * 1000, t as f64, t as f64]);
+        assert_eq!(json!(track(None, &rows, &rows, &[(30, 31)], 0, 5)), json!([at(0), at(25), null, at(50), at(75), at(100)]));
+        // A latitude without its longitude is left out, and two stretches that are not known make one break.
+        let lons = [row(0, 0.0), row(100, 100.0)];
+        assert_eq!(json!(track(None, &rows, &lons, &[(30, 31), (60, 61)], 0, 5)), json!([at(0), null, at(100)]));
     }
 
     fn changes(of: &[(i64, &str)]) -> Vec<(i64, String)> {

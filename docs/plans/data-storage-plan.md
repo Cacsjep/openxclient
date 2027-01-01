@@ -1,9 +1,9 @@
 # Plan: data storage, charts and replay
 
-State: decided with the owner on 2027-01-01. Steps 1, 2, 4 and 5 of the order of building are built (the store and the
+State: decided with the owner on 2027-01-01. Steps 1, 2, 4, 5 and 6 of the order of building are built (the store and the
 page "Data storage"; the reading route and the Chart widget with data points; the time bar of a dashboard and data point
-widgets at a moment, 4.5.10.f; overlays over recordings, 4.5.17; in the guide: the rows of `datastore.rs`,
-`api\datastore.rs`, `api\dashboards.rs`, `xstorage.js` and `chart.js`, 2.4.3, 2.4.4, 4.5.10.d, 4.5.16.k). This file is
+widgets at a moment, 4.5.10.f; overlays over recordings, 4.5.17; map tail, track and time, 4.5.13.f; in the guide: the rows of `datastore.rs`,
+`api\datastore.rs`, `api\dashboards.rs`, `xstorage.js`, `chart.js`, `timebar.js` and `maptracks.js`, 2.4.3, 2.4.4, 4.5.10.d, 4.5.16.k). This file is
 the plan of one feature and is deleted when the feature is built; what stays is in the guide (`docs\agents\`).
 
 Left by step 1 for the steps that read:
@@ -21,7 +21,15 @@ Left by steps 4 and 5:
 - The history of the overlays follows the live right of a camera, not the playback right.
 - Spans answered with `more: true` are not followed: a dash.
 - The moment cannot be set from a chart by keyboard.
-- Step 6 (maps) will use `timebar.js`.
+
+Left by step 6:
+
+- A moving item with a camera shows the camera's picture of now while looking back.
+- Positions are kept as raw values only, so tracks reach back 30 days.
+- A gap in a track carries no time, so during a drag a marker stays at the last position before it until the moment rests.
+
+Open: step 3 (system statistics in the chart, the statistics page on the same drawing code) and step 7 (site docs,
+feature list, changelog line).
 
 ## What is wanted
 

@@ -16,6 +16,7 @@ use serde_json::{json, Map as Object, Value};
 use uuid::Uuid;
 
 use super::dashboards::{coloured, point_colour, point_icon, scale, role_names, roles_of, seen_by, shared_with, shares, PLATFORM_ITEM};
+use super::datastore::{moment_at, tracks_of, trail, values_then, HISTORY};
 use super::points::{values_of, VALUES_A_MINUTE};
 use super::{bad, changed_meanwhile, conflict, fail, from_to, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::dxf;
@@ -64,6 +65,8 @@ const POINTS_AT_MOST: usize = 50;
 const MOVERS_AT_MOST: usize = 50;
 /// Icons a moving item has beside those of the other items.
 const MOVER_ICONS: [&str; 3] = ["person", "car", "drone"];
+/// The minutes of tail a moving item may show behind it.
+const TAILS: [u64; 5] = [0, 1, 5, 15, 60];
 /// Asked of the moving items of a map by one user a minute: every second, from more than one page.
 const MOVING_A_MINUTE: u32 = 300;
 /// The saved positions of one map.
@@ -352,7 +355,11 @@ fn mover(v: &Value) -> Result<Value, String> {
         None | Some(Value::Null) => "pin",
         Some(v) => v.as_str().filter(|i| MOVER_ICONS.contains(i) || ICONS.contains(i)).ok_or("Choose the icon of a moving item from the list.")?,
     };
-    let mut out = json!({ "id": short_id(o), "point": point.to_string(), "icon": icon });
+    let tail = match o.get("tail") {
+        None | Some(Value::Null) => 0,
+        Some(v) => v.as_u64().filter(|m| TAILS.contains(m)).ok_or("The tail of a moving item is 0, 1, 5, 15 or 60 minutes.")?,
+    };
+    let mut out = json!({ "id": short_id(o), "point": point.to_string(), "icon": icon, "tail": tail });
     if let Some(camera) = o.get("camera").filter(|c| !c.is_null()) {
         let camera = camera.as_str().and_then(|s| Uuid::parse_str(s.trim()).ok()).ok_or("A camera of a map is named by its id.")?;
         out["camera"] = json!(camera.to_string());
@@ -578,7 +585,7 @@ async fn shared_to(app: &App, me: &Me, id: Uuid) -> Result<(Map, Option<HashSet<
 }
 
 /// `GET /api/viewing/maps/{id}/points`: the values of the data points placed on it, for who sees it.
-/// With `?moving`: those of its moving items only, which are asked much more often.
+/// With `?moving`: those of its moving items only, which are asked much more often. With `at=<ms>`: as they were then.
 pub async fn seen_points(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Query(query): Query<HashMap<String, String>>) -> R {
     let moving = query.contains_key("moving");
     if moving {
@@ -587,7 +594,21 @@ pub async fn seen_points(State(app): State<App>, Extension(me): Extension<Me>, P
         not_too_often(&me.user, "data point values of maps", VALUES_A_MINUTE)?;
     }
     let (m, _) = shared_to(&app, &me, id).await?;
-    Ok(values_of(&app, m.items[if moving { "movers" } else { "points" }].as_array().into_iter().flatten().filter_map(|p| p["point"].as_str())))
+    let placed = m.items[if moving { "movers" } else { "points" }].as_array().into_iter().flatten().filter_map(|p| p["point"].as_str());
+    let Some(at) = query.get("at") else { return Ok(values_of(&app, placed)) };
+    let now = Utc::now().timestamp();
+    let at = moment_at(at, now).map_err(bad)?;
+    values_then(&app, placed.filter_map(|p| Uuid::parse_str(p).ok()).collect(), at, now).await
+}
+
+/// `GET /api/viewing/maps/{id}/tracks?from=<ms>&to=<ms>&points=<n>`: where the data points of its moving items were,
+/// for who sees it; of no other point.
+pub async fn seen_tracks(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Query(query): Query<HashMap<String, String>>) -> R {
+    not_too_often(&me.user, HISTORY, VALUES_A_MINUTE)?;
+    let (m, _) = shared_to(&app, &me, id).await?;
+    let mut asked = trail(&query, Utc::now().timestamp()).map_err(bad)?;
+    asked.ids = m.items["movers"].as_array().into_iter().flatten().filter_map(|p| p["point"].as_str()?.parse().ok()).collect();
+    tracks_of(&app, asked).await
 }
 
 /// `GET /api/viewing/maps/{id}`: one map to draw. 404 when it is gone, 403 when it is not shared with this user.
@@ -1400,6 +1421,18 @@ mod tests {
         // One id across cameras, links and areas.
         assert!(checked(&json!({ "cameras": [{ "id": "a", "camera": CAM, "x": 0.5, "y": 0.5 }], "areas": [{ "id": "a", "name": "A", "colour": "#8bd450", "shape": "circle", "x": 0.5, "y": 0.5, "r": 0.1 }] }), "floorplan").is_err());
         assert!(checked(&json!({ "areas": "x" }), "floorplan").is_err());
+    }
+
+    #[test]
+    fn the_tail_of_a_moving_item_is_one_of_those_offered_and_none_when_not_said() {
+        let of = |tail: Value| checked(&json!({ "movers": [{ "point": CAM, "tail": tail }] }), "geo").map(|v| v["movers"][0]["tail"].clone());
+        assert_eq!(of(Value::Null), Ok(json!(0)));
+        for minutes in TAILS {
+            assert_eq!(of(json!(minutes)), Ok(json!(minutes)));
+        }
+        for bad in [json!(2), json!(-1), json!(1.5), json!("5"), json!(true)] {
+            assert!(of(bad.clone()).is_err(), "{bad}");
+        }
     }
 
     #[test]

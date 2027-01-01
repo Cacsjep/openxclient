@@ -6,7 +6,7 @@
 // `span` is the length of the window (ms; a day when none), `end` where it ends (null: now), `moment` where the handle
 // stands (the end when none). `onChange(value())` after every change made in the bar or by `set`, `onLive()` for "Back to
 // live" and Escape. value(): { from, to, span, end, moment }; all times are milliseconds.
-import { h, icon, when, clamp } from './util.js';
+import { h, icon, when, clamp, debounce } from './util.js';
 import { timeTicks } from './chart.js';
 
 const MINUTE = 60_000;
@@ -20,6 +20,46 @@ const FIRST = Date.UTC(2000, 0, 2);
 const TICK = 15_000;
 /** Below this width the track has a line of its own. */
 const NARROW = 700;
+
+/**
+ * The button "Look back" of whoever can show things as they were, and its time bar in `host`. `moment(value)` is told
+ * every change at once, `show(value)` once it stands still, and at the opening; `show(null)`: live again. `kept.look`
+ * holds the window and the moment while what it belongs to lives (null: live), so that it is opened as it was left.
+ * Gives { set(moment), stop() }.
+ */
+export function lookBack(button, host, kept, { moment = () => {}, show }) {
+  let bar = null;
+  const said = () => {
+    const text = bar ? 'Back to live' : 'Look back';
+    button.dataset.tip = text;
+    button.setAttribute('aria-label', text);
+    button.setAttribute('aria-pressed', String(!!bar));
+    button.classList.toggle('on', !!bar);
+  };
+  const read = debounce(() => show(bar.value()), 250);
+  const keep = ({ span, end, moment: at }) => { kept.look = { span, end, moment: at }; };
+  function open(asked) {
+    bar = timeBar(host, { ...kept.look, onLive: live, onChange: (value) => { keep(value); moment(value); read(); } });
+    keep(bar.value());
+    show(bar.value());
+    said();
+    if (asked) bar.focus();
+  }
+  function live() {
+    read.cancel();
+    const keyed = host.querySelector('.tbar :focus-visible'); // by keyboard: the focus goes back to the button
+    bar.destroy();
+    bar = null;
+    kept.look = null;
+    show(null);
+    said();
+    if (keyed) button.focus({ preventScroll: true });
+  }
+  button.addEventListener('click', () => (bar ? live() : open(true)));
+  said();
+  if (kept.look) open(false);
+  return { set: (time) => bar?.set(time), stop: () => { read.cancel(); bar?.destroy(); bar = null; } };
+}
 
 export function timeBar(el, { span: length, end: ends = null, moment: at = null, onChange = () => {}, onLive = () => {} } = {}) {
   let span = STEPS.some(([, l]) => l === length) ? length : DAY;

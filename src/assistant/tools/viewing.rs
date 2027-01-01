@@ -170,6 +170,7 @@ pub static NOT_TOOLS: &[NotTool] = &[
     ("GET", "/api/viewing/dashboards/{id}/history", "what the data points of a dashboard's charts were, as lines for the page to draw"),
     ("GET", "/api/viewing/overlays/history", "what the data points of the overlays were over a stretch of the Archive, for the page to follow the playback"),
     ("GET", "/api/viewing/maps/{id}/points", "the values of the data points a map shows, for the page; points_list reads them"),
+    ("GET", "/api/viewing/maps/{id}/tracks", "where the positions of a map's moving items were, as lines for the page to draw"),
     ("GET", "/api/viewing/maps/{id}/picture", "a picture"),
     ("GET", "/api/viewing/maptiles/{server}/{z}/{x}/{y}", "a picture"),
     ("GET", "/api/viewing/mapassets/{server}/{*asset}", "a file"),

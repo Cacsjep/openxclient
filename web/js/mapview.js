@@ -30,9 +30,10 @@ const onMap = (p, kind) => (kind === 'geo' ? Math.abs(p.x) <= 180 && Math.abs(p.
  * `openCameras(ids)` to show some cameras as a live grid in a tab of their own (the button of an area).
  * `chosen(camera)`: asked at a press on a camera; true when the page took it (a hotspot of the view shows it) and no large picture opens.
  * `cardSize()`: how large the picture over a camera that is rested on is, as a part of its usual size.
+ * `kept`: given for a map in a tab of its own, which can be looked back at: an object of the tab whose `look` is written.
  * `smart`: no map of ours but a cell of Smart Map in an XProtect view (`viewing/smartmap`): the cameras where Milestone places them.
  */
-export function mapShown(id, { pos = null, trail = [], open = () => {}, named = () => {}, openCameras = () => {}, chosen = () => false, cardSize = () => 1, smart = false } = {}) {
+export function mapShown(id, { pos = null, trail = [], open = () => {}, named = () => {}, openCameras = () => {}, chosen = () => false, cardSize = () => 1, smart = false, kept = null } = {}) {
   const el = h('div', { class: 'mp-host' });
   let over = false;
   let plan = null;
@@ -90,6 +91,7 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
     const trailEl = trailPanel(map);
     if (trailEl) plan.el.append(trailEl);
     el.replaceChildren(plan.el);
+    if (kept) plan.history(el, kept);
     if (pos && onMap(pos, map.kind)) plan.look(pos);
     stopIo = watchIo([...new Set((map.items.things || []).filter((t) => t.type === 'inputEvents' || t.type === 'outputs').map((t) => t.item))], (states) => plan.showIo(states));
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });

@@ -2098,7 +2098,7 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .mp-tb:hover:not(:disabled), .mp-tb:focus-visible { background: color-mix(in srgb, var(--text) 14%, transparent); outline: 0; }
 .mp-tb[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); } .mp-tb[aria-pressed='true']:hover { background: color-mix(in srgb, var(--accent) 34%, transparent); }
 .mp-tb:disabled { opacity: .35; cursor: default; }
-.mp-tb svg.mi { width: 16px; height: 16px; }
+.mp-tb svg.mi, .mp-tb .i svg { width: 16px; height: 16px; } .mp-tb .i { display: grid; } .mp-tb[hidden] { display: none; }
 .mp-cam { position: relative; isolation: isolate; transform: translate(-50%, -50%); width: 30px; height: 30px; box-sizing: border-box; border-radius: 50%; border: 2.5px solid var(--green); display: grid; place-items: center; padding: 0; background: var(--surface); color: var(--text); box-shadow: 0 1px 5px rgba(0, 0, 0, .45); cursor: pointer; transition: box-shadow .15s; touch-action: none; }
 .mp-cam.warn { border-color: var(--orange); border-width: 3px; } .mp-cam.down { border-color: var(--red); border-width: 3.5px; } .mp-cam.unknown { border-color: var(--sec); }
 .mp-cam.warn::before, .mp-cam.down::before { content: ''; position: absolute; inset: -7px; border-radius: 50%; border: 2px solid var(--orange); pointer-events: none; }
@@ -2154,6 +2154,12 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .mp-lk.broken .mp-ico { box-shadow: inset 0 0 0 1.5px var(--red); color: var(--red); } .mp-lk.broken:hover .mp-ico { background: var(--group); color: var(--red); }
 .mp-lk.broken .mp-lbl small { color: var(--red); }
 /* A moving item is a round badge as another item is; it stands where its data point says, so it is not dragged, and glides from one position to the next. */
+/* The way a moving item came, in the marker's colour over an edge of the surface's: a tail fades towards its old end; looked
+   back at, what is after the moment is faint. */
+.mp-trk path { fill: none; stroke-linecap: round; stroke-linejoin: round; } .mp-trk-e { stroke: var(--surface); stroke-width: 4.5; stroke-opacity: .6; } .mp-trk-l { stroke: var(--text); stroke-width: 2; }
+.mp-trk.a0 { opacity: .2; } .mp-trk.a1 { opacity: .4; } .mp-trk.a2 { opacity: .65; } .mp-trk.a3, .mp-trk.done { opacity: .9; } .mp-trk.ahead { opacity: .3; }
+.mp-pt.unknown b { color: var(--sec); } .mp-pt.sym.unknown :is(.mp-lamp, .mic) { opacity: .5; }
+.mp-turning .mp-pt { opacity: .5; transition: opacity 0s linear .5s; } /* only an answer that takes long is seen */
 .editing .mp-mv { cursor: pointer; } .mp-pm.glide { transition: left 1s linear, top 1s linear; }
 @media (prefers-reduced-motion: reduce) { .mp-pm.glide { transition: none; } }
 .mp-rcol { position: absolute; z-index: 6; top: 52px; right: 12px; bottom: 12px; width: 300px; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
@@ -2197,6 +2203,7 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .mp-crumb { border: 0; background: none; padding: 4px 8px; border-radius: 8px; color: var(--sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; font: inherit; } .mp-crumb:hover { background: var(--group-hover); color: var(--text); } .mp-crumb[aria-current='page'] { color: var(--text); font-weight: 600; cursor: default; }
 .mp-sep { color: var(--sec); opacity: .6; }
 .mp-host { position: absolute; inset: 0; } .mp-host > .mp-stage { border-radius: 0; box-shadow: none; }
+.mp-host:has(> .tbar) { display: flex; flex-direction: column; } .mp-host:has(> .tbar) > .mp-stage { flex: 1 1 0; min-height: 0; }
 .mp-gap { display: flex; flex-wrap: wrap; gap: 8px; }
 .mp-editor { position: relative; height: calc(100vh - 230px); min-height: 420px; }
 .mp-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 12px; }

@@ -5,7 +5,7 @@
 // checked here again with the address this page was opened with.
 // One in a tab of its own can be looked at as it was: a time bar (timebar.js) gives the window of its charts and the
 // moment of its data points; what has no history stays live and is dimmed.
-import { h, icon, toast, when, clamp, debounce, pictureCanvas } from './util.js';
+import { h, icon, toast, when, clamp, pictureCanvas } from './util.js';
 import { get, post } from './api.js';
 import { confirmDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
@@ -16,7 +16,7 @@ import { readPoints } from './xstore.js';
 import { missed, asOld, mayUse, refusedSays } from './xwords.js';
 import { drawPoint, fitLook, lookFields, lookProblem } from './xlooks.js';
 import { chart, colourOf } from './chart.js';
-import { timeBar } from './timebar.js';
+import { lookBack } from './timebar.js';
 
 export const COLS = 48;
 export const ROWS = 48;
@@ -149,7 +149,7 @@ const fed = (list, show) => (got, why, stale) => {
 };
 
 /** What is read of a time that is over: once; only a reading that failed is made again. */
-const once = (got) => (got ? null : 30000);
+export const once = (got) => (got ? null : 30000);
 
 /**
  * A chart of stored data points into `box`: read over `history` for the time of the widget, ending now, and drawn by
@@ -390,46 +390,12 @@ function dashboardCell(d, id, press) {
   };
 }
 
-/**
- * The button "Look back" of a dashboard in a tab of its own and its time bar, under the dashboard in `host`. The marked
- * line of the charts follows the moment at once; what is read follows once it stands still. `kept.look` holds the window
- * and the moment while the tab lives (null: live), so that a tab shown again is as it was left.
- */
-function lookBack(host, cell, kept, made) {
-  let bar = null;
-  const button = h('button', { type: 'button', class: 'vw-tool', onclick: () => (bar ? live() : open(true)) }, icon('history'));
-  const tools = h('div', { class: 'vw-tools' }, button);
-  const said = () => {
-    const text = bar ? 'Back to live' : 'Look back';
-    button.dataset.tip = text;
-    button.setAttribute('aria-label', text);
-    button.setAttribute('aria-pressed', String(!!bar));
-    button.classList.toggle('on', !!bar);
-  };
-  const read = debounce(() => cell.look(bar.value()), 250);
-  const keep = ({ span, end, moment }) => { kept.look = { span, end, moment }; };
-  function open(asked) {
-    bar = timeBar(host, { ...kept.look, onLive: live, onChange: (value) => { keep(value); cell.mark(value.moment); read(); } });
-    keep(bar.value());
-    cell.look(bar.value());
-    said();
-    if (asked) bar.focus();
-  }
-  function live() {
-    read.cancel();
-    const keyed = host.querySelector('.tbar :focus-visible'); // by keyboard: the focus goes back to the button
-    bar.destroy();
-    bar = null;
-    kept.look = null;
-    cell.look(null);
-    said();
-    if (keyed) button.focus({ preventScroll: true });
-  }
-  made.set = (time) => bar?.set(time);
-  host.append(tools);
-  said();
-  if (kept.look) open(false);
-  return () => { read.cancel(); bar?.destroy(); bar = null; };
+/** The button "Look back" of a dashboard in a tab of its own and, under the dashboard in `host`, its time bar. */
+function lookBackOf(host, cell, kept) {
+  const button = h('button', { type: 'button', class: 'vw-tool' }, icon('history'));
+  host.append(h('div', { class: 'vw-tools' }, button));
+  // The marked line of the charts follows the moment at once; what is read follows once it stands still.
+  return lookBack(button, host, kept, { moment: (value) => cell.mark(value.moment), show: (value) => cell.look(value) });
 }
 
 /**
@@ -438,18 +404,17 @@ function lookBack(host, cell, kept, made) {
  */
 export function dashboardShown(id, kept = null) {
   const el = h('div', { class: 'dash-host' });
-  const bar = { set: null }; // how a press in a chart puts the moment of the time bar
   let shown = null;
   let back = null;
   let over = false;
   const say = (text) => el.replaceChildren(h('div', { class: 'vw-empty' }, icon('widgets'), text));
   get(`viewing/dashboards/${encodeURIComponent(id)}`).then((d) => {
     if (over) return;
-    shown = dashboardCell(d, id, kept ? (time) => bar.set?.(time) : null);
+    shown = dashboardCell(d, id, kept ? (time) => back?.set(time) : null); // a press in a chart puts the moment of the time bar
     el.replaceChildren(shown.el);
-    if (kept && shown.history) back = lookBack(el, shown, kept, bar);
+    if (kept && shown.history) back = lookBackOf(el, shown, kept);
   }).catch((e) => { if (!over) say(e.status === 404 ? 'This dashboard is gone.' : e.status === 403 ? 'This dashboard is not shared with you.' : e.message); });
-  return { el, destroy: () => { over = true; back?.(); shown?.destroy(); } };
+  return { el, destroy: () => { over = true; back?.stop(); shown?.destroy(); } };
 }
 
 /** Whether a place on the grid is free of the other widgets (`but` is the one that moves). */

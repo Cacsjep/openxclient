@@ -225,7 +225,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let xerror = '';
   let dashes = null; // the dashboards this user sees ([{ id, name }]); null: not read yet
   let board = null; // the dashboard of a tab of its own
-  const looked = new WeakMap(); // tab → { dash, look }: where its dashboard is looked back at (dashboard.js); gone with the tab
+  const looked = new WeakMap(); // tab → { of, look }: where its dashboard or map is looked back at (timebar.js); gone with the tab
   let walls = null; // the alarm views this user sees ([{ id, name }]); null: not read yet
   let wallBoard = null; // the alarm view of a tab of its own
   let plans = null; // the maps this user sees ([{ id, name, kind }]); null: not read yet
@@ -1563,12 +1563,12 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // A cell that changes its size (the window, an enlarged cell, the side) may need another stream; sharpen() waits until it rests.
   const resized = new ResizeObserver(() => { for (const c of cells) if (c.live && !c.same) sharpen(c); });
 
-  /** What the open tab keeps of looking back at its dashboard `dash`. */
-  function lookedOf(dash) {
+  /** What the open tab keeps of looking back at its dashboard or map `id`. */
+  function lookedOf(id) {
     const tab = tabs.active;
     if (!tab) return null;
     let of = looked.get(tab);
-    if (of?.dash !== dash) looked.set(tab, (of = { dash, look: null }));
+    if (of?.of !== id) looked.set(tab, (of = { of: id, look: null }));
     return of;
   }
 
@@ -1631,7 +1631,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       }
       else if (shown.kind === 'map') {
         const mine = shown;
-        mapHost = mapShown(mine.map, { pos: mine.pos, trail: mine.trail, open: openMap, openCameras: (ids) => { const own = ids.filter((id) => cams.has(id)); if (own.length) show(camsShown(own, 'picked'), true); }, named: (name) => { if (name !== mine.title) { mine.title = name; tabs.paint(); tabs.save(); } } });
+        mapHost = mapShown(mine.map, { kept: lookedOf(mine.map), pos: mine.pos, trail: mine.trail, open: openMap, openCameras: (ids) => { const own = ids.filter((id) => cams.has(id)); if (own.length) show(camsShown(own, 'picked'), true); }, named: (name) => { if (name !== mine.title) { mine.title = name; tabs.paint(); tabs.save(); } } });
         fill(grid, mapHost.el);
       } else { fill(grid, stats.el); stats.shown(true); }
       paintBar();

@@ -3972,6 +3972,7 @@ pub fn routes() -> Router<App> {
         .route("/api/viewing/maps", get(maps::seen))
         .route("/api/viewing/maps/{id}", get(maps::seen_one))
         .route("/api/viewing/maps/{id}/points", get(maps::seen_points))
+        .route("/api/viewing/maps/{id}/tracks", get(maps::seen_tracks))
         .route("/api/viewing/maps/{id}/picture", get(maps::picture_seen))
         .route("/api/viewing/maptiles/{server}/{z}/{x}/{y}", get(tiles::tile))
         .route("/api/viewing/mapassets/{server}/{*asset}", get(tiles::asset))
@@ -14392,10 +14393,10 @@ mod tests {
         assert_eq!(ask(at, "POST", "/api/viewitems/maps", &admin, &create("Yard", "geo", twice)).await, (400, "Two items of a map have the same id.".into()));
 
         let hidden = "cccccccc-0000-4000-8000-00000000000f";
-        let movers = json!([{ "id": "m1", "point": drone, "icon": "drone", "camera": XV_CAM, "label": "top", "hideName": true, "x": 1, "y": 2 }, { "id": "m2", "point": drone, "camera": hidden }]);
+        let movers = json!([{ "id": "m1", "point": drone, "icon": "drone", "camera": XV_CAM, "label": "top", "hideName": true, "tail": 5, "x": 1, "y": 2 }, { "id": "m2", "point": drone, "camera": hidden }]);
         let (status, made) = ask_json(at, "POST", "/api/viewitems/maps", &admin, &create("Yard", "geo", movers)).await;
         assert_eq!(status, 200, "{made}");
-        let kept = json!([{ "id": "m1", "point": drone, "icon": "drone", "camera": XV_CAM, "label": "top", "hideName": true }, { "id": "m2", "point": drone, "icon": "pin", "camera": hidden }]);
+        let kept = json!([{ "id": "m1", "point": drone, "icon": "drone", "camera": XV_CAM, "label": "top", "hideName": true, "tail": 5 }, { "id": "m2", "point": drone, "icon": "pin", "camera": hidden, "tail": 0 }]);
         assert_eq!(made["items"]["movers"], kept);
         let yard = made["id"].as_str().unwrap().to_string();
         assert_eq!(ask_json(at, "GET", &format!("/api/viewitems/maps/{yard}"), &admin, "").await.1["limits"]["movers"], 50);
@@ -14417,6 +14418,49 @@ mod tests {
         let (status, saved) = ask_json(at, "PUT", &path, &admin, &json!({ "modified": made["modified"], "items": { "movers": [kept[0]] } }).to_string()).await;
         assert_eq!(status, 200, "{saved}");
         assert!(app.store.audit_page("Map changed", 0, 10).0.iter().any(|e| e.detail.contains("2 moving items -> 1 moving item")));
+    }
+
+    #[tokio::test]
+    async fn who_sees_a_map_reads_the_tracks_of_its_moving_items_and_of_no_other_point() {
+        let (base, _milestone) = views_milestone();
+        let (app, at) = served("tracks", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        // An administrator of its own: the changes a minute are counted by the user's name, over all tests.
+        sign_in(&app, "tracker", "tracker", true, &base);
+        let admin = [("Cookie", "oxc_session=tracker"), ("Content-Type", "application/json")];
+        let anna = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+        let position = |name: &str| app.points.add(name.into(), String::new(), crate::points::Now::Object(&crate::points::POSITION, vec![48.2, 16.4])).unwrap().id;
+        let (drone, other) = (position("Drone"), position("Night drone"));
+        let cars = app.points.add("Cars".into(), String::new(), 1.0).unwrap().id;
+        let mut shown = vec![];
+        for (name, role, point) in [("Yard", XV_GUARDS, drone), ("Night yard", XV_NIGHT, other)] {
+            let items = json!({ "movers": [{ "point": point }], "points": [{ "point": cars, "x": 16.0, "y": 48.0 }] });
+            let (status, made) = ask_json(at, "POST", "/api/viewitems/maps", &admin, &json!({ "name": name, "kind": "geo", "roles": [role], "items": items }).to_string()).await;
+            assert_eq!(status, 200, "{made}");
+            shown.push(format!("/api/viewing/maps/{}", made["id"].as_str().unwrap()));
+        }
+        // One second of the writer, some minutes ago.
+        let t = (chrono::Utc::now().timestamp() - 900) / 300 * 300;
+        let rows = [drone, other, cars].map(|id| crate::datastore::Stored { id, every: 0 });
+        crate::datastore::Settings { points: rows.to_vec(), ..Default::default() }.write(&app.store).unwrap();
+        let all: std::collections::HashMap<_, _> = app.points.list().into_iter().map(|p| (p.id, p)).collect();
+        let sample = crate::datastore::Writer::default().tick(t, &rows, &all).unwrap();
+        app.datastore.file.write(t, sample);
+
+        let range = format!("from={}&to={}", t * 1000, (t + 60) * 1000);
+        let mut one = serde_json::Map::new();
+        one.insert(drone.to_string(), json!([[t * 1000, 48.2, 16.4]]));
+        assert_eq!(ask_json(at, "GET", &format!("{}/tracks?{range}", shown[0]), &anna, "").await, (200, json!({ "from": t * 1000, "to": (t + 60) * 1000, "tracks": one })));
+        assert_eq!(ask(at, "GET", &format!("{}/tracks?{range}", shown[1]), &anna, "").await.0, 403);
+        assert_eq!(ask(at, "GET", &format!("/api/viewing/maps/{}/tracks?{range}", Uuid::new_v4()), &anna, "").await.0, 404);
+        assert_eq!(ask(at, "GET", &format!("{}/tracks?from={}&to={}", shown[0], (t - 2 * 86400) * 1000, t * 1000), &anna, "").await.0, 400);
+
+        let (status, then) = ask_json(at, "GET", &format!("{}/points?moving&at={}", shown[0], (t + 5) * 1000), &anna, "").await;
+        assert_eq!((status, &then["points"][drone.to_string()]["fields"], then["points"].as_object().unwrap().len()), (200, &json!([48.2, 16.4]), 1), "{then}");
+        let (status, then) = ask_json(at, "GET", &format!("{}/points?at={}", shown[0], (t + 5) * 1000), &anna, "").await;
+        assert_eq!((status, &then["points"][cars.to_string()]["value"], then["points"].as_object().unwrap().len()), (200, &json!(1.0), 1), "{then}");
+        assert_eq!(ask(at, "GET", &format!("{}/points?at={}", shown[1], t * 1000), &anna, "").await.0, 403);
+        assert_eq!(ask(at, "GET", &format!("{}/points?at=x", shown[0]), &anna, "").await.0, 400);
     }
 
     /// One request with a body of bytes; answers the status, the head of the answer and its body.

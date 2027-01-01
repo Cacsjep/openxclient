@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::models::cut;
-use crate::datastore::{default_every, tidy, valid_every, Settings, Stored, DAYS_MOST, DEFAULT_DAYS, DEFAULT_MB, EVERY_CHOICES, MB_LEAST, MB_MOST, READ_AT_MOST, STORED_AT_MOST, VALUES_DEFAULT, VALUES_LEAST, VALUES_MOST};
+use crate::datastore::{default_every, tidy, valid_every, Settings, Stored, DAYS_MOST, DEFAULT_DAYS, DEFAULT_MB, EVERY_CHOICES, FINE_FOR, MB_LEAST, MB_MOST, READ_AT_MOST, STORED_AT_MOST, TRACK_DEFAULT, TRACK_LEAST, TRACK_MOST, TRACK_STRETCH, VALUES_DEFAULT, VALUES_LEAST, VALUES_MOST};
 
 const CHANGES_A_MINUTE: u32 = 30;
 /// What `not_too_often` counts them as.
@@ -330,6 +330,30 @@ pub(super) fn stretch(q: &HashMap<String, String>, now: i64) -> Result<Wanted, S
     Ok(Wanted { ids: vec![], from, to, most, now })
 }
 
+/// `from=<ms>&to=<ms>&points=<n>` of the tracks of positions, over what raw values are kept. Who asks adds the data
+/// points.
+pub(super) fn trail(q: &HashMap<String, String>, now: i64) -> Result<Wanted, String> {
+    let (from, to) = range(q, now)?;
+    if to - from > TRACK_STRETCH {
+        return Err(format!("The track of a position is read over at most {} hours at a time.", TRACK_STRETCH / 3600));
+    }
+    // A minute for the clock of who asks.
+    if from < now - FINE_FOR - 60 {
+        return Err(format!("The track of a position is kept for {} days: choose a later beginning.", FINE_FOR / 86400));
+    }
+    let most = match q.get("points") {
+        None => TRACK_DEFAULT,
+        Some(v) => v.parse::<usize>().ok().filter(|n| (TRACK_LEAST..=TRACK_MOST).contains(n)).ok_or_else(|| format!("A track has {TRACK_LEAST} to {TRACK_MOST} positions of each data point."))?,
+    };
+    Ok(Wanted { ids: vec![], from, to, most, now })
+}
+
+/// The tracks as asked, read away from the request workers.
+pub(super) async fn tracks_of(app: &App, w: Wanted) -> R {
+    let app = app.clone();
+    read_away(move || crate::datastore::tracks(&app, &w.ids, w.from, w.to, w.most, w.now)).await
+}
+
 /// `at=<ms>` in seconds.
 pub(super) fn moment_at(at: &str, now: i64) -> Result<i64, String> {
     at.parse::<i64>()
@@ -403,6 +427,21 @@ mod tests {
         for bad in [("ids", many), ("ids", "cars".to_string()), ("ids", String::new()), ("from", "x".to_string()), ("from", (NOW * 1000).to_string()), ("from", i64::MIN.to_string()), ("from", ((NOW - 3661 * 86400) * 1000).to_string()), ("to", ((NOW + 61) * 1000).to_string()), ("points", "49".to_string()), ("points", "1001".to_string())] {
             assert!(ask(std::slice::from_ref(&bad)).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_track_is_read_over_a_day_at_most_and_within_what_raw_values_are_kept() {
+        const NOW: i64 = 1_800_000_000;
+        let ask = |from: i64, to: i64, points: Option<&str>| {
+            let mut q: HashMap<String, String> = [("from".to_string(), (from * 1000).to_string()), ("to".to_string(), (to * 1000).to_string())].into();
+            q.extend(points.map(|n| ("points".to_string(), n.to_string())));
+            trail(&q, NOW).map(|w| (w.from, w.to, w.most))
+        };
+        assert_eq!(ask(NOW - 86400, NOW, None), Ok((NOW - 86400, NOW, 1000)));
+        assert_eq!(ask(NOW - FINE_FOR, NOW - FINE_FOR + 60, Some("2000")), Ok((NOW - FINE_FOR, NOW - FINE_FOR + 60, 2000)));
+        assert!(ask(NOW - 86401, NOW, None).is_err() && ask(NOW, NOW, None).is_err());
+        assert!(ask(NOW - FINE_FOR - 61, NOW - FINE_FOR, None).is_err());
+        assert!(ask(NOW - 60, NOW, Some("49")).is_err() && ask(NOW - 60, NOW, Some("2001")).is_err() && ask(NOW - 60, NOW, Some("x")).is_err());
     }
 
     #[test]
