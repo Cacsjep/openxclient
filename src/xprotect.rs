@@ -212,11 +212,13 @@ async fn run(exports: &Exports, job: &Job, sub: &mut Sub, dir: &Path, (server, u
     {
         let mut status = job.status.lock().unwrap();
         if ended["warning"].as_i64() == Some(1) {
-            status.notes.push("Not everything of the span was exported.".into());
+            status.flaws.push("Not everything of the span was exported.".into());
         }
         if ended["signatures"] == true {
-            status.notes.push("Milestone found a signature fault in the recordings.".into());
+            status.flaws.push("Milestone found a signature fault in the recordings.".into());
         }
+        let flaws = status.flaws.clone();
+        status.notes.extend(flaws);
     }
     take(exports, job, dir, written).await?;
     let mut status = job.status.lock().unwrap();
@@ -678,6 +680,7 @@ pub(crate) mod tests {
         let text = run(&exports, &job, &mut sub, &dir, ("https://vms.example", false), vec![0, 1], vec![]).await.unwrap();
         sub.stop(END_WITHIN, "the test is over").await;
         assert_eq!(text, "Yard: Milestone does not show you this camera. Not everything of the span was exported. Milestone found a signature fault in the recordings.");
+        assert_eq!(job.status.lock().unwrap().flaws, ["Not everything of the span was exported.", "Milestone found a signature fault in the recordings."]);
         let status = job.status.lock().unwrap().clone();
         assert_eq!(status.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Client Files/Data/a/1.blk", "Client Files/Exported Project.scp"]);
         assert_eq!(std::fs::read(dir.join("1")).unwrap(), b"project\r\n");
