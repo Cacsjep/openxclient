@@ -251,6 +251,8 @@ impl Watch {
         match span.before {
             // The first reading cannot say whether recordings are being deleted.
             None => Verdict::Unknown,
+            // What went away had its time: the recordings after it are younger because nothing was recorded between.
+            Some(before) if oldest > before && span.at.saturating_sub(before) >= expected.min(SEEN_BACK_MS) => Verdict::Good,
             Some(before) if oldest > before => Verdict::Bad,
             Some(_) => Verdict::Still,
         }
@@ -542,6 +544,18 @@ mod tests {
     }
 
     #[test]
+    fn recordings_that_go_after_their_time_are_not_kept_too_short_though_the_next_ones_are_younger() {
+        let watch = watch(json!({ "what": "retention" }));
+        let mut memory = Memory::default();
+        let now = 20 * DAY_MS;
+        assert_eq!(judge(&mut memory, &watch, &kept(now - 3_600_000, now - 10 * DAY_MS, None), now - 3_600_000), NOTHING);
+        // Nothing was recorded for six days: the oldest is four days old once those of ten days ago are gone.
+        assert_eq!(judge(&mut memory, &watch, &kept(now, now - 4 * DAY_MS, Some(now - 10 * DAY_MS)), now), NOTHING);
+        assert_eq!(judge(&mut memory, &watch, &kept(now + 3_600_000, now - 4 * DAY_MS, Some(now - 4 * DAY_MS)), now + 3_600_000), NOTHING);
+        assert!(memory.counting().is_empty());
+    }
+
+    #[test]
     fn a_camera_keeps_too_short_only_while_its_oldest_recording_moves_forward() {
         let watch = watch(json!({ "what": "retention" }));
         // A new camera: its oldest recording stands still while the span grows.
@@ -553,21 +567,21 @@ mod tests {
         assert!(memory.counting().is_empty());
         // Then recordings are deleted before their time: 10 days are kept, less a tenth.
         let now = 20 * DAY_MS;
-        assert_eq!(judge(&mut memory, &watch, &kept(now, now - 8 * DAY_MS, Some(0)), now), (names(&["Camera 1"]), vec![]));
+        assert_eq!(judge(&mut memory, &watch, &kept(now, now - 8 * DAY_MS, Some(now - 8 * DAY_MS - 3_600_000)), now), (names(&["Camera 1"]), vec![]));
         assert_eq!(judge(&mut memory, &watch, &kept(now, now - 8 * DAY_MS, Some(now - 8 * DAY_MS)), now), NOTHING, "standing still does not end it");
         assert_eq!(judge(&mut memory, &watch, &kept(now, now - 9 * DAY_MS, Some(0)), now), (vec![], names(&["Camera 1"])), "nine of ten days are enough");
         // Short and moving when first judged: known.
         let mut memory = Memory::default();
         assert_eq!(judge(&mut memory, &watch, &kept(now, now - DAY_MS, None), now), NOTHING);
         assert!(memory.counting().is_empty(), "one reading cannot say");
-        assert_eq!(judge(&mut memory, &watch, &kept(now, now - DAY_MS, Some(0)), now), NOTHING);
+        assert_eq!(judge(&mut memory, &watch, &kept(now, now - DAY_MS, Some(now - 2 * DAY_MS)), now), NOTHING);
         assert_eq!(memory.counting(), ["Camera 1"]);
     }
 
     #[test]
     fn the_days_of_the_node_are_taken_as_they_are_and_without_a_retention_nothing_is_said() {
         let now = 30 * DAY_MS;
-        let reading = kept(now, now - 9 * DAY_MS, Some(0));
+        let reading = kept(now, now - 9 * DAY_MS, Some(now - 9 * DAY_MS - 3_600_000));
         let short = |days: u32| {
             let watch = watch(json!({ "what": "retention", "days": days }));
             let mut memory = Memory::default();

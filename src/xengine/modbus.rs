@@ -335,7 +335,7 @@ impl XRules {
     }
 
     /// Whether an exchange with a unit got to the device of a connector.
-    fn reached(&self, connector: Uuid, modified: DateTime<Utc>, unit: u32, fault: Option<&Fault>) {
+    pub(super) fn reached(&self, connector: Uuid, modified: DateTime<Utc>, unit: u32, fault: Option<&Fault>) {
         let miss = match fault {
             Some(Fault::Link(said)) => Some((Miss::Silent, said.as_str())),
             Some(Fault::Unreachable(said)) => Some((Miss::Connect, said.as_str())),

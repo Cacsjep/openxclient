@@ -4,7 +4,8 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -110,6 +111,7 @@ impl Session for AgentSession {
 }
 
 /// A connector whose traps are taken at a port, as it is looked up.
+#[derive(Clone)]
 struct Sender {
     connector: Uuid,
     name: String,
@@ -303,6 +305,7 @@ impl XRules {
                     crate::log::recovered("xrules", &key, &format!("reading the SNMP device {}", agent.device()));
                 }
             }
+            self.reached(connector.id, connector.modified, 0, got.as_ref().err());
             let dead = reading.fails >= FAILED_TIMES;
             for (at, job) in jobs.into_iter().enumerate() {
                 let var = got.as_ref().map_err(Fault::clone).and_then(|vars| vars.get(at).ok_or_else(|| Fault::Link(xsnmp::NO_SUCH.to_string())));
@@ -341,7 +344,13 @@ impl XRules {
             job.item.value(&var.value, job.kind).map_err(Fault::Device)
         });
         self.connectors.in_use(connector.id, &self.units_of(connector.id));
-        self.exchanged(connector.id, connector.modified, 0, Doing::Read, &job.point.to_string(), &job.of, value.as_ref().err());
+        // Whether the device was reached is told once for the request, by who sent it: a request of twenty values
+        // that nobody answers is one failure, not twenty.
+        match value.as_ref().err() {
+            Some(Fault::Unreachable(_)) => {}
+            Some(Fault::Device(said) | Fault::Link(said)) => self.connectors.trouble(connector.id, connector.modified, Doing::Read, &job.point.to_string(), &job.of, said),
+            None => self.connectors.went_well(connector.id, connector.modified, Doing::Read, &job.point.to_string()),
+        }
         let state = Self::polled_of(polled, &job, connector.modified);
         let every = job.item.every;
         let (every, failed) = match &value {
@@ -526,77 +535,101 @@ impl XRules {
     }
 
     /// Whose traps are taken at `port` now: a host is looked up when its connector is new or changed, and now and then.
-    async fn senders_of(&self, port: u16, before: &mut Vec<Sender>) {
+    /// A look-up that fails leaves the addresses that were known.
+    async fn senders_of(&self, port: u16, mut before: Vec<Sender>) -> Vec<Sender> {
         let mut now = vec![];
         for (connector, _) in self.trapping().into_iter().filter(|(_, p)| *p == port) {
             let known = before.iter().position(|s| s.connector == connector.id && s.modified == connector.modified).map(|at| before.swap_remove(at));
-            if let Some(known) = known.filter(|s| s.looked.elapsed() < if s.addresses.is_empty() { LOOK * 5 } else { LOOK_UP_EVERY }) {
-                now.push(known);
-                continue;
-            }
+            let known = match known {
+                Some(known) if known.looked.elapsed() < if known.addresses.is_empty() { LOOK * 5 } else { LOOK_UP_EVERY } => {
+                    now.push(known);
+                    continue;
+                }
+                known => known,
+            };
             let Some(agent) = connector.snmp() else { continue };
             let looked = tokio::time::timeout(LOOK_UP_WITHIN, xhttp::resolve(&agent.host, 0)).await;
-            let addresses = looked.ok().and_then(Result::ok).unwrap_or_default().into_iter().map(|a| a.ip().to_canonical()).collect();
+            let addresses = match (looked.ok().and_then(Result::ok), known) {
+                (Some(found), _) => found.into_iter().map(|a| a.ip().to_canonical()).collect(),
+                (None, known) => known.map(|s| s.addresses).unwrap_or_default(),
+            };
             let community = agent.community.open().unwrap_or_default().into_bytes();
             now.push(Sender { connector: connector.id, name: connector.name, modified: connector.modified, community, addresses, looked: Instant::now() });
         }
-        *before = now;
+        now
     }
 
     /// Takes what comes at the port until no rule waits for it. A packet starts something only when it came from the
-    /// address of a connector and carries its community; all else is dropped without an answer.
+    /// address of a connector and carries its community; all else is dropped without an answer. The hosts are looked
+    /// up beside the taking, so a name that is slow to look up holds no trap back.
     async fn take_traps(self: &Arc<Self>, port: u16, socket: UdpSocket) {
-        let mut senders: Vec<Sender> = vec![];
+        let senders: Mutex<Vec<Sender>> = Mutex::new(vec![]);
+        let dropped = AtomicU64::new(0);
+        tokio::select! {
+            () = self.look_at_senders(port, &senders, &dropped) => {}
+            () = self.receive_traps(&socket, &senders, &dropped) => {}
+        }
+    }
+
+    /// Ends when no rule waits for a trap at the port any more.
+    async fn look_at_senders(&self, port: u16, senders: &Mutex<Vec<Sender>>, dropped: &AtomicU64) {
+        let mut told = None::<Instant>;
+        let mut look = tokio::time::interval(LOOK);
+        loop {
+            look.tick().await;
+            if !self.wanted_trap_ports().contains(&port) {
+                return;
+            }
+            let before = senders.lock().unwrap().clone();
+            let now = self.senders_of(port, before).await;
+            self.traps_trouble(port, None);
+            let listening = format!("Listening on port {port}");
+            self.say_of_nodes(|node| {
+                let waiting = waiting_trap(node)?;
+                let sender = now.iter().find(|s| Uuid::parse_str(&waiting.connector) == Ok(s.connector))?;
+                Some(if sender.addresses.is_empty() { (false, NOT_FOUND.to_string()) } else { (true, listening.clone()) })
+            });
+            *senders.lock().unwrap() = now;
+            if dropped.load(Ordering::Relaxed) > 0 && told.is_none_or(|at| at.elapsed() >= DROPPED_TOLD_EVERY) {
+                let count = dropped.swap(0, Ordering::Relaxed);
+                crate::info!("packets at the port for SNMP traps were dropped port={port} count={count}");
+                told = Some(Instant::now());
+            }
+        }
+    }
+
+    async fn receive_traps(self: &Arc<Self>, socket: &UdpSocket, senders: &Mutex<Vec<Sender>>, dropped: &AtomicU64) {
         // One more than a packet may have, to see that it is longer.
         let mut buffer = vec![0u8; xsnmp::PACKET_AT_MOST + 1];
         let mut second = (Instant::now(), 0u32);
-        let (mut dropped, mut told) = (0u64, None::<Instant>);
-        let mut look = tokio::time::interval(LOOK);
         loop {
-            tokio::select! {
-                _ = look.tick() => {
-                    if !self.wanted_trap_ports().contains(&port) {
-                        return;
-                    }
-                    self.senders_of(port, &mut senders).await;
-                    self.traps_trouble(port, None);
-                    let listening = format!("Listening on port {port}");
-                    self.say_of_nodes(|node| {
-                        let waiting = waiting_trap(node)?;
-                        let sender = senders.iter().find(|s| Uuid::parse_str(&waiting.connector) == Ok(s.connector))?;
-                        Some(if sender.addresses.is_empty() { (false, NOT_FOUND.to_string()) } else { (true, listening.clone()) })
-                    });
-                    if dropped > 0 && told.is_none_or(|at| at.elapsed() >= DROPPED_TOLD_EVERY) {
-                        crate::info!("packets at the port for SNMP traps were dropped port={port} count={dropped}");
-                        (dropped, told) = (0, Some(Instant::now()));
-                    }
-                }
-                got = socket.recv_from(&mut buffer) => {
-                    if second.0.elapsed() >= Duration::from_secs(1) {
-                        second = (Instant::now(), 0);
-                    }
-                    second.1 = second.1.saturating_add(1);
-                    // One too large for the buffer is an error on Windows.
-                    let Ok((got, from)) = got else {
-                        dropped = dropped.saturating_add(1);
-                        tokio::time::sleep(Duration::from_millis(10)).await;
-                        continue;
-                    };
-                    let trap = (second.1 <= TRAPS_A_SECOND).then(|| buffer.get(..got).and_then(xsnmp::trap_of)).flatten();
-                    let Some((community, trap)) = trap else {
-                        dropped = dropped.saturating_add(1);
-                        continue;
-                    };
-                    let from = from.ip().to_canonical();
-                    let mut taken = false;
-                    for sender in senders.iter().filter(|s| !s.community.is_empty() && s.addresses.contains(&from) && xhttp::same(&s.community, &community)) {
-                        taken = true;
-                        self.trap_came(sender.connector, sender.modified, &sender.name, &trap);
-                    }
-                    if !taken {
-                        dropped = dropped.saturating_add(1);
-                    }
-                }
+            let got = socket.recv_from(&mut buffer).await;
+            if second.0.elapsed() >= Duration::from_secs(1) {
+                second = (Instant::now(), 0);
+            }
+            second.1 = second.1.saturating_add(1);
+            // One too large for the buffer is an error on Windows.
+            let Ok((got, from)) = got else {
+                dropped.fetch_add(1, Ordering::Relaxed);
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                continue;
+            };
+            let trap = (second.1 <= TRAPS_A_SECOND).then(|| buffer.get(..got).and_then(xsnmp::trap_of)).flatten();
+            let Some((community, trap)) = trap else {
+                dropped.fetch_add(1, Ordering::Relaxed);
+                continue;
+            };
+            let from = from.ip().to_canonical();
+            let of: Vec<(Uuid, DateTime<Utc>, String)> = {
+                let senders = senders.lock().unwrap();
+                let fit = senders.iter().filter(|s| !s.community.is_empty() && s.addresses.contains(&from) && xhttp::same(&s.community, &community));
+                fit.map(|s| (s.connector, s.modified, s.name.clone())).collect()
+            };
+            if of.is_empty() {
+                dropped.fetch_add(1, Ordering::Relaxed);
+            }
+            for (connector, modified, name) in of {
+                self.trap_came(connector, modified, &name, &trap);
             }
         }
     }

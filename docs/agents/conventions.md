@@ -1785,7 +1785,7 @@ One kind watches the system itself (`xhealth.rs` judges, `xengine\\health.rs` fo
   free, for `for` minutes; one item each, "<storage> on <recording server>". `recordings`: a camera that is on, of a
   recording server that answers, whose newest recording was older than `hours` when it was read; one that never recorded
   counts once the service has read it for `hours`. `retention`: the time from the oldest recording to the reading is
-  shorter than expected **and** the oldest moved forward since the reading before. Expected: `days`; else nine tenths of
+  shorter than expected **and** the oldest moved forward since the reading before **and** what went away was younger than expected at this reading (recordings that go after their time, with nothing recorded after them for a while, are long enough). Expected: `days`; else nine tenths of
   what the camera's recording storage keeps, with archives of its last archive (the longest `retainMinutes` of the
   storage and its archives; while the archives could not be read, of the recording storage). It goes on counting while it
   is short, also when the oldest stands still, and ends when it is long enough. [U] that the oldest recording
@@ -1847,6 +1847,9 @@ crate), the following in `xengine\snmp.rs`.
   OID of the trap, `{source}` the name of the connector; `cause.kind` and the feed's event and source kind are
   `snmpTrap`. A trap of version 1 has the OID of RFC 3584 (the six generic ones are those of `snmpTraps` in SNMPv2-MIB, one of an
   enterprise `<enterprise>.0.<specific>`). Informs are not answered and start nothing. A test by hand picks nothing.
+- **The host of a connector** is looked up beside the taking of traps (every 60 s, 3 s at most), so a slow name holds no
+  trap back; a look-up that fails leaves the addresses that were known. A request for values that gets no answer is one
+  failure of the connector, however many values it asked for.
 - **Listening** (5.19): one UDP socket for each different `trapPort` of the connectors that are on, only while a rule
   that is on has such a node of a connector with that port. The node says "Listening on port 162", "The connector takes no
   traps: it has no port for them", "The host of the connector could not be looked up", "Port 162 cannot be opened: another

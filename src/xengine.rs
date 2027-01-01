@@ -4163,6 +4163,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn one_request_of_several_values_an_snmp_device_does_not_answer_is_one_failure_of_its_connector() {
+        let device = crate::xsnmp::tests::stand_in().await;
+        let at = ["1.3.6.1.4.1.9999.1.0", "1.3.6.1.4.1.9999.2.0", "1.3.6.1.4.1.9999.3.0", "1.3.6.1.4.1.9999.4.0"];
+        at.iter().for_each(|at| device.hold(at, xsnmp::Val::Integer(7)));
+        let (_, _, points, hub) = hub_on(temp_store("xrules-snmp-silent"));
+        let connector = Uuid::parse_str(&to_agent(&hub, "Switch", device.port, None)).unwrap();
+        let made: Vec<Uuid> = {
+            let _editing = hub.store.editing();
+            let new = at.iter().map(|at| (at.to_string(), String::new(), Takes::snmp(PointKind::Number, xsnmp::Item { oid: at.to_string(), every: 1, ..Default::default() }))).collect();
+            hub.points.add_read_points(connector, new).unwrap().into_iter().map(|p| p.id).collect()
+        };
+        tokio::spawn(hub.clone().run());
+        until("all read", || made.iter().all(|id| points.values().get(id) == Some(&Now::Number(7.0)))).await;
+        let (connected, error) = (points.of(connector, What::Connected).unwrap(), points.of(connector, What::Error).unwrap());
+        until("connected", || points.values().get(&connected) == Some(&Now::Switch(true))).await;
+        *device.mood.lock().unwrap() = crate::xsnmp::tests::Mood::Silent;
+        until("the first request without an answer", || matches!(points.values().get(&error), Some(Now::Text(said)) if !said.is_empty())).await;
+        assert_eq!(points.values().get(&connected), Some(&Now::Switch(true)), "one request, whatever it asked for, is one failure");
+        until("not connected after three", || points.values().get(&connected) == Some(&Now::Switch(false))).await;
+    }
+
+    #[tokio::test]
     async fn a_trap_with_the_community_of_its_connector_starts_a_rule_and_another_one_nothing() {
         let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let device = crate::xsnmp::tests::stand_in().await;
