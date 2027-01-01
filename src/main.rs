@@ -58,6 +58,7 @@ mod xsounds;
 mod win;
 mod windows_login;
 mod xengine;
+mod xhealth;
 mod xhttp;
 mod xmail;
 mod xmeta;
@@ -481,6 +482,8 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     log::background("system status", move || sysstatus::run(app.clone()));
     let app = state.clone();
     log::background("statistics", move || statistics::run(app.clone()));
+    let app = state.clone();
+    log::background("XRules health", move || xengine::run_health(app.clone()));
     let app = state.clone();
     log::background("tidying", move || api::keep_tidy(app.clone()));
     let app = state.clone();

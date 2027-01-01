@@ -6,13 +6,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { bare, isStep, restored, keeps, draftOf, retype, connectorFields, unstored, typedInto } from '../web/js/xsecret.js';
 import { differs, switched, connectorShape, clockOffset, missed, asOld, OLD_AFTER, playWords, soundBytes } from '../web/js/xwords.js';
-import { wiringLacks, unfinished, unpaced, rangeSays, nextRange, rangeAt, shareOf } from '../web/js/xcheck.js';
+import { wiringLacks, unfinished, unpaced, rangeSays, nextRange, rangeAt, shareOf, HEALTH_MOST } from '../web/js/xcheck.js';
 import { N, HELP, curl, callUrl, gets, sample, message } from '../web/js/xhelp.js';
 import { nodeWords } from '../web/js/xcanvas.js';
 import { problems, connectorProblems, addressOk, MAIL, registerProblems, REGISTER, topicProblems, TOPIC, pathOk, pickNameOk, metaPathOk, META, MQTT, topicSays, topicMatches, nodeProblems, NODE, opcProblems } from '../web/js/xcheck.js';
 import { useTypes, typeOf, mayUse, objectWords, refusedSays } from '../web/js/xwords.js';
 import { topicOf, newRows, nextName, cellChange, editorOf, foundItems, foundRows, sendTopics, comesBy, blockOf, writable, nodeItems, nodeRows } from '../web/js/xrows.js';
-import { pickNames, liveStatus, runStatus, changeWords, CHANGES } from '../web/js/xwords.js';
+import { pickNames, liveStatus, runStatus, changeWords, CHANGES, HEALTH, healthPatch, healthWhom } from '../web/js/xwords.js';
 import { linesOf, pathOf, segmentOf, nameFor, proposed, takeValue, fillRow, differsItem, LINES_AT_MOST } from '../web/js/xmeta.js';
 
 const node = (patch) => ({ id: 'n1', x: 0, y: 0, auth: 'bearer', url: 'http://vms.example/a', secret: {}, ...patch });
@@ -570,10 +570,37 @@ assert.deepEqual(Object.keys(runStatus({ detail: { stops: [{ node: '__proto__', 
 
 console.log('XRules metadata: in order.');
 
+// ---------- "System health"
+
+const health = (patch) => ({ id: 'n1', kind: 'health', what: 'camera', sources: [], for: 5, on: 'both', ...patch });
+assert.deepEqual(bad(health({})), []);
+for (const [key, most] of Object.entries({ for: 1440, below: 50, days: 3650, hours: 720 })) {
+  assert.deepEqual([bad(health({ [key]: 1 })), bad(health({ [key]: most }))], [[], []], key);
+  for (const wrong of [0, 1.5, most + 1]) assert.deepEqual(bad(health({ [key]: wrong })), [key], `${key} ${wrong}`);
+}
+assert.deepEqual(bad(health({ sources: Array(201).fill({ type: 'cameras', id: 'c' }) })), ['sources']);
+assert.deepEqual(pickNames([health({})]), ['state', 'count', 'names', 'first']);
+assert.deepEqual(bad(http({ url: 'http://vms.example/?n={count}' }), [health({})]), []);
+// Only the fields of what is watched are sent; what both choices have stays, and sources of the same sort.
+const sentOf = (n) => JSON.parse(JSON.stringify(n));
+const chosenCameras = [{ type: 'cameras', id: 'c' }];
+const to = (node, what) => sentOf({ ...node, ...healthPatch(node, what) });
+assert.deepEqual(Object.keys(HEALTH), ['recorder', 'camera', 'storage', 'retention', 'recordings']);
+assert.deepEqual(to(health({ for: 7, sources: chosenCameras }), 'recordings'), { id: 'n1', kind: 'health', what: 'recordings', sources: chosenCameras, hours: 24, on: 'both' });
+assert.deepEqual(to(health({ for: 7, sources: chosenCameras }), 'storage'), { id: 'n1', kind: 'health', what: 'storage', sources: [], for: 7, below: 10, on: 'both' });
+assert.deepEqual(to(health({ what: 'recordings', for: undefined, hours: 48 }), 'retention'), { id: 'n1', kind: 'health', what: 'retention', sources: [], on: 'both' });
+assert.deepEqual([nodeWords(health({})), nodeWords(health({ what: 'recorder' })).lines], [{ title: 'A camera has a problem', lines: ['All cameras'], missing: false }, ['All recording servers']]);
+const whom = (what, sources, sourceName) => healthWhom({ what, sources, sourceName });
+const group = { type: 'cameraGroups', id: 'g' };
+assert.deepEqual([whom('camera', chosenCameras, 'Gate'), whom('camera', chosenCameras), whom('camera', Array(3).fill(chosenCameras[0])), whom('camera', [group, group]), whom('camera', [group, ...chosenCameras]), whom('storage', Array(2).fill({ type: 'recordingServers', id: 'r' }))],
+  ['Gate', '1 camera', '3 cameras', '2 camera groups', '2 sources', '2 recording servers']);
+
+console.log('XRules system health: in order.');
+
 // ---------- the help
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-const sources = Object.fromEntries(['src/xhttp.rs', 'src/api.rs', 'src/api/xrules.rs', 'src/xrules.rs', 'src/xmodbus.rs', 'src/xengine.rs', 'src/wall.rs', 'src/points.rs', 'src/xmeta.rs', 'src/connectors.rs', 'src/xmqtt.rs', 'src/xmail.rs'].map((f) => [f, read(f)]));
+const sources = Object.fromEntries(['src/xhttp.rs', 'src/api.rs', 'src/api/xrules.rs', 'src/xrules.rs', 'src/xmodbus.rs', 'src/xengine.rs', 'src/wall.rs', 'src/points.rs', 'src/xmeta.rs', 'src/connectors.rs', 'src/xmqtt.rs', 'src/xmail.rs', 'src/xhealth.rs'].map((f) => [f, read(f)]));
 // The register of a Modbus data point and the most of them, in whichever of these files the service has them.
 sources.register = sources['src/xmodbus.rs'] + sources['src/points.rs'] + sources['src/connectors.rs'];
 /** The number a pattern finds in a Rust file; `8 * 1024` and `86_400` are read as written. */
@@ -615,6 +642,8 @@ const service = {
   mailsAnHour: constant('src/connectors.rs', 'PER_HOUR_AT_MOST'),
 };
 assert.deepEqual(N, service);
+// The most of "System health" are the service's.
+assert.deepEqual(HEALTH_MOST, { sources: constant('src/xhealth.rs', 'SOURCES_AT_MOST'), for: constant('src/xhealth.rs', 'MINUTES_MOST'), below: constant('src/xhealth.rs', 'BELOW_MOST'), days: constant('src/xhealth.rs', 'DAYS_MOST'), hours: constant('src/xhealth.rs', 'HOURS_MOST') });
 // A new register of the page is one of the service: the same fields, the same seconds.
 const struct = /struct Register \{([\s\S]*?)\n\}/.exec(sources.register);
 assert.ok(struct, 'no struct Register');

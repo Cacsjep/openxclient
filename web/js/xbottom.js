@@ -11,7 +11,7 @@ import { runFailed, lower } from './xwords.js';
 
 const KEPT = 500; // events held in the page, and runs that came in
 const KINDS = { cameras: 'Camera', microphones: 'Microphone', speakers: 'Speaker', metadata: 'Metadata', inputEvents: 'Input', outputs: 'Output', hardware: 'Hardware', recordingServers: 'Recording server', userDefinedEvents: 'User-defined event', genericEvents: 'Generic event', analyticsEvents: 'Analytics event' };
-const BY_NODE = { hook: 'HTTP request', button: 'Button', point: 'Data point', mqtt: 'MQTT message', metadata: 'Metadata' };
+const BY_NODE = { hook: 'HTTP request', button: 'Button', point: 'Data point', mqtt: 'MQTT message', metadata: 'Metadata', health: 'System health' };
 // What arrives at a node itself, by the kind of the node.
 const AT_NODE = { hook: 'HTTP request', mqtt: 'MQTT message' };
 

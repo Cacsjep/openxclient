@@ -6,7 +6,7 @@
 import { h, icon, toast } from './util.js';
 import { menuAt, closeDialogs, isMenuKey } from './ui.js';
 import { addDialog } from './xadd.js';
-import { changeWords, copyOf, daysList, hostOf, nodeKind, quoted, RELATIONS } from './xwords.js';
+import { changeWords, copyOf, daysList, HEALTH, healthWhom, hostOf, nodeKind, quoted, RELATIONS } from './xwords.js';
 import { bare, isStep, restored } from './xsecret.js';
 import { problems, wiringLacks, unpaced } from './xcheck.js';
 
@@ -45,6 +45,7 @@ const KINDS = {
   mqtt: { name: 'MQTT message arrives', help: 'Starts when a message comes on a topic of an MQTT broker.', family: 'event', in: null, out: 'event', make: () => ({ connector: '', topic: '', qos: 0 }) },
   metadata: { name: 'Metadata arrives', help: 'Starts when a metadata device sends what is chosen, live.', family: 'event', in: null, out: 'event', make: () => ({ device: '', what: 'object', where: [], picks: [], fires: 'begins' }) },
   changed: { name: 'Data point changes', help: 'Starts when the value of a data point changes, or one of a connector is lost.', family: 'event', in: null, out: 'event', make: () => ({ point: '', on: 'value', name: 'value' }) },
+  health: { name: 'System health', help: 'Starts when a server, camera, storage or recording has a problem, and when it is over.', family: 'event', in: null, out: 'event', make: () => ({ what: 'camera', sources: [], for: 5, on: 'both' }) },
   time: { name: 'Time', help: 'Starts every so many seconds or minutes, or at a time of day.', family: 'event', in: null, out: 'event', make: () => ({ every: 60 }) },
   button: { name: 'Button', help: 'Starts when somebody presses it on this page.', family: 'event', in: null, out: 'event', make: () => ({}) },
   schedule: { name: 'Schedule', help: 'True between two times of day, on the chosen days.', family: 'state', in: null, out: 'state', make: () => ({ from: '22:00', to: '06:00', days: [] }) },
@@ -68,7 +69,7 @@ const KINDS = {
   email: { name: 'Send an email', help: 'Sends an email, with pictures of cameras if you like.', family: 'action', in: 'one', out: null, make: () => ({ connector: '', to: [], subject: '', body: '', cameras: [] }) },
   http: { name: 'Send an HTTP request', help: 'Sends a GET or POST to an address.', family: 'action', in: 'one', out: null, make: () => ({ method: 'GET', url: '', content: 'json', auth: 'none', anyCertificate: false, secret: {} }) },
 };
-export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', certificates: 'shield', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', playsound: 'sound', record: 'radioon', point: 'database', changed: 'sync', hook: 'inbound', http: 'send', mqtt: 'server', mqttSend: 'server', email: 'mail', button: 'play', metadata: 'shapes' };
+export const ICONS = { event: 'bolt', time: 'clock', schedule: 'calendarclock', compare: 'database', certificates: 'shield', all: 'flow', any: 'flow', order: 'flow', once: 'hourglass', wait: 'timelapse', quiet: 'pulse', only: 'filter', wall: 'wall', bookmark: 'tag', trigger: 'siren', output: 'output', playsound: 'sound', record: 'radioon', point: 'database', changed: 'sync', hook: 'inbound', http: 'send', mqtt: 'server', mqttSend: 'server', email: 'mail', button: 'play', metadata: 'shapes', health: 'pulse' };
 /** How a kind is drawn: a pill, a chip on a wire, or a join with its inputs. */
 const shapeOf = (kind) => (KINDS[kind].in === 'joined' ? 'join' : KINDS[kind].family === 'state' || (KINDS[kind].family === 'logic') ? 'chip' : 'pill');
 /** The width to plan with for a node that is not drawn yet. */
@@ -153,6 +154,7 @@ export function nodeWords(node, nodes = []) {
       const sort = where.find((w) => w.path === 'Appearance/Class/Type' && w.is === 'is')?.value;
       return say(label || 'Metadata arrives', node.deviceName || '', node.what === 'event' ? (node.topic || '').split('/').pop() : sort || 'Object');
     }
+    case 'health': return say(label || HEALTH[node.what]?.name || 'System health', healthWhom(node));
     case 'http': {
       chosen(node.url, 'Write the address');
       signInNeeds(node, need);

@@ -1624,7 +1624,7 @@ impl Drop for AtTheEnd {
 const SPAN_EVERY: Duration = Duration::from_secs(3600);
 /// Never more often than this, however many cameras there are.
 const SPAN_GAP: Duration = Duration::from_millis(500);
-const SPAN_WITHIN: Duration = Duration::from_secs(10);
+pub(crate) const SPAN_WITHIN: Duration = Duration::from_secs(10);
 /// A span that was read is written with every sample until it is this old.
 const SPAN_HELD: Duration = Duration::from_secs(2 * 3600);
 const SPAN_CAMERAS_AT_MOST: usize = 5000;
@@ -1634,8 +1634,9 @@ const SPAN_FAILURES: u32 = 3;
 const SPAN_IDLE: Duration = Duration::from_secs(5);
 
 /// Whose turn it is and what was read. One call at a time for the whole service, so never two to a recording server.
+/// The health of XRules (`xengine\health.rs`) paces its own reading of the recordings with one of these.
 #[derive(Default)]
-struct Spans(Mutex<SpanState>);
+pub(crate) struct Spans(Mutex<SpanState>, Option<&'static str>);
 
 #[derive(Default)]
 struct SpanState {
@@ -1655,11 +1656,21 @@ struct SpanState {
 }
 
 impl Spans {
+    /// One whose lines in the log are of `part`, not of the statistics.
+    pub(crate) fn for_part(part: &'static str) -> Spans {
+        Spans(Mutex::default(), Some(part))
+    }
+
+    /// Whether the turn just answered was the last of its round.
+    pub(crate) fn round_over(&self) -> bool {
+        self.lock().had == 0
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, SpanState> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn set_cameras(&self, mut cameras: Vec<(String, String)>) {
+    pub(crate) fn set_cameras(&self, mut cameras: Vec<(String, String)>) {
         cameras.truncate(SPAN_CAMERAS_AT_MOST);
         let mut s = self.lock();
         let ids: HashSet<&str> = cameras.iter().map(|(c, _)| c.as_str()).collect();
@@ -1678,7 +1689,7 @@ impl Spans {
 
     /// How long to sleep before the next look: what is left of the gap since the last turn, so that the turns come at
     /// that pace and not at a tick of their own.
-    fn wait(&self, now: Instant) -> Duration {
+    pub(crate) fn wait(&self, now: Instant) -> Duration {
         let s = self.lock();
         let Some(gap) = Self::gap(s.cameras.len()) else { return SPAN_IDLE };
         let left = s.last.map_or(Duration::ZERO, |at| (at + gap).saturating_duration_since(now));
@@ -1690,12 +1701,12 @@ impl Spans {
     }
 
     /// Whether a recording server gets no call now: it is left alone (`reach`), or it failed too often this round.
-    fn skips(&self, recorder: &str, reach: Option<Duration>) -> bool {
+    pub(crate) fn skips(&self, recorder: &str, reach: Option<Duration>) -> bool {
         reach.is_some() || self.lock().failures.get(recorder).is_some_and(|n| *n >= SPAN_FAILURES)
     }
 
     /// The camera and recording server whose turn it is now: one never asked first, then the one asked longest ago.
-    fn next(&self, now: Instant) -> Option<(String, String)> {
+    pub(crate) fn next(&self, now: Instant) -> Option<(String, String)> {
         let mut s = self.lock();
         let gap = Self::gap(s.cameras.len())?;
         if s.last.is_some_and(|at| now.saturating_duration_since(at) < gap) {
@@ -1710,7 +1721,7 @@ impl Spans {
     /// What the turn of a camera brought: None when it was not asked (its recording server is skipped). At the end of
     /// a round: one WARN line when something failed, "read again" only when a camera was read. Answers which of the two
     /// was said.
-    fn answered(&self, camera: &str, recorder: &str, got: Option<Result<Option<i64>, String>>, now_ms: i64, now: Instant) -> Option<bool> {
+    pub(crate) fn answered(&self, camera: &str, recorder: &str, got: Option<Result<Option<i64>, String>>, now_ms: i64, now: Instant) -> Option<bool> {
         let mut s = self.lock();
         s.had += 1;
         if let Some(got) = &got {
@@ -1739,10 +1750,10 @@ impl Spans {
             return None;
         }
         let said = if s.failed > 0 {
-            crate::log::trouble("statistics", "span", &format!("recording span not read cameras={} of={} {}", s.failed, s.had, crate::log::kv("said", &s.said)));
+            crate::log::trouble(self.1.unwrap_or("statistics"), "span", &format!("recording span not read cameras={} of={} {}", s.failed, s.had, crate::log::kv("said", &s.said)));
             Some(false)
         } else if s.read > 0 {
-            crate::log::recovered("statistics", "span", "recording span read");
+            crate::log::recovered(self.1.unwrap_or("statistics"), "span", "recording span read");
             Some(true)
         } else {
             None

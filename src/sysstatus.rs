@@ -1,6 +1,7 @@
 //! The system status: every recording server with its storages, and every camera with how it
 //! is, kept in memory and filled only while someone looks at it, or while statistics are kept
-//! (statistics.rs touches it every 30 s). A request for the status counts as looking for 90
+//! (statistics.rs touches it every 30 s) or a rule of XRules that is on watches the health of the system
+//! (`xengine\health.rs`). A request for the status counts as looking for 90
 //! seconds; after that nothing is asked any more, of anybody.
 //!
 //! What there is comes from the configuration API (three lists, every five minutes; never a
@@ -34,6 +35,7 @@ use crate::api::{AppState, Me};
 use crate::milestone::{Milestone, Visible};
 use crate::recorders::{field, Checked, DeviceStatistics, DeviceStatus, Recorder, Recorders, StorageStatus};
 use crate::sync::Conn;
+use crate::xhealth::{self, Health};
 
 /// A request for the status keeps the polling going for this long.
 const WATCHED_FOR: Duration = Duration::from_secs(90);
@@ -734,6 +736,49 @@ impl Inner {
         live.config.sizes.get(&camera.storage_id.to_lowercase())?.1
     }
 
+    /// What the storage of a camera keeps, with its archives the longest of them, in minutes.
+    fn kept_minutes(&self, camera: &Camera) -> Option<u64> {
+        let config = &self.rec.get(&camera.recorder_id.to_lowercase())?.config;
+        let (storage, _) = *config.order.get(&camera.storage_id.to_lowercase())?;
+        config.order.iter().filter(|(_, (at, _))| *at == storage).filter_map(|(id, _)| config.sizes.get(id)?.1).max()
+    }
+
+    /// Whether a recording server answers, as far as the health of XRules goes.
+    fn health_of(&self, r: &Recorder) -> Health {
+        let live = self.rec.get(&r.id.to_lowercase());
+        match live {
+            _ if !r.enabled => Health::Off,
+            _ if self.token_error.is_some() => Health::Unknown,
+            Some(l) if l.shown_down().is_some() => Health::Bad,
+            // Not yet shown down after a failed call, or never asked: nobody can say.
+            Some(l) if l.down.is_none() && l.checked.is_some() => Health::Good,
+            _ => Health::Unknown,
+        }
+    }
+
+    fn health(&self) -> xhealth::Reading {
+        let recorders: Vec<xhealth::Recorder> = self.recorders.iter().map(|r| xhealth::Recorder { id: r.id.to_lowercase(), name: r.name.clone(), health: self.health_of(r) }).collect();
+        let cameras = self.cameras.iter().map(|c| {
+            let health = match self.row(c).state {
+                CamState::Disabled => Health::Off,
+                CamState::Unknown => Health::Unknown,
+                state if state.problem() => Health::Bad,
+                _ => Health::Good,
+            };
+            xhealth::Camera { id: c.id.to_lowercase(), name: c.name.clone(), recorder_id: c.recorder_id.to_lowercase(), health, kept_minutes: self.kept_minutes(c), span: None }
+        }).collect();
+        let mut storages = vec![];
+        for r in self.recorders.iter().filter(|r| r.enabled) {
+            let Some(live) = self.rec.get(&r.id.to_lowercase()) else { continue };
+            let health = match self.health_of(r) {
+                Health::Good => Health::Good,
+                _ => Health::Unknown,
+            };
+            storages.extend(storages_out(live).into_iter().map(|s| xhealth::Storage { id: s.id.to_lowercase(), name: s.name, recorder_id: r.id.to_lowercase(), recorder_name: r.name.clone(), health, available: s.available, free: percent(s.used, s.free).map(|full| 100.0 - full) }));
+        }
+        xhealth::Reading { of: self.of.as_ref().map_or(0, |of| of.as_ptr() as usize), recorders, cameras, storages }
+    }
+
     /// The cameras `seen` may read; all of them without it (an administrator).
     fn rows(&self, seen: Option<&Visible>) -> Vec<DeviceRow> {
         self.cameras.iter().filter(|c| seen.is_none_or(|s| s.cameras.contains(&c.id.to_lowercase()))).map(|c| self.row(c)).collect()
@@ -866,6 +911,19 @@ impl SysStatus {
     pub fn device(&self, camera_id: &str) -> Option<DeviceRow> {
         let inner = self.inner.lock().unwrap();
         inner.by_id.get(&camera_id.to_lowercase()).and_then(|i| inner.cameras.get(*i)).map(|c| inner.row(c))
+    }
+
+    /// For the health of XRules: how every recording server, camera and storage is. Else why that cannot be said
+    /// now. Does not count as looking.
+    pub fn health(&self) -> Result<xhealth::Reading, String> {
+        let inner = self.inner.lock().unwrap();
+        if !inner.whole() || inner.of.is_none() {
+            return Err(inner.inventory_error.clone().unwrap_or_else(|| "Waiting for the system status".to_string()));
+        }
+        match &inner.token_error {
+            Some(why) => Err(why.clone()),
+            None => Ok(inner.health()),
+        }
     }
 
     /// For the statistics: every recording server and camera as an administrator sees them, the cameras with the
@@ -1502,6 +1560,23 @@ mod tests {
         let storage = StorageStatus { id: S1.into(), name: "Archive".into(), path: String::new(), available: true, used: 0, free: 1 };
         inner.rec.get_mut(&R1.to_lowercase()).unwrap().storages = vec![(storage, true)];
         assert_eq!(inner.retain_minutes(C1), None);
+    }
+
+    #[test]
+    fn the_health_of_the_system_says_down_only_what_is_shown_down_and_how_long_the_last_archive_keeps() {
+        let recorder = Recorder { id: "R1".into(), name: "North".into(), enabled: true, ..Default::default() };
+        let camera = Camera { id: C1.into(), enabled: true, hardware_enabled: true, recorder_id: "R1".into(), storage_id: "S".into(), ..Default::default() };
+        let sizes = HashMap::from([("s".to_string(), (None, Some(1440))), ("a".to_string(), (None, Some(14400))), ("other".to_string(), (None, Some(99999)))]);
+        let order = HashMap::from([("s".to_string(), (0, 0)), ("a".to_string(), (0, 1)), ("other".to_string(), (1, 0))]);
+        let live = RecLive { config: StorageConfig { sizes, order }, down: Some("no answer".into()), answered: true, misses: 1, ..RecLive::default() };
+        let mut inner = Inner { recorders: vec![recorder], cameras: vec![camera], by_id: HashMap::from([(C1.to_lowercase(), 0)]), rec: HashMap::from([("r1".into(), live)]), ..Inner::default() };
+        let read = inner.health();
+        assert_eq!((read.recorders[0].health, read.cameras[0].kept_minutes), (Health::Unknown, Some(14400)), "one refused call is no outage");
+        inner.rec.get_mut("r1").unwrap().misses = SHOWN_DOWN_AFTER;
+        let read = inner.health();
+        assert_eq!((read.recorders[0].health, read.cameras[0].health), (Health::Bad, Health::Unknown), "its cameras are not reported");
+        inner.recorders[0].enabled = false;
+        assert_eq!(inner.health().recorders[0].health, Health::Off);
     }
 
     fn says(change: impl FnOnce(&mut DeviceStatus)) -> DeviceStatus {

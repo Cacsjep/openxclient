@@ -12171,6 +12171,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_rule_with_a_health_node_is_saved_and_read_back_and_a_wrong_limit_is_refused() {
+        let (app, at) = served("xrules-health-routes", None, true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let point = app.points.add("Problems".into(), String::new(), 0.0).unwrap().id;
+        let mut asked = counting_rule(point);
+        asked["nodes"][0] = json!({ "id": "a", "x": 0, "y": 0, "kind": "health", "what": "storage", "sources": [], "below": 60 });
+        assert_eq!(ask(at, "POST", "/api/xrules", &me, &asked.to_string()).await, (400, "The free space of \"System health\" is from 1 to 50 percent.".into()));
+        asked["nodes"][0]["below"] = json!(20);
+        let (status, made) = ask_json(at, "POST", "/api/xrules", &me, &asked.to_string()).await;
+        assert_eq!(status, 200, "{made}");
+        let (_, listed) = ask_json(at, "GET", "/api/xrules", &me[..1], "").await;
+        assert_eq!(listed["rules"][0]["nodes"][0], json!({ "id": "a", "x": 0, "y": 0, "kind": "health", "what": "storage", "sources": [], "for": 5, "below": 20, "on": "both" }), "{listed}");
+    }
+
+    #[tokio::test]
     async fn a_hook_takes_who_knows_its_address_and_its_sign_in() {
         let (app, at) = served("xrules-hook-routes", None, true).await;
         let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];

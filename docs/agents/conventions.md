@@ -1465,7 +1465,7 @@ points are values the service keeps (`points.rs`): a number, on or off (`switch`
 - The run log keeps the newest 200 rows of each rule (`LOG_KEPT_OF_A_RULE`), and 40,000 of all together (`LOG_KEPT`:
   200 rules of 200; only rows of deleted rules fill it beyond that, the oldest go first).
 - A row's `detail` is `passed`, `stops`, `actions`, `values` where the run carried picked ones, and `cause`, what
-  started it: `{kind, at}` (`at`: the time of what started it, ms), `kind` `event`, `hook`, `button`, `point`, `mqtt`, `time`
+  started it: `{kind, at}` (`at`: the time of what started it, ms), `kind` `event`, `hook`, `button`, `point`, `mqtt`, `health`, `time`
   (the clock) or `test` (a test or "Run now"). An event adds `id` (its own), `event` (the id of its type), `sourceKind`
   and `source` (the id of its source): ids only, the page names them as it names those of the feed. A `hook` has
   `source` (the node's label, else the rule's name) and `id`, a `button` run `source` (the label) and a `point` run `source` (the name it is shown by). Each
@@ -1764,6 +1764,48 @@ list while the chosen point's kind stays. While the connectors cannot be read ag
 shows as old (`pt-old`, the reason in the tip; over live video the pills say since when) until a round works: data points on
 dashboards, maps, live pictures and the overlay editor, and the Alarms, State and Inputs and outputs widgets.
 
+##### 4.5.15.l System health
+
+One kind watches the system itself (`xhealth.rs` judges, `xengine\\health.rs` follows):
+
+- **`health`, "System health"** (starts a rule, as an event): `what` `recorder`, `camera`, `storage`, `retention` or
+  `recordings`; `sources` as the "Event" node has them (`{type, id}`, at most 200; empty: all), `cameras` and
+  `cameraGroups` for `camera`, `retention` and `recordings`, `recordingServers` for `recorder` and `storage`;
+  `on` `begins`, `ends` or `both` (as a node has it without one). A node keeps only the numbers its `what` goes by:
+  `for` minutes (1 to 1440, 5 when left out; not of the two about recordings), `below` (`storage`, free percent, 1 to 50,
+  10), `days` (`retention`, 1 to 3650, may be left out), `hours` (`recordings`, 1 to 720, 24).
+- **What counts.** `recorder`: a recording server shown down (after three failed calls in a row, at once for one that
+  never answered), for `for` minutes on top; a disabled one never. `camera`: `CamState::problem` without a break for
+  `for` minutes (offline or not licensed); disabled and unknown ones not, so nothing of the cameras of a recording server
+  that does not answer. `storage`: a recording storage or archive that is not available or has less than `below` percent
+  free, for `for` minutes; one item each, "<storage> on <recording server>". `recordings`: a camera that is on, of a
+  recording server that answers, whose newest recording was older than `hours` when it was read; one that never recorded
+  counts once the service has read it for `hours`. `retention`: the time from the oldest recording to the reading is
+  shorter than expected **and** the oldest moved forward since the reading before. Expected: `days`; else nine tenths of
+  what the camera's recording storage keeps, with archives of its last archive (the longest `retainMinutes` of the
+  storage and its archives; while the archives could not be read, of the recording storage). It goes on counting while it
+  is short, also when the oldest stands still, and ends when it is long enough. [U] that the oldest recording
+  `SequencesGetAround` answers includes archives: if not, cameras with archives count wrongly, and `days` is the way out.
+  More than 399 days are not seen (the oldest is looked for 400 days back, 6.13.4).
+- **Unknown holds**: what counted stays counted while nobody can say (a recording server down or never asked); a pending
+  problem begins its minutes anew. What is disabled, gone or no longer watched counts no more and ends.
+- **When a run starts**: everything of a node that newly counts at one judgement is one run, everything that no longer
+  does one run. What has a problem when a node first knows it (start of the service, save or switching on of the rule,
+  another connection to Milestone, an item that is new or new again) is taken as known: no run, also none at its end.
+- **What a run carries**: the picked values `state` (`problem` or `ok`), `count`, `names` (by name, comma separated, at
+  most 20 and then "and N more", 1000 characters) and `first`; `{event}` is a sentence ("Camera has a problem",
+  "40 cameras are fine again"), `{source}` is `names`; `cause.kind` is `health`. There is no camera of the event (an
+  email cannot take its picture). A test by hand carries what counts now (of a rule that is off nothing: count 0).
+- **Following** only while a rule that is on has such a node: the system status is collected (2.6.5) and judged every
+  5 s. While a node is about recordings, every camera such a node watches is asked for its oldest (`retention`) and
+  newest (`recordings`) recording, about once an hour, paced as the statistics pace theirs (2.6.7: spread evenly over
+  the hour, at most two cameras a second, 5000 at most, a recording server that fails is left for the round). **A round
+  is judged when it is through**, so what begins together is one run: the first judgement of recordings comes with the
+  first round (up to an hour for many cameras), a change is seen within two rounds, and `retention` needs two rounds to
+  know anything. The status of a node is "Watching", "Watching · 2 have a problem", "Watching · the recordings are read
+  for the first time", or why not (the system status cannot be read, the camera groups cannot be read). Nothing is
+  written to Milestone, and there is no Activity entry of its own. A restart forgets what was known and read.
+
 #### 4.5.16 The XRules page
 
 **XRules** (under "Rules and events", administrators only; `xrules.js`, `xstore.js`, `xdialog.js`, `xnode.js`, `xhelp.js`, `xbottom.js`,
@@ -2008,6 +2050,16 @@ and watched.
   open cell. The columns have fixed widths (`TABLES_OF`): nothing moves when a value changes or a cell is opened. What can be edited (`xr-can`) is bright, the rest quiet, the value bold; the row under the pointer or with the focus shows the outlines of its fields (owner: never all of them); what is too long is cut, with the whole as its tip. The tick and the name stay at the left while the table scrolls sideways; the buttons below it do not scroll. "Add row" and "Add 10 rows" copy the last row shown (name and topic counted up, the next free address) and are stored at once; for the first point of a broker it opens "Find topics", which has a button of its own beside it: 5 s at the broker (`#`, or what is typed), every value
   that came with its path, several rounds add up, what is there already is locked, the ticked ones become points with the kind their value had. A position is made with its form, which has "Latitude path" and "Longitude path"; its "JSON path" cell shows both (`lat, lon`), read only, "Holds" of the row is fixed and it has no "Send to". An OPC UA connector has "Find nodes" in its place: the nodes of the server level by level (a folder is read when opened, at most 500 nodes of one, and the list says when there are more), a variable that has nodes under it stands as a value and as a folder, one that no data point can hold is locked, the ticked ones become points named as the server names them, not written by rules. Its columns are Node, Holds, Factor and Write; a copied row whose node id cannot be counted up is not written. "Holds" is a cell as others are. Menu of a row: Edit… (the form), Duplicate, Delete…; of several: Set table, type, factor and interval, or holds, factor, the words for on and off, QoS and old after, and Delete…; while rows are ticked the same stand as buttons in place of "Add row", at the lower edge whatever is scrolled. No paste from a spreadsheet (owner).
 - A value that is not current is dimmed (`markOld`) with "No current value since …", on a widget "since …" beside the name; one never read is "Not read yet".
+
+##### 4.5.16.i The "System health" node
+
+- **"System health"** (starts a rule; `healthRows`, `xnode.js`): "What" chooses one of the five (`HEALTH`, `xwords.js`; a new node watches cameras), then the
+  sources in the one picker (recording servers, or cameras and camera groups; none chosen is "All recording servers" / "All cameras"; sent as `{type, id}`),
+  the numbers of that choice (a unit in the field; `days` may be empty, with a hint) and "Starts the rule when". It has no name field. Another choice keeps
+  what both have and empties the sources when their sort changes (`healthPatch`), so only the fields of the chosen one are sent.
+- The canvas says the choice and whom it watches (`healthWhom`: the name of a single source, else the count). `state`, `count`, `names` and `first` are
+  offered as picked values (`pickNames`). The node has "Test", and under it the service's sentence ("Watching") with the time since.
+- The most of its numbers and sources (`HEALTH_MOST`, `xcheck.js`) are the service's (`xhealth.rs`), compared by `tools\xrules-check.mjs`.
 
 #### 4.5.17 Data point overlays
 

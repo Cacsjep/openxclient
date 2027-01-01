@@ -100,6 +100,9 @@ export function topicMatches(filter, topic) {
   return want.length === is.length;
 }
 
+/** The most of "System health": its sources, minutes, percent, days and hours. */
+export const HEALTH_MOST = { sources: 200, for: 1440, below: 50, days: 3650, hours: 720 };
+
 /** The limits of "Metadata arrives" (xmeta.rs, and the picks of xhttp.rs). */
 export const META = { where: 4, path: 300, steps: 16, value: 200, picks: 8, topic: 300 };
 const META_NAME = '[A-Za-z_][A-Za-z0-9_.-]*';
@@ -353,6 +356,14 @@ export function problems(node, nodes = [], stored) {
       range('seconds', node.seconds, 3, 59, 'It runs every 3 to 59 seconds.');
       break;
     case 'certificates': range('within', node.within, 1, 365, 'The days are from 1 to 365.'); break;
+    case 'health':
+      // A node holds only the fields its choice goes by, and one that is not there is not judged.
+      bad('sources', (node.sources || []).length > HEALTH_MOST.sources ? `A node names at most ${HEALTH_MOST.sources} sources.` : '');
+      range('for', node.for, 1, HEALTH_MOST.for, `The minutes are from 1 to ${HEALTH_MOST.for}.`);
+      range('below', node.below, 1, HEALTH_MOST.below, `The free space is from 1 to ${HEALTH_MOST.below} percent.`);
+      range('days', node.days, 1, HEALTH_MOST.days, `The days are from 1 to ${HEALTH_MOST.days}.`);
+      range('hours', node.hours, 1, HEALTH_MOST.hours, `The hours are from 1 to ${HEALTH_MOST.hours}.`);
+      break;
     case 'all': case 'order': range('within', node.within, 1, 3600, 'The seconds are from 1 to 3600.'); break;
     case 'once': range('in', node.in, 1, 86400, 'The seconds are from 1 to 86400.'); break;
     case 'quiet': range('for', node.for, 1, 86400, 'The seconds are from 1 to 86400.'); break;

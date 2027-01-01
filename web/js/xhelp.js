@@ -8,7 +8,7 @@
 // { snip } (text with a button that copies it), { code } (text without one), { marked: [string | { name, text }] },
 // { gets: [[name, value or null]] }, { pair: [left blocks, right blocks] }, { lim }. A rich text is a string with `code`
 // and **strong** marks, or a list of such strings and { code } for what somebody typed.
-import { pathOk, SPEAKERS_AT_MOST } from './xcheck.js';
+import { pathOk, HEALTH_MOST, SPEAKERS_AT_MOST } from './xcheck.js';
 
 /** Every number of the help, each with what it mirrors in the service. */
 export const N = {
@@ -331,6 +331,31 @@ export const HELP = {
     ] }],
     limits: () => [{ lim: `Up to ${N.metaWhere} conditions and ${N.picks} values · a path up to ${N.metaPath} characters and ${N.metaSteps} steps, a condition’s value ${N.metaValue} · ${N.metaDevices} different devices in rules that are on · a rule acts ${N.acts} times a minute.` }],
   },
+  health: {
+    doc: 'system-health',
+    does: () => [
+      { p: 'Watches the system and starts the rule when a problem begins, when it is over, or both:' },
+      { ul: ['**A recording server does not answer**, for the minutes you set.', '**A camera has a problem**, as the system status says, for those minutes.', '**A storage has a problem**: a recording storage or archive is not available or has less free space than you set.', '**Recordings are kept too short**: a camera’s recordings are deleted before their time.', '**No new recordings**: an enabled camera has none newer than the hours you set.'] },
+    ],
+    values: () => [
+      { h: 'What a run carries' },
+      { kv: [
+        ['`{state}`', '`problem` or `ok`'],
+        ['`{count}`', 'how many items the run is about'],
+        ['`{names}`', 'their names, the first 20 of them; `{source}` is the same text'],
+        ['`{first}`', 'the first of those names'],
+      ] },
+      { p: '`{event}` is a sentence such as “Camera has a problem”, or “40 cameras have a problem”.' },
+      { p: 'Example: “Send an email” with the subject `{event}: {names}`, behind “Once in”.' },
+    ],
+    wiring: () => [{ h: 'Good to know' }, { ul: [
+      'Many items found in one reading are one run with the list.',
+      'What is wrong already when the rule is switched on starts nothing, and its end neither.',
+      'Cameras of a recording server that does not answer are not reported: watch the recording server for that.',
+      'The two checks of recordings read every camera about once an hour.',
+    ] }],
+    limits: () => [{ lim: `Up to ${HEALTH_MOST.sources} sources · 1 to ${HEALTH_MOST.for} minutes · free space 1 to ${HEALTH_MOST.below} % · 1 to ${HEALTH_MOST.days} days · 1 to ${HEALTH_MOST.hours} hours · a rule acts ${N.acts} times a minute.` }],
+  },
   only: {
     doc: 'events-and-conditions',
     does: () => [{ p: 'Lets an event through **while every condition is true**. Otherwise nothing after it runs, and the run log names the condition that stopped it.' }],
@@ -348,7 +373,7 @@ export const HELP = {
     does: () => [{ p: 'A **condition**: true while a data point is as said, or while a value the event picked is. It starts nothing and goes into an “Only if”.' }],
     use: (node) => [
       { ul: ['A number: above, below, equal to, at least or at most.', 'On or off: is on or is off.', 'A text: is exactly it.', 'A picked value can also be asked whether it is **missing**. A number is written with a decimal point; on is `on`, `true` or `1`, off is `off`, `false` or `0`.'] },
-      ...(node.pick !== undefined ? [{ quiet: 'A “Test” by hand of “Data point changes” has the value of the point. Other tests have no values, so a condition on a picked value finds it missing.' }] : []),
+      ...(node.pick !== undefined ? [{ quiet: 'A “Test” by hand of “Data point changes” has the value of the point, and one of “System health” what counts right now. Other tests have no values, so a condition on a picked value finds it missing.' }] : []),
     ],
     limits: () => [{ lim: `A text of up to ${N.text} characters.` }],
   },

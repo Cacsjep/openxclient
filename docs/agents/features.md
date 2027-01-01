@@ -107,6 +107,9 @@ is kept in line with the code; keep it there.
 - XRules "Metadata arrives" (4.5.15, 4.5.16): a metadata device is followed live and starts a rule at a matching object
   or event, with values picked from its recorded metadata. The page was not seen; the live stream of a real camera was
   measured (6.12), the node not run against it.
+- XRules "System health" (4.5.16): a rule starts when a recording server does not answer, a camera or a storage has a
+  problem, recordings are kept too short or there are no new ones, and when that is over. Seen against a real system (2027-01-01):
+  the node on the canvas, its dialog and what it says of cameras and a storage that have a problem; no run was seen.
 - Data points (4.5.15): numbers, on/off values, texts and positions the service keeps, which rules change and compare, and which dashboards and maps
   show with their live value (4.5.10, 4.5.13). Built, not yet seen working against a real system; on dashboards and
   maps the page was seen with invented data in headless Chrome. A position (latitude, longitude; from MQTT or a rule) moves
@@ -182,6 +185,7 @@ is kept in line with the code; keep it there.
   group only (6.1).
 - The last part of an external sign-in, from the provider back to a session (6.1; tested with stand-ins).
 - A recording server deleted (6.10; tested with a stand-in only, the test system has one).
+- XRules "System health": no run that a real problem began or ended was seen, in any of its five choices; the two checks of recordings were never seen past their first reading; camera groups and chosen sources were not tried.
 - Move hardware (value format a guess), replace hardware, update hardware (no driver at hand offers
   it), password "also on the device", HTTPS add, factory-default login path,
   light-theme measurements, the breaker's banner in the page (unit-tested, never tripped against a real

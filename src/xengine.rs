@@ -32,6 +32,7 @@ use crate::recorders::Recorders;
 use crate::store::Store;
 use crate::sync::Conn;
 use crate::wall::{Link, Show, Shown, Wall, When, Who};
+use crate::xhealth;
 use crate::xhttp::{self, Picked};
 use crate::xmail;
 use crate::xmeta;
@@ -39,12 +40,14 @@ use crate::xmodbus::{self, Fault};
 use crate::xmqtt;
 use crate::xrules::{applied, as_number, is_action, new_event, point_of, points_of, set_from, title, words, FieldInput, Kind, Memory, Moment, Node, NodeStatus, Op, Rule, Run, Stop, Storm, Wire, ACTS_AT_MOST, NAME_AT_MOST};
 
+mod health;
 mod metadata;
 mod modbus;
 mod mqtt;
 mod opcua;
 mod session;
 
+pub use health::run as run_health;
 use mqtt::{Following, Outgoing};
 // The crate has the same name.
 use self::opcua::Writer;
@@ -248,7 +251,7 @@ struct How {
 
 /// What started a run, for the places in braces of an HTTP request and for its row in the log.
 /// `said`: what the event and its source are called where Milestone has no item for them. `kind`:
-/// "event", "hook", "button", "point", "mqtt" or "metadata". `id`: the event's, as the feed has it; empty where none.
+/// "event", "hook", "button", "point", "mqtt", "metadata" or "health". `id`: the event's, as the feed has it; empty where none.
 struct Came {
     kind: &'static str,
     id: String,
@@ -277,6 +280,8 @@ struct Live {
     last: HashMap<String, Last>,
     /// By "Metadata arrives" node, what it remembers from one packet to the next.
     metas: HashMap<String, xmeta::Memory>,
+    /// By "System health" node, what it remembers from one reading to the next.
+    healths: HashMap<String, xhealth::Memory>,
     /// By the node a run stopped at: when a row last said so, and how many more were left out
     /// since. At most one entry a node of the rule.
     quiet: HashMap<String, (i64, u64)>,
@@ -417,7 +422,7 @@ struct Due {
 
 impl Live {
     fn new(rule: Rule) -> Live {
-        Live { rule: Arc::new(rule), memory: Memory::default(), waiting: HashMap::new(), last: HashMap::new(), metas: HashMap::new(), quiet: HashMap::new(), written: HashMap::new() }
+        Live { rule: Arc::new(rule), memory: Memory::default(), waiting: HashMap::new(), last: HashMap::new(), metas: HashMap::new(), healths: HashMap::new(), quiet: HashMap::new(), written: HashMap::new() }
     }
 
     fn settle(&mut self, mut run: Run, how: How, now: i64) -> Due {
@@ -511,7 +516,7 @@ pub(crate) fn shown(picks: &[Picked]) -> Vec<String> {
 
 /// What started a run, as its row keeps it: `{kind, at}`, of an event also `id`, `event` (the id
 /// of its type), `sourceKind` and `source` (the id of its source), of a node that is no event of
-/// Milestone `source` (its label). `kind`: "event", "hook", "button", "point", "mqtt", "metadata", and without
+/// Milestone `source` (its label; of "health" the names). `kind`: "event", "hook", "button", "point", "mqtt", "metadata", "health", and without
 /// anything that came "time" (the clock) or "test" (by hand). Never anything of a request.
 fn cause(how: &How) -> Value {
     let Some(came) = &how.came else { return json!({ "kind": if how.test { "test" } else { "time" }, "at": how.at }) };
@@ -1571,6 +1576,11 @@ impl XRules {
                 Some(Kind::Changed { name, .. }) => {
                     let point = rule.node(node).and_then(point_of).and_then(|id| self.points.get(id));
                     vec![(name.clone(), point.filter(|p| p.state != State::Waiting).map(|p| text_of(&p.now())))]
+                }
+                // What has a problem right now; of a rule that is off nothing is followed.
+                Some(Kind::Health(_)) => {
+                    let names = live.healths.get(node).map(xhealth::Memory::counting).unwrap_or_default();
+                    xhealth::picks(!names.is_empty(), &names)
                 }
                 _ => vec![],
             };
@@ -3373,6 +3383,31 @@ mod tests {
         assert_eq!(points.values().get(&point), Some(&Now::Number(21.7)));
         asked_again(&device, 3).await;
         assert_eq!(rows(&hub, 1).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn one_run_says_what_the_health_of_the_system_lost_one_that_it_is_back_and_a_test_carries_what_counts() {
+        let (_, _, points, hub) = hub_on(temp_store("xrules-health"));
+        let note = points.add("Note".into(), String::new(), Now::Text(String::new())).unwrap().id;
+        let mut rule = then(json!({ "kind": "point", "point": note.to_string(), "op": "set", "text": "{event}: {source} ({state} {count} {first})" }));
+        rule.nodes[0] = serde_json::from_value(json!({ "id": "a", "x": 0, "y": 0, "kind": "health", "what": "camera", "for": 1 })).unwrap();
+        let id = hub.save(rule).unwrap().id;
+        let reading = |health| xhealth::Reading { of: 1, cameras: ["Yard", "Gate"].iter().map(|name| xhealth::Camera { id: name.to_lowercase(), name: name.to_string(), recorder_id: "r".into(), health, kept_minutes: None, span: None }).collect(), ..Default::default() };
+        let members = HashMap::new();
+        let at = Utc::now().timestamp_millis();
+        hub.health_read(&reading(xhealth::Health::Good), &members, true, at);
+        assert_eq!(hub.status(id).unwrap().actions["a"].said, "Watching");
+        hub.health_read(&reading(xhealth::Health::Bad), &members, true, at);
+        hub.health_read(&reading(xhealth::Health::Bad), &members, true, at + 60_000);
+        assert_eq!(rows(&hub, 1).await[0].detail["cause"]["kind"], "health");
+        assert_eq!(points.values().get(&note), Some(&Now::Text("2 cameras have a problem: Gate, Yard (problem 2 Gate)".into())));
+        assert_eq!(hub.status(id).unwrap().actions["a"].said, "Watching · 2 have a problem");
+        hub.test(id, "a", true).unwrap();
+        rows(&hub, 2).await;
+        assert_eq!(points.values().get(&note), Some(&Now::Text("Test:  (problem 2 Gate)".into())));
+        hub.health_read(&reading(xhealth::Health::Good), &members, true, at + 120_000);
+        rows(&hub, 3).await;
+        assert_eq!(points.values().get(&note), Some(&Now::Text("2 cameras are fine again: Gate, Yard (ok 2 Gate)".into())));
     }
 
     const NOBODY: &str = "<m><VideoAnalytics><Frame/></VideoAnalytics></m>";

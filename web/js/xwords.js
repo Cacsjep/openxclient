@@ -53,8 +53,41 @@ export const objectWords = (p) => (p.fields?.length ? p.fields.map((v) => String
 export const RELATIONS = { above: 'Above', below: 'Below', equal: 'Equal to', atleast: 'At least', atmost: 'At most' };
 /** The values "A certificate ends" hands on (xrules.rs). */
 const CERTIFICATE_VALUES = ['certificates', 'certificateDays'];
-/** The names of the values the "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and the "Data point changes" and "A certificate ends" nodes give, each once. */
-export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (['hook', 'mqtt', 'metadata'].includes(n.kind) ? (n.picks || []).map((p) => p.name) : n.kind === 'changed' ? [n.name] : n.kind === 'certificates' ? CERTIFICATE_VALUES : [])).filter(Boolean))];
+/** The values "System health" hands on. */
+const HEALTH_VALUES = ['state', 'count', 'names', 'first'];
+/**
+ * What "System health" watches, by its `what`: its words, whether it watches recording servers (else cameras and camera
+ * groups) and the fields of its own with what a new one holds (`days` may be left out).
+ */
+export const HEALTH = {
+  recorder: { name: 'A recording server does not answer', servers: true, fields: { for: 5 } },
+  camera: { name: 'A camera has a problem', fields: { for: 5 } },
+  storage: { name: 'A storage has a problem', servers: true, fields: { for: 5, below: 10 } },
+  retention: { name: 'Recordings are kept too short', fields: { days: undefined } },
+  recordings: { name: 'No new recordings', fields: { hours: 24 } },
+};
+/**
+ * The patch of a "System health" node that is set to watch `what`: a field it had already stays, one the choice does not go
+ * by is left out, and the sources stay only where they are of the same sort.
+ */
+export const healthPatch = (node, what) => ({
+  what,
+  sources: !!HEALTH[node.what]?.servers === !!HEALTH[what].servers ? node.sources || [] : [],
+  for: undefined, below: undefined, days: undefined, hours: undefined,
+  ...Object.fromEntries(Object.entries(HEALTH[what].fields).map(([key, start]) => [key, node[key] ?? start])),
+});
+/** Whom a "System health" node watches, in short; `sourceName` is the name of the only one, where the page knows it. */
+export function healthWhom(node) {
+  const servers = HEALTH[node.what]?.servers;
+  const list = node.sources || [];
+  if (!list.length) return servers ? 'All recording servers' : 'All cameras';
+  const groups = list.filter((x) => x.type === 'cameraGroups').length;
+  const sort = servers ? 'recording server' : !groups ? 'camera' : groups === list.length ? 'camera group' : 'source';
+  if (list.length === 1) return node.sourceName || `1 ${sort}`;
+  return `${list.length} ${sort}s`;
+}
+/** The names of the values the "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and the "Data point changes", "System health" and "A certificate ends" nodes give, each once. */
+export const pickNames = (nodes) => [...new Set((nodes || []).flatMap((n) => (['hook', 'mqtt', 'metadata'].includes(n.kind) ? (n.picks || []).map((p) => p.name) : n.kind === 'changed' ? [n.name] : n.kind === 'certificates' ? CERTIFICATE_VALUES : n.kind === 'health' ? HEALTH_VALUES : [])).filter(Boolean))];
 /** What "Data point changes" waits for, as it stands after the name of the point. */
 export const CHANGES = { value: 'changes', on: 'goes on', off: 'goes off', lost: 'has no current value', back: 'is current again' };
 /** What a "Data point changes" node waits for, once its data point is known: of the two points every connector has, by the connector's name. */
@@ -124,8 +157,8 @@ export function liveStatus(rule, status, now, { title, time, point }) {
     }
   }
   for (const [id, a] of Object.entries(status?.actions || {})) {
-    // Of a "MQTT message arrives" or "Metadata arrives" node the time is since when it reads this.
-    const since = ['mqtt', 'metadata'].includes(rule.nodes.find((n) => n.id === id)?.kind) ? ' since' : ',';
+    // Of a "MQTT message arrives", "Metadata arrives" or "System health" node the time is since when it says this.
+    const since = ['mqtt', 'metadata', 'health'].includes(rule.nodes.find((n) => n.id === id)?.kind) ? ' since' : ',';
     put(id, { text: `${saidWords({ ...a, node: id }, point).replace(/\.$/, '')}${since} ${time(a.time)}`, tone: a.ok ? 'ok' : 'bad' });
   }
   return out;

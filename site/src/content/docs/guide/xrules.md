@@ -74,6 +74,8 @@ Events:
   a point of a connector is lost or there again. It gives the value under a name of your choice.
 - **Metadata arrives**: follows a metadata device and starts when it sends an object or an event you chose, see
   [Metadata arrives](#metadata-arrives).
+- **System health**: a recording server does not answer, a camera or a storage has a problem, or recordings are missing
+  or kept too short, and when that is over, see [System health](#system-health).
 - **Button**: starts the rule when you press **Press** on it, for example beside an event, both wired to **Any of**, to
   try the rule by hand. A press acts as the event would, so the rule must be saved and on. It counts among the 60 runs a
   minute, and in texts `{event}` is "Button" and `{source}` the name of the node.
@@ -158,6 +160,47 @@ The action **Play a sound** names one sound and up to 16 speakers. The speakers 
 - The rule goes on to its next action as soon as the speakers took the sound; it does not wait for its end.
 - **Test** on the node plays the sound at once.
 
+## System health
+
+A "System health" node starts a rule when something of the system goes wrong, and when it is over, so you can send an
+email, show cameras on the [XVideo-Wall](../video-wall/) or call another system. What is wrong right now is shown by
+the system status page, as before; this node is for being told.
+
+Choose what it watches first, then **Starts the rule when**: **The problem begins**, **It is over** or **Both**.
+
+| What | Also to set | Counts when |
+| --- | --- | --- |
+| **A recording server does not answer** | Recording servers; **For**, 5 minutes at first | the server has not answered for that long. A server that is disabled does not count. |
+| **A camera has a problem** | Cameras and camera groups; **For**, 5 minutes at first | the system status shows a problem (no connection, not running, media overflow, or the recorder cannot write its database) for that long without a break. Disabled cameras and cameras of unknown state do not count. |
+| **A storage has a problem** | Recording servers; **For**, 5 minutes; **Free space under**, 10 % at first | a recording storage or archive is not available, or has less free space than that, for that long. |
+| **Recordings are kept too short** | Cameras and camera groups; **Kept less than**, in days | a camera's recordings are deleted before their time: they reach back fewer days than that and the oldest one moves forward. Left empty, it is what the storage keeps, less a tenth. |
+| **No new recordings** | Cameras and camera groups; **No recording for**, 24 hours at first | an enabled camera of a recording server that answers has no recording newer than that. A camera that never recorded counts once it has been watched for that long. |
+
+With nothing chosen under **Cameras** or **Recording servers**, all of them are watched.
+
+- What newly counts in one reading starts **one run** with all the names, so 40 cameras behind a dead switch are one
+  email and not 40. The same holds for what is over.
+- What is wrong already when the rule is saved or switched on, or when the service starts, starts nothing, and its end
+  starts nothing either.
+- Cameras of a recording server that does not answer are not reported. Watch the recording server for that.
+- The two checks of recordings look at every watched camera about once an hour, so they tell you later than the others.
+- **Test** on the node carries what counts right now, which may be nothing.
+- The node says **Watching**, with how many count right now, or why it does not watch.
+
+What follows gets `{state}` (`problem` or `ok`), `{count}`, `{names}` (the first 20 names, then "and N more") and
+`{first}`. `{event}` is a sentence such as "Camera has a problem" or "40 cameras have a problem", and `{source}` is the
+same as `{names}`.
+
+### An example: tell me when cameras go down and come back
+
+Add **System health**, choose **A camera has a problem** and leave **Both**. Behind it put **Send an email** with
+`{event}` as the subject and `{event}: {names}` as the text. The same mail then says "3 cameras have a problem" and
+later "3 cameras are fine again". With a busy system put **Once in** between the two; note that it holds back the
+message that it is over, too.
+
+For maintenance, make an on/off [data point](#data-points) "Maintenance". Add **Only if** before the email with a
+**Compare a data point** that says "Maintenance" is off, and switch it on by hand while you work.
+
 ## HTTP requests
 
 ### A request starts a rule
@@ -204,7 +247,7 @@ with a decimal point; on is `on`, `true` or `1`, and off is `off`, `false` or `0
 action that names it, in a request, a headline or a text, is not carried out and says so in the run log, and so is one
 that sets a data point from a value of the wrong kind. A value that is there but empty is not missing. The run log
 shows the values of each run, each cut to 60 characters. A test by hand has no values, except that of **Data point
-changes**, which has the value of its point.
+changes**, which has the value of its point, and that of [System health](#system-health), which has what counts right now.
 
 After **All within** and **In order within** a rule has the values of the event that came last, the one that completed it.
 
@@ -627,6 +670,7 @@ is no track.
 - Email: 20 recipients, 4 pictures, a subject of 200 characters and a text of 8 KB; each connector sends at most the emails an hour set on it; 32 email connectors.
 - 50 sounds of at most 30 seconds each, from a file of at most 50 MB; 16 speakers in one action; 4 sounds play at once, a fifth action fails.
 - 32 different metadata devices named by rules that are on.
+- System health: up to 200 sources in a node; **For** 1 to 1440 minutes, free space 1 to 50 %, 1 to 3650 days, 1 to 720 hours.
 - A rule that reaches its actions, or puts an event into a **Wait**, more than 60 times in a minute pauses for a minute. It stays switched on; beside the switch stands until when it is paused, and
   the log has one line for it. What comes out of a **Wait** or **Quiet for** is carried out also then.
 - The run log keeps the newest 200 runs of each rule.

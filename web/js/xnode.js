@@ -5,14 +5,14 @@ import { h, icon, fill, when, toast, choiceChips, byName, debounce, copyText, la
 import { unfilled } from './ui.js';
 import { get, post } from './api.js';
 import { S, onReset } from './state.js';
-import { control, names as linkNames, learn, choiceWords, thingsOf, pickLinks, filler, formRow, chooser, ALL_GROUPS } from './fields.js';
+import { control, names as linkNames, nameOf, learn, choiceWords, thingsOf, pickLinks, filler, formRow, chooser, ALL_GROUPS } from './fields.js';
 import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
 import { nodeWords, SIGN_INS, ICONS } from './xcanvas.js';
-import { lower, ruleDay, nodeKind, pickNames, playWords, RELATIONS, QOS, typeOf, isObject, mayUse, refusedSays } from './xwords.js';
+import { lower, ruleDay, nodeKind, pickNames, playWords, RELATIONS, QOS, typeOf, isObject, mayUse, refusedSays, HEALTH, healthPatch } from './xwords.js';
 import { isValue } from './xrows.js';
 import { connectorName, kindOf, pickPlace, pickPoint, shownName, writable } from './xpoints.js';
 import { keeps, typedInto } from './xsecret.js';
-import { problems, META, MQTT, MAIL } from './xcheck.js';
+import { problems, META, MQTT, MAIL, HEALTH_MOST } from './xcheck.js';
 import { pickFromRecordings } from './xmeta.js';
 import { xconnectorsList, xconnectorsError, xsoundsList, xsoundsError, loadSounds, needSounds, pointWords } from './xstore.js';
 import { addressOf, editConnector } from './xconnectors.js';
@@ -77,6 +77,10 @@ export function named(node) {
     case 'playsound': return as(playSays(node));
     case 'mqtt': case 'mqttSend': { const c = node.connector && connectorOf(node.connector); return c ? { ...node, connectorName: c.name } : node; }
     case 'metadata': { const name = node.device && nameById(node.device); return name ? { ...node, deviceName: name } : node; }
+    case 'health': {
+      const only = node.sources?.length === 1 ? nameOf(node.sources[0]) : '';
+      return only && only !== 'Unknown' ? { ...node, sourceName: only } : node;
+    }
     case 'compare': case 'point': { const p = node.point && pointOf(node.point); return p ? { ...as(shownName(p)), ...pointFacts(node) } : node; }
     case 'changed': return { ...node, ...pointFacts(node) };
     case 'wall': {
@@ -101,6 +105,7 @@ export function learnNames(nodes, arrived) {
   if (has((n) => n.kind === 'output' && unknown(n.output))) say(thingsOf('outputs'));
   if (has((n) => n.kind === 'metadata' && unknown(n.device))) say(thingsOf('metadata'));
   if (has((n) => n.kind === 'playsound' && (n.speakers || []).some(unknown))) say(thingsOf('speakers'));
+  for (const type of new Set(nodes.flatMap((n) => (n.kind === 'health' ? n.sources || [] : [])).filter((l) => nameOf(l) === 'Unknown').map((l) => l.type))) say(thingsOf(type));
   const read = has((n) => n.kind === 'playsound' && n.sound) && needSounds();
   if (read) say(read);
   if (has((n) => n.kind === 'wall' && n.show?.kind === 'xview' && n.show.id && !viewNames.has(lower(n.show.id)))) say(readViews());
@@ -596,6 +601,40 @@ function metadataRows(now, set, put, alive, ui) {
   return () => picking?.end();
 }
 
+// ---------- "System health"
+
+const HEALTH_ON = [['begins', 'The problem begins'], ['ends', 'It is over'], ['both', 'Both']];
+
+function healthRows(now, set, put, ui) {
+  /** A number of the choice: its row, where the choice goes by it. */
+  const own = (label, key, unit, more = {}) => (key in HEALTH[now().what].fields
+    ? number(ui, label, key, now()[key], (v) => set({ [key]: v ?? undefined }), { min: 1, max: HEALTH_MOST[key], unit, ...more }) : null);
+  const draw = () => {
+    const node = now();
+    const { servers } = HEALTH[node.what];
+    const days = own('Kept less than', 'days', 'days', { empty: true });
+    days?.querySelector('.xr-control').append(h('p', { class: 'xr-note sec' }, 'Empty: what the storage keeps, less a tenth.'));
+    put(sect(null,
+      choice('What', Object.entries(HEALTH).map(([k, v]) => [k, v.name]), node.what, (what) => {
+        if (what === now().what) return;
+        set(healthPatch(now(), what));
+        draw();
+      }),
+      row(servers ? 'Recording servers' : 'Cameras', control('healthSources', { valueType: 'pathList', type: servers ? ['recordingServers'] : ['cameras', 'cameraGroups'], canSet: true }, node.sources || [], (x) => {
+        set({ sources: x.map(({ type, id }) => (id === undefined ? { type } : { type, id: lower(id) })) });
+      }, { none: servers ? 'All recording servers' : 'All cameras', label: servers ? 'Recording servers' : 'Cameras' }), ui.noted('sources')),
+      own('For', 'for', 'min'),
+      own('Free space under', 'below', '%'),
+      days,
+      own('No recording for', 'hours', 'h'),
+      choice('Starts the rule when', HEALTH_ON, node.on || 'both', (on) => set({ on }))));
+  };
+  draw();
+  // The names of what is chosen already, for the words of the picker.
+  const unnamed = (now().sources || []).filter((s) => nameOf(s) === 'Unknown');
+  if (unnamed.length) Promise.all([...new Set(unnamed.map((s) => s.type))].map((t) => thingsOf(t))).then(draw, () => {});
+}
+
 // ---------- the two HTTP nodes
 
 const INCOMING = ['none', 'basic', 'digest', 'bearer', 'apikey', 'query'];
@@ -763,6 +802,7 @@ function editor(kind, { now, set, put, points, connectors, nodes, wires, alive, 
   if (kind === 'playsound') return soundRows(now, set, put, alive, ui);
   if (kind === 'email') return emailRows(now, set, put, pickNames(nodes()), ui, connectors, alive);
   if (kind === 'metadata') return metadataRows(now, set, put, alive, ui);
+  if (kind === 'health') return healthRows(now, set, put, ui);
   if (kind === 'hook') return hookRows(now, set, put, stored, ui);
   if (kind === 'http') return httpRows(now, set, put, stored, pickNames(nodes()), ui);
   if (kind === 'button') return put(sect(null, nameRow(ui, now, set)));

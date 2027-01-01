@@ -153,19 +153,24 @@ impl When {
             return true;
         }
         let (kind, id) = event.source.split_once('/').unwrap_or((event.source.as_str(), ""));
-        self.sources.iter().any(|s| match (&s.id, s.kind.as_str()) {
-            // "external": the source of a user-defined event in a rule; the event itself is the type.
-            (_, "externals") => true,
-            (None, k) => k == kind,
-            (Some(sid), k) if k == kind => sid == id,
-            (Some(group), k) if k.ends_with("Groups") => {
-                // The built-in "All cameras" and the like stand for every device of their kind.
-                let all = ALL_GROUPS.iter().any(|(g, of)| g == group && *of == kind);
-                all || (group_of(k) == Some(kind) && members.get(group).is_some_and(|m| m.contains(id)))
-            }
-            _ => false,
-        })
+        from_sources(&self.sources, kind, id, members)
     }
+}
+
+/// Whether one of the `sources` names the item `id` of `kind` ("cameras"); `members` as for `When::matches`.
+pub(crate) fn from_sources(sources: &[Link], kind: &str, id: &str, members: &HashMap<String, HashSet<String>>) -> bool {
+    sources.iter().any(|s| match (&s.id, s.kind.as_str()) {
+        // "external": the source of a user-defined event in a rule; the event itself is the type.
+        (_, "externals") => true,
+        (None, k) => k == kind,
+        (Some(sid), k) if k == kind => sid == id,
+        (Some(group), k) if k.ends_with("Groups") => {
+            // The built-in "All cameras" and the like stand for every device of their kind.
+            let all = ALL_GROUPS.iter().any(|(g, of)| g == group && *of == kind);
+            all || (group_of(k) == Some(kind) && members.get(group).is_some_and(|m| m.contains(id)))
+        }
+        _ => false,
+    })
 }
 
 impl Who {
@@ -564,7 +569,7 @@ async fn drop_subscription(socket: &mut Socket, id: &str) {
 
 /// The devices in each named device group and in the groups below it, by group id, and whether
 /// every kind of group could be read.
-async fn resolve_groups(client: &Milestone, named: &[Link]) -> (HashMap<String, HashSet<String>>, bool) {
+pub(crate) async fn resolve_groups(client: &Milestone, named: &[Link]) -> (HashMap<String, HashSet<String>>, bool) {
     let (mut out, mut whole) = (HashMap::new(), true);
     let mut kinds: Vec<&str> = named.iter().map(|l| l.kind.as_str()).collect();
     kinds.sort();

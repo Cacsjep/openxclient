@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::certificates::Shown;
 use crate::points::{Happened, Now, PointKind, Shape, Topics, Type, Use, TEXT_MOST, VALUE_MOST};
+use crate::xhealth;
 use crate::xhttp::{self, Picked};
 use crate::xmail;
 use crate::xmeta;
@@ -224,6 +225,8 @@ pub enum Kind {
     },
     /// Starts when a metadata device sends what is chosen (xmeta.rs).
     Metadata(Box<xmeta::Watch>),
+    /// Starts when a recording server, camera or storage gets a problem or is fine again (xhealth.rs).
+    Health(Box<xhealth::Watch>),
     /// Starts when somebody presses it on the page of the rule.
     Button {},
     /// Starts when a data point changes.
@@ -435,6 +438,11 @@ impl<'de> Deserialize<'de> for Node {
                 only(rest.get("who"), &["users", "groups"]).map_err(D::Error::custom)?;
                 only(rest.get("show"), &["kind", "id", "cameras", "cell"]).map_err(D::Error::custom)?;
             }
+            Some("health") => {
+                for source in rest.get("sources").and_then(Value::as_array).into_iter().flatten() {
+                    only(Some(source), &["type", "id"]).map_err(D::Error::custom)?;
+                }
+            }
             _ => {}
         }
         let kind = serde_json::from_value(rest).map_err(D::Error::custom)?;
@@ -470,6 +478,7 @@ fn kind_name(kind: &Kind) -> &'static str {
         Kind::Email(_) => "Send email",
         Kind::PlaySound { .. } => "Play a sound",
         Kind::Metadata(_) => "Metadata arrives",
+        Kind::Health(_) => "System health",
         Kind::Button {} => "Button",
         Kind::Changed { .. } => "Data point changes",
     }
@@ -538,7 +547,7 @@ fn is_state(kind: &Kind) -> bool {
 /// How many inputs a kind has.
 fn slots(kind: &Kind) -> u32 {
     match kind {
-        Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => 0,
+        Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => 0,
         Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => JOINED_AT_MOST,
         Kind::Only {} => 1 + CONDITIONS_AT_MOST,
         _ => 1,
@@ -945,6 +954,7 @@ fn tidy_node(kind: &mut Kind, name: &str) -> Result<(), String> {
         Kind::MqttSend(sending) => sending.tidy_and_check(name),
         Kind::Email(sending) => sending.tidy_and_check(name),
         Kind::Metadata(watch) => watch.tidy_and_check(name),
+        Kind::Health(watch) => watch.tidy_and_check(name),
     }
 }
 
@@ -954,7 +964,7 @@ impl Rule {
     }
 
     /// The names of the values its "HTTP request arrives", "MQTT message arrives" and "Metadata arrives" nodes pick and its
-    /// "Data point changes" and "A certificate ends" nodes give, each once.
+    /// "Data point changes", "System health" and "A certificate ends" nodes give, each once.
     pub fn pick_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = vec![];
         for node in &self.nodes {
@@ -963,6 +973,7 @@ impl Rule {
                 Kind::Mqtt(waiting) => waiting.picks.iter().map(|pick| pick.name.as_str()).collect(),
                 Kind::Metadata(watch) => watch.picks.iter().map(|pick| pick.name.as_str()).collect(),
                 Kind::Changed { name, .. } => vec![name.as_str()],
+                Kind::Health(_) => xhealth::PICKS.to_vec(),
                 Kind::Certificates { .. } => vec![CERTIFICATES, CERTIFICATE_DAYS],
                 _ => continue,
             };
@@ -1325,6 +1336,9 @@ impl Rule {
                     if self.nodes.iter().any(|n| matches!(n.kind, Kind::Changed { .. })) {
                         givers.push("\"Data point changes\"");
                     }
+                    if self.nodes.iter().any(|n| matches!(n.kind, Kind::Health(_))) {
+                        givers.push("\"System health\"");
+                    }
                     let last = givers.pop().unwrap_or_default();
                     let givers = if givers.is_empty() { last.to_string() } else { format!("{} or {last}", givers.join(", ")) };
                     return Err(format!("\"{name}\" uses “{pick}”, which no {givers} node of this rule picks."));
@@ -1332,7 +1346,7 @@ impl Rule {
             }
             match &node.kind {
                 Kind::Event(when) if when.event.is_empty() => return Err(format!("Choose the event of \"{name}\".")),
-                Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => {}
+                Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => {}
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } if inputs.len() < 2 => return Err(format!("\"{name}\" needs at least two events.")),
                 Kind::All { .. } | Kind::Any {} | Kind::Order { .. } => {}
                 Kind::Only {} if !inputs.contains(&0) => return Err(format!("\"{name}\" needs an event.")),
@@ -1522,17 +1536,17 @@ fn wait_for(rule: &Rule, node: &Node, missing: &[u32], run: &mut Run) {
 }
 
 impl Memory {
-    /// The event of the "Event", "HTTP request arrives", "MQTT message arrives", "Metadata arrives", "Data point
-    /// changes" or "Button" node `node` came; none when the rule has no such node.
+    /// The event of the "Event", "HTTP request arrives", "MQTT message arrives", "Metadata arrives", "System health",
+    /// "Data point changes" or "Button" node `node` came; none when the rule has no such node.
     pub fn fire(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. }))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. }))?;
         Some(self.follow(rule, node, now))
     }
 
     /// For a test by hand: as if the "Event", "HTTP request arrives", "Metadata arrives", "Data point changes", "Button" or
     /// "Time" node `node` had fired now; none when the rule has no such node. What the run leaves behind in the memory stays.
     pub fn pretend(&mut self, rule: &Rule, node: &str, now: Moment) -> Option<Run> {
-        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. }))?;
+        let node = rule.node(node).filter(|n| matches!(n.kind, Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. }))?;
         Some(self.follow(rule, node, now))
     }
 
@@ -1740,7 +1754,7 @@ impl Memory {
     fn arrive<'a>(&mut self, rule: &'a Rule, node: &Node, slot: u32, now: Moment, run: &mut Run, line: &mut VecDeque<&'a Wire>) {
         let said = words(node);
         match &node.kind {
-            Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => {}
+            Kind::Event(_) | Kind::Hook(_) | Kind::Mqtt(_) | Kind::Metadata(_) | Kind::Health(_) | Kind::Button {} | Kind::Changed { .. } | Kind::Time { .. } | Kind::Schedule { .. } | Kind::Compare { .. } | Kind::Certificates { .. } => {}
             Kind::Any {} => send(rule, node, run, line),
             Kind::All { within } => {
                 // One event newly fills one input at most, and does not begin the round after the one it completed.
@@ -2520,6 +2534,22 @@ mod tests {
         let hook = |picks: Value| node("h", 0, json!({ "kind": "hook", "picks": picks }));
         let mut on = rule(vec![hook(json!([{ "name": "t", "from": "text" }])), node("p", 0, json!({ "kind": "point", "point": POINT, "op": "set", "from": "u" }))], &[("h", "p", 0)]);
         assert_eq!(on.tidy_and_check(), Err("\"Data point\" uses “u”, which no \"HTTP request arrives\" node of this rule picks.".to_string()));
+    }
+
+    #[test]
+    fn a_health_node_gives_its_four_values_to_a_rule_that_is_on_and_takes_no_field_it_does_not_know() {
+        let health = || node("h", 0, json!({ "kind": "health", "what": "camera", "sources": [{ "type": "cameraGroups", "id": CAM }] }));
+        for name in ["state", "count", "names", "first"] {
+            let mut on = rule(vec![health(), node("p", 0, json!({ "kind": "point", "point": POINT, "op": "set", "from": name }))], &[("h", "p", 0)]);
+            assert_eq!(on.tidy_and_check(), Ok(()), "{name}");
+        }
+        let mut wrong = rule(vec![health(), node("p", 0, json!({ "kind": "point", "point": POINT, "op": "set", "from": "u" }))], &[("h", "p", 0)]);
+        assert_eq!(wrong.tidy_and_check(), Err("\"Data point\" uses “u”, which no \"HTTP request arrives\" or \"System health\" node of this rule picks.".to_string()));
+        for body in [json!({ "kind": "health", "what": "camera", "extra": 1 }), json!({ "kind": "health", "what": "camera", "sources": [{ "type": "cameras", "name": "x" }] }), json!({ "kind": "health" })] {
+            let mut body = body;
+            (body["id"], body["x"], body["y"]) = (json!("h"), json!(0), json!(0));
+            assert!(serde_json::from_value::<Node>(body.clone()).is_err(), "{body}");
+        }
     }
 
     #[test]
