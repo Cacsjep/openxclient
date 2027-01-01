@@ -78,10 +78,10 @@ The whole talk each time; the server keeps nothing.
 
 | Role | Fields |
 | --- | --- |
-| `system` | `content`: OpenXClient's instructions, ending with the current time (RFC 3339) and weekday. Always first, only one. |
+| `system` | `content`: OpenXClient's instructions, ending with the current time (RFC 3339) and weekday, the date of the day before, and the offset a time the person names is written with. Always first, only one. |
 | `user` | `content`: a string |
 | `assistant` | `content`: a string, possibly empty; `tool_calls` when it called tools: `[{ "id", "type": "function", "function": { "name", "arguments" } }]`, `arguments` a JSON object as a string |
-| `tool` | `tool_call_id`, `content`: a string. Mostly the JSON a lookup gave; `Done by the page.` for a page tool (the page itself does not report back); `{"error": "<sentence>"}` when it was refused, also when a page tool names a camera, group, view, dashboard or map that cannot be shown. Longer than 64 KiB: cut, with a note at the end. |
+| `tool` | `tool_call_id`, `content`: a string. Mostly the JSON a lookup gave; `Done by the page: …` for a page tool (the page itself does not report back, and the sentence says so: it gave no data); `{"error": "<sentence>"}` when it was refused, also when a page tool names a camera, group, view, dashboard or map that cannot be shown. Longer than 64 KiB (40 KiB for a server that is not Anthropic's): cut, with a note at the end. |
 
 ### tools and the areas
 
@@ -96,9 +96,44 @@ Not all tools are offered at once. Every request has:
 - `tools_open` (first), with `area`, one of `devices`, `servers`, `system`, `users`, `rules`, `alarms`, `walls`,
   `viewing`, `views`, `page`. Its description says what each holds.
 - `things_find` (search by name: the way from a name to an id; `otherKinds` in the answer: nothing of the kinds asked
-  for has the name, these things of other kinds do), `cameras_config_list` (codec, frame rate and
-  resolution of streams), `system_status_get`. Its `counts.enabled` is the number of cameras in use; `counts.cameras`
-  counts the disabled ones too.
+  for has the name, these things of other kinds do; `total`: how many have the name, also beyond the answer; `whereId`:
+  the id of a device's hardware; `several`: more than one fits and none is called exactly so, the person is asked which;
+  `similar`: nothing has the name, these few are called nearly so (a typing mistake: a word may differ in one letter,
+  from four letters in two, never in its first letter or in a number; a word of one or two letters must be a word of
+  the name); a kind may be said in the plural; `note`: what
+  to do, as a sentence at the start of the answer, when several fit, when only similar names or only switched-off
+  devices were found, and when nothing was found at all: not to search again and not to answer for another thing (a
+  small model does not read a flag at the end of a long answer);
+  a switched-off device is given when its whole name was typed and no working one is called so, `switchedOff` counts
+  the others with the name that were left out, `disabled: "yes"` gives them), `cameras_config_list` (codec, frame rate and
+  resolution of streams), `cameras_find` and `camera_status_get` (online, offline, recording), `hardware_get` (model,
+  firmware), `license_devices_get` (licences used and free), `service_status_get` (the versions), `port_get`, `rules_list`,
+  `event_things_list` (user-defined events), `xrules_list`, `points_list` (the value of a data point), `alarms_list`,
+  `alarm_stats_get`, `alarm_definitions_list`,
+  `camera_shown_list` (the views and maps that show one camera), `system_status_get`. Its `counts.enabled` is the
+  number of cameras in use; `counts.cameras` counts the disabled ones too, and a `note` at the start of its answer
+  says how many are in use and how many are switched off, once the status is read (`ready`).
+- A page tool that shows a thing (`page_camera_open`, `page_group_open`, `page_view_open`, `page_dashboard_open`,
+  `page_map_open`, `page_config_open`) takes a name in place of the id: the search of the page is asked (`by_name`),
+  and the one thing called so is taken, else the only one that holds the words, else the only one called nearly so.
+  Several are refused and named with their ids, none as before.
+- **Within one turn** (`Seen`, `model.rs`): a page tool called again with the same arguments is not run twice and is
+  told so, as an answer and not as a failure; `page_archive_goto` called right after a search that found one camera,
+  group or view, with nothing shown since, shows that thing at the time (a small model looks the camera up and then
+  only moves the time), and a camera, group or view shown after the time was moved in the same turn is shown at that
+  time unless the call names one; after a search in which `several` fit, a change of any of them, or any other call about only some of them,
+  is refused once with the sentence to ask the person which one is meant, and taken when called again; not refused
+  when the person wrote the whole name of each one picked (the model searched with fewer words than they gave).
+- An answer that is one whole list says how many it holds before it (`count`); `limit` is taken for `take` and the
+  other way round, and a whole number written as a text is taken. A tool name with a part in the plural or the singular
+  where it is not (`alarms_definitions_list`) is the tool meant when only one is; a row of `page_rows_show` written as
+  `{kind, id, note}` is taken as its text.
+- A tool that takes an id and is answered 404 says the route's sentence and, behind it, that nothing has this id and
+  that the id of a name comes from `things_find`: a small model passes the name and would say the thing is gone.
+- `role_members_list` (the members of one role and their `count`; it takes the id of the role or its whole name; a
+  name no role has is answered with the way to look it up, not with "no longer exists")
+  and `user_roles_list` are in every request; `users_list` is too large for a small context
+  and is for questions about all users or all roles.
 - The page tools, `page_…`: show rows, open a camera, group, view, dashboard, map, alarms or a page, go to a
   time, theme and browser settings.
 
@@ -182,7 +217,7 @@ Answer it as whole JSON.
 | One stream | 8 MiB; a line 1 MiB |
 | One answer | 256 KiB of text, 64 KiB of arguments for a call, 40 calls |
 | Whole (not streamed) response | 2 MiB |
-| Tool result given to the model | 64 KiB |
+| Tool result given to the model | 64 KiB to Anthropic's API, 40 KiB to any other server |
 | Talk taken from the page | 200 messages, body under 2 MiB |
 | Address / model name / key | 2000 / 200 / 1000 characters; a key is printable ASCII without spaces |
 
@@ -209,7 +244,7 @@ What a model has to carry:
 
 - Before the question: the system text and the core tools, about 4,000 tokens; an opened area adds to it.
 - The answers of tools are the large part: a list of cameras or streams is easily 5,000 to 15,000 tokens, and one
-  answer may be up to 64 KiB.
+  answer may be up to 40 KiB (an answer near 64 KiB ended the turn of a model with a context of 32,000 tokens).
 - So the context has to hold **16,000 tokens at least, better 32,000**. A runtime's default is often far smaller
   (Ollama's, for one): raise it, or the tools are cut off and the model answers as if it had none.
 - It has to pick the right tool out of twenty and more, write arguments as valid JSON, chain two or three calls,

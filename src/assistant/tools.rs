@@ -29,6 +29,12 @@ pub fn not_tools() -> impl Iterator<Item = &'static NotTool> {
     devices::NOT_TOOLS.iter().chain(people::NOT_TOOLS).chain(viewing::NOT_TOOLS)
 }
 
+/// The tool of a name; also of a name with a part in the plural or the singular where it is not ("alarms_definitions_list"
+/// of a small model), as long as only one tool is meant.
 pub fn tool(name: &str) -> Option<&'static Tool> {
-    all().find(|t| t.name == name)
+    let parts = |name: &str| name.split('_').map(|part| part.trim_end_matches('s').to_string()).collect::<Vec<_>>();
+    all().find(|t| t.name == name).or_else(|| {
+        let mut meant = all().filter(|t| parts(t.name) == parts(name));
+        meant.next().filter(|_| meant.next().is_none())
+    })
 }

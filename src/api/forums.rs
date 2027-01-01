@@ -1306,7 +1306,7 @@ fn offered(mut all: Vec<Thing>, words: &[String], bare: bool) -> Vec<Value> {
     if bare {
         all.iter_mut().for_each(|t| t.at.clear());
     }
-    let (found, _) = find::ranked(all, words, THINGS_SHOWN);
+    let (found, _, _) = find::ranked(all, words, THINGS_SHOWN);
     found.into_iter().map(|t| json!({ "kind": t.kind, "id": t.id, "name": t.name, "at": t.at, "off": t.disabled })).collect()
 }
 

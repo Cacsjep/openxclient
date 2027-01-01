@@ -19,6 +19,8 @@ const RULE_THINGS: &[&str] = &[
 ];
 
 const ROLE: Param = Param { name: "id", place: Path, kind: Id, needed: true, about: "Id of the role, from users_list (roles) or things_find." };
+/// The role of `role_members_list`: that route takes the whole name too.
+const ROLE_OR_NAME: Param = Param { name: "id", place: Path, kind: Text, needed: true, about: "Id of the role, from things_find, or its whole name." };
 const USER: Param = Param { name: "sid", place: Path, kind: Id, needed: true, about: "SID of the user, from things_find or users_list." };
 const RESOURCE: Param = Param { name: "resource", place: Path, kind: OneOf(DEVICE_KINDS), needed: true, about: "Kind of device." };
 const ITEM_KIND: Param = Param { name: "kind", place: Path, kind: Text, needed: true, about: "Key of the kind of item, as permission_items_list names it (videoWalls, viewGroups, a plug-in kind)." };
@@ -34,7 +36,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "users_list",
         area: "users",
-        about: "All users (their id is the SID), all roles with their ids, who is a member of which role (memberships), basic users that are locked out now (disabled, by SID) and warnings about users in several roles. A list that is empty may mean the person may not read it, not that there is none. Large: for the members of one role call role_members_list, for the roles of one user user_roles_list.",
+        about: "All users (their id is the SID), all roles with their ids, who is a member of which role (memberships), basic users that are locked out now (disabled, by SID) and warnings about users in several roles. A list that is empty may mean the person may not read it, not that there is none. Very large, often too large to be read: call it only when all users or all roles are asked for. For the members of one role and how many they are call role_members_list, for the roles of one user user_roles_list, for one user or role by name things_find.",
         says: "Users and roles read",
         class: Read,
         method: "GET",
@@ -47,14 +49,14 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "role_members_list",
         area: "users",
-        about: "The members of one role, by name, each with the SID. Use it for who is in a role, instead of users_list. Take the role id from things_find or users_list.",
+        about: "The members of one role, by name, each with the SID, and how many they are (`count`). Use it for who is in a role and how many, instead of users_list.",
         says: "Members of a role read",
         class: Read,
         method: "GET",
         path: "/api/roles/{id}/members",
-        takes: &[ROLE],
+        takes: &[ROLE_OR_NAME],
         hide: &["account"],
-        core: false,
+        core: true,
     },
     Tool {
         name: "user_roles_list",
@@ -66,7 +68,7 @@ pub static TOOLS: &[Tool] = &[
         path: "/api/users/{sid}/roles",
         takes: &[USER],
         hide: &[],
-        core: false,
+        core: true,
     },
     Tool {
         name: "user_groups_list",
@@ -280,14 +282,14 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "rules_list",
         area: "rules",
-        about: "All rules as stored, with the names of what they link to and of their start and stop events. Large on a big system; no filter. One request a second at most.",
+        about: "All rules of Milestone as stored, with the names of what they link to and of their start and stop events; `count` is how many. Large and slow; no filter. One request a second at most. Not the rules of XRules (xrules_list), not the value of a data point (points_list), not user-defined events (event_things_list). You cannot switch a rule on or off or change it: say so at once.",
         says: "Rules read",
         class: Read,
         method: "GET",
         path: "/api/rules",
         takes: &[],
         hide: &[],
-        core: false,
+        core: true,
     },
     Tool {
         name: "rule_get",
@@ -333,14 +335,14 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "event_things_list",
         area: "rules",
-        about: "All items of one kind of event thing; user-defined events also say which rules and alarm definitions use them. Recipients and texts of notification profiles are not given.",
+        about: "All items of one kind of event thing: the one way to list user-defined events (kind userevents), which also say which rules and alarm definitions use them. Recipients and texts of notification profiles are not given. You cannot trigger an event: say so at once.",
         says: "Events and profiles read",
         class: Read,
         method: "GET",
         path: "/api/events/{kind}",
         takes: &[EVENT_KIND],
         hide: MAIL,
-        core: false,
+        core: true,
     },
     Tool {
         name: "event_thing_get",
@@ -377,7 +379,7 @@ pub static TOOLS: &[Tool] = &[
         path: "/api/alarms",
         takes: &[Param { name: "state", place: Query, kind: OneOf(&["open", "new", "inprogress", "onhold", "closed"]), needed: false, about: "Default open (everything not closed)." }],
         hide: &["assignedTo"],
-        core: false,
+        core: true,
     },
     Tool {
         name: "alarm_get",
@@ -407,14 +409,14 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "alarm_stats_get",
         area: "alarms",
-        about: "Every alarm of a period as a row, to count by name, camera or priority. Ask for a short period: a long one is too large. Slow.",
+        about: "Every alarm of a period as a row, to count by name, camera or priority: the one way to say which alarms fired most or how many there were in a week or a day. Ask for a short period: a long one is too large. Slow.",
         says: "Alarms of a period read",
         class: Read,
         method: "GET",
         path: "/api/alarms/stats",
         takes: &[MOMENT_FROM, MOMENT_TO],
         hide: &["assignedTo"],
-        core: false,
+        core: true,
     },
     Tool {
         name: "alarm_definitions_list",
@@ -426,7 +428,7 @@ pub static TOOLS: &[Tool] = &[
         path: "/api/alarmdefs",
         takes: &[],
         hide: &["owner"],
-        core: false,
+        core: true,
     },
     Tool {
         name: "alarm_definition_get",
@@ -478,7 +480,7 @@ pub static TOOLS: &[Tool] = &[
         path: "/api/xrules",
         takes: &[],
         hide: &[],
-        core: false,
+        core: true,
     },
     Tool {
         name: "xrules_log",
@@ -500,7 +502,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "points_list",
         area: "rules",
-        about: "All data points: named values of OpenXClient that rules write and compare. `kind` says what one holds: number (`value`, `unit`), switch (on or off: `value` 1 or 0) or text (`text`). One with a `source` belongs to a connector (\"Connected\", \"Last error\", or a value read from a Modbus device, an OPC UA server or heard at an MQTT broker, whose `modbus`, `opcua` or `mqtt` says which; topic and node are left out, and what \"Last error\" says is in connectors_list), and its `state` says whether the value is current; rules write one only when its `modbus` or `opcua` is `writable`. Administrators only.",
+        about: "All data points with their value now: named values of OpenXClient that rules write and compare. The one way to read the value of a data point. `kind` says what one holds: number (`value`, `unit`), switch (on or off: `value` 1 or 0) or text (`text`). One with a `source` belongs to a connector (\"Connected\", \"Last error\", or a value read from a Modbus device, an OPC UA server or heard at an MQTT broker, whose `modbus`, `opcua` or `mqtt` says which; topic and node are left out, and what \"Last error\" says is in connectors_list), and its `state` says whether the value is current; rules write one only when its `modbus` or `opcua` is `writable`. Administrators only.",
         says: "Data points read",
         class: Read,
         method: "GET",
@@ -508,7 +510,7 @@ pub static TOOLS: &[Tool] = &[
         takes: &[],
         // A topic is an address at a broker, a node one in a server.
         hide: &["topic", "node"],
-        core: false,
+        core: true,
     },
     Tool {
         name: "connectors_list",
@@ -521,7 +523,7 @@ pub static TOOLS: &[Tool] = &[
         takes: &[],
         // `of` may be a topic.
         hide: &["host", "port", "address", "user", "secret", "statusTopic", "of", "from", "fromName"],
-        core: false,
+        core: true,
     },
 ];
 

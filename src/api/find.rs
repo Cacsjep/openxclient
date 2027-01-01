@@ -96,16 +96,21 @@ pub struct Thing {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) at: String,
+    /// The id of the hardware of a device (`whereId`): the next question is often about it.
+    pub(super) at_id: String,
     pub(super) disabled: bool,
 }
 
 impl Thing {
     pub(super) fn new(kind: &'static str, id: &str, name: &str, at: impl Into<String>) -> Thing {
-        Thing { kind, id: id.to_string(), name: name.to_string(), at: at.into(), disabled: false }
+        Thing { kind, id: id.to_string(), name: name.to_string(), at: at.into(), at_id: String::new(), disabled: false }
     }
 
     fn out(&self) -> Value {
         let mut v = json!({ "kind": self.kind, "id": self.id, "name": self.name, "where": self.at });
+        if !self.at_id.is_empty() {
+            v["whereId"] = json!(self.at_id);
+        }
         if self.disabled {
             v["state"] = json!("disabled");
         }
@@ -140,7 +145,8 @@ fn parse(q: &HashMap<String, String>) -> Result<Ask, String> {
     }
     let mut kinds = Vec::new();
     for name in q.get("kinds").map(String::as_str).unwrap_or("").split(',').map(str::trim).filter(|k| !k.is_empty()) {
-        let kind = KINDS.iter().find(|k| **k == name).ok_or_else(|| format!("The kinds are {}", KINDS.join(", ")))?;
+        // "cameras" is taken for "camera": the lists of devices are named so.
+        let kind = KINDS.iter().find(|k| **k == name || name.strip_suffix('s') == Some(**k)).ok_or_else(|| format!("The kinds are {}", KINDS.join(", ")))?;
         if !kinds.contains(kind) {
             kinds.push(*kind);
         }
@@ -194,26 +200,98 @@ fn score(name: &str, at: &str, words: &[String]) -> Option<u32> {
         total += s + if s >= 70 && whole_word(name, w) { 10 } else { 0 };
     }
     // The whole name typed comes before every name that only holds its words.
-    if !words.is_empty() && name == words.join(" ") {
+    if !words.is_empty() && called(name, &words.join(" ")) {
         total += 1000;
     }
     Some(total)
 }
 
-/// Without the devices that are switched off. A recording server, a rule of XRules and a connector are no devices and
-/// stay, whatever their state: "why did it not run" is asked of one that is off.
-fn switched_on(things: &mut Vec<Thing>) {
-    things.retain(|t| !t.disabled || matches!(t.kind, "recorder" | "xrule" | "connector"));
+/// The words of a text: what stands between signs and spaces.
+pub(super) fn tokens(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect()
 }
 
-/// The best `limit` of what fits, and whether there is more.
-pub(super) fn ranked(things: Vec<Thing>, words: &[String], limit: usize) -> (Vec<Thing>, bool) {
+/// Whether a thing of this name is called what was typed: the same words in the same order, whatever stands between
+/// them ("yard (north)" typed as "yard north"). Both in small letters.
+pub(super) fn called(name: &str, typed: &str) -> bool {
+    !typed.is_empty() && (name == typed || (tokens(name) == tokens(typed) && !tokens(typed).is_empty()))
+}
+
+/// How many letters are put in, taken out or changed to make one word of the other; None beyond `most`.
+fn apart(a: &str, b: &str, most: usize) -> Option<usize> {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a.len().abs_diff(b.len()) > most {
+        return None;
+    }
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut before = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let here = (before + usize::from(x != y)).min(row[j] + 1).min(row[j + 1] + 1);
+            before = std::mem::replace(&mut row[j + 1], here);
+        }
+    }
+    row.last().copied().filter(|n| *n <= most)
+}
+
+/// How far a name is from words typed with a mistake; None when a word is near none of the name. A number is never
+/// taken for another ("camera 2" is not "camera 3"), nor a word of one or two letters ("b" is not in "bulding a"); a longer word may differ in one
+/// letter, from four letters in two, with the first letter right. Both in small letters.
+pub(super) fn near(name: &str, typed: &[&str]) -> Option<usize> {
+    let words = tokens(name);
+    let mut total = 0;
+    for w in typed {
+        let number = w.chars().any(|c| c.is_ascii_digit());
+        let letters = w.chars().count();
+        if if number || letters < 3 { words.contains(w) } else { name.contains(w) } {
+            continue;
+        }
+        if number || letters < 3 {
+            return None;
+        }
+        let most = if letters < 4 { 1 } else { 2 };
+        total += words.iter().filter(|n| n.chars().next() == w.chars().next() && !n.chars().any(|c| c.is_ascii_digit())).filter_map(|n| apart(w, n, most)).min()?;
+    }
+    (total > 0).then_some(total)
+}
+
+/// The things whose name is close to what was typed, nearest first: asked when nothing has the name.
+fn similar(things: &[Thing], words: &[String]) -> Vec<Thing> {
+    let typed = words.join(" ");
+    let typed = tokens(&typed);
+    let mut close: Vec<(usize, &Thing)> = things.iter().filter_map(|t| Some((near(&t.name.to_lowercase(), &typed)?, t))).collect();
+    close.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| natural(&a.1.name, &b.1.name)));
+    close.into_iter().take(OTHERS_AT_MOST).map(|c| c.1.clone()).collect()
+}
+
+/// Without the devices that are switched off. A recording server, a rule of XRules and a connector are no devices and
+/// stay, whatever their state: "why did it not run" is asked of one that is off. So does a device whose whole name was
+/// typed while no working thing has that name: it was asked for, and without it the working one beside it is taken for
+/// it. Says how many of those left out have the name: without it "not found" reads as "there is none".
+fn switched_on(things: &mut Vec<Thing>, words: &[String]) -> usize {
+    let whole = words.join(" ");
+    let is_whole = |t: &Thing| called(&t.name.to_lowercase(), &whole);
+    let only_off = !things.iter().any(|t| !t.disabled && is_whole(t));
+    let mut named = 0;
+    things.retain(|t| {
+        let stays = !t.disabled || matches!(t.kind, "recorder" | "xrule" | "connector") || (only_off && is_whole(t));
+        if !stays && !words.is_empty() && score(&t.name.to_lowercase(), &t.at.to_lowercase(), words).is_some() {
+            named += 1;
+        }
+        stays
+    });
+    named
+}
+
+/// The best `limit` of what fits, whether there is more, and how many fit.
+pub(super) fn ranked(things: Vec<Thing>, words: &[String], limit: usize) -> (Vec<Thing>, bool, usize) {
     let order = |kind: &str| KINDS.iter().position(|k| *k == kind).unwrap_or(KINDS.len());
     let mut hits: Vec<(u32, Thing)> = things.into_iter().filter_map(|t| Some((score(&t.name.to_lowercase(), &t.at.to_lowercase(), words)?, t))).collect();
     // A switched-off thing comes after the working one of the same fit.
     hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.disabled.cmp(&b.1.disabled)).then_with(|| order(a.1.kind).cmp(&order(b.1.kind))).then_with(|| natural(&a.1.name, &b.1.name)));
-    let more = hits.len() > limit;
-    (hits.into_iter().take(limit).map(|h| h.1).collect(), more)
+    let (more, total) = (hits.len() > limit, hits.len());
+    (hits.into_iter().take(limit).map(|h| h.1).collect(), more, total)
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -248,6 +326,9 @@ fn devices_of(kind: &'static str, answer: &Value, seen: Option<&Visible>, hardwa
             let of = hardware.get(&text(d, "hardwareId").to_lowercase());
             let mut thing = Thing::new(kind, &id, text(d, "name"), of.map(|h| h.name.clone()).unwrap_or_default());
             thing.disabled = d["enabled"] == false || of.is_some_and(|h| !h.enabled);
+            if of.is_some() {
+                thing.at_id = text(d, "hardwareId").to_lowercase();
+            }
             Some(thing)
         })
         .collect()
@@ -270,7 +351,7 @@ fn views(groups: &[Value], path: &str, out: &mut Vec<Thing>) {
     }
 }
 
-fn below(path: &str, name: &str) -> String {
+pub(super) fn below(path: &str, name: &str) -> String {
     if path.is_empty() { name.to_string() } else { format!("{path} › {name}") }
 }
 
@@ -416,7 +497,9 @@ pub(super) async fn read(kind: &'static str, app: &App, me: &Me, shared: &Shared
 /// `GET /api/find?q=&kinds=&limit=&disabled=`. A kind that could not be read is named in `unread`, so that "not found" is not
 /// taken for "there is none"; only when nothing at all could be read is the request a failure. When nothing of the kinds
 /// asked for has the name, `otherKinds` holds the best things of the other kinds that do: a camera is often looked for
-/// as hardware, and an empty answer reads as "there is no such thing".
+/// as hardware, and an empty answer reads as "there is no such thing". `switchedOff` is the number of switched-off devices
+/// with the name that `disabled=no` left out. `similar`: nothing has the name, these few of the kinds asked for are
+/// called nearly so (`near`).
 pub async fn find(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
     not_too_often(&me.user, "find", FINDS_A_MINUTE)?;
     let ask = parse(&q).map_err(bad)?;
@@ -449,11 +532,23 @@ pub async fn find(State(app): State<App>, Extension(me): Extension<Me>, Query(q)
     if me.sight_failed().await {
         unsure(&["camera", "group", "hardware", "recorder"]);
     }
-    if ask.enabled_only {
-        switched_on(&mut things);
+    let off = if ask.enabled_only { switched_on(&mut things, &ask.words) } else { 0 };
+    let fits = |t: &Thing| score(&t.name.to_lowercase(), &t.at.to_lowercase(), &ask.words).is_some();
+    let close = if ask.words.is_empty() || things.iter().any(fits) { Vec::new() } else { similar(&things, &ask.words) };
+    let (found, more, total) = ranked(things, &ask.words, ask.limit);
+    let mut out = json!({ "things": found.iter().map(Thing::out).collect::<Vec<_>>(), "more": more, "total": total });
+    // Nothing has the name, these are called nearly so: a name typed wrong read as "there is none".
+    if !close.is_empty() {
+        out["similar"] = close.iter().map(Thing::out).collect();
     }
-    let (found, more) = ranked(things, &ask.words, ask.limit);
-    let mut out = json!({ "things": found.iter().map(Thing::out).collect::<Vec<_>>(), "more": more });
+    if off > 0 {
+        out["switchedOff"] = json!(off);
+    }
+    // Several fit and none is called exactly so: said, because the first of them was taken for the one meant.
+    let whole = ask.words.join(" ");
+    if total > 1 && !whole.is_empty() && !found.iter().any(|t| called(&t.name.to_lowercase(), &whole)) {
+        out["several"] = json!(true);
+    }
     if found.is_empty() && !ask.words.is_empty() {
         let others = elsewhere(&app, &me, &ask).await;
         if !others.is_empty() {
@@ -475,7 +570,7 @@ async fn elsewhere(app: &App, me: &Me, ask: &Ask) -> Vec<Thing> {
     let shared = shared(app, me, &kinds).await;
     let mut things: Vec<Thing> = join_all(kinds.iter().map(|kind| read(kind, app, me, &shared))).await.into_iter().flatten().flatten().collect();
     if ask.enabled_only {
-        switched_on(&mut things);
+        switched_on(&mut things, &ask.words);
     }
     ranked(things, &ask.words, OTHERS_AT_MOST).0
 }
@@ -495,7 +590,7 @@ mod tests {
     #[test]
     fn names_are_ranked_equal_then_start_then_word_then_inside_then_where() {
         let things = ["Backyard", "Old yard", "Yard two", "yard", "Gate"].iter().map(|n| Thing::new("camera", n, n, if *n == "Gate" { "yard box" } else { "" })).collect();
-        let (found, more) = ranked(things, &words("yard"), 50);
+        let (found, more, _) = ranked(things, &words("yard"), 50);
         assert_eq!(found.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["yard", "Yard two", "Old yard", "Backyard", "Gate"]);
         assert!(!more);
     }
@@ -509,10 +604,31 @@ mod tests {
     }
 
     #[test]
+    fn a_name_typed_wrong_is_near_the_right_one_and_a_number_never_another() {
+        let thing = |name: &str| Thing::new("view", name, name, "");
+        let things = [thing("Building A"), thing("Building B"), thing("New View (1 + 3)"), thing("New View (1 x 1)"), thing("bench-role-046"), thing("bench-role-045"), thing("Open X Client test view")];
+        let names = |typed: &str| similar(&things, &words(typed)).iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names("bulding a"), ["Building A"]);
+        assert_eq!(names("buling a"), ["Building A"]);
+        // A single letter is a word of the name, not a letter of one.
+        assert_eq!(names("builing b"), ["Building B"]);
+        assert_eq!(names("new viw (1 + 3)"), ["New View (1 + 3)"]);
+        assert_eq!(names("new viw"), ["New View (1 + 3)", "New View (1 x 1)"]);
+        assert_eq!(names("bech-role-046"), ["bench-role-046"]);
+        assert_eq!(names("open x cint test view"), ["Open X Client test view"]);
+        // Too far, a short word, another first letter.
+        assert!(names("zzyzx tower 77").is_empty() && names("bx a").is_empty() && names("wuilding a").is_empty());
+        assert!(called("gate (192.0.2.9) - output 2", "gate 192.0.2.9 output 2") && !called("gate - output 2", "gate output") && !called("-", "-()"));
+        assert_eq!(apart("camra", "camera", 2), Some(1));
+        assert_eq!(apart("abc", "xyz", 2), None);
+        assert_eq!(asked(&[("q", "x"), ("kinds", "outputs,cameras")]).unwrap().kinds, ["output", "camera"]);
+    }
+
+    #[test]
     fn the_answer_is_capped_and_says_so() {
         let things = (0..7).map(|i| Thing::new("camera", &i.to_string(), &format!("Camera {i}"), "")).collect();
-        let (found, more) = ranked(things, &[], 3);
-        assert_eq!((found.len(), more), (3, true));
+        let (found, more, total) = ranked(things, &[], 3);
+        assert_eq!((found.len(), more, total), (3, true, 7));
     }
 
     #[test]
@@ -535,7 +651,7 @@ mod tests {
         assert!(asked(&[("q", "a"), ("disabled", "false")]).is_err());
         let off = |kind: &'static str, id: &str| Thing { disabled: true, ..Thing::new(kind, id, id, "") };
         let mut things = vec![Thing::new("camera", "on", "on", ""), off("camera", "c"), off("hardware", "h"), off("input", "i"), off("recorder", "r"), Thing::new("role", "role", "role", "")];
-        switched_on(&mut things);
+        assert_eq!(switched_on(&mut things, &[]), 0);
         assert_eq!(things.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["on", "r", "role"]);
     }
 
@@ -591,10 +707,22 @@ mod tests {
         let me = crate::api::tests::sign_in(&app, "find-other", "find-other", true, &milestone);
         let answer = |pairs: &'static [(&'static str, &'static str)]| {
             let asked = find(State(app.clone()), Extension(me.clone()), Query(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()));
-            async move { asked.await.unwrap().0 }
+            // Boxed: with every question of this test the future of the test grew past the stack of its thread.
+            async move { Box::pin(asked).await.unwrap().0 }
         };
         let said = answer(&[("q", "north gate"), ("kinds", "hardware"), ("disabled", "no")]).await;
         assert_eq!((&said["things"], &said["otherKinds"]), (&json!([]), &json!([{ "kind": "camera", "id": "c1", "name": "North Gate", "where": "" }])), "{said}");
+        // The switched-off camera of the name is counted where it was left out, and only there.
+        let said = answer(&[("q", "north gate"), ("kinds", "camera"), ("disabled", "no")]).await;
+        assert_eq!((said["things"].as_array().map(Vec::len), &said["switchedOff"]), (Some(1), &json!(1)), "{said}");
+        // Its whole name typed, the switched-off one is given all the same, and said to be off.
+        // Beside a working one of the same name it stays out; several that fit without one called so are said.
+        assert_eq!(answer(&[("q", "north"), ("kinds", "camera")]).await["several"], json!(true));
+        assert!(answer(&[("q", "north gate"), ("kinds", "camera")]).await.get("several").is_none());
+        let said = answer(&[("q", "North Gate OLD"), ("kinds", "camera"), ("disabled", "no")]).await;
+        assert_eq!((&said["things"][0]["id"], &said["things"][0]["state"], said.get("switchedOff")), (&json!("c2"), &json!("disabled"), None), "{said}");
+        let said = answer(&[("q", "north gate"), ("kinds", "camera")]).await;
+        assert_eq!((said["things"].as_array().map(Vec::len), said.get("switchedOff")), (Some(2), None), "{said}");
         // Nothing is said of other kinds when something was found, when nothing has the name, and when all kinds were asked.
         for pairs in [&[("q", "north gate"), ("kinds", "camera")] as &'static [(&str, &str)], &[("q", "south gate"), ("kinds", "hardware")], &[("q", "south gate")], &[("kinds", "hardware")]] {
             let said = answer(pairs).await;
@@ -630,7 +758,7 @@ mod tests {
         let hardware = HashMap::from([("h".to_string(), Hardware { name: "Box".into(), recorder: String::new(), enabled: false })]);
         let seen = Visible { cameras: HashSet::from(["aa".to_string()]), ..Default::default() };
         let found = devices_of("camera", &answer, Some(&seen), &hardware);
-        assert_eq!(found.iter().map(Thing::out).collect::<Vec<_>>(), [json!({ "kind": "camera", "id": "aa", "name": "Seen", "where": "Box", "state": "disabled" })]);
+        assert_eq!(found.iter().map(Thing::out).collect::<Vec<_>>(), [json!({ "kind": "camera", "id": "aa", "name": "Seen", "where": "Box", "whereId": "h", "state": "disabled" })]);
         assert_eq!(devices_of("camera", &answer, None, &hardware).len(), 2);
     }
 }

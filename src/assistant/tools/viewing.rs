@@ -3,6 +3,7 @@
 //!
 //! The routes take times as milliseconds since 1970, so they are `Whole` here; only the page tools take RFC 3339.
 
+use super::devices::always;
 use crate::assistant::{Class::*, Kind, Kind::*, NotTool, Param, Place, Place::*, Tool};
 
 const fn needed(name: &'static str, place: Place, kind: Kind, about: &'static str) -> Param {
@@ -55,7 +56,8 @@ pub static TOOLS: &[Tool] = &[
     read("patrol_running_get", "viewing", "The patrolling profile a camera runs now (`id` null: it does not patrol). Ids and names come from patrols_list.", "Running patrol read", "/api/patrols/{camera}/running", &[CAMERA], &[]),
     read("patrol_uses_list", "viewing", "Which rules and alarm definitions name one patrolling profile (`users` null: could not be read).", "Uses of a patrol read", "/api/patrols/{camera}/{id}/usedby", &[CAMERA, needed("id", Path, Id, "The id of the profile (from patrols_list).")], &[]),
     // ---------- views, dashboards, alarm views, maps
-    read("views_list", "views", "All view folders and views of XProtect the person may see, with the cells of each view: the camera id of a cell, or a dashboard, map or other content. Use it to open a view or to find the views that show a camera. Can be large.", "Views read", "/api/viewing/xprotect", &[], &[]),
+    read("views_list", "views", "All view folders and views of XProtect the person may see, with the cells of each view: the camera id of a cell, or a dashboard, map or other content. Use it to open a view; for the views that show one camera use camera_shown_list. Can be large.", "Views read", "/api/viewing/xprotect", &[], &[]),
+    always(read("camera_shown_list", "views", "The views and the maps that show one camera: use it for \"which views show this camera\" and \"on which maps is it\". Empty lists mean it is in none the person sees. Take the camera id from things_find.", "Views and maps of a camera read", "/api/viewing/cameras/{id}/shown", &[needed("id", Path, Id, "The id of a camera (from things_find).")], &[])),
     read("view_top_groups_list", "views", "Administrators only: the view groups at the top level with how many views and folders each holds.", "View groups read", "/api/viewing/viewgroups", &[], &[]),
     read("viewing_dashboards_list", "views", "The dashboards shared with the person: id and name.", "Dashboards read", "/api/viewing/dashboards", &[], &[]),
     read("viewing_dashboard_get", "views", "The widgets of one dashboard as the person sees it. Pictures and picture addresses are left out; a dashboard with large pictures may be refused as too much.", "Dashboard read", "/api/viewing/dashboards/{id}", &[needed("id", Path, Id, "The id of a dashboard (from things_find).")], OF_A_DASHBOARD),
@@ -88,17 +90,17 @@ pub static TOOLS: &[Tool] = &[
         may_leave("title", Body, Text, "A short title, when one is needed."),
         needed("figures", Body, Figures, "Each {label, value, tone}: `value` a number; `tone` good, warn, bad or info, left out when neutral."),
     ]),
-    page("page_camera_open", "Show 1 to 16 cameras in the Viewing mode, live, or their recordings when `at` is given.", "Cameras shown", &[needed("cameras", Body, Ids, "1 to 16 camera ids."), AT]),
-    page("page_group_open", "Show a camera group (its first 16 cameras) or all cameras, live, or recordings when `at` is given.", "Camera group shown", &[needed("group", Body, Id, "The id of a camera group, or the word all."), AT]),
-    page("page_view_open", "Show a view of XProtect, live, or recordings when `at` is given.", "View shown", &[needed("view", Body, Id, "The id of a view."), AT]),
-    page("page_dashboard_open", "Show a dashboard.", "Dashboard shown", &[needed("dashboard", Body, Id, "The id of a dashboard.")]),
-    page("page_map_open", "Show a map.", "Map shown", &[needed("map", Body, Id, "The id of a map.")]),
+    page("page_camera_open", "Show 1 to 16 cameras in the Viewing mode, live, or their recordings when `at` is given.", "Cameras shown", &[needed("cameras", Body, Texts, "1 to 16 camera ids; a whole name is taken too."), AT]),
+    page("page_group_open", "Show a camera group (its first 16 cameras) or all cameras, live, or recordings when `at` is given.", "Camera group shown", &[needed("group", Body, Text, "The id of a camera group or its whole name, or the word all."), AT]),
+    page("page_view_open", "Show a view of XProtect, live, or recordings when `at` is given.", "View shown", &[needed("view", Body, Text, "The id of a view, or its whole name with what stands in brackets, like New View (2 x 2)."), AT]),
+    page("page_dashboard_open", "Show a dashboard.", "Dashboard shown", &[needed("dashboard", Body, Text, "The id of a dashboard, or its whole name.")]),
+    page("page_map_open", "Show a map.", "Map shown", &[needed("map", Body, Text, "The id of a map, or its whole name.")]),
     page("page_alarms_open", "Open the alarm panel.", "Alarms opened", &[]),
     page("page_alarm_open", "Open one alarm.", "Alarm opened", &[needed("alarm", Body, Id, "The id of an alarm.")]),
     page("page_alarm_stats_open", "Open the alarm statistics.", "Alarm statistics opened", &[]),
-    page("page_config_open", "Open a thing or a page in the Configuration mode.", "Configuration opened", &[needed("kind", Body, OneOf(&["camera", "group", "dashboard", "map", "hardware", "recorder", "user", "role", "page", "xrule", "datapoint", "connector"]), "What is opened."), needed("id", Body, Text, "The id of the thing, or for `page` the key of the page as things_find gives it.")]),
+    page("page_config_open", "Open a thing or a page in the Configuration mode.", "Configuration opened", &[needed("kind", Body, OneOf(&["camera", "group", "dashboard", "map", "hardware", "recorder", "user", "role", "page", "xrule", "datapoint", "connector"]), "What is opened."), needed("id", Body, Text, "The id of the thing or its whole name, or for `page` the key of the page as things_find gives it.")]),
     page("page_live_show", "Show what is on screen live again.", "Back to live", &[]),
-    page("page_archive_goto", "Show the recordings of what is on screen at a time.", "Archive opened at the time", &[needed("at", Body, Moment, "RFC 3339 with offset.")]),
+    page("page_archive_goto", "Move what is already on screen to a time in its recordings. To show a camera, group or view the person names at a time, call its page tool with `at`, not this.", "Archive opened at the time", &[needed("at", Body, Moment, "RFC 3339 with offset.")]),
     page("page_theme_set", "Switch the page to dark or light.", "Theme set", &[needed("theme", Body, OneOf(&["dark", "light"]), "The theme.")]),
     page("page_client_setting_set", "Change one setting of how this browser shows the Viewing mode. stats (stream statistics), dots (recording and motion dots), sound (sound for a new alarm), adaptive (adaptive streaming, on by default), boxes (bounding boxes in the Archive), searchBoxes (bounding boxes in search results, on by default) and hideOffline (hide offline cameras in the Live tree) take \"true\" or \"false\"; name (camera name) takes \"always\" or \"hover\"; fit (picture) takes \"keep\" (aspect ratio) or \"fill\" (the pane).", "Setting changed", &[needed("setting", Body, OneOf(&["stats", "name", "dots", "fit", "sound", "adaptive", "boxes", "searchBoxes", "hideOffline"]), "The setting."), needed("value", Body, Text, "The new value, as the description says for the setting.")]),
     page("page_views_sync", "Read the views, dashboards and maps again in the Viewing mode, after they changed elsewhere.", "Views read again", &[]),

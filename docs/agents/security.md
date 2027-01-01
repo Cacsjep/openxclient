@@ -397,7 +397,8 @@ made by the service after a press on a card (below).
 - **Disabled devices** (the switch "Include disabled devices", off while nothing was stored): while off, the service adds
   `disabled: "no"` to `things_find` and `cameras_config_list` (and the state `enabled` to `cameras_find`) where the model
   said nothing, and the system message says so. It keeps answers small and to the point and is **no permission**: the
-  model may ask for them, and other tools still list them, marked as not enabled.
+  model may ask for them, and other tools still list them, marked as not enabled. A switched-off device whose whole name
+  was typed is found all the same when no working one is called so (it was asked about), and `things_find` says how many others with the name it left out.
 - **A tool is a route**, sent through the guarded router in-process with the cookie of who asks, never a call of a handler:
   the session, `admin_only`, Milestone's rights, the limits, the panic layer and Activity are those of the page. The router
   the tools go through carries no `Inside`, so no tool reaches the assistant again. A read may leave what the page's read
@@ -414,7 +415,7 @@ made by the service after a press on a card (below).
 - **Taken out before a model sees an answer**: every key that `milestone::secret_name` matches, is named `key` or `slc`, or ends in password, pwd, passphrase,
   secret, token, apikey, api_key, credential(s), licensecode, licencecode or privatekey, at any depth; the keys of the
   tool's `hide`; every text goes through `log::scrub`. A file is not read at all. A route's answer over 256 KiB is
-  refused, and the model is given at most 64 KiB of one.
+  refused, and the model is given at most 64 KiB of one (40 KiB where the server is not Anthropic's).
 - **What is sent to the address**: the system message (ours, with the service's time and weekday, never the user's name),
   the talk (questions, answers, tool calls and their results) and the descriptions of the tools. The results hold what the
   tools read: names, descriptions, settings and states, user and role names, Activity and log lines (which name users and

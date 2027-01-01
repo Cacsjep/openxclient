@@ -26,7 +26,9 @@ struct Range {
 
 fn range(q: &HashMap<String, String>) -> Result<Range, ApiError> {
     let at = |key: &str| q.get(key).and_then(|t| DateTime::parse_from_rfc3339(t.trim()).ok()).map(|t| t.with_timezone(&Utc)).filter(|t| t.timestamp() >= 946_684_800 && *t <= Utc::now() + chrono::Duration::days(1));
-    let (Some(from), Some(to)) = (at("from"), at("to")) else { return Err(bad("This is not a time range alarms can be counted in")) };
+    // An end that is still to come is now ("this week" asked on a Friday): nothing is counted after it.
+    let later = q.get("to").and_then(|t| DateTime::parse_from_rfc3339(t.trim()).ok()).is_some_and(|t| t.with_timezone(&Utc) > Utc::now());
+    let (Some(from), Some(to)) = (at("from"), if later { Some(Utc::now()) } else { at("to") }) else { return Err(bad("This is not a time range alarms can be counted in")) };
     if from >= to {
         return Err(bad("The begin of the range must lie before its end"));
     }
@@ -355,6 +357,8 @@ mod tests {
     #[test]
     fn only_a_range_of_at_most_a_year_is_taken() {
         assert_eq!(range(&asked("2026-12-01T00:00:00Z", "2026-12-02T00:00:00+01:00")).unwrap(), Range { from: at("2026-12-01T00:00:00Z"), to: at("2026-12-01T23:00:00Z") });
+        let week = range(&asked(&(Utc::now() - chrono::Duration::days(3)).to_rfc3339(), "2999-01-03T00:00:00Z")).unwrap();
+        assert!(week.to <= Utc::now() && week.to > Utc::now() - chrono::Duration::minutes(1));
         for (from, to) in [("", ""), ("2026-12-02T00:00:00Z", "2026-12-01T00:00:00Z"), ("2025-01-01T00:00:00Z", "2026-12-01T00:00:00Z"), ("1990-01-01T00:00:00Z", "1990-01-02T00:00:00Z"), ("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z'&size=1")] {
             assert!(range(&asked(from, to)).is_err(), "{from} {to}");
         }

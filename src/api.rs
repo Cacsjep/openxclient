@@ -3925,6 +3925,7 @@ pub fn routes() -> Router<App> {
         .route("/api/licenses/devices", get(licenses::get_devices))
         .route("/api/licenses/{what}", post(licenses::act))
         .route("/api/viewing/cameras", get(viewing::cameras))
+        .route("/api/viewing/cameras/{id}/shown", get(viewing::shown))
         .route("/api/viewing/xprotect", get(viewing::xprotect))
         .route("/api/viewing/xprotect/groups/{id}", put(viewing::rename_folder).delete(viewing::delete_folder))
         .route("/api/viewing/xprotect/groups/{id}/groups", post(viewing::create_folder))
@@ -5318,6 +5319,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_views_and_maps_that_show_a_camera_are_named_and_sorted() {
+        const GATE: &str = "cccccccc-0000-4000-8000-0000000000a1";
+        const YARD: &str = "cccccccc-0000-4000-8000-0000000000a2";
+        let base = stand_in(move |head, _body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, json!({ "access_token": "h.e30.t", "expires_in": 3600 }).to_string());
+            }
+            let view = |id: &str, name: &str, camera: &str| json!({ "id": id, "name": name,
+                "layoutViewItems": "<ViewItems><ViewItem><Position><X>0</X><Y>0</Y></Position><Size><Width>1000</Width><Height>1000</Height></Size></ViewItem></ViewItems>",
+                "viewItem": [{ "viewItemPosition": 0, "viewItemDefinitionXml": format!("<viewitem id=\"c\" displayname=\"Camera\" type=\"X.CameraViewItem, X\"><iteminfo cameraid=\"{}\" /></viewitem>", camera.to_uppercase()) }] });
+            match line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/") {
+                "sites" => (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into()),
+                "basicUsers" | "roles" | "roles?includeChildren=users" => (200, json!({ "array": [] }).to_string()),
+                "cameras?disabled" => (200, json!({ "array": [{ "id": GATE.to_uppercase(), "name": "Gate", "enabled": true }, { "id": YARD, "name": "Yard", "enabled": true }] }).to_string()),
+                "viewGroups?includeChildren=viewGroups,views,viewItems" => (200, json!({ "array": [{ "id": "g1", "name": "Site", "views": [view("v10", "View 10", GATE)],
+                    "viewGroups": [{ "id": "g2", "name": "Doors", "views": [view("v2", "View 2", GATE)] }] }] }).to_string()),
+                _ => (404, String::new()),
+            }
+        });
+        let (app, at) = served("camerashown", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        let admin = [("Cookie", "oxc_session=tok")];
+        let mut ids = vec![];
+        for (name, camera) in [("Plan 10", GATE), ("Plan 2", GATE)] {
+            let mut m = crate::models::Map { id: Uuid::new_v4(), name: name.into(), kind: "floorplan".into(), items: json!({ "v": 1, "cameras": [{ "id": "a", "camera": camera, "x": 0.5, "y": 0.5 }] }), ..Default::default() };
+            app.store.try_save_map(&mut m).unwrap();
+            ids.push(m.id);
+        }
+        let path = |id: &str| format!("/api/viewing/cameras/{id}/shown");
+        let (status, shown) = ask_json(at, "GET", &path(&GATE.to_uppercase()), &admin, "").await;
+        assert_eq!((status, shown), (200, json!({ "camera": { "id": GATE, "name": "Gate" },
+            "views": [{ "id": "v2", "name": "View 2", "folder": "Site › Doors" }, { "id": "v10", "name": "View 10", "folder": "Site" }],
+            "maps": [{ "id": ids[1], "name": "Plan 2", "kind": "floorplan" }, { "id": ids[0], "name": "Plan 10", "kind": "floorplan" }] })));
+        let (status, shown) = ask_json(at, "GET", &path(YARD), &admin, "").await;
+        assert_eq!((status, shown), (200, json!({ "camera": { "id": YARD, "name": "Yard" }, "views": [], "maps": [] })));
+        let gone = (404, "This camera no longer exists".to_string());
+        assert_eq!(ask(at, "GET", &path("cccccccc-0000-4000-8000-0000000000ff"), &admin, "").await, gone);
+        // Who may see no camera learns nothing of one, though Milestone's list names it here.
+        assert_eq!(ask(at, "GET", &path(GATE), &[("Cookie", "oxc_session=anna")], "").await, gone);
+    }
+
+    #[tokio::test]
     async fn the_members_of_a_role_and_the_roles_of_a_user_are_sorted_by_name() {
         let base = milestone_with_two_roles();
         let (app, at) = served("narrow-reads", Some(&base), true).await;
@@ -5326,6 +5370,13 @@ mod tests {
         let (status, said, _) = ask_cookie(at, "GET", &format!("/api/roles/{}/members", GUARDS.to_uppercase()), &tester, "").await;
         assert_eq!((status, &said["role"]), (200, &json!({ "id": GUARDS, "name": "Zulu" })), "{said}");
         assert_eq!(said["members"].as_array().unwrap().iter().map(|m| (m["name"].as_str().unwrap(), m["sid"].as_str().unwrap())).collect::<Vec<_>>(), [("anna", "S-ANNA"), ("Zoe", "S-ZOE")]);
+        // The whole name of a role stands for its id, half of it for nothing.
+        let (status, said, _) = ask_cookie(at, "GET", "/api/roles/zULU/members", &tester, "").await;
+        assert_eq!((status, said["members"].as_array().map(Vec::len)), (200, Some(2)), "{said}");
+        assert_eq!(ask_cookie(at, "GET", "/api/roles/Zul/members", &tester, "").await.0, 404);
+        // Typed with a mistake: the one role called nearly so.
+        let (status, said, _) = ask_cookie(at, "GET", "/api/roles/Zolu/members", &tester, "").await;
+        assert_eq!((status, said["role"]["name"].as_str()), (200, Some("Zulu")), "{said}");
         let (status, said, _) = ask_cookie(at, "GET", "/api/users/s-zoe/roles", &tester, "").await;
         assert_eq!((status, said), (200, json!({ "user": { "sid": "S-ZOE", "name": "Zoe" }, "roles": [{ "id": ADMINS, "name": "alpha" }, { "id": GUARDS, "name": "Zulu" }] })));
         // Not there.

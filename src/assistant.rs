@@ -204,6 +204,9 @@ const TONES: [&str; 4] = ["good", "warn", "bad", "info"];
 const ANSWER_AT_MOST: usize = 256 * 1024;
 /// The same for what the service reads itself for a proposal and no model sees: a list of devices of a large site.
 const OWN_AT_MOST: usize = 8 * 1024 * 1024;
+/// Added to a 404 of a tool that takes an id: a small model passes the name.
+const NOT_AN_ID: &str = "Nothing has this id: if you passed a name, look its id up with things_find and call again. Do not tell the person that it no longer exists.";
+const NOT_A_ROLE: &str = "No role has this id or this whole name. Look it up with things_find (kinds: role), which also finds a name typed slightly wrong, and call again with the id. Do not tell the person that it no longer exists.";
 const TOO_MUCH: &str = "The answer is too much, ask for less: one thing, a smaller part or a filter.";
 
 /// Carries out one call of the model. What the model sent is outside text: checked against what the tool
@@ -216,6 +219,10 @@ pub async fn run(inside: &Inside, asker: &Asker, name: &str, args: &Value) -> Ou
     };
     // A model that was offered nothing of another kind can still name it: a guard sees to the rights, not to this.
     if tool.class == Class::Page {
+        let args = match by_name(inside, asker, tool.name, args).await {
+            Ok(args) => args,
+            Err(said) => return Outcome::Refused(said),
+        };
         if let Some(said) = not_there(inside, asker, tool.name, &args).await {
             return Outcome::Refused(said);
         }
@@ -257,6 +264,63 @@ const OF_XRULES: &[(&str, &str, &str, &str)] = &[
     ("datapoint", "data point", "/api/points", "points"),
     ("connector", "connector", "/api/connectors", "connectors"),
 ];
+
+/// Whether a text has the shape of an id (of Milestone or of ours) or of a SID: such a one is never looked up as a name.
+fn like_an_id(text: &str) -> bool {
+    let guid = text.len() == 36 && text.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() });
+    guid || text.starts_with("S-1-")
+}
+
+/// The arguments of a page tool with a whole name made the id of the one thing called so: a small model passes the
+/// name. The search of the page is asked, so nobody is shown what they may not see. A name nothing or more than one
+/// thing has stays as it is where the tool refuses what is not there (`not_there`), and is refused here otherwise.
+async fn by_name(inside: &Inside, asker: &Asker, name: &str, mut args: Map<String, Value>) -> Result<Map<String, Value>, String> {
+    let (argument, kind) = match SHOWN.iter().find(|s| s.0 == name) {
+        Some((_, argument, ..)) => (*argument, name.trim_start_matches("page_").trim_end_matches("_open").to_string()),
+        None if name == "page_config_open" => match args.get("kind").and_then(Value::as_str) {
+            Some(kind) if kind != "page" => ("id", kind.to_string()),
+            _ => return Ok(args),
+        },
+        None => return Ok(args),
+    };
+    let checked_later = name != "page_config_open" || OF_XRULES.iter().any(|x| x.0 == kind);
+    let Some(given) = args.get_mut(argument) else { return Ok(args) };
+    let texts: Vec<&mut Value> = match given {
+        Value::Array(list) => list.iter_mut().collect(),
+        one => vec![one],
+    };
+    for value in texts {
+        let Some(text) = value.as_str().map(|t| t.trim().to_string()) else { continue };
+        if like_an_id(&text) || (name == "page_group_open" && text == "all") {
+            continue;
+        }
+        let path = format!("/api/find?q={}&kinds={kind}&limit=50&disabled=no", crate::api::encoded(&text));
+        let found = send(inside, asker, "GET", &path, None).await.ok();
+        let under = |key: &str| -> Vec<&Value> { found.iter().flat_map(|f| f[key].as_array().into_iter().flatten()).collect() };
+        let fit = under("things");
+        // The same words in the same order: a small model leaves out the brackets of a name.
+        let words = |name: &str| name.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+        let called: Vec<&Value> = fit.iter().copied().filter(|t| t["name"].as_str().is_some_and(|n| words(n) == words(&text))).collect();
+        // The one called so; else the only one that holds the words; else the only one called nearly so.
+        let among = [called, fit, under("similar")].into_iter().find(|few| !few.is_empty()).unwrap_or_default();
+        match among.as_slice() {
+            [one] if one["id"].is_string() => *value = one["id"].clone(),
+            [] if checked_later || found.is_none() => {}
+            [] | [_] => return Err(format!("Nothing was shown: there is no {kind} called {text}. Look it up with things_find.")),
+            several => return Err(format!("Nothing was shown: {} fit {text}: {}. Call again with the id of the one the person named, or ask them which one.", several.len(), named(several))),
+        }
+    }
+    Ok(args)
+}
+
+/// The first few of what a search found, each with its id, for a model to choose from.
+fn named(things: &[&Value]) -> String {
+    let mut said: Vec<String> = things.iter().take(8).map(|t| format!("{} ({})", crate::models::cut(t["name"].as_str().unwrap_or(""), 80), t["id"].as_str().unwrap_or(""))).collect();
+    if things.len() > said.len() {
+        said.push("and more".into());
+    }
+    said.join("; ")
+}
 
 /// Why the page could not show what a page tool names: the page does not answer the model, which would be told that it
 /// is done. None when everything is there, and when the list could not be read: not known is no reason to refuse.
@@ -418,18 +482,34 @@ fn wanted(kind: Kind) -> String {
 
 /// The arguments of a call against what the tool takes. A null is taken as not given.
 fn checked(tool: &Tool, args: &Value) -> Result<Map<String, Value>, String> {
+    let rows;
+    let args = if tool.name == "page_rows_show" {
+        rows = rows_as_texts(args.clone());
+        &rows
+    } else {
+        args
+    };
     let none = Map::new();
     let given = match args {
         Value::Null => &none,
         Value::Object(o) => o,
         _ => return Err("The arguments must be an object.".into()),
     };
-    if let Some(unknown) = given.keys().find(|k| !tool.takes.iter().any(|p| p.name == k.as_str())) {
+    let takes = |name: &str| tool.takes.iter().any(|p| p.name == name);
+    // How many is `limit` of one tool and `take` of another: a small model mixes them up, and writes the number as a text.
+    let other = |name: &'static str| match name {
+        "limit" => "take",
+        "take" => "limit",
+        _ => "",
+    };
+    if let Some(unknown) = given.keys().find(|k| !takes(k) && !tool.takes.iter().any(|p| other(p.name) == k.as_str() && !given.contains_key(p.name))) {
         return Err(format!("{} takes no argument {}.", tool.name, crate::models::cut(unknown, 80)));
     }
     let mut checked = Map::new();
     for p in tool.takes {
-        match given.get(p.name).filter(|v| !v.is_null()) {
+        let said = given.get(p.name).or_else(|| given.get(other(p.name)).filter(|_| !takes(other(p.name)))).filter(|v| !v.is_null());
+        let as_number = said.filter(|_| matches!(p.kind, Kind::Whole)).and_then(Value::as_str).and_then(|t| t.trim().parse::<u64>().ok()).map(Value::from);
+        match as_number.as_ref().or(said) {
             Some(value) if fits(p.kind, value) => {
                 checked.insert(p.name.to_string(), value.clone());
             }
@@ -442,6 +522,25 @@ fn checked(tool: &Tool, args: &Value) -> Result<Map<String, Value>, String> {
         rows_within(&checked)?;
     }
     Ok(checked)
+}
+
+/// The rows of `page_rows_show` with each row a text: a small model writes a row as {kind, id, note} at times.
+fn rows_as_texts(mut args: Value) -> Value {
+    let texts = |rows: Option<&mut Value>| {
+        for row in rows.and_then(Value::as_array_mut).into_iter().flatten() {
+            if let (Some(kind), Some(id)) = (row["kind"].as_str(), row["id"].as_str()) {
+                *row = Value::String(match row["note"].as_str() {
+                    Some(note) => format!("{kind}:{id}|{note}"),
+                    None => format!("{kind}:{id}"),
+                });
+            }
+        }
+    };
+    texts(args.get_mut("items"));
+    for group in args.get_mut("groups").and_then(Value::as_array_mut).into_iter().flatten() {
+        texts(group.get_mut("rows"));
+    }
+    args
 }
 
 /// Rows come flat, in groups or both: something must come, and the cap counts them together.
@@ -525,14 +624,27 @@ async fn answer(tool: &Tool, response: Response) -> Outcome {
     let Ok(body) = axum::body::to_bytes(response.into_body(), ANSWER_AT_MOST).await else { return Outcome::Refused(TOO_MUCH.into()) };
     let value = serde_json::from_slice::<Value>(&body).ok();
     if !status.is_success() {
-        let said = value.as_ref().and_then(|v| v["error"].as_str()).map(sentence);
-        return Outcome::Refused(said.unwrap_or_else(|| format!("The request failed with status {}.", status.as_u16())));
+        let said = value.as_ref().and_then(|v| v["error"].as_str()).map(sentence).unwrap_or_else(|| format!("The request failed with status {}.", status.as_u16()));
+        // "No longer exists" was said to the person of a name given as an id, as if the thing were gone.
+        let by_id = status == axum::http::StatusCode::NOT_FOUND && tool.takes.iter().any(|p| matches!(p.kind, Kind::Id | Kind::Ids));
+        if status == axum::http::StatusCode::NOT_FOUND && tool.name == "role_members_list" {
+            return Outcome::Refused(NOT_A_ROLE.into());
+        }
+        return Outcome::Refused(if by_id { format!("{said}. {NOT_AN_ID}") } else { said });
     }
     match value {
         Some(mut value) => {
             hide(&mut value, tool.hide);
+            if tool.name == "things_find" {
+                noted(&mut value);
+            } else {
+                counted(&mut value);
+            }
             if tool.name == "xrules_list" {
                 in_a_line(&mut value);
+            }
+            if tool.name == "system_status_get" {
+                in_use(&mut value);
             }
             if tool.name == "points_list" {
                 without_error_texts(&mut value);
@@ -545,6 +657,62 @@ async fn answer(tool: &Tool, response: Response) -> Outcome {
         None if body.is_empty() => Outcome::Answer(Value::Null),
         None => Outcome::Refused("This answer is not something a model can read.".into()),
     }
+}
+
+/// What a search says besides the things, as a sentence at its start: a small model does not read a flag at the end of
+/// a long answer.
+fn noted(answer: &mut Value) {
+    let count = |key: &str| answer[key].as_array().map_or(0, Vec::len);
+    let note = if answer["several"] == true {
+        format!("{} fit and none is called exactly so. Do not pick one: ask the person which one they mean, naming them, or answer for all of them.", answer["total"].as_u64().unwrap_or(0))
+    } else if count("things") > 0 {
+        return;
+    } else if count("similar") == 1 {
+        "Nothing has this name. `similar` holds the one that is called nearly so: it was most likely meant with a typing mistake, go on with it and say its right name.".to_string()
+    } else if count("similar") > 1 {
+        "Nothing has this name. `similar` holds those called nearly so: ask the person which one they mean, naming them.".to_string()
+    } else if let Some(off) = answer["switchedOff"].as_u64() {
+        format!("Nothing that is switched on has this name, {off} switched-off have: call again with disabled: \"yes\" if one of them may be meant.")
+    } else if answer["total"] == 0 {
+        "Nothing has this name and nothing is called nearly so. Do not search again and do not answer for another thing in its place: tell the person that there is none with this name.".to_string()
+    } else {
+        return;
+    };
+    if let Some(found) = answer.as_object_mut() {
+        let rest = std::mem::take(found);
+        found.insert("note".into(), Value::String(note));
+        found.extend(rest);
+    }
+}
+
+/// How many cameras are in use, said before the counts of the system status: a small model answered "how many cameras"
+/// with the count that holds the switched-off ones.
+fn in_use(answer: &mut Value) {
+    let (Some(on), Some(off)) = (answer["counts"]["enabled"].as_u64(), answer["counts"]["disabled"].as_u64()) else { return };
+    // Not read yet: no figure to lead with.
+    if answer["ready"] != true || on + off == 0 {
+        return;
+    }
+    if let Some(found) = answer.as_object_mut() {
+        let rest = std::mem::take(found);
+        found.insert("note".into(), Value::String(format!("{on} cameras are in use: that is how many cameras there are. {off} more are switched off and not counted unless the person asks about those.")));
+        found.extend(rest);
+    }
+}
+
+/// How many a list holds, said before it (`count`): a small model counts a long list wrong. Only where the answer is
+/// one whole list.
+fn counted(answer: &mut Value) {
+    let Some(found) = answer.as_object_mut() else { return };
+    if found.contains_key("count") || found.contains_key("total") || found.get("more").is_some_and(|m| m == true) {
+        return;
+    }
+    let mut lists = found.values().filter_map(Value::as_array);
+    let (Some(list), None) = (lists.next(), lists.next()) else { return };
+    let count = list.len();
+    let rest = std::mem::take(found);
+    found.insert("count".into(), Value::from(count));
+    found.extend(rest);
 }
 
 /// "Last error" of a connector as `points_list` gives it says what failed in words that may hold a topic:
@@ -667,9 +835,14 @@ mod tests {
             args[name] = value;
             built(args).map(|_| ())
         };
-        for (name, value) in [("id", json!("../roles")), ("id", json!("a b")), ("id", json!(7)), ("q", json!("x".repeat(501))), ("ids", json!(vec!["a"; 65])), ("ids", json!(["a,b"])), ("limit", json!("5")), ("limit", json!(1.5)), ("at", json!("yesterday")), ("how", json!("some")), ("confirm", json!(true))] {
+        for (name, value) in [("id", json!("../roles")), ("id", json!("a b")), ("id", json!(7)), ("q", json!("x".repeat(501))), ("ids", json!(vec!["a"; 65])), ("ids", json!(["a,b"])), ("limit", json!("five")), ("limit", json!(1.5)), ("at", json!("yesterday")), ("how", json!("some")), ("confirm", json!(true))] {
             assert!(with(name, value.clone()).is_err(), "{name} {value}");
         }
+        // A whole number written as a text is taken, and `take` for `limit`: small models send both.
+        for (name, value) in [("limit", json!("5")), ("take", json!(5)), ("take", json!(" 5 "))] {
+            assert!(with(name, value.clone()).is_ok(), "{name} {value}");
+        }
+        assert!(built(json!({ "id": "a", "part": "b", "limit": 5, "take": 5 })).is_err());
         assert_eq!(built(json!({ "id": "a" })).unwrap_err(), "tried needs the argument part.");
         assert_eq!(built(json!([1])).unwrap_err(), "The arguments must be an object.");
     }
@@ -813,6 +986,10 @@ mod tests {
         assert!(matches!(run(&inside, &asker(), "cameras_rename", &renaming).await, Outcome::Refused(said) if said == proposals::OFF));
         assert!(matches!(run(&inside, &asker(), "page_theme_set", &json!({ "theme": "pink" })).await, Outcome::Refused(_)));
         assert!(matches!(run(&inside, &asker(), "hardware_delete", &json!({})).await, Outcome::Refused(said) if said == "There is no tool hardware_delete."));
+        // A part of the name in the plural or the singular is the tool meant, when only one is.
+        assert_eq!(tool("alarms_definitions_list").map(|t| t.name), Some("alarm_definitions_list"));
+        assert_eq!(tool("thing_find").map(|t| t.name), Some("things_find"));
+        assert!(tool("alarm_definitions").is_none() && tool("definitions_alarm_list").is_none());
     }
 
     #[tokio::test]
@@ -886,5 +1063,95 @@ mod tests {
         let unread = json!({ "cameras": [], "groups": [], "groupsUnread": true });
         let inside = Inside(axum::Router::new().route("/api/viewing/cameras", axum::routing::get(move || async move { axum::Json(unread) })));
         assert!(matches!(run(&inside, &asker(), "page_group_open", &json!({ "group": "g1" })).await, Outcome::Page(_)));
+    }
+
+    #[tokio::test]
+    async fn a_page_tool_takes_the_whole_name_of_the_one_thing_called_so() {
+        const YARD: &str = "11111111-1111-1111-1111-111111111111";
+        // The search: what holds the words, and for "yrad" the one called nearly so.
+        let found = |axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
+            let asked = q.get("q").map(|q| q.to_lowercase()).unwrap_or_default();
+            let all = [json!({ "kind": "map", "id": YARD, "name": "Yard " }), json!({ "kind": "map", "id": "m2", "name": "Yard north" })];
+            let things: Vec<&Value> = all.iter().filter(|t| t["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&asked))).collect();
+            let similar: &[Value] = if asked == "yrad" { &all[..1] } else { &[] };
+            axum::Json(json!({ "things": things, "similar": similar }))
+        };
+        let maps = || async { axum::Json(json!({ "items": [{ "id": YARD, "name": "Yard " }, { "id": "m2", "name": "Yard north" }] })) };
+        let inside = Inside(axum::Router::new().route("/api/find", axum::routing::get(found)).route("/api/viewing/maps", axum::routing::get(maps)));
+        match run(&inside, &asker(), "page_map_open", &json!({ "map": "yard" })).await {
+            Outcome::Page(page) => assert_eq!(page["args"]["map"], json!(YARD)),
+            _ => panic!("the map was not shown"),
+        }
+        // The only one that holds the words, and the only one called nearly so.
+        for (said, id) in [("north", "m2"), (" Yrad", YARD)] {
+            match run(&inside, &asker(), "page_map_open", &json!({ "map": said })).await {
+                Outcome::Page(page) => assert_eq!(page["args"]["map"], json!(id), "{said}"),
+                _ => panic!("the map {said} was not shown"),
+            }
+        }
+        // Several hold the words and none is called so: they are named with their ids. Nothing does: the tool refuses
+        // what is not there, and where it has no list of its own this does.
+        match run(&inside, &asker(), "page_map_open", &json!({ "map": "Yar" })).await {
+            Outcome::Refused(said) => assert_eq!(said, format!("Nothing was shown: 2 fit Yar: Yard  ({YARD}); Yard north (m2). Call again with the id of the one the person named, or ask them which one.")),
+            _ => panic!("one of two was picked"),
+        }
+        assert!(matches!(run(&inside, &asker(), "page_map_open", &json!({ "map": "Harbour" })).await, Outcome::Refused(_)));
+        match run(&inside, &asker(), "page_config_open", &json!({ "kind": "role", "id": "Guards" })).await {
+            Outcome::Refused(said) => assert_eq!(said, "Nothing was shown: there is no role called Guards. Look it up with things_find."),
+            _ => panic!("a role nobody has was opened"),
+        }
+    }
+
+    #[test]
+    fn a_search_says_first_what_to_do_and_a_list_how_many_it_holds() {
+        let note = |mut answer: Value| {
+            noted(&mut answer);
+            (answer.as_object().and_then(|o| o.keys().next().cloned()), answer["note"].as_str().map(|n| n.chars().take(22).collect::<String>()))
+        };
+        let thing = json!({ "id": "a" });
+        assert_eq!(note(json!({ "things": [thing, thing], "total": 9, "several": true })), (Some("note".into()), Some("9 fit and none is call".into())));
+        assert_eq!(note(json!({ "things": [], "similar": [thing] })).1.unwrap(), "Nothing has this name.");
+        assert!(note(json!({ "things": [], "similar": [thing, thing] })).1.unwrap().starts_with("Nothing has this name"));
+        assert_eq!(note(json!({ "things": [], "switchedOff": 3 })).1.unwrap(), "Nothing that is switch");
+        assert_eq!(note(json!({ "things": [thing], "switchedOff": 3 })).1, None);
+        assert_eq!(note(json!({ "things": [] })).1, None);
+        assert_eq!(note(json!({ "things": [], "more": false, "total": 0 })).1.unwrap(), "Nothing has this name ");
+        // Not read yet: no figure is put first.
+        let mut early = json!({ "ready": false, "counts": { "enabled": 0, "disabled": 0 } });
+        in_use(&mut early);
+        assert!(early["note"].is_null());
+        let rows = rows_as_texts(json!({ "items": [{ "kind": "user", "id": "S-1-5", "note": "Ann" }, "camera:c1", { "id": "x" }], "groups": [{ "title": "t", "rows": [{ "kind": "page", "id": "idp" }] }] }));
+        assert_eq!(rows, json!({ "items": ["user:S-1-5|Ann", "camera:c1", { "id": "x" }], "groups": [{ "title": "t", "rows": ["page:idp"] }] }));
+        let mut status = json!({ "at": "t", "ready": true, "counts": { "cameras": 169, "enabled": 13, "disabled": 156 } });
+        in_use(&mut status);
+        assert!(status.as_object().unwrap().keys().next().unwrap() == "note" && status["note"].as_str().unwrap().starts_with("13 cameras are in use"));
+        let count = |mut answer: Value| {
+            counted(&mut answer);
+            answer["count"].clone()
+        };
+        assert_eq!(count(json!({ "items": [1, 2, 3] })), json!(3));
+        // Not where it is a part, counted already, or more than one list.
+        for answer in [json!({ "items": [1], "more": true }), json!({ "items": [1], "total": 7 }), json!({ "a": [1], "b": [2] }), json!([1, 2])] {
+            assert_eq!(count(answer), Value::Null);
+        }
+        assert_eq!(count(json!({ "items": [1], "count": 9 })), json!(9));
+    }
+
+    #[tokio::test]
+    async fn a_name_given_as_an_id_is_not_said_to_be_gone() {
+        let gone = || async { (axum::http::StatusCode::NOT_FOUND, axum::Json(json!({ "error": "The role no longer exists" }))) };
+        let inside = Inside(axum::Router::new().route("/api/users/{sid}/roles", axum::routing::get(gone)).route("/api/licenses", axum::routing::get(gone)));
+        let said = |name: &'static str, args: Value| {
+            let inside = inside.clone();
+            async move {
+                match run(&inside, &asker(), name, &args).await {
+                    Outcome::Refused(said) => said,
+                    _ => panic!("{name} was not refused"),
+                }
+            }
+        };
+        assert_eq!(said("user_roles_list", json!({ "sid": "Anna" })).await, format!("The role no longer exists. {NOT_AN_ID}"));
+        // A tool that takes no id says what the route said.
+        assert_eq!(said("license_get", json!({})).await, "The role no longer exists");
     }
 }

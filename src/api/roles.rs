@@ -18,13 +18,30 @@ async fn shown_directory(app: &AppState, me: &Me) -> Result<(Vec<UserRef>, Vec<M
 
 /// The members of one role: for whom `GET /api/data` is too large.
 pub(super) async fn role_members(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
-    let role_id = role_id(&id)?;
     let (users, roles, memberships) = shown_directory(&app, &me).await?;
-    let role = roles.into_iter().find(|r| r.id.eq_ignore_ascii_case(&role_id)).ok_or_else(|| not_found("The role"))?;
+    // By its id, or by its whole name when one role has it: a small model passes the name. It is only compared, never sent on.
+    let asked = id.trim();
+    let by_name = || {
+        let mut named = roles.iter().filter(|r| r.name.to_lowercase() == asked.to_lowercase());
+        named.next().filter(|_| named.next().is_none())
+    };
+    // Or the one role called nearly so: a name typed with a mistake (`find::near`).
+    let nearly = || {
+        let typed = asked.to_lowercase();
+        let typed = find::tokens(&typed);
+        let mut close: Vec<(usize, &_)> = roles.iter().filter_map(|r| Some((find::near(&r.name.to_lowercase(), &typed)?, r))).collect();
+        close.sort_by_key(|c| c.0);
+        match close.as_slice() {
+            [one] => Some(one.1),
+            [first, second, ..] if first.0 < second.0 => Some(first.1),
+            _ => None,
+        }
+    };
+    let role = roles.iter().find(|r| r.id.eq_ignore_ascii_case(asked)).or_else(by_name).or_else(nearly).ok_or_else(|| not_found("The role"))?;
     let in_it: HashSet<String> = memberships.into_iter().filter(|m| m.role_id.eq_ignore_ascii_case(&role.id)).map(|m| m.sid.to_uppercase()).collect();
     // The users come sorted by name.
     let members: Vec<Value> = users.into_iter().filter(|u| in_it.contains(&u.sid.to_uppercase())).map(|u| json!({ "sid": u.sid, "name": u.display_name, "account": u.account, "kind": u.kind })).collect();
-    Ok(Json(json!({ "role": { "id": role.id, "name": role.name }, "members": members })))
+    Ok(Json(json!({ "role": { "id": role.id, "name": role.name }, "count": members.len(), "members": members })))
 }
 
 /// The roles of one user. The SID is only compared, never sent to Milestone.

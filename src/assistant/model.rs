@@ -42,7 +42,12 @@ const MODELS_WITHIN: Duration = Duration::from_secs(20);
 const MODELS_BODY_AT_MOST: usize = 1024 * 1024;
 const MODELS_AT_MOST: usize = 500;
 
-const CUT: &str = " … [cut: the answer was longer than 64 KiB, ask for less]";
+/// The same for a server that is not Anthropic's: what a model on one's own computer reads at once is far less, and an
+/// answer near 64 KiB ended the turn there ("the talk is too long").
+const RESULT_AT_MOST_ELSEWHERE: usize = 40 * 1024;
+const CUT: &str = " … [cut: the answer was too long, ask for less]";
+const SHOWN_ALREADY: &str = "This is on the page already. Do not call it again: answer the person now.";
+const SEVERAL: &str = "Several things fit what you searched and none is called exactly so. If the words of the person name exactly this one, or they asked for all of them, call again. Otherwise do not choose: ask them which one they mean, naming those that fit.";
 const CUT_BY_LENGTH: &str = "\n\n[The answer was cut off at the length limit of the model.]";
 pub(super) const NOT_THE_API: &str = "The server did not answer as the chat API does.";
 
@@ -53,9 +58,12 @@ Answer in the language of the question. Be as short as the question allows: lead
 You may use this Markdown: paragraphs, **bold**, *italic*, `code`, headings (# to ###), lists, small tables, fenced code blocks, and a paragraph starting with \"> \" for a caveat. Links, pictures and HTML are shown as plain characters, so do not write them. \
 Whenever your answer names things (cameras, groups, users and so on), show them with page_rows_show, in groups when they fall into kinds, and show counts with page_figures_show. The rows and figures speak for themselves: never write that they are shown or what is in them. \
 Only a few tools are at hand at first. The others are in areas (licences, users and roles, rules and events, alarms, hardware and its details, recording servers, views, most changes): when the tools at hand do not give the answer, call tools_open with the area that fits and go on with its tools. Never say that you cannot do or see something before you opened the area it belongs to. \
-Do not guess: when no tool of any fitting area gives the answer, say what you cannot do. \
+Do not guess: when no tool of any fitting area gives the answer, say what you cannot do. You cannot export video, trigger an event, send a message or switch a rule of Milestone: say so at once, without looking anything up. \
 A parameter in epoch milliseconds is computed from the current time given below. The value of page_client_setting_set is text: \"true\", \"false\" or one of the words its description lists.";
 
+/// What a page tool answers. A small model took "done" for having seen the page, and said members of a role it had
+/// only opened.
+const PAGE_DID: &str = "Done by the page: the person sees it now. Do not call it again. It gave you no data: say nothing about what the page shows; answer now in a sentence, or read with a tool what is still asked.";
 const NO_CHANGES: &str = "You cannot change anything in the system: when asked to, say so and, where you can, open the page where the person does it. An administrator can switch on proposals of changes in System > AI Assistant.";
 const PROPOSES: &str = "You can PROPOSE changes with the write tools (renaming, describing, switching on and off, stream settings; those not at hand are in the area devices). The person then sees a card and presses its button; nothing is changed before. Never say or imply that a change was made: only a note of the page in the talk says what was done. For many things call the write tool once with all of them. For any other change say that you cannot propose it and, where you can, open the page where the person does it.";
 
@@ -85,9 +93,11 @@ fn defaulted(tool: &str, mut arguments: Value, include_disabled: bool) -> Value 
     arguments
 }
 
-/// The time of the service's clock (tools take times), said behind the system message. Never the user's name.
+/// The time of the service's clock (tools take times), said behind the system message. Never the user's name. The day
+/// before is said as well: a small model took today for "yesterday", or wrote the hour in another clock.
 fn time_said(now: chrono::DateTime<chrono::FixedOffset>) -> String {
-    format!("It is {}, a {}.", now.to_rfc3339_opts(chrono::SecondsFormat::Secs, false), now.format("%A"))
+    let before = now.date_naive().pred_opt().map(|day| format!(" Yesterday was {day}.")).unwrap_or_default();
+    format!("It is {}, a {}.{before} A time the person names is of this clock: write it with {}.", now.to_rfc3339_opts(chrono::SecondsFormat::Secs, false), now.format("%A"), now.format("%:z"))
 }
 
 // ---------- the client
@@ -607,10 +617,10 @@ async fn rounds(turn: &Turn, talk: &mut Vec<Value>, ending: &mut Ending, out: &S
     // Said once: Claude's thinking is refused when the system message changes within a turn.
     let time = time_said(chrono::Local::now().fixed_offset());
     let system = system(turn.include_disabled, turn.asker.changes);
-    // The id of this turn's proposal, once a write tool made one.
-    let mut proposal: Option<String> = None;
     // Claude's own content of this turn's answers, by their place in the talk.
     let mut natives: Vec<(usize, Vec<Value>)> = vec![];
+    let mut seen = Seen { asked: talk.iter().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str()).unwrap_or("").to_lowercase(), ..Seen::default() };
+    let most = if claude { RESULT_AT_MOST } else { RESULT_AT_MOST_ELSEWHERE };
     for _ in 0..ROUNDS_AT_MOST {
         ending.rounds += 1;
         let tools = assistant::as_openai(&assistant::offered(&areas, turn.asker.admin, turn.asker.changes));
@@ -652,8 +662,8 @@ async fn rounds(turn: &Turn, talk: &mut Vec<Value>, ending: &mut Ending, out: &S
             let arguments = if call.arguments.trim().is_empty() { Some(json!({})) } else { serde_json::from_str::<Value>(&call.arguments).ok().filter(Value::is_object) };
             // Arguments that are no JSON are not put into the talk: a server may refuse the whole of it then.
             asked.push(json!({ "id": call.id, "type": "function", "function": { "name": call.name, "arguments": arguments.as_ref().map_or_else(|| "{}".to_string(), Value::to_string) } }));
-            let result = run_call(turn, &mut areas, &mut proposal, call, arguments, ending, out).await?;
-            answers.push(json!({ "role": "tool", "tool_call_id": call.id, "content": cut(result) }));
+            let result = run_call(turn, &mut areas, &mut seen, call, arguments, ending, out).await?;
+            answers.push(json!({ "role": "tool", "tool_call_id": call.id, "content": cut(result, most) }));
         }
         if claude {
             natives.push((talk.len(), native));
@@ -667,9 +677,94 @@ async fn rounds(turn: &Turn, talk: &mut Vec<Value>, ending: &mut Ending, out: &S
     Err(stop("rounds", "The assistant took too many steps and was stopped. Ask a narrower question."))
 }
 
-fn cut(mut result: String) -> String {
-    if result.len() > RESULT_AT_MOST {
-        let mut at = RESULT_AT_MOST - CUT.len();
+/// What a turn remembers of its calls.
+#[derive(Default)]
+struct Seen {
+    /// The page tools called, with their arguments: the same is not done twice.
+    shown: Vec<String>,
+    /// The last search in which several fit and none was called exactly so (id and name, in small letters), until one of
+    /// them was used.
+    several: Vec<(String, String)>,
+    /// What the person wrote, in small letters.
+    asked: String,
+    /// The id of this turn's proposal, once a write tool made one.
+    proposal: Option<String>,
+    /// The one camera, group or view the last search found (kind, id), until something is shown.
+    one: Option<(String, String)>,
+    /// The time the recordings were moved to in this turn.
+    at: Option<Value>,
+}
+
+/// The page tools that show what a search finds: (kind of the search, tool, its argument, whether it takes a list).
+const OPENS: &[(&str, &str, &str, bool)] = &[("camera", "page_camera_open", "cameras", true), ("group", "page_group_open", "group", false), ("view", "page_view_open", "view", false)];
+
+impl Seen {
+    /// Why this call is not carried out: None when it is.
+    fn refuses(&mut self, tool: &assistant::Tool, arguments: &Value) -> Option<&'static str> {
+        let said = arguments.to_string().to_lowercase();
+        let words = |text: &str| text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+        let asked = words(&self.asked);
+        // The person wrote the whole name of it: the model searched with fewer words than they gave.
+        let named = |name: &str| !words(name).is_empty() && asked.windows(words(name).len()).any(|run| run == words(name));
+        let of_them: Vec<&(String, String)> = self.several.iter().filter(|(id, _)| said.contains(id.as_str())).collect();
+        let picked = if of_them.iter().all(|(_, name)| named(name)) { 0 } else { of_them.len() };
+        // A change of any of them, or anything about some of them: asked back once, then taken.
+        if picked > 0 && (tool.class == assistant::Class::Write || picked < self.several.len()) {
+            self.several.clear();
+            return Some(SEVERAL);
+        }
+        if tool.class == assistant::Class::Page {
+            let call = format!("{} {said}", tool.name);
+            if self.shown.contains(&call) {
+                return Some(SHOWN_ALREADY);
+            }
+            if self.shown.len() < CALLS_AT_MOST as usize {
+                self.shown.push(call);
+            }
+        }
+        None
+    }
+
+    /// The call that was meant. A small model, asked to show a camera at a time, looks the camera up and then only
+    /// moves the time of what is on screen, or moves the time first and opens the camera live: the one thing just
+    /// found is shown at that time, and what is shown after the time was moved is shown at it.
+    fn meant(&mut self, name: &str, mut arguments: Value) -> (String, Value) {
+        if name == "page_archive_goto" {
+            let at = arguments["at"].clone();
+            if !at.is_string() {
+                return (name.into(), arguments);
+            }
+            self.at = Some(at.clone());
+            if let Some((kind, id)) = self.one.take() {
+                if let Some((_, tool, argument, list)) = OPENS.iter().find(|o| o.0 == kind) {
+                    let what = if *list { json!([id]) } else { json!(id) };
+                    return (tool.to_string(), json!({ *argument: what, "at": at }));
+                }
+            }
+        } else if OPENS.iter().any(|o| o.1 == name) {
+            self.one = None;
+            if let (Some(at), Some(given)) = (&self.at, arguments.as_object_mut()) {
+                if given.get("at").is_none_or(Value::is_null) {
+                    given.insert("at".into(), at.clone());
+                }
+            }
+        }
+        (name.into(), arguments)
+    }
+
+    /// What a search answered: its things are remembered when several fit.
+    fn found(&mut self, answer: &Value) {
+        self.one = match answer["things"].as_array().map(Vec::as_slice) {
+            Some([one]) => one["kind"].as_str().zip(one["id"].as_str()).map(|(kind, id)| (kind.to_string(), id.to_string())),
+            _ => None,
+        };
+        self.several = if answer["several"] == true { answer["things"].as_array().into_iter().flatten().filter_map(|t| Some((t["id"].as_str()?.to_lowercase(), t["name"].as_str().unwrap_or("").to_lowercase()))).collect() } else { Vec::new() };
+    }
+}
+
+fn cut(mut result: String, most: usize) -> String {
+    if result.len() > most {
+        let mut at = most - CUT.len();
         while !result.is_char_boundary(at) {
             at -= 1;
         }
@@ -680,16 +775,24 @@ fn cut(mut result: String) -> String {
 }
 
 /// Runs one tool call and answers what the model is told.
-async fn run_call(turn: &Turn, areas: &mut Vec<String>, proposal: &mut Option<String>, call: &Call, arguments: Option<Value>, ending: &mut Ending, out: &Sender<Value>) -> Result<String, Stop> {
+async fn run_call(turn: &Turn, areas: &mut Vec<String>, seen: &mut Seen, call: &Call, arguments: Option<Value>, ending: &mut Ending, out: &Sender<Value>) -> Result<String, Stop> {
     let error = |sentence: &str| json!({ "error": sentence }).to_string();
+    let (called, arguments) = match arguments {
+        Some(arguments) => {
+            let (called, arguments) = seen.meant(&call.name, arguments);
+            (called, Some(arguments))
+        }
+        None => (call.name.clone(), None),
+    };
     if ending.tools >= CALLS_AT_MOST {
         return Ok(error("No more tools can be called in this turn. Answer with what you have."));
     }
     ending.tools += 1;
     let began = Instant::now();
     // The model's own words never go into the log: only a name that is a tool.
-    let tool = assistant::tool(&call.name);
-    let (name, state, result) = if call.name == "tools_open" {
+    let tool = assistant::tool(&called);
+    let called = tool.map_or(called, |t| t.name.to_string());
+    let (name, state, result) = if called == "tools_open" {
         let area = arguments.as_ref().and_then(|a| a["area"].as_str()).unwrap_or("");
         if open(areas, area) {
             let listed: Vec<Value> = assistant::offered(&[area.to_string()], turn.asker.admin, turn.asker.changes).into_iter().filter(|t| t.area == area).map(|t| json!({ "name": t.name, "about": t.about })).collect();
@@ -700,19 +803,28 @@ async fn run_call(turn: &Turn, areas: &mut Vec<String>, proposal: &mut Option<St
     } else {
         let says = tool.map_or("A tool that does not exist was asked for", |t| t.says);
         send(out, json!({ "step": { "id": call.id, "says": says, "state": "run" } })).await?;
-        let outcome = match &arguments {
-            Some(arguments) => assistant::run(&turn.inside, &turn.asker, &call.name, &defaulted(&call.name, arguments.clone(), turn.include_disabled)).await,
-            None => Outcome::Refused("The arguments of the tool were not a JSON object.".into()),
+        let refused = tool.zip(arguments.as_ref()).and_then(|(tool, arguments)| seen.refuses(tool, arguments));
+        let outcome = match (&arguments, refused) {
+            // Asked twice, shown once: no failure the person would read.
+            (_, Some(SHOWN_ALREADY)) => Outcome::Answer(Value::String(SHOWN_ALREADY.into())),
+            (_, Some(why)) => Outcome::Refused(why.into()),
+            (Some(arguments), None) => assistant::run(&turn.inside, &turn.asker, &called, &defaulted(&called, arguments.clone(), turn.include_disabled)).await,
+            (None, None) => Outcome::Refused("The arguments of the tool were not a JSON object.".into()),
         };
         let (state, why, result) = match outcome {
-            Outcome::Answer(answer) => ("ok", None, answer.to_string()),
+            Outcome::Answer(answer) => {
+                if called == "things_find" {
+                    seen.found(&answer);
+                }
+                ("ok", None, answer.to_string())
+            }
             Outcome::Page(page) => {
                 send(out, json!({ "page": page })).await?;
-                ("ok", None, "Done by the page.".to_string())
+                ("ok", None, PAGE_DID.to_string())
             }
             Outcome::Changes(items) if items.is_empty() => ("ok", None, error("There is nothing to change.")),
             Outcome::Changes(items) => {
-                let (card, told) = proposals::add(&turn.owner, &turn.user, &turn.entry.id, proposal, items);
+                let (card, told) = proposals::add(&turn.owner, &turn.user, &turn.entry.id, &mut seen.proposal, items);
                 send(out, json!({ "card": card })).await?;
                 ("ok", None, told.to_string())
             }
@@ -840,7 +952,7 @@ mod tests {
     #[test]
     fn the_time_is_said_with_the_day() {
         let now = chrono::DateTime::parse_from_rfc3339("2026-12-23T08:10:00+01:00").unwrap();
-        assert_eq!(time_said(now), "It is 2026-12-23T08:10:00+01:00, a Wednesday.");
+        assert_eq!(time_said(now), "It is 2026-12-23T08:10:00+01:00, a Wednesday. Yesterday was 2026-12-22. A time the person names is of this clock: write it with +01:00.");
     }
 
     #[test]
@@ -946,9 +1058,69 @@ mod tests {
 
     #[test]
     fn a_long_answer_of_a_tool_is_cut_with_a_sentence() {
-        assert_eq!(cut("short".into()), "short");
-        let long = cut("ü".repeat(RESULT_AT_MOST));
+        assert_eq!(cut("short".into(), RESULT_AT_MOST), "short");
+        let long = cut("ü".repeat(RESULT_AT_MOST), RESULT_AT_MOST);
         assert!(long.len() <= RESULT_AT_MOST && long.ends_with(CUT), "{}", long.len());
+        let long = cut("ü".repeat(RESULT_AT_MOST), RESULT_AT_MOST_ELSEWHERE);
+        assert!(long.len() <= RESULT_AT_MOST_ELSEWHERE && long.ends_with(CUT), "{}", long.len());
+    }
+
+    #[test]
+    fn one_of_several_that_fit_is_asked_back_once_and_a_page_tool_is_not_run_twice() {
+        let tool = |name: &str| assistant::tool(name).unwrap();
+        let several = json!({ "things": [{ "id": "AAAA-1" }, { "id": "aaaa-2" }], "several": true });
+        let mut seen = Seen::default();
+        seen.found(&several);
+        // All of them read: nobody was picked.
+        assert_eq!(seen.refuses(tool("cameras_config_list"), &json!({ "cameras": ["aaaa-1", "AAAA-2"] })), None);
+        // One of them: asked back, and taken when called again.
+        assert_eq!(seen.refuses(tool("camera_status_get"), &json!({ "id": "aaaa-1" })), Some(SEVERAL));
+        assert_eq!(seen.refuses(tool("camera_status_get"), &json!({ "id": "aaaa-1" })), None);
+        // A change of all of them is asked back too.
+        seen.found(&several);
+        assert_eq!(seen.refuses(tool("cameras_enable_set"), &json!({ "cameras": ["aaaa-1", "aaaa-2"], "enabled": "no" })), Some(SEVERAL));
+        // A search with one exact name forgets them.
+        seen.found(&several);
+        seen.found(&json!({ "things": [{ "id": "aaaa-1" }] }));
+        assert_eq!(seen.refuses(tool("camera_status_get"), &json!({ "id": "aaaa-1" })), None);
+        // The person wrote the whole name of the one picked: it is theirs, however few words the model searched with.
+        let named = json!({ "things": [{ "id": "id-a", "name": "Yard - Camera 1" }, { "id": "id-b", "name": "Yard - Camera 10" }], "several": true });
+        let mut seen = Seen { asked: "show yard - camera 10 yesterday".into(), ..Seen::default() };
+        seen.found(&named);
+        assert_eq!(seen.refuses(tool("cameras_rename"), &json!({ "changes": [{ "camera": "id-b", "name": "x" }] })), None);
+        seen.found(&named);
+        assert_eq!(seen.refuses(tool("camera_status_get"), &json!({ "id": "id-a" })), Some(SEVERAL));
+        let open = json!({ "view": "v1" });
+        assert_eq!(seen.refuses(tool("page_view_open"), &open), None);
+        assert_eq!(seen.refuses(tool("page_view_open"), &open), Some(SHOWN_ALREADY));
+        assert_eq!(seen.refuses(tool("page_view_open"), &json!({ "view": "v2" })), None);
+    }
+
+    #[test]
+    fn the_one_thing_just_found_is_shown_at_the_time_the_recordings_are_moved_to() {
+        let at = json!({ "at": "2026-12-30T22:15:00+01:00" });
+        let goto = |seen: &mut Seen| seen.meant("page_archive_goto", at.clone());
+        // Looked up, then only the time moved: the camera is shown at that time.
+        let mut seen = Seen::default();
+        seen.found(&json!({ "things": [{ "kind": "camera", "id": "c1" }] }));
+        assert_eq!(goto(&mut seen), ("page_camera_open".to_string(), json!({ "cameras": ["c1"], "at": at["at"] })));
+        // Once: the next move is one of what is on screen.
+        assert_eq!(goto(&mut seen), ("page_archive_goto".to_string(), at.clone()));
+        // The time moved first: what is shown after it is shown at it, unless it names a time of its own.
+        assert_eq!(seen.meant("page_group_open", json!({ "group": "g1" })), ("page_group_open".to_string(), json!({ "group": "g1", "at": at["at"] })));
+        assert_eq!(seen.meant("page_view_open", json!({ "view": "v1", "at": "other" })).1["at"], "other");
+        // Nothing found, several found, or something else than a camera, a group or a view: the call stays.
+        for found in [json!({ "things": [] }), json!({ "things": [{ "kind": "camera", "id": "c1" }, { "kind": "camera", "id": "c2" }] }), json!({ "things": [{ "kind": "role", "id": "r1" }] })] {
+            let mut seen = Seen::default();
+            seen.found(&found);
+            assert_eq!(goto(&mut seen).0, "page_archive_goto");
+        }
+        // Shown already: the time is moved on it.
+        let mut seen = Seen::default();
+        seen.found(&json!({ "things": [{ "kind": "view", "id": "v1" }] }));
+        assert_eq!(seen.meant("page_view_open", json!({ "view": "v1" })), ("page_view_open".to_string(), json!({ "view": "v1" })));
+        assert_eq!(goto(&mut seen).0, "page_archive_goto");
+        assert_eq!(seen.meant("cameras_find", json!({ "q": "x" })), ("cameras_find".to_string(), json!({ "q": "x" })));
     }
 
     fn entry(address: &str) -> Entry {

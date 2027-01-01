@@ -500,7 +500,7 @@ pub fn add(owner: &str, user: &str, entry: &str, id: &mut Option<String>, items:
     let card = json!({ "id": key, "title": title(&proposal.items), "items": proposal.items.iter().map(Item::view).collect::<Vec<_>>(), "can": can, "cannot": cannot, "until": proposal.until_said });
     let why: Vec<String> = proposal.items.iter().filter_map(|i| i.cannot.as_ref().map(|why| format!("{}: {why}", i.name))).take(TOLD_AT_MOST).collect();
     let mut told = json!({
-        "card": format!("A card with {} is shown to the person. Nothing is changed until they press its button. Do not say it was done and do not describe the card.", crate::models::counted(can, "change")),
+        "card": format!("A card with {} is shown to the person. Nothing is changed until they press its button. Do not write that anything was renamed, switched or changed, and do not describe the card: answer only that the change is prepared and that they can check the card and accept it.", crate::models::counted(can, "change")),
         "cannot": cannot,
     });
     if !why.is_empty() {

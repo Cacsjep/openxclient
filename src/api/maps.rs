@@ -507,11 +507,26 @@ pub(super) async fn put_in(app: &App, me: &Me, ids: &[Uuid]) -> Result<(), ApiEr
 /// `GET /api/viewing/maps`: the maps this user sees, without their items.
 pub async fn seen(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     not_too_often(&me.user, "maps shown", SHOWN_A_MINUTE)?;
-    let roles = roles_of(&app, &me).await?;
+    let items: Vec<Value> = heads_seen(&app, &me).await?.into_iter().map(|(id, name, kind)| json!({ "id": id, "name": name, "kind": kind })).collect();
+    Ok(Json(json!({ "items": items })))
+}
+
+/// The maps this user sees: id, name and kind.
+async fn heads_seen(app: &App, me: &Me) -> Result<Vec<(Uuid, String, String)>, ApiError> {
+    let roles = roles_of(app, me).await?;
     let store = app.store.clone();
     let heads = tokio::task::spawn_blocking(move || store.map_heads()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The maps could not be read"))?;
-    let items: Vec<Value> = heads.into_iter().filter(|(_, _, _, of)| shares(&roles, of)).map(|(id, name, kind, _)| json!({ "id": id, "name": name, "kind": kind })).collect();
-    Ok(Json(json!({ "items": items })))
+    Ok(heads.into_iter().filter(|(_, _, _, of)| shares(&roles, of)).map(|(id, name, kind, _)| (id, name, kind)).collect())
+}
+
+/// Of the maps this user sees, those that hold the camera. Whether the user may see the camera is asked by the caller:
+/// `for_viewer` leaves out no other. The stored items are enough, as `seen_one` only moves them, and asking it for every
+/// map would ask Milestone for each geographic one.
+pub(super) async fn with_camera(app: &App, me: &Me, camera: &str) -> Result<Vec<(Uuid, String, String)>, ApiError> {
+    let heads = heads_seen(app, me).await?;
+    let (store, camera) = (app.store.clone(), camera.to_string());
+    let holds = move |id: Uuid| store.map(id).is_some_and(|m| m.items["cameras"].as_array().into_iter().flatten().any(|c| c["camera"].as_str().is_some_and(|c| c.eq_ignore_ascii_case(&camera))));
+    tokio::task::spawn_blocking(move || heads.into_iter().filter(|(id, ..)| holds(*id)).collect::<Vec<_>>()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The maps could not be read"))
 }
 
 /// The map this user asks for, with their roles: 404 when it is gone, 403 when it is not shared with them.

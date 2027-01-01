@@ -21,7 +21,7 @@ const fn write(name: &'static str, says: &'static str, path: &'static str, takes
 }
 
 /// A read offered in every request.
-const fn always(tool: Tool) -> Tool {
+pub(super) const fn always(tool: Tool) -> Tool {
     Tool { core: true, ..tool }
 }
 
@@ -54,7 +54,7 @@ pub static TOOLS: &[Tool] = &[
             DISABLED,
         ],
         &[],
-        "Finds things by name and gives their kind, id, name, where they are and state. The way from a name a person says to the id other tools need; with kinds and no words it lists a kind. `otherKinds`: nothing of the kinds asked for has the name, these of other kinds do.",
+        "Finds things by name and gives their kind, id, name, where they are (`where`: of a camera or device its hardware, with the id of that hardware in `whereId`; of a hardware its recording server) and, when switched off, that state; not whether a camera is online. `total`: how many have the name, also when the answer holds fewer: answer \"how many\" with it. The way from a name a person says to the id other tools need; with kinds and no words it lists a kind, and `total` is how many there are of it (\"how many roles\": kinds role, no words). `note`: read it first and do as it says. `otherKinds`: nothing of the kinds asked for has the name, these of other kinds do. `similar`: nothing has the name, these are called nearly so (a typing mistake). `several`: more than one fits and none is called exactly so: ask the person which one is meant, or show them all; never pick one. A device that is switched off is in the answer only when its whole name was typed and no working one is called so (state disabled); `switchedOff`: so many others with the name are switched off and left out: call again with disabled: \"yes\" when they are asked for.",
     )),
     always(read(
         "cameras_config_list", "devices", "Streams of the cameras read", "/api/streams",
@@ -66,7 +66,7 @@ pub static TOOLS: &[Tool] = &[
             DISABLED,
         ],
         &[],
-        "The configured streams of cameras: codec, frames per second, resolution, which stream is live or recorded, enabled. Without cameras or group all the person sees, in parts while `more` is true. A camera with `error` could not be read, or not wholly: say that of it, never that it has no codec, frame rate or resolution. Slow on a large system: ask for what is needed.",
+        "The configured streams of cameras: codec, frames per second, resolution, which stream is live or recorded, enabled. It says nothing about whether a camera is online: camera_status_get does. Without cameras or group all the person sees, in parts while `more` is true. A camera with `error` could not be read, or not wholly: say that of it, never that it has no codec, frame rate or resolution. Slow on a large system: ask for what is needed.",
     )),
     // ---------- changes: proposed, never made by the model
     always(write(
@@ -105,7 +105,7 @@ pub static TOOLS: &[Tool] = &[
         "Proposes to switch microphones, speakers, metadata devices, inputs or outputs on or off. Nothing changes until the person accepts the card.",
     )),
     // ---------- cameras, hardware, devices
-    read(
+    always(read(
         "cameras_find", "devices", "Camera status read", "/api/status/devices",
         &[
             param("recorder", Query, Id, false, "Only the cameras of this recording server"),
@@ -114,20 +114,20 @@ pub static TOOLS: &[Tool] = &[
             param("q", Query, Text, false, "Words in the camera, hardware or recording server name"),
             param("sort", Query, OneOf(&["name", "state"]), false, "Order of the rows"),
             PAGE_NO,
-            param("take", Query, Whole, false, "Rows of a page, 1 to 200, 16 when left out"),
+            param("take", Query, Whole, false, "Rows of a page, 1 to 200, 16 when left out; more than 50 may be too much to read"),
         ],
         &["address"],
-        "Cameras with their state and why, whether they record, and the figures of the running stream (codec, width, height, fps, bytes per second; null without figures). `total` says how many there are; read further pages. Figures as of `at`; when old or empty, say so.",
-    ),
-    read(
+        "Cameras with their state and why, whether they record, and the figures of the running stream (codec, width, height, fps, bytes per second; null without figures). `total` says how many there are; read further pages. Figures as of `at`; when old or empty, say so. The one place for which cameras are online or offline: pass the state. Not for which cameras have a codec, a resolution or a frame rate as configured (cameras_config_list), nor for which cameras are PTZ cameras (viewing_cameras_list in the area viewing).",
+    )),
+    always(read(
         "camera_status_get", "devices", "Status of the camera read", "/api/status/devices/{id}",
         &[
             param("id", Path, Id, true, "Camera id, from things_find"),
             param("fresh", Query, OneOf(&["1"]), false, "Ask the recording server now"),
         ],
         &["address"],
-        "State of one camera, as cameras_find gives it. An error that it is not known (yet) means the service has not read it or the person may not see it.",
-    ),
+        "State of one camera, as cameras_find gives it: use it for whether a camera is online, offline or recording. An error that it is not known (yet) means the service has not read it or the person may not see it.",
+    )),
     read(
         "camera_get", "devices", "Camera settings read", "/api/cameras/{id}",
         &[
@@ -148,11 +148,11 @@ pub static TOOLS: &[Tool] = &[
         &["address"],
         "All hardware (the physical devices cameras belong to) with name, model, whether enabled and the ids of its cameras. The one place for the model name across many. Not paged: filter by the text yourself.",
     ),
-    read(
+    always(read(
         "hardware_get", "devices", "Hardware read", "/api/hardware/{id}",
         ID, DEVICE_HIDE,
-        "One hardware with its driver, model, firmware and serial settings and its devices. Slow: ask for one. Ids come from things_find.",
-    ),
+        "One hardware with its driver, model, firmware and serial settings and its devices: use it for the model or the firmware of a hardware. The serial number is the device's own: nothing is known of a lens. Slow: ask for one. Ids come from things_find (kind hardware).",
+    )),
     read(
         "hardware_devices_list", "devices", "Devices of the hardware read", "/api/hardware/{id}/devices",
         ID, &[],
@@ -189,11 +189,11 @@ pub static TOOLS: &[Tool] = &[
         &[],
         "The group tree of one kind of device with the devices in each group. Answers which cameras are in a group.",
     ),
-    read(
+    always(read(
         "license_devices_get", "devices", "Device licences read", "/api/licenses/devices",
         &[], &[],
-        "Device licences: used, free, in grace, not licensed, with warnings. `known: false` means they could not be read.",
-    ),
+        "Device licences: used, free, in grace, not licensed, with warnings: use it for how many licences are in use or free. `known: false` means they could not be read.",
+    )),
     read(
         "tasks_list", "devices", "Running tasks read", "/api/tasks",
         &[], &[],
@@ -250,13 +250,13 @@ pub static TOOLS: &[Tool] = &[
     always(read(
         "system_status_get", "system", "System status read", "/api/status/system",
         &[], &["host", "uri", "path"],
-        "How the system is now: camera counts by state (`enabled` is the number of cameras in use: answer \"how many cameras\" with it; `cameras` counts the disabled ones too), recording servers with their storages (bytes, percent full, retention in minutes) and the list of problems, licences among them, worst first. Start here for \"is everything OK\". `ready: false` or an old `at` means the figures are not current: say so.",
+        "How the system is now: camera counts by state (`enabled` is the number of cameras in use: answer \"how many cameras\" with it; `cameras` counts the disabled ones too), recording servers with their storages (bytes, percent full, retention in minutes) and the list of problems, licences among them, worst first. It does not say how many licences are used or free (license_devices_get), nor which cameras are offline (cameras_find). Start here for \"is everything OK\". `ready: false` or an old `at` means the figures are not current: say so.",
     )),
-    read(
+    always(read(
         "service_status_get", "system", "Service status read", "/api/status",
         &[], &["server"],
-        "The OpenXClient service: whether it is connected to Milestone, the version, the last error and what the work schedules did and will do (administrators only).",
-    ),
+        "The OpenXClient service: whether it is connected to Milestone, the version of OpenXClient and of the XProtect site, the last error and what the work schedules did and will do (administrators only).",
+    )),
     read(
         "io_status_list", "system", "Inputs and outputs read", "/api/status/io",
         &[param("ids", Query, Ids, true, "Ids of inputs and outputs, 1 to 40")],
@@ -378,11 +378,11 @@ pub static TOOLS: &[Tool] = &[
         &[], &["hostName", "webServerUri", "activeWebServerUri", "host", "uri"],
         "Asks every recording server now whether it answers. Written into Activity each time: only when a problem with them is asked about.",
     ),
-    read(
+    always(read(
         "port_get", "system", "Port read", "/api/settings/port",
         &[], &[],
         "The port the page of OpenXClient is served on.",
-    ),
+    )),
     read(
         "updates_get", "system", "Version read", "/api/settings/updates",
         &[], &[],

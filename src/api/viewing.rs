@@ -241,6 +241,52 @@ pub async fn xprotect(Extension(me): Extension<Me>) -> R {
     Ok(Json(json!({ "groups": groups })))
 }
 
+// ---------- where a camera is shown
+
+/// How often a user asks where a camera is shown in a minute, at most: it reads every view and every map they see.
+const SHOWN_LOOKS_A_MINUTE: u32 = 60;
+/// The most views, and the most maps, one answer about a camera names.
+const SHOWN_AT_MOST: usize = 200;
+
+/// The views of these folders (as `xprotect` answers them) with a cell that shows the camera, each with its folders.
+fn views_with(groups: &Value, path: &str, camera: &str, out: &mut Vec<Value>) {
+    for g in groups.as_array().into_iter().flatten() {
+        let folder = super::find::below(path, g["name"].as_str().unwrap_or(""));
+        for v in g["views"].as_array().into_iter().flatten() {
+            if v["cells"].as_array().is_some_and(|cells| cells.iter().any(|c| c["camera"] == camera)) {
+                out.push(json!({ "id": v["id"], "name": v["name"], "folder": folder }));
+            }
+        }
+        views_with(&g["groups"], &folder, camera, out);
+    }
+}
+
+/// `GET /api/viewing/cameras/{id}/shown`: the views of XProtect and the maps that show one camera, of those the user
+/// sees. `more` is there when a list was cut.
+pub async fn shown(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
+    super::not_too_often(&me.user, "where a camera is shown", SHOWN_LOOKS_A_MINUTE)?;
+    let id = camera_id(&id)?;
+    let (all, seen) = tokio::join!(me.client.cameras_all(), me.sees(&app, false));
+    let all = all?;
+    let camera = all.iter().find(|c| c["id"].as_str().is_some_and(|c| c.eq_ignore_ascii_case(&id))).filter(|_| may(&seen, &id, |s| &s.cameras)).ok_or_else(|| not_found("This camera"))?;
+    let (folders, maps) = tokio::join!(xprotect(Extension(me.clone())), super::maps::with_camera(&app, &me, &id));
+    let mut views = vec![];
+    views_with(&folders?.0["groups"], "", &id, &mut views);
+    let text = |v: &Value, key: &str| v[key].as_str().unwrap_or("").to_string();
+    views.sort_by(|a, b| natural(&text(a, "name"), &text(b, "name")).then_with(|| natural(&text(a, "folder"), &text(b, "folder"))));
+    let mut maps = maps?;
+    maps.sort_by(|a, b| natural(&a.1, &b.1));
+    let more = views.len() > SHOWN_AT_MOST || maps.len() > SHOWN_AT_MOST;
+    views.truncate(SHOWN_AT_MOST);
+    let maps: Vec<Value> = maps.into_iter().take(SHOWN_AT_MOST).map(|(id, name, kind)| json!({ "id": id, "name": name, "kind": kind })).collect();
+    let name = camera["name"].as_str().or(camera["displayName"].as_str()).unwrap_or("");
+    let mut out = json!({ "camera": { "id": id, "name": name }, "views": views, "maps": maps });
+    if more {
+        out["more"] = json!(true);
+    }
+    Ok(Json(out))
+}
+
 // ---------- changing the views of XProtect
 //
 // Measured on 2026 R2: a view is `{name, viewLayoutType, layoutCustomId, layoutIcon,
