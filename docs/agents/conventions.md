@@ -1100,7 +1100,8 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
 
 - It shows 1 to 8 lines: stored data points (numbers, switches and texts; no position) and system statistics, together.
   A data point is a line; a measure of all together is a line, of chosen cameras, recording servers or storages a line
-  each. "Look": Line, Steps, Area, Bars; "Time": Last hour, Last day, Last week, Last 30 days, Last year; a label. A save
+  each. "Look": Line, Steps, Area, Bars; "Time": Last hour, Last day, Last week, Last 30 days, Last year; a label; "Show the legend" (ticked at first;
+  `hideLegend`), which leaves the names of the lines off the widget only: the tip at the pointer keeps them. A save
   needs one line. At least 6 × 6 squares.
 - Data points are chosen in the one picker; "Add statistics…" opens the menu and the chooser of the Statistics page. A
   line of statistics is named by the measure and, where it is of a kind, of what, in the words of that page.

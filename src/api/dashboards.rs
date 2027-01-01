@@ -348,6 +348,12 @@ fn widget(w: &Value, own_host: Option<&str>) -> Result<Value, String> {
                 put(key, json!(chosen));
             }
             put("label", json!(text(w, "label", 60, false)?));
+            // The names of its lines above the drawing are shown unless this says otherwise.
+            match w.get("hideLegend") {
+                None | Some(Value::Null | Value::Bool(false)) => {}
+                Some(Value::Bool(true)) => put("hideLegend", json!(true)),
+                Some(_) => return Err("The legend of a chart is shown or hidden.".into()),
+            }
         }
         "image" => {
             match w.get("picture").and_then(Value::as_str).filter(|p| !p.is_empty()) {
@@ -918,6 +924,11 @@ mod tests {
         assert_eq!((&made["points"], &made["look"], &made["range"], &made["label"], made.get("decimals")), (&json!(["55555555-0000-4000-8000-00000000000a", point(1)]), &json!("bars"), &json!("week"), &json!("Cars"), None), "{made}");
         let bare = one(json!({ "kind": "chart", "points": [point(1)] })).unwrap()["widgets"][0].clone();
         assert_eq!((&bare["look"], &bare["range"], &bare["label"]), (&json!("line"), &json!("day"), &json!("")));
+        // The legend is shown unless the widget says it is hidden; nothing else is taken for that.
+        assert!(bare.get("hideLegend").is_none());
+        assert_eq!(one(json!({ "kind": "chart", "points": [point(1)], "hideLegend": true })).unwrap()["widgets"][0]["hideLegend"], json!(true));
+        assert!(one(json!({ "kind": "chart", "points": [point(1)], "hideLegend": false })).unwrap()["widgets"][0].get("hideLegend").is_none());
+        assert!(one(json!({ "kind": "chart", "points": [point(1)], "hideLegend": "yes" })).is_err());
         assert_eq!((widget_words(&made), widget_words(&bare)), ("chart “Cars”".to_string(), "chart".to_string()));
         assert_eq!(named_points(&[made, json!({ "kind": "point", "point": "p" }), json!({ "kind": "clock" })]).count(), 3);
         assert!(one(json!({ "kind": "chart", "points": (0..8).map(point).collect::<Vec<_>>() })).is_ok());

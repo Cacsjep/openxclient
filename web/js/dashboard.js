@@ -257,7 +257,7 @@ function chartWidget(w, box, { history, statsBase, editing, press }) {
     notes.hidden = !said.length;
     notes.classList.toggle('dw-said', none);
     notes.replaceChildren(...said);
-    legend.hidden = !named.length || (named.length === 1 && !!w.label);
+    legend.hidden = !!w.hideLegend || !named.length || (named.length === 1 && !!w.label);
     legend.replaceChildren(...named.map(([name, colour, band]) => h('span', {}, h('i', { class: band ? 'band' : null, style: `--k: ${colour}` }), name)));
     host.classList.toggle('pt-old', !!stale);
     const own = lines.map((l) => l.step).filter(Boolean);
@@ -770,7 +770,9 @@ function settingsOf(w, changed) {
       el.addEventListener('change', () => { w[key] = el.value; changed(); });
       return el;
     };
-    return [head, h('div', { class: 'dash-adds' }, add, statistics), names, select('Look', 'look', CHART_LOOKS), select('Time', 'range', Object.entries(RANGES).map(([v, [t]]) => [v, t])), text('Label', 'label', 60)];
+    const legend = h('ak-check', { checked: w.hideLegend ? null : true }, 'Show the legend');
+    legend.addEventListener('change', () => { if (legend.checked) delete w.hideLegend; else w.hideLegend = true; changed(); });
+    return [head, h('div', { class: 'dash-adds' }, add, statistics), names, select('Look', 'look', CHART_LOOKS), select('Time', 'range', Object.entries(RANGES).map(([v, [t]]) => [v, t])), text('Label', 'label', 60), legend];
   }
   // An image: a picture uploaded into the dashboard (kept by the service, shown without any other site), or an address.
   const from = h('ak-seg', { label: 'Picture', value: w.picture || !w.url ? 'upload' : 'address' }, h('option', { value: 'upload' }, 'Uploaded'), h('option', { value: 'address' }, 'From an address'));
