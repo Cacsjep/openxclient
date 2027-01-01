@@ -120,9 +120,14 @@ is kept in line with the code; keep it there.
   widget (data points and system statistics), looking back at a dashboard and at a map, tails of moving items, and overlays over recordings. Tried in a headless
   browser against the dev instance with a test system's data points: dashboard charts, looking back with all six looks of a
   data point, overlays in the Archive while playing, a map's tail and track with a position moved by a script, charts of statistics (this
-  service, cameras together, recording servers together). **Never**
-  tried: statistics of chosen single things, the editor's chooser of statistics, a viewer who is no administrator, lower limits with the confirmation, pruning on real data, 200 points every second,
-  fast playing or time-lapse with overlays, several moving items, a floor plan looked back at.
+  service, cameras together, recording servers together and of three chosen cameras through the chooser), a viewer who is
+  no administrator (a basic user of one role: the shared dashboard and map with their charts, statistics and looking back;
+  what is not shared or not named by a chart refused), overlays while playing at 8 and 32 times, backwards and in a live
+  cell that replays, two moving items with a stop of the service between their positions, a floor plan looked back at. On a
+  copy of the data with 186 numbers kept every second and six days of made-up values (212 MB): fewer days and a smaller
+  size with their confirmation, and the pruning that follows. **Never** tried: a time-lapse (a file of one camera, it
+  shows no overlays), pruning of a file of gigabytes, a position that stands still for a month, a viewer in a role
+  through a Windows group.
 
 ### 8.5 Built: assistant, masks, bookmarks, Visuals, maps, the service, Object Tools
 

@@ -271,6 +271,7 @@ function chartWidget(w, box, { history, statsBase, editing, press }) {
     const query = `ids=${ids.map(encodeURIComponent).join(',')}&points=${asked}`;
     const past = win && win.end !== null; // a window that is over does not change
     const fixed = zoom || (past ? [win.end - win.span, win.end] : null);
+    const still = past || !!zoom; // a stretch with both ends does not change: read once
     const span = win ? win.span : (RANGES[w.range] || RANGES.day)[1];
     const named = zoom ? zoom.join('-') : past ? `${win.end}/${win.span}` : win ? `now/${win.span}` : w.range;
     asking = { fixed, span };
@@ -279,12 +280,12 @@ function chartWidget(w, box, { history, statsBase, editing, press }) {
     // One reading for what asks the same; the editor, which draws its widgets anew at every change, is answered at once.
     // A range that ends now names no end: the service takes its own clock, so a browser that runs ahead is not refused.
     if (ids.length) {
-      releases.push(share(`${history}?${query}&${named}`, past ? once : (got) => clamp(got?.step || 0, 15000, 300000), (got, why, stale) => { points = { got, why, stale }; show(); }, box,
+      releases.push(share(`${history}?${query}&${named}`, still ? once : (got) => clamp(got?.step || 0, 15000, 300000), (got, why, stale) => { points = { got, why, stale }; show(); }, box,
         () => (fixed ? `${history}?${query}&from=${fixed[0]}&to=${fixed[1]}` : `${history}?${query}&from=${Date.now() - span}`)));
     }
     // The step of a reading of statistics is in seconds.
     for (const route of routes) {
-      releases.push(share(`${statsBase}statistics/${route} ${named}`, past ? once : (got) => clamp((got?.step || 0) * 1000, 30000, 300000), (got, why, stale) => { answers.set(route, { got, why, stale }); show(); }, box,
+      releases.push(share(`${statsBase}statistics/${route} ${named}`, still ? once : (got) => clamp((got?.step || 0) * 1000, 30000, 300000), (got, why, stale) => { answers.set(route, { got, why, stale }); show(); }, box,
         () => pathOf(route, ...(fixed || [Date.now() - span, null]), statsBase)));
     }
   };
@@ -384,7 +385,9 @@ function drawWidget(w, { editing = false, points = 'points', history = 'xrules/s
     box.append(body);
     let release = null;
     let moment = null; // of the time bar; null: live
+    let waits = false; // the answer of that moment has not come
     const take = (got, why, stale) => {
+      waits = false;
       box.classList.remove('dw-turning');
       if (why) { body.replaceChildren(h('div', { class: 'dw-sub dw-said' }, why)); return; }
       const all = pointsById(got);
@@ -402,9 +405,12 @@ function drawWidget(w, { editing = false, points = 'points', history = 'xrules/s
         const next = at ? at.moment : null;
         if (next === moment) return;
         moment = next;
+        waits = true;
         box.classList.add('dw-turning'); // what stands there is of another moment until the answer has come
         read();
       };
+      // While the handle is dragged nothing is read: what stands there is of the moment before.
+      mark = (at) => box.classList.toggle('dw-turning', at !== moment || waits);
     }
   } else if (w.kind === 'chart') {
     const drawn = chartWidget(w, box, { history, statsBase, editing, press });

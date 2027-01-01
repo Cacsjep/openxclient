@@ -90,7 +90,8 @@ function limitsDialog() {
       const below = maxMb * MB < s.bytes || (!!s.since && Date.now() - s.since > kept * DAY);
       const asks = xstorage()?.rev === rev && e.status < 500 && (e.body?.needsConfirm || below);
       if (!asks) throw e;
-      return confirmDialog(e.message, { title: 'Delete the oldest stored values?', ok: 'Delete the oldest', danger: true, run: () => write(() => send(true)) });
+      // The refusal says that nothing was confirmed: as a question it says what would go.
+      return confirmDialog(e.message.replace(/, and that was not confirmed\. Nothing was changed\.$/, '.'), { title: 'Delete the oldest stored values?', ok: 'Delete the oldest', danger: true, run: () => write(() => send(true)) });
     }
     return true;
   } } });

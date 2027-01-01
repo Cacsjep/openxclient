@@ -9,8 +9,10 @@ the plan of one feature and is deleted when the feature is built; what stays is 
 Left by step 1 for the steps that read:
 
 - Every value is kept 30 days, the 5-minute points 366 days, the hourly ones until the limits; when the file is over
-  its size the oldest days of all finenesses go together. Measured sizes and whether the values of every second
-  should go before the rest: open, with "what 2 GB hold".
+  its size the oldest days of all finenesses go together (a quarter of what it holds while that is under four days).
+  Whether the values of every second should go before the rest: open. Measured 2027-01-01 on a copy with 186 numbers
+  kept every second: about 5 KB a second (27 bytes a value, 430 MB a day), so 2 GB hold between four and five days
+  of that; 2 % of one processor core in a debug build.
 - "Stored" on the page counts the rows of every fineness, and is counted once a minute.
 - The drawing of the statistics page and `chart.js` hold the same code twice: the page is not moved (owner).
 - Thresholds of the gauge as lines in a chart are not built.
@@ -25,7 +27,7 @@ Left by steps 4 and 5:
 Left by step 6:
 
 - A moving item with a camera shows the camera's picture of now while looking back.
-- Positions are kept as raw values only, so tracks reach back 30 days.
+- Positions are kept as raw values only, so tracks reach back 30 days; one that stands still is written again once a day.
 - A gap in a track carries no time, so during a drag a marker stays at the last position before it until the moment rests.
 
 Step 3 is built as "Chart only" (owner, 2027-01-01): system statistics in the Chart widget; the Statistics page is not

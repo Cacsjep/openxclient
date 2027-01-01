@@ -1140,7 +1140,9 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
   words. Buttons, clocks, alarms, states, inputs and outputs and images stay live and are dimmed.
 - A zoom step never moves the moment; a step back or on takes it along. The moment is moved by a drag, a press on the
   track, the arrow keys (Shift: a larger step), Home and End.
-- A past window is read once; one that ends now is read as in live. Data points are read 250 ms after the moment rests.
+- A past window and a stretch dragged in a chart are read once; a window that ends now is read as in live. Data points
+  are read 250 ms after the moment rests; while the moment is another than the one they show (a drag), data point
+  widgets and the badges of a map are dimmed (`dw-turning`, `mp-turning`).
 - Back to live, Escape in the bar or closing the tab forgets the moment and the window.
 
 #### 4.5.11 Alarms in the Viewing mode
@@ -1388,7 +1390,8 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
   is kept.
 - In a window of at most a day, a moment moved within the track already read takes no reading for the positions along
   it, so that a drag of the handle plays the movement; a longer window reads the track anew for each moment. Tracks and
-  values are read 250 ms after the moment rests.
+  values are read 250 ms after the moment rests; then the item stands where the reading of that moment says, which is
+  exact where the track holds only some of its positions.
 - Cameras, devices and the rest of the map stay live.
 
 #### 4.5.14 Alarm view

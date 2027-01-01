@@ -229,6 +229,10 @@ impl Writer {
             } else if let (0, Now::Number(v), true) = (row.every, &value, passed(60)) {
                 // So that the average of a number that changes rarely is right.
                 sample.points.push(figure(p, ".v", *v, false, true));
+            } else if let (Now::Object(..), true) = (&value, passed(86400)) {
+                // Only single values are kept of a position, for a month: one that stands still is written again every
+                // day, so that it is known where it stood.
+                figures(&mut sample.points, p, &value);
             }
         }
         // Once a minute while something is stored, and at once when that begins.
@@ -845,6 +849,22 @@ mod tests {
         assert_eq!(said(w.tick(1, &rows, &all(&points))), Some((vec![mark()], vec!["on".to_string(), "=Gate 2".to_string(), "unk".to_string()])));
         points.change(drone, |_| Some(Now::Object(&POSITION, vec![1.0, 2.0]))).unwrap();
         assert_eq!(said(w.tick(2, &rows, &all(&points))).unwrap().0, [one(".lat", true, false, 1.0), one(".lon", true, false, 2.0)]);
+    }
+
+    #[test]
+    fn a_position_that_stands_still_is_written_again_once_a_day() {
+        let points = hub();
+        let drone = points.add("A drone".into(), String::new(), Now::Object(&POSITION, vec![1.0, 2.0])).unwrap().id;
+        let rows = [Stored { id: drone, every: 0 }];
+        let mut w = Writer::default();
+        let day = 86400;
+        let fix = [one(".lat", true, false, 1.0), one(".lon", true, false, 2.0)];
+        assert_eq!(said(w.tick(day + 10, &rows, &all(&points))).unwrap().0, [&fix[..], &[mark()]].concat());
+        // Nothing of it within the day, the mark of the minute aside.
+        assert_eq!(said(w.tick(day + 70, &rows, &all(&points))).unwrap().0, [mark()]);
+        assert_eq!(w.tick(day + 71, &rows, &all(&points)).map(|s| s.points.len()), None);
+        // The next day: the same position once more, so that a month later it is still known where it stood.
+        assert_eq!(said(w.tick(2 * day + 1, &rows, &all(&points))).unwrap().0, [&fix[..], &[mark()]].concat());
     }
 
     #[test]

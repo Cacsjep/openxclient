@@ -107,6 +107,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   let trackAsked = 0;
   let atStops = []; // what ends the readings of the values at the moment
   let atMoment = null; // the moment they are of
+  let turning = false; // its answers have not all come
   let moversAt = null; // the moment the moving items were last answered for
   let lookedBack = null; // the button "Look back" at work
   let glideFrame = 0;
@@ -607,8 +608,10 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   const spotOf = (i) => {
     const p = moverPoint(i);
     if (!past) return positionOf(p);
-    if (moversAt === past.moment && p?.state === 'unknown') return null;
-    return spotAt(pastTracks.get(String(i.point).toLowerCase()), past.moment) || positionOf(p); // a drag goes along the track without a reading
+    const onTrack = () => spotAt(pastTracks.get(String(i.point).toLowerCase()), past.moment);
+    // What was read of this moment is exact; a track of a long window holds only some of its positions.
+    if (moversAt === past.moment) return p?.state === 'unknown' ? null : positionOf(p) || onTrack();
+    return onTrack() || positionOf(p); // a drag goes along the track without a reading
   };
   /** The moving items that have a position, each with it as `x` and `y`, as the other items have theirs. */
   const moving = () => items.movers.flatMap((i) => { const s = spotOf(i); return s ? [{ ...i, ...s }] : []; });
@@ -750,6 +753,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     for (const end of atStops) end();
     atStops = [];
     atMoment = null;
+    turning = false;
     stage.classList.remove('mp-turning');
   }
 
@@ -761,13 +765,14 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     atMoment = at;
     const path = `viewing/maps/${encodeURIComponent(map.id)}/points`;
     let waits = (items.points.length ? 1 : 0) + (items.movers.length ? 1 : 0);
+    turning = waits > 0;
     stage.classList.add('mp-turning'); // what the badges say is of another moment until the answer has come
     const take = (use) => {
       let first = true;
       return (got, why) => {
         if (why) { toast(why, { kind: 'bad' }); return; }
         use(got);
-        if (first && !--waits) stage.classList.remove('mp-turning');
+        if (first && !--waits) { turning = false; stage.classList.remove('mp-turning'); }
         first = false;
       };
     };
@@ -803,6 +808,8 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   /** The moment or the window changed: what is read already follows at once. */
   function momentIs(value) {
     past = value;
+    if (atMoment !== null && value.moment !== atMoment) stage.classList.add('mp-turning'); // the badges are of the moment before
+    else if (value.moment === atMoment && !turning) stage.classList.remove('mp-turning'); // dragged back to it
     moversChanged();
     drawTracks();
     card?.sync?.();

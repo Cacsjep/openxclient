@@ -685,6 +685,7 @@ impl Statistics {
             let (mut days, mut smaller) = (0, 0);
             while days < 400 {
                 let by_age = std::cell::Cell::new(false);
+                let cut_at = std::cell::Cell::new(0);
                 let more = step(&|c| {
                     let since: i64 = c.query_row("SELECT value FROM meta WHERE key = 'since'", [], |r| r.get::<_, String>(0)).optional()?.and_then(|t| t.parse().ok()).unwrap_or(now);
                     let full = used(c) > max_bytes;
@@ -693,21 +694,41 @@ impl Statistics {
                         return Ok(false);
                     }
                     by_age.set(!full);
+                    // A file that is full before it holds four days loses a quarter of what it holds, not all of it.
+                    let most = if full { ((now - since) / 4).clamp(3600, 86400) } else { 86400 };
                     // For its age alone nothing newer than that goes.
-                    let cut = (since + 86400).min(aged.filter(|_| !full).unwrap_or(now));
-                    // By series, as the key of `points` begins with it (a delete by time alone reads the whole table); the ids are
-                    // read here, so that a series made since the loop began is pruned too.
-                    let ids: Vec<i64> = c.prepare("SELECT id FROM series")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-                    for id in ids {
-                        for res in [fine, 300, 3600] {
-                            c.execute("DELETE FROM points WHERE series = ?1 AND res = ?2 AND t < ?3", params![id, res, cut])?;
-                        }
-                    }
-                    // The state at the cut stays, so that what follows it still has a beginning.
-                    c.execute("DELETE FROM states WHERE t < (SELECT COALESCE(MAX(s.t), 0) FROM states s WHERE s.series = states.series AND s.t <= ?1)", params![cut])?;
-                    c.execute("UPDATE meta SET value = ?1 WHERE key = 'since'", params![cut.to_string()])?;
+                    cut_at.set((since + most).min(aged.filter(|_| !full).unwrap_or(now)));
                     Ok(true)
                 })?;
+                if more {
+                    let cut = cut_at.get();
+                    // By series, as the key of `points` begins with it (a delete by time alone reads the whole table); the ids are
+                    // read here, so that a series made since the loop began is pruned too. Some series at a time: the writer
+                    // and the readings get their turn in between. What stops half way is done again the next time.
+                    let ids: Vec<i64> = {
+                        let mut db = self.lock();
+                        let Some(c) = self.open(&mut db) else { return Ok(smaller) };
+                        let mut q = c.prepare("SELECT id FROM series")?;
+                        let ids = q.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+                        ids
+                    };
+                    for part in ids.chunks(5) {
+                        step(&|c| {
+                            for id in part {
+                                for res in [fine, 300, 3600] {
+                                    c.execute("DELETE FROM points WHERE series = ?1 AND res = ?2 AND t < ?3", params![id, res, cut])?;
+                                }
+                            }
+                            Ok(true)
+                        })?;
+                    }
+                    step(&|c| {
+                        // The state at the cut stays, so that what follows it still has a beginning.
+                        c.execute("DELETE FROM states WHERE t < (SELECT COALESCE(MAX(s.t), 0) FROM states s WHERE s.series = states.series AND s.t <= ?1)", params![cut])?;
+                        c.execute("UPDATE meta SET value = ?1 WHERE key = 'since'", params![cut.to_string()])?;
+                        Ok(true)
+                    })?;
+                }
                 if !more {
                     break;
                 }
@@ -2677,6 +2698,27 @@ mod tests {
         }
         s.delete_all().unwrap();
         assert_eq!(s.usage(), (0, None));
+    }
+
+    #[test]
+    fn a_file_that_is_full_within_a_day_loses_its_oldest_part_and_not_all_of_it() {
+        let s = temp("prune-day");
+        let t0: i64 = 1_800_000_000 - 1_800_000_000 % 86400;
+        let hours = 20;
+        for i in 0..hours * 12 {
+            s.write(t0 + i * 300, Sample { points: (0..40).map(|k| point(&format!("cam:{k}.fps"), false, 1.0)).collect(), states: None });
+        }
+        let now = t0 + hours * 3600;
+        let (before, since) = s.usage();
+        assert_eq!(since, Some(t0));
+        s.prune(now, before * 3 / 4);
+        let (after, since) = s.usage();
+        assert!(after <= before * 3 / 4, "{before} -> {after}");
+        assert!(since.is_some_and(|s| s > t0 && s <= now - 5 * 3600), "hours of it are left: {since:?} of {t0}..{now}");
+        let db = s.lock();
+        let c = db.conn.as_ref().unwrap();
+        assert_eq!(c.query_row("SELECT COUNT(*) FROM points WHERE t < ?1", [since.unwrap()], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert!(c.query_row("SELECT COUNT(*) FROM points WHERE res = 300", [], |r| r.get::<_, i64>(0)).unwrap() > 0);
     }
 
     #[test]
