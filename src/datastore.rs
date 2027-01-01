@@ -2,7 +2,8 @@
 //! its own, `datastorage.db`, through an instance of the engine of the statistics. Every second the value that
 //! holds is taken from the hub of data points: a point stored on change is written when its value differs from
 //! the one written last, one stored every N seconds when a multiple of N has passed. Whether a value is known,
-//! and what a switch or a text is, is a state under the key of the point, written when it changes.
+//! and what a switch or a text is, is a state under the key of the point, written when it changes. A chart
+//! reads a range of it (`read`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -14,7 +15,7 @@ use uuid::Uuid;
 
 use crate::api::AppState;
 use crate::points::{Now, Point, PointKind, State};
-use crate::statistics::{Keeping, Point as Figure, Sample, Statistics, Val};
+use crate::statistics::{Keeping, Kept, Point as Figure, Sample, Statistics, Val};
 use crate::store::Store;
 
 /// The setting: `{rev, maxMb, days, points: [{id, every}]}`.
@@ -27,12 +28,27 @@ pub const MB_MOST: u64 = 100 * 1024;
 pub const DEFAULT_MB: u64 = 2048;
 pub const DAYS_MOST: u32 = 3660;
 pub const DEFAULT_DAYS: u32 = 365;
+/// The finest points of the file: every value as it was written.
+const FINE: i64 = 1;
 /// Every value as it was written is kept this long, the 5-minute points this long; hourly ones as the limits say.
 const FINE_FOR: i64 = 30 * 86400;
 const MIDDLE_FOR: i64 = 366 * 86400;
 const TIDY_EVERY: Duration = Duration::from_secs(600);
 /// What each stored point takes is counted this often, and never for more than a twentieth of the time.
 const COUNT_EVERY: Duration = Duration::from_secs(60);
+/// The series that says when the service wrote: the time it did not run is not known, whatever state stood last.
+const ALIVE: &str = "alive";
+/// A longer range is not read from every value, and one longer than the second from hourly points.
+const FINE_SPAN: i64 = 6 * 3600;
+const MIDDLE_SPAN: i64 = 30 * 86400;
+/// Data points one reading answers at most.
+pub const READ_AT_MOST: usize = 8;
+/// About how many values of each point a reading may ask for.
+pub const VALUES_LEAST: usize = 50;
+pub const VALUES_MOST: usize = 1000;
+pub const VALUES_DEFAULT: usize = 600;
+/// Stretches of a switch or a text in one answer at most; the newest.
+const SPANS_AT_MOST: usize = 2000;
 
 /// One data point that is stored.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -207,6 +223,10 @@ impl Writer {
                 sample.points.push(figure(p, ".v", *v, false, true));
             }
         }
+        // Once a minute while something is stored, and at once when that begins.
+        if !states.is_empty() && (held == 0 || passed(60)) {
+            sample.points.push(Figure { key: ALIVE.to_string(), label: ALIVE.to_string(), fine: false, sums: true, val: Val::Gauge(1.0) });
+        }
         let write = !sample.points.is_empty() || changed || (!states.is_empty() && at.abs_diff(self.wrote) >= 60);
         write.then(|| {
             self.wrote = at;
@@ -227,7 +247,7 @@ pub struct DataStore {
 
 impl DataStore {
     pub fn new(path: PathBuf, days: u32) -> DataStore {
-        let keeping = Keeping { name: "data storage", fine: 1, fine_for: FINE_FOR, middle_for: MIDDLE_FOR, all_for: Some(i64::from(days) * 86400) };
+        let keeping = Keeping { name: "data storage", fine: FINE, fine_for: FINE_FOR, middle_for: MIDDLE_FOR, all_for: Some(i64::from(days) * 86400) };
         DataStore { file: Statistics::with(path, keeping), gate: Mutex::new(()), sizes: Mutex::new(HashMap::new()) }
     }
 
@@ -260,7 +280,7 @@ impl DataStore {
         let _gate = self.gate();
         if let Ok(now) = Settings::read(store) {
             let stored: HashSet<String> = now.points.iter().map(|p| series(p.id)).collect();
-            sample.points.retain(|f| series_of(&f.key).is_some_and(|k| stored.contains(k)));
+            sample.points.retain(|f| f.key == ALIVE || series_of(&f.key).is_some_and(|k| stored.contains(k)));
             if let Some(states) = &mut sample.states {
                 states.retain(|(key, ..)| stored.contains(key));
             }
@@ -343,6 +363,213 @@ fn count(app: &AppState) {
     *store.counted() = sizes;
 }
 
+/// The values a reading answers: `count` steps of `step` seconds from `from`, read from the points of `res` seconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Frame {
+    from: i64,
+    res: i64,
+    step: i64,
+    count: usize,
+}
+
+impl Frame {
+    /// The frame of `from..to` with about `most` values.
+    fn of(from: i64, to: i64, most: usize, now: i64) -> Frame {
+        let span = to.saturating_sub(from).max(0);
+        let res = if span <= FINE_SPAN && from >= now - FINE_FOR {
+            FINE
+        } else if span <= MIDDLE_SPAN && from >= now - MIDDLE_FOR {
+            300
+        } else {
+            3600
+        };
+        let most = i64::try_from(most).unwrap_or(i64::MAX).clamp(1, VALUES_MOST as i64);
+        let step = ((span + most - 1) / most).max(res);
+        let step = (step + res - 1) / res * res;
+        let from = from - from.rem_euclid(step);
+        let count = (to.saturating_sub(from).max(0).saturating_add(step - 1) / step).min(2 * most);
+        Frame { from, res, step, count: usize::try_from(count).unwrap_or(0) }
+    }
+}
+
+/// Stretches [from, to) in order of their beginning, those that touch or overlap made one.
+fn joined(mut list: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
+    list.sort_unstable();
+    let mut out: Vec<(i64, i64)> = vec![];
+    for (a, b) in list {
+        match out.last_mut() {
+            Some(last) if last.1 >= a => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
+/// The stretches of `res` seconds from `from` to `to` in which the service did not write (`alive`: the points that
+/// say it did). The running one counts as written when the one before it was: its first mark may be a moment away.
+fn silent(alive: &[Kept], res: i64, from: i64, to: i64, now: i64) -> Vec<(i64, i64)> {
+    let wrote: HashSet<i64> = alive.iter().map(|k| k.t).collect();
+    let running = now - now.rem_euclid(res);
+    let mut out = vec![];
+    let mut at = from - from.rem_euclid(res);
+    while at < to {
+        if !wrote.contains(&at) && !(at == running && wrote.contains(&(at - res))) {
+            out.push((at, at + res));
+        }
+        at += res;
+    }
+    joined(out)
+}
+
+/// When nothing is known of a point: before its first state, while its state is unknown or it was gone, while the
+/// service did not write and after now.
+fn unknown(changes: &[(i64, String)], silent: &[(i64, i64)], now: i64) -> Vec<(i64, i64)> {
+    let mut all = silent.to_vec();
+    all.push((i64::MIN, changes.first().map_or(i64::MAX, |c| c.0)));
+    all.push((now.saturating_add(1), i64::MAX));
+    let until = |at: usize| changes.get(at + 1).map_or(i64::MAX, |c| c.0);
+    all.extend(changes.iter().enumerate().filter(|(_, (_, v))| v == "unk" || v == "gone").map(|(at, (t, _))| (*t, until(at))));
+    joined(all)
+}
+
+/// Whether nothing is known of the whole of [a, b) (`unknown`: joined stretches).
+fn all_unknown(unknown: &[(i64, i64)], a: i64, b: i64) -> bool {
+    unknown.get(unknown.partition_point(|u| u.1 < b)).is_some_and(|u| u.0 <= a)
+}
+
+/// A value as a chart gets it: six decimals at most, none that is no number.
+fn rounded(v: f64) -> Option<f64> {
+    v.is_finite().then(|| (v * 1e6).round() / 1e6)
+}
+
+type Line = Vec<Option<f64>>;
+
+/// The average, lowest and highest of a number for every step of the frame: of its points (oldest first), and in a
+/// step without one the value that held before it (`before` for the first), as long as something is known.
+fn number_lines(frame: &Frame, rows: &[Kept], before: Option<f64>, unknown: &[(i64, i64)]) -> [Line; 3] {
+    let mut out: [Line; 3] = Default::default();
+    let (mut held, mut at) = (before, 0);
+    for i in 0..frame.count {
+        let start = frame.from + i as i64 * frame.step;
+        let end = start + frame.step;
+        while rows.get(at).is_some_and(|r| r.t < start) {
+            at += 1;
+        }
+        let (mut sum, mut n, mut lo, mut hi, mut last) = (0.0, 0.0, f64::INFINITY, f64::NEG_INFINITY, None);
+        while let Some(r) = rows.get(at).filter(|r| r.t < end) {
+            let weight = r.n.max(1.0);
+            sum += r.avg * weight;
+            n += weight;
+            (lo, hi) = (f64::min(lo, r.lo), f64::max(hi, r.hi));
+            last = Some(r.last);
+            at += 1;
+        }
+        let values = if last.is_some() {
+            held = last;
+            [Some(sum / n), Some(lo), Some(hi)]
+        } else if all_unknown(unknown, start, end) {
+            // What follows an unknown time is written anew: the value from before it does not come back.
+            held = None;
+            [None; 3]
+        } else {
+            [held; 3]
+        };
+        for (line, v) in out.iter_mut().zip(values) {
+            line.push(v.and_then(rounded));
+        }
+    }
+    out
+}
+
+/// When within [from, to) a switch or a text was what: from its changes, cut where nothing is known.
+fn spans(changes: &[(i64, String)], unknown: &[(i64, i64)], from: i64, to: i64) -> Vec<(i64, i64, String)> {
+    let mut out: Vec<(i64, i64, String)> = vec![];
+    for (at, (t, state)) in changes.iter().enumerate() {
+        if state == "unk" || state == "gone" {
+            continue;
+        }
+        let word = state.strip_prefix('=').unwrap_or(state);
+        let mut a = (*t).max(from);
+        let b = changes.get(at + 1).map_or(to, |c| c.0).min(to);
+        let first = unknown.partition_point(|u| u.1 <= a);
+        for (x, y) in unknown[first..].iter().copied().take_while(|u| u.0 < b).chain([(b, b)]) {
+            let end = x.min(b);
+            if end > a {
+                match out.last_mut() {
+                    Some(last) if last.1 == a && last.2 == word => last.1 = end,
+                    _ => out.push((a, end, word.to_string())),
+                }
+            }
+            a = a.max(y);
+        }
+    }
+    out
+}
+
+/// The value of a number that held when the frame begins.
+fn held_before(file: &Statistics, key: &str, frame: &Frame, all_for: i64) -> Result<Option<f64>, String> {
+    let within = match frame.res {
+        FINE => FINE_FOR,
+        300 => MIDDLE_FOR,
+        _ => all_for,
+    };
+    let mut found = file.kept_before(key, frame.res, frame.from, within)?;
+    // A number that did not change for a month has no single value left, but its 5-minute points.
+    if found.is_none() && frame.res == FINE {
+        found = file.kept_before(key, 300, frame.from - frame.from.rem_euclid(300), MIDDLE_FOR)?;
+    }
+    Ok(found.map(|k| k.last))
+}
+
+/// What a chart asks: these points, from..to in seconds, about `most` values each. Blocks.
+pub fn read(app: &AppState, ids: &[Uuid], from: i64, to: i64, most: usize, now: i64) -> Result<Value, String> {
+    let settings = Settings::read(&app.store)?;
+    let points: Vec<Point> = ids.iter().take(READ_AT_MOST).filter_map(|id| app.points.get(*id)).collect();
+    history(&app.datastore.file, &settings, &points, from, to, most, now)
+}
+
+fn history(file: &Statistics, settings: &Settings, points: &[Point], from: i64, to: i64, most: usize, now: i64) -> Result<Value, String> {
+    let frame = Frame::of(from, to, most, now);
+    // The 5-minute marks are kept as long as the 5-minute points: before that the hourly ones say it.
+    let mark = if frame.res < 3600 || frame.from >= now - MIDDLE_FOR { 300 } else { 3600 };
+    let alive = file.kept(ALIVE, mark, frame.from - frame.from.rem_euclid(mark) - mark, to, usize::MAX)?;
+    let silent = silent(&alive, mark, frame.from, to, now);
+    let mut all = serde_json::Map::new();
+    for p in points {
+        let key = series(p.id);
+        let stored = settings.points.iter().any(|r| r.id == p.id);
+        let mut said = json!({ "name": p.shown, "kind": p.kind, "stored": stored });
+        match p.kind {
+            PointKind::Number => {
+                let (changes, _) = file.changes(&key, frame.from, to, usize::MAX)?;
+                let values = format!("{key}.v");
+                let rows = file.kept(&values, frame.res, frame.from, to, usize::MAX)?;
+                let before = held_before(file, &values, &frame, settings.all_for())?;
+                let mut lines = number_lines(&frame, &rows, before, &unknown(&changes, &silent, now));
+                if !stored && lines[0].iter().all(Option::is_none) {
+                    lines = Default::default();
+                }
+                let [avg, lo, hi] = lines;
+                said["unit"] = json!(p.unit);
+                said["avg"] = json!(avg);
+                said["lo"] = json!(lo);
+                said["hi"] = json!(hi);
+            }
+            PointKind::Switch | PointKind::Text => {
+                let (changes, cut) = file.changes(&key, frame.from, to, usize::MAX)?;
+                let mut found = spans(&changes, &unknown(&changes, &silent, now), frame.from, to);
+                let over = found.len().saturating_sub(SPANS_AT_MOST);
+                found.drain(..over);
+                said["spans"] = json!(found.into_iter().map(|(a, b, what)| json!([a * 1000, b * 1000, what])).collect::<Vec<_>>());
+                said["more"] = json!(cut || over > 0);
+            }
+            PointKind::Object(_) => {}
+        }
+        all.insert(p.id.to_string(), said);
+    }
+    Ok(json!({ "from": frame.from * 1000, "to": to * 1000, "step": frame.step * 1000, "count": frame.count, "series": all }))
+}
+
 /// Writes the running points when it is dropped.
 struct AtTheEnd(Arc<AppState>);
 
@@ -419,13 +646,18 @@ mod tests {
     /// The figures of a sample and its states.
     fn said(sample: Option<Sample>) -> Option<(Vec<Figured>, Vec<String>)> {
         sample.map(|s| {
-            let figures = s.points.iter().map(|f| (f.key.get(38..).unwrap().to_string(), f.fine, f.sums, match f.val { Val::Gauge(v) => v, Val::Hist(_) => f64::NAN })).collect();
+            let figures = s.points.iter().map(|f| (f.key.get(38..).unwrap_or(&f.key).to_string(), f.fine, f.sums, match f.val { Val::Gauge(v) => v, Val::Hist(_) => f64::NAN })).collect();
             (figures, s.states.unwrap().into_iter().map(|(_, _, state)| state).collect())
         })
     }
 
     fn one(end: &str, fine: bool, sums: bool, v: f64) -> Figured {
         (end.to_string(), fine, sums, v)
+    }
+
+    /// The mark that the service wrote.
+    fn mark() -> Figured {
+        one("alive", false, true, 1.0)
     }
 
     #[test]
@@ -456,11 +688,11 @@ mod tests {
         let id = points.add("Cars".into(), String::new(), 1.0).unwrap().id;
         let rows = [Stored { id, every: 0 }];
         let mut w = Writer::default();
-        assert_eq!(said(w.tick(100, &rows, &all(&points))), Some((vec![one(".v", true, true, 1.0)], vec!["ok".to_string()])));
+        assert_eq!(said(w.tick(100, &rows, &all(&points))), Some((vec![one(".v", true, true, 1.0), mark()], vec!["ok".to_string()])));
         assert_eq!(said(w.tick(101, &rows, &all(&points))), None);
-        assert_eq!(said(w.tick(120, &rows, &all(&points))), Some((vec![one(".v", false, true, 1.0)], vec!["ok".to_string()])));
+        assert_eq!(said(w.tick(120, &rows, &all(&points))), Some((vec![one(".v", false, true, 1.0), mark()], vec!["ok".to_string()])));
         points.change(id, |_| Some(Now::Number(2.0))).unwrap();
-        assert_eq!(said(w.tick(180, &rows, &all(&points))), Some((vec![one(".v", true, true, 2.0)], vec!["ok".to_string()])));
+        assert_eq!(said(w.tick(180, &rows, &all(&points))), Some((vec![one(".v", true, true, 2.0), mark()], vec!["ok".to_string()])));
     }
 
     #[test]
@@ -475,7 +707,7 @@ mod tests {
         assert_eq!(said(w.tick(110, &rows, &all(&points))), Some((vec![one(".v", true, true, 2.0)], vec!["ok".to_string()])));
         assert!(w.tick(111, &rows, &all(&points)).is_none());
         // A tick that came late still writes what was due.
-        assert_eq!(said(w.tick(121, &rows, &all(&points))).unwrap().0, [one(".v", true, true, 2.0)]);
+        assert_eq!(said(w.tick(121, &rows, &all(&points))).unwrap().0, [one(".v", true, true, 2.0), mark()]);
     }
 
     #[test]
@@ -486,7 +718,7 @@ mod tests {
         let drone = points.add("C drone".into(), String::new(), Now::Object(&POSITION, vec![])).unwrap().id;
         let rows = [door, note, drone].map(|id| Stored { id, every: 0 });
         let mut w = Writer::default();
-        assert_eq!(said(w.tick(1, &rows, &all(&points))), Some((vec![], vec!["on".to_string(), "=Gate 2".to_string(), "unk".to_string()])));
+        assert_eq!(said(w.tick(1, &rows, &all(&points))), Some((vec![mark()], vec!["on".to_string(), "=Gate 2".to_string(), "unk".to_string()])));
         points.change(drone, |_| Some(Now::Object(&POSITION, vec![1.0, 2.0]))).unwrap();
         assert_eq!(said(w.tick(2, &rows, &all(&points))).unwrap().0, [one(".lat", true, false, 1.0), one(".lon", true, false, 2.0)]);
     }
@@ -497,7 +729,7 @@ mod tests {
         let id = points.make(Uuid::new_v4(), What::Connected).unwrap();
         let rows = [Stored { id, every: 1 }];
         let mut w = Writer::default();
-        assert_eq!(said(w.tick(1, &rows, &all(&points))), Some((vec![], vec!["unk".to_string()])));
+        assert_eq!(said(w.tick(1, &rows, &all(&points))), Some((vec![mark()], vec!["unk".to_string()])));
         assert!(w.tick(2, &rows, &all(&points)).is_none());
         points.tell_value(id, Now::Switch(false));
         assert_eq!(said(w.tick(3, &rows, &all(&points))), Some((vec![], vec!["off".to_string()])));
@@ -513,5 +745,144 @@ mod tests {
         assert!(w.tick(1, &[Stored { id, every: 0 }], &all(&points)).is_some());
         assert_eq!(said(w.tick(2, &[], &all(&points))), Some((vec![], vec![])));
         assert!(w.tick(120, &[], &all(&points)).is_none());
+    }
+
+    /// A time that begins an hour, as seconds.
+    const BASE: i64 = 1_800_000_000;
+
+    fn file() -> DataStore {
+        DataStore::new(std::env::temp_dir().join(format!("oxc-datastore-file-{}.db", Uuid::new_v4().simple())), DEFAULT_DAYS)
+    }
+
+    /// The writer over the seconds `from..to`, as one run of the service.
+    fn run_for(store: &DataStore, rows: &[Stored], points: &Points, from: i64, to: i64) {
+        let mut w = Writer::default();
+        for at in from..to {
+            if let Some(sample) = w.tick(at, rows, &all(points)) {
+                store.file.write(at, sample);
+            }
+        }
+    }
+
+    fn read_of(store: &DataStore, rows: &[Stored], points: &Points, id: Uuid, from: i64, to: i64) -> Value {
+        let settings = Settings { points: rows.to_vec(), ..Settings::default() };
+        history(&store.file, &settings, &[points.get(id).unwrap()], from, to, VALUES_DEFAULT, to).unwrap()
+    }
+
+    #[test]
+    fn the_frame_of_a_reading_takes_finer_points_for_a_shorter_and_newer_range() {
+        let now = BASE;
+        let of = |from: i64, to: i64, most| {
+            let f = Frame::of(from, to, most, now);
+            (f.res, f.step, f.from, f.count)
+        };
+        assert_eq!(of(now - 3600, now, 600), (1, 6, now - 3600, 600));
+        assert_eq!(of(now - FINE_SPAN, now, 600), (1, 36, now - FINE_SPAN, 600));
+        assert_eq!(of(now - 86400, now, 600), (300, 300, now - 86400, 288));
+        assert_eq!(of(now - MIDDLE_SPAN, now, 1000), (300, 2700, now - MIDDLE_SPAN - 1800, 961));
+        assert_eq!(of(now - MIDDLE_SPAN - 1, now, 600).0, 3600);
+        // Older than every value is kept.
+        assert_eq!(of(now - FINE_FOR - 3600, now - FINE_FOR, 600).0, 300);
+        assert_eq!(of(now - MIDDLE_FOR - 3600, now - MIDDLE_FOR, 600).0, 3600);
+        assert_eq!(of(now - 10, now, 50), (1, 1, now - 10, 10));
+    }
+
+    #[test]
+    fn the_service_is_taken_to_have_written_only_where_a_mark_says_so() {
+        let mark = |t| Kept { t, avg: 1.0, lo: 1.0, hi: 1.0, last: 1.0, n: 1.0 };
+        assert_eq!(silent(&[mark(300), mark(1200)], 300, 0, 1500, 5000), [(0, 300), (600, 1200)]);
+        // The running five minutes have no mark yet.
+        assert_eq!(silent(&[mark(0)], 300, 0, 301, 301), []);
+        assert_eq!(silent(&[mark(0)], 300, 0, 601, 601), [(300, 900)]);
+        assert_eq!(silent(&[], 300, 10, 20, 5000), [(0, 300)]);
+    }
+
+    #[test]
+    fn a_number_stored_every_minute_holds_between_its_values() {
+        let (points, store) = (hub(), file());
+        let id = points.add("Cars".into(), String::new(), 1.0).unwrap().id;
+        let rows = [Stored { id, every: 60 }];
+        let mut w = Writer::default();
+        for at in BASE..BASE + 3600 {
+            if at == BASE + 1800 {
+                points.change(id, |_| Some(Now::Number(2.0))).unwrap();
+            }
+            if let Some(sample) = w.tick(at, &rows, &all(&points)) {
+                store.file.write(at, sample);
+            }
+        }
+        let said = read_of(&store, &rows, &points, id, BASE, BASE + 3600);
+        let one = &said["series"][id.to_string()];
+        assert_eq!((&said["step"], &said["count"], &one["stored"]), (&json!(6000), &json!(600), &json!(true)), "{said}");
+        for line in ["avg", "lo", "hi"] {
+            let values: Vec<Option<f64>> = one[line].as_array().unwrap().iter().map(Value::as_f64).collect();
+            assert_eq!(values, [vec![Some(1.0); 300], vec![Some(2.0); 300]].concat(), "{line}");
+        }
+        // The value from before the range holds at its beginning.
+        let later = read_of(&store, &rows, &points, id, BASE + 1830, BASE + 1850);
+        assert_eq!(later["series"][id.to_string()]["avg"][0], json!(2.0), "{later}");
+    }
+
+    #[test]
+    fn a_time_the_service_did_not_write_is_a_gap_of_a_number_and_of_a_switch() {
+        let (points, store) = (hub(), file());
+        let cars = points.add("Cars".into(), String::new(), 1.0).unwrap().id;
+        let door = points.add("Door".into(), String::new(), Now::Switch(true)).unwrap().id;
+        let rows = [Stored { id: cars, every: 60 }, Stored { id: door, every: 0 }];
+        run_for(&store, &rows, &points, BASE, BASE + 600);
+        run_for(&store, &rows, &points, BASE + 1800, BASE + 2100);
+        let said = read_of(&store, &rows, &points, cars, BASE, BASE + 2100);
+        let avg = &said["series"][cars.to_string()]["avg"];
+        // Steps of 4 seconds: the last one before the stop, the first of it, one in it and the first after it.
+        assert_eq!([&avg[149], &avg[150], &avg[300], &avg[450]], [&json!(1.0), &Value::Null, &Value::Null, &json!(1.0)], "{said}");
+        let said = read_of(&store, &rows, &points, door, BASE, BASE + 2100);
+        let ms = |s: i64| (BASE + s) * 1000;
+        assert_eq!(said["series"][door.to_string()]["spans"], json!([[ms(0), ms(600), "on"], [ms(1800), ms(2100), "on"]]), "{said}");
+    }
+
+    fn changes(of: &[(i64, &str)]) -> Vec<(i64, String)> {
+        of.iter().map(|(t, v)| (*t, v.to_string())).collect()
+    }
+
+    #[test]
+    fn a_value_that_was_unknown_cuts_a_number_and_a_switch() {
+        let frame = Frame { from: 0, res: 1, step: 10, count: 5 };
+        let row = |t, v| Kept { t, avg: v, lo: v, hi: v, last: v, n: 1.0 };
+        let off = unknown(&changes(&[(5, "ok"), (15, "unk"), (40, "ok")]), &[], 45);
+        let [avg, ..] = number_lines(&frame, &[row(5, 3.0), row(40, 4.0)], Some(9.0), &off);
+        // It holds to the unknown time, and what held before that does not come back after it.
+        assert_eq!(avg, [Some(3.0), Some(3.0), None, None, Some(4.0)]);
+        let states = changes(&[(5, "on"), (15, "unk"), (40, "on"), (42, "off")]);
+        let found = spans(&states, &unknown(&states, &[], 45), 0, 50);
+        assert_eq!(found, [(5, 15, "on".to_string()), (40, 42, "on".to_string()), (42, 46, "off".to_string())]);
+    }
+
+    #[test]
+    fn values_of_a_step_are_merged_by_their_weight() {
+        let frame = Frame { from: 0, res: 300, step: 600, count: 2 };
+        let rows = [Kept { t: 0, avg: 1.0, lo: 0.5, hi: 2.0, last: 1.5, n: 3.0 }, Kept { t: 300, avg: 2.0, lo: 1.0, hi: 4.0, last: 0.1 + 0.2, n: 1.0 }];
+        let known = unknown(&changes(&[(0, "ok")]), &[], 5000);
+        assert_eq!(number_lines(&frame, &rows, None, &known), [vec![Some(1.25), Some(0.3)], vec![Some(0.5), Some(0.3)], vec![Some(4.0), Some(0.3)]]);
+    }
+
+    #[test]
+    fn a_switch_and_a_text_are_stretches_cut_at_the_range_and_where_nothing_is_known() {
+        let states = changes(&[(0, "=on"), (20, "=Gate 2"), (30, "gone"), (60, "=x")]);
+        let found = spans(&states, &unknown(&states, &[(70, 80)], 1000), 10, 90);
+        let said: Vec<(i64, i64, &str)> = found.iter().map(|(a, b, v)| (*a, *b, v.as_str())).collect();
+        assert_eq!(said, [(10, 20, "on"), (20, 30, "Gate 2"), (60, 70, "x"), (80, 90, "x")]);
+        assert_eq!(spans(&[], &unknown(&[], &[], 1000), 0, 10), []);
+    }
+
+    #[test]
+    fn a_point_that_is_not_stored_says_so_and_its_kept_history_is_still_read() {
+        let (points, store) = (hub(), file());
+        let id = points.add("Cars".into(), "cars".into(), 1.0).unwrap().id;
+        let none = read_of(&store, &[], &points, id, BASE, BASE + 600);
+        assert_eq!(none["series"][id.to_string()], json!({ "name": "Cars", "kind": "number", "unit": "cars", "stored": false, "avg": [], "lo": [], "hi": [] }));
+        run_for(&store, &[Stored { id, every: 60 }], &points, BASE, BASE + 600);
+        let kept = read_of(&store, &[], &points, id, BASE, BASE + 600);
+        let one = &kept["series"][id.to_string()];
+        assert_eq!((&one["stored"], &one["avg"][0]), (&json!(false), &json!(1.0)), "{kept}");
     }
 }

@@ -1,14 +1,14 @@
 //! Dashboards: OpenXClient's own objects under the area Visuals, which show widgets (buttons, a
-//! clock, alarms, states, inputs and outputs, a picture: uploaded, or of another site, a data point) instead of a camera. Administrators make,
+//! clock, alarms, states, inputs and outputs, a picture: uploaded, or of another site, a data point, a chart of data points) instead of a camera. Administrators make,
 //! change, copy and delete them (`admin_only` by the path `viewitems`) and choose the Milestone roles
 //! whose members see them; administrators see every one. A viewer opens one in a tab of its own, or
 //! sees it in a cell of a view of XProtect, which holds only its id (`item`, `reference`). A dashboard
 //! grants nothing: its widgets act with the viewer's own login. The values of the data points on it are
-//! our own and go to everybody who sees it (`seen_points`).
+//! our own and go to everybody who sees it (`seen_points`), the history of those of its charts too (`seen_history`).
 
 use std::collections::{HashMap, HashSet};
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
@@ -16,8 +16,10 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
+use super::datastore::{history_of, wanted, HISTORY};
 use super::points::{values_of, VALUES_A_MINUTE};
 use super::{bad, changed_meanwhile, conflict, fail, from_to, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
+use crate::datastore::READ_AT_MOST;
 use crate::models::{counted, cut, Dashboard};
 use crate::points::{valid, Use, VALUE_BOUNDS};
 
@@ -42,6 +44,9 @@ const COLOURS: [&str; 5] = ["red", "orange", "green", "blue", "grey"];
 /// the point may be gone or another.
 const LOOKS: [&str; 6] = ["number", "gauge", "bar", "lamp", "icon", "text"];
 const POINT_COLOURS: [&str; 5] = ["green", "amber", "red", "blue", "grey"];
+/// How a Chart widget draws its data points, and the time it shows at first; the first of each when none is said.
+const CHART_LOOKS: [&str; 4] = ["line", "step", "area", "bars"];
+const CHART_RANGES: [&str; 5] = ["day", "hour", "week", "month", "year"];
 /// Coloured ranges of a gauge or bar.
 const RANGES_AT_MOST: usize = 4;
 /// A word for on or off.
@@ -266,6 +271,25 @@ fn widget(w: &Value, own_host: Option<&str>) -> Result<Value, String> {
                 _ => {}
             }
         }
+        "chart" => {
+            let named = w.get("points").and_then(Value::as_array).filter(|p| (1..=READ_AT_MOST).contains(&p.len())).ok_or_else(|| format!("A chart shows 1 to {READ_AT_MOST} data points."))?;
+            let mut points: Vec<String> = vec![];
+            for p in named {
+                let point = p.as_str().and_then(|s| Uuid::parse_str(s.trim()).ok()).ok_or("A chart names its data points by their ids.")?.to_string();
+                if !points.contains(&point) {
+                    points.push(point);
+                }
+            }
+            put("points", json!(points));
+            for (key, offered, refused) in [("look", &CHART_LOOKS[..], "A chart is drawn as a line, steps, an area or bars."), ("range", &CHART_RANGES[..], "A chart shows an hour, a day, a week, a month or a year.")] {
+                let chosen = match w.get(key) {
+                    None | Some(Value::Null) => offered[0],
+                    Some(v) => v.as_str().and_then(|l| offered.iter().find(|x| **x == l)).copied().ok_or(refused)?,
+                };
+                put(key, json!(chosen));
+            }
+            put("label", json!(text(w, "label", 60, false)?));
+        }
         "image" => {
             match w.get("picture").and_then(Value::as_str).filter(|p| !p.is_empty()) {
                 Some(p) => put("picture", json!(picture(p)?)),
@@ -405,7 +429,23 @@ pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path
 pub async fn seen_points(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "data point values of dashboards", VALUES_A_MINUTE)?;
     let d = shared_to(&app, &me, id).await?;
-    Ok(values_of(&app, d.widgets.iter().filter_map(|w| w["point"].as_str())))
+    Ok(values_of(&app, named_points(&d.widgets)))
+}
+
+/// `GET /api/viewing/dashboards/{id}/history`: what the data points of its charts were over a range, for who sees
+/// it. Another id is left out: a page may ask with an older copy of the dashboard.
+pub async fn seen_history(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Query(q): Query<HashMap<String, String>>) -> R {
+    not_too_often(&me.user, HISTORY, VALUES_A_MINUTE)?;
+    let d = shared_to(&app, &me, id).await?;
+    let mut asked = wanted(&q, Utc::now().timestamp()).map_err(bad)?;
+    let charted: HashSet<Uuid> = d.widgets.iter().filter(|w| w["kind"] == "chart").flat_map(|w| named_points(std::slice::from_ref(w))).filter_map(|p| Uuid::parse_str(p).ok()).collect();
+    asked.ids.retain(|p| charted.contains(p));
+    history_of(&app, asked).await
+}
+
+/// The data points the widgets name: of a Data point widget its one, of a Chart widget its list.
+pub(super) fn named_points(widgets: &[Value]) -> impl Iterator<Item = &str> {
+    widgets.iter().flat_map(|w| w["point"].as_str().into_iter().chain(w["points"].as_array().into_iter().flatten().filter_map(Value::as_str)))
 }
 
 /// What a viewer who is no administrator (`seen`, what Milestone lets them read) gets of the widgets: the inputs
@@ -495,7 +535,7 @@ fn shaped(asked: Asked, before: &Dashboard, names: &HashMap<String, String>, own
 
 /// Whether the data points its widgets show may be shown on a dashboard.
 fn points_fit(app: &App, d: &Dashboard) -> Result<(), ApiError> {
-    let named = d.widgets.iter().filter(|w| w["kind"] == "point").filter_map(|w| w["point"].as_str()?.parse().ok());
+    let named = named_points(&d.widgets).filter_map(|p| p.parse().ok());
     app.points.may_show(named, Use::Dashboard).map_err(bad)
 }
 
@@ -510,6 +550,7 @@ fn widget_words(w: &Value) -> String {
         "image" if !s("picture").is_empty() => "image (uploaded)".into(),
         "point" if s("label").is_empty() => "data point".into(),
         "point" => format!("data point “{}”", s("label")),
+        "chart" if !s("label").is_empty() => format!("chart “{}”", s("label")),
         "image" => format!("image from {}", host()),
         kind => kind.to_string(),
     }
@@ -796,6 +837,23 @@ mod tests {
             json!({ "look": "icon" }), json!({ "look": "icon", "icon": "Door" }), json!({ "look": "icon", "icon": "<b>" }), json!({ "look": "icon", "icon": "x".repeat(31) }),
         ] {
             assert!(made(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_chart_widget_names_one_to_eight_data_points_and_how_it_draws_them() {
+        let point = |i: usize| format!("55555555-0000-4000-8000-{i:012}");
+        let made = one(json!({ "kind": "chart", "points": ["55555555-0000-4000-8000-00000000000A", point(1), point(1)], "label": " Cars ", "look": "bars", "range": "week", "decimals": 2 })).unwrap()["widgets"][0].clone();
+        assert_eq!((&made["points"], &made["look"], &made["range"], &made["label"], made.get("decimals")), (&json!(["55555555-0000-4000-8000-00000000000a", point(1)]), &json!("bars"), &json!("week"), &json!("Cars"), None), "{made}");
+        let bare = one(json!({ "kind": "chart", "points": [point(1)] })).unwrap()["widgets"][0].clone();
+        assert_eq!((&bare["look"], &bare["range"], &bare["label"]), (&json!("line"), &json!("day"), &json!("")));
+        assert_eq!((widget_words(&made), widget_words(&bare)), ("chart “Cars”".to_string(), "chart".to_string()));
+        assert_eq!(named_points(&[made, json!({ "kind": "point", "point": "p" }), json!({ "kind": "clock" })]).count(), 3);
+        assert!(one(json!({ "kind": "chart", "points": (0..8).map(point).collect::<Vec<_>>() })).is_ok());
+        for bad in [json!({}), json!({ "points": [] }), json!({ "points": (0..9).map(point).collect::<Vec<_>>() }), json!({ "points": ["cars"] }), json!({ "points": [1] }), json!({ "points": [point(1)], "look": "pie" }), json!({ "points": [point(1)], "range": 7 }), json!({ "points": [point(1)], "label": "x".repeat(61) })] {
+            let mut w = json!({ "kind": "chart" });
+            w.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            assert!(one(w).is_err(), "{bad}");
         }
     }
 

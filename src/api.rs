@@ -3964,6 +3964,7 @@ pub fn routes() -> Router<App> {
         .route("/api/viewing/dashboards", get(dashboards::seen))
         .route("/api/viewing/dashboards/{id}", get(dashboards::seen_one))
         .route("/api/viewing/dashboards/{id}/points", get(dashboards::seen_points))
+        .route("/api/viewing/dashboards/{id}/history", get(dashboards::seen_history))
         .route("/api/viewitems/dashboards", get(dashboards::list).post(dashboards::create))
         .route("/api/viewitems/dashboards/{id}", get(dashboards::one).put(dashboards::change).delete(dashboards::remove))
         .route("/api/viewitems/dashboards/{id}/copy", post(dashboards::copy))
@@ -4091,6 +4092,7 @@ pub fn routes() -> Router<App> {
         .route("/api/xrules/sounds/{id}", put(xsounds::rename).delete(xsounds::remove))
         .route("/api/xrules/sounds/{id}/audio", get(xsounds::audio))
         .route("/api/xrules/storage", get(datastore::list).put(datastore::put_limits))
+        .route("/api/xrules/storage/history", get(datastore::history))
         .route("/api/xrules/storage/points", post(datastore::add))
         .route("/api/xrules/storage/points/{id}", put(datastore::change).delete(datastore::remove))
         .route("/api/hook/{key}", get(xrules::hook).post(xrules::hook))
@@ -14260,6 +14262,35 @@ mod tests {
             assert_eq!(left["points"].as_object().unwrap().keys().collect::<Vec<_>>(), [&vans.to_string()], "{left}");
         }
         assert_eq!(ask_json(at, "DELETE", &format!("/api/points/{other}"), &admin, "").await, (200, json!({ "ok": true })), "on none");
+    }
+
+    #[tokio::test]
+    async fn who_sees_a_dashboard_reads_the_history_of_the_points_of_its_charts_and_no_other() {
+        let (base, _milestone) = views_milestone();
+        let (app, at) = served("chart-history", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        // Names of their own: requests a minute are counted by the user's name, over all tests.
+        sign_in(&app, "charter", "charter", true, &base);
+        sign_in(&app, "viewer", "chart viewer", false, &base);
+        let admin = [("Cookie", "oxc_session=charter"), ("Content-Type", "application/json")];
+        let anna = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+        let point = |name: &str| app.points.add(name.into(), "cars".into(), 3.0).unwrap().id;
+        let (cars, other) = (point("Cars"), point("Secret"));
+        let mut shown = vec![];
+        for (name, role) in [("Charts", XV_GUARDS), ("Night charts", XV_NIGHT)] {
+            let body = json!({ "name": name, "roles": [role], "widgets": [{ "kind": "chart", "points": [cars] }, { "kind": "point", "x": 4, "point": other }] });
+            let (status, made) = ask_json(at, "POST", "/api/viewitems/dashboards", &admin, &body.to_string()).await;
+            assert_eq!(status, 200, "{made}");
+            shown.push(format!("/api/viewing/dashboards/{}/history?ids={cars},{other}", made["id"].as_str().unwrap()));
+        }
+        let (status, told) = ask_json(at, "GET", &shown[0], &anna, "").await;
+        assert_eq!((status, told["series"].as_object().unwrap().keys().collect::<Vec<_>>()), (200, vec![&cars.to_string()]), "{told}");
+        assert_eq!(told["series"][cars.to_string()]["stored"], json!(false));
+        assert_eq!(ask(at, "GET", &shown[1], &anna, "").await.0, 403);
+        let own = format!("/api/xrules/storage/history?ids={other}");
+        assert_eq!(ask(at, "GET", &own, &[("Cookie", "oxc_session=viewer")], "").await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask_json(at, "GET", &own, &admin, "").await.0, 200);
+        assert_eq!(ask(at, "GET", "/api/xrules/storage/history?ids=cars", &admin, "").await.0, 400);
     }
 
     #[tokio::test]

@@ -1050,6 +1050,8 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
 
 **Dashboards** (`dashboard.js`, `viewitems.js`, `api\dashboards.rs`; owner's decisions 2026-12-17 and 2026-12-18):
 
+##### 4.5.10.a The object and its page in the Configuration
+
 - A dashboard is OpenXClient's own object (the table `dashboards`, 2.4): a name, the Milestone roles whose members see it
   (administrators see every one; a member through a Windows group alone is not counted) and its widgets. It is always
   drawn 16:9 (owner's decision, 2026-12-18), as large as its place allows, so its widgets keep their proportions. At
@@ -1066,6 +1068,9 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
   a question that names it and says that cells of views that show it then say it is gone). A rename from the tree while the
   page has unsaved changes keeps them: the page reads the dashboard and takes over its name, and its `modified` when the
   rest of what is stored is as the page has it, so that Save meets no conflict (as a map does, `maps.js`).
+
+##### 4.5.10.b In the Viewing mode
+
 - **Viewing mode**: the tree is Views, Cameras, Visuals in this order (owner, 2026-12-24). The one heading Visuals lists the dashboards, alarm views and maps the user sees, in that order, told apart by their icon (owner, 2026-12-24; only when there is one). A press on a dashboard
   opens it in a tab of its own (kind `dashboard`, always Live, takes no drops; kept with the tabs; `#viewing/dashboard/<id>`);
   the smart bar lists them with the views. A row dragged onto a cell of a view of XProtect the user may change puts it
@@ -1076,6 +1081,9 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
   for who may change the view, and "Change the dashboard…" (its page in the Configuration) for administrators.
   A viewer who is no administrator is not told the name of what a button triggers or switches ("Triggers a user-defined
   event", "Activates an output") and sees only the inputs and outputs they may read; the button still acts with their login.
+
+##### 4.5.10.c Widgets
+
 - Widgets: Button (text, one of five colours, a question first, a user-defined event triggered or an output activated,
   deactivated or triggered, through their routes with the viewer's own login), Clock and text, Alarms (the open ones, highest
   priority first, a press opens it), State (recording servers or cameras, of `status/system`), Inputs and outputs (1 to 20
@@ -1083,10 +1091,26 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
   an input a round mark, each drawn on or off as it is and in the colour of its state, a ring with a slash when not available, the whole name below (up to three lines) and Active (green), Inactive (grey) or Not available (dimmed, why in the tip) under it, of `status/io` every 15 s, one reading per set of ids;
   what the viewer may not read is left out; its settings say "Read every 15 seconds."), Image (a picture uploaded,
   kept in the dashboard: PNG, JPEG, WebP or GIF, made at most 1600 px and about 600 KB by the page, never an SVG, `picture`;
-  or one of another site, loaded again every 5 s to an hour), Data point (one of the service's own, chosen in the one picker, which offers no position, with a label or else the point's name under it; `look` by its kind, in the select "Look" (`xlooks.js`): a number as a large number (left out), a gauge (240° arc) or a bar, each with `decimals` 0 to 3, `least` below `most` (0 and 100) and up to 4 `ranges` `{from, colour}`, a value outside stops at the end; on/off as a lamp or a chosen icon with `onColour`, `offColour` (green, grey; also amber, red, blue) and `onWord`, `offWord` (On, Off), the off state dimmed; a text as a text tile. Only the keys of the chosen look are sent; a point of another kind chosen in the editor gets its kind's first look, and a stored look that does not fit says so in the widget. The number, the drawings and the words are as large as the widget lets them, by container units, an exception to the one size of text below, as it has no `size`; a widget too low shows no label; "This data point is gone." for one that was deleted; a save needs a point). The values are read every 5 s while the widget is in sight, one reading per dashboard (`viewing/dashboards/{id}/points`; the editor, where a widget may not be saved yet, reads the list `points`). No audio stream (owner's decision, 2026-12-18). 40 widgets at
+  or one of another site, loaded again every 5 s to an hour), Data point (one of the service's own, chosen in the one picker, which offers no position, with a label or else the point's name under it; `look` by its kind, in the select "Look" (`xlooks.js`): a number as a large number (left out), a gauge (240° arc) or a bar, each with `decimals` 0 to 3, `least` below `most` (0 and 100) and up to 4 `ranges` `{from, colour}`, a value outside stops at the end; on/off as a lamp or a chosen icon with `onColour`, `offColour` (green, grey; also amber, red, blue) and `onWord`, `offWord` (On, Off), the off state dimmed; a text as a text tile. Only the keys of the chosen look are sent; a point of another kind chosen in the editor gets its kind's first look, and a stored look that does not fit says so in the widget. The number, the drawings and the words are as large as the widget lets them, by container units, an exception to the one size of text below, as it has no `size`; a widget too low shows no label; "This data point is gone." for one that was deleted; a save needs a point). The values are read every 5 s while the widget is in sight, one reading per dashboard (`viewing/dashboards/{id}/points`; the editor, where a widget may not be saved yet, reads the list `points`). Chart (4.5.10.d). No audio stream (owner's decision, 2026-12-18). 40 widgets at
   most. Each kind has a least size (`KINDS` of `dashboard.js`); its text is 13 px whatever its size, but the
   time of a clock and the text of a button, which are Small (13 px), Medium (20) or Large (32) by `size` (owner's decisions,
   2026-12-18). A drag in the editor holds the pointer on the canvas and ends at a release, a cancel or a lost capture. The editor draws every widget as it will show, with live readings, but nothing pressed and no picture loaded again.
+
+##### 4.5.10.d The Chart widget
+
+- It shows 1 to 8 stored data points (numbers, switches and texts; no position), chosen in the one picker; "Look": Line,
+  Steps, Area, Bars; "Time": Last hour, Last day, Last week, Last 30 days, Last year; a label. A save needs a point. At
+  least 6 × 6 squares.
+- A range ends now and names no end to the service. It is read as often as a new step comes, at most every 15 s and at
+  least every 5 minutes, while in sight, and a minute after a 429.
+- A drag reads that stretch finer until "Back to live" or a double click; nothing of it is kept. The editor takes no drag
+  and no keys.
+- With one series and a label there is no legend; else the legend is one line (a widget too low shows none).
+- A point that is gone says "This data point is gone." (it passes a save and is left out of the answers); one that is
+  not stored and has no values says "“name” is not stored.", for an administrator with the link "Data storage" (not in the editor).
+
+##### 4.5.10.e Pictures of other sites, no web page widget
+
 - **Pictures of other sites** are loaded by the viewer's browser, never by the service (no proxy: that would be a
   call to an address from a request, 0.7), with `referrerpolicy="no-referrer"` and the site's host in a corner. Only `https`;
   never an address of this computer or of the host the page was opened with (checked at the save and again before it is

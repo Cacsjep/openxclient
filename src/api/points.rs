@@ -134,7 +134,7 @@ pub(super) fn values_of<'a>(app: &App, ids: impl Iterator<Item = &'a str>) -> Js
 /// The dashboards, maps and overlays that show one of the data points, at most `SHOWING_AT_MOST`, as the page and Activity name them.
 pub(super) fn showing(store: &Store, ids: &[Uuid]) -> Vec<String> {
     let ids: Vec<Value> = ids.iter().map(|id| json!(id.to_string())).collect();
-    let dashboards = store.dashboards().into_iter().filter(|d| d.widgets.iter().any(|w| ids.contains(&w["point"]))).map(|d| format!("Dashboard “{}”", d.name));
+    let dashboards = store.dashboards().into_iter().filter(|d| super::dashboards::named_points(&d.widgets).any(|p| ids.iter().any(|id| *id == p))).map(|d| format!("Dashboard “{}”", d.name));
     let on_map = |items: &Value| ["points", "movers"].into_iter().any(|list| items[list].as_array().is_some_and(|all| all.iter().any(|p| ids.contains(&p["point"]))));
     let maps = store.map_heads().into_iter().filter(|(map, ..)| store.map(*map).is_some_and(|m| on_map(&m.items))).map(|(_, name, ..)| format!("Map “{name}”"));
     let overlays = store.overlays().into_iter().filter(|o| o.point.is_some_and(|p| ids.contains(&json!(p.to_string())))).map(|o| format!("Overlay “{}”", o.name));

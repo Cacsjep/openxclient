@@ -1,18 +1,19 @@
 // Dashboards: OpenXClient's own objects (api\dashboards.rs) that show widgets instead of a camera (buttons, a clock, alarms,
-// states, inputs and outputs, data points, a picture). Administrators make and change them on their page under Visuals (viewitems.js,
+// states, inputs and outputs, data points, charts of stored data points, a picture). Administrators make and change them on their page under Visuals (viewitems.js,
 // `dashboardEditor`); a viewer sees one in a tab of its own or in a cell of a view of XProtect, which names it by its id
 // (`dashboardShown`). Everything is drawn as text through h(); what the service hands over it has checked, and an address is
 // checked here again with the address this page was opened with.
-import { h, icon, toast, when, pictureCanvas } from './util.js';
+import { h, icon, toast, when, clamp, pictureCanvas } from './util.js';
 import { get, post } from './api.js';
 import { confirmDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
-import { view as openInViewing } from './nav.js';
-import { onReset } from './state.js';
+import { go, view as openInViewing } from './nav.js';
+import { S, onReset } from './state.js';
 import { POINT_GONE, kindOf, pickPoint, pointsById, markOld, shownName } from './xpoints.js';
 import { readPoints } from './xstore.js';
 import { missed, asOld, mayUse, refusedSays } from './xwords.js';
 import { drawPoint, fitLook, lookFields, lookProblem } from './xlooks.js';
+import { chart, colourOf } from './chart.js';
 
 export const COLS = 48;
 export const ROWS = 48;
@@ -25,6 +26,7 @@ export const KINDS = {
   state: { word: 'State', icon: 'server', w: 16, h: 10, minW: 8, minH: 6 },
   io: { word: 'Inputs and outputs', icon: 'output', w: 16, h: 10, minW: 8, minH: 6 },
   point: { word: 'Data point', icon: 'database', w: 8, h: 5, minW: 4, minH: 3 },
+  chart: { word: 'Chart', icon: 'chart', w: 24, h: 14, minW: 6, minH: 6 },
   image: { word: 'Image', icon: 'image', w: 16, h: 12, minW: 6, minH: 4 },
 };
 /** A picture uploaded into an image widget is made at most this wide or high, and at most this large once encoded. */
@@ -34,6 +36,11 @@ const PICTURE_BYTES = 600 * 1024;
 const RATIO = 16 / 9;
 /** Inputs and outputs one widget shows (the service takes no more). */
 const DEVICES_AT_MOST = 20;
+/** Data points one chart shows (the service takes no more). */
+const SERIES_AT_MOST = 8;
+const CHART_LOOKS = [['line', 'Line'], ['step', 'Steps'], ['area', 'Area'], ['bars', 'Bars']];
+/** The times of a chart: word, and how far back from now. */
+const RANGES = { hour: ['Last hour', 3_600_000], day: ['Last day', 86_400_000], week: ['Last week', 7 * 86_400_000], month: ['Last 30 days', 30 * 86_400_000], year: ['Last year', 365 * 86_400_000] };
 /** How an input or output is, as `status/io` says: tone, word. */
 const IO_STATES = { active: ['ok', 'Active'], inactive: ['off', 'Inactive'], unavailable: ['na', 'Not available'] };
 const ACTIONS = [['event', 'Trigger a user-defined event'], ['activate', 'Activate an output'], ['deactivate', 'Deactivate an output'], ['trigger', 'Trigger an output']];
@@ -75,6 +82,8 @@ async function press(w, button) {
 // ask again (and soon be refused). A taker gets (reading) or, while nothing was read yet, (undefined, why it was refused).
 // After OLD_AFTER rounds in a row that failed it gets (reading, undefined, { since, why }): what it shows is not current;
 // the next reading that works comes alone again.
+// Where what is asked moves with the clock (a chart), `path` only names the reading: `address()` says what is asked at
+// each round, and `ms` may be a function of the last answer.
 const LINGER = 30000;
 const readings = new Map(); // path -> { takers: Map of taker -> element or null, quiet, timer, last, error, read, failed, stale, linger }
 // What was read with one login is never shown to the next.
@@ -82,25 +91,28 @@ onReset(() => { for (const r of readings.values()) { clearTimeout(r.timer); clea
 const inSight = (el) => !!el?.isConnected && (el.checkVisibility?.() ?? true);
 // A reading asked for with an element is made only while the element of one of its takers is in sight (the values of data
 // points: a map uses it too, floorplan.js).
-export function share(path, ms, take, at = null) {
+export function share(path, ms, take, at = null, address = () => path) {
   let r = readings.get(path);
   if (r) clearTimeout(r.linger);
   if (!r) {
     r = { takers: new Map(), quiet: !!at, asked: false, timer: 0, last: undefined, linger: 0 };
     readings.set(path, r);
+    const moving = typeof ms === 'function';
     const round = async () => {
-      let wait = ms;
+      let refused = false;
+      let skipped = true;
       // The first time, the taker is not in the page yet.
       if (!document.hidden && (!r.quiet || !r.asked || [...r.takers.values()].some(inSight))) {
         r.asked = true;
+        skipped = false;
         try {
-          const got = await get(path);
+          const got = await get(address());
           if (readings.get(path) !== r) return; // let go (or signed out) meanwhile
           r.last = got; r.error = null; r.read = Date.now(); r.failed = 0; r.stale = null;
           for (const t of r.takers.keys()) t(r.last);
         } catch (e) {
           if (readings.get(path) !== r) return;
-          if (e.status === 429) wait = 60000; // the last state stays
+          if (e.status === 429) refused = true; // the last state stays
           else if (r.last === undefined) { r.error = e.message; for (const t of r.takers.keys()) t(undefined, r.error); }
           else if (missed(r)) {
             r.stale = { since: r.read, why: `No current value since ${when(r.read, 'time')}: ${e.message}` };
@@ -108,6 +120,8 @@ export function share(path, ms, take, at = null) {
           }
         }
       }
+      // A reading with long rounds that was not in sight looks again soon, not after its whole round.
+      const wait = refused ? 60000 : !moving ? ms : skipped ? 5000 : ms(r.last);
       if (readings.get(path) === r) r.timer = setTimeout(round, wait); // not after it was let go meanwhile
     };
     r.round = round;
@@ -131,8 +145,101 @@ const fed = (list, show) => (got, why, stale) => {
   if (stale) list.dataset.tip = stale.why; else delete list.dataset.tip;
 };
 
+/**
+ * A chart of stored data points into `box`: read over `history` for the time of the widget, ending now, and drawn by
+ * chart.js. A stretch dragged over it is read on its own until "Back to live"; nothing of that is kept. Gives the stop.
+ */
+function chartWidget(w, box, history, editing) {
+  const ids = w.points || [];
+  const label = w.label ? h('div', { class: 'dw-title' }, w.label) : '';
+  const legend = h('div', { class: 'dw-title ch-legend', hidden: true });
+  const host = h('div', { class: 'ch-host' });
+  const notes = h('div', { class: 'ch-notes', hidden: true });
+  const back = h('button', { type: 'button', class: 'pill tiny ch-live', hidden: true }, 'Back to live');
+  box.append(label, legend, host, notes, back);
+  if (!ids.length) {
+    notes.hidden = false;
+    host.hidden = true;
+    notes.classList.add('dw-said');
+    notes.replaceChildren(h('div', {}, 'No data point chosen'));
+    return () => {};
+  }
+  let release = null;
+  let zoom = null; // [from, to] of a stretch dragged over the chart
+  let asked = 0; // values asked of a line: by the width of the chart, in steps of 50
+  let over = false;
+
+  const show = (got, why, stale) => {
+    if (why) {
+      host.hidden = false;
+      notes.hidden = true;
+      drawing.update({ why });
+      return;
+    }
+    const series = got?.series || {};
+    const lines = [];
+    const bands = [];
+    const said = [];
+    const named = []; // [name, colour, is a band]
+    const unstored = [];
+    let gone = false;
+    ids.forEach((id, n) => {
+      const one = series[id];
+      if (!one) { gone = true; return; }
+      const band = one.kind === 'switch' || one.kind === 'text';
+      const empty = band ? !one.spans?.length : !(one.avg || []).some((v) => v !== null);
+      if (one.stored === false && empty) { unstored.push(`“${one.name}” is not stored.`); return; }
+      // The colour goes with the place of the point in the widget, so one that is gone repaints no other.
+      const colour = band ? (one.kind === 'switch' ? 'var(--green)' : 'var(--sec)') : colourOf(n);
+      named.push([one.name, colour, band]);
+      if (band) bands.push({ name: one.name, kind: one.kind, colour, spans: one.spans || [], more: one.more });
+      else lines.push({ name: one.name, unit: one.unit || '', colour, avg: one.avg || [], lo: one.lo, hi: one.hi });
+    });
+    if (gone) said.push(h('div', {}, POINT_GONE));
+    said.push(...unstored.map((text) => h('div', {}, text)));
+    if (unstored.length && S.admin && !editing) said.push(h('button', { type: 'button', class: 'ch-link', onclick: (e) => { e.stopPropagation(); go('xrules/storage'); } }, 'Data storage'));
+    // Nothing to draw: the sentences stand in the place of the chart.
+    const none = !lines.length && !bands.length;
+    host.hidden = none;
+    notes.hidden = !said.length;
+    notes.classList.toggle('dw-said', none);
+    notes.replaceChildren(...said);
+    legend.hidden = !named.length || (named.length === 1 && !!w.label);
+    legend.replaceChildren(...named.map(([name, colour, band]) => h('span', {}, h('i', { class: band ? 'band' : null, style: `--k: ${colour}` }), name)));
+    host.classList.toggle('pt-old', !!stale);
+    drawing.update({ from: got.from, to: got.to, step: got.step, count: got.count, lines, bands, note: stale?.why });
+  };
+
+  const read = () => {
+    release?.();
+    release = null;
+    if (over || !asked) return;
+    const query = `ids=${ids.map(encodeURIComponent).join(',')}&points=${asked}`;
+    const fixed = zoom;
+    const span = (RANGES[w.range] || RANGES.day)[1];
+    // One reading for what asks the same; the editor, which draws its widgets anew at every change, is answered at once.
+    // A range that ends now names no end: the service takes its own clock, so a browser that runs ahead is not refused.
+    release = share(`${history}?${query}&${fixed ? fixed.join('-') : w.range}`, (got) => clamp(got?.step || 0, 15000, 300000), show, box,
+      () => (fixed ? `${history}?${query}&from=${fixed[0]}&to=${fixed[1]}` : `${history}?${query}&from=${Date.now() - span}`));
+  };
+  const zoomTo = (range) => { zoom = range; back.hidden = !range; read(); };
+  const drawing = chart(host, {
+    look: w.look || 'line',
+    name: w.label || 'Chart',
+    keys: !editing,
+    onRange: editing ? null : (from, to) => zoomTo([from, to]),
+    onReset: editing ? null : () => { if (zoom) zoomTo(null); },
+    onSize: (width) => {
+      const now = clamp(Math.round(width / 100) * 50, 50, 1000);
+      if (now !== asked) { asked = now; read(); }
+    },
+  });
+  back.addEventListener('click', (e) => { e.stopPropagation(); zoomTo(null); });
+  return () => { over = true; release?.(); drawing.destroy(); };
+}
+
 /** One widget as the Viewing mode draws it; `editing` draws it as a preview: nothing pressed, no picture loaded again. */
-function drawWidget(w, { editing = false, points = 'points' } = {}) {
+function drawWidget(w, { editing = false, points = 'points', history = 'xrules/storage/history' } = {}) {
   const box = h('div', { class: `dw dw-${w.kind}`, style: `left:${(w.x / COLS) * 100}%;top:${(w.y / ROWS) * 100}%;width:${(w.w / COLS) * 100}%;height:${(w.h / ROWS) * 100}%` });
   const stops = [];
   // No title is an empty text: append() would write a null as "null".
@@ -200,6 +307,8 @@ function drawWidget(w, { editing = false, points = 'points' } = {}) {
       markOld(body, p || {}).replaceChildren(...(p ? drawPoint(w, p) : [h('div', { class: 'dw-sub dw-said' }, POINT_GONE)]));
     };
     if (w.point) stops.push(share(points, 5000, take, box));
+  } else if (w.kind === 'chart') {
+    stops.push(chartWidget(w, box, history, editing));
   } else if (w.kind === 'image') {
     const bad = w.picture ? '' : addressError(w.url);
     if (bad) box.append(title(w.title), h('div', { class: 'dw-sub dw-said' }, icon('image'), w.url ? bad : 'No picture yet'));
@@ -220,7 +329,7 @@ function drawWidget(w, { editing = false, points = 'points' } = {}) {
 
 /** A dashboard as the Viewing mode draws it, 16:9 and as large as its place allows. */
 function dashboardCell(d, id) {
-  const widgets = (d?.widgets || []).filter((w) => KINDS[w.kind]).map((w) => drawWidget(w, { points: `viewing/dashboards/${encodeURIComponent(id)}/points` }));
+  const widgets = (d?.widgets || []).filter((w) => KINDS[w.kind]).map((w) => drawWidget(w, { points: `viewing/dashboards/${encodeURIComponent(id)}/points`, history: `viewing/dashboards/${encodeURIComponent(id)}/history` }));
   const board = h('div', { class: 'dash' }, widgets.map((w) => w.el));
   if (!widgets.length) board.append(h('div', { class: 'vw-empty' }, 'An empty dashboard'));
   const el = h('div', { class: 'dash-fit', style: `--ar:${RATIO}` }, board);
@@ -369,13 +478,14 @@ export function dashboardEditor(start, { changed: told = () => {} } = {}) {
 
 /** What a new widget of a kind holds before it is set. */
 function fresh(kind) {
-  return { button: { text: 'Button', size: 'small', colour: 'grey', ask: '', action: null }, clock: { size: 'small', note: '', seconds: false, date: true }, alarms: { most: 6 }, state: { of: 'recorders' }, io: { devices: [] }, point: { point: '', label: '', decimals: 0 }, image: { url: '', picture: '', title: '', every: 30 } }[kind];
+  return { button: { text: 'Button', size: 'small', colour: 'grey', ask: '', action: null }, clock: { size: 'small', note: '', seconds: false, date: true }, alarms: { most: 6 }, state: { of: 'recorders' }, io: { devices: [] }, point: { point: '', label: '', decimals: 0 }, chart: { points: [], look: 'line', range: 'day', label: '' }, image: { url: '', picture: '', title: '', every: 30 } }[kind];
 }
 
 /** Why a widget cannot be kept as it is, or ''. */
 function whyNot(w) {
   if (w.kind === 'button') return !w.text?.trim() ? 'A button needs its text.' : !w.action?.id ? `The button “${w.text}” needs something to do.` : '';
   if (w.kind === 'point') return w.point ? lookProblem(w) : 'A data point widget needs a data point.';
+  if (w.kind === 'chart') return w.points?.length ? '' : 'A chart needs at least one data point.';
   if (w.kind === 'io') return w.devices?.length ? '' : 'An inputs and outputs widget needs at least one input or output.';
   if (w.kind === 'image') return w.picture ? '' : addressError(w.url) && `${KINDS[w.kind].word}: ${addressError(w.url)}`;
   return '';
@@ -463,6 +573,36 @@ function settingsOf(w, changed) {
       changed();
     });
     return [head, target, text('Label', 'label', 60), looks];
+  }
+  if (w.kind === 'chart') {
+    w.points ||= [];
+    const names = h('div', { class: 'dash-col dash-gap' });
+    let known = null; // id -> name, once read
+    const paintNames = () => names.replaceChildren(...w.points.map((id) => {
+      const name = known ? known.get(id) || POINT_GONE : 'Data point';
+      return h('div', { class: 'dw-state t-off' }, icon('database'), h('span', { class: 'dw-grow', 'data-tip': name }, name),
+        h('button', { type: 'button', class: 'pill icon tiny', 'aria-label': `Remove ${name}`, 'data-tip': 'Remove', onclick: () => { w.points = w.points.filter((x) => x !== id); paintNames(); changed(); } }, icon('close')));
+    }));
+    const add = h('button', { type: 'button', class: 'pill' }, icon('database'), 'Add data points…');
+    const named = (list) => { known = new Map(list.map((p) => [String(p.id).toLowerCase(), shownName(p)])); paintNames(); };
+    add.addEventListener('click', async () => {
+      const chosen = await pickPoint('', { use: 'dashboard', many: true, title: 'Data points', primary: 'Add', fits: (p) => !w.points.includes(String(p.id).toLowerCase()),
+        ...(w.points.length ? { none: 'There is no further data point to add.' } : {}),
+        run: (ids) => { if (w.points.length + ids.length > SERIES_AT_MOST) throw new Error(`A chart shows at most ${SERIES_AT_MOST} data points.`); } });
+      if (!chosen) return;
+      for (const p of chosen) { w.points.push(p.id); known?.set(p.id, shownName(p)); }
+      paintNames();
+      changed();
+    });
+    paintNames();
+    if (w.points.length) readPoints().then(named, () => {});
+    else known = new Map();
+    const select = (label, key, options) => {
+      const el = h('ak-select', { label, value: w[key] }, options.map(([v, t]) => h('option', { value: v }, t)));
+      el.addEventListener('change', () => { w[key] = el.value; changed(); });
+      return el;
+    };
+    return [head, add, names, select('Look', 'look', CHART_LOOKS), select('Time', 'range', Object.entries(RANGES).map(([v, [t]]) => [v, t])), text('Label', 'label', 60)];
   }
   // An image: a picture uploaded into the dashboard (kept by the service, shown without any other site), or an address.
   const from = h('ak-seg', { label: 'Picture', value: w.picture || !w.url ? 'upload' : 'address' }, h('option', { value: 'upload' }, 'Uploaded'), h('option', { value: 'address' }, 'From an address'));

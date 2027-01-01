@@ -2000,6 +2000,19 @@
   @container (max-height: 33px) { .dw-onoff { flex-direction: row; gap: 5px; } .dw-lamp { width: 10px; } .dw-word-big { font-size: 12px; } .dw-bar { height: 4px; margin-top: 2px; } .dw-point-body > .dw-num:has(~ .dw-bar) { font-size: 12px; } .dw-tval { font-size: 12px; white-space: nowrap; text-overflow: ellipsis; } }
   .dash-row { display: flex; align-items: center; gap: 6px; min-width: 0; } .dash-row > span { flex: none; min-width: 28px; font-size: 12px; color: var(--sec); }
   .dash-row > :is(ak-field, ak-select) { flex: 1; min-width: 0; width: 0; } .dash-looks > .pill { align-self: flex-start; }
+  /* Charts (chart.js): the drawing lies over its element, so that it never sets the size of it. */
+  .ch { position: relative; } .ch-plot { position: absolute; inset: 0; overflow: hidden; border-radius: 6px; outline: 0; touch-action: pan-y; user-select: none; } .ch-plot svg { display: block; }
+  .ch-ranged { cursor: crosshair; } .ch-plot:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .ch-why { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; overflow: hidden; color: var(--sec); font-size: 12px; text-align: center; }
+  .ch-plot text { fill: var(--sec); font-size: 11px; font-family: inherit; font-variant-numeric: tabular-nums; } .ch-plot text.ch-word { fill: var(--text); }
+  .ch-grid { stroke: var(--sep); stroke-width: 1; } .ch-cross { stroke: var(--accent); stroke-width: 1.5; } .ch-sel { fill: var(--accent); opacity: 0.2; }
+  .ch-line { fill: none; stroke: var(--k); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; } .ch-dot, .ch-bar { fill: var(--k); } .ch-area { fill: var(--k); opacity: 0.18; } .ch-soft { fill: var(--k); opacity: 0.16; }
+  .ch-on { fill: var(--green); } .ch-off { fill: var(--sep); opacity: 0.35; } .ch-text0 { fill: color-mix(in srgb, var(--text) 20%, transparent); } .ch-text1 { fill: color-mix(in srgb, var(--text) 10%, transparent); }
+  .dw-chart { container-type: size; } .ch-host { flex: 1; min-height: 0; } .ch-host.pt-old { opacity: .5; }
+  .ch-legend { flex: none; } .ch-legend > span { margin-right: 10px; } .ch-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; background: var(--k); } .ch-legend i.band { border-radius: 2px; }
+  .ch-notes { color: var(--sec); font-size: 12px; overflow: hidden; } .ch-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; } .ch-link:hover { text-decoration: underline; }
+  .dw > .ch-live { position: absolute; top: 2px; right: 4px; }
+  @container (max-height: 89px) { .ch-legend { display: none; } }
   .dw-img { flex: 1; width: 100%; min-height: 0; border: 0; border-radius: var(--r); background: var(--group); }
   .dw-img { object-fit: contain; }
   .dw-image, .dw-web { padding: 4px; }

@@ -351,6 +351,31 @@ CREATE TABLE IF NOT EXISTS points(series INTEGER NOT NULL, res INTEGER NOT NULL,
 CREATE TABLE IF NOT EXISTS states(series INTEGER NOT NULL, t INTEGER NOT NULL, v TEXT NOT NULL, PRIMARY KEY(series, t)) WITHOUT ROWID;
 ";
 
+/// One point of a series as it is kept.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Kept {
+    /// Where the point begins, seconds since 1970.
+    pub t: i64,
+    /// The average of the values in it, the lowest, the highest and the one written last; of a point of the finest fineness all four are its value.
+    pub avg: f64,
+    pub lo: f64,
+    pub hi: f64,
+    pub last: f64,
+    /// Values behind the point.
+    pub n: f64,
+}
+
+/// Points one reading of `kept` answers at most: an upper end for the memory it takes, whatever the caller asks.
+const KEPT_MOST: usize = 500_000;
+/// Changes one reading of `changes` answers at most: each carries a text, so far fewer than points.
+const CHANGES_MOST: usize = 50_000;
+
+impl From<Row> for Kept {
+    fn from(r: Row) -> Kept {
+        Kept { t: r.t, avg: r.v, lo: r.lo, hi: r.hi, last: r.last, n: r.n }
+    }
+}
+
 /// One point as read back.
 #[derive(Clone, Debug)]
 struct Row {
@@ -840,13 +865,66 @@ impl Statistics {
         }
     }
 
+    // ---------- the points and changes of one series
+
+    fn id_of(c: &Connection, key: &str) -> rusqlite::Result<Option<i64>> {
+        c.query_row("SELECT id FROM series WHERE key = ?1", params![key], |r| r.get(0)).optional()
+    }
+
+    /// The points of the series `key` at the fineness `res` (the instance's finest seconds, 300 or 3600) with `from <= t < to`,
+    /// oldest first, with the running point that is not written yet; at most `most` of them, the newest ones. No such series: none.
+    pub fn kept(&self, key: &str, res: i64, from: i64, to: i64, most: usize) -> Result<Vec<Kept>, String> {
+        if res <= 0 {
+            return Ok(vec![]);
+        }
+        self.with_file(|c| {
+            let Some(id) = Self::id_of(c, key)? else { return Ok(vec![]) };
+            Ok(Self::newest_rows(c, id, res, from, to, most.min(KEPT_MOST))?.into_iter().map(Kept::from).collect())
+        })
+    }
+
+    /// The newest point of the series `key` at the fineness `res` with `t < before` and `t >= before - within`; the running point counts.
+    pub fn kept_before(&self, key: &str, res: i64, before: i64, within: i64) -> Result<Option<Kept>, String> {
+        if res <= 0 {
+            return Ok(None);
+        }
+        self.with_file(|c| {
+            let Some(id) = Self::id_of(c, key)? else { return Ok(None) };
+            Ok(Self::newest_rows(c, id, res, before.saturating_sub(within), before, 1)?.pop().map(Kept::from))
+        })
+    }
+
+    /// The changes of the state series `key` with `from <= t < to`, oldest first, and before them the last change
+    /// with `t < from` if there is one (so that the range has a beginning); at most `most` changes, the newest ones
+    /// (then the first of them is not the one before `from`: the second value says so).
+    pub fn changes(&self, key: &str, from: i64, to: i64, most: usize) -> Result<(Vec<(i64, String)>, bool), String> {
+        let most = most.min(CHANGES_MOST);
+        self.with_file(|c| {
+            let Some(id) = Self::id_of(c, key)? else { return Ok((vec![], false)) };
+            let mut q = c.prepare_cached("SELECT t, v FROM states WHERE series = ?1 AND t >= (SELECT COALESCE(MAX(t), ?2) FROM states WHERE series = ?1 AND t < ?2) AND t < ?3 ORDER BY t DESC LIMIT ?4")?;
+            // One more than asked tells whether some were left out.
+            let mut found: Vec<(i64, String)> = q.query_map(params![id, from, to, most as i64 + 1], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+            let cut = found.len() > most;
+            found.truncate(most);
+            found.reverse();
+            Ok((found, cut))
+        })
+    }
+
     // ---------- reading
 
     /// The points of a series as they are in the file, and its running point as it is in memory: whoever reads
     /// reads here, so nobody sees whether the last five minutes are written yet.
     fn read_rows(c: &Open, id: i64, res: i64, from: i64, to: i64) -> rusqlite::Result<Vec<Row>> {
-        let mut q = c.prepare_cached("SELECT t, v, lo, hi, hist, n, last FROM points WHERE series = ?1 AND res = ?2 AND t >= ?3 AND t < ?4 ORDER BY t")?;
-        let rows = q.query_map(params![id, res, from, to], |r| {
+        Self::newest_rows(c, id, res, from, to, usize::MAX)
+    }
+
+    /// `read_rows`, the newest `most` of them only; the file is not read further than that.
+    fn newest_rows(c: &Open, id: i64, res: i64, from: i64, to: i64, most: usize) -> rusqlite::Result<Vec<Row>> {
+        // A negative limit is none.
+        let limit = i64::try_from(most).unwrap_or(-1);
+        let mut q = c.prepare_cached("SELECT t, v, lo, hi, hist, n, last FROM points WHERE series = ?1 AND res = ?2 AND t >= ?3 AND t < ?4 ORDER BY t DESC LIMIT ?5")?;
+        let rows = q.query_map(params![id, res, from, to, limit], |r| {
             let v: Option<f64> = r.get(1)?;
             let lo: Option<f64> = r.get(2)?;
             let hi: Option<f64> = r.get(3)?;
@@ -856,12 +934,16 @@ impl Statistics {
             Ok(Row { t: r.get(0)?, v: v.unwrap_or(0.0), lo: lo.or(v).unwrap_or(0.0), hi: hi.or(v).unwrap_or(0.0), last: last.or(v).unwrap_or(0.0), hist: hist.as_deref().and_then(Hist::from_bytes), n: n.unwrap_or(1).max(1) as f64 })
         })?;
         let mut rows: Vec<Row> = rows.collect::<rusqlite::Result<_>>()?;
+        rows.reverse();
         if let Some(a) = c.acc.get(&(id, res)).filter(|a| a.t >= from && a.t < to) {
             match rows.binary_search_by_key(&a.t, |r| r.t) {
                 Ok(i) => rows[i] = a.row(),
                 Err(i) => rows.insert(i, a.row()),
             }
         }
+        // The running point may be one more than asked.
+        let over = rows.len().saturating_sub(most);
+        rows.drain(..over);
         Ok(rows)
     }
 
@@ -2671,6 +2753,80 @@ mod tests {
         s.write_running();
         assert_eq!(lasts(&s, "dp:a", 3600), vec![(t0, 5.0)]);
         assert_eq!(in_file(&s, "dp:a", 300), vec![(t0, 16.25, Some(5.0), Some(30.0), 4)]);
+    }
+
+    const T0: i64 = 1_800_000_000; // a whole hour
+
+    /// An instance of seconds with three values of "dp:a": two in the first five minutes, one in the next, which runs.
+    fn three_values(name: &str) -> Statistics {
+        let s = Statistics::with(temp_file(name), SECONDS);
+        for (at, v) in [(7, 10.0), (11, 30.0), (305, 20.0)] {
+            s.write(T0 + at, Sample { points: vec![point("dp:a", true, v)], states: None });
+        }
+        s
+    }
+
+    #[test]
+    fn the_points_of_a_range_are_read_at_each_fineness_with_the_running_one() {
+        let s = three_values("kept");
+        let raw_one = |at: i64, v: f64| Kept { t: T0 + at, avg: v, lo: v, hi: v, last: v, n: 1.0 };
+        assert_eq!(s.kept("dp:a", 1, 0, i64::MAX, 100), Ok(vec![raw_one(7, 10.0), raw_one(11, 30.0), raw_one(305, 20.0)]));
+        assert_eq!(s.kept("dp:a", 1, T0 + 11, T0 + 305, 100), Ok(vec![raw_one(11, 30.0)]), "from counts, to does not");
+        assert_eq!(s.kept("dp:a", 300, 0, i64::MAX, 100), Ok(vec![Kept { t: T0, avg: 20.0, lo: 10.0, hi: 30.0, last: 30.0, n: 2.0 }, raw_one(300, 20.0)]));
+        assert_eq!(s.kept("dp:a", 3600, 0, i64::MAX, 100), Ok(vec![Kept { t: T0, avg: 20.0, lo: 10.0, hi: 30.0, last: 20.0, n: 3.0 }]));
+        assert_eq!(s.kept("dp:a", 0, 0, i64::MAX, 100), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_reading_of_kept_points_with_an_upper_end_keeps_the_newest() {
+        let s = three_values("kept-most");
+        let times = |res: i64, most: usize| s.kept("dp:a", res, 0, i64::MAX, most).unwrap().iter().map(|k| k.t - T0).collect::<Vec<_>>();
+        assert_eq!(times(1, 2), [11, 305]);
+        assert_eq!(times(300, 1), [300], "the running point is the newest");
+        assert_eq!(times(300, 0), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn the_newest_point_before_a_time_is_found_within_its_reach_and_nothing_beyond() {
+        let s = three_values("kept-before");
+        let found = |res: i64, before: i64, within: i64| s.kept_before("dp:a", res, T0 + before, within).unwrap().map(|k| (k.t - T0, k.last));
+        assert_eq!(found(1, 305, 294), Some((11, 30.0)));
+        assert_eq!(found(1, 305, 293), None);
+        assert_eq!(found(300, 3600, 3600), Some((300, 20.0)), "from the running point");
+        assert_eq!(found(300, 300, 300), Some((0, 30.0)));
+        assert_eq!(found(300, 900, 500), None);
+    }
+
+    #[test]
+    fn the_changes_of_a_range_begin_with_the_one_before_it_and_say_when_some_were_left_out() {
+        let s = Statistics::with(temp_file("changes"), SECONDS);
+        for (at, v) in [(0, "on"), (10, "off"), (20, "on"), (30, "unk")] {
+            s.write(T0 + at, Sample { points: vec![], states: Some(vec![("dp:s".to_string(), "S".to_string(), v.to_string())]) });
+        }
+        let ask = |from: i64, to: i64, most: usize| {
+            let (list, cut) = s.changes("dp:s", T0 + from, T0 + to, most).unwrap();
+            (list.into_iter().map(|(t, v)| (t - T0, v)).collect::<Vec<_>>(), cut)
+        };
+        let all = |list: &[(i64, &str)]| list.iter().map(|(t, v)| (*t, v.to_string())).collect::<Vec<_>>();
+        assert_eq!(ask(15, 30, 100), (all(&[(10, "off"), (20, "on")]), false));
+        assert_eq!(ask(20, 100, 100), (all(&[(10, "off"), (20, "on"), (30, "unk")]), false), "also with a change at the beginning");
+        assert_eq!(ask(-5, 100, 100), (all(&[(0, "on"), (10, "off"), (20, "on"), (30, "unk")]), false));
+        assert_eq!(ask(15, 100, 3), (all(&[(10, "off"), (20, "on"), (30, "unk")]), false));
+        assert_eq!(ask(15, 100, 2), (all(&[(20, "on"), (30, "unk")]), true));
+    }
+
+    #[test]
+    fn a_series_or_file_that_is_not_there_has_no_points_and_no_changes() {
+        let s = Statistics::with(temp_file("kept-nothing"), SECONDS);
+        let nothing = |s: &Statistics| {
+            assert_eq!(s.kept("none", 1, 0, i64::MAX, 100), Ok(vec![]));
+            assert_eq!(s.kept_before("none", 1, T0 + 100, 1000), Ok(None));
+            assert_eq!(s.changes("none", 0, i64::MAX, 100), Ok((vec![], false)));
+        };
+        nothing(&s);
+        assert!(!s.path.exists(), "a reading makes no file");
+        s.write(T0, Sample { points: vec![point("dp:a", true, 1.0)], states: None });
+        nothing(&s);
     }
 
     #[test]

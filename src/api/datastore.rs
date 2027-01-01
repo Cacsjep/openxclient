@@ -1,15 +1,18 @@
 //! The page Data storage, for administrators (`admin_only`: "xrules"): which data points keep their values over
-//! time and how, and the limits of the store. What is written is `crate::datastore`.
+//! time and how, and the limits of the store. What is written is `crate::datastore`. Also the reading of the
+//! history, which a dashboard asks too (`dashboards::seen_history`).
 
 use super::*;
 use crate::models::cut;
-use crate::datastore::{default_every, tidy, valid_every, Settings, Stored, DAYS_MOST, DEFAULT_DAYS, DEFAULT_MB, EVERY_CHOICES, MB_LEAST, MB_MOST, STORED_AT_MOST};
+use crate::datastore::{default_every, tidy, valid_every, Settings, Stored, DAYS_MOST, DEFAULT_DAYS, DEFAULT_MB, EVERY_CHOICES, MB_LEAST, MB_MOST, READ_AT_MOST, STORED_AT_MOST, VALUES_DEFAULT, VALUES_LEAST, VALUES_MOST};
 
 const CHANGES_A_MINUTE: u32 = 30;
 /// What `not_too_often` counts them as.
 const CHANGES: &str = "data storage changes";
 const CHANGED: &str = "Data storage changed";
 const NO_ENTRY: &str = "This entry of the data storage";
+/// What `not_too_often` counts a reading of the history as, here and on a dashboard.
+pub(super) const HISTORY: &str = "data point history";
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(work).await.map_err(|e| {
@@ -269,6 +272,61 @@ pub(super) async fn remove(State(app): State<App>, Extension(Who(who)): Extensio
     answer(&app).await
 }
 
+/// What a reading of the history asks: times in seconds.
+pub(super) struct Wanted {
+    pub(super) ids: Vec<Uuid>,
+    from: i64,
+    to: i64,
+    most: usize,
+    now: i64,
+}
+
+/// `ids=<id,id>&from=<ms>&to=<ms>&points=<n>`; without a range the day before now.
+pub(super) fn wanted(q: &HashMap<String, String>, now: i64) -> Result<Wanted, String> {
+    let mut ids: Vec<Uuid> = vec![];
+    for one in q.get("ids").map_or("", String::as_str).split(',').filter(|s| !s.is_empty()) {
+        let id = Uuid::parse_str(one).map_err(|_| "A data point is named by its id.")?;
+        if !ids.contains(&id) {
+            if ids.len() >= READ_AT_MOST {
+                return Err(format!("At most {READ_AT_MOST} data points are read at a time."));
+            }
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return Err("Say which data points are read.".into());
+    }
+    let moment = |key: &str| q.get(key).map(|v| v.parse::<i64>().map(|ms| ms.div_euclid(1000)).map_err(|_| "The range is not one a chart can show: its moments are no numbers.".to_string())).transpose();
+    let to = moment("to")?.unwrap_or(now);
+    let from = moment("from")?.unwrap_or(to.saturating_sub(86400));
+    // In this order: what passes the first three is small enough to take one from the other.
+    if from >= to || from < 946_684_800 || to > now + 60 || to - from > i64::from(DAYS_MOST) * 86400 {
+        return Err(format!("The range is not one a chart can show: at most {DAYS_MOST} days, its end after its beginning and not in the future."));
+    }
+    let most = match q.get("points") {
+        None => VALUES_DEFAULT,
+        Some(v) => v.parse::<usize>().ok().filter(|n| (VALUES_LEAST..=VALUES_MOST).contains(n)).ok_or_else(|| format!("A chart reads {VALUES_LEAST} to {VALUES_MOST} values of each data point."))?,
+    };
+    Ok(Wanted { ids, from, to, most, now })
+}
+
+/// The history as asked, read away from the request workers.
+pub(super) async fn history_of(app: &App, w: Wanted) -> R {
+    let app = app.clone();
+    let read = tokio::task::spawn_blocking(move || crate::datastore::read(&app, &w.ids, w.from, w.to, w.most, w.now)).await;
+    read.map_err(|e| e.to_string()).and_then(|r| r).map(Json).map_err(|said| {
+        crate::error!("the history of data points could not be read {}", crate::log::kv("said", &said));
+        fail(StatusCode::INTERNAL_SERVER_ERROR, "The history of the data points could not be read. The log of the service says why.")
+    })
+}
+
+/// `GET /api/xrules/storage/history`: what stored data points were over a range, for the editor of a dashboard.
+pub(super) async fn history(State(app): State<App>, Extension(Who(who)): Extension<Who>, Query(q): Query<HashMap<String, String>>) -> R {
+    not_too_often(&who, HISTORY, super::points::VALUES_A_MINUTE)?;
+    let asked = wanted(&q, chrono::Utc::now().timestamp()).map_err(bad)?;
+    history_of(&app, asked).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,5 +334,22 @@ mod tests {
     #[test]
     fn how_a_point_is_stored_is_said_in_words() {
         assert_eq!([0, 1, 5, 60, 300, 3600].map(every_words), ["on change", "every second", "every 5 seconds", "every minute", "every 5 minutes", "every hour"]);
+    }
+
+    #[test]
+    fn a_reading_of_the_history_names_a_few_points_and_a_range_that_can_be_shown() {
+        const NOW: i64 = 1_800_000_000;
+        let id = Uuid::new_v4().to_string();
+        let ask = |more: &[(&str, String)]| {
+            let mut q: HashMap<String, String> = [("ids".to_string(), id.clone())].into();
+            q.extend(more.iter().map(|(k, v)| (k.to_string(), v.clone())));
+            wanted(&q, NOW).map(|w| (w.ids.len(), w.from, w.to, w.most))
+        };
+        assert_eq!(ask(&[]), Ok((1, NOW - 86400, NOW, 600)));
+        assert_eq!(ask(&[("ids", format!("{id},{id}")), ("from", ((NOW - 60) * 1000).to_string()), ("to", ((NOW + 60) * 1000).to_string()), ("points", "50".to_string())]), Ok((1, NOW - 60, NOW + 60, 50)));
+        let many = (0..9).map(|_| Uuid::new_v4().to_string()).collect::<Vec<_>>().join(",");
+        for bad in [("ids", many), ("ids", "cars".to_string()), ("ids", String::new()), ("from", "x".to_string()), ("from", (NOW * 1000).to_string()), ("from", i64::MIN.to_string()), ("from", ((NOW - 3661 * 86400) * 1000).to_string()), ("to", ((NOW + 61) * 1000).to_string()), ("points", "49".to_string()), ("points", "1001".to_string())] {
+            assert!(ask(std::slice::from_ref(&bad)).is_err(), "{bad:?}");
+        }
     }
 }
