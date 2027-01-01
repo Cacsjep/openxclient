@@ -76,32 +76,44 @@ function parts(w) {
 function gauge(w, p) {
   const { share, list, colour } = parts(w);
   const deg = (s) => -SWEEP + s * 2 * SWEEP;
-  const value = numberWords(p.value, w.decimals || 0);
-  const at = share(p.value);
-  const svg = shape('svg', { class: 'dw-gauge', viewBox: '4 5 92 70', 'aria-hidden': 'true' });
+  const none = unknown(p);
+  const value = none ? DASH : numberWords(p.value, w.decimals || 0);
+  const at = none ? 0 : share(p.value);
+  const svg = shape('svg', { class: `dw-gauge${none ? ' dw-unknown' : ''}`, viewBox: '4 5 92 70', 'aria-hidden': 'true' });
   svg.append(arc(-SWEEP, SWEEP, { class: 'dw-track', 'stroke-width': 7 }),
     ...list.map((r) => arc(deg(r.from), deg(r.to), { stroke: r.colour, 'stroke-width': 7, opacity: 0.4 })),
     ...(at > 0 ? [arc(-SWEEP, deg(at), { stroke: colour(p.value), 'stroke-width': 10 })] : []),
-    shape('text', { x: 50, y: p.unit ? 52 : 57, class: 'dw-gval', 'font-size': Math.min(20, 90 / Math.max(3, value.length)).toFixed(1) }, value),
-    ...(p.unit ? [shape('text', { x: 50, y: 65, class: 'dw-gunit', 'font-size': 9 }, p.unit)] : []));
+    shape('text', { x: 50, y: p.unit && !none ? 52 : 57, class: 'dw-gval', 'font-size': Math.min(20, 90 / Math.max(3, value.length)).toFixed(1) }, value),
+    ...(p.unit && !none ? [shape('text', { x: 50, y: 65, class: 'dw-gunit', 'font-size': 9 }, p.unit)] : []));
   return svg;
+}
+
+/** The figures of a value and its unit; `--n`: how many figures wide the line is, for the size of the number (app.css). */
+function figures(w, p, least) {
+  const none = unknown(p);
+  const value = none ? DASH : numberWords(p.value, w.decimals || 0);
+  const unit = none ? '' : p.unit;
+  return h('div', { class: `dw-num${none ? ' dw-unknown' : ''}`, style: `--n:${Math.max(least, value.length + (unit ? (unit.length + 1) * 0.45 : 0))}` }, h('b', {}, value), unit ? h('small', {}, unit) : null);
 }
 
 function bar(w, p) {
   const { share, list, colour } = parts(w);
-  const value = numberWords(p.value, w.decimals || 0);
   const piece = (cls, from, to, c) => h('i', { class: cls, style: `left:${from * 100}%;width:${(to - from) * 100}%;background:${c}` });
-  return [h('div', { class: 'dw-num', style: `--n:${Math.max(3, value.length + (p.unit ? (p.unit.length + 1) * 0.45 : 0))}` }, h('b', {}, value), p.unit ? h('small', {}, p.unit) : null),
-    h('div', { class: 'dw-bar' }, list.map((r) => piece('dw-range', r.from, r.to, r.colour)), piece('dw-fill', 0, share(p.value), colour(p.value)))];
+  return [figures(w, p, 3),
+    h('div', { class: 'dw-bar' }, list.map((r) => piece('dw-range', r.from, r.to, r.colour)), unknown(p) ? null : piece('dw-fill', 0, share(p.value), colour(p.value)))];
 }
 
-/** A lamp or an icon in the colour of its state, with the word of it. */
+/** A lamp or an icon in the colour of its state, with the word of it; of a value that is not known the off look, muted. */
 function onOff(w, p) {
-  const on = !!p.value;
+  const on = !unknown(p) && !!p.value;
   const c = colourVar(on ? w.onColour || 'green' : w.offColour || 'grey');
   const drawing = w.look === 'icon' ? mi(iconOf(w.icon), 'dw-pico') : h('span', { class: 'dw-lamp' });
-  return h('div', { class: `dw-onoff${on ? ' on' : ''}`, style: `--lc:${c}` }, drawing, h('span', { class: 'dw-word-big' }, (on ? w.onWord : w.offWord) || (on ? 'On' : 'Off')));
+  return h('div', { class: `dw-onoff${on ? ' on' : ''}${unknown(p) ? ' dw-unknown' : ''}`, style: `--lc:${c}` }, drawing, h('span', { class: 'dw-word-big' }, unknown(p) ? '—' : (on ? w.onWord : w.offWord) || (on ? 'On' : 'Off')));
 }
+
+/** What stands for a value of which nothing is known (a moment looked back at). */
+const DASH = '—';
+const unknown = (p) => p.state === 'unknown';
 
 /** What a data point widget shows of the point `p`, under it the label. */
 export function drawPoint(w, p) {
@@ -117,17 +129,15 @@ export function drawPoint(w, p) {
   if (look === 'gauge') return [gauge(w, p), name];
   if (look === 'bar') return [...bar(w, p), name];
   if (look === 'lamp' || look === 'icon') return [onOff(w, p), name];
-  if (look === 'text') return [h('div', { class: 'dw-tval' }, valueWords(p)), name];
-  const value = numberWords(p.value, w.decimals || 0);
-  // `--n`: how many figures wide the line is, for the size of the number (app.css).
-  return [h('div', { class: 'dw-num', style: `--n:${Math.max(2, value.length + (p.unit ? (p.unit.length + 1) * 0.45 : 0))}` }, h('b', {}, value), p.unit ? h('small', {}, p.unit) : null), name];
+  if (look === 'text') return [h('div', { class: `dw-tval${unknown(p) ? ' dw-unknown' : ''}` }, valueWords(p)), name];
+  return [figures(w, p, 2), name];
 }
 
 // ---------- a number on a map item or an overlay
 
 /** The colour of the range the number `p` is in ('' in none) and, of the look "bar", its thin bar (else null). */
 export function valueLook(look, p) {
-  if (kindOf(p) !== 'number' || p.state === 'waiting') return { colour: '', bar: null };
+  if (kindOf(p) !== 'number' || p.state === 'waiting' || unknown(p)) return { colour: '', bar: null };
   const range = rangeAt(look.ranges, p.value);
   const colour = range ? colourVar(range.colour) : '';
   const bar = look.look === 'bar' ? h('i', { class: 'pt-bar' }, h('i', { style: `width:${shareOf(look.least, look.most, p.value) * 100}%;background:${colour || 'var(--accent)'}` })) : null;

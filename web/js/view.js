@@ -225,6 +225,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let xerror = '';
   let dashes = null; // the dashboards this user sees ([{ id, name }]); null: not read yet
   let board = null; // the dashboard of a tab of its own
+  const looked = new WeakMap(); // tab → { dash, look }: where its dashboard is looked back at (dashboard.js); gone with the tab
   let walls = null; // the alarm views this user sees ([{ id, name }]); null: not read yet
   let wallBoard = null; // the alarm view of a tab of its own
   let plans = null; // the maps this user sees ([{ id, name, kind }]); null: not read yet
@@ -1238,7 +1239,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
 
   const selected = () => cells[sel] || null;
 
-  const overlays = liveOverlays(el); // the values of data points over the live pictures
+  const overlays = liveOverlays(el); // the values of data points over the pictures
+  const speedOf = (s) => (s?.clock.playing ? s.clock.speed : 0);
   function endCells() {
     overlays.of([]);
     cancelAnimationFrame(frame);
@@ -1561,6 +1563,15 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // A cell that changes its size (the window, an enlarged cell, the side) may need another stream; sharpen() waits until it rests.
   const resized = new ResizeObserver(() => { for (const c of cells) if (c.live && !c.same) sharpen(c); });
 
+  /** What the open tab keeps of looking back at its dashboard `dash`. */
+  function lookedOf(dash) {
+    const tab = tabs.active;
+    if (!tab) return null;
+    let of = looked.get(tab);
+    if (of?.dash !== dash) looked.set(tab, (of = { dash, look: null }));
+    return of;
+  }
+
   function render() {
     // Recordings stay where they were when the grid is built again (another layout, a camera dropped in, another view): the time, and playing.
     if (wanted !== 'archive') moment = null;
@@ -1603,7 +1614,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       grid.classList.remove('lines');
       mode = 'live';
       modeSeg.value = mode;
-      if (shown.kind === 'dashboard') { board = dashboardShown(shown.dash); fill(grid, board.el); }
+      if (shown.kind === 'dashboard') { board = dashboardShown(shown.dash, lookedOf(shown.dash)); fill(grid, board.el); }
       else if (shown.kind === 'alarmview') {
         const mine = shown;
         wallBoard = alarmWall(mine.alarmview, { alarms, cameras: () => cams, onPanel: () => sideTo('alarms', { keys: true }), onGone: () => alarmViewGone(mine.alarmview), onName: (name) => { if (name !== mine.title) { mine.title = name; tabs.paint(); tabs.save(); } } });
@@ -1765,7 +1776,10 @@ export function mountViewing({ tools, target = '', configure = null }) {
         shown.kind === 'xview' && shown.canEdit && !c.hot ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; shown.unseen[c.index] = null; shown.other[c.index] = null; shown.from[c.index] = null; xautosave(); render(); }) : null));
     }
     for (const c of withCam) if (c.live && !c.ptz && steered.includes(`${c.index}:${c.cam.id}`)) { const b = c.box.querySelector('.vw-tool.steer'); if (b) togglePtz(c, b); }
-    if (mode === 'live') overlays.of(withCam.filter((c) => c.cam.live).map((c) => ({ id: c.cam.id, box: c.box })));
+    // The values of data points: now over a live picture, at the playback time over a recording (also one that plays in Live).
+    overlays.of(mode === 'live'
+      ? withCam.filter((c) => c.cam.live).map((c) => ({ id: c.cam.id, box: c.box, time: () => c.own?.session.now() ?? null, speed: () => speedOf(c.own?.session) }))
+      : withCam.filter((c) => c.player).map((c) => ({ id: c.cam.id, box: c.box, time: () => line.centre(), speed: () => speedOf(session) })));
     // All are known before the first is put in its cell: the sound of one goes on with its own recordings.
     for (const c of withCam) { const p = mode === 'live' && c.cam.playback ? plays.get(c.cam.id) : null; if (p) { plays.delete(c.cam.id); c.own = p; } }
     for (const c of withCam) if (c.own) putPlay(c, c.own);

@@ -23,6 +23,7 @@ export const kindOf = (p) => p?.kind || 'number';
 /** A value in words: a number with its unit, "On" or "Off", the text (a dash when it is empty); one of a connector that was never read says so. */
 export function valueWords(p) {
   if (p.state === 'waiting') return 'Not read yet';
+  if (p.state === 'unknown') return '—'; // nothing is known of it at the moment looked back at
   if (kindOf(p) === 'switch') return p.value ? 'On' : 'Off';
   if (kindOf(p) === 'text') return p.text || '–';
   if (isObject(p.kind)) return objectWords(p);

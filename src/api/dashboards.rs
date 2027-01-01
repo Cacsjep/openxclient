@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
-use super::datastore::{history_of, wanted, HISTORY};
+use super::datastore::{history_of, moment_at, values_then, wanted, HISTORY};
 use super::points::{values_of, VALUES_A_MINUTE};
 use super::{bad, changed_meanwhile, conflict, fail, from_to, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::datastore::READ_AT_MOST;
@@ -425,11 +425,15 @@ pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path
     Ok(Json(json!({ "id": d.id, "name": d.name, "widgets": for_viewer(d.widgets, seen.as_deref()) })))
 }
 
-/// `GET /api/viewing/dashboards/{id}/points`: the values of the data points its widgets name, for who sees it.
-pub async fn seen_points(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
+/// `GET /api/viewing/dashboards/{id}/points`: the values of the data points its widgets name, for who sees it;
+/// with `at=<ms>` as they were then.
+pub async fn seen_points(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Query(q): Query<HashMap<String, String>>) -> R {
     not_too_often(&me.user, "data point values of dashboards", VALUES_A_MINUTE)?;
     let d = shared_to(&app, &me, id).await?;
-    Ok(values_of(&app, named_points(&d.widgets)))
+    let Some(at) = q.get("at") else { return Ok(values_of(&app, named_points(&d.widgets))) };
+    let now = Utc::now().timestamp();
+    let at = moment_at(at, now).map_err(bad)?;
+    values_then(&app, named_points(&d.widgets).filter_map(|p| Uuid::parse_str(p).ok()).collect(), at, now).await
 }
 
 /// `GET /api/viewing/dashboards/{id}/history`: what the data points of its charts were over a range, for who sees

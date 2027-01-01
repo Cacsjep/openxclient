@@ -1120,6 +1120,19 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
   the server would run foreign pages on the management server and reach into its network. The documentation says why
   (`viewing/dashboards`).
 
+##### 4.5.10.f Looking back at a dashboard
+
+- A dashboard in a tab of its own with a Chart or Data point widget has the button Look back in its corner; one in a cell
+  of a view and the editor have none. The bar stands under the dashboard, which stays 16:9 above it, and starts at one day
+  ending now. The switch Live | Archive stands above the bar while it is open.
+- Every chart shows the window of the bar and marks the moment; a press in a chart puts the moment there, a drag zooms
+  that chart until "Zoom out". Data points show the value at the moment, a dash where nothing is known, and no "since"
+  words. Buttons, clocks, alarms, states, inputs and outputs and images stay live and are dimmed.
+- A zoom step never moves the moment; a step back or on takes it along. The moment is moved by a drag, a press on the
+  track, the arrow keys (Shift: a larger step), Home and End.
+- A past window is read once; one that ends now is read as in live. Data points are read 250 ms after the moment rests.
+- Back to live, Escape in the bar or closing the tab forgets the moment and the window.
+
 #### 4.5.11 Alarms in the Viewing mode
 
 **Alarms in the Viewing mode** (`alarms.js`):
@@ -2164,7 +2177,7 @@ and watched.
 
 #### 4.5.17 Data point overlays
 
-**The value of a data point over the live picture of cameras** (`overlays.js`, `overlaylive.js`, `api\overlays.rs`; contract in
+**The value of a data point over the picture of cameras** (`overlays.js`, `overlaylive.js`, `api\overlays.rs`; contract in
 2.5; owner's decisions in 9):
 
 - **Configuration**: under Visuals, administrators only, made as an alarm view is (cards, a page that is a form, the save bar,
@@ -2173,15 +2186,22 @@ and watched.
   (`mapLookFields`), a lamp or an icon with words of its own for on and off.
 - **Viewing**: a dark pill for each value: the sign, the value, the data point's own name without its connector. A number
   in a coloured range has sign and value in that colour; with the look `bar` a thin bar stands under the value, **inside the
-  line of the pill, which keeps its height** (as on a map badge; no gauge on either, owner's decision). Only over live
-  pictures of the Viewing mode: not in the Archive, on an alarm view, in snapshots and exports. An old value is muted and says
-  "since"; every press goes through to the picture.
+  line of the pill, which keeps its height** (as on a map badge; no gauge on either, owner's decision). Every press goes
+  through to the picture.
+- **Live and recorded**: over the pictures of the Viewing mode, not on an alarm view, in snapshots or in exports. Over a
+  live picture the pill says the value now; an old one is muted and says "since". Over a recording (the Archive, and a live
+  cell that plays its recordings) it says the value that held at the playback time and follows it; where nothing is known,
+  or the data point is not stored, a muted dash stands in place of the value. The history is read a stretch ahead for all
+  cells at once (one minute before to nine after; faster playing reads longer stretches, in coarser steps past 15 minutes,
+  at most 6 hours), never for each picture, at most once a second; an error waits 15 s, a refusal for too many requests a
+  minute. Who may play a camera back but not watch it live sees no overlay over it.
 - **Nothing of a cell is covered** (owner's wish). The pills stand under the marks and tools at the top (`TOP`), those at the top right at the edge until the
   tools of the cell show and then under them (owner: the one thing that moves with the pointer); at the bottom those
   at the left stand over the camera name (`FOOT`), those in the middle and at the right at the edge, where the name ends
   before them (owner), and those at the left too where no name shows (a card, a wait); they stand over the button of the zoom and the chip of the object watch, and are away while the picture is drawn on
-  (the bar of the object watch), steered (PTZ) or replayed; those left and right in the middle also while words stand in place
-  of the picture. The heights in `overlaylive.js` and `app.css` (`.dpo`) are one set: change both. **A new thing on a cell looks
+  (the bar of the object watch) or steered (PTZ); those left and right in the middle also while words stand in place
+  of the picture. In a live cell that plays its recordings the pills at the bottom stand above the short timeline, those at
+  the left above the name too. The heights in `overlaylive.js` and `app.css` (`.dpo`) are one set: change both. **A new thing on a cell looks
   after the pills**, or they after it.
 - **Room**: several in one place stand under each other, those that always show nearest the edge, so that what comes with the
   pointer moves nothing. In a narrow cell (`NARROW`) the stacks of a band join at the side; what finds no room is counted ("+2")

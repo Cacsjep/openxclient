@@ -3,7 +3,9 @@
 // `dashboardEditor`); a viewer sees one in a tab of its own or in a cell of a view of XProtect, which names it by its id
 // (`dashboardShown`). Everything is drawn as text through h(); what the service hands over it has checked, and an address is
 // checked here again with the address this page was opened with.
-import { h, icon, toast, when, clamp, pictureCanvas } from './util.js';
+// One in a tab of its own can be looked at as it was: a time bar (timebar.js) gives the window of its charts and the
+// moment of its data points; what has no history stays live and is dimmed.
+import { h, icon, toast, when, clamp, debounce, pictureCanvas } from './util.js';
 import { get, post } from './api.js';
 import { confirmDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
@@ -14,6 +16,7 @@ import { readPoints } from './xstore.js';
 import { missed, asOld, mayUse, refusedSays } from './xwords.js';
 import { drawPoint, fitLook, lookFields, lookProblem } from './xlooks.js';
 import { chart, colourOf } from './chart.js';
+import { timeBar } from './timebar.js';
 
 export const COLS = 48;
 export const ROWS = 48;
@@ -83,7 +86,7 @@ async function press(w, button) {
 // After OLD_AFTER rounds in a row that failed it gets (reading, undefined, { since, why }): what it shows is not current;
 // the next reading that works comes alone again.
 // Where what is asked moves with the clock (a chart), `path` only names the reading: `address()` says what is asked at
-// each round, and `ms` may be a function of the last answer.
+// each round, and `ms` may be a function of the last answer; null of it: what was read does not change, no further round.
 const LINGER = 30000;
 const readings = new Map(); // path -> { takers: Map of taker -> element or null, quiet, timer, last, error, read, failed, stale, linger }
 // What was read with one login is never shown to the next.
@@ -122,7 +125,7 @@ export function share(path, ms, take, at = null, address = () => path) {
       }
       // A reading with long rounds that was not in sight looks again soon, not after its whole round.
       const wait = refused ? 60000 : !moving ? ms : skipped ? 5000 : ms(r.last);
-      if (readings.get(path) === r) r.timer = setTimeout(round, wait); // not after it was let go meanwhile
+      if (wait !== null && readings.get(path) === r) r.timer = setTimeout(round, wait); // not after it was let go meanwhile
     };
     r.round = round;
   }
@@ -145,11 +148,16 @@ const fed = (list, show) => (got, why, stale) => {
   if (stale) list.dataset.tip = stale.why; else delete list.dataset.tip;
 };
 
+/** What is read of a time that is over: once; only a reading that failed is made again. */
+const once = (got) => (got ? null : 30000);
+
 /**
  * A chart of stored data points into `box`: read over `history` for the time of the widget, ending now, and drawn by
- * chart.js. A stretch dragged over it is read on its own until "Back to live"; nothing of that is kept. Gives the stop.
+ * chart.js. A stretch dragged over it is read on its own until "Back to live"; nothing of that is kept. While the
+ * dashboard is looked back at, the window is that of its time bar (`look`), the moment a line (`mark`), and a press
+ * puts the moment there (`press`). Gives { stop, look, mark }.
  */
-function chartWidget(w, box, history, editing) {
+function chartWidget(w, box, history, editing, press) {
   const ids = w.points || [];
   const label = w.label ? h('div', { class: 'dw-title' }, w.label) : '';
   const legend = h('div', { class: 'dw-title ch-legend', hidden: true });
@@ -162,10 +170,11 @@ function chartWidget(w, box, history, editing) {
     host.hidden = true;
     notes.classList.add('dw-said');
     notes.replaceChildren(h('div', {}, 'No data point chosen'));
-    return () => {};
+    return { stop: () => {} };
   }
   let release = null;
   let zoom = null; // [from, to] of a stretch dragged over the chart
+  let win = null; // { span, end } of the time bar; null: live
   let asked = 0; // values asked of a line: by the width of the chart, in steps of 50
   let over = false;
 
@@ -215,11 +224,13 @@ function chartWidget(w, box, history, editing) {
     release = null;
     if (over || !asked) return;
     const query = `ids=${ids.map(encodeURIComponent).join(',')}&points=${asked}`;
-    const fixed = zoom;
-    const span = (RANGES[w.range] || RANGES.day)[1];
+    const past = win && win.end !== null; // a window that is over does not change
+    const fixed = zoom || (past ? [win.end - win.span, win.end] : null);
+    const span = win ? win.span : (RANGES[w.range] || RANGES.day)[1];
+    const named = zoom ? zoom.join('-') : past ? `${win.end}/${win.span}` : win ? `now/${win.span}` : w.range;
     // One reading for what asks the same; the editor, which draws its widgets anew at every change, is answered at once.
     // A range that ends now names no end: the service takes its own clock, so a browser that runs ahead is not refused.
-    release = share(`${history}?${query}&${fixed ? fixed.join('-') : w.range}`, (got) => clamp(got?.step || 0, 15000, 300000), show, box,
+    release = share(`${history}?${query}&${named}`, past ? once : (got) => clamp(got?.step || 0, 15000, 300000), show, box,
       () => (fixed ? `${history}?${query}&from=${fixed[0]}&to=${fixed[1]}` : `${history}?${query}&from=${Date.now() - span}`));
   };
   const zoomTo = (range) => { zoom = range; back.hidden = !range; read(); };
@@ -228,6 +239,7 @@ function chartWidget(w, box, history, editing) {
     name: w.label || 'Chart',
     keys: !editing,
     onRange: editing ? null : (from, to) => zoomTo([from, to]),
+    onPress: press,
     onReset: editing ? null : () => { if (zoom) zoomTo(null); },
     onSize: (width) => {
       const now = clamp(Math.round(width / 100) * 50, 50, 1000);
@@ -235,13 +247,28 @@ function chartWidget(w, box, history, editing) {
     },
   });
   back.addEventListener('click', (e) => { e.stopPropagation(); zoomTo(null); });
-  return () => { over = true; release?.(); drawing.destroy(); };
+  return {
+    stop: () => { over = true; release?.(); drawing.destroy(); },
+    /** The window of the time bar, or null: live. Another one lets a dragged stretch go. */
+    look: (at) => {
+      if (!at === !win && at?.span === win?.span && at?.end === win?.end) return;
+      win = at ? { span: at.span, end: at.end } : null;
+      back.textContent = win ? 'Zoom out' : 'Back to live'; // back to the window of the bar, which is not live
+      zoomTo(null);
+    },
+    mark: (time) => drawing.mark(time),
+  };
 }
 
-/** One widget as the Viewing mode draws it; `editing` draws it as a preview: nothing pressed, no picture loaded again. */
-function drawWidget(w, { editing = false, points = 'points', history = 'xrules/storage/history' } = {}) {
+/**
+ * One widget as the Viewing mode draws it; `editing` draws it as a preview: nothing pressed, no picture loaded again.
+ * One with a history has `look(at)` ({ span, end, moment } of the time bar, null: live) and a chart `mark(moment)`.
+ */
+function drawWidget(w, { editing = false, points = 'points', history = 'xrules/storage/history', press = null } = {}) {
   const box = h('div', { class: `dw dw-${w.kind}`, style: `left:${(w.x / COLS) * 100}%;top:${(w.y / ROWS) * 100}%;width:${(w.w / COLS) * 100}%;height:${(w.h / ROWS) * 100}%` });
   const stops = [];
+  let look;
+  let mark;
   // No title is an empty text: append() would write a null as "null".
   const title = (text) => (text ? h('div', { class: 'dw-title' }, text) : '');
   if (w.kind === 'button') {
@@ -300,15 +327,34 @@ function drawWidget(w, { editing = false, points = 'points', history = 'xrules/s
   } else if (w.kind === 'point') {
     const body = h('div', { class: 'dw-point-body' }, h('div', { class: 'dw-sub' }, w.point ? 'Reading…' : 'No data point chosen'));
     box.append(body);
+    let release = null;
+    let moment = null; // of the time bar; null: live
     const take = (got, why, stale) => {
+      box.classList.remove('dw-turning');
       if (why) { body.replaceChildren(h('div', { class: 'dw-sub dw-said' }, why)); return; }
       const all = pointsById(got);
       const p = (stale ? asOld(all, stale) : all).get(w.point);
       markOld(body, p || {}).replaceChildren(...(p ? drawPoint(w, p) : [h('div', { class: 'dw-sub dw-said' }, POINT_GONE)]));
     };
-    if (w.point) stops.push(share(points, 5000, take, box));
+    const read = () => {
+      release?.();
+      release = moment === null ? share(points, 5000, take, box) : share(`${points}?at=${moment}`, once, take, box);
+    };
+    if (w.point) {
+      read();
+      stops.push(() => release?.());
+      look = (at) => {
+        const next = at ? at.moment : null;
+        if (next === moment) return;
+        moment = next;
+        box.classList.add('dw-turning'); // what stands there is of another moment until the answer has come
+        read();
+      };
+    }
   } else if (w.kind === 'chart') {
-    stops.push(chartWidget(w, box, history, editing));
+    const drawn = chartWidget(w, box, history, editing, press);
+    stops.push(drawn.stop);
+    ({ look, mark } = drawn);
   } else if (w.kind === 'image') {
     const bad = w.picture ? '' : addressError(w.url);
     if (bad) box.append(title(w.title), h('div', { class: 'dw-sub dw-said' }, icon('image'), w.url ? bad : 'No picture yet'));
@@ -324,30 +370,86 @@ function drawWidget(w, { editing = false, points = 'points', history = 'xrules/s
       box.append(img, h('div', { class: 'dw-host' }, w.title || hostOf(w.url)));
     }
   }
-  return { el: box, stop: () => stops.forEach((s) => s()) };
+  return { el: box, stop: () => stops.forEach((s) => s()), look, mark };
 }
 
-/** A dashboard as the Viewing mode draws it, 16:9 and as large as its place allows. */
-function dashboardCell(d, id) {
-  const widgets = (d?.widgets || []).filter((w) => KINDS[w.kind]).map((w) => drawWidget(w, { points: `viewing/dashboards/${encodeURIComponent(id)}/points`, history: `viewing/dashboards/${encodeURIComponent(id)}/history` }));
+/** A dashboard as the Viewing mode draws it, 16:9 and as large as its place allows. `press(time)`: a chart was pressed. */
+function dashboardCell(d, id, press) {
+  const list = (d?.widgets || []).filter((w) => KINDS[w.kind]);
+  const widgets = list.map((w) => drawWidget(w, { points: `viewing/dashboards/${encodeURIComponent(id)}/points`, history: `viewing/dashboards/${encodeURIComponent(id)}/history`, press }));
   const board = h('div', { class: 'dash' }, widgets.map((w) => w.el));
   if (!widgets.length) board.append(h('div', { class: 'vw-empty' }, 'An empty dashboard'));
   const el = h('div', { class: 'dash-fit', style: `--ar:${RATIO}` }, board);
-  return { el, destroy: () => widgets.forEach((w) => w.stop()) };
+  return {
+    el,
+    history: list.some((w) => w.kind === 'chart' || w.kind === 'point'),
+    /** The widgets with a history as `at` of the time bar says (null: live); the others are dimmed meanwhile. */
+    look: (at) => { board.classList.toggle('past', !!at); for (const w of widgets) { w.look?.(at); w.mark?.(at ? at.moment : null); } },
+    mark: (moment) => { for (const w of widgets) w.mark?.(moment); },
+    destroy: () => widgets.forEach((w) => w.stop()),
+  };
 }
 
-/** A dashboard named by its id (a tab, a cell of a view): read and drawn; gone or not shared, it says so. */
-export function dashboardShown(id) {
+/**
+ * The button "Look back" of a dashboard in a tab of its own and its time bar, under the dashboard in `host`. The marked
+ * line of the charts follows the moment at once; what is read follows once it stands still. `kept.look` holds the window
+ * and the moment while the tab lives (null: live), so that a tab shown again is as it was left.
+ */
+function lookBack(host, cell, kept, made) {
+  let bar = null;
+  const button = h('button', { type: 'button', class: 'vw-tool', onclick: () => (bar ? live() : open(true)) }, icon('history'));
+  const tools = h('div', { class: 'vw-tools' }, button);
+  const said = () => {
+    const text = bar ? 'Back to live' : 'Look back';
+    button.dataset.tip = text;
+    button.setAttribute('aria-label', text);
+    button.setAttribute('aria-pressed', String(!!bar));
+    button.classList.toggle('on', !!bar);
+  };
+  const read = debounce(() => cell.look(bar.value()), 250);
+  const keep = ({ span, end, moment }) => { kept.look = { span, end, moment }; };
+  function open(asked) {
+    bar = timeBar(host, { ...kept.look, onLive: live, onChange: (value) => { keep(value); cell.mark(value.moment); read(); } });
+    keep(bar.value());
+    cell.look(bar.value());
+    said();
+    if (asked) bar.focus();
+  }
+  function live() {
+    read.cancel();
+    const keyed = host.querySelector('.tbar :focus-visible'); // by keyboard: the focus goes back to the button
+    bar.destroy();
+    bar = null;
+    kept.look = null;
+    cell.look(null);
+    said();
+    if (keyed) button.focus({ preventScroll: true });
+  }
+  made.set = (time) => bar?.set(time);
+  host.append(tools);
+  said();
+  if (kept.look) open(false);
+  return () => { read.cancel(); bar?.destroy(); bar = null; };
+}
+
+/**
+ * A dashboard named by its id (a tab, a cell of a view): read and drawn; gone or not shared, it says so. `kept` is given
+ * for one in a tab of its own, which can be looked back at: an object of the tab whose `look` this writes.
+ */
+export function dashboardShown(id, kept = null) {
   const el = h('div', { class: 'dash-host' });
+  const bar = { set: null }; // how a press in a chart puts the moment of the time bar
   let shown = null;
+  let back = null;
   let over = false;
   const say = (text) => el.replaceChildren(h('div', { class: 'vw-empty' }, icon('widgets'), text));
   get(`viewing/dashboards/${encodeURIComponent(id)}`).then((d) => {
     if (over) return;
-    shown = dashboardCell(d, id);
+    shown = dashboardCell(d, id, kept ? (time) => bar.set?.(time) : null);
     el.replaceChildren(shown.el);
+    if (kept && shown.history) back = lookBack(el, shown, kept, bar);
   }).catch((e) => { if (!over) say(e.status === 404 ? 'This dashboard is gone.' : e.status === 403 ? 'This dashboard is not shared with you.' : e.message); });
-  return { el, destroy: () => { over = true; shown?.destroy(); } };
+  return { el, destroy: () => { over = true; back?.(); shown?.destroy(); } };
 }
 
 /** Whether a place on the grid is free of the other widgets (`but` is the one that moves). */

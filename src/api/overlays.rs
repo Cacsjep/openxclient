@@ -3,9 +3,9 @@
 //! `viewitems`) and choose the Milestone roles whose members see them, as for a dashboard (`dashboards.rs`);
 //! administrators see every one. An overlay grants nothing: a viewer gets it only for cameras they may watch live.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::dashboards::{role_names, roles_of, seen_by, shared_with, shares};
+use super::datastore::{history_of, stretch, HISTORY};
 use super::maps::point_look;
 use super::points::{values_of, VALUES_A_MINUTE};
 use super::{bad, changed_meanwhile, conflict, fail, from_to, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
@@ -35,21 +36,7 @@ const WHAT: &str = "This overlay";
 /// `values_of` gives them, but by their own name. The page asks every 5 s while a live picture is in sight.
 pub async fn seen(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     not_too_often(&me.user, "data point values of overlays", VALUES_A_MINUTE)?;
-    let store = app.store.clone();
-    let mut all = tokio::task::spawn_blocking(move || store.overlays()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The overlays could not be read"))?;
-    all.retain(|o| !o.cameras.is_empty() && o.point.is_some_and(|p| app.points.get(p).is_some()));
-    if !all.is_empty() {
-        let roles = roles_of(&app, &me).await?;
-        all.retain(|o| shares(&roles, &o.roles));
-    }
-    if !all.is_empty() {
-        if let Some(seen) = me.sees(&app, false).await {
-            for o in &mut all {
-                o.cameras.retain(|c| seen.live.contains(c));
-            }
-            all.retain(|o| !o.cameras.is_empty());
-        }
-    }
+    let all = visible(&app, &me).await?;
     let points: Vec<String> = all.iter().filter_map(|o| o.point).map(|p| p.to_string()).collect();
     let mut told = values_of(&app, points.iter().map(String::as_str)).0;
     // Over a picture there is little room: a data point is called by its own name, without its connector.
@@ -60,6 +47,36 @@ pub async fn seen(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     }
     told["items"] = all.into_iter().map(|o| json!({ "id": o.id, "point": o.point, "cameras": o.cameras, "place": o.place, "hover": o.hover, "style": o.style })).collect();
     Ok(Json(told))
+}
+
+/// `GET /api/viewing/overlays/history?from=<ms>&to=<ms>`: what the data points of the overlays this user sees were
+/// over a stretch of the Archive, as `datastore::read` answers.
+pub async fn seen_history(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
+    not_too_often(&me.user, HISTORY, VALUES_A_MINUTE)?;
+    let mut asked = stretch(&q, Utc::now().timestamp()).map_err(bad)?;
+    let mut seen = HashSet::new();
+    asked.ids = visible(&app, &me).await?.into_iter().filter_map(|o| o.point).filter(|p| seen.insert(*p)).collect();
+    history_of(&app, asked).await
+}
+
+/// The overlays this user sees, each with the cameras they may watch live; none without a camera or a data point.
+async fn visible(app: &App, me: &Me) -> Result<Vec<Overlay>, ApiError> {
+    let store = app.store.clone();
+    let mut all = tokio::task::spawn_blocking(move || store.overlays()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The overlays could not be read"))?;
+    all.retain(|o| !o.cameras.is_empty() && o.point.is_some_and(|p| app.points.get(p).is_some()));
+    if !all.is_empty() {
+        let roles = roles_of(app, me).await?;
+        all.retain(|o| shares(&roles, &o.roles));
+    }
+    if !all.is_empty() {
+        if let Some(seen) = me.sees(app, false).await {
+            for o in &mut all {
+                o.cameras.retain(|c| seen.live.contains(c));
+            }
+            all.retain(|o| !o.cameras.is_empty());
+        }
+    }
+    Ok(all)
 }
 
 /// What a page sends of an overlay; what it leaves out stays as it was.

@@ -3939,6 +3939,7 @@ pub fn routes() -> Router<App> {
         .route("/api/viewing/viewgroups/{id}", delete(viewing::delete_view_group))
         .route("/api/viewing/alarmviews", get(alarmviews::seen))
         .route("/api/viewing/overlays", get(overlays::seen))
+        .route("/api/viewing/overlays/history", get(overlays::seen_history))
         .route("/api/viewitems/overlays", get(overlays::list).post(overlays::create))
         .route("/api/viewitems/overlays/{id}", get(overlays::one).put(overlays::change).delete(overlays::remove))
         .route("/api/viewitems/alarmviews", get(alarmviews::list).post(alarmviews::create))
@@ -14291,6 +14292,60 @@ mod tests {
         assert_eq!(ask(at, "GET", &own, &[("Cookie", "oxc_session=viewer")], "").await, (403, ADMIN_ONLY.into()));
         assert_eq!(ask_json(at, "GET", &own, &admin, "").await.0, 200);
         assert_eq!(ask(at, "GET", "/api/xrules/storage/history?ids=cars", &admin, "").await.0, 400);
+    }
+
+    #[tokio::test]
+    async fn a_moment_of_a_dashboard_and_a_stretch_of_the_overlays_answer_only_what_the_viewer_sees() {
+        let (base, _milestone) = views_milestone();
+        let (app, at) = served("moments", Some(&base), true).await;
+        let live = XV_CAM.to_lowercase();
+        let guard = sign_in(&app, "anna", "anna", false, &base);
+        *guard.own.sight.lock().await = Some(Sight { seen: Arc::new(crate::milestone::Visible { live: [live.clone()].into(), ..Default::default() }), at: Instant::now(), of: app.conn.changes(), ok: true });
+        // Names of their own: requests a minute are counted by the user's name, over all tests.
+        sign_in(&app, "momenter", "momenter", true, &base);
+        sign_in(&app, "nobody", "moment nobody", false, &base);
+        let admin = [("Cookie", "oxc_session=momenter"), ("Content-Type", "application/json")];
+        let anna = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+        let point = |name: &str| app.points.add(name.into(), "cars".into(), 3.0).unwrap().id;
+        let (cars, night, far) = (point("Cars"), point("Night"), point("Far"));
+        let foreign = "cccccccc-0000-4000-8000-0000000000ff";
+        for (name, role, shows, camera) in [("Day", XV_GUARDS, cars, live.as_str()), ("Dark", XV_NIGHT, night, live.as_str()), ("Away", XV_GUARDS, far, foreign)] {
+            let body = json!({ "name": name, "roles": [role], "point": shows, "cameras": [camera] });
+            let (status, made) = ask_json(at, "POST", "/api/viewitems/overlays", &admin, &body.to_string()).await;
+            assert_eq!(status, 200, "{made}");
+        }
+        let mut shown = vec![];
+        for (name, role) in [("Then", XV_GUARDS), ("Night then", XV_NIGHT)] {
+            let body = json!({ "name": name, "roles": [role], "widgets": [{ "kind": "point", "point": cars }] });
+            let (status, made) = ask_json(at, "POST", "/api/viewitems/dashboards", &admin, &body.to_string()).await;
+            assert_eq!(status, 200, "{made}");
+            shown.push(format!("/api/viewing/dashboards/{}/points", made["id"].as_str().unwrap()));
+        }
+        // One second of the writer, some minutes ago; then the value changes.
+        let t = (chrono::Utc::now().timestamp() - 900) / 300 * 300;
+        let rows = [cars, night, far].map(|id| crate::datastore::Stored { id, every: 0 });
+        crate::datastore::Settings { points: rows.to_vec(), ..Default::default() }.write(&app.store).unwrap();
+        let all: std::collections::HashMap<_, _> = app.points.list().into_iter().map(|p| (p.id, p)).collect();
+        let sample = crate::datastore::Writer::default().tick(t, &rows, &all).unwrap();
+        app.datastore.file.write(t, sample);
+        app.points.change(cars, |_| Some(crate::points::Now::Number(9.0))).unwrap();
+
+        let then = format!("{}?at={}", shown[0], (t + 5) * 1000);
+        let (status, told) = ask_json(at, "GET", &then, &anna, "").await;
+        let mut one = serde_json::Map::new();
+        one.insert(cars.to_string(), json!({ "name": "Cars", "unit": "cars", "kind": "number", "value": 3.0, "text": "", "state": "good", "at": (t + 5) * 1000 }));
+        assert_eq!((status, told), (200, json!({ "points": one })));
+        assert_eq!(ask(at, "GET", &format!("{}?at={}", shown[1], t * 1000), &anna, "").await.0, 403);
+        assert_eq!(ask(at, "GET", &format!("{}?at=x", shown[0]), &anna, "").await.0, 400);
+
+        let of = |from: i64| format!("/api/viewing/overlays/history?from={}&to={}", from * 1000, (t + 60) * 1000);
+        let (status, told) = ask_json(at, "GET", &of(t), &anna, "").await;
+        assert_eq!((status, told["series"].as_object().unwrap().keys().collect::<Vec<_>>(), &told["step"], &told["count"]), (200, vec![&cars.to_string()], &json!(1000), &json!(60)), "{told}");
+        assert_eq!(told["series"][cars.to_string()]["avg"][0], json!(3.0), "{told}");
+        assert_eq!(ask_json(at, "GET", &of(t), &admin, "").await.1["series"].as_object().unwrap().len(), 3);
+        let (status, told) = ask_json(at, "GET", &of(t), &[("Cookie", "oxc_session=nobody")], "").await;
+        assert_eq!((status, &told["series"]), (200, &json!({})), "{told}");
+        assert_eq!(ask(at, "GET", &of(t - 7 * 3600), &anna, "").await.0, 400);
     }
 
     #[tokio::test]

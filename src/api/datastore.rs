@@ -13,6 +13,9 @@ const CHANGED: &str = "Data storage changed";
 const NO_ENTRY: &str = "This entry of the data storage";
 /// What `not_too_often` counts a reading of the history as, here and on a dashboard.
 pub(super) const HISTORY: &str = "data point history";
+/// The longest stretch the overlays are read over, in seconds.
+const STRETCH_AT_MOST: i64 = 6 * 3600;
+const YEAR_2000: i64 = 946_684_800;
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(work).await.map_err(|e| {
@@ -296,13 +299,7 @@ pub(super) fn wanted(q: &HashMap<String, String>, now: i64) -> Result<Wanted, St
     if ids.is_empty() {
         return Err("Say which data points are read.".into());
     }
-    let moment = |key: &str| q.get(key).map(|v| v.parse::<i64>().map(|ms| ms.div_euclid(1000)).map_err(|_| "The range is not one a chart can show: its moments are no numbers.".to_string())).transpose();
-    let to = moment("to")?.unwrap_or(now);
-    let from = moment("from")?.unwrap_or(to.saturating_sub(86400));
-    // In this order: what passes the first three is small enough to take one from the other.
-    if from >= to || from < 946_684_800 || to > now + 60 || to - from > i64::from(DAYS_MOST) * 86400 {
-        return Err(format!("The range is not one a chart can show: at most {DAYS_MOST} days, its end after its beginning and not in the future."));
-    }
+    let (from, to) = range(q, now)?;
     let most = match q.get("points") {
         None => VALUES_DEFAULT,
         Some(v) => v.parse::<usize>().ok().filter(|n| (VALUES_LEAST..=VALUES_MOST).contains(n)).ok_or_else(|| format!("A chart reads {VALUES_LEAST} to {VALUES_MOST} values of each data point."))?,
@@ -310,10 +307,65 @@ pub(super) fn wanted(q: &HashMap<String, String>, now: i64) -> Result<Wanted, St
     Ok(Wanted { ids, from, to, most, now })
 }
 
-/// The history as asked, read away from the request workers.
+/// `from=<ms>&to=<ms>` in seconds; without them the day before now.
+fn range(q: &HashMap<String, String>, now: i64) -> Result<(i64, i64), String> {
+    let moment = |key: &str| q.get(key).map(|v| v.parse::<i64>().map(|ms| ms.div_euclid(1000)).map_err(|_| "The range is not one a chart can show: its moments are no numbers.".to_string())).transpose();
+    let to = moment("to")?.unwrap_or(now);
+    let from = moment("from")?.unwrap_or(to.saturating_sub(86400));
+    // In this order: what passes the first three is small enough to take one from the other.
+    if from >= to || from < YEAR_2000 || to > now + 60 || to - from > i64::from(DAYS_MOST) * 86400 {
+        return Err(format!("The range is not one a chart can show: at most {DAYS_MOST} days, its end after its beginning and not in the future."));
+    }
+    Ok((from, to))
+}
+
+/// A stretch of the Archive, for the overlays: a value for every second of it, as far as one reading has them.
+/// Who asks adds the data points.
+pub(super) fn stretch(q: &HashMap<String, String>, now: i64) -> Result<Wanted, String> {
+    let (from, to) = range(q, now)?;
+    if to - from > STRETCH_AT_MOST {
+        return Err(format!("The overlays are read over at most {} hours at a time.", STRETCH_AT_MOST / 3600));
+    }
+    let most = usize::try_from(to - from).unwrap_or(VALUES_MOST).min(VALUES_MOST);
+    Ok(Wanted { ids: vec![], from, to, most, now })
+}
+
+/// `at=<ms>` in seconds.
+pub(super) fn moment_at(at: &str, now: i64) -> Result<i64, String> {
+    at.parse::<i64>()
+        .ok()
+        .map(|ms| ms.div_euclid(1000))
+        .filter(|t| (YEAR_2000..=now + 60).contains(t))
+        .ok_or_else(|| "The moment is not one that can be shown: a number, not before the year 2000 and not in the future.".to_string())
+}
+
+/// The history as asked, read away from the request workers; more points than one reading takes are read in pieces,
+/// whose frame is the same.
 pub(super) async fn history_of(app: &App, w: Wanted) -> R {
     let app = app.clone();
-    let read = tokio::task::spawn_blocking(move || crate::datastore::read(&app, &w.ids, w.from, w.to, w.most, w.now)).await;
+    read_away(move || {
+        let read = |ids: &[Uuid]| crate::datastore::read(&app, ids, w.from, w.to, w.most, w.now);
+        let (first, rest) = w.ids.split_at(w.ids.len().min(READ_AT_MOST));
+        let mut all = read(first)?;
+        for piece in rest.chunks(READ_AT_MOST) {
+            let mut more = read(piece)?;
+            if let (Some(all), Some(more)) = (all["series"].as_object_mut(), more["series"].as_object_mut()) {
+                all.extend(std::mem::take(more));
+            }
+        }
+        Ok(all)
+    })
+    .await
+}
+
+/// The values the data points had at a moment (seconds), read away from the request workers.
+pub(super) async fn values_then(app: &App, ids: Vec<Uuid>, at: i64, now: i64) -> R {
+    let app = app.clone();
+    read_away(move || crate::datastore::values_at(&app, &ids, at, now)).await
+}
+
+async fn read_away(work: impl FnOnce() -> Result<Value, String> + Send + 'static) -> R {
+    let read = tokio::task::spawn_blocking(work).await;
     read.map_err(|e| e.to_string()).and_then(|r| r).map(Json).map_err(|said| {
         crate::error!("the history of data points could not be read {}", crate::log::kv("said", &said));
         fail(StatusCode::INTERNAL_SERVER_ERROR, "The history of the data points could not be read. The log of the service says why.")
@@ -350,6 +402,22 @@ mod tests {
         let many = (0..9).map(|_| Uuid::new_v4().to_string()).collect::<Vec<_>>().join(",");
         for bad in [("ids", many), ("ids", "cars".to_string()), ("ids", String::new()), ("from", "x".to_string()), ("from", (NOW * 1000).to_string()), ("from", i64::MIN.to_string()), ("from", ((NOW - 3661 * 86400) * 1000).to_string()), ("to", ((NOW + 61) * 1000).to_string()), ("points", "49".to_string()), ("points", "1001".to_string())] {
             assert!(ask(std::slice::from_ref(&bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_stretch_of_the_overlays_is_at_most_six_hours_and_a_moment_is_a_number_not_in_the_future() {
+        const NOW: i64 = 1_800_000_000;
+        let ask = |from: i64, to: i64| {
+            let q: HashMap<String, String> = [("from".to_string(), (from * 1000).to_string()), ("to".to_string(), (to * 1000).to_string())].into();
+            stretch(&q, NOW).map(|w| (w.from, w.to, w.most))
+        };
+        assert_eq!(ask(NOW - 60, NOW), Ok((NOW - 60, NOW, 60)));
+        assert_eq!(ask(NOW - 6 * 3600, NOW), Ok((NOW - 6 * 3600, NOW, 1000)));
+        assert!(ask(NOW - 6 * 3600 - 1, NOW).is_err() && ask(NOW, NOW).is_err());
+        assert_eq!(moment_at(&((NOW + 60) * 1000).to_string(), NOW), Ok(NOW + 60));
+        for bad in ["", "x", "0", &((NOW + 61) * 1000).to_string()] {
+            assert!(moment_at(bad, NOW).is_err(), "{bad}");
         }
     }
 }

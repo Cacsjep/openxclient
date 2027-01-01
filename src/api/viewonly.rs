@@ -28,6 +28,7 @@ const OPEN: &[(&str, &str)] = &[
     ("POST", "/api/viewing/xprotect/views/{id}/move"),
     ("GET", "/api/viewing/alarmviews"),
     ("GET", "/api/viewing/overlays"),
+    ("GET", "/api/viewing/overlays/history"),
     ("GET", "/api/viewing/dashboards"),
     ("GET", "/api/viewing/dashboards/{id}"),
     ("GET", "/api/viewing/dashboards/{id}/points"),

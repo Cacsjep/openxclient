@@ -939,6 +939,8 @@
   /* In the Archive the cut-out follows the round switch in it: its top corners as round as the pill plus the inset around it. */
   .vw.is-archive .vw-tab { border-radius: calc(var(--ctl) / 2 + var(--inset)) calc(var(--ctl) / 2 + var(--inset)) 0 0; }
   .vw:not(.is-archive) .vw-tab { bottom: 10px; padding: var(--inset); border-radius: calc(var(--pr) + var(--inset)); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); }
+  /* The floating switch stands above the time bar of a dashboard, not on it. */
+  .vw:not(.is-archive):has(.tbar) .vw-tab { bottom: 62px; } .vw:not(.is-archive):has(.tbar.tb-narrow) .vw-tab { bottom: 104px; }
   .vw:not(.is-archive) .vw-tab::before, .vw:not(.is-archive) .vw-tab::after { content: none; }
   .vw:not(.is-archive) .vw-tab.away { transform: translateY(calc(100% + 10px)); }
   @media (prefers-reduced-motion: reduce) { .vw-tab { transition: none; } }
@@ -1156,10 +1158,10 @@
   .sb-who > ak-select { flex: 1; min-width: 0; font-size: 12px; } .sb-who .ak-fl { display: none; }
   .cl-keys { min-width: 96px; font-variant-numeric: tabular-nums; } .cl-keys[data-recording] { box-shadow: inset 0 0 0 2px var(--accent); }
   .cl-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; font-size: 13px; } .cl-row > :last-child { flex: none; }
-  /* Data point overlays (overlaylive.js): over a live picture, so in fixed colours; every press goes through. Beside the tools, marks, name, zoom and chip of
-     the cell, and away while it is drawn on, steered or replayed. The heights are those `roomOf` counts with. */
+  /* Data point overlays (overlaylive.js): over a picture, so in fixed colours; every press goes through. Beside the tools, marks, name, zoom, chip and
+     short timeline of the cell, and away while it is drawn on or steered. The heights are those `roomOf` counts with. */
   .dpo { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
-  .vw-cell:is(.replays, :has(> .ow-bar:not([hidden])), :has(.ptz)) > .dpo { display: none; }
+  .vw-cell:is(:has(> .ow-bar:not([hidden])), :has(.ptz)) > .dpo { display: none; }
   .dpo-stack { position: absolute; display: flex; flex-direction: column; gap: 5px; }
   .dpo-stack[data-place$='left'] { left: 8px; align-items: flex-start; } .dpo-stack[data-place$='right'] { right: 8px; align-items: flex-end; }
   .dpo-stack:is([data-place='top'], [data-place='bottom']) { left: 50%; width: max-content; transform: translateX(-50%); align-items: center; }
@@ -1167,26 +1169,29 @@
   /* At the top right the pills stand at the edge and make room when the tools of the cell show (owner): the conditions are
      those of `.vw-tools`. */
   .dpo-stack[data-place='top-right'] { top: 8px; transition: top var(--t1) var(--ease); }
-  .vw-cell:where(:hover, :focus-visible, :only-of-type, :has(> .vw-tools:is(:focus-within, :has(:is(.sound, .talk, .record).on), :has([aria-expanded='true'])))) .dpo-stack[data-place='top-right'] { top: 46px; }
+  .vw-cell:where(:hover, :focus-visible, :only-of-type, .vw.is-archive .sel, :has(> .vw-tools:is(:focus-within, :has(:is(.sound, .talk, .record).on), :has([aria-expanded='true'])))) .dpo-stack[data-place='top-right'] { top: 46px; }
   @media (hover: none) { .vw-cell.sel .dpo-stack[data-place='top-right'] { top: 46px; } }
   @media (prefers-reduced-motion: reduce) { .dpo-stack[data-place='top-right'] { transition: none; } }
   .vw-cell:is(.at-corner, .big) .dpo-stack[data-place='top-right'] { top: calc(var(--ctl) + var(--inset) + 12px); }
   .dpo-stack:is([data-place='left'], [data-place='right']) { top: 50%; transform: translateY(-50%); }
-  .vw-cell:has(> .live[data-shows='card']) .dpo-stack:is([data-place='left'], [data-place='right']) { visibility: hidden; } /* there the picture says why it is not there */
+  .vw-cell:not(:where(.replays)):has(> .live[data-shows='card']) .dpo-stack:is([data-place='left'], [data-place='right']), .vw-cell:has(> .live > .arc-note:not([hidden])) .dpo-stack:is([data-place='left'], [data-place='right']) { visibility: hidden; } /* there the picture says why it is not there */
   .dpo-stack[data-place^='bottom'] { bottom: 30px; flex-direction: column-reverse; }
   /* The name stands at the bottom left: only the pills there stay over it. Those in the middle and at the right go down to the
      edge and the name ends before them; where no name shows (a card, a wait) those at the left go down too. */
   .dpo-stack:is([data-place='bottom'], [data-place='bottom-right']) { bottom: 8px; }
-  .vw-cell:has(> .live:is([data-shows='card'], [data-shows='wait'])) .dpo-stack[data-place='bottom-left'] { bottom: 8px; }
+  .vw-cell:not(:where(.replays)):has(> .live:is([data-shows='card'], [data-shows='wait'])) .dpo-stack[data-place='bottom-left'], .vw-cell:has(> .live > .arc-note:not([hidden])) .dpo-stack[data-place='bottom-left'] { bottom: 8px; }
   /* A cell shown large ends at the edge of the page: a little more room under the pills. */
-  .vw-cell.big .dpo-stack:is([data-place='bottom'], [data-place='bottom-right']), .vw-cell.big:has(> .live:is([data-shows='card'], [data-shows='wait'])) .dpo-stack[data-place='bottom-left'] { bottom: 12px; }
+  .vw-cell.big .dpo-stack:is([data-place='bottom'], [data-place='bottom-right']), .vw-cell.big:not(:where(.replays)):has(> .live:is([data-shows='card'], [data-shows='wait'])) .dpo-stack[data-place='bottom-left'], .vw-cell.big:has(> .live > .arc-note:not([hidden])) .dpo-stack[data-place='bottom-left'] { bottom: 12px; }
   .vw-cell:has(> .dpo > .dpo-stack[data-place='bottom-right']) .live-name { padding-right: 46%; } .vw-cell:has(> .dpo > .dpo-stack[data-place='bottom']) .live-name { padding-right: 62%; }
   .vw-cell.zoomed .dpo-stack[data-place='bottom-right'] { bottom: 46px; } .vw-cell:has(> .ow-chip:not([hidden])) .dpo-stack[data-place='bottom-left'] { bottom: 54px; }
+  /* A live cell that plays its recordings has the short timeline at its foot, and its name and zoom over that. */
+  .vw-cell.replays .dpo-stack[data-place^='bottom'] { bottom: 48px; } .vw-cell.replays .dpo-stack[data-place='bottom-left'] { bottom: 70px; }
+  .vw-cell.replays:has(> .live > .arc-note:not([hidden])) .dpo-stack[data-place='bottom-left'] { bottom: 48px; } .vw-cell.replays.zoomed .dpo-stack[data-place='bottom-right'] { bottom: 85px; }
   .dpo-pill { display: flex; align-items: center; gap: 7px; box-sizing: border-box; min-width: 0; max-width: 100%; height: 24px; padding: 0 11px; border-radius: 999px; background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 13px; line-height: 24px; white-space: nowrap; }
   .dpo-pill > b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-variant-numeric: tabular-nums; } .dpo-pill > span:not(.mic) { flex: 0 9999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #d3d3d8; }
   .dpo-pill > em.since { flex: 0 9999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .dpo-stack.slim em.since { display: none; } /* it is muted all the same */
   .dpo-pill > em:not(.since) { flex: none; }
-  .dpo-pill > em { font-style: normal; font-size: 11px; color: #ffb44d; } .dpo-pill.old > :not(em) { opacity: 0.55; }
+  .dpo-pill > em { font-style: normal; font-size: 11px; color: #ffb44d; } .dpo-pill.old > :not(em), .dpo-pill.none > :is(b, i, .mic) { opacity: 0.55; }
   .dpo-pill.ranged > b { color: var(--lc); }
   /* The bar stands inside the line of the value: the pill keeps its height, which overlaylive.js counts with. */
   .dpo-pill.barred > b { position: relative; min-width: 44px; line-height: 19px; padding-bottom: 5px; text-align: center; } .dpo-pill .pt-bar { bottom: 1px; background: rgba(255, 255, 255, 0.25); }
@@ -1933,7 +1938,8 @@
 
   /* Dashboards: widgets on a grid of 24 × 24 in one of four shapes, as large as their place allows (dashboard.js). */
   .dash-host { position: absolute; inset: 0; } .dash-host > .vw-empty { position: absolute; inset: 1px; } .dash-host > .vw-empty svg { width: 22px; height: 22px; }
-  .dash-fit { position: absolute; inset: 0; display: grid; place-items: center; container-type: size; }
+  .dash-host { display: flex; flex-direction: column; }
+  .dash-fit { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
   .dash { position: relative; background: var(--panel); container-type: size; }
   .dash-fit > .dash { width: min(100cqw, calc(100cqh * var(--ar))); height: min(100cqh, calc(100cqw / var(--ar))); }
   .dw { position: absolute; box-sizing: border-box; padding: 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
@@ -1998,6 +2004,25 @@
   @container (max-height: 60px) { .dw-gauge .dw-gunit { display: none; } .dw-gauge .dw-gval { transform: translateY(3px); } }
   @container (max-height: 70px) and (min-aspect-ratio: 5/4) { .dw-onoff { flex-direction: row; gap: 6px; } .dw-lamp { width: clamp(10px, 36cqh, 26px); } }
   @container (max-height: 33px) { .dw-onoff { flex-direction: row; gap: 5px; } .dw-lamp { width: 10px; } .dw-word-big { font-size: 12px; } .dw-bar { height: 4px; margin-top: 2px; } .dw-point-body > .dw-num:has(~ .dw-bar) { font-size: 12px; } .dw-tval { font-size: 12px; white-space: nowrap; text-overflow: ellipsis; } }
+  /* Looking back at a dashboard in a tab of its own (dashboard.js, timebar.js): its button in the corner as the tools of a
+     cell, on the surface; the bar under the dashboard; what has no history is dimmed. */
+  .dash-host > .vw-tools { background: var(--surface); box-shadow: inset 0 0 0 1px var(--sep); }
+  .dash-host:hover > .vw-tools, .dash-host > .vw-tools:focus-within { opacity: 1; }
+  @media (hover: none) { .dash-host > .vw-tools { opacity: 1; } }
+  .dash-host > .vw-tools .vw-tool:not(.on) { color: var(--text); } .dash-host > .vw-tools .vw-tool:not(.on):hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
+  .dash.past > .dw:not(.dw-chart):not(.dw-point) { opacity: .45; }
+  .dw.dw-turning { opacity: .5; transition: opacity 0s linear .5s; } /* only an answer that takes long is seen */
+  .dw-unknown, .dw-unknown b, .dw-tval.dw-unknown { color: var(--sec); } .dw-gauge.dw-unknown text { fill: var(--sec); } .dw-onoff.dw-unknown { opacity: .5; }
+  .tbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 1px 1px; padding: 6px 8px; border-radius: var(--r); background: var(--group); }
+  .tbar .st-seg button { padding: 4px 10px; } .tbar .tb-back .i { transform: scaleX(-1); }
+  .tb-track { position: relative; flex: 1 1 160px; min-width: 0; height: 34px; outline: 0; cursor: pointer; touch-action: none; user-select: none; }
+  .tb-lane { position: absolute; left: 0; right: 0; top: 9px; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--text) 14%, transparent); }
+  .tb-ticks i { position: absolute; top: 16px; width: 1px; height: 4px; background: color-mix(in srgb, var(--text) 22%, transparent); }
+  .tb-ticks span { position: absolute; bottom: 0; transform: translateX(-50%); color: var(--sec); font-size: 11px; line-height: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tb-handle { position: absolute; top: 4px; width: 5px; height: 16px; margin-left: -2.5px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+  .tb-track:focus-visible .tb-handle { outline: 2px solid var(--text); outline-offset: 1px; }
+  .tb-moment { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tbar.tb-narrow > .tb-track { order: 1; flex-basis: 100%; }
   .dash-row { display: flex; align-items: center; gap: 6px; min-width: 0; } .dash-row > span { flex: none; min-width: 28px; font-size: 12px; color: var(--sec); }
   .dash-row > :is(ak-field, ak-select) { flex: 1; min-width: 0; width: 0; } .dash-looks > .pill { align-self: flex-start; }
   /* Charts (chart.js): the drawing lies over its element, so that it never sets the size of it. */
@@ -2005,7 +2030,7 @@
   .ch-ranged { cursor: crosshair; } .ch-plot:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .ch-why { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; overflow: hidden; color: var(--sec); font-size: 12px; text-align: center; }
   .ch-plot text { fill: var(--sec); font-size: 11px; font-family: inherit; font-variant-numeric: tabular-nums; } .ch-plot text.ch-word { fill: var(--text); }
-  .ch-grid { stroke: var(--sep); stroke-width: 1; } .ch-cross { stroke: var(--accent); stroke-width: 1.5; } .ch-sel { fill: var(--accent); opacity: 0.2; }
+  .ch-grid { stroke: var(--sep); stroke-width: 1; } .ch-mark { stroke: var(--accent); stroke-width: 2; } .ch-cross { stroke: var(--accent); stroke-width: 1.5; } .ch-sel { fill: var(--accent); opacity: 0.2; }
   .ch-line { fill: none; stroke: var(--k); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; } .ch-dot, .ch-bar { fill: var(--k); } .ch-area { fill: var(--k); opacity: 0.18; } .ch-soft { fill: var(--k); opacity: 0.16; }
   .ch-on { fill: var(--green); } .ch-off { fill: var(--sep); opacity: 0.35; } .ch-text0 { fill: color-mix(in srgb, var(--text) 20%, transparent); } .ch-text1 { fill: color-mix(in srgb, var(--text) 10%, transparent); }
   .dw-chart { container-type: size; } .ch-host { flex: 1; min-height: 0; } .ch-host.pt-old { opacity: .5; }

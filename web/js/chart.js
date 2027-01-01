@@ -6,8 +6,9 @@
 //   chart(el, options) -> { update(data), destroy() }
 //
 // options: `look` ('line' | 'step' | 'area' | 'bars'), `name` (for a screen reader), `keys` (false: no focus, no keys),
-// `onRange(from, to)` (a stretch was dragged), `onReset()` (double click), `onSize(width, height)` (the element got
-// another size), and what `update` takes. data: null (reading), { why } (failed), or
+// `marked` (a time drawn as a line; `mark(time)` moves it, null takes it away; it stays when the data changes),
+// `onRange(from, to)` (a stretch was dragged), `onPress(time)` (a press without a drag, only with `onRange`),
+// `onReset()` (double click), `onSize(width, height)` (the element got another size), and what `update` takes. data: null (reading), { why } (failed), or
 // { from, to, step, count, lines: [{ name, unit, colour, avg, lo, hi }],
 //   bands: [{ name, kind: 'switch' | 'text', spans: [[from, to, word]], more }], note }
 // Point i of a line is the time from `from + i * step` to the next; null is no value. Times are milliseconds.
@@ -87,7 +88,7 @@ const STEPS = [['s', 10], ['s', 30], ['m', 1], ['m', 5], ['m', 10], ['m', 15], [
   .map(([unit, k]) => ({ unit, k, long: k * { s: S_, m: M_, h: H_, d: DAY, mo: 30 * DAY, y: 365 * DAY }[unit] }));
 
 /** The times of [from, to] that a drawing `wide` names, by the calendar, each with its words. */
-function timeTicks(from, to, wide) {
+export function timeTicks(from, to, wide) {
   const step = STEPS.find((x) => (x.long / (to - from)) * wide >= 60) || STEPS.at(-1);
   const { unit, k } = step;
   const at = new Date(from);
@@ -265,10 +266,23 @@ export function chart(el, options = {}) {
 
     const sel = s('rect', { class: 'ch-sel', y: top, height: Math.max(1, H - under - top), visibility: 'hidden' });
     const line = s('line', { class: 'ch-cross', y1: top, y2: H - under, visibility: 'hidden' });
-    g.append(sel, line);
-    view = { x, left, wide, cross: line, sel, rows };
+    const mark = s('line', { class: 'ch-mark', y1: top, y2: H - under, visibility: 'hidden' });
+    g.append(sel, mark, line);
+    view = { x, left, wide, cross: line, mark, sel, rows };
     fill(plot, g);
+    place();
     hover(cross);
+  }
+
+  /** The marked time where the drawing holds it. One a little after its end is at the end: the data may be a step behind. */
+  function place() {
+    if (!view) return;
+    const t = o.marked;
+    const held = written(t) && t >= data.from - data.step && t <= data.to + Math.max(data.step, M_);
+    view.mark.setAttribute('visibility', held ? 'visible' : 'hidden');
+    if (!held) return;
+    view.mark.setAttribute('x1', view.x(t));
+    view.mark.setAttribute('x2', view.x(t));
   }
 
   /** The crosshair and the tip at `time`; null: none. */
@@ -343,7 +357,7 @@ export function chart(el, options = {}) {
     const now = inside(e);
     const end = timeAt(now);
     drop();
-    if (Math.abs(now - x) <= 6) return;
+    if (Math.abs(now - x) <= 6) { o.onPress?.(Math.round(end)); return; }
     let [a, b] = [Math.min(time, end), Math.max(time, end)];
     if (b - a < LEAST_CHOSEN) [a, b] = [(a + b - LEAST_CHOSEN) / 2, (a + b + LEAST_CHOSEN) / 2];
     o.onRange?.(Math.round(a), Math.round(b));
@@ -383,6 +397,7 @@ export function chart(el, options = {}) {
   draw();
 
   return {
+    mark(time) { o = { ...o, marked: time }; place(); },
     update(next) {
       if (next?.look) o = { ...o, look: next.look };
       data = next;

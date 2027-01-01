@@ -570,6 +570,46 @@ fn history(file: &Statistics, settings: &Settings, points: &[Point], from: i64, 
     Ok(json!({ "from": frame.from * 1000, "to": to * 1000, "step": frame.step * 1000, "count": frame.count, "series": all }))
 }
 
+/// The values these data points had at `t` (seconds), in the shape `points::values_of` gives the values of now. Blocks.
+pub fn values_at(app: &AppState, ids: &[Uuid], t: i64, now: i64) -> Result<Value, String> {
+    let settings = Settings::read(&app.store)?;
+    let mut seen = HashSet::new();
+    let points: Vec<Point> = ids.iter().filter(|id| seen.insert(**id)).filter_map(|id| app.points.get(*id)).collect();
+    moment(&app.datastore.file, &settings, points, t, now)
+}
+
+/// Read as a chart reads the one second of `t`: the same says what is known. A moment just after now (the clock of
+/// who asks) is read as now.
+fn moment(file: &Statistics, settings: &Settings, mut points: Vec<Point>, t: i64, now: i64) -> Result<Value, String> {
+    // At most as many are read as can be stored, the stored ones first; the others are not known.
+    points.sort_by_key(|p| !settings.points.iter().any(|r| r.id == p.id));
+    let at = t.min(now);
+    let read = history(file, settings, &points[..points.len().min(STORED_AT_MOST)], at, at.saturating_add(1), 1, now)?;
+    let ms = at.saturating_mul(1000);
+    let mut all = serde_json::Map::new();
+    for p in &points {
+        let id = p.id.to_string();
+        let one = &read["series"][&id];
+        let held: Option<(f64, String)> = match p.kind {
+            PointKind::Number => one["avg"][0].as_f64().map(|v| (v, String::new())),
+            PointKind::Switch | PointKind::Text => one["spans"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|s| s[0].as_i64().is_some_and(|a| a <= ms) && s[1].as_i64().is_some_and(|b| ms < b))
+                .and_then(|s| s[2].as_str())
+                .map(|word| if p.kind == PointKind::Switch { (f64::from(u8::from(word == "on")), String::new()) } else { (0.0, word.to_string()) }),
+            PointKind::Object(_) => None,
+        };
+        let mut said = json!({ "name": p.shown, "unit": p.unit, "kind": p.kind, "state": "unknown", "at": t.saturating_mul(1000) });
+        if let Some((value, text)) = held {
+            (said["state"], said["value"], said["text"]) = (json!(State::Good), json!(value), json!(text));
+        }
+        all.insert(id, said);
+    }
+    Ok(json!({ "points": all }))
+}
+
 /// Writes the running points when it is dropped.
 struct AtTheEnd(Arc<AppState>);
 
@@ -838,6 +878,47 @@ mod tests {
         let said = read_of(&store, &rows, &points, door, BASE, BASE + 2100);
         let ms = |s: i64| (BASE + s) * 1000;
         assert_eq!(said["series"][door.to_string()]["spans"], json!([[ms(0), ms(600), "on"], [ms(1800), ms(2100), "on"]]), "{said}");
+    }
+
+    #[test]
+    fn the_value_at_a_moment_is_the_one_that_held_then_and_unknown_where_nothing_is_known() {
+        let (points, store) = (hub(), file());
+        let cars = points.add("Cars".into(), "cars".into(), 1.0).unwrap().id;
+        let door = points.add("Door".into(), String::new(), Now::Switch(true)).unwrap().id;
+        let note = points.add("Note".into(), String::new(), Now::Text("Gate 2".into())).unwrap().id;
+        let other = points.add("Other".into(), String::new(), 5.0).unwrap().id;
+        let rows = [cars, door, note].map(|id| Stored { id, every: 0 });
+        let mut w = Writer::default();
+        for at in BASE..BASE + 600 {
+            if at == BASE + 300 {
+                points.change(cars, |_| Some(Now::Number(2.0))).unwrap();
+                points.change(door, |_| Some(Now::Switch(false))).unwrap();
+                points.change(note, |_| Some(Now::Text("Gate 3".into()))).unwrap();
+            }
+            if let Some(sample) = w.tick(at, &rows, &all(&points)) {
+                store.file.write(at, sample);
+            }
+        }
+        run_for(&store, &rows, &points, BASE + 1800, BASE + 2100);
+        let settings = Settings { points: rows.to_vec(), ..Settings::default() };
+        // The value, the text and the state of each of the four at a second after `BASE`.
+        let at = |s: i64| {
+            let asked = [cars, door, note, other].map(|id| points.get(id).unwrap()).to_vec();
+            let said = moment(&store.file, &settings, asked, BASE + s, BASE + 2100).unwrap();
+            [cars, door, note, other].map(|id| {
+                let one = &said["points"][id.to_string()];
+                assert_eq!(one["at"], json!((BASE + s) * 1000), "{said}");
+                (one.get("value").cloned(), one.get("text").cloned(), one["state"].as_str().unwrap().to_string())
+            })
+        };
+        let good = |v: f64, t: &str| (Some(json!(v)), Some(json!(t)), "good".to_string());
+        let unknown = || (None, None, "unknown".to_string());
+        assert_eq!(at(100), [good(1.0, ""), good(1.0, ""), good(0.0, "Gate 2"), unknown()]);
+        assert_eq!(at(299), [good(1.0, ""), good(1.0, ""), good(0.0, "Gate 2"), unknown()]);
+        assert_eq!(at(300), [good(2.0, ""), good(0.0, ""), good(0.0, "Gate 3"), unknown()]);
+        // Before the first value, and while the service did not write.
+        assert_eq!(at(-10), [unknown(), unknown(), unknown(), unknown()]);
+        assert_eq!(at(1200), [unknown(), unknown(), unknown(), unknown()]);
     }
 
     fn changes(of: &[(i64, &str)]) -> Vec<(i64, String)> {
