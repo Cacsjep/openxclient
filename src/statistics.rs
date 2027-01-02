@@ -2701,10 +2701,11 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_is_full_within_a_day_loses_its_oldest_part_and_not_all_of_it() {
+    fn a_file_that_is_full_before_four_days_loses_its_oldest_part_and_not_most_of_it() {
         let s = temp("prune-day");
         let t0: i64 = 1_800_000_000 - 1_800_000_000 % 86400;
-        let hours = 20;
+        // Some pages a series: with two or three the file gets smaller in leaps, and how many rounds it takes is chance.
+        let hours = 80;
         for i in 0..hours * 12 {
             s.write(t0 + i * 300, Sample { points: (0..40).map(|k| point(&format!("cam:{k}.fps"), false, 1.0)).collect(), states: None });
         }
@@ -2714,7 +2715,7 @@ mod tests {
         s.prune(now, before * 3 / 4);
         let (after, since) = s.usage();
         assert!(after <= before * 3 / 4, "{before} -> {after}");
-        assert!(since.is_some_and(|s| s > t0 && s <= now - 5 * 3600), "hours of it are left: {since:?} of {t0}..{now}");
+        assert!(since.is_some_and(|s| s > t0 && s <= now - hours * 3600 / 2), "at least half of its time is left: {since:?} of {t0}..{now}");
         let db = s.lock();
         let c = db.conn.as_ref().unwrap();
         assert_eq!(c.query_row("SELECT COUNT(*) FROM points WHERE t < ?1", [since.unwrap()], |r| r.get::<_, i64>(0)).unwrap(), 0);

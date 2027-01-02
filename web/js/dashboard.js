@@ -362,7 +362,7 @@ function drawWidget(w, { editing = false, points = 'points', history = 'xrules/s
   } else if (w.kind === 'clock') {
     const time = h('div', { class: `dw-time s-${w.size || 'small'}` });
     const day = h('div', { class: 'dw-sub' });
-    const paint = () => { const now = new Date(); time.textContent = when(now, w.seconds ? 'time' : 'minute'); day.textContent = [w.date ? when(now, 'weekday') : '', w.note].filter(Boolean).join(' · '); };
+    const paint = () => { const now = new Date(); time.textContent = when(now, w.seconds ? 'time' : 'minute'); day.textContent = [w.date ? when(now, 'weekday') : '', w.note].filter(Boolean).join(' · '); day.dataset.tip = day.textContent; };
     paint();
     if (!editing) { const t = setInterval(paint, 1000); stops.push(() => clearInterval(t)); }
     box.append(time, day);
@@ -378,7 +378,7 @@ function drawWidget(w, { editing = false, points = 'points', history = 'xrules/s
   } else if (w.kind === 'state') {
     const list = h('div', { class: 'dw-list' }, h('div', { class: 'dw-sub' }, 'Reading…'));
     box.append(title(w.of === 'cameras' ? 'Cameras' : 'Recording servers'), list);
-    const line = (tone, iconName, text) => h('div', { class: `dw-state t-${tone}` }, icon(iconName), h('span', {}, text));
+    const line = (tone, iconName, text) => h('div', { class: `dw-state t-${tone}` }, icon(iconName), h('span', { class: 'dw-grow', 'data-tip': text }, text));
     const show = (s) => {
       if (!s?.ready) { list.replaceChildren(h('div', { class: 'dw-sub' }, 'Reading…')); return; }
       const c = s.counts;

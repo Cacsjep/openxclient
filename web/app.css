@@ -1977,6 +1977,11 @@
   .dw-state { display: flex; gap: 6px; align-items: center; white-space: nowrap; } .dw-state svg { flex: none; }
   .dw-state.t-ok svg { color: var(--green); } .dw-state.t-bad svg { color: var(--red); } .dw-state.t-warn svg { color: var(--orange); } .dw-state.t-off svg { color: var(--sec); }
   /* An input or output: Active green, Inactive grey, Not available dimmed; the word always beside it. */
+  .dw.dw-state { align-items: stretch; } /* the widget itself has the class of its lines: its title stands left, a long name is cut with an ellipsis */
+  /* A low clock: one line under the time, and both small enough to be seen whole. */
+  .dw-clock { container-type: size; }
+  @container (max-height: 60px) { .dw-clock > .dw-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
+  @container (max-height: 36px) { .dw-clock > .dw-time { font-size: 13px; } .dw-clock > .dw-sub { line-height: 13px; } }
   .dw-state .dw-word { flex: none; color: var(--sec); } .dw-state.t-ok .dw-word { color: var(--green); }
   .dw-state.t-na { opacity: .55; } .dw-state.t-na svg { color: var(--sec); }
   /* A data point: the number as large as the widget lets it (--n: how many figures wide), the unit beside it, the label under it. */
