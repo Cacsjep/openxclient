@@ -75,7 +75,7 @@ installer\build.ps1 -NoDocs -Version 0.1.1  # the same program as another versio
     SOAP `Login`, GETs and two ImageServer `connect` / `live`, with the capability `privacymask` only when asked, 6.12) and saves the
     pictures and their headers in a folder under `%TEMP%`, never in the tree. `tools\userrolesadd.ps1` writes.
     `tools\shifttest.ps1` writes through the product. `tools\loadramp.ps1`: see rule 5, and so is
-    `tools\mprod.ps1` (the same failure in as few lines as possible, for Milestone). `tools\modbus_sim.py` is a Modbus TCP test device on loopback and touches no Milestone. `tools\onvif_sim.py` is an ONVIF test device with metadata streams on loopback (6.7) and touches no Milestone by itself; adding it as hardware is a write as every other (rule 6).
+    `tools\mprod.ps1` (the same failure in as few lines as possible, for Milestone). `tools\modbus_sim.py` is a Modbus TCP test device on loopback and touches no Milestone. `tools\demo\demo.py` is the demo server: Modbus TCP, OPC UA, MQTT and SNMP (with traps) of one invented plant, on loopback; with a sign-in it writes to OpenXClient through its routes (connectors, data points and their storage, a map and a dashboard "Demo plant"; only what is missing, known by its name; it deletes nothing) and never to Milestone. It needs Python 3.10 and the package `asyncua` (LGPL, installed by whoever runs it, never shipped). `tools\onvif_sim.py` is an ONVIF test device with metadata streams on loopback (6.7) and touches no Milestone by itself; adding it as hardware is a write as every other (rule 6).
 
 ### 7.2 What a part of a rule did
 
