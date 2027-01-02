@@ -1118,7 +1118,9 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
   out beyond the chart's own time; coming back to that length from either side ends the zoom, as "Back to live" does.
 - A drag reads that stretch finer until "Back to live" or a double click; nothing of it is kept. The editor takes no drag
   and no keys. A drag goes on over a reading that arrives meanwhile.
-- With one series and a label there is no legend; else the legend is one line (a widget too low shows none).
+- With one series and a label there is no legend; else the legend is one line (a widget too low shows none) whose tip lists
+  every name. Switches and texts alone have no legend: their rows share the height, each with its name over it (`names` of
+  `update`); where a row has less than 30 px the legend stands instead.
 - A point that is gone says "This data point is gone." (it passes a save and is left out of the answers); one that is
   not stored and has no values says "“name” is not stored.", for an administrator with the link "Data storage" (not in the editor).
 

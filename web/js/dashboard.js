@@ -262,9 +262,10 @@ function chartWidget(w, box, { history, statsBase, editing, press }) {
     notes.replaceChildren(...said);
     legend.hidden = !!w.hideLegend || !named.length || (named.length === 1 && !!w.label);
     legend.replaceChildren(...named.map(([name, colour, band]) => h('span', {}, h('i', { class: band ? 'band' : null, style: `--k: ${colour}` }), name)));
+    legend.dataset.tip = named.map(([name]) => name).join('\n'); // it is one line, which may not hold them all
     host.classList.toggle('pt-old', !!stale);
     const own = lines.map((l) => l.step).filter(Boolean);
-    drawing.update({ from, to, step: got?.step ?? (own.length ? Math.min(...own) : 30000), count: got?.count ?? 0, lines, bands, note: stale?.why });
+    drawing.update({ from, to, step: got?.step ?? (own.length ? Math.min(...own) : 30000), count: got?.count ?? 0, lines, bands, names: !legend.hidden, note: stale?.why });
   };
 
   /** How long a time the chart shows when nothing is zoomed. */

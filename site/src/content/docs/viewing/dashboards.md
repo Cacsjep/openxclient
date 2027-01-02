@@ -72,6 +72,7 @@ A chart shows 1 to 8 lines of [stored data points](../../guide/data-storage/) (n
 positions) and of system statistics, together. In its settings choose them with **Add data points…** and
 **Add statistics…**, then a **Look** (**Line**, **Steps**, **Area** or **Bars**), a **Time** (**Last hour**,
 **Last day**, **Last week**, **Last 30 days** or **Last year**; the last day at first), a label, and **Show the legend**: untick it to leave the names of the lines off the widget; the tip at the pointer still names them.
+Switches are drawn as a row each, green while the switch is on, with the name over the row.
 
 - The statistics are the measures of the [Statistics page](../../guide/statistics/), chosen there as on that page: of all
   together as one line, or of chosen cameras, recording servers or storages as a line each. A thing that is switched off

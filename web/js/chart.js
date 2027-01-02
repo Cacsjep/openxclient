@@ -173,11 +173,16 @@ export function chart(el, options = {}) {
     const top = compact ? 2 : units.some(Boolean) ? 18 : 8;
     const under = compact ? 2 : 18;
 
-    // The bands take at most half of what lines leave them; alone they share the height.
+    // The bands take at most half of what lines leave them; alone they share the height, each with its name over it where that fits.
     const many = bands().length;
     const room = H - top - under;
-    const row = !many ? 0 : lines().length ? clamp(Math.floor((room * 0.5) / many) - 2, 3, compact ? 6 : 14) : clamp(Math.floor(room / many) - 2, 3, 32);
-    const banded = many * (row + 2);
+    const row = !many ? 0 : lines().length ? clamp(Math.floor((room * 0.5) / many) - 2, 3, compact ? 6 : 14) : 0;
+    const slot = lines().length ? row + 2 : many ? room / many : 0;
+    const titled = !!data.names && !compact && !lines().length && slot >= 30;
+    el.classList.toggle('ch-titled', titled);
+    const head = titled ? 17 : 0;
+    const thick = row || clamp(Math.floor(slot - head) - (titled ? 8 : 2), 3, 32);
+    const banded = many * slot;
     const base = lines().length ? Math.max(top + 4, H - under - banded - (many ? 4 : 0)) : top;
     const bandTop = lines().length ? base + (many ? 4 : 0) : top;
 
@@ -268,17 +273,22 @@ export function chart(el, options = {}) {
 
     const rows = [];
     bands().forEach((band, i) => {
-      const at = bandTop + i * (row + 2);
-      rows.push({ top: at, bottom: at + row + 2 });
+      const upper = bandTop + i * slot;
+      const at = Math.round(upper + (lines().length ? 0 : (slot - head - thick) / 2) + head);
+      rows.push({ top: upper, bottom: upper + slot });
+      if (titled) {
+        const most = Math.max(4, Math.floor(wide / 6));
+        g.append(s('text', { x: left, y: at - 5 }, band.name.length > most ? `${band.name.slice(0, most - 1)}…` : band.name));
+      }
       let turn = 0;
       for (const [a, b, word] of band.spans) {
         if (b <= from || a >= to) continue;
         const wideOf = Math.max(1, x(b) - x(a));
         const cls = band.kind === 'switch' ? (word === 'on' ? 'ch-on' : 'ch-off') : `ch-text${turn++ % 2}`;
-        g.append(s('rect', { class: cls, style: word === 'on' && band.fill ? `fill: ${band.fill}` : null, x: f(x(a)), y: at, width: f(wideOf), height: row }));
+        g.append(s('rect', { class: cls, style: word === 'on' && band.fill ? `fill: ${band.fill}` : null, x: f(x(a)), y: at, width: f(wideOf), height: thick }));
         const fits = Math.floor((wideOf - 6) / 6.5);
-        if (band.kind === 'text' && !compact && row >= 12 && word && fits >= 2) {
-          g.append(s('text', { class: 'ch-word', x: f(x(a) + 3), y: f(at + row / 2 + 4) }, word.length > fits ? `${word.slice(0, fits - 1)}…` : word));
+        if (band.kind === 'text' && !compact && thick >= 12 && word && fits >= 2) {
+          g.append(s('text', { class: 'ch-word', x: f(x(a) + 3), y: f(at + thick / 2 + 4) }, word.length > fits ? `${word.slice(0, fits - 1)}…` : word));
         }
       }
     });

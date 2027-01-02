@@ -2047,6 +2047,7 @@
   .ch-legend { flex: none; } .ch-legend > span { margin-right: 10px; } .ch-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; background: var(--k); } .ch-legend i.band { border-radius: 2px; }
   .ch-notes { color: var(--sec); font-size: 12px; overflow: hidden; } .ch-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; } .ch-link:hover { text-decoration: underline; }
   .dw > .ch-live { position: absolute; top: 2px; right: 4px; }
+  .ch-legend:has(~ .ch-titled) { display: none; } /* the names stand over the rows */
   @container (max-height: 89px) { .ch-legend { display: none; } }
   .dw-img { flex: 1; width: 100%; min-height: 0; border: 0; border-radius: var(--r); background: var(--group); }
   .dw-img { object-fit: contain; }
