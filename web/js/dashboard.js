@@ -36,7 +36,7 @@ export const KINDS = {
 /** A picture uploaded into an image widget is made at most this wide or high, and at most this large once encoded. */
 const PICTURE_SIDE = 1600;
 const PICTURE_BYTES = 600 * 1024;
-/** A dashboard is always drawn 16:9, wherever it shows, so its widgets keep their proportions (owner's decision). */
+/** The shape of the canvas of the editor. In the Viewing mode a dashboard fills its place, whatever shape that has (owner's decision). */
 const RATIO = 16 / 9;
 /** Inputs and outputs one widget shows (the service takes no more). */
 const DEVICES_AT_MOST = 20;
@@ -461,13 +461,13 @@ function drawWidget(w, { editing = false, points = 'points', history = 'xrules/s
   return { el: box, stop: () => stops.forEach((s) => s()), look, mark };
 }
 
-/** A dashboard as the Viewing mode draws it, 16:9 and as large as its place allows. `press(time)`: a chart was pressed. */
+/** A dashboard as the Viewing mode draws it, filling its place. `press(time)`: a chart was pressed. */
 function dashboardCell(d, id, press) {
   const list = (d?.widgets || []).filter((w) => KINDS[w.kind]);
   const widgets = list.map((w) => drawWidget(w, { points: `viewing/dashboards/${encodeURIComponent(id)}/points`, history: `viewing/dashboards/${encodeURIComponent(id)}/history`, statsBase: `viewing/dashboards/${encodeURIComponent(id)}/`, press }));
   const board = h('div', { class: 'dash' }, widgets.map((w) => w.el));
   if (!widgets.length) board.append(h('div', { class: 'vw-empty' }, 'An empty dashboard'));
-  const el = h('div', { class: 'dash-fit', style: `--ar:${RATIO}` }, board);
+  const el = h('div', { class: 'dash-fit' }, board);
   return {
     el,
     history: list.some((w) => w.kind === 'chart' || w.kind === 'point'),

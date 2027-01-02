@@ -1941,7 +1941,7 @@
   .dash-host { display: flex; flex-direction: column; }
   .dash-fit { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
   .dash { position: relative; background: var(--panel); container-type: size; }
-  .dash-fit > .dash { width: min(100cqw, calc(100cqh * var(--ar))); height: min(100cqh, calc(100cqw / var(--ar))); }
+  .dash-fit > .dash { width: 100%; height: 100%; }
   .dw { position: absolute; box-sizing: border-box; padding: 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
   .dw > * { min-height: 0; }
   .dw-text, .dw-alarms .dw-list, .dw-state .dw-list, .dw-io .dw-tiles { overflow: hidden; }

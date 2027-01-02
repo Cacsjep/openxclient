@@ -29,7 +29,7 @@ use crate::points::{valid, Use, VALUE_BOUNDS};
 /// 2026 R2, Milestone keeps such a cell whole (6.13).
 pub const DASHBOARD_ITEM: &str = "OpenXClient.Dashboard, OpenXClient";
 pub(super) const PLATFORM_ITEM: &str = "VideoOS.RemoteClient.Application.MIP.PlatformViewItem, VideoOS.RemoteClient.Application";
-/// The grid a dashboard's widgets are placed on; a dashboard is always drawn 16:9 (owner's decision, 2026-12-18).
+/// The grid a dashboard's widgets are placed on; a dashboard is drawn over its whole place (owner's decision, 2027-01-02).
 pub const COLS: u64 = Dashboard::GRID;
 pub const ROWS: u64 = Dashboard::GRID;
 const WIDGETS_AT_MOST: usize = 40;

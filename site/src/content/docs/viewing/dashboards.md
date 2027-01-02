@@ -4,8 +4,8 @@ description: Widgets instead of a camera in OpenXClient. Buttons, a clock, alarm
 ---
 
 A **dashboard** shows widgets instead of a camera: buttons, a clock with a note, the open alarms, the state of the
-recording servers or cameras, the state of inputs and outputs, a picture, a data point and a chart. It is always drawn
-16:9, as large as its place allows, so the widgets keep their places inside it.
+recording servers or cameras, the state of inputs and outputs, a picture, a data point and a chart. It fills
+the whole tab or cell it is shown in, and the widgets keep their places inside it. The editor shows it 16:9.
 
 Dashboards are OpenXClient's own. Members of the Administrators role in Milestone make them and choose the roles whose
 members see each one; administrators see them all.

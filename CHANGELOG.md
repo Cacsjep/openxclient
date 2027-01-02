@@ -19,7 +19,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Changed
 
-- **Calmer dashboards**: Gauges and bars are thin lines in the colours of their ranges with a mark at the value, and text no longer grows with a large dashboard.
+- **Calmer dashboards**: Gauges and bars are thin lines in the colours of their ranges with a mark at the value, text no longer grows with a large dashboard, and a dashboard fills its whole place.
 - **Assistant with local models**: Small local models answer more often: an answer sent as thinking is shown, changes are proposed without opening an area first, who is in a role or which roles a user has is read without the whole list of users, a switched-off camera is found by its name, a name typed slightly wrong is found, it asks back when several things fit a name, and the views and maps that show a camera are answered in one step.
 - **Values on live pictures**: A value at the bottom or the top right of a live picture stands at the edge where nothing is in its way.
 

@@ -605,7 +605,7 @@ see: Visuals and System are for administrators only, and Security shows others t
   (`needKind`), shared with it.
 - **Visuals**: dashboards (of 200, widgets), shared with roles, in views (the cells of the views of XProtect that name
   one, read once from `viewing/xprotect` with the administrator's own login, and those that name one that is gone); the
-  dashboards as cards, the cells by dashboard. No shape: a dashboard is always 16:9.
+  dashboards as cards, the cells by dashboard. No shape: a dashboard fills its place.
 - **Devices**: cameras online, hardware enabled (`status/hardware` as the tree read it), other devices enabled (the lists
   `devices/<kind>`, read once when the page opens; a kind Milestone refuses is left out), device groups (with one over
   Milestone's advised size); the cameras by state (no list of the cameras that are not online: there may be hundreds; owner's
@@ -1054,7 +1054,8 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
 
 - A dashboard is OpenXClient's own object (the table `dashboards`, 2.4): a name, the Milestone roles whose members see it
   (administrators see every one; a member through a Windows group alone is not counted) and its widgets. It is always
-  drawn 16:9 (owner's decision, 2026-12-18), as large as its place allows, so its widgets keep their proportions. At
+  drawn over its whole place, whatever shape that has (owner's decision, 2027-01-02, in place of 16:9 with empty edges): its
+  widgets keep their places and shares, not their proportions. The canvas of the editor is 16:9. At
   most 200 dashboards of 40 widgets each.
 - **Configuration**: the area Visuals (rail, after Rules: like a rule it is set up once and used in
   the Viewing mode; Devices stand right under Servers, owner's decision 2026-12-20; icon `eye`), for administrators only (`admin_only`
@@ -1138,7 +1139,7 @@ users. What is shown, to whom, when and for how long is the node "Show on the XV
 ##### 4.5.10.f Looking back at a dashboard
 
 - A dashboard in a tab of its own with a Chart or Data point widget has the button Look back in its corner; one in a cell
-  of a view and the editor have none. The bar stands under the dashboard, which stays 16:9 above it, and starts at one day
+  of a view and the editor have none. The bar stands under the dashboard, which fills what is left above it, and starts at one day
   ending now. The switch Live | Archive stands above the bar while it is open.
 - Every chart shows the window of the bar and marks the moment; a press in a chart puts the moment there, a drag or the
   wheel zooms that chart until "Zoom out". Data points show the value at the moment, a dash where nothing is known, and no "since"
