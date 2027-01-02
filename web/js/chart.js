@@ -3,12 +3,13 @@
 // tip at the pointer, and a drag that chooses a range. It knows nothing of who uses it. Look and tip are those of the
 // rows of Statistics (`.st-tip` of app.css).
 //
-//   chart(el, options) -> { update(data), destroy() }
+//   chart(el, options) -> { update(data), window(from, to), destroy() }
 //
 // options: `look` ('line' | 'step' | 'area' | 'bars'), `name` (for a screen reader), `keys` (false: no focus, no keys),
 // `marked` (a time drawn as a line; `mark(time)` moves it, null takes it away; it stays when the data changes),
 // `onRange(from, to)` (a stretch was dragged), `onPress(time)` (a press without a drag, only with `onRange`),
-// `onReset()` (double click), `onSize(width, height)` (the element got another size), and what `update` takes. data: null (reading), { why } (failed), or
+// `onWheel(factor, time)` (the wheel over the drawing: the time shown is to be that many times as long, `time` staying
+// where it is; `window(from, to)` shows such a time at once, of the values there are), `onReset()` (double click), `onSize(width, height)` (the element got another size), and what `update` takes. data: null (reading), { why } (failed), or
 // { from, to, step, count, lines: [{ name, unit, colour, avg, lo, hi }],
 //   bands: [{ name, kind: 'switch' | 'text', spans: [[from, to, word]], more }], note }
 // Point i of a line is the time from `from + i * step` to the next; null is no value. Times are milliseconds. A line
@@ -44,6 +45,19 @@ function stretches(values, n) {
     else out.push([i, i]);
   }
   return out;
+}
+
+/** The part of `data` from `from` to `to`; outside of what it holds nothing is known. */
+function partOf(data, from, to) {
+  const lines = (data.lines || []).map((l) => {
+    const step = l.step ?? data.step;
+    const start = l.from ?? data.from;
+    const first = Math.max(0, Math.floor((from - start) / step));
+    const end = clamp(Math.ceil((to - start) / step), first, l.step ? l.avg.length : data.count ?? 0);
+    const cut = (values) => values?.slice(first, end);
+    return { ...l, from: start + first * step, step, avg: cut(l.avg), lo: cut(l.lo), hi: cut(l.hi) };
+  });
+  return { ...data, from, to, lines, bands: (data.bands || []).map((b) => ({ ...b, spans: b.spans.filter(([a, z]) => z > from && a < to) })) };
 }
 
 // ---------- the scales
@@ -123,6 +137,7 @@ export function timeTicks(from, to, wide) {
 export function chart(el, options = {}) {
   let o = { look: 'line', ...options };
   let data = o.lines || o.bands || o.why ? o : null;
+  let whole = data; // what `update` gave, of which `window` shows a part
   let view = null; // what the crosshair and the drag need of the drawing: { x, left, wide, cross, sel, rows }
   let cross = null; // the time under the crosshair
   let pointer = null; // where the pointer is: in the window, and how far down in the drawing
@@ -370,6 +385,15 @@ export function chart(el, options = {}) {
   plot.addEventListener('pointercancel', drop);
   plot.addEventListener('lostpointercapture', drop);
   plot.addEventListener('pointerleave', () => { pointer = null; hover(null); });
+  plot.addEventListener('wheel', (e) => {
+    if (!o.onWheel || !data?.to || !e.deltaY) return;
+    e.preventDefault();
+    e.stopPropagation(); // nothing around the chart scrolls or zooms with it
+    if (pulled) return;
+    // A notch of a wheel is a quarter; a touchpad sends many small steps. Without a drawing (no values here): the middle.
+    const by = clamp(e.deltaY * (e.deltaMode ? 33 : 1), -100, 100);
+    o.onWheel(1.25 ** (by / 100), view ? timeAt(inside(e)) : (data.from + data.to) / 2);
+  }, { passive: false });
   plot.addEventListener('dblclick', (e) => {
     if (!o.onReset) return;
     e.stopPropagation(); // a cell of a view would be enlarged by it
@@ -403,9 +427,17 @@ export function chart(el, options = {}) {
 
   return {
     mark(time) { o = { ...o, marked: time }; place(); },
+    window(from, to) {
+      if (!whole?.to) return;
+      data = partOf(whole, from, to);
+      draw();
+      if (view && pointer) hover(timeAt(clamp(pointer.cx - plot.getBoundingClientRect().left, view.left, view.left + view.wide)));
+      else if (!view) tip.remove();
+    },
     update(next) {
       if (next?.look) o = { ...o, look: next.look };
       data = next;
+      whole = next;
       // A stretch being dragged goes on over a reading that arrives: it begins at the same time, in the new drawing.
       const held = pulled;
       const shown = held && view?.sel.getAttribute('visibility') === 'visible';
@@ -419,6 +451,7 @@ export function chart(el, options = {}) {
       watch.disconnect();
       tip.remove();
       data = null;
+      whole = null;
       view = null;
     },
   };

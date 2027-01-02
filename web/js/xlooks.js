@@ -55,36 +55,44 @@ const shape = (tag, attrs, text) => {
   if (text !== undefined) el.textContent = text;
   return el;
 };
-/** A part of the circle of the gauge, degrees clockwise from the top. */
+/** The ring of the gauge, in the units of its drawing: middle and radius; it goes 120 degrees to each side of the top. */
+const [MID_X, MID_Y, RING] = [85, 80, 73];
 const SWEEP = 120;
-const arc = (from, to, attrs) => {
-  const at = (a) => `${(50 + 40 * Math.sin((a * Math.PI) / 180)).toFixed(2)} ${(50 - 40 * Math.cos((a * Math.PI) / 180)).toFixed(2)}`;
-  return shape('path', { d: `M ${at(from)} A 40 40 0 ${to - from > 180 ? 1 : 0} 1 ${at(to)}`, fill: 'none', ...attrs });
-};
+const onRing = (deg, r = RING) => [MID_X + r * Math.sin((deg * Math.PI) / 180), MID_Y - r * Math.cos((deg * Math.PI) / 180)].map((n) => n.toFixed(2));
+const arc = (from, to, attrs) => shape('path', { d: `M ${onRing(from).join(' ')} A ${RING} ${RING} 0 ${to - from > 180 ? 1 : 0} 1 ${onRing(to).join(' ')}`, ...attrs });
 
-/** The parts of the scale of a gauge or bar: { from, to } as shares 0 to 1, and the colour. */
+/** The parts of the scale of a gauge or bar: { from, to } as shares 0 to 1, each with its colour. */
 function parts(w) {
-  if (!(w.most - w.least > 0)) return { share: () => 0, list: [], colour: () => 'var(--accent)' };
+  if (!(w.most - w.least > 0)) return { share: () => 0, list: [] };
   const share = (v) => shareOf(w.least, w.most, v);
   const ranges = (w.ranges || []).filter((r) => Number.isFinite(r.from)).sort((a, b) => a.from - b.from);
   const list = ranges.map((r, i) => ({ from: share(r.from), to: i + 1 < ranges.length ? share(ranges[i + 1].from) : 1, colour: colourVar(r.colour) })).filter((r) => r.to > r.from);
-  // A value below every range, or without ranges, is in the accent colour.
-  const colour = (v) => { const r = rangeAt(ranges, v); return r ? colourVar(r.colour) : 'var(--accent)'; };
-  return { share, list, colour };
+  return { share, list };
 }
 
+/** An end of a scale in words, with the decimals it has itself. */
+const endWords = (v) => (Number.isFinite(v) ? numberWords(v) : '');
+
+/**
+ * A thin ring of the coloured ranges with a small pointer at the value, the number in the middle and the ends of the scale
+ * under the ends of the ring. Without ranges the ring fills up to the value.
+ */
 function gauge(w, p) {
-  const { share, list, colour } = parts(w);
+  const { share, list } = parts(w);
   const deg = (s) => -SWEEP + s * 2 * SWEEP;
   const none = unknown(p);
   const value = none ? DASH : numberWords(p.value, w.decimals || 0);
   const at = none ? 0 : share(p.value);
-  const svg = shape('svg', { class: `dw-gauge${none ? ' dw-unknown' : ''}`, viewBox: '4 5 92 70', 'aria-hidden': 'true' });
-  svg.append(arc(-SWEEP, SWEEP, { class: 'dw-track', 'stroke-width': 7 }),
-    ...list.map((r) => arc(deg(r.from), deg(r.to), { stroke: r.colour, 'stroke-width': 7, opacity: 0.4 })),
-    ...(at > 0 ? [arc(-SWEEP, deg(at), { stroke: colour(p.value), 'stroke-width': 10 })] : []),
-    shape('text', { x: 50, y: p.unit && !none ? 52 : 57, class: 'dw-gval', 'font-size': Math.min(20, 90 / Math.max(3, value.length)).toFixed(1) }, value),
-    ...(p.unit && !none ? [shape('text', { x: 50, y: 65, class: 'dw-gunit', 'font-size': 9 }, p.unit)] : []));
+  const svg = shape('svg', { class: `dw-gauge${none ? ' dw-unknown' : ''}`, viewBox: '0 4 170 134', 'aria-hidden': 'true' });
+  // A gap of two degrees between two ranges.
+  const gap = (s) => (s > 0 && s < 1 ? 1 : 0);
+  svg.append(...(list[0]?.from === 0 ? [] : [arc(-SWEEP, SWEEP, { class: 'dw-track' })]),
+    ...list.map((r) => [deg(r.from) + gap(r.from), deg(r.to) - gap(r.to), r.colour]).filter(([a, b]) => b > a).map(([a, b, colour]) => arc(a, b, { stroke: colour })),
+    ...(!list.length && at > 0 ? [arc(-SWEEP, deg(at), { stroke: 'var(--accent)' })] : []),
+    ...(none ? [] : [shape('polygon', { points: [onRing(deg(at), 67), onRing(deg(at) - 5, 57), onRing(deg(at) + 5, 57)].join(' ') })]),
+    shape('text', { x: MID_X, y: 84, class: 'dw-gval', 'font-size': Math.min(24, 170 / value.length).toFixed(1) }, value),
+    ...(p.unit && !none ? [shape('text', { x: MID_X, y: 101, class: 'dw-gunit', 'font-size': 12 }, p.unit)] : []),
+    ...[[w.least, -SWEEP], [w.most, SWEEP]].map(([v, a]) => shape('text', { x: onRing(a)[0], y: 133, class: 'dw-gend', 'font-size': 11 }, endWords(v))));
   return svg;
 }
 
@@ -96,11 +104,14 @@ function figures(w, p, least) {
   return h('div', { class: `dw-num${none ? ' dw-unknown' : ''}`, style: `--n:${Math.max(least, value.length + (unit ? (unit.length + 1) * 0.45 : 0))}` }, h('b', {}, value), unit ? h('small', {}, unit) : null);
 }
 
-function bar(w, p) {
-  const { share, list, colour } = parts(w);
-  const piece = (cls, from, to, c) => h('i', { class: cls, style: `left:${from * 100}%;width:${(to - from) * 100}%;background:${c}` });
-  return [figures(w, p, 3),
-    h('div', { class: 'dw-bar' }, list.map((r) => piece('dw-range', r.from, r.to, r.colour)), unknown(p) ? null : piece('dw-fill', 0, share(p.value), colour(p.value)))];
+/** The name and the number in one line, under it a thin line of the coloured ranges with a small mark at the value. */
+function bar(w, p, name) {
+  const { share, list } = parts(w);
+  const at = unknown(p) ? 0 : share(p.value);
+  const piece = (from, to, c) => h('i', { class: 'dw-range', style: `left:${from * 100}%;width:${(to - from) * 100}%;--c:${c}` });
+  return h('div', { class: 'dw-line' },
+    h('div', { class: 'dw-head' }, name, figures(w, p, 2)),
+    h('div', { class: 'dw-bar' }, list.map((r) => piece(r.from, r.to, r.colour)), !list.length && at > 0 ? piece(0, at, 'var(--accent)') : null, unknown(p) ? null : h('i', { class: 'dw-at', style: `left:${at * 100}%` })));
 }
 
 /** A lamp or an icon in the colour of its state, with the word of it; of a value that is not known the off look, muted. */
@@ -126,8 +137,8 @@ export function drawPoint(w, p) {
   if (!LOOKS[kind]) return [h('div', { class: 'dw-tval' }, valueWords(p)), name];
   if (!lookFits(look, kind)) return [h('div', { class: 'dw-sub dw-said' }, `The look “${WORDS[look] || look}” does not fit this data point.`)];
   if (p.state === 'waiting') return [h('div', { class: 'dw-tval dw-waiting' }, valueWords(p)), name];
-  if (look === 'gauge') return [gauge(w, p), name];
-  if (look === 'bar') return [...bar(w, p), name];
+  if (look === 'gauge') return [h('div', { class: 'dw-dial' }, name, gauge(w, p))];
+  if (look === 'bar') return [bar(w, p, name)];
   if (look === 'lamp' || look === 'icon') return [onOff(w, p), name];
   if (look === 'text') return [h('div', { class: `dw-tval${unknown(p) ? ' dw-unknown' : ''}` }, valueWords(p)), name];
   return [figures(w, p, 2), name];

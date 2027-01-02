@@ -45,6 +45,8 @@ const SERIES_AT_MOST = 8;
 const CHART_LOOKS = [['line', 'Line'], ['step', 'Steps'], ['area', 'Area'], ['bars', 'Bars']];
 /** The times of a chart: word, and how far back from now. */
 const RANGES = { hour: ['Last hour', 3_600_000], day: ['Last day', 86_400_000], week: ['Last week', 7 * 86_400_000], month: ['Last 30 days', 30 * 86_400_000], year: ['Last year', 365 * 86_400_000] };
+/** The shortest time the wheel zooms a chart to. */
+const ZOOM_LEAST = 60_000;
 /** How an input or output is, as `status/io` says: tone, word. */
 const IO_STATES = { active: ['ok', 'Active'], inactive: ['off', 'Inactive'], unavailable: ['na', 'Not available'] };
 const ACTIONS = [['event', 'Trigger a user-defined event'], ['activate', 'Activate an output'], ['deactivate', 'Deactivate an output'], ['trigger', 'Trigger an output']];
@@ -168,7 +170,7 @@ function withSources(stats, more) {
 
 /**
  * A chart of stored data points and system statistics into `box`: the points read over `history`, the statistics under
- * `statsBase`, for the time of the widget, ending now, and drawn by chart.js. A stretch dragged over it is read on its own until "Back to live"; nothing of that is kept. While the
+ * `statsBase`, for the time of the widget, ending now, and drawn by chart.js. A stretch dragged over it, or chosen with the wheel, is read on its own until "Back to live"; nothing of that is kept. While the
  * dashboard is looked back at, the window is that of its time bar (`look`), the moment a line (`mark`), and a press
  * puts the moment there (`press`). Gives { stop, look, mark }.
  */
@@ -194,7 +196,8 @@ function chartWidget(w, box, { history, statsBase, editing, press }) {
   let points = null; // the last { got, why, stale } of the data points
   const answers = new Map(); // route of statistics -> the same
   let asking = null; // { fixed, span }: the time the readings are of
-  let zoom = null; // [from, to] of a stretch dragged over the chart
+  let zoom = null; // [from, to] of a stretch dragged over the chart or chosen with the wheel
+  let resting = 0; // the timer that reads once the wheel rests
   let win = null; // { span, end } of the time bar; null: live
   let asked = 0; // values asked of a line: by the width of the chart, in steps of 50
   let over = false;
@@ -264,15 +267,18 @@ function chartWidget(w, box, { history, statsBase, editing, press }) {
     drawing.update({ from, to, step: got?.step ?? (own.length ? Math.min(...own) : 30000), count: got?.count ?? 0, lines, bands, note: stale?.why });
   };
 
+  /** How long a time the chart shows when nothing is zoomed. */
+  const ownSpan = () => (win ? win.span : (RANGES[w.range] || RANGES.day)[1]);
   const letGo = () => { releases.forEach((f) => f()); releases = []; };
   const read = () => {
+    clearTimeout(resting);
     letGo();
     if (over || !asked) return;
     const query = `ids=${ids.map(encodeURIComponent).join(',')}&points=${asked}`;
     const past = win && win.end !== null; // a window that is over does not change
     const fixed = zoom || (past ? [win.end - win.span, win.end] : null);
     const still = past || !!zoom; // a stretch with both ends does not change: read once
-    const span = win ? win.span : (RANGES[w.range] || RANGES.day)[1];
+    const span = ownSpan();
     const named = zoom ? zoom.join('-') : past ? `${win.end}/${win.span}` : win ? `now/${win.span}` : w.range;
     asking = { fixed, span };
     points = null;
@@ -290,12 +296,32 @@ function chartWidget(w, box, { history, statsBase, editing, press }) {
     }
   };
   const zoomTo = (range) => { zoom = range; back.hidden = !range; read(); };
+  /** The wheel: shown at once of the values there are, read anew when it rests. Passing the chart's own length ends the zoom. */
+  const wheel = (factor, time) => {
+    const own = ownSpan();
+    const now = Date.now();
+    const end = win?.end ?? now;
+    const [a, b] = zoom || [end - own, end];
+    const long = Math.round(clamp((b - a) * factor, ZOOM_LEAST, RANGES.year[1]));
+    if (long === b - a) return;
+    if (zoom && (b - a < own) !== (long < own)) zoom = null;
+    else {
+      const to = Math.min(now, Math.round(time + ((b - time) / (b - a)) * long));
+      zoom = [to - long, to];
+    }
+    back.hidden = !zoom;
+    letGo(); // an answer of the time before would draw that again
+    drawing.window(...(zoom || [end - own, end]));
+    clearTimeout(resting);
+    resting = setTimeout(read, 250);
+  };
   const drawing = chart(host, {
     look: w.look || 'line',
     name: w.label || 'Chart',
     keys: !editing,
     onRange: editing ? null : (from, to) => zoomTo([from, to]),
     onPress: press,
+    onWheel: editing ? null : wheel,
     onReset: editing ? null : () => { if (zoom) zoomTo(null); },
     onSize: (width) => {
       const now = clamp(Math.round(width / 100) * 50, 50, 1000);
@@ -304,7 +330,7 @@ function chartWidget(w, box, { history, statsBase, editing, press }) {
   });
   back.addEventListener('click', (e) => { e.stopPropagation(); zoomTo(null); });
   return {
-    stop: () => { over = true; letGo(); drawing.destroy(); },
+    stop: () => { over = true; clearTimeout(resting); letGo(); drawing.destroy(); },
     /** The window of the time bar, or null: live. Another one lets a dragged stretch go. */
     look: (at) => {
       if (!at === !win && at?.span === win?.span && at?.end === win?.end) return;

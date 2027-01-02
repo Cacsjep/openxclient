@@ -62,7 +62,7 @@ Choose the data point, then its **Look**. What is offered depends on the kind of
 | Kind | Look | What you set |
 | --- | --- | --- |
 | Number | **Number**: large, with its unit. | 0 to 3 decimals. |
-| Number | **Gauge**: an arc with the number in the middle. **Bar**: a horizontal bar with the number above it. | Decimals, the start and end of the scale (0 to 100 at first) and up to four colour ranges, each from a number on. A value beyond the scale stops at its end. |
+| Number | **Gauge**: a thin ring in the colours of its ranges with a pointer at the value and the number in the middle. **Bar**: the name and the number, and under them a thin line in the colours of its ranges with a mark at the value. | Decimals, the start and end of the scale (0 to 100 at first) and up to four colour ranges, each from a number on. A value beyond the scale stops at its end. |
 | On or off | **Lamp**: a round lamp, dimmed while off. **Icon**: a drawing such as a door, a lock or a bell. | The colour (green, amber, red, blue or grey) and the word for on and for off, and the drawing. |
 | Text | **Text**: the text. | |
 
@@ -81,7 +81,8 @@ positions) and of system statistics, together. In its settings choose them with 
 - Numbers are drawn in the chosen look, with a second axis on the right where the units differ. An on/off value or a
   text is a band of states under them.
 - Point at the chart to read the values at that time. With the keyboard, focus it and use the left and right arrow keys.
-- Drag across the chart to zoom into that stretch. **Back to live** or a double click goes back.
+- Turn the mouse wheel over the chart to zoom in and out at the pointer, or drag across it to zoom into that stretch.
+  **Back to live** or a double click goes back.
 - A gap is a time of which nothing is known. A data point that is not stored and has no values says so, with a link to
   **Data storage** for administrators.
 
@@ -94,7 +95,7 @@ of a view has none. It opens a time bar under the dashboard.
   go that time back or on.
 - The handle is the **moment**. Drag it, press a place on the track, or use the arrow keys (with Shift a larger step),
   **Home** and **End**. A press in a chart puts the moment there.
-- Charts show the time of the bar and mark the moment. A drag zooms a chart until **Zoom out**.
+- Charts show the time of the bar and mark the moment. A drag or the mouse wheel zooms a chart until **Zoom out**.
 - Data points show the value that held at the moment, and a dash where nothing is stored.
 - Buttons, clocks, alarms, states, inputs and outputs and images stay live and are dimmed.
 

@@ -1982,28 +1982,38 @@
   /* A data point: the number as large as the widget lets it (--n: how many figures wide), the unit beside it, the label under it. */
   .dw-point-body { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; container-type: size; overflow: hidden; }
   .dw.dw-point:not(.dw-button):not(.dw-web):not(.dw-image) { padding: 0 3px; } /* a small one has no room to give away */
-  .dw-num { max-width: 100%; white-space: nowrap; line-height: 1; font-variant-numeric: tabular-nums; font-size: clamp(9px, min(100cqh - 18px, 165cqw / var(--n, 4)), 160px); }
+  .dw-num { max-width: 100%; white-space: nowrap; line-height: 1; font-variant-numeric: tabular-nums; font-size: clamp(9px, min(100cqh - 18px, 165cqw / var(--n, 4)), 32px); }
   .dw-num b { font-weight: 600; } .dw-num small { font-size: max(11px, 0.45em); color: var(--sec); margin-left: 0.3em; }
   .dw-name { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 16px; margin-top: 2px; }
   @container (max-height: 33px) { .dw-num { font-size: clamp(9px, min(100cqh, 165cqw / var(--n, 4)), 16px); } .dw-name { display: none; } } /* too low for both: the number */
   /* The looks of a data point besides the number (xlooks.js). Like the number they are as large as the widget lets them. */
-  .dw-gauge { flex: 1; width: 100%; min-height: 0; } .dw-gauge .dw-track { stroke: color-mix(in srgb, var(--text) 14%, transparent); }
-  .dw-gauge text { fill: var(--text); text-anchor: middle; font-variant-numeric: tabular-nums; } .dw-gauge .dw-gval { font-weight: 600; } .dw-gauge .dw-gunit { fill: var(--sec); }
-  .dw-bar { position: relative; flex: none; width: calc(100% - 8px); height: clamp(6px, 16cqh, 26px); margin-top: 4px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--text) 14%, transparent); }
-  .dw-bar > i { position: absolute; top: 0; bottom: 0; } .dw-bar > .dw-range { opacity: .4; } .dw-bar > .dw-fill { border-radius: 999px; }
-  .dw-bar ~ .dw-name, .dw-bar + .dw-name { margin-top: 4px; } .dw-bar, .dw-point-body > .dw-num:has(~ .dw-bar) { max-width: 100%; }
-  .dw-point-body > .dw-num:has(~ .dw-bar) { font-size: clamp(9px, min(100cqh - 46px, 165cqw / var(--n, 4)), 96px); }
+  /* A gauge and a bar: thin lines as wide on a large widget as on a small one, the name at the top left. */
+  .dw-dial, .dw-line { width: 100%; max-height: 100%; min-height: 0; box-sizing: border-box; display: flex; flex-direction: column; text-align: left; }
+  .dw-dial { height: 100%; padding: 6px 10px 8px; gap: 4px; } .dw-dial > .dw-name { flex: none; margin: 0; }
+  .dw-gauge { flex: 1; width: 100%; min-height: 0; max-height: 170px; margin: auto; overflow: visible; }
+  .dw-gauge path { fill: none; stroke-width: 3px; vector-effect: non-scaling-stroke; } .dw-gauge .dw-track { stroke: color-mix(in srgb, var(--text) 14%, transparent); } .dw-gauge polygon { fill: var(--text); }
+  .dw-gauge text { fill: var(--text); text-anchor: middle; font-variant-numeric: tabular-nums; } .dw-gauge .dw-gval { font-weight: 600; } .dw-gauge .dw-gunit, .dw-gauge .dw-gend { fill: var(--sec); }
+  .dw-line { padding: 0 12px; gap: clamp(3px, 10cqh, 10px); }
+  .dw-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; } .dw-head > .dw-name { flex: 0 1 auto; min-width: 0; margin: 0; }
+  .dw-head > .dw-num { flex: none; line-height: 1.2; font-size: clamp(9px, min(max(12px, 24cqh), 90cqw / var(--n, 4)), 20px); } .dw-head > .dw-num small { font-size: max(11px, .6em); font-weight: 400; }
+  .dw-bar { position: relative; flex: none; height: 3px; margin: 5px 0; background: color-mix(in srgb, var(--text) 14%, transparent); }
+  .dw-bar > i { position: absolute; } .dw-bar > .dw-range { top: 0; bottom: 0; background: var(--c); } .dw-bar > .dw-range + .dw-range { border-left: 2px solid var(--group); box-sizing: border-box; }
+  .dw-bar > .dw-at { top: -5px; bottom: -5px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--text); box-shadow: 0 0 0 2px var(--group); }
   .dw-onoff { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; max-width: 100%; color: var(--sec); }
   .dw-onoff.on { color: var(--text); }
-  .dw-lamp { width: clamp(10px, min(50cqh, 60cqw), 140px); aspect-ratio: 1; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--lc) 35%, var(--group)); box-shadow: inset 0 0 0 2px var(--lc); }
+  .dw-lamp { width: clamp(10px, min(50cqh, 60cqw), 36px); aspect-ratio: 1; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--lc) 35%, var(--group)); box-shadow: inset 0 0 0 2px var(--lc); }
   .dw-onoff.on > .dw-lamp { background: var(--lc); box-shadow: 0 0 0 4px color-mix(in srgb, var(--lc) 25%, transparent); }
   .dw-onoff > .mic { display: flex; color: var(--lc); opacity: .7; } .dw-onoff.on > .mic { opacity: 1; }
-  .dw-word-big { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; line-height: 1.2; font-size: clamp(11px, min(16cqh, 11cqw), 28px); }
-  @container (min-aspect-ratio: 2/1) { .dw-onoff { flex-direction: row; gap: 10px; } .dw-lamp { width: clamp(10px, min(56cqh, 30cqw), 140px); } .dw-word-big { font-size: clamp(11px, min(30cqh, 8cqw), 28px); } }
-  .dw-tval { flex: 0 1 auto; min-height: 0; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; font-weight: 600; line-height: 1.25; font-size: clamp(11px, min(20cqh, 8cqw), 28px); }
-  @container (max-height: 60px) { .dw-gauge .dw-gunit { display: none; } .dw-gauge .dw-gval { transform: translateY(3px); } }
+  .dw-word-big { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; line-height: 1.2; font-size: clamp(11px, min(16cqh, 11cqw), 14px); }
+  @container (min-aspect-ratio: 2/1) { .dw-onoff { flex-direction: row; gap: 10px; } .dw-lamp { width: clamp(10px, min(56cqh, 30cqw), 36px); } .dw-word-big { font-size: clamp(11px, min(30cqh, 8cqw), 14px); } }
+  .dw-tval { flex: 0 1 auto; min-height: 0; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; font-weight: 600; line-height: 1.25; font-size: clamp(11px, min(20cqh, 8cqw), 14px); }
+  /* Too small to be read: first the ends of the scale go, then the unit, then the name; the number gets larger in the ring. */
+  .dw-gauge .dw-gval { transform-origin: 85px 84px; }
+  @container (max-height: 140px) { .dw-gauge .dw-gend { display: none; } .dw-gauge .dw-gval { transform: scale(1.15); } .dw-gauge .dw-gunit { font-size: 15px; transform: translateY(3px); } .dw-dial { padding: 4px 8px 2px; gap: 0; } }
+  @container (max-height: 90px) { .dw-gauge .dw-gunit { display: none; } .dw-gauge .dw-gval { transform: translateY(5px) scale(1.4); } .dw-gauge path { stroke-width: 2px; } }
+  @container (max-height: 55px) { .dw-dial > .dw-name { display: none; } }
   @container (max-height: 70px) and (min-aspect-ratio: 5/4) { .dw-onoff { flex-direction: row; gap: 6px; } .dw-lamp { width: clamp(10px, 36cqh, 26px); } }
-  @container (max-height: 33px) { .dw-onoff { flex-direction: row; gap: 5px; } .dw-lamp { width: 10px; } .dw-word-big { font-size: 12px; } .dw-bar { height: 4px; margin-top: 2px; } .dw-point-body > .dw-num:has(~ .dw-bar) { font-size: 12px; } .dw-tval { font-size: 12px; white-space: nowrap; text-overflow: ellipsis; } }
+  @container (max-height: 33px) { .dw-onoff { flex-direction: row; gap: 5px; } .dw-lamp { width: 10px; } .dw-word-big { font-size: 12px; } .dw-head > .dw-name { display: block; } .dw-line { gap: 0; } .dw-head > .dw-num { line-height: 16px; } .dw-bar { margin: 2px 0; } .dw-bar > .dw-at { top: -2px; bottom: -2px; } .dw-tval { font-size: 12px; white-space: nowrap; text-overflow: ellipsis; } }
   /* Looking back at a dashboard in a tab of its own (dashboard.js, timebar.js): its button in the corner as the tools of a
      cell, on the surface; the bar under the dashboard; what has no history is dimmed. */
   .dash-host > .vw-tools { background: var(--surface); box-shadow: inset 0 0 0 1px var(--sep); }
@@ -2188,8 +2198,8 @@ dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px));
 .mp-hcard:has(.mp-hpic) { max-width: none; }
 .mp-hpic { border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; background: color-mix(in srgb, var(--text) 9%, var(--surface)); position: relative; }
 .mp-hpic > * { position: absolute; inset: 0; width: 100%; height: 100%; }
-.dw-onoff svg.mi.dw-pico { width: clamp(14px, min(50cqh, 60cqw), 140px); height: auto; aspect-ratio: 1; stroke-width: 1.2; }
-@container (min-aspect-ratio: 2/1) { .dw-onoff svg.mi.dw-pico { width: clamp(14px, min(56cqh, 30cqw), 140px); } }
+.dw-onoff svg.mi.dw-pico { width: clamp(14px, min(50cqh, 60cqw), 36px); height: auto; aspect-ratio: 1; stroke-width: 1.2; }
+@container (min-aspect-ratio: 2/1) { .dw-onoff svg.mi.dw-pico { width: clamp(14px, min(56cqh, 30cqw), 36px); } }
 @container (max-height: 70px) and (min-aspect-ratio: 5/4) { .dw-onoff svg.mi.dw-pico { width: clamp(16px, 40cqh, 28px); } }
 @container (max-height: 33px) { .dw-onoff svg.mi.dw-pico { width: 16px; } }
 .mp-hph { display: grid; place-items: center; color: var(--sec); } .mp-hph svg.mi { width: 34px; height: 34px; stroke-width: 1.3; }
