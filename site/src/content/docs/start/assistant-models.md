@@ -16,7 +16,7 @@ Claude, OpenAI, Ollama, LM Studio and llama.cpp.
 
 ### What was tried
 
-One local setup has been measured, with OpenXClient newer than 1.7.0: **qwen3.5:4b** on **Ollama** with the
+One local setup has been measured, with OpenXClient 1.8.0: **qwen3.5:4b** on **Ollama** with the
 context set to 32,000 tokens, on a graphics card of 16 GB.
 
 | | |

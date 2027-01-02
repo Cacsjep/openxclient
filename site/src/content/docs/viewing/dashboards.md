@@ -33,7 +33,7 @@ to see it as it is now, and make the change there.
 In the Viewing mode, the tree lists the ones shared with you under **Visuals**. A press opens one in a tab of
 its own; the smart bar finds them too, and a link `#viewing/dashboard/<id>` opens one.
 
-![A dashboard in a tab of its own: buttons, a clock, a picture, the open alarms, the state of the recording servers and cameras, inputs and outputs](../../../assets/screens/dashboard.png)
+![A dashboard in a tab of its own: gauges, charts of the last hour, lamps, numbers and bars of data points, a clock, a picture, the state of the recording servers and the open alarms](../../../assets/screens/dashboard.png)
 
 To put one into a view, drag it from the tree onto a cell of a view you may change. The view is saved at once, and the
 cell shows the dashboard from then on: a change to the dashboard shows in every view that has it. Who sees the view but

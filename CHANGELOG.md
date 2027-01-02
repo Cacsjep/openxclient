@@ -7,6 +7,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+## [1.8.0] - 2027-01-02
+
 ### Added
 
 - **Data storage**: Data points keep their values over time, shown as charts on dashboards, and dashboards, maps and the Archive can look back at them; see the docs for the limits.
